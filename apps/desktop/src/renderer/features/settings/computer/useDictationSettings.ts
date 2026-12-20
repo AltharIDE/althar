@@ -16,8 +16,9 @@ import { bytes, settingsText } from '../../../shared/dictation/text'
  * Dictation's settings: the microphone it hears (kept, and the one the
  * recorder opens), whether the system lets Althar use one, and the speech
  * model on disk, which Remove takes away; the next dictation brings it down
- * again. Read from the main process, and again whenever it says the model
- * came, stopped, or went.
+ * again. Read from the main process, again whenever it says the model came,
+ * stopped, or went, and as the window comes back to the front, as from the
+ * system's settings, where the microphone may have been turned on (DEV-142).
  */
 
 export interface DictationSettingsModel {
@@ -25,7 +26,8 @@ export interface DictationSettingsModel {
   /** The chosen input's id; null for the system's default. */
   readonly microphone: string | null
   readonly choose: (id: string | null) => void
-  readonly permission: DictationPermission
+  /** Absent where the system has no such permission to read (Linux). */
+  readonly permission?: DictationPermission
   /** Opens the system's microphone settings; absent where there are none (Linux). */
   readonly openSettings?: () => void
   readonly model: {
@@ -43,9 +45,9 @@ export interface DictationSettingsModel {
   readonly remove: () => void
 }
 
-/** Whether the system lets Althar use the microphone, as the settings say it: Linux has no setting to read. */
-export const permissionOf = (state: DictationState): DictationPermission =>
-  state.platform === 'linux' ? 'unknown' : state.microphone === 'granted' ? 'allowed' : state.microphone === 'ask' ? 'ask' : 'denied'
+/** Whether the system lets Althar use the microphone, as the settings say it; undefined on Linux, which has no setting to read. */
+export const permissionOf = (state: DictationState): DictationPermission | undefined =>
+  state.platform === 'linux' ? undefined : state.microphone === 'granted' ? 'allowed' : state.microphone === 'ask' ? 'ask' : 'denied'
 
 /** Where dictation stands for the section: it can't here, the main process hasn't said yet, it couldn't be read, or the settings. */
 export type DictationSettings =
@@ -81,6 +83,7 @@ export const useDictationSettings = (): DictationSettings => {
         })
         .catch(() => live && setUnreadable(true))
     read()
+    window.addEventListener('focus', read)
     const off = voice.onEvent((event) => {
       const e = event as { type?: unknown; got?: unknown } | null
       if (e?.type === 'progress' && downloading.current && typeof e.got === 'number') {
@@ -90,6 +93,7 @@ export const useDictationSettings = (): DictationSettings => {
     })
     return () => {
       live = false
+      window.removeEventListener('focus', read)
       off()
     }
   }, [voice, attempt])
@@ -98,13 +102,14 @@ export const useDictationSettings = (): DictationSettings => {
   if (state === null) return unreadable ? { kind: 'unreadable', retry: () => setAttempt((n) => n + 1) } : { kind: 'loading' }
   const { model } = state
   const onDisk = model.ready ? model.size : model.got
+  const permission = permissionOf(state)
   return {
     kind: 'ready',
     text: settingsText(state.platform),
     microphones,
     microphone: microphoneToUse(chosen, microphones),
     choose: (id) => chooseMicrophone(id === null ? null : (microphones.find((m) => m.id === id) ?? null)),
-    permission: permissionOf(state),
+    ...(permission === undefined ? {} : { permission }),
     ...(state.settings ? { openSettings: () => void voice.openSettings('privacy') } : {}),
     model: {
       name: model.name,

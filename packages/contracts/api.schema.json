@@ -13513,6 +13513,19 @@
       "required": ["kind", "of", "id", "at"],
       "type": "object"
     },
+    "GrantedFolder": {
+      "additionalProperties": true,
+      "properties": {
+        "grant": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": ["grant", "where"],
+      "type": "object"
+    },
     "GraphRound": {
       "additionalProperties": true,
       "properties": {
@@ -24527,8 +24540,34 @@
         "content": {
           "additionalProperties": true,
           "properties": {
+            "cloned": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "command": {
               "type": "string"
+            },
+            "copied": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "ended": {
               "anyOf": [
@@ -36158,6 +36197,29 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/WorkspaceWorkers"
+      }
+    },
+    "GrantWorkspaceFolder": {
+      "admin": true,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "path": {
+            "maxLength": 4096,
+            "type": "string"
+          }
+        },
+        "required": ["path"],
+        "type": "object"
+      },
+      "socket": true,
+      "success": {
+        "$ref": "#/$defs/GrantedFolder"
       }
     },
     "HandOverHeld": {

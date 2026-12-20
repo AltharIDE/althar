@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, join, relative, sep } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 
 /*
  * How a repository runs, worked out from what is in it (ADR-023), until a
@@ -32,12 +32,18 @@ export interface Kept {
   readonly setup: string | null
 }
 
-const MANAGERS: ReadonlyArray<{ readonly lockfile: string; readonly name: string; readonly install: string }> = [
-  { lockfile: 'bun.lock', name: 'bun', install: 'bun install --frozen-lockfile' },
-  { lockfile: 'bun.lockb', name: 'bun', install: 'bun install --frozen-lockfile' },
-  { lockfile: 'pnpm-lock.yaml', name: 'pnpm', install: 'pnpm install --frozen-lockfile' },
-  { lockfile: 'yarn.lock', name: 'yarn', install: 'yarn install --frozen-lockfile' },
-  { lockfile: 'package-lock.json', name: 'npm', install: 'npm ci' },
+const MANAGERS: ReadonlyArray<{
+  readonly lockfile: string
+  readonly name: string
+  readonly install: string
+  /** Its install keeps the packages installed already that its lockfile names, so it has little to do over a clone of the person's checkout's; `npm ci` removes them first. */
+  readonly keeps: boolean
+}> = [
+  { lockfile: 'bun.lock', name: 'bun', install: 'bun install --frozen-lockfile', keeps: true },
+  { lockfile: 'bun.lockb', name: 'bun', install: 'bun install --frozen-lockfile', keeps: true },
+  { lockfile: 'pnpm-lock.yaml', name: 'pnpm', install: 'pnpm install --frozen-lockfile', keeps: true },
+  { lockfile: 'yarn.lock', name: 'yarn', install: 'yarn install --frozen-lockfile', keeps: true },
+  { lockfile: 'package-lock.json', name: 'npm', install: 'npm ci', keeps: false },
 ]
 const SCRIPTS = ['dev', 'start', 'serve']
 const TARGETS = ['dev', 'run', 'serve']
@@ -139,6 +145,43 @@ export const runCommandIn = (folder: string, root: string = folder, platform: No
 export const installIn = (folder: string, root: string = folder): string | null => {
   const manifest = manifestIn(folder)
   return manifest === undefined ? null : installFor(manifest, folder, root)
+}
+
+/** Where the install a repository's lockfile names keeps its packages, each from the repository's root, with `/`. */
+export interface Installed {
+  /** The lockfile: `bun.lock`, or `web/pnpm-lock.yaml` in a folder of a larger repository. */
+  readonly lockfile: string
+  /** The `node_modules` beside it, then each of its workspaces'. */
+  readonly folders: ReadonlyArray<string>
+}
+
+/**
+ * Where the install the lockfile of the repository in `folder` names keeps
+ * its packages, for a task's worktree to start from the person's checkout's
+ * (DEV-349): the `node_modules` beside the lockfile, and beside each workspace
+ * its package.json names. pnpm's workspaces, which a file of its own names,
+ * hold only links into the root's, which its install makes again at once.
+ * Only those inside the repository: a workspace its package.json names
+ * outside it, as `../other` can, is left out. Null where there is no
+ * lockfile, or its install starts over whatever is installed, as `npm ci`
+ * does.
+ */
+export const installedIn = (folder: string, root: string = folder): Installed | null => {
+  const manager = managerOf(folder, root)
+  if (manager === undefined || !manager.keeps) return null
+  const home = existsSync(join(folder, manager.lockfile)) ? folder : root
+  const manifest = manifestIn(home)
+  const workspaces = (manifest === undefined ? [] : workspacesOf(manifest)).flatMap((pattern) =>
+    typeof pattern === 'string' ? workspaceFolders(home, pattern) : [],
+  )
+  const fromRoot = (path: string) => relative(root, path).split(sep).join('/')
+  const inside = (path: string) => !isAbsolute(path) && !path.split('/').includes('..')
+  const lockfile = fromRoot(join(home, manager.lockfile))
+  if (!inside(lockfile)) return null
+  return {
+    lockfile,
+    folders: [...new Set([home, ...workspaces])].map((one) => fromRoot(join(one, 'node_modules'))).filter(inside),
+  }
 }
 
 /** What makes a fresh copy ready before a run, as what is in it says: its install, only where nothing is installed yet. Null for nothing. */

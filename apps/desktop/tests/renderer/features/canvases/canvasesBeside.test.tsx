@@ -1164,7 +1164,23 @@ describe('the project’s Artifacts view', () => {
     })
     withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
     expect(await screen.findByText('No such project')).toBeTruthy()
-    expect(screen.getByText('No artifacts yet')).toBeTruthy()
+    expect(screen.queryByText('No artifacts yet')).toBeNull()
+    expect(screen.queryByTestId('artifacts-loading')).toBeNull()
+  })
+
+  it('shows the empty state only once both reads have answered with none', async () => {
+    let answer: (rows: never[]) => void = () => {}
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => []),
+      listArtifactsDrawing: vi.fn(() => new Promise<never[]>((resolve) => (answer = resolve))),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await waitFor(() => expect(client.listCanvases).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await screen.findByTestId('artifacts-loading')).toBeTruthy()
+    expect(screen.queryByText('No artifacts yet')).toBeNull()
+    answer([])
+    expect(await screen.findByText('No artifacts yet')).toBeTruthy()
   })
 })
 

@@ -178,7 +178,16 @@ export function ArtifactsView({
           if (summary !== undefined) see(summary, summary.latest.number)
         }}
         onDelete={(row) => remove(row.id)}
-        {...(gone !== null ? { error: gone } : list.isError ? { error: messageOf(list.error) } : {})}
+        // Empty only once both reads have answered: one still out, or one that failed, never says there are none.
+        loading={!list.isError && !drawing.isError && (list.data === undefined || drawing.data === undefined)}
+        unanswered={list.data === undefined || drawing.data === undefined}
+        {...(gone !== null
+          ? { error: gone }
+          : list.isError
+            ? { error: messageOf(list.error) }
+            : drawing.isError
+              ? { error: messageOf(drawing.error) }
+              : {})}
         open={
           open !== null && (
             <ArtifactRoom

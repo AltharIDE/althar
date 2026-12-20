@@ -760,7 +760,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at commits made by hand', cause)))
       // What the person says to a task's lead after its plan is a turn: where its worktrees stand is kept before the turn is
       // delivered (workflow/runs/runs.ts), so what it commits can wait for Ship, and its card says it works as soon as it is.
-      if (thread.role === 'task' && inputs.some((input) => input.shown === 1))
+      const persons = thread.role === 'task' && inputs.some((input) => input.shown === 1)
+      if (persons)
         yield* dependencies
           .personsTurn({ taskId: thread.taskId, threadId: thread.threadId, sessionId: running.sessionId, deliveryId: turnId })
           .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause)))
@@ -1029,6 +1030,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             return
           }
           if (autoCompact) running.compactAttempted = true
+          // What is sent now may be said in it as it goes (`steering.ts`); not in a compaction, which is the agent's command.
+          running.steered = compacting ? undefined : { turnId, inputs: [], persons, split: false }
           return yield* Stream.runForEach(running.agent.prompt(prompt, parts, run(started)), (event) =>
             Effect.gen(function* () {
               if (event._tag === 'TurnEnded') ended = event
@@ -1040,6 +1043,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               )
                 first = Math.max(0, heardAt - running.turnStartedAt)
               tools.heard(event, heardAt)
+              // What it says after something said in it as it went starts after that, where the thread shows it read.
+              if (running.steered?.split === true) {
+                running.steered.split = false
+                yield* items.flush.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record an agent message', cause)))
+              }
               // An agent may say its compaction failed in a call of its own, and end its turn as usual (Claude Code).
               // One that reports its compaction as such (ACP's `compaction_update`) says so there.
               if (
@@ -1067,6 +1075,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       running.turnRunning = false
       running.promptSent = null
       running.goalRoundTurn = undefined
+      // What was said in it as it went goes back with its own; one still being said, as its end is written, too.
+      const steered = running.steered?.turnId === turnId ? running.steered : undefined
+      running.steered = undefined
+      const given = () => [...inputs, ...(steered?.inputs ?? [])]
       const endedAt = yield* Clock.currentTimeMillis
       if (!autoCompact || !prevented) running.turnEndedAt = endedAt
       // Its copies made fresh again for its next turn now, while the person reads and writes, rather than as they wait.
@@ -1115,8 +1127,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       // Out of usage, or its service out of reach (ADR-060): nothing more goes to it until what carries the work on says so.
       const held = errorClass === 'usage_limit' || (!compacting && errorClass === 'transient')
       // Its service out of reach, what the person said in it waits for their own word (decisions: foundations, "A socket's
-      // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends.
-      const heldTheirs = !compacting && errorClass === 'transient' ? inputs.filter(personsWord).map((input) => input.id) : []
+      // message past what the person said and was held"). A usage limit's wait is the account's, which its reset ends. Read
+      // as its end is written, with what was said in it as it went.
+      let heldTheirs: ReadonlyArray<string> = []
       const state = prevented
         ? 'interrupted'
         : errorClass !== undefined
@@ -1211,7 +1224,20 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           }
           // Refused, nothing was delivered. Out of usage, or its service out of reach, what the person said waits for the
           // agent that carries on; Althar's own prompts are given again by what carries the work on.
-          const back = prevented || refused ? inputs : lost ? inputs.filter((input) => input.body !== COMPACT) : held ? inputs : []
+          heldTheirs =
+            !compacting && errorClass === 'transient'
+              ? given()
+                  .filter(personsWord)
+                  .map((input) => input.id)
+              : []
+          const back =
+            prevented || refused
+              ? given()
+              : lost
+                ? given().filter((input) => !('body' in input) || input.body !== COMPACT)
+                : held
+                  ? given()
+                  : []
           for (const input of back) {
             // A note goes back to being one: it still starts no turn of its own. What the person said, out of reach, is held for
             // them, on the input: only their own word lets it go, whatever else starts or resumes the thread meanwhile.

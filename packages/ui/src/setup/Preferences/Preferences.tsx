@@ -539,7 +539,8 @@ export type DictationSettingsText = Words['kit']['setup']['dictationSettings']
 
 export const dictationSettingsText: DictationSettingsText = words.kit.setup.dictationSettings
 
-export type DictationPermission = 'allowed' | 'denied' | 'ask' | 'unknown'
+/** Whether the system lets Althar use the microphone: yes, it asks the first time (macOS), or it said no. */
+export type DictationPermission = 'allowed' | 'denied' | 'ask'
 
 export interface DictationSettingsProps {
   /** The inputs the system names; none until it lets Althar hear one. */
@@ -547,7 +548,8 @@ export interface DictationSettingsProps {
   /** The chosen input's id, or null for the system's default. */
   microphone: string | null
   onMicrophone: (id: string | null) => void
-  permission: DictationPermission
+  /** Absent where the system has no such permission to read (Linux): no row says it. */
+  permission?: DictationPermission
   /** Opens the system's microphone settings; absent where there are none to open. */
   onOpenSettings?: () => void
   model: {
@@ -604,26 +606,28 @@ export function DictationSettings({
           />
         )}
       </SettingRow>
-      <SettingRow
-        title={t.permission}
-        note={
-          <>
-            {permission === 'allowed' ? t.allowed : permission === 'denied' ? t.denied : permission === 'ask' ? t.ask : t.unknown}
-            {permission === 'denied' && onOpenSettings !== undefined && (
-              <>
-                {' '}
-                <LinkButton onClick={onOpenSettings}>{t.openSettings}</LinkButton>
-              </>
-            )}
-          </>
-        }
-      >
-        {() => (
-          <span className={s.state} data-state={permission}>
-            {t.states[permission]}
-          </span>
-        )}
-      </SettingRow>
+      {permission !== undefined && (
+        <SettingRow
+          title={t.permission}
+          note={
+            <>
+              {t[permission]}
+              {permission === 'denied' && onOpenSettings !== undefined && (
+                <>
+                  {' '}
+                  <LinkButton onClick={onOpenSettings}>{t.openSettings}</LinkButton>
+                </>
+              )}
+            </>
+          }
+        >
+          {() => (
+            <span className={s.state} data-state={permission}>
+              {t.states[permission]}
+            </span>
+          )}
+        </SettingRow>
+      )}
       <SettingRow
         title={t.model}
         note={model.state === 'present' || model.state === 'partial' ? t.withRemoveNote(modelNote, t.removeNote) : modelNote}
@@ -679,6 +683,72 @@ export function NotificationSettings({ value, onChange, count = true, text }: No
       {row('stopped', t.stopped)}
       {count && row('badge', t.badge)}
     </>
+  )
+}
+
+export type NotificationPermissionText = Words['kit']['setup']['notificationPermission']
+
+export const notificationPermissionText: NotificationPermissionText = words.kit.setup.notificationPermission
+
+/**
+ * Whether the system shows Althar's notifications, as far as it has said: it showed one (on a Mac, where that means they
+ * are on), it turned one away, or it hasn't said. No system lets an app ask, so until a notification is sent, it hasn't.
+ */
+export type NotifyPermission = 'allowed' | 'denied' | 'unknown'
+
+export interface NotificationPermissionProps {
+  permission: NotifyPermission
+  /** Opens the system's notification settings; absent where there are none to open. */
+  onOpenSettings?: () => void
+  /** Sends a notification now, as Althar's would. */
+  onTest: () => void
+  /** One was sent from here: the button offers another. */
+  sent?: boolean
+  text?: Partial<NotificationPermissionText>
+}
+
+/**
+ * Whether the system shows Althar's notifications, with a test: where it hasn't said, the line says so and claims
+ * nothing, and the test is how to find out; turned away, the way to the system's settings is beside it.
+ */
+export function NotificationPermission({ permission, onOpenSettings, onTest, sent = false, text }: NotificationPermissionProps) {
+  const t = { ...notificationPermissionText, ...text }
+  return (
+    <SettingRow
+      title={t.title}
+      note={
+        <>
+          {t[permission]}
+          {permission !== 'allowed' && onOpenSettings !== undefined && (
+            <>
+              {' '}
+              <LinkButton onClick={onOpenSettings}>{t.openSettings}</LinkButton>
+            </>
+          )}
+        </>
+      }
+    >
+      {() => (
+        <span className={s.permission}>
+          {permission !== 'unknown' && (
+            <span className={s.state} data-state={permission}>
+              {t.states[permission]}
+            </span>
+          )}
+          <Button size="small" onClick={onTest}>
+            {/* Both words in one cell, the other unseen, so the button keeps its width once a test is sent. */}
+            <span className={s.labels}>
+              <span className={cx(s.label, sent && s.unseen)} aria-hidden={sent || undefined}>
+                {t.test}
+              </span>
+              <span className={cx(s.label, !sent && s.unseen)} aria-hidden={!sent || undefined}>
+                {t.again}
+              </span>
+            </span>
+          </Button>
+        </span>
+      )}
+    </SettingRow>
   )
 }
 

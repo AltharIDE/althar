@@ -101,6 +101,16 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
+/* on a PC, WSL beside them: three ways, side by side */
+.routes[data-ways='3'] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* a distro in WSL a card, two a row, as the ways are drawn */
+.distros {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
 .route {
   display: flex;
   align-items: center;
@@ -130,6 +140,18 @@
   background: var(--t-1);
   color: var(--paper);
 }
+/* a distro that can't be the one: on WSL 1, or a workspace already */
+.route[data-faint] .words {
+  opacity: 0.62;
+}
+.route:disabled {
+  cursor: default;
+}
+@media (hover: hover) and (pointer: fine) {
+  .route:disabled:hover {
+    background: transparent;
+  }
+}
 .route:focus-visible {
   outline: 2px solid var(--focus, var(--live));
   outline-offset: 2px;
@@ -156,6 +178,11 @@
   line-height: 16px;
   color: var(--live);
   background: color-mix(in srgb, var(--live) 12%, transparent);
+}
+/* a fact, as WSL's default distro: in ink, not a recommendation */
+.tag[data-quiet] {
+  color: var(--t-2);
+  background: var(--n-2);
 }
 .detail {
   display: flex;

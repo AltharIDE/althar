@@ -8,7 +8,7 @@ import {
   type AgentReconcileCheckout,
   type AgentWorkerFrame,
 } from '../gen/althar/worker/v1/control_pb.ts'
-import { gitObjectId as objectId } from './agentCheckout.ts'
+import { commitsAgree, gitObjectId as objectId, heldFor } from './agentCheckout.ts'
 import { MAX_WORKER_FILE_BYTES, MAX_WORKER_LISTED_FILES, validWorkerFilePath } from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
 
@@ -20,6 +20,8 @@ export interface WorkerCheckoutAsked {
   readonly directory: string
   readonly baseTree: string
   readonly baseHead: string
+  /** Commits the workspace holds, as the project's main: what of them its commits have the worker leaves out (`heldFor`). */
+  readonly holds?: ReadonlyArray<string>
 }
 
 /** What came back of one checkout asked for: its changes since its base, as a snapshot brings them. */
@@ -29,6 +31,8 @@ export interface WorkerCheckoutBrought {
   readonly head: string
   readonly patch: WorkerBytes
   readonly commits: WorkerBytes
+  /** Its patch is against its head's tree, not the base's, as a snapshot's may be (`WorkerPatch.fromHead`). */
+  readonly fromHead?: boolean
   /** Lets the files it was received into go, once taken in or not. */
   readonly release: () => void
 }
@@ -79,6 +83,7 @@ interface Receiving {
   readonly asked: WorkerCheckoutAsked
   readonly tree: string
   readonly head: string
+  readonly fromHead: boolean
   /** Its patch and commits, as parts 0 and 1; none where the workspace had no room for them, their bytes let go as they come. */
   readonly parts?: ReceivingParts
   /** Bytes of each part still to come, where they are let go. */
@@ -140,6 +145,7 @@ export const receiveBrought = (runId: string, bringing: BringingBack, permitted?
           head: receiving.head,
           patch,
           commits,
+          ...(receiving.fromHead ? { fromHead: true } : {}),
           release: parts.discard,
         }),
         (): Finished => {
@@ -226,7 +232,19 @@ export const receiveBrought = (runId: string, bringing: BringingBack, permitted?
     if (payload.value.runId !== runId || payload.case === 'indexPatch') return 'invalid'
     if (payload.case === 'snapshot') {
       const asked = bringing.asked[next]
-      const { size, sha256, tree, head, commitsSize, commitsSha256, unavailable, index, workspaceId: folderId, problem } = payload.value
+      const {
+        size,
+        sha256,
+        tree,
+        head,
+        commitsSize,
+        commitsSha256,
+        unavailable,
+        index,
+        workspaceId: folderId,
+        problem,
+        patchFromHead,
+      } = payload.value
       if (current !== undefined || asked === undefined || folderId !== asked.folderId) return 'invalid'
       next += 1
       // Not there, or not readable: it stays on the worker, with the folder.
@@ -239,7 +257,7 @@ export const receiveBrought = (runId: string, bringing: BringingBack, permitted?
         !objectId.test(head) ||
         sha256.byteLength !== 32 ||
         commitsSha256.byteLength !== 32 ||
-        (head === asked.baseHead) !== (commitsSize === 0) ||
+        !commitsAgree(head, asked.baseHead, commitsSize, heldFor(asked.holds, asked.baseHead).length > 0) ||
         index !== undefined
       )
         return 'invalid'
@@ -254,7 +272,14 @@ export const receiveBrought = (runId: string, bringing: BringingBack, permitted?
         short.push('The workspace had no room for the changes the worker sent.')
         parts = undefined
       }
-      const receiving: Receiving = { asked, tree, head, ...(parts === undefined ? {} : { parts }), skipping: [size, commitsSize] }
+      const receiving: Receiving = {
+        asked,
+        tree,
+        head,
+        fromHead: patchFromHead,
+        ...(parts === undefined ? {} : { parts }),
+        skipping: [size, commitsSize],
+      }
       current = receiving
       if (done(receiving)) finish(receiving)
       return undefined
@@ -338,8 +363,15 @@ export const receiveBrought = (runId: string, bringing: BringingBack, permitted?
           }
     return bringing.take(brought, permitted).catch(() => false)
   }
-  const checkouts: Array<AgentReconcileCheckout> = bringing.asked.map(({ folderId, ...one }) =>
-    create(AgentReconcileCheckoutSchema, { ...one, workspaceId: folderId }),
+  const checkouts: Array<AgentReconcileCheckout> = bringing.asked.map(({ folderId, directory, baseTree, baseHead, holds }) =>
+    create(AgentReconcileCheckoutSchema, {
+      workspaceId: folderId,
+      directory,
+      baseTree,
+      baseHead,
+      holds: heldFor(holds, baseHead),
+      patchFromHead: true,
+    }),
   )
   return { checkouts, canvases, frame, end, withdraw }
 }
