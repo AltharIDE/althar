@@ -1,9 +1,9 @@
 # The desktop app
 
 This covers what the window does and why: how it reads, the first launch, how
-a thread reads, what opens beside a conversation, dictation, themes, the
-window's frame and motion. The look itself (colours, spacing, copy, motion's
-feel) is in [DESIGN.md](../../DESIGN.md) and
+a thread reads, what opens beside a conversation, dictation, the system's
+permissions, themes, the window's frame and motion. The look itself (colours,
+spacing, copy, motion's feel) is in [DESIGN.md](../../DESIGN.md) and
 [packages/ui/ARCHITECTURE.md](../../packages/ui/ARCHITECTURE.md). How the
 window, the main process and the runtime fit together is in
 [02, the desktop runtime](../architecture/02-desktop-runtime.md).
@@ -463,7 +463,8 @@ words, not in place of them.
 - **The bar:** back, forward, reload, the address (with a shield that opens
   the page's session facts), Viewport, Comment, Open in your browser, Open as
   a tab, Close. One quiet line under it says when something was refused,
-  sent out or asked for, with the one action that helps.
+  sent out or asked for, or that the page's run stopped, with what helps
+  ([A run that stopped](folders-and-runs.md#where-runs-show)).
 
 ### What a page may do
 
@@ -747,6 +748,38 @@ code. The only thing dictation fetches is its model.
 
 Hosted transcription would be better on accents and noise, but speech would
 leave the machine. Windows on Arm has no build yet.
+
+## The system's permissions
+
+Althar uses two of the system's permissions: to show notifications, and the
+microphone, for dictation. If either is off, what needs it never arrives and
+nothing says why, so each is one quiet line in Settings, in the section it
+matters to: there is no page of permissions (DEV-142). Accessibility, screen
+recording and full disk access aren't among them.
+
+- **Notifications › Permission.** Neither macOS nor Windows lets an app read
+  whether its notifications are allowed, and Electron has no way to ask, so
+  Althar hears it from each notification it sends (`main/attention/notify.ts`):
+  one the system turns away (Electron's `failed`) means they're off; on a Mac,
+  one shown means they're on, since macOS fails every notification it won't
+  allow; Windows may fail one after showing it, so there one shown claims
+  nothing. Until the first, the line says the system hasn't said, and claims
+  nothing. Send a test shows a notification now, with the person's sound,
+  though the window is in front; the button says Send another at once, and the
+  line follows what the system did with it. Open System Settings (Open
+  Settings on Windows) is beside it unless they're on; opening it forgets what
+  was heard, since the person may change it there, until the next
+  notification.
+- **Dictation › Permission.** The microphone's, as the system says it (macOS
+  and Windows), read again as the window comes back to the front, as from
+  System Settings; Open System Settings beside it where it's off.
+- **Linux shows neither.** It has no such setting to read or to open.
+
+The Mac's notification settings could be read from its own preferences file
+(`com.apple.ncprefs`), but that file is undocumented and changes between
+versions, so Althar doesn't claim what it says. A native check of
+`UNUserNotificationCenter`'s settings would know before a notification is
+sent, and is the way to a line that does.
 
 ## Light and dark
 
@@ -1033,3 +1066,4 @@ A link can open Althar on a project with a task written in its composer, waiting
 - 7 Dec 2026: a folder that was a removed project brings that project back as it was, the new project's tab saying so before Create and its conversation after, rather than making a new one ([A new project](#a-new-project), DEV-108).
 - 11 Dec 2026: the workspace asks first: a composer in its middle with ideas of what to ask that morph now and again, a place picker sending to a project's coordinator or starting a chat with no project, and the chats at its side, pinned, archived, and opened in place under a bar with the way back workspace, the chat's title and its options ([The workspace](#the-workspace)).
 - 16 Dec 2026: PDF, Word, Excel and PowerPoint files, notebooks, film, sound, and SVG, AVIF and HEIC pictures show in Althar, the same wherever one opens, with before and after in Changes; a CSV or TSV shows as a table in those places too, and a spreadsheet is no longer a file like any other ([Files show as what they are](#files-show-as-what-they-are)).
+- 19 Dec 2026: Settings › Notifications says whether the system shows Althar's notifications, as far as a notification has said, with a test and the way to the system's settings; the microphone's permission under Dictation is read again as the window comes back; Linux, which has neither, shows no line for either ([The system's permissions](#the-systems-permissions), DEV-142).

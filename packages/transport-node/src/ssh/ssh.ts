@@ -2,7 +2,7 @@ import { WorkspaceId, ClientDeviceId } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 
 import { AUTH_FRAME_LIMIT } from '../stream/authentication'
-import { receiveBridgeIdentity } from './bridgeProtocol'
+import { receiveBridgeIdentity, receiveOwnerIdentity, type SshOwner } from './bridgeProtocol'
 import { TransportError, transportError } from '../stream/errors'
 import { startSsh, stopSsh, type SshProcess, type SshRuntime } from './sshProcess'
 import { streamPort } from '../stream/streamPort'
@@ -47,14 +47,20 @@ export const statusOf = (resource: SshProcess, said: string) =>
     return yield* Schema.decodeUnknownEffect(RemoteStatus)(value).pipe(Effect.mapError(() => transportError('HostUnavailable', said)))
   })
 
-/** The stdio bridge on a child that runs `connect-stdio`: its port, once the workspace said who it is. */
-export const bridgeOf = (resource: SshProcess, workspaceId: string) =>
+/**
+ * The stdio bridge on a child that runs `connect-stdio`: its port, once the workspace said who it is, or, for its owner's
+ * window, once the window signed in through it.
+ */
+export const bridgeOf = (resource: SshProcess, workspaceId: string, owner?: SshOwner) =>
   Effect.gen(function* () {
     const port = streamPort({ readable: resource.child.stdout, writable: resource.child.stdin, maximum: AUTH_FRAME_LIMIT })
     yield* Effect.addFinalizer(() => Effect.sync(() => port.close()))
-    const identity = yield* receiveBridgeIdentity(port, workspaceId).pipe(
+    // Stopped as it fails, so a window that tries again as the SSH account's socket leaves no child of the first behind.
+    const identity = yield* (
+      owner === undefined ? receiveBridgeIdentity(port, workspaceId) : receiveOwnerIdentity(port, workspaceId, owner)
+    ).pipe(
       Effect.catch((error) =>
-        error instanceof TransportError ? Effect.fail(error) : Effect.flatMap(stopSsh(resource), () => Effect.fail(resource.failure())),
+        Effect.flatMap(stopSsh(resource), () => Effect.fail(error instanceof TransportError ? error : resource.failure())),
       ),
     )
     return { port, identity }
@@ -73,6 +79,23 @@ export const inspectSshHost = (target: SshTarget, runtime: SshRuntime = {}) =>
     }),
   )
 
-/** The caller must select a known workspace before commands can cross this SSH connection. */
-export const openSshConnection = (target: SshConnectionOptions, runtime: SshRuntime = {}) =>
-  Effect.flatMap(startSsh(target, target.workspaceId, runtime), (resource) => bridgeOf(resource, target.workspaceId))
+const bridged = (target: SshConnectionOptions, runtime: SshRuntime, owner?: SshOwner) =>
+  Effect.flatMap(startSsh(target, target.workspaceId, runtime, owner?.deviceId), (resource) =>
+    bridgeOf(resource, target.workspaceId, owner),
+  )
+
+/**
+ * The caller must select a known workspace before commands can cross this SSH connection. With socket authority, the
+ * SSH account's; given the workspace's owner, the person's, which the window signs for itself (`receiveOwnerIdentity`).
+ * Where the workspace doesn't take the owner (another owner now, its store restored, a release from before owners), it
+ * is the SSH account's socket, as it was before: the identity says which.
+ */
+export const openSshConnection = (target: SshConnectionOptions, runtime: SshRuntime = {}, owner?: SshOwner) =>
+  owner === undefined
+    ? bridged(target, runtime)
+    : bridged(target, runtime, owner).pipe(
+        Effect.catchIf(
+          (error) => error.reason === 'AuthenticationFailed',
+          () => bridged(target, runtime),
+        ),
+      )

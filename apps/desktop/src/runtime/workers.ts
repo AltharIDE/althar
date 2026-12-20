@@ -18,21 +18,12 @@ type Workspace = typeof import('@althar/runtime/workerWorkspace')
 
 /**
  * What the runtime asks of its workers, each member passed on to the transport once that is loaded: all of them, so one
- * added to the platform and forgotten here doesn't compile. `kept` goes to the listener; the others named here aren't
- * passed on yet.
+ * added to the platform and forgotten here doesn't compile. `kept` goes to the listener.
  */
-type Delegating = Pick<WorkerExecutionPlatform, 'kept' | NotPassedOn> & Required<Omit<WorkerExecutionPlatform, 'kept' | NotPassedOn>>
-type NotPassedOn =
-  | 'release'
-  | 'fetchesFrom'
-  | 'ownedOn'
-  | 'openingOn'
-  | 'setAsideOn'
-  | 'tornOn'
-  | 'pushBranch'
-  | 'checkRepository'
-  | 'bar'
-  | 'openReviewer'
+type Delegating = Pick<WorkerExecutionPlatform, 'kept'> & Required<Omit<WorkerExecutionPlatform, 'kept'>>
+
+/** What the runtime gives its workers once, as it starts: whom they ask, or tell, of a task's folder there. */
+type Given = 'fetchesFrom' | 'ownedOn' | 'openingOn' | 'setAsideOn' | 'tornOn'
 
 export const workersForProfile = (
   paths: WorkerWorkspacePaths,
@@ -67,6 +58,16 @@ export const workersForProfile = (
     /** The workspace's own tools' port, as the runtime said it before the transport was loaded: told to it once it is. */
     let toolPort: number | undefined
     /**
+     * What the runtime gave the workers as it started, most likely before the transport loaded: given it as it loads, the latest
+     * of each. Without them a worker that keeps task folders was never told which to let go, or to tear them down, a task's
+     * folder never opened there as its setup says, and a worker fetched each repository from the workspace.
+     */
+    const given = new Map<Given, (to: WorkerExecutionPlatform) => void>()
+    const give = (name: Given, to: (made: WorkerExecutionPlatform) => void) => {
+      given.set(name, to)
+      if (execution !== undefined) to(execution)
+    }
+    /**
      * The runs its workers kept going, or may still be at, from before the workspace's last restart or a dropped connection go to
      * what takes them up or reconciles them, once both the worker port and the transport are the workspace's (as the host does).
      * Until then the pool reconciles none of them, so a worker would hold a run's folder, a finished task's too, for good.
@@ -95,6 +96,7 @@ export const workersForProfile = (
       )
       execution = made
       if (toolPort !== undefined) made.workspaceTools?.(toolPort)
+      for (const to of given.values()) to(made)
       // The workspace's names at Althar's relay, given before its workers loaded: theirs now.
       made.relayNames?.(atRelay)
       keepRuns()
@@ -106,6 +108,9 @@ export const workersForProfile = (
     const unloaded = () => new AgentRequestFailed({ method: 'folder', failure: 'transient', message: said().workers.noneYet })
     const delegating: Delegating = {
       wantAgents: (ids) => execution?.wantAgents?.(ids),
+      wantServerPrograms: (programs) => execution?.wantServerPrograms?.(programs),
+      // Not loaded, no worker is connected.
+      serverPrograms: (workerId) => execution?.serverPrograms?.(workerId),
       relayNames: (names) => {
         atRelay = names
         execution?.relayNames?.(names)
@@ -119,18 +124,31 @@ export const workersForProfile = (
       update: (workerId) => (execution?.update === undefined ? Effect.fail(said().workers.takesNone) : execution.update(workerId)),
       cancelUpdate: (workerId) =>
         execution?.cancelUpdate === undefined ? Effect.fail(said().workers.takesNone) : execution.cancelUpdate(workerId),
+      // Not loaded, no worker is connected: the workspace names no release to bring them to.
+      release: () => execution?.release?.(),
+      fetchesFrom: (find) => give('fetchesFrom', (made) => made.fetchesFrom?.(find)),
+      ownedOn: (find) => give('ownedOn', (made) => made.ownedOn?.(find)),
+      openingOn: (find) => give('openingOn', (made) => made.openingOn?.(find)),
+      setAsideOn: (tell) => give('setAsideOn', (made) => made.setAsideOn?.(tell)),
+      tornOn: (tell) => give('tornOn', (made) => made.tornOn?.(tell)),
       admin: {
         add: (input) => Effect.flatMap(load, (loading) => platform(loading).admin!.add(input)),
         code: (name) => Effect.flatMap(load, (loading) => platform(loading).admin!.code(name)),
         assign: (workerId, projectIds) => Effect.flatMap(load, (loading) => platform(loading).admin!.assign(workerId, projectIds)),
       },
       open: (input) => (execution === undefined ? Effect.fail(notYet(input.providerId)) : execution.open(input)),
+      openReviewer: (input) =>
+        execution?.openReviewer === undefined ? Effect.fail(notYet(input.providerId)) : execution.openReviewer(input),
       openHelper: (input) => (execution?.openHelper === undefined ? Effect.fail(notYet(input.providerId)) : execution.openHelper(input)),
       startCommand: (input) => (execution?.startCommand === undefined ? Effect.fail(notYet(input.command)) : execution.startCommand(input)),
       readFile: (input) => (execution?.readFile === undefined ? Effect.fail(unloaded()) : execution.readFile(input)),
       readFilePart: (input) => (execution?.readFilePart === undefined ? Effect.fail(unloaded()) : execution.readFilePart(input)),
       // Not loaded, nothing of any task is on a worker: the workspace's copy is all of it.
       pushFrom: (input) => (execution?.pushFrom === undefined ? Effect.succeed('here' as const) : execution.pushFrom(input)),
+      // As with pushFrom: the workspace pushes its own copy.
+      pushBranch: (input) => (execution?.pushBranch === undefined ? Effect.succeed('here' as const) : execution.pushBranch(input)),
+      checkRepository: (workerId, url, header) =>
+        execution?.checkRepository === undefined ? Effect.fail(said().workers.noneYet) : execution.checkRepository(workerId, url, header),
       bringRefs: (input) => (execution?.bringRefs === undefined ? Effect.fail(unloaded()) : execution.bringRefs(input)),
       // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
       // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
@@ -144,6 +162,7 @@ export const workersForProfile = (
       putFiles: (input) => execution?.putFiles?.(input) ?? Effect.void,
       closeFolder: (input) => execution?.closeFolder?.(input) ?? Effect.succeed({ stopped: 0 }),
       settleFolders: (worktrees) => execution?.settleFolders?.(worktrees),
+      bar: (input) => execution?.bar?.(input),
       unbar: (input) => execution?.unbar?.(input),
       placed: (input) => execution?.placed?.(input),
       behind: (worktree) => execution?.behind?.(worktree),

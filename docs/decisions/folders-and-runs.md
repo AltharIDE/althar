@@ -275,6 +275,27 @@ first lead in a repository works it out, and Althar replays it.
   (`bun install --frozen-lockfile`, `pnpm` and `yarn` alike, `npm ci`), which
   never changes the lockfile. A setup line kept earlier with
   `set_run_command` is still read, after a recorded one.
+- **What it takes from the person's checkout is a clone where the disk can
+  make one** (APFS on a Mac, Btrfs or XFS on Linux): it takes no room until
+  one side changes it, and a big folder copies in moments. Where the disk
+  can't, a file is copied byte by byte, as before. Before an install (the
+  lockfile's, or a recorded setup's commands), where the task's lockfile is
+  the checkout's byte for byte, the packages the checkout has installed are
+  cloned into the task's folder first: the `node_modules` beside the
+  lockfile, and beside each workspace its package.json names. The install
+  runs over them all the same, finds what it would install there already,
+  and checks it, so it finishes at once. Only where the disk clones, since a
+  copy of the packages for every task would fill it; where the lockfiles
+  differ, or the task's folder is the checkout (Local), it installs as
+  before. Not before `npm ci`, which removes `node_modules` first, nor a line
+  kept with `set_run_command`, which skips its install where `node_modules`
+  is there, so nothing would check the clone; never a Python environment
+  (`.venv`), whose scripts name the folder it was made in. Node can't ask
+  Windows for a clone, so there files are copied as Windows copies them and
+  no packages are cloned; a worker has no checkout of the person's, so its
+  setup runs as before. The thread's line says what was cloned and what was
+  copied as soon as it is ("Installing dependencies in kestrel… · cloned
+  node_modules and .env from your checkout"), so a slow start says why.
 - **A setup that fails never holds the task up.** The lead starts, told what
   failed and the end of what it printed, and is asked to get the folder ready
   and record the setup that works, which replaces the old one, unless the
@@ -365,18 +386,38 @@ them.
   within minutes of its task's agents stopping.
 - **What goes:** the folder, its review copy (`.review/<task>`), and the
   task's folder once nothing is left in it but what agents' tools keep there
-  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like).
+  as they start in it (`.claude`, `.codex`, `.playwright-mcp` and the like)
+  and the empty folders and files an agent's sandbox puts at the names it
+  guards (`.git`, `.aws`, `.agents`), taken an empty file and an empty
+  folder at a time, so what was written into one meanwhile stays. An empty
+  file or folder at any other name is someone's. A task's folder is its own
+  only where every folder in it, under it or around it is its own worktree,
+  gone or one cleanup asks as it goes (its repository found here): one
+  with another task's, another tool's, one not ready or one whose
+  repository isn't here is never counted or erased.
   The branch stays, and the folder's last commit is kept under
   `refs/althar/kept/<folder>`. The thread says so in a line ("Folder
   removed as the task finished · 2.3 GB"); a folder someone deleted by hand
-  is only marked gone, with no line. Task folders left behind before, holding
-  only what tools kept, go at the next sweep, as do the records of folders
-  deleted by hand.
+  is only marked gone, with no line. A task's folder left behind before, its
+  worktrees gone, is listed and goes as a finished task's folder does, on
+  the same wait, checks and lock; so do the records of folders deleted by
+  hand. Placeholders and tools' state go only so, as their folder goes,
+  with its task's agents, runs and terminals stopped.
 - **A folder another tool made never goes** ([bringing in other tools'
   work](#bringing-in-other-tools-work)): it is that tool's to remove.
+- **A removed project's tasks' folders** are held back from the sweep
+  while it is gone, as it comes back as it was, but Settings lists them,
+  and Clean up and Remove take them: a removed project may never come
+  back, as where another project has its folder now. Those of its tasks it
+  left at work are listed with them, as abandoned, held for their
+  uncommitted changes as any are; each comes back from its branch if its
+  project and task do.
 - **What holds a folder back:** uncommitted changes that never left it (a
   picture its lead handed as evidence, or showed, did: Althar keeps its own
-  copy); something running from it or setting it up; being opened from
+  copy), files its agents wrote in the task's folder beside its worktrees
+  (a report, an export, a build of their own) counted among them, and a
+  review's read-only copy asked the same as a worktree; something
+  running from it or setting it up; being opened from
   Althar today; or git not being able to say what's in it. Its commits never
   do: they stay on its branch, and the last under its kept ref. An
   artifact's own chat keeps its folder while the artifact is there, as its
@@ -599,6 +640,26 @@ Where a run answers is read from the first local address it prints. One that
 answers nowhere (an app's window, a watcher) is taken as starting for ten
 seconds, then as running with no address.
 
+**A run that stopped comes back in one press.** No run outlives Althar, so
+once it restarts a prototype's link in its lead's message, or its page beside
+the conversation, points at nothing. Althar knows the run by its own record,
+never a port probed: the conversation's runs and its thread's run cards, by
+the port it answered at on this computer (not a branch's or a pull request's
+run, which fetches afresh). The link pressed opens the page beside the
+conversation and runs it again where it ran, with no agent, its card in the
+thread; the page that doesn't answer says "This run has stopped, so
+localhost:5173 doesn't answer." with Run again, as a worker's run already
+did; and `p` brings back the task's last run. From the press the page says
+"Starting the run again…", then goes on to the new run at the path, query and
+fragment it was at, so a prototype's direction picked in its address comes
+back, and one in the page's storage too where the run gets its port back.
+Where it can't (refused, or ended before it answered) the page says "The run
+didn't start again." and a task's offers Ask the lead to start it, which
+sends the lead as the person's message "The page at localhost:5173 has
+stopped. Start it again and send me its link."; a page on this computer that
+none of the conversation's runs answered at, one the lead served some other
+way, offers it beside Reload. Model usage is spent only on that press.
+
 ### Terminals
 
 The person's own shell, in a pseudo-terminal, as an editor's terminal is:
@@ -819,4 +880,7 @@ in its editor's storage.
 - 19 Nov 2026: a send to a conversation brought in waits while Claude Code or Codex still has it open (DEV-264).
 - 28 Nov 2026: a workspace's window opens terminals on the workspace and sees its runs; only this computer's own window could, so the status line never showed there.
 - 10 Dec 2026: pointing a task at another branch answers at once and moves it behind the call, at any stage, to any branch its host has: the coordinator's `work_toward` on a prototype whose lead was mid-turn had waited for the turn to end, past its own five minutes, twice, and said nothing.
+- 15 Dec 2026: what an agent wrote in a task's folder beside its worktrees holds the task's folders as uncommitted files, listed and removed by hand, rather than staying unseen after a line said the folder was removed; a sandbox's empty placeholders don't; and a removed project's tasks' folders, finished or left at work, are listed, and go on Clean up, rather than staying for good, unseen, where the project can't come back.
 - 18 Dec 2026: a worker that keeps each task's folder tears it down as it lets it go, and names its Compose stack (DEV-226): its teardown had been kept with the worker's setup but never run, so a stack started on a worker outlived its task.
+- 19 Dec 2026: a task's folder takes what its setup copies from the person's checkout as a clone where the disk can make one, and, where its lockfile is the checkout's, starts from a clone of the checkout's installed packages, which its install then only checks (DEV-349): in a large repository the copy and the full install held the lead up, and every task's folder kept its own copy of the packages.
+- 19 Dec 2026: a run that stopped, as a prototype's is once Althar restarts, comes back in one press of its link or its page's Run again, with no agent, the page going back where it was on it; where Althar can't run it, the page asks the lead to, on the person's press ([Where runs show](#where-runs-show), DEV-190).

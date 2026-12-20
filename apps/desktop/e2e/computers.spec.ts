@@ -156,6 +156,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       fetchesFromCodeHost: false,
       keepsTaskFolders: false,
       tearsDown: false,
+      runsMcpServers: false,
       moreDetached: false,
       takesNamedRelease: false,
       bringsHome: false,

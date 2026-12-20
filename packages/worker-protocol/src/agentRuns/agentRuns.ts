@@ -223,6 +223,13 @@ const ADDRESSES_READ_FOR_MS = 30_000
 const SHOWN_PROBLEM = /^[^\x00-\x1f\x7f]{1,600}$/u
 const MCP_COMMAND_NAME = /^[a-zA-Z0-9_.-]{1,64}$/
 const MAX_MCP_COMMANDS = 16
+/** A program an MCP server starts, as a worker is asked for it: a bare name, or an absolute path. */
+// eslint-disable-next-line no-control-regex -- A path a peer is asked for or names: no control characters.
+const SERVER_PROGRAM = /^(?:[A-Za-z0-9][A-Za-z0-9._+-]{0,63}|\/[^\x00-\x1f\x7f]{1,1023})$/u
+/** The most programs a worker is asked for, and says where it has. */
+export const MAX_SERVER_PROGRAMS = 32
+/** Whether a worker can be asked for a program an MCP server starts: a bare name, or an absolute path. */
+export const isServerProgram = (name: string) => SERVER_PROGRAM.test(name)
 /** The most kept runs a worker's hello names. */
 const MAX_KEPT_NAMED = 64
 
@@ -460,6 +467,25 @@ export const unreadyOf = (readiness: WorkerReadiness | undefined, providerId: st
     : `This agent couldn’t start on the worker: ${started.problem}`
 }
 
+/**
+ * Where a worker has a program an MCP server of its workspace's starts, as its check found it: `path`, absolute, or none
+ * where it isn't there.
+ */
+export interface WorkerServerProgram {
+  readonly name: string
+  readonly path?: string
+}
+
+/** What a worker's check said of the programs it was asked for, kept to the names it could be asked and paths there. */
+export const serverProgramsOf = (reported: AgentWorkerReadiness): ReadonlyArray<WorkerServerProgram> => {
+  const found = new Map<string, WorkerServerProgram>()
+  for (const { name, path } of reported.serverPrograms.slice(0, MAX_SERVER_PROGRAMS)) {
+    if (!SERVER_PROGRAM.test(name) || found.has(name) || (path !== '' && !validPath(path))) continue
+    found.set(name, path === '' ? { name } : { name, path })
+  }
+  return [...found.values()]
+}
+
 /** A worker's check as it reported it, kept to what can be shown and trusted. */
 export const readinessOf = (reported: AgentWorkerReadiness): WorkerReadiness => {
   const problem = SANDBOX_PROBLEMS.has(reported.sandboxProblem) ? reported.sandboxProblem : 'Failed'
@@ -652,6 +678,13 @@ export interface AvailableAgentWorker {
   readonly readiness?: WorkerReadiness
   /** It offers its agents for any project the workspace grants it. */
   readonly anyProject?: boolean
+  /**
+   * It runs the person's MCP servers that start as a command, as its hello says (`runs_mcp_servers`): its check finds or
+   * installs the programs they start, and its agents are given them with their arguments and environment.
+   */
+  readonly runsServers?: boolean
+  /** Where it has each program the workspace's MCP servers start, as its check last said; of one that runs them. */
+  readonly serverPrograms?: ReadonlyArray<WorkerServerProgram>
   readonly capabilities: ReadonlyArray<
     Pick<AgentWorkerCapability, 'projectId' | 'providerId'> &
       Partial<
@@ -768,7 +801,15 @@ interface Slot {
 /** What a worker's connection said of it: as its latest hello there said it, who is signed in and its check as its heartbeats do. */
 type Said = Pick<
   AvailableAgentWorker,
-  'signedIn' | 'release' | 'anyProject' | 'readiness' | 'updatesOnRequest' | 'takesNamedRelease' | 'behind'
+  | 'signedIn'
+  | 'release'
+  | 'anyProject'
+  | 'readiness'
+  | 'updatesOnRequest'
+  | 'takesNamedRelease'
+  | 'behind'
+  | 'runsServers'
+  | 'serverPrograms'
 >
 
 /**
@@ -961,6 +1002,8 @@ export const makeAgentWorkerPool = (
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   let wantedAgents: ReadonlyArray<string> = []
+  /** The programs the workspace's MCP servers start, the latest asked for first, for the workers that run them to have. */
+  let wantedPrograms: ReadonlyArray<string> = []
   /** The workspace's names for its workers at Althar's relay, in order, which each heartbeat's reply tells them. */
   let namesAtRelay: ReadonlyArray<string> = []
   /** Where its workers may reach the workspace now, best first, which each heartbeat's reply tells them too; read at most twice a minute. */
@@ -2071,6 +2114,8 @@ export const makeAgentWorkerPool = (
             ...(hello.release === '' ? {} : { release: hello.release }),
             ...(hello.anyProject ? { anyProject: true } : {}),
             ...(hello.readiness === undefined ? {} : { readiness: readinessOf(hello.readiness) }),
+            ...(hello.runsMcpServers ? { runsServers: true } : {}),
+            ...(hello.runsMcpServers && hello.readiness !== undefined ? { serverPrograms: serverProgramsOf(hello.readiness) } : {}),
             ...(hello.updatesOnRequest ? { updatesOnRequest: true } : {}),
             ...(hello.takesNamedRelease ? { takesNamedRelease: true } : {}),
             ...(speaks < protocol ? { behind: true } : {}),
@@ -2383,7 +2428,12 @@ export const makeAgentWorkerPool = (
           if (on === undefined) return fail(status.FAILED_PRECONDITION, 'The worker stream has no hello yet.')
           if (payload.value.reportsSignIn && payload.value.signedIn.every((providerId) => PROVIDER_ID.test(providerId)))
             on.said = { ...on.said, signedIn: [...new Set(payload.value.signedIn)].slice(0, MAX_CAPABILITIES) }
-          if (payload.value.readiness !== undefined) on.said = { ...on.said, readiness: readinessOf(payload.value.readiness) }
+          if (payload.value.readiness !== undefined)
+            on.said = {
+              ...on.said,
+              readiness: readinessOf(payload.value.readiness),
+              ...(on.said.runsServers === true ? { serverPrograms: serverProgramsOf(payload.value.readiness) } : {}),
+            }
           if (payload.value.capacity !== undefined) {
             on.capacity = capacityOf(payload.value.capacity)
             on.accountReserved = payload.value.capacity.accountReserved
@@ -2395,6 +2445,12 @@ export const makeAgentWorkerPool = (
             value: create(AgentWorkerHeartbeatSchema, {
               sequence,
               wantedAgents: slot.said.anyProject === true && run === undefined && !updatingHere ? [...wantedAgents] : [],
+              // Only to one that runs them and has its check, one its workspace set up: what it finds of them is what its
+              // agents are given.
+              wantedServerPrograms:
+                slot.said.runsServers === true && slot.said.signedIn !== undefined && run === undefined && !updatingHere
+                  ? [...wantedPrograms]
+                  : [],
               // On every stream, at work or not: one that loses the workspace's own addresses tries these next.
               relayNames: [...namesAtRelay],
               // And its addresses as they are now: a worker connected at one keeps those the workspace took since (a new
@@ -2846,6 +2902,27 @@ export const makeAgentWorkerPool = (
     connectPreview: previews.connect,
     wantAgents: (ids: ReadonlyArray<string>): void => {
       wantedAgents = [...new Set(ids.filter((id) => PROVIDER_ID.test(id)))].slice(0, MAX_CAPABILITIES)
+    },
+    /**
+     * The programs the workspace's MCP servers start (`npx`, `uvx`, `/usr/local/bin/tool`), never their arguments or
+     * environment, for the workers that run them to find, or install where a package runner is missing: added to those asked
+     * for before, the latest first, as each session's servers are read. A worker that hears none keeps what it found.
+     */
+    wantServerPrograms: (programs: ReadonlyArray<string>): void => {
+      const asked = programs.filter((one) => SERVER_PROGRAM.test(one))
+      if (asked.length === 0) return
+      wantedPrograms = [...new Set([...asked, ...wantedPrograms])].slice(0, MAX_SERVER_PROGRAMS)
+    },
+    /**
+     * Where a connected worker has each program its MCP servers start, as its check last said; null for one that doesn't
+     * run them (an older release). Undefined for one that doesn't look for them, set up by hand, whose programs are its
+     * operator's, and where it isn't connected.
+     */
+    serverPrograms: (workerId: string): ReadonlyArray<WorkerServerProgram> | null | undefined => {
+      const said = latest(workerId)?.said
+      if (said === undefined) return undefined
+      if (said.runsServers !== true) return null
+      return said.signedIn === undefined ? undefined : (said.serverPrograms ?? [])
     },
     /**
      * The workspace's names for its workers at Althar's relay (`w-…`), in the order to try them: each heartbeat's reply carries

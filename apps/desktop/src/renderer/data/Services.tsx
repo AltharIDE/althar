@@ -17,6 +17,7 @@ import type { DesktopChrome } from '../../main/windows/desktop'
 import type { PictureSaved } from '../../main/places/savePicture'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../../main/report/bundle'
 import type { UpdateGlance } from '../../main/updates/updates'
+import type { NotificationsState } from '../../main/attention/notify'
 
 import type { Attached } from '../shared/items/files'
 import type { SlowFrames } from '../shared/window/frames'
@@ -84,6 +85,18 @@ export interface DictationHost {
   readonly onEvent: (listener: (event: unknown) => void) => () => void
 }
 
+/** Whether the system shows Althar's notifications, through the main process (DEV-142), for Settings › Notifications. */
+export interface NotificationsHost {
+  /** As far as the system has said: each notification says whether it was shown, since no system lets Althar ask. */
+  readonly state: () => Promise<NotificationsState>
+  /** Shows a notification now, as Althar's would: what becomes of it says whether they're on. */
+  readonly test: () => Promise<void>
+  /** Opens the system's notification settings; false where there are none to open. */
+  readonly openSettings: () => Promise<boolean>
+  /** Calls `listener` as what the system said changes, until the returned function is called. */
+  readonly onChange: (listener: (state: NotificationsState) => void) => () => void
+}
+
 /** Updates, through the main process (ADR-024): an update ready to install, and restarting into it. */
 export interface UpdateHost {
   /** What the window shows of the update; null where the app doesn't update, as in development. */
@@ -94,6 +107,14 @@ export interface UpdateHost {
   readonly check?: () => Promise<void>
   /** Calls `listener` with the update as it changes, until the returned function is called. */
   readonly onChange: (listener: (glance: unknown) => void) => () => void
+}
+
+/** Keeping this computer awake while work runs: whether the system refused it, for the line beside the setting. */
+export interface AwakeHost {
+  /** Whether the system refused to hold this computer awake when last asked; false until it does. */
+  readonly refused: () => Promise<boolean>
+  /** Calls `listener` as that changes, until the returned function is called. */
+  readonly onRefused: (listener: (refused: boolean) => void) => () => void
 }
 
 /** Quit with work under way (DEV-118): the main process asks what to do, and hears the answer. */
@@ -353,6 +374,8 @@ export interface Host {
   readonly openInWindow: (threadId?: string) => void
   /** Dictation; absent where a page can't dictate. */
   readonly dictation?: DictationHost
+  /** Whether the system shows Althar's notifications, a test, and the system's settings for them; absent where a window can't reach them, as a test's. */
+  readonly notifications?: NotificationsHost
   /**
    * What is on the clipboard, only where it looks like a code host's or
    * tracker's token (`main/clipboard`); null for anything else. Asked only
@@ -361,6 +384,8 @@ export interface Host {
   readonly clipboardToken: () => Promise<string | null>
   /** Updates; absent where the page has no way to them, as the edge's. */
   readonly update?: UpdateHost
+  /** Keeping this computer awake; absent where the page can't say, as a test's. */
+  readonly awake?: AwakeHost
   /** Reports a problem, with what it is about (DEV-61): the window's Report a problem dialog opens. Absent where it can't: nothing offers to then. */
   readonly reportProblem?: (about: ProblemAbout) => void
   /** How the dialog reaches the main process; absent with `reportProblem`. */

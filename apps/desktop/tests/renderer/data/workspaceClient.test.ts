@@ -9,6 +9,7 @@ import {
   type ConnectionInfo,
   type DomMessagePort,
   emitterPort,
+  pairedCallsOf,
   serverProtocol,
   socketCallsOf,
 } from '@althar/contracts'
@@ -18,7 +19,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { waitFor } from '@althar/testing'
 import { home as homeSnapshot } from '../../fixtures'
-import { canCall, connect, workspaceLacksCall } from '../../../src/renderer/data/client'
+import { canCall, connect, goalsSetBy, workspaceLacksCall } from '../../../src/renderer/data/client'
 
 const identity: ClientIdentity = {
   workspaceId: `home_${'1'.repeat(32)}`,
@@ -98,6 +99,30 @@ it('fails closed for a changed workspace, actor, device, authority, API or check
     const at = await server(reply)
     await expect(connect(at.port, identity)).rejects.toBeDefined()
     expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
+  }
+})
+
+it('on a workspace that took this window as its owner, makes the person’s calls and keeps back its computer’s own', async () => {
+  const person = { ...identity, role: 'paired_device' as const }
+  const at = await server({ ...info, identity: person, calls: pairedCallsOf(true), has: [...Api.requests.keys()] })
+  const client = await connect(at.port, person)
+  try {
+    for (const tag of ['Answer', 'AnswerQuestion', 'Ship', 'Push', 'Merge', 'TurnOnAutomation', 'SetThreadGoal'])
+      expect(canCall(client, tag)).toBe(true)
+    // A goal it sets is the person's, as the workspace keeps it.
+    expect(goalsSetBy(client)).toBe('person')
+    await expect(client.listEditors()).rejects.toMatchObject({ reason: 'WorkspaceKeeps', detail: 'ListEditors' })
+    expect(at.called.mock.calls).toEqual([['GetConnectionInfo']])
+  } finally {
+    await client.close()
+  }
+  // Main saw a socket and the workspace says the person's device, or the other way round: neither is taken.
+  for (const [expected, said] of [
+    [identity, person],
+    [person, identity],
+  ] as const) {
+    const other = await server({ ...info, identity: said })
+    await expect(connect(other.port, expected)).rejects.toBeDefined()
   }
 })
 

@@ -225,6 +225,8 @@ const newerWorker = (options: { readonly keepsFolders?: boolean } = {}) => {
     connect: () => assert.fail('No transport fixture needed'),
     connectPreview: () => assert.fail('No transport fixture needed'),
     wantAgents: () => {},
+    wantServerPrograms: () => {},
+    serverPrograms: () => undefined,
     relayNames: () => {},
     homeAddresses: () => {},
     keepRuns: (handlers) => {

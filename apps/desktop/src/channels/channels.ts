@@ -31,6 +31,7 @@ import type { CanvasTarget } from '../main/canvases/views'
 import type { PictureSaved } from '../main/places/savePicture'
 import type { DesktopChrome } from '../main/windows/desktop'
 import type { SpeechMessage } from '../main/system/dictation'
+import type { NotificationsState } from '../main/attention/notify'
 import type { QuitAnswer, QuitQuestion } from '../main/quit/quitWork'
 import type { Opened, ReportChoices, ReportContext, ReportPreview, Sent } from '../main/report/bundle'
 import type { UpdateGlance } from '../main/updates/updates'
@@ -159,6 +160,8 @@ export interface Asks {
   'althar:preferences': () => AppPreferences
   'althar:set-preference': (key: PreferenceKey, value: AppPreferences[PreferenceKey]) => AppPreferences
   'althar:claim-homes-experimental': () => boolean
+  /** Whether the system refused to keep this computer awake when last asked, said beside the setting (attention/awake.ts). */
+  'althar:awake-refused': () => boolean
   /** A feature flag turned on or off, from the Feature flags menu: answered only in a build from source (featureFlags.ts). */
   'althar:set-feature-flag': (flag: FeatureFlag, on: boolean) => FeatureFlags
   'althar:app-icon': () => string | null
@@ -175,6 +178,11 @@ export interface Asks {
   'althar:update-check': () => void
   'althar:edge': () => { readonly place: string; readonly notch: boolean; readonly platform: string; readonly tray: boolean } | null
   'althar:set-edge': (place: string) => void
+
+  // Notifications, for Settings (attention/attention.ts): whether the system shows them, a test, and its settings for them.
+  'althar:notifications-state': () => NotificationsState
+  'althar:notifications-test': () => void
+  'althar:notifications-settings': () => boolean
 
   // Dictation (dictation.ts).
   'althar:dictation-state': () => DictationState
@@ -287,10 +295,14 @@ export interface Tells {
   'althar:report': () => void
   'althar:quit-ask': (question: QuitQuestion | null) => void
   'althar:update': (glance: UpdateGlance) => void
+  /** Whether the system refused to keep this computer awake, as that changes. */
+  'althar:awake-refused': (refused: boolean) => void
   /** The feature flags, as one changed in any window (featureFlags.ts): a build from source's only. */
   'althar:feature-flags': (flags: FeatureFlags) => void
   /** How the speech model's download goes, as the speech process says it. */
   'althar:dictation': (event: SpeechMessage) => void
+  /** Whether the system shows Althar's notifications, as a notification says it changed. */
+  'althar:notifications': (state: NotificationsState) => void
   /** Whether the pointer is on the island. */
   'althar:edge-pointed': (on: boolean) => void
   'althar:computer-state': (state: ComputerState) => void

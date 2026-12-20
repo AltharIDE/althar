@@ -25,6 +25,7 @@ const issue = (overrides: Record<string, unknown> = {}) => ({
   priority: 2,
   priorityLabel: 'High',
   updatedAt: '2026-10-01T08:00:00.000Z',
+  createdAt: '2026-09-24T13:45:10.000Z',
   state: { name: 'In Progress', type: 'started' },
   assignee: { id: 'u1', name: 'You Person', displayName: 'you' },
   labels: { nodes: [{ name: 'payments' }] },
@@ -104,6 +105,7 @@ describe('Linear', () => {
         labels: ['payments'],
         container: 'Meridian',
         updatedAt: '2026-10-01T08:00:00.000Z',
+        createdAt: '2026-09-24T13:45:10.000Z',
         project: null,
         milestone: null,
         cycle: null,
@@ -112,6 +114,7 @@ describe('Linear', () => {
         estimate: null,
       })
       assert.deepStrictEqual(variablesOf(sent[0]), { id: 'MER-231' })
+      assert.match(JSON.stringify(sent[0]?.body), /updatedAt createdAt/)
       // A key as typed is Linear's own, upper-cased; anything else, such as a UUID, goes as it is.
       yield* tracker.issue('mer-231')
       yield* tracker.issue('5f1c2b3a-6d4e-4f00-8a11-0000000000e7')
