@@ -22,7 +22,7 @@ const SHOTS = [
   ['c-open', 'direction=c&crowd=some&open=th_hiring'],
   ['c-many', 'direction=c&crowd=many&open='],
   ['d-page', 'direction=d&crowd=some&open='],
-  ['d-open', 'direction=d&crowd=some&open=th_launch'],
+  ['d-open', 'direction=d&crowd=some&open=th_hiring'],
   ['a-dark', 'direction=a&crowd=some&open=&theme=dark'],
   ['b-dark', 'direction=b&crowd=some&open=&theme=dark'],
   ['c-dark', 'direction=c&crowd=some&open=&theme=dark'],

@@ -4,6 +4,7 @@ import { CaptainsDirection } from './CaptainsDirection.tsx'
 import { CoordinatorDirection } from './CoordinatorDirection.tsx'
 import { useLab } from './state.ts'
 import { ThreadsDirection } from './ThreadsDirection.tsx'
+import { WhereDirection } from './WhereDirection.tsx'
 import s from './LabThreads.module.css'
 
 /*
@@ -25,7 +26,7 @@ export function LabThreads({ projectId, onTask }: { projectId: string; onTask: (
       ) : direction === 'b' ? (
         <CaptainsDirection projectId={projectId} onTask={onTask} />
       ) : (
-        <div data-direction={direction}>{direction}</div>
+        <WhereDirection onTask={onTask} />
       )}
     </div>
   )

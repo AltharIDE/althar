@@ -15,7 +15,7 @@ export const CROWDS = ['some', 'many', 'none'] as const
 export type Crowd = (typeof CROWDS)[number]
 
 /** What each direction calls the view, in the project's header. */
-export const TAB: Record<Direction, string> = { a: 'Threads', b: 'Captains', c: 'Threads', d: 'Threads' }
+export const TAB: Record<Direction, string> = { a: 'Threads', b: 'Captains', c: 'Threads', d: 'Project' }
 
 export const NAMES: Record<Direction, string> = {
   a: 'Threads',

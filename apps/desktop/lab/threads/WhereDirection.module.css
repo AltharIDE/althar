@@ -1,0 +1,265 @@
+/* The document: every thread's page as one, down the middle. */
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.page {
+  width: min(680px, 100% - 48px);
+  margin: 0 auto;
+  padding: 32px 0 64px;
+}
+.pageTitle {
+  margin: 0 0 20px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--t-1);
+}
+.none {
+  max-width: 520px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--t-3);
+}
+
+/* what changed since the person last looked */
+.since {
+  margin-bottom: 28px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--n-1);
+  box-shadow:
+    0 0 0 1px var(--line),
+    var(--lift-card);
+}
+.sinceTitle {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+.sinceList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.sinceList li + li {
+  margin-top: 5px;
+}
+.sinceName {
+  font-weight: 600;
+  color: var(--t-1);
+}
+.sinceName:hover {
+  text-decoration: underline;
+}
+.sinceText {
+  color: var(--t-2);
+}
+.sinceYours {
+  color: var(--signal-ink);
+}
+
+/* a thread's entry */
+.entry {
+  padding: 18px 0 20px;
+  border-top: 1px solid var(--line);
+}
+.entryHead {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.entryTitle {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.entryTitle button:hover {
+  text-decoration: underline;
+}
+.standing {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--t-4);
+}
+.standing[data-standing='yours'] {
+  color: var(--signal-ink);
+}
+.standing[data-standing='working'] {
+  color: var(--live);
+}
+.at {
+  margin: 0 0 10px;
+  font-family: var(--font-prose);
+  font-size: var(--prose-size);
+  line-height: var(--prose-lh);
+  color: var(--t-1);
+}
+.facts {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.facts dt {
+  font-weight: 600;
+  color: var(--t-4);
+}
+.facts dd {
+  margin: 0;
+  color: var(--t-2);
+}
+.facts .yours {
+  color: var(--signal-ink);
+}
+.entryMade {
+  margin-top: 12px;
+}
+
+/* those at rest, a line each */
+.resting {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.restingTitle {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+.restingList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.restingList li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 3px 0;
+  font-size: 12.5px;
+}
+.restingName {
+  flex: none;
+  font-weight: 500;
+  color: var(--t-2);
+}
+.restingName:hover {
+  color: var(--t-1);
+  text-decoration: underline;
+}
+.restingAt {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-3);
+}
+
+/* A thread open: its bar with the switch between its faces, then the face. */
+.open {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 0 16px 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.barGap {
+  flex: 1;
+}
+.pageFace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.pageScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.kept {
+  margin: 0 0 18px;
+  font-size: 11.5px;
+  color: var(--t-4);
+}
+.part + .part {
+  margin-top: 22px;
+}
+.partName {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-3);
+}
+.partText,
+.editable {
+  margin: 0;
+  font-family: var(--font-prose);
+  font-size: var(--prose-size);
+  line-height: var(--prose-lh);
+  color: var(--t-1);
+}
+.editable {
+  display: block;
+  width: calc(100% + 16px);
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+  text-align: left;
+}
+.editable:hover {
+  background: var(--hover-paper);
+}
+.partList {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--t-1);
+}
+.was {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.was li {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.wasWhen {
+  color: var(--t-4);
+}
+.wasText {
+  color: var(--t-3);
+}
+.dock {
+  width: min(680px, 100% - 48px);
+  margin: 0 auto;
+  padding: 10px 0 16px;
+}

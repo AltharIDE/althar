@@ -63,6 +63,10 @@ export interface LabThread {
   readonly made: ReadonlyArray<Made>
   /** Minutes since where it's at was last rewritten. */
   readonly kept: number
+  /** What changed in it lately, as a catch-up says it; null where nothing did. */
+  readonly news?: string
+  /** What it said where it was at before, newest first: minutes ago, and the words. */
+  readonly was?: ReadonlyArray<readonly [number, string]>
   readonly items: () => ReadonlyArray<ThreadItem>
 }
 
@@ -96,6 +100,14 @@ export const THREADS: ReadonlyArray<LabThread> = [
     standing: 'yours',
     last: 38,
     kept: 38,
+    news: 'Wrote three hero lines for the site, and waits on your pick.',
+    was: [
+      [
+        2 * 24 * 60,
+        'The plan is set; a task makes the site’s gallery from the app as it is today. A post of what shipped goes out each Friday.',
+      ],
+      [6 * 24 * 60, 'A plan for 1.0: Show HN on Tuesday 13 January, then X and Product Hunt; for people running agents by hand.'],
+    ],
     at: 'The plan for 1.0 in January is set: Show HN on the 13th, then X and Product Hunt. Three hero lines for the site are ready.',
     next: 'Your pick of the hero line, then the site’s copy follows it.',
     decided: [
@@ -173,6 +185,11 @@ export const THREADS: ReadonlyArray<LabThread> = [
     standing: 'working',
     last: 3,
     kept: 26 * 60,
+    news: '18 more applied since Tuesday; it’s reading their portfolios now.',
+    was: [
+      [5 * 24 * 60, '23 applied; the take-home brief is next.'],
+      [9 * 24 * 60, 'Posted on three boards: one designer, contract to hire.'],
+    ],
     at: '41 applied; 9 on the shortlist. The take-home brief is drafted.',
     next: 'Read the last 14 portfolios, then send you the shortlist.',
     decided: ['One designer, contract to hire', 'A paid take-home, half a day'],
@@ -197,6 +214,7 @@ export const THREADS: ReadonlyArray<LabThread> = [
     standing: 'idle',
     last: 6 * 60,
     kept: 6 * 60,
+    news: 'Three more ask for Linux; an SSH bug went in as an issue.',
     at: 'This week: three ask for Linux, two for a team plan, one bug with SSH workers (filed).',
     next: 'Tomorrow at 8:00, the next morning’s read.',
     decided: ['Read Discord and GitHub issues each morning', 'Bugs become issues; wishes stay here'],
@@ -223,6 +241,7 @@ export const THREADS: ReadonlyArray<LabThread> = [
     standing: 'idle',
     last: 6 * 24 * 60,
     kept: 6 * 24 * 60,
+    was: [[14 * 24 * 60, 'Four directions for a Christmas icon, in an artifact.']],
     at: 'The Christmas icon ships with 0.14. The app icon stays as it is until after the launch.',
     next: null,
     decided: ['Christmas icon: direction 2, snow on the mark', 'The wordmark stays'],
