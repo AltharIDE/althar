@@ -11,6 +11,20 @@ althar-kit = { path = "../kit" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
+# A date a story gives (`$date`), read as the kit's clock reads it.
+jiff.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+
+[features]
+# A part still being written, behind its porter's own switch, so the area everyone else builds keeps compiling
+# (crates/kit/PORTING.md, "Rules"), and the switch taken off once it compiles. Nothing is ever left behind one.
+wip-issue = []
+wip-issue-draft = []
+wip-task-launch = []
+wip-automation-card = []
+wip-cards = []
+wip-offers = []

@@ -49,4 +49,12 @@ outputs = ["dep:althar-kit-outputs", "reads"]
 browser = ["dep:althar-kit-browser"]
 chrome = ["dep:althar-kit-chrome"]
 setup = ["dep:althar-kit-setup", "reads"]
+# The coordinator's parts while they are ported, each group behind its porter's switch (crates/kit/PORTING.md, "Rules"),
+# so a group half-written doesn't break another's build. Each comes off once its group compiles.
+wip-coordinator-issue = ["coordinator", "althar-kit-coordinator/wip-issue"]
+wip-coordinator-issue-draft = ["coordinator", "althar-kit-coordinator/wip-issue-draft"]
+wip-coordinator-task-launch = ["coordinator", "althar-kit-coordinator/wip-task-launch"]
+wip-coordinator-automation-card = ["coordinator", "althar-kit-coordinator/wip-automation-card"]
+wip-coordinator-cards = ["coordinator", "althar-kit-coordinator/wip-cards"]
+wip-coordinator-offers = ["coordinator", "althar-kit-coordinator/wip-offers"]
 screens = ["dep:althar-kit-screens", "reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup"]
