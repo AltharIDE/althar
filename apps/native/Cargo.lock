@@ -279,24 +279,10 @@ name = "althar-gallery"
 version = "0.0.0"
 dependencies = [
  "althar-kit",
- "althar-kit-board",
- "althar-kit-browser",
- "althar-kit-chrome",
- "althar-kit-composer",
- "althar-kit-coordinator",
- "althar-kit-dock",
- "althar-kit-files",
- "althar-kit-home",
- "althar-kit-outputs",
- "althar-kit-reads",
- "althar-kit-screens",
- "althar-kit-setup",
- "althar-kit-thread",
  "althar-tokens",
  "anyhow",
  "gpui-kit",
  "image",
- "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
@@ -306,160 +292,6 @@ name = "althar-kit"
 version = "0.0.0"
 dependencies = [
  "althar-tokens",
- "althar-words",
- "gpui-kit",
- "image",
- "irosashi",
- "jiff 1.1.1",
- "qrcodegen",
- "serde",
- "serde_json",
- "url",
-]
-
-[[package]]
-name = "althar-kit-board"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-browser"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-chrome"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-composer"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-coordinator"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-dock"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-files"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-kit-reads",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-home"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-outputs"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-kit-reads",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-reads"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-screens"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-kit-board",
- "althar-kit-browser",
- "althar-kit-chrome",
- "althar-kit-composer",
- "althar-kit-coordinator",
- "althar-kit-dock",
- "althar-kit-files",
- "althar-kit-home",
- "althar-kit-outputs",
- "althar-kit-reads",
- "althar-kit-setup",
- "althar-kit-thread",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-setup"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-kit-reads",
- "althar-tokens",
- "althar-words",
- "gpui-kit",
-]
-
-[[package]]
-name = "althar-kit-thread"
-version = "0.0.0"
-dependencies = [
- "althar-kit",
- "althar-kit-reads",
- "althar-tokens",
- "althar-words",
  "gpui-kit",
 ]
 
@@ -2096,20 +1928,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
-]
-
-[[package]]
-name = "ferroni"
-version = "2.9.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "052c4bfb36aac0fe1f4bdbab276e14c9eca89067e598ecd0331a8684cbc21df6"
-dependencies = [
- "aho-corasick",
- "bitflags 2.13.2",
- "memchr",
- "regex-automata",
- "regex-syntax",
- "smallvec",
 ]
 
 [[package]]
@@ -4117,19 +3935,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 
 [[package]]
-name = "irosashi"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "505d4e5d4496ddf47bd54aa4cd5ea14765d69aa9daff049ecdcdb689c47b92bd"
-dependencies = [
- "bitflags 2.13.2",
- "ferroni",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "is-docker"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5979,12 +5784,6 @@ checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
 dependencies = [
  "bytemuck",
 ]
-
-[[package]]
-name = "qrcodegen"
-version = "1.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
 
 [[package]]
 name = "quick-error"

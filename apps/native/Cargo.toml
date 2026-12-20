@@ -16,6 +16,8 @@ anyhow = "1"
 futures-lite = "=2.7.0"
 gpui-kit = "=1.0.0"
 indexmap = "=2.15.0"
+# Instants and time zones: the kit's clock (`althar_kit::clock`), and a story's dates.
+jiff = { version = "=1.1.1", features = ["serde"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 # Floats read exactly, as JavaScript reads them (serde_json's quicker way is a bit off for about one in twelve); and
 # unbounded depth: the contract's wire checks its own limit (64 values deep) as it reads, deeper than serde_json's own.
@@ -35,3 +37,7 @@ gpui_renderer_wgpu = { path = "vendor/gpui_renderer_wgpu" }
 strip = true
 # Only the workspace's own crates build incrementally; dependencies are built once.
 incremental = true
+# The vendored GPUI is a path dependency, which Cargo would build incrementally too: its caches ran to gigabytes for
+# every feature set the gallery and the app build it with. It changes only when a patch does.
+[profile.release.package."*"]
+incremental = false

@@ -1,0 +1,769 @@
+//! The window (the renderer's `shared/window` and its router): the projects open as tabs, the screen on show, the
+//! screens kept hidden behind it as they were, the place opening while its screen is read (the screen before stays,
+//! then an outline of the new one from 150 ms, for at least 300 ms), and a task read ahead as the person reaches for it
+//! (`data/intent.ts`).
+//!
+//! Each place is on a workspace, and the window has the workspaces the app keeps (`Workspaces`): the place asked for
+//! shows as its workspace stands. Opening, it says it is; connected, its screens; reconnecting, its screens as they
+//! were, saying so; and where it couldn't open or stopped, why, with what the person can do (`Ask`), which the app
+//! does.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use althar_client::{NotMoved, Standing, Stop, Workspaces};
+use althar_store::wire::CollectionKey;
+use althar_words::words;
+use futures_lite::future::{BoxedLocal, FutureExt};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    AnyView, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TestSupportExt, Window, div, px,
+};
+
+use super::style::{self, BAR, EDGE, GAP, colour, theme};
+use super::{BoardScreen, Goes, Going, HomeScreen, Live, ThreadScreen};
+use crate::models::home::name_of;
+use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+
+/// What the person asks of a workspace that couldn't open or stopped, which the app does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Open it again: connect again, or, where another Althar had the profile, have the runtime try it again.
+    TryAgain(String),
+    /// Show the copy of its data from before an update that couldn't move it.
+    ShowBackup(String),
+}
+
+/// A screen the window keeps.
+#[derive(Clone)]
+pub enum Screen {
+    Home(Entity<HomeScreen>),
+    Board(Entity<BoardScreen>),
+    Thread(Entity<ThreadScreen>),
+}
+
+impl Screen {
+    fn ready(&self, cx: &App) -> bool {
+        match self {
+            Screen::Home(home) => home.read(cx).ready(),
+            Screen::Board(board) => board.read(cx).ready(),
+            Screen::Thread(thread) => thread.read(cx).ready(),
+        }
+    }
+
+    fn set_shown(&self, shown: bool, cx: &mut App) {
+        match self {
+            Screen::Home(home) => home.update(cx, |home, cx| home.set_shown(shown, cx)),
+            Screen::Board(board) => board.update(cx, |board, cx| board.set_shown(shown, cx)),
+            Screen::Thread(thread) => thread.update(cx, |thread, cx| thread.set_shown(shown, cx)),
+        }
+    }
+
+    fn view(&self) -> AnyView {
+        match self {
+            Screen::Home(home) => home.clone().into(),
+            Screen::Board(board) => board.clone().into(),
+            Screen::Thread(thread) => thread.clone().into(),
+        }
+    }
+}
+
+/// Which of the person's ways of reaching for a place: each rests apart, so one moving on leaves the other's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Pointer,
+    Focus,
+}
+
+/// What the window does once, when it comes to it.
+type Then = Box<dyn FnOnce(&mut App)>;
+
+/// Who does what the person asks of a workspace.
+type Asks = Rc<dyn Fn(Ask, &mut App)>;
+
+pub struct WindowView {
+    workspaces: Rc<Workspaces>,
+    /// Each workspace whose store is open, said changed as it moves.
+    lives: HashMap<String, (Entity<Live>, Subscription)>,
+    navigator: Navigator,
+    /// The screens made, by their key: those kept, the one opening, and the one read ahead.
+    screens: HashMap<String, Screen>,
+    /// Which made screens are told they show, so each is told once as that changes.
+    shown: HashMap<String, bool>,
+    /// Each made screen, heard as it changes: the one opening may show now, and the first may be drawn.
+    observing: HashMap<String, Subscription>,
+    pointer: Resting,
+    focus: Resting,
+    shows: Shows,
+    goes: Goes,
+    asks: Option<Asks>,
+    started: Instant,
+    /// Once the first screen shows as itself: what the window says then, once.
+    first_screen: Option<Then>,
+    looking: Option<Task<()>>,
+    /// The window's listener on the workspaces, and what hears it on this thread.
+    hearing: u64,
+    _hearing: Task<()>,
+}
+
+impl WindowView {
+    pub fn new(workspaces: Rc<Workspaces>, cx: &mut Context<WindowView>) -> WindowView {
+        let me = cx.entity().downgrade();
+        let goes = Goes::new(move |going, cx| {
+            let _ = me.update(cx, |this, cx| this.going(going, cx));
+        });
+        // A workspace moves from inside whatever the app was doing: heard once that is over, on this thread.
+        let (moved, heard) = async_channel::unbounded::<String>();
+        let hearing = workspaces.subscribe(move |id| {
+            let _ = moved.try_send(id.to_owned());
+        });
+        let _hearing = cx.spawn(async move |this, cx| {
+            while let Ok(id) = heard.recv().await {
+                if this
+                    .update(cx, |this, cx| this.workspace_moved(&id, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let mut window = WindowView {
+            workspaces: workspaces.clone(),
+            lives: HashMap::new(),
+            navigator: Navigator::new(),
+            screens: HashMap::new(),
+            shown: HashMap::new(),
+            observing: HashMap::new(),
+            pointer: Resting::default(),
+            focus: Resting::default(),
+            shows: Shows::Screen,
+            goes,
+            asks: None,
+            started: cx.background_executor().now(),
+            first_screen: None,
+            looking: None,
+            hearing,
+            _hearing,
+        };
+        for id in workspaces.ids() {
+            window.workspace_moved(&id, cx);
+        }
+        window
+    }
+
+    /// What to do once the first screen shows as itself.
+    pub fn on_first_screen(&mut self, then: impl FnOnce(&mut App) + 'static) {
+        self.first_screen = Some(Box::new(then));
+    }
+
+    /// Who does what the person asks of a workspace that couldn't open.
+    pub fn on_ask(&mut self, asks: impl Fn(Ask, &mut App) + 'static) {
+        self.asks = Some(Rc::new(asks));
+    }
+
+    /// The store of the workspace the place asked for is on, once it is open.
+    pub fn live(&self) -> Option<&Entity<Live>> {
+        self.live_of(&self.navigator.asked().workspace)
+    }
+
+    fn live_of(&self, workspace: &str) -> Option<&Entity<Live>> {
+        self.lives.get(workspace).map(|(live, _)| live)
+    }
+
+    pub fn navigator(&self) -> &Navigator {
+        &self.navigator
+    }
+
+    pub fn workspaces(&self) -> &Rc<Workspaces> {
+        &self.workspaces
+    }
+
+    fn now(&self, cx: &App) -> u64 {
+        cx.background_executor()
+            .now()
+            .saturating_duration_since(self.started)
+            .as_millis() as u64
+    }
+
+    /// A workspace moved: its store, newly open, is heard, and what waits on it is made.
+    fn workspace_moved(&mut self, id: &str, cx: &mut Context<WindowView>) {
+        if !self.lives.contains_key(id)
+            && let Some(workspace) = self.workspaces.workspace(id)
+        {
+            let live = Live::new(workspace, cx);
+            let observing = cx.observe(&live, |this: &mut WindowView, _, cx| this.moved(cx));
+            self.lives.insert(id.to_owned(), (live, observing));
+            self.sync(cx);
+            self.moved(cx);
+        }
+        cx.notify();
+    }
+
+    /// Goes to a place: shown at once where its screen is ready, else once it is, the screen before staying meanwhile
+    /// and its outline showing from its time. A place on a workspace not open yet opens once it is.
+    pub fn go(&mut self, place: Place, cx: &mut Context<WindowView>) {
+        let Some(key) = key_of(&place) else {
+            // Settings, a new project, a page and Althar's own tab are wave 2's and later screens.
+            return;
+        };
+        let ready = match self.screen(&key, &place, cx) {
+            Some(screen) => {
+                screen.set_shown(true, cx);
+                self.shown.insert(key, true);
+                screen.ready(cx)
+            }
+            None => false,
+        };
+        let now = self.now(cx);
+        self.navigator.go(place, now, ready);
+        if self.navigator.opening() {
+            self.shows = Shows::Before;
+            self.look(cx);
+        } else {
+            self.shows = Shows::Screen;
+        }
+        self.sync(cx);
+        cx.notify();
+    }
+
+    /// The screen of the place asked for, where it is made.
+    pub fn asked_screen(&self) -> Option<&Screen> {
+        key_of(self.navigator.asked()).and_then(|key| self.screens.get(&key))
+    }
+
+    /// The task's conversation on show, where one is.
+    pub fn shown_thread(&self) -> Option<Entity<ThreadScreen>> {
+        let shown = self.navigator.shown()?;
+        match self.screens.get(shown)? {
+            Screen::Thread(thread) => Some(thread.clone()),
+            _ => None,
+        }
+    }
+
+    /// Nothing moves: no place opening, the store reading nothing, and the conversation on show reading no earlier
+    /// page. What a test waits for before it measures.
+    pub fn still(&self, cx: &App) -> bool {
+        let Some(live) = self.live() else {
+            return false;
+        };
+        let busy = live.read(cx).workspace().synced().busy();
+        !self.navigator.opening()
+            && !busy.gathering
+            && !busy.reading
+            && self
+                .shown_thread()
+                .is_none_or(|thread| !thread.read(cx).reading_earlier())
+    }
+
+    fn going(&mut self, going: Going, cx: &mut Context<WindowView>) {
+        match going {
+            Going::To(place) => self.go(place, cx),
+            Going::Rests(place) => self.rests(Reach::Pointer, place, cx),
+            Going::Pressed(place) => self.pressed(place, cx),
+            Going::Focused(place) => self.rests(Reach::Focus, Some(place), cx),
+            Going::FocusLeft(place) => {
+                if let Some(key) = key_of(&place) {
+                    self.focus.leave(&key);
+                }
+            }
+            Going::LeaveHomeChat(workspace) => self.navigator.leave_home_chat(&workspace),
+        }
+    }
+
+    fn resting(&mut self, reach: Reach) -> &mut Resting {
+        match reach {
+            Reach::Pointer => &mut self.pointer,
+            Reach::Focus => &mut self.focus,
+        }
+    }
+
+    /// The pointer or the focus rests on a place: once it stays there for `REST`, its task is read; once read, if it
+    /// still rests there, its screen is made ahead, hidden, so the click shows it as a kept one shows again. A screen
+    /// kept already is read all the same: it may be out of date.
+    fn rests(&mut self, reach: Reach, place: Option<Place>, cx: &mut Context<WindowView>) {
+        let key = place.as_ref().and_then(key_of);
+        let Some(rest) = self.resting(reach).settle(key.as_deref()) else {
+            return;
+        };
+        let (Some(place), Some(key)) = (place, key) else {
+            return;
+        };
+        let timer = cx.background_executor().timer(Duration::from_millis(REST));
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let read = this.update(cx, |this, cx| {
+                this.resting(reach)
+                    .still(&key, rest)
+                    .then(|| this.read_ahead(&place, cx))
+                    .flatten()
+            });
+            let Ok(Some(read)) = read else {
+                return;
+            };
+            read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.resting(reach).still(&key, rest)
+                    && this.lives.contains_key(&place.workspace)
+                {
+                    this.navigator.prepare(&place);
+                    this.sync(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The pointer presses on a place: its task is read at once, its click on its way, and not again as the pointer
+    /// goes on resting there. Its screen isn't made ahead: the click follows too soon for that.
+    fn pressed(&mut self, place: Place, cx: &mut Context<WindowView>) {
+        let Some(key) = key_of(&place) else {
+            return;
+        };
+        self.pointer.press(&key);
+        if let Some(read) = self.read_ahead(&place, cx) {
+            cx.spawn(async move |_, _| read.await).detach();
+        }
+    }
+
+    /// Reads a task's thread ahead: held until read, then let go, the store keeping it. Only a task's: nothing else
+    /// is read ahead.
+    fn read_ahead(&self, place: &Place, cx: &App) -> Option<BoxedLocal<()>> {
+        let At::Thread { thread_id } = &place.at else {
+            return None;
+        };
+        let workspace = self.live_of(&place.workspace)?.read(cx).workspace().clone();
+        let key = CollectionKey::items(thread_id.clone());
+        let hold = workspace.synced().hold(key.clone());
+        Some(
+            async move {
+                hold.await;
+                workspace.synced().release(&key);
+            }
+            .boxed_local(),
+        )
+    }
+
+    /// The store moved, or a screen with it: a place opening may show now, and the first screen may be drawn.
+    fn moved(&mut self, cx: &mut Context<WindowView>) {
+        if self.navigator.opening() {
+            self.look(cx);
+        }
+        self.first_screen(cx);
+    }
+
+    fn look(&mut self, cx: &mut Context<WindowView>) {
+        let ready = self.asked_screen().is_some_and(|screen| screen.ready(cx));
+        let now = self.now(cx);
+        let shows = self.navigator.look(now, ready);
+        if shows != self.shows {
+            self.shows = shows;
+            cx.notify();
+        }
+        if shows == Shows::Screen {
+            self.sync(cx);
+        }
+        self.looking = self.navigator.next_look(now, ready).map(|at| {
+            let timer = cx
+                .background_executor()
+                .timer(Duration::from_millis(at.saturating_sub(now)));
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                let _ = this.update(cx, |this, cx| this.look(cx));
+            })
+        });
+    }
+
+    fn first_screen(&mut self, cx: &mut Context<WindowView>) {
+        if self.first_screen.is_none() || self.navigator.opening() {
+            return;
+        }
+        let shown = self
+            .navigator
+            .shown()
+            .and_then(|key| self.screens.get(key))
+            .is_some_and(|screen| screen.ready(cx));
+        if shown && let Some(then) = self.first_screen.take() {
+            cx.defer(then);
+        }
+    }
+
+    /// The screen of a place, made the first time it is asked for; none while its workspace's store isn't open.
+    fn screen(&mut self, key: &str, place: &Place, cx: &mut Context<WindowView>) -> Option<Screen> {
+        if let Some(screen) = self.screens.get(key) {
+            return Some(screen.clone());
+        }
+        let live = self.live_of(&place.workspace)?.clone();
+        let goes = self.goes.clone();
+        let screen = match &place.at {
+            At::Project { project_id, .. } => {
+                let project_id = project_id.clone();
+                Screen::Board(cx.new(|cx| BoardScreen::new(project_id, live, goes, cx)))
+            }
+            At::Thread { thread_id } => {
+                let thread_id = thread_id.clone();
+                Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
+            }
+            _ => Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, cx))),
+        };
+        let observing = match &screen {
+            Screen::Home(home) => cx.observe(home, |this: &mut WindowView, _, cx| this.moved(cx)),
+            Screen::Board(board) => {
+                cx.observe(board, |this: &mut WindowView, _, cx| this.moved(cx))
+            }
+            Screen::Thread(thread) => {
+                cx.observe(thread, |this: &mut WindowView, _, cx| this.moved(cx))
+            }
+        };
+        self.screens.insert(key.to_owned(), screen.clone());
+        self.shown.insert(key.to_owned(), false);
+        self.observing.insert(key.to_owned(), observing);
+        Some(screen)
+    }
+
+    /// Makes the screens kept, opening and read ahead whose workspace is open, lets go of the others, and tells each
+    /// whether it shows: the one on show, and the one opening, which reads what it shows meanwhile.
+    fn sync(&mut self, cx: &mut Context<WindowView>) {
+        let mut wanted: Vec<(String, Place)> = self
+            .navigator
+            .kept()
+            .screens()
+            .iter()
+            .map(|kept| (kept.key.clone(), kept.place.clone()))
+            .collect();
+        if let Some(ahead) = self.navigator.kept().ahead() {
+            wanted.push((ahead.key.clone(), ahead.place.clone()));
+        }
+        let asked = self.navigator.asked().clone();
+        let asked_key = key_of(&asked);
+        if let Some(key) = &asked_key {
+            wanted.push((key.clone(), asked));
+        }
+        for (key, place) in &wanted {
+            self.screen(key, place, cx);
+        }
+        self.screens
+            .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        self.shown
+            .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        self.observing
+            .retain(|key, _| wanted.iter().any(|(one, _)| one == key));
+        let shown = self.navigator.shown().map(str::to_owned);
+        let opening = self.navigator.opening();
+        let screens: Vec<(String, Screen)> = self
+            .screens
+            .iter()
+            .map(|(key, screen)| (key.clone(), screen.clone()))
+            .collect();
+        for (key, screen) in screens {
+            let shows = shown.as_deref() == Some(key.as_str())
+                || (opening && asked_key.as_deref() == Some(key.as_str()));
+            if self.shown.get(&key) != Some(&shows) {
+                self.shown.insert(key, shows);
+                screen.set_shown(shows, cx);
+            }
+        }
+        self.first_screen(cx);
+    }
+
+    fn tab(&self, id: String, label: String, place: Place, on: bool) -> impl IntoElement + use<> {
+        let theme = theme();
+        let goes = self.goes.clone();
+        div()
+            .id(SharedString::from(id))
+            .role(Role::Tab)
+            .aria_label(SharedString::from(label.clone()))
+            .on_click(move |_, _, cx| goes.go(place.clone(), cx))
+            .px(px(EDGE))
+            .h_full()
+            .flex()
+            .items_center()
+            .text_size(style::text())
+            .font_weight(if on {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_color(colour(if on { theme.t_1 } else { theme.t_2 }))
+            .when(on, |tab| tab.bg(colour(theme.paper)))
+            .child(SharedString::from(label))
+            .test_support()
+    }
+
+    fn tabs(&self, cx: &App) -> impl IntoElement + use<> {
+        let theme = theme();
+        let asked = self.navigator.asked();
+        let workspace = asked.workspace.clone();
+        let home_on = matches!(asked.at, At::Home { .. });
+        // Home opens on the chat it had open, until it lets that go.
+        let home = Place::on(
+            workspace.clone(),
+            At::Home {
+                chat: self.navigator.home_chat(&workspace).map(str::to_owned),
+            },
+        );
+        let mut tabs = vec![
+            self.tab(
+                "tab-home".to_owned(),
+                words().kit.chrome.project_tabs.home.to_owned(),
+                home,
+                home_on,
+            )
+            .into_any_element(),
+        ];
+        for tab in self.navigator.tabs() {
+            let Some(project_id) = tab.project_id() else {
+                continue;
+            };
+            let name = self
+                .live_of(&tab.workspace)
+                .and_then(|live| {
+                    let snapshot = live.read(cx).workspace().synced().snapshot();
+                    snapshot
+                        .projects
+                        .get(project_id)
+                        .map(|project| name_of(project))
+                })
+                .unwrap_or_default();
+            let on = asked.workspace == tab.workspace && asked.project_id() == Some(project_id);
+            tabs.push(
+                self.tab(format!("tab-{project_id}"), name, tab.clone(), on)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("tabs")
+            .role(Role::TabList)
+            .aria_label(words().kit.chrome.project_tabs.label)
+            .h(px(BAR))
+            .flex()
+            .flex_none()
+            .bg(colour(theme.chrome))
+            .border_b_1()
+            .border_color(colour(theme.line))
+            .children(tabs)
+    }
+
+    /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.
+    fn outline(&self) -> impl IntoElement + use<> {
+        let pending = words().app.shared.pending;
+        let reading = match self.navigator.asked().at {
+            At::Thread { .. } => pending.thread,
+            At::Home { .. } => pending.home,
+            _ => pending.page,
+        };
+        centred(reading.to_owned(), Vec::new(), Vec::new())
+    }
+
+    /// A button that asks the app something of a workspace.
+    fn ask(&self, id: &'static str, label: &'static str, ask: Ask) -> impl IntoElement + use<> {
+        let theme = theme();
+        let asks = self.asks.clone();
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label)
+            .on_click(move |_, _, cx| {
+                if let Some(asks) = &asks {
+                    asks(ask.clone(), cx);
+                }
+            })
+            .px(px(EDGE))
+            .py(px(GAP / 2.))
+            .rounded(px(althar_tokens::R))
+            .bg(colour(theme.ink_fill))
+            .text_color(colour(theme.on_ink))
+            .text_size(style::text())
+            .font_weight(FontWeight::MEDIUM)
+            .child(label)
+            .test_support()
+    }
+
+    /// What shows in the window's place while its workspace isn't open, and why where it can't (the kit's openings:
+    /// `OpenFailed`, `ProfileInUse`, `DataNotMoved`); none once it is.
+    fn opening(&self, workspace: &str) -> Option<gpui_kit::AnyElement> {
+        let screens = words().kit.screens;
+        let id = workspace.to_owned();
+        let standing = self.workspaces.standing(workspace);
+        Some(match standing {
+            Some(Standing::Connected | Standing::Reconnecting)
+                if self.lives.contains_key(workspace) =>
+            {
+                return None;
+            }
+            Some(Standing::Reconnecting) => centred(
+                words()
+                    .app
+                    .connections
+                    .workspace_menu
+                    .reconnecting
+                    .to_owned(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .into_any_element(),
+            Some(Standing::Failed { reason }) => centred(
+                screens.open_failed.title.to_owned(),
+                vec![reason],
+                vec![
+                    self.ask("try-again", screens.open_failed.retry, Ask::TryAgain(id))
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element(),
+            Some(Standing::Stopped(Stop::ProfileInUse { reason })) => centred(
+                screens.profile_in_use.title.to_owned(),
+                vec![reason, screens.profile_in_use.later.to_owned()],
+                vec![
+                    self.ask("try-again", screens.profile_in_use.retry, Ask::TryAgain(id))
+                        .into_any_element(),
+                ],
+            )
+            .into_any_element(),
+            Some(Standing::Stopped(Stop::NotMoved {
+                stopped,
+                backup,
+                reason,
+            })) => {
+                let moved = screens.data_not_moved;
+                let safe = match (stopped, &backup) {
+                    (NotMoved::Copying, _) => moved.not_copied,
+                    (NotMoved::Moving, Some(_)) => moved.copied,
+                    (NotMoved::Moving, None) => moved.untouched,
+                };
+                let mut lines = vec![safe.to_owned()];
+                let mut asks = Vec::new();
+                if let Some(backup) = backup {
+                    lines.push(format!("{}: {backup}", moved.copy));
+                    asks.push(
+                        self.ask("show-backup", moved.show, Ask::ShowBackup(id))
+                            .into_any_element(),
+                    );
+                }
+                lines.push(format!("{}: {reason}", moved.stopped_by));
+                centred(moved.title.to_owned(), lines, asks).into_any_element()
+            }
+            Some(Standing::Stopped(Stop::GaveUp { code })) => {
+                let runtime = words().main.app.runtime;
+                centred(
+                    runtime.stopped_title.to_owned(),
+                    vec![runtime.stopped(code.unwrap_or(-1) as f64)],
+                    Vec::new(),
+                )
+                .into_any_element()
+            }
+            // Opening, or not known yet: the place it opens on, as it waits.
+            _ => centred(
+                words().app.shared.pending.page.to_owned(),
+                Vec::new(),
+                Vec::new(),
+            )
+            .into_any_element(),
+        })
+    }
+
+    /// Tab and Shift-Tab move the keys' focus between what the window's screens can focus.
+    fn key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<WindowView>,
+    ) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform {
+            return;
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
+    }
+}
+
+impl Drop for WindowView {
+    fn drop(&mut self) {
+        self.workspaces.unsubscribe(self.hearing);
+    }
+}
+
+/// A title in the middle of the window, a line or two under it, and what the person can do: what it waits for, or why
+/// it stopped.
+fn centred(title: String, lines: Vec<String>, asks: Vec<gpui_kit::AnyElement>) -> impl IntoElement {
+    let theme = theme();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(GAP))
+        .bg(colour(theme.n_2))
+        .child(
+            div()
+                .text_size(style::lede())
+                .text_color(colour(theme.t_2))
+                .child(SharedString::from(title)),
+        )
+        .children(lines.into_iter().map(|line| {
+            div()
+                .max_w(style::measure())
+                .text_size(style::text())
+                .text_color(colour(theme.t_3))
+                .child(SharedString::from(line))
+        }))
+        .when(!asks.is_empty(), |centred| {
+            centred.child(div().flex().gap(px(GAP)).children(asks))
+        })
+}
+
+impl Render for WindowView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<WindowView>) -> impl IntoElement {
+        let theme = theme();
+        let root = div()
+            .id("window")
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour(theme.n_2))
+            .text_size(style::text())
+            .line_height(style::line())
+            .text_color(colour(theme.t_1))
+            .on_key_down(cx.listener(Self::key_down));
+        let workspace = self.navigator.asked().workspace.clone();
+        if let Some(opening) = self.opening(&workspace) {
+            return root.child(opening);
+        }
+        let reconnecting = self.workspaces.standing(&workspace) == Some(Standing::Reconnecting);
+        let body = match self.shows {
+            Shows::Outline => self.outline().into_any_element(),
+            _ => self
+                .navigator
+                .shown()
+                .and_then(|key| self.screens.get(key))
+                .map(|screen| screen.view().into_any_element())
+                .unwrap_or_else(|| div().into_any_element()),
+        };
+        root.child(self.tabs(cx))
+            .when(reconnecting, |root| {
+                // Its screens stay as they were, saying so, until it is back.
+                root.child(
+                    div()
+                        .id("reconnecting")
+                        .role(Role::Status)
+                        .px(px(EDGE))
+                        .py(px(GAP / 2.))
+                        .bg(colour(theme.chrome))
+                        .text_size(style::text())
+                        .text_color(colour(theme.t_2))
+                        .child(words().app.connections.workspace_menu.reconnecting)
+                        .test_support(),
+                )
+            })
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}

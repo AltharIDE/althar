@@ -1,4 +1,5 @@
-//! Asked to stop by a signal (SIGTERM, SIGINT): the app stops its runtime as it does when the person quits, then quits.
+//! Asked to stop by a signal (SIGTERM, SIGINT, or SIGHUP as the terminal it ran in closes): the app stops its runtime
+//! as it does when the person quits, then quits.
 //! The handler only writes a byte to a pipe, which is all a signal handler may safely do; a thread reads it and says so
 //! on a channel the app's own thread hears.
 
@@ -27,7 +28,7 @@ mod unix {
         }
         let [read, write] = fds;
         WRITE.store(write, Ordering::Relaxed);
-        for signal in [libc::SIGTERM, libc::SIGINT] {
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
             // SAFETY: `heard` does only what a handler may.
             unsafe {
                 let mut action: libc::sigaction = std::mem::zeroed();

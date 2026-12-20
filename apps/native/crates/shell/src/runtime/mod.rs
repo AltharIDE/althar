@@ -31,7 +31,7 @@ pub mod frames;
 mod host;
 mod launch;
 mod log;
-mod proxy;
+pub(crate) mod proxy;
 mod restarts;
 
 use std::ffi::OsString;

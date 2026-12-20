@@ -43,11 +43,13 @@ const CONTROL: u32 = 0;
 const MOST_HELD: usize = 4096;
 const MOST_HELD_BYTES: usize = 128 * 1024 * 1024;
 
-/// Althar's runtime, kept running by the app. Dropping it stops the runtime, as [`Runtime::shutdown`] does.
+/// Althar's runtime, kept running by the app. Dropping it stops the runtime, as [`Runtime::shutdown`] does; so does
+/// [`Runtime::stop`], from wherever it is shared, so a window still connecting never keeps the app from quitting.
 pub struct Runtime {
     shared: Arc<Shared>,
     commands: Sender<Command>,
-    supervisor: Option<JoinHandle<Option<Stopped>>>,
+    /// What watches the runtime, until it is stopped: whoever stops it first waits for it, and any other after.
+    supervisor: Mutex<Option<JoinHandle<Option<Stopped>>>>,
 }
 
 /// How the last runtime stopped.
@@ -172,7 +174,7 @@ impl Runtime {
             Runtime {
                 shared,
                 commands,
-                supervisor: Some(supervisor),
+                supervisor: Mutex::new(Some(supervisor)),
             },
             received,
         ))
@@ -292,15 +294,22 @@ impl Runtime {
 
     /// Asks the runtime to stop every session, record it and exit, kills it if it hasn't after 20 seconds, and starts
     /// none again: how the last one stopped.
-    pub fn shutdown(mut self) -> Option<Stopped> {
+    pub fn shutdown(self) -> Option<Stopped> {
         self.stop()
     }
 
-    fn stop(&mut self) -> Option<Stopped> {
-        let supervisor = self.supervisor.take()?;
+    /// Stops it as [`Runtime::shutdown`] does, wherever it is shared: a window waiting to connect, or for the
+    /// runtime's ready, is let go as it stops. Asked again meanwhile, it waits for the first to finish; after, it does
+    /// nothing.
+    pub fn stop(&self) -> Option<Stopped> {
+        let mut supervisor = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let watching = supervisor.take()?;
         self.shared.state().quitting = true;
         let _ = self.commands.send(Command::Shutdown);
-        supervisor.join().ok().flatten()
+        watching.join().ok().flatten()
     }
 }
 
@@ -799,7 +808,7 @@ mod tests {
         Runtime {
             shared: shared.clone(),
             commands: mpsc::channel().0,
-            supervisor: None,
+            supervisor: Mutex::new(None),
         }
     }
 
