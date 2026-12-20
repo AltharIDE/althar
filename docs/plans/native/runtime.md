@@ -1,0 +1,445 @@
+# The runtime in Rust: a plan
+
+Proposed 20 December 2026, from a read-only survey of `/home/user/althar`. Paths in the plan are relative to the repository root, the way a plan file cites them. The last section gives the critical files as absolute paths.
+
+## In short
+
+1. **Rewrite the whole runtime, but don't use a strangler for the writer.** The store has one writer, holding the `.owner` lock. The runtime keeps state in memory: sessions, Busy's places, Live, presence and git caches. Phase 0 counted five things screens read that the log doesn't hold. Because of that, Rust can only ever serve reads beside a TypeScript (TS) writer. Moving the writer means moving every work layer at once, in one cut per profile, at a launch boundary. Switching runtimes is a restart, and the other runtime reconciles what the first left. Real things still run early: Rust reads a real profile in R1, and the Rust runtime serves the existing Electron e2e specs through a bridge long before the switch.
+2. **The runtime is a separate process, `althar-runtime`.** The shell already supervises it over fd 3 (`apps/native/crates/shell/src/runtime/`). The CLI links the same library. The host becomes the same binary with host subcommands. Running it in-process would save a few MiB. A separate process keeps crash isolation, lets the runtime restart without the window, keeps file descriptors clean for agents, and gives desktop, headless host and CLI one shape.
+3. **Use tokio.** `apps/worker` and `apps/relay` are already on tokio 1.54.1, tonic and hyper, and rmcp (MCP's Rust SDK) needs it. GPUI's executor never meets it, because the runtime runs in its own process. SQLite uses rusqlite: one writer thread whose transaction bodies are synchronous closures, so "no I/O inside a transaction" becomes a compile-time property, plus two reader threads.
+4. **One schema, both ways.** Every migration is already a list of plain SQL strings (`packages/persistence-sqlite/src/migrations/index.ts`). Generate them into `.sql` files that Rust embeds, recorded in the same `schema_migrations` table. TypeScript stays the only place a migration is written until the switch is over. JSON columns must be written byte-identically. That is the hard part of "both ways".
+5. **Agents.** No runtime code needs Node in-process. The two bundled adapters, `claude-agent-acp` and `codex-acp` (both patched), already run as separate processes on the Node the app ships, and keep doing so. Rust speaks ACP to them, and to every other agent, using `agent-client-protocol-schema` types with its own ndjson JSON-RPC loop. The MCP tool server moves to `rmcp`. Native Copilot's in-process agent loop is ported. Only the adapters and the test fake agent need Node.
+6. **Conformance comes from one harness that drives both runtimes as processes.** Both get the same seed, the same fake-agent script (served over a socket from the test), a stepped clock and seeded ids. The harness compares every answer, the feed per log at each settle point, the prompts the fake agent received, and every database row. It is first proven A/A (TS against TS). The contract's existing conformance cases (`packages/contracts/src/conformance`, 1,037 lines) are the first cases it runs.
+7. **The shape changes where the product is going.** Build on objects first (sync Phase 1.2): cards are worked out in parallel off the writer, which is the cost Phase 0 found at 8 agents, not the language. Keep the record and protocol crates free of work logic, so the cloud's sync service can reuse them. Every write carries its actor and scope, with `althar-access` linked natively. Work runs in a lane per project. External effects pass through a durability gate. Local and worker execution sit behind one execution port.
+8. **Size.** The runtime and the packages it uses come to about 228k lines of TypeScript, plus about 250k lines of tests. Expect 1.2 to 1.5 times the window's port in agent time. On a 4-core machine the two compete for cores. Start R0 now, run the bulk after the window's kit waves, and switch after the window's wave 6.
+
+---
+
+## Decided by the owner, 20 December 2026
+
+- **The runtime is rewritten in Rust**, as this plan says; `docs/plans/shape.md`, `docs/decisions/foundations.md` and `docs/decisions/agents.md` are amended with it.
+- **Capacity:** the runtime's waves run in separate cloud sessions, each on its own machine and its own branch, merged back into the native branch after review, so they don't take this machine's cores from the window's port.
+- **Agents' adapters stay on Node** (open question 2): the bundled `claude-agent-acp` and `codex-acp`, and the fake agent, run as separate processes on the Node the app ships.
+- **Windows switches with the others** (open question 3): no platform switches to the Rust runtime until it holds on macOS, Linux and Windows alike, so ConPTY, Job Objects and named pipes are in R2's scope, and a Windows runner is a gate of R6.
+
+## 1. Shape
+
+### 1.1 What there is
+
+**The runtime** (`packages/runtime`): 168,188 lines in 467 files, and 578 test files (220,379 lines, of which 2,589 are support). The layers come from `packages/runtime/layers.js`.
+
+| Layer · area | Src lines | Test files / lines | Biggest modules |
+|---|---:|---:|---|
+| **api** | 12,355 | 44 / 22.0k | |
+| · area handlers + `api.ts`, `kit.ts` (27 areas) | 4,237 | | `projects.ts` 638, `workspace.ts` 413 |
+| · `clients/` (socket, network ingress, relay door, identities, pairings, WebAuthn approvals) | 2,805 | 15 / 4.3k | |
+| · `workerWorkspace/` (workers' home side, own `node:sqlite` ledger) | 5,313 | 16 / 7.1k | `execution.ts` 2,505 |
+| **read** | 10,394 | 30 / 8.8k | |
+| · `queries/` (each screen's reads, card watcher, standing, graph) | 7,947 | 19 / 5.1k | `thread.ts` 1,244, `standing.ts` 1,177 |
+| · `usage/`, `host/`, `finder/` | 2,447 | 11 / 3.6k | |
+| **coordinator · tools** | 17,426 | 37 / 20.9k | `coordinator.ts` 3,992, `taskActions.ts` 2,647, `mergeLine.ts` 2,489 |
+| · `tools/`, `canvases/` | 5,696 | 13 / 6.2k | `settingsTools.ts` 1,732 |
+| **workflow** | 45,464 | 122 / 56.9k | |
+| · `changes/` | 12,666 | 34 / 15.0k | `changePublishing` 2,330, `changeHost` 2,222, `changes` 2,076 |
+| · `runs/` | 12,648 | 21 / 10.4k | `runs.ts` 3,860, `recovery.ts` 1,988 |
+| · `tasks/` (course, automations, left behind, elsewhere) | 7,725 | 15 / 10.2k | `automations.ts` 1,977 |
+| · `reviews/`, `pullRequests/`, `busy/`, `conflicts/`, `plans/` | 12,425 | 52 / 21.3k | `reviews.ts` 2,054, `busy.ts` 1,955 |
+| **sessions** | 12,831 | 55 / 17.1k | `sessions.ts` 3,974, `sessionConnections.ts` 1,640 |
+| **agents · policy · connections · workspace** | 50,591 | 189 / 69.3k | |
+| · agents (`accounts`, `models`, `tools` incl. tool server, `installs`) | 11,867 | 59 / 20.7k | `limits.ts` 1,173 |
+| · policy (`rules/` 6,645: shell commands, reader rules; `permissions/`) | 10,532 | 26 / 10.5k | `readerRules` 1,662, `rules` 1,624 |
+| · connections (`codeHosts/`, `errands/`, `issues/`, connections, cloud account, secrets) | 11,247 | 36 / 15.0k | `connections.ts` 2,030 |
+| · workspace (`launches/` incl. PTY terminals, `worktrees/`, `projects/`, `workers/`, `elsewhere/`) | 16,945 | 68 / 23.1k | `launches.ts` 2,085, `projects.ts` 1,844 |
+| **store** (records and `move`, instance and reconcile, threads and items, tool definitions, artifacts) | 10,336 | 39 / 9.0k | `threads.ts` 1,511 |
+| **kit** (git 2,600; machine 2,166; files 1,482; errors 875; background 613; time 200) | 8,234 | 45 / 7.6k | `git.ts` 1,299 |
+| root (`host.ts`, `index.ts`, `runtime.ts`) | 557 | 2 | |
+| `tests/real` (responsiveness, budgets, real agents), `tests/relay` | | 15 | |
+
+**What Effect is used for, counted over `src/`:** 79 services, 88 layers, about 2,000 SQL statements (shape.md counted 1,734), 1,857 `Schema.` references, 111 `forkScoped`/`forkIn` sites plus 161 uses of the background registry, 171 tools (`defineTool`, written out in `tools.md`, 7,539 lines), 323 git call sites, 217 `JSON.parse`, 368 regular expressions (10 with lookbehind), and 30 uses of `localeCompare` or `Intl`.
+
+**The packages it stands on:**
+
+| Package | Lines / tests | Notes for the port |
+|---|---|---|
+| `connectors` | 20,427 / 34 | Code hosts: GitHub 2,919, GitLab 1,899, Bitbucket Cloud and Data Center. Trackers: Linear, Jira (with `jiraText` ADF, 905), Trello, ClickUp. A model-level fake (`testing/fakeService.ts`, 1,680). A contract every adapter passes (`tests/contract.ts`). |
+| `provider-adapters` | 17,612 / 60 | Registry 2,280, ACP connection 1,347, fake agent 3,362, native Copilot loop (`native/`, 1,374), processes and the Windows keeper. |
+| `worker-protocol` | 10,280 / 21 | Protobuf (`proto/althar/worker/v1/control.proto`, 1,050), gRPC, agent runs, relay client. |
+| `persistence-sqlite` | 5,647 / 16 | 127 migrations (`schema_migrations`), `database/` and `writes/` together 1,439. |
+| `transport-node` | 3,020 / 17 | Stream port, local socket, SSH, HTTPS/WSS, relay link (760). |
+| `skills` 1,517 / 7; `domain` 916 / 4 (lifecycles as data); `access` 869 TS over 4,446 Rust that is already Rust (`althar-access`) | | |
+| `documents` 6,870 | | **Not the runtime's.** Only `apps/desktop` and `packages/ui` depend on it. It stays with the window's web content helper. |
+| `words` | | The runtime reaches it only through the contract's `codeWords`, for error messages. Its own prose (notices, briefs, tool descriptions) is written inline. |
+
+**Its hosts:** `apps/desktop/src/runtime` (3,290 lines; `parent/pipeParent.ts` already speaks the native shell's fd-3 channel), `apps/host` (8,312 lines of TypeScript: service, vault, updater, network, worker port, SSH setup), `apps/cli` (1,960 lines; runs the runtime in-process with `startHost`, or attaches). The worker (`apps/worker`, 18,788 lines) and the relay (`apps/relay`, 11,184 lines) are already Rust on tokio.
+
+### 1.2 What each part becomes
+
+Put the runtime's crates in the **root** Cargo workspace (`Cargo.toml`, beside `apps/worker`, `apps/relay` and `packages/access/core`), under `apps/runtime/crates/*`. That way they share the pins of tokio 1.54.1, tonic 0.14.9, prost, rustls 0.23.46, ring and hyper. The native app stays a workspace of its own and reaches the shared crates by path.
+
+| Crate | From | What it holds |
+|---|---|---|
+| `althar-wire` (`packages/contracts/rust`, shared) | `apps/native/crates/contract/src/{generated,wire,rpc.rs,macros.rs}` | Every call's types and the wire's JSON. Adds what a server needs: payload validation (patterns, lengths and ranges, which `apps/native/scripts/contract.ts` drops today), one trait per area, server-side bounds on `Call`. The native `althar-contract` keeps its client transport on top of it. |
+| `althar-domain` | `packages/domain` | Ids, time format, vocabularies, lifecycles. Generated from the TypeScript (`scripts/rust.ts --check`). |
+| `althar-record` | `persistence-sqlite` and the core of `store/records` | Writer thread, reader lanes, migrations (embedded generated SQL), backups, `.owner` lock, maintenance marker, ledger, logs and positions, receipts, revisions, canonical JSON, `move` and `make`, and the FollowUps outbox tables. **No work logic**, so the cloud's sync service can link it. |
+| `althar-protocol` | `api/api.ts`, `api/kit.ts`, `api/clients/`, `store/instance/live.ts` and `presence.ts`, `transport-node` | The Effect RPC server protocol, call rules (`socket`, `admin`, `here`), version refusal, `ApiCommands` receipts, lanes. `WatchFrom`, `Watch` and `WatchLive` with fan-out by access (`althar-access` linked natively). Transports: the fd-3 multiplexed channel (`channels.ts`'s framing), the local socket or named pipe with its descriptor, HTTPS/WSS (hyper, tokio-tungstenite), the relay door. |
+| `althar-kit` | `kit/` (not git) | Clock, background registry, spawner lanes, process groups and staged stop, process reader, machine load, files, artifact files, log file, errors and codes, time slots. |
+| `althar-git` | `kit/git` | The git command-line runner (hooks off, `untouched` index copies), forks, ssh hosts, push-guard hooks, `merge-tree`, ref stamps. |
+| `althar-rules` | `policy/rules` | The pure rules: shell command splitting, reader rules, decisions, `lastingOf`, the tally kinds. Held by vectors. |
+| `althar-agents` | `provider-adapters` | ACP client, event normalization, registry (data), processes, sign-in, usage sources, servers and keepers, skills handover, native Copilot loop, failure classification. |
+| `althar-tools` | `agents/tools/toolServer.ts`, `store/tools/*` | The MCP tool server on `rmcp` (streamable HTTP on 127.0.0.1, a token per role), the `defineTool` equivalent, and the catalog generated from `tools.json` and held to `tools.md`. |
+| `althar-connectors` | `connectors` | The model's traits, every host and tracker, `http` (redirect-safe sign-in), and the fake. |
+| `althar-worker-proto` (shared with `apps/worker`) | `apps/worker/build.rs`'s prost and tonic output | One generated copy of `control.proto`. |
+| `althar-workers-home` | `api/workerWorkspace`, `worker-protocol`'s home side | The tonic server, the worker ledger (its own SQLite file, `ledgerStates.ts` lifecycles), relay routes. |
+| `althar-rt-store`, `-place` (agents, policy, connections, workspace as one crate, since they import each other), `-sessions`, `-workflow`, `-coordinator`, `-read`, `-api` | the runtime's layers | **One crate per layer**, so cargo enforces "imports point down" and "no cycles across layers" (`althar/layers`, `import/no-cycle`). `-workflow` (about 45k lines) splits by area later if its compile time says so. |
+| `althar-runtime` (`apps/runtime`) | `runtime.ts`, `host.ts`, `read/host/hostReads.ts` | Composition root and Host port, as a library plus the binary `althar-runtime`. Later it also carries the host's subcommands. |
+
+The relay's home-side link (`transport-node/src/relay/relayLink.ts`, 760 lines) is written against `apps/relay`'s library modules (`frames`, `keys`, `canonical`), which the crate already exports.
+
+### 1.3 The async runtime and threads
+
+**Use tokio.** The worker and the relay already use it with tonic, hyper and tokio-tungstenite. rmcp requires it. `tokio-util` gives `CancellationToken` and `TaskTracker`. GPUI's executor is never involved, because the runtime is its own process (§2). If it were ever in-process, tokio would run on its own threads anyway, since the contract client is executor-agnostic. smol would be leaner but would cut the runtime off from tonic, hyper and rmcp.
+
+The thread layout follows "Nothing heavy on a thread that answers the person":
+
+- **A multi-thread tokio runtime with 2 to 4 workers** for handlers, loops and agents' pipes.
+- **CPU work goes to a bounded blocking pool with two lanes**, interactive and background, as `spawner.ts`'s `Foreground` does. That covers working cards out, diffs, redaction scans and search indexing.
+- **Process starts run on dedicated spawner threads** in three lanes (foreground, background, remote). Each lane allows half the cores, from 2 to 8, as `kit/machine/spawner.ts` does. A process start can block for 5 to 30 ms under load and must never sit on a tokio worker.
+- **SQLite runs on one writer thread** that takes `FnOnce(&Transaction) -> R` jobs, **plus two reader threads** (interactive and background). Each reader has up to 8 statements in flight, 32 queued, and its own statement cache, mirroring `readLane.ts`.
+- **A lag watchdog** measures scheduling delay every 100 ms and logs any 5-second window more than 100 ms late, like `lag.ts`.
+
+### 1.4 How Effect's structure maps
+
+| Effect | Rust |
+|---|---|
+| A service (`Context.Service`, 79 of them) | A struct behind `Arc`. Only ports with fakes are traits: `Agents`, `Connectors`, `Secrets`, `Clock`, `Spawner`, `Pty`, `Fetch`, `Durability`, `Place`. |
+| Layers and the composition root (`runtime.ts`) | `Runtime::build(options)`: constructors in dependency order. A failure is a typed start error (`BackupFailed`, `MigrationFailed`, `ForeignKeyViolations`, `DatabaseInUse`, `DatabaseSchemaTooNew`). |
+| `Scope` | A `Scope` per launch, connection, session and turn: a `CancellationToken` plus a `TaskTracker`. `Drop` handles synchronous cleanup; `close().await` handles staged stops. |
+| Fibers, `forkScoped`, `forkIn` | Only through `Background` (`every`, `run`, `fork`), by name, keeping rounds, `take`/`listen`/`stream`, `claim`/`rest`, and `settle`/`tick` for tests. Clippy's `disallowed-methods` refuses `tokio::spawn` anywhere else, so `runtime-unnamed-forks` is 0 by construction. |
+| Interruption, uninterruptible regions | Cancellation at await points through the token. Anything that must not be cut short runs synchronously (transactions on the writer) or as a finalizer tracked by the scope. A rule enforced in review: no `select!` over futures that aren't cancel-safe. |
+| `Queue`, `Deferred`, `Ref`, `Semaphore` | `tokio::sync` mpsc, oneshot, Mutex and Semaphore. Live's listeners keep **a queue each**, never a broadcast, so the registry sees every wake ("never a PubSub"). |
+| `Stream` | `futures::Stream`. The feed per connection uses the RPC's `Ack` for backpressure. |
+| `Schema` at every boundary | serde types generated from `api.schema.json` (the wire), from a new `store.schema.json` (every JSON column: item content, cards, plan parameters, settings), and from `tools.json` (tool inputs), with validators generated alongside. Where the TypeScript keeps unknown fields, Rust keeps them too (`#[serde(flatten)] extra`), which is the "kept as it is" rule of `itemContent.ts`. |
+| Tagged errors | A `thiserror` enum per area. `ErrorCode` generated from `packages/contracts/src/versions/errorCodes.ts`. `ApiError` is made in one place. |
+| `SqlClient` | `db.write(\|tx\| …)` with synchronous closures, and `db.read(Lane::Interactive, \|c\| …)`. |
+| `TestClock`, `@effect/vitest` fakes | A stepped `Clock`, tokio's paused time in unit tests, and each crate's `testing` feature. |
+
+Several of `.github/measures.json`'s counts become structural. Each lifecycle's state column gets a type that only its module can write, covering `runtime-task-writers`, `-run-writers`, `-plan-writers` and the like. Forks are named. Layers are crates.
+
+### 1.5 SQLite: rusqlite, the same schema file, both ways
+
+- **Use rusqlite, not sqlx.** It is synchronous, which fits a writer thread whose transactions can't await. It has the backup API, `data_version` and `locking_mode`, and costs no macros or offline query cache. Bundle a SQLite at least as new as the one Node 24.21 ships, with FTS5 and JSON.
+- **Migrations.** All 127 are `{ statements: string[] }`. A generator (`packages/persistence-sqlite/scripts/sql.ts --check`) writes `packages/persistence-sqlite/sql/NNNN_name.sql`. The `numbers` check holds those files as it holds the `.ts`. Rust embeds them and records each in `schema_migrations` the way `@effect/sql`'s migrator does. Ordering is kept: foreign keys off, then `foreign_key_check`, then on, a backup first, and `DatabaseSchemaTooNew` refusing a newer store. During the switch **TypeScript stays the only place a migration is written**. A test compares a Rust-migrated store's schema dump with `schema.sql`, byte for byte.
+- **Locking.** Both runtimes take SQLite's exclusive lock on the same `.owner` file, so neither can open a profile the other holds. `DatabaseInUse` holds across languages.
+- **"Both ways" means more than the schema.** Rust must write what TypeScript reads byte for byte, and the reverse:
+  - Canonical JSON with sorted keys.
+  - Item content in the order its schema encodes it (`storedOf` compares as text).
+  - Numbers formatted as JavaScript formats them (`ryu-js`, as `althar-access` already does).
+  - Ids as prefix plus 32 hex digits; timestamps in UTC with milliseconds.
+  - The same `work_items` kinds and reaction names, so FollowUps one runtime owes are done by the other after a switch.
+  - Process records (pid, OS start time, environment digest) in the same form, so reconcile recognises the other runtime's processes.
+  - The same sealed-secrets files (sealed through the shell's `seal`/`open`), artifact layout, `api/endpoint.json`, `workers/authority.json`, the worker ledger, and log lines.
+
+  The database differ (§4b) holds all of this.
+- **Scope cut.** The Rust runtime opens only profiles the current TypeScript release has already opened and finished backfilling: feed history (0112), search rows, the finder index. That lets it leave out first-start compatibility paths such as removing skills an older Althar shipped. An older profile is opened once by TypeScript first. Both ship in the app during the switch.
+
+### 1.6 The API server on the contract's wire
+
+- The 352 calls come from `api.schema.json` (1 MB, 428 types). `bun run snapshot` gains each call's **area**. The generator writes a trait per area with one method per call, so a missing, extra or doubly answered handler doesn't compile, as `api/api.ts` holds today.
+- The server speaks Effect RPC's protocol over the stream port's frames (`transport/frames.rs`: 4-byte length, wire JSON, `MAX_FRAME` 96 MiB, `AUTH_FRAME_LIMIT` 16 KiB): Request, Chunk/Ack, Interrupt, Exit (an `ApiError` cause), Ping, Eof. The Rust client in `apps/native/crates/contract/src/transport/connection.rs` already implements the other end.
+- Middleware is generated from the rules: refuse by `socket`, `admin` or `here` (`PersonRequired`, `WorkspaceKeeps`, `Forbidden`), refuse a wrong `API_VERSION_HEADER` (`ApiVersionMismatch`), run background-lane calls a few at a time, answer receipts for commands (`ApiCommands`). `tests/api/clients/callAuthority.test.ts`'s table becomes a vector.
+- Encoding stays strict and payloads closed. Validation the native client skips (patterns, lengths, ranges) is the server's job.
+
+### 1.7 Processes, PTYs, git, file watching
+
+- **Agents' processes.** Each runs in a process group of its own, started with an allowlisted environment, stopped in stages (TERM, a grace period, then KILL on the group), and recorded as `launching` before the spawn. On Windows, Job Objects come straight from `windows-sys`, which **drops the C# keeper** that `provider-adapters/src/processes/keeper.ts` compiles at first use. macOS's process reader uses libproc rather than the small reader built at first use. Linux CPU groups and background priority port as they are (`processTrees.ts`, `resourceGroups.ts`).
+- **PTYs.** Terminals move from `node-pty` 1.1.0 to `portable-pty` (ConPTY on Windows). The worker's `rustix` PTY code (`apps/worker/src/agent_terminal.rs`) is Linux-only and is the reference for Linux behaviour.
+- **git.** Keep running the git command-line program, as now: hooks off, credential helpers, worktrees, `merge-tree`, LFS, and the guard hooks folder. gix might later serve hot reads, such as refs and `cat-file`, behind the same kit.
+- **File watching.** **The runtime watches no files today**: there is no `fs.watch`, chokidar or `@parcel/watcher` anywhere in it. It polls instead: output every half second for what an agent left running, index stamps for `refStamps`. Nothing to port. Keep polling.
+- **Other native dependencies:**
+  - `sharp`, used in `kit/files/fitPicture.ts` to shrink JPEGs for uploads, becomes `image`.
+  - `@simplewebauthn/server` becomes `webauthn-rs` (MPL-2.0) or our own verification on `p256`. The licence is a decision.
+  - `fflate` becomes `zip`.
+  - `js-yaml` becomes a maintained YAML crate (serde_yaml is archived).
+  - `jsonc-parser` keeps its Rust namesake.
+  - `smol-toml` becomes `toml`, with `toml_edit` where a keeper rewrites Codex's `config.toml` as the person wrote it.
+  - `ws` becomes tokio-tungstenite.
+  - `@grpc/grpc-js` and `@bufbuild/protobuf` become tonic and prost, shared with the worker.
+  - `node:sqlite` also reads other tools' stores (`workspace/elsewhere/stores.ts`) and Claude Code's log (`failures/localCause.ts`); both move to rusqlite.
+  - `worker_threads` become threads.
+
+### 1.8 The MCP server and what agents read
+
+- **Generate `tools.json` from the TypeScript.** A snapshot test beside `tests/agents/tools/toolListing.test.ts` exports every `defineTool`: name, description, input schema as listed, and who may use it (`roles`, `inReview`, `inHelper`). `althar-tools` generates its catalog from that file, and Rust's listing per role must equal both `tools.md` and `tools.json`.
+- **Serve it with `rmcp`.** Streamable HTTP on 127.0.0.1, a token per role that stops working when the session ends, decoding before the call, and failures worded as the runtime's (`failed`) with credentials taken out.
+- **The tool calls are ported area by area,** with their areas (coordinator tools in R4, run tools with runs, and so on).
+
+### 1.9 The worker protocol and the relay
+
+- The proto and its version negotiation don't change. The home's side moves from `@grpc/grpc-js` to tonic on `althar-worker-proto`, one generated copy shared with `apps/worker`. That keeps mutual TLS, the workspace as its workers' certificate authority, heartbeats, `resume`, and frames of 64 commands out and 32 back.
+- The worker ledger stays a separate SQLite file, with its lifecycles drawn in `ledgerStates.ts`.
+- The relay link moves to `apps/relay`'s Rust modules. Relay nodes don't change.
+
+### 1.10 What should change shape for multiplayer, sync and the cloud
+
+1. **Objects first.** Phase 0 (`docs/research/shape-phase-0.md`) found the TypeScript runtime misses its budgets at 8 agents on 4 cores, because it works cards out again on its one thread. Rust alone doesn't fix that. Build the read layer as the sync plan's Phase 1.2: each object made once per revision, cards worked out in parallel on the reader lanes, and 1.6 ("an object equals its read") as a standing test. Port today's reads first so they can be compared, then make objects in Rust. Phase 1.2 should already be in TypeScript by then, so the oracle has it.
+2. **The record and the protocol as crates with no work in them** (`althar-record`, `althar-protocol`), in one process with one writer. shape.md's review rejected splitting record from work across processes. Splitting them into crates inside one process is fine, and it makes the same server code usable by the cloud's sync service ("one conformance suite against both").
+3. **A lane per project** for its work decisions, so one busy project doesn't hold the others. This prepares for "a project moving by its log". Messages between projects go through an outbox and an inbox (shape 3.2).
+4. **Actor and scope on every change and every watch** (sync 1.1, 3.1), with `althar-access` linked natively instead of through WebAssembly.
+5. **A durability gate.** External effects (errands, pushes, posts) leave only after their intent is "kept": committed locally, or committed and shipped in the cloud. This is a `Durability` port from the start, as shape.md says the cloud needs.
+6. **One execution port** (`Place`: this machine, a worker, later a cloud sandbox) instead of `api/workerWorkspace`'s separate path. Local execution can borrow `apps/worker`'s supervision code as it becomes cross-platform.
+7. **Prose as data where it is cheap.** Tool definitions go to `tools.json` now. Notices and briefs are copied and held by the harness: it compares the prompts the fake agent received. They move to `@althar/words` later.
+
+---
+
+## 2. Process model
+
+**Recommendation: a separate process, `althar-runtime`, which the shell supervises.**
+
+| | In-process (a library on its own threads) | Separate process (recommended) |
+|---|---|---|
+| Memory | Saves one process's baseline (libc, allocator arenas, stacks, page tables), roughly 3 to 8 MiB. Avoids encoding the window's frames as JSON. | Costs that baseline. Measure both in R1: the native app gets a test-only `in-process` feature. |
+| A crash | A runtime panic, out-of-memory or deadlock takes the window down with it. | The window stays up. The shell restarts the runtime (3 a minute, `runtime/restarts.rs`) and shows the store-failure and profile-in-use views it already has. |
+| Agents' processes | Children of the GUI process: its GPU, Wayland and X11 descriptors need close-on-exec discipline everywhere. | Children of a process with no GUI descriptors. The fd-3 channel is close-on-exec, as `pipeParent.ts` relies on. |
+| CLI, host, worker | The host still needs a headless binary, so two shapes. | One binary for the desktop and `apps/host`. The CLI links the library in-process, as today, or attaches. |
+| Profile locking | The same `.owner` lock. | The same `.owner` lock, and `DatabaseInUse` keeps working. |
+| The window as a client | The local workspace becomes special. | The local runtime is one more workspace on the same channel, as remote ones are (the native plan's store). |
+| Signing, keychain | One identity. | One more signed binary. Secrets stay sealed by the shell over the existing `seal`/`open` control messages, so the runtime never touches the keychain. |
+
+The shell change is small. `apps/native/crates/shell/src/runtime/launch.rs` gains a native program (`find_runtime`, `ALTHAR_RUNTIME_PROGRAM`) beside `find_node`/`find_bundle`. The fd-3 framing and the control messages, specified by `apps/desktop/src/runtime/parent/pipeParent.ts` and `channels.ts`, stay. On Windows, a Rust child receives its pipe handle by argument with an explicit handle list, which is easier than the libuv `lpReserved2` the shell needs for Node.
+
+For scale: the runtime's own memory is 127 MiB in Electron's utility process, 268 MiB under plain Node 24, and 137 to 141 MiB after an hour on a Mac (`docs/research/idle-memory.md`). Expect tens of MiB in Rust, to be measured in R1. The process model is worth well under 5% of the app's total. Agents' process trees dominate once work runs: one warm coordinator was 216 MiB across three processes, and the adapter on Node is one of them. The next memory lever after this rewrite is the adapters (§3).
+
+---
+
+## 3. The agents' SDKs
+
+| Agent or SDK | Used in-process from npm today | Rust route |
+|---|---|---|
+| Claude Code | None in the runtime. `@agentclientprotocol/claude-agent-acp` 0.118.1, patched (`patches/`), runs as a process on the shipped Node (`registry.ts`: `launch: (node) => …dist/index.js`). It drives Claude Code's own program through `@anthropic-ai/claude-agent-sdk`, finding the program from the SDK's platform package (`programs/bundledPrograms.ts`). | **Keep the adapter as a process.** Rust spawns `node …/claude-agent-acp/dist/index.js` and speaks ACP over stdio. The Agent SDK is TypeScript and Python only; there is no Rust Agent SDK. Later options: the adapter compiled to one binary (it has a `build:binary` script), or Althar's own adapter talking to the `claude` program directly. ADR-002 allows that, but it binds Althar to the SDK's private, version-tied surface. |
+| Codex | `codex-acp` 2.16.1, patched, as a process on Node, driving `codex`. `codex app-server` serves sign-in and usage reads, already as a process. | Keep the adapter as a process. Rust speaks `codex app-server` JSON-RPC directly for usage. |
+| OpenCode, Copilot CLI, Junie, Grok, Kimi, Mistral Vibe, Qwen, Antigravity, custom ACP | Their own executables. | The Rust ACP client with the same launch data (the registry ported as data). |
+| Native Copilot (`copilot-direct`) | **In-process:** `native/agent.ts`, `copilot.ts`, `tools.ts` on the MCP SDK's client, through an in-process ACP transport. | Port it: streaming Chat Completions, Responses and Messages over hyper or reqwest with rustls; an `rmcp` client for the person's MCP servers; the in-process ACP boundary as a Rust channel. |
+| `@agentclientprotocol/sdk` 1.5.1 | The client side, in-process. | Types from `agent-client-protocol-schema`, with **our own ndjson JSON-RPC loop** (about 1k lines). It keeps "never fatal on the unknown" (`Other` with its raw payload), the `async_task_*` updates the TypeScript SDK drops, `_session/steering`, the AIR capabilities and `terminal_output_delta`. Use the `agent-client-protocol` crate's connection only if it passes unknown methods and notifications through untouched. |
+| `@modelcontextprotocol/sdk` | The tool server, `connection/qualification.ts`, and the native agent's client. | `rmcp`, as server and client. |
+| The fake agent (tests) | In-process for e2e (`apps/desktop/src/runtime/fakeAgents.ts`); also a process (`testing/fakeAgentMain.ts`). | **Stays TypeScript, always as a process,** for both runtimes, so the comparison is fair. Its script comes from the test over a socket (§4). |
+
+**Only the two bundled adapters, and the fake agent in tests, still need Node.** The app keeps shipping Node (about 120 MB unpacked, `docs/decisions/agents.md` "The Node the adapters run on"), and so does a worker's release, as now.
+
+---
+
+## 4. Conformance
+
+The TypeScript runtime is the oracle. Everything runs on both and is compared, in the spirit of the native plan's C0 to C5.
+
+### Harness pieces, built first (R0)
+
+1. **Test control on fd 3, in test builds only** (`__ALTHAR_TEST_HOOKS__` / Cargo feature `test-hooks`):
+   - `settle` (the background registry's `settled`, as `tests/support/support.ts` uses it), `tick {loop}`, `advance {ms}`
+   - `trim {log}`, `jump {log}`, `project` (the conformance `Server` adapter's operations)
+   - `ids {seed}` (seeded ids from `packages/domain/src/values/ids.ts`), `refused-moves`
+
+   The TypeScript side is a small addition to `pipeParent.ts`'s host. Both runtimes read time only through their Clock, so timestamps match exactly.
+2. **`packages/runtime-conformance`** (TypeScript, Vitest):
+   - `processRuntime.ts`: starts either runtime on a copy of a seed, opens window, socket and device connections over the channel.
+   - `processServer.ts`: `@althar/contracts/conformance`'s `Server` over a process, so `conformance` runs against both.
+   - `scriptServer.ts`: `fakeAgentMain.ts` with `ALTHAR_FAKE_SCRIPT=<socket>` asks the test for each act. A script's function inputs (`input: (given) => …`) run in the test, so `script({...})` works unchanged for both.
+   - `transcript.ts`, `normalize.ts`: ids mapped by first appearance per prefix, cursors and checkpoints normalized, durations (`turn_deliveries.timings`) left out.
+   - `dbDiff.ts`: every table, rows sorted by their normalized key. JSON columns compared as text and as values. FTS shadow tables and `schema_migrations.created_at` left out. Exceptions live in `apps/runtime/accepted.json`, each with its reason; the list may only shrink.
+3. **A/A before A/B.** Two TypeScript runtimes on the same seed and script give empty diffs over 10 runs. Only then is Rust compared.
+
+### (a) The API, differentially
+
+- **What is compared:**
+  - Each call's answer, exact after normalization. Errors compare by code, reason, `why` and `message`.
+  - The feed per log between settle points: the changes as a multiset, plus positions and objects at each settle point. Concurrent background work may order changes differently within a window.
+  - The live lane's final text. Chunk boundaries are not compared.
+  - **The prompts and tool answers the fake agent received**, byte for byte, from what `script` keeps of each turn. That checks briefs, reminders and every ported sentence.
+  - Tool listings per role.
+  - Optionally, the mutating git commands each runtime ran, through `ALTHAR_SPAWN_LOG`.
+- **Where scenarios come from:**
+  - The contract's conformance cases (1,037 lines).
+  - The runtime's API tests (`tests/api/**`, 44 files, 22k lines), moved onto `processServer`.
+  - **Recorded e2e transcripts.** With `ALTHAR_RECORD_WIRE`, the e2e build records every call, answer and feed event on the window's connection across the 151 specs (243 tests). Each recording is replayed against both runtimes with a `settle` between calls. This is the bulk of the corpus, and nobody writes it by hand.
+  - The seeds: `startupProfile` (1,200 tasks), `earlierTurns` (400 turns), the responsiveness store (400 tasks, a 5,000-item thread, a million changes) and the 282-item seed.
+  - Later, command sequences generated from the contract's schemas, run against both.
+
+### (b) The database
+
+The same rows after the same flows, from `dbDiff.ts` after every scenario. JSON columns must be byte-equal unless an exception is accepted, because that is what lets a person switch back. A round trip holds it: a profile driven by Rust is then driven by TypeScript, and the reverse, and the flows still pass.
+
+### (c) The runtime's own tests
+
+Sort the 578 files into three kinds and keep a ledger, `apps/runtime/ported.json`, mapping each TypeScript test file to its Rust tests, vectors or scenarios. A measure of test files not yet held may only fall.
+
+- **Pure modules, by vectors.** A `vector(name, input, output)` helper writes JSON when `ALTHAR_WRITE_VECTORS=1`, and Rust tests read it. Candidates:
+  - policy/rules (6.6k lines, 6.7k of tests)
+  - slots and daylight saving, `diagnostics` redaction, `toolCalls` essentials
+  - `limits` ranking, `standing` (cards from fixture states), briefs
+  - `jiraText` ADF, connectors' request building, lifecycles, call authority
+- **Behaviour seen through the API:** scenarios, as in (a).
+- **Behaviour inside the runtime:** ported by hand on the same fixtures. That covers reconcile after a crash, stalls, the background registry's `settle`/`tick`/`late`, FollowUps after a restart, staged stops and the readers. The connectors' contract (`tests/contract.ts`) becomes data cases run against both fakes and every Rust adapter. Each Rust HTTP adapter is held to recorded request and response pairs taken from the TypeScript adapter's stubbed tests (`tests/stub.ts`).
+
+### (d) e2e specs against both
+
+- **Electron hosting the Rust runtime, before the native app is ready.** `apps/desktop/src/runtime/rustBridge.ts`, a test-build utility process, spawns `althar-runtime` with fd 3 and maps parentPort messages and MessagePorts onto the channel, the reverse of `pipeParent.ts`. All 151 specs then run unchanged with `ALTHAR_RUNTIME=rust`. The runtime-side hooks (`ALTHAR_FAKE_*`, `ALTHAR_REFUSE_FORBIDDEN_MOVES`, `docs/plans/native/tests.md` §4) are implemented behind the `test-hooks` feature. The fake agents run as processes in marker mode. The fake GitHub is a Rust port of `fakeService.ts`, held to the TypeScript one by the connectors' contract cases.
+- **The native app with both runtimes,** through C3's driver, once its specs pass: nightly as a matrix of window and runtime.
+
+### (e) Memory and latency budgets
+
+`packages/runtime-conformance/budgets.ts` builds on `tests/real/` (the `ALTHAR_RAMP` steps 8, 20, 40, 80, 160 and the counters).
+
+| Measure | Budget |
+|---|---|
+| Memory, idle, on the 282-item seed (PSS on Linux, `phys_footprint` on a Mac, private working set on Windows) | Recorded in R1, then gated at measured + 20%. Expect at most a quarter of the TypeScript runtime's on the same platform. |
+| Memory per watching window, and after 8 hours with agents | Flat after the first hour. |
+| A window's call at 8 scripted agents on 4 cores | Within the 100 ms budget at p95. TypeScript misses this today. |
+| Progress past 80 agents | Commits a second keep rising. TypeScript flattens at 140 to 210 a second. |
+| A change to the window | At most 26 ms; objects arrive with no read again. |
+| Cold start to `runtime-ready`, and a migration on a 1-million-change store | Reported. |
+
+Memory is a gate. Times are reported nightly, as the repository keeps durations out of tests.
+
+---
+
+## 5. Order and waves
+
+### Is a strangler workable?
+
+**For writes, no. For reads, only as a stepping stone.**
+
+- With TypeScript as the writer, a Rust process can open the WAL file read-only and serve the reads. But the reads depend on the writer's memory (Phase 0's five sources), and `WatchFrom` merges the log with the live lane under ordering rules the conformance cases hold. TypeScript would have to forward the lane anyway.
+- Commands, receipts and FollowUps must live in the process that owns the transactions. The work layers can't be split across two writers without becoming the distributed system shape.md's review rejected.
+- Bottom-up exposure through N-API was also weighed and turned down: it adds a native module and bindings that would be thrown away.
+
+What works instead: build the whole Rust runtime behind the same wire, compare it continuously, and **switch per profile at a launch boundary**, with TypeScript shipped alongside as the way back.
+
+### Waves
+
+| Wave | What | Accepted when |
+|---|---|---|
+| **R0 Foundations and the harness** | `althar-wire` shared and served; migrations as SQL and `althar-record`; `althar-domain`; `althar-kit`; the harness and A/A; the workspace's dependency pins | A Rust-migrated schema equals `schema.sql`; profiles open both ways; the TypeScript runtime passes the conformance cases as a process; A/A is clean |
+| **R1 Reads of a real profile** | `althar-protocol` (channel, local socket, rules, versions, `WatchFrom`/`WatchLive`), the read layer on reader lanes, a read-only mode | Every read answer equals TypeScript's on the seeds; the read conformance cases pass; **memory measured**; the native window and Electron (through the bridge) browse a real profile served by Rust |
+| **R2 Commands without agents** | Receipts, FollowUps, `move`, projects, folders and grants, tasks, settings and policies, notes, automations' definitions, accounts lists, secrets, connections' records; `althar-git`, worktrees and diffs; launches, setups and PTY terminals | API tests and e2e transcripts for these areas are clean; database diffs are clean; the e2e specs that need no agent pass on Rust through the bridge |
+| **R3 Agents** | `althar-agents` (ACP, registry, processes, sign-in, usage, keepers, skills, native Copilot); `althar-tools` (rmcp, 171 tools as their areas land); sessions, turns, deliveries, briefs, stalls; permissions and questions; thread items | A task's conversation with the fake agent and then with real Claude Code and Codex end to end; prompts equal byte for byte; `test:agents` passes against real agents |
+| **R4 Workflow** | Plans, runs, busy, reviews, changes, conflicts, pull requests, coordinator, helpers, merge line, canvases, issue drafts, errands; `althar-connectors` (all hosts and trackers, plus the fake) | Every scenario and transcript is clean; e2e T1 and T2 pass on Rust; **TypeScript runtime feature freeze** |
+| **R5 Reach** | HTTPS/WSS listener, pairing, device keys, approvals; relay link; the workers' home side; the CLI on the Rust runtime; `apps/host` in Rust (service, vault, updater, network, worker setup) | All 151 specs on Rust through Electron, and on the native app; host and worker release tests pass |
+| **R6 Switch** | Dogfooding behind `ALTHAR_RUNTIME=rust`, then a setting, then the default; both runtimes shipped; the bridge release; then the TypeScript runtime and its packages removed | Budgets hold on Mac, Windows and Linux; profiles round-trip; a release with nothing owed |
+
+**The oracle moves.** Until R4, a change to `packages/runtime/src` lands in TypeScript with its tests first. The harness runs the scenarios it reaches against Rust, for areas already ported, and anything not yet done goes in `apps/runtime/owed.json`, which may only shrink, as the kit's C1 rule works. After R4's freeze, TypeScript takes fixes only, mirrored in Rust.
+
+### Splitting the work on a 4-core, 15 GB machine
+
+- **Ownership by crate.** The shared crates (`althar-wire`, `-domain`, `-record`, `-kit`) each have one owner and are frozen at the end of R0 after an API review. Generated code is changed only by its generator's owner. All expected dependencies are pinned in R0 in `[workspace.dependencies]`, so later agents rarely touch the root `Cargo.lock`, which the worker, relay and access share.
+- **Builds.**
+  - A worktree, and so a target directory, per agent, with a **shared local `sccache`**, so tokio, tonic, ring and the bundled SQLite compile once.
+  - `CARGO_BUILD_JOBS=2`, `debug = "line-tables-only"` in dev, mold or lld on Linux.
+  - `cargo check` while writing; `cargo nextest -p <crate> -j 2` for the crate changed and those that depend on it, never the whole workspace (AGENTS.md).
+- **How many at once.** At most **three runtime agents compiling Rust** while the window's port runs one or two of its own; GPUI builds are heavier. A fourth agent can do work on the TypeScript side: vector export, transcript recording, `store.schema.json`, `tools.json`. rustc peaks at about 1.5 GB per job, so two agents at two jobs each, plus runtimes under test, fit in 15 GB beside one GPUI build.
+- **No collisions on migrations or the wire.** Rust adds neither. TypeScript owns both until R6.
+
+### How long, against the window's port
+
+- The window's port is about 216k lines of TypeScript and CSS, expected to become 300k+ lines of Rust.
+- The runtime is about 228k lines of denser logic (runtime 168k, connectors 20k, adapters 18k, worker-protocol 10k, persistence 6k, transport 3k, skills, domain), plus about 250k lines of tests behind it.
+- Assuming 4k lines ported a week by one agent, with its tests and conformance, plus harness and stabilization: **roughly 100 to 120 agent-weeks, about 1.2 to 1.5 times the window's.** The visual side is easier (no pixels); the semantic side is harder (concurrency, recovery, processes).
+- At three agents that is about 35 calendar weeks: R0 3, R1 4, R2 5, R3 6, R4 10, R5 4, R6 3 to 4.
+- Start R0 now, since it is small and settles the riskiest parts. Run R1 and R2 beside the window's waves 1 and 2, R3 and R4 once the kit's waves free agents, and switch after the window's wave 6, so the window's oracle (Electron with the TypeScript runtime) stays still while the window is checked.
+
+---
+
+## 6. The first five agent tasks
+
+Tasks 1 to 4 run in parallel. Task 5 needs 1 and 2, and task 4's clock and registry.
+
+**1. Migrations as SQL, and a store that opens both ways.** About 2k lines of Rust and 200 of TypeScript.
+- **TypeScript:** `packages/persistence-sqlite/scripts/sql.ts` writes `sql/NNNN_name.sql` from `src/migrations` (with `--check` in `bun run check`); `.github/scripts/numbers.py` holds the `.sql` files.
+- **Rust:** `apps/runtime/crates/record` (`althar-record`):
+  - Opening: the `.owner` exclusive lock (`DatabaseInUse`), refusing hard links, the maintenance marker, `DatabaseSchemaTooNew`.
+  - Backups through SQLite's backup API (`althar-<n>-<utc>.sqlite`, newest three kept).
+  - Migrations with foreign keys off, then `foreign_key_check`, then on, recorded in `schema_migrations` as `@effect/sql` records them; WAL with `synchronous = NORMAL`.
+  - The writer thread with synchronous transaction closures; two reader lanes (8 in flight, 32 queued, `data_version`).
+- This task also pins the workspace's dependencies.
+- **Done when:** a Rust-migrated schema dump equals `schema.sql`; a TypeScript-made `startupProfile` store at 0127 opens in Rust with nothing pending; a Rust-made store opens in TypeScript (`packages/persistence-sqlite/tests/database/rustMade.test.ts` runs the crate's example); a second open from either language fails with `DatabaseInUse`.
+
+**2. The wire, shared and served.**
+- Move `apps/native/crates/contract/src/{generated,wire,rpc.rs,macros.rs}` into `packages/contracts/rust` (`althar-wire`, a root workspace member). Native's `althar-contract` depends on it by path and re-exports it.
+- `bun run snapshot` records each call's `area`. `apps/native/scripts/contract.ts` also writes payload validation from the schema's patterns, lengths and ranges, a trait per area, and server bounds on `Call`.
+- First slice of `apps/runtime/crates/protocol`: the Effect RPC server over frames (Request, Chunk/Ack, Interrupt, Exit with an `ApiError` cause, Ping, Eof), the version refusal, rules middleware, lanes.
+- **Done when:** `apps/native/crates/contract/tests/server.rs`, pointed at a Rust server instead of `scripts/contractServer.ts`, passes; the TypeScript client (`clientProtocol` over `streamPort`) passes against it; the call-authority table runs as vectors.
+
+**3. The harness's two ends, held A/A.**
+- Test control on fd 3 in the TypeScript runtime's host (`apps/desktop/src/runtime/parent/`): `settle`, `tick`, `advance`, `trim`, `jump`, `project`, `ids`.
+- `packages/runtime-conformance` with `processRuntime`, `processServer`, `scriptServer` (the fake agent as a process with its script over a socket: `packages/provider-adapters/src/testing/fakeAgentMain.ts`, `script.ts`), `transcript`, `normalize` and `dbDiff`.
+- **Done when:** `@althar/contracts/conformance` passes against the TypeScript runtime as a process, and two TypeScript runtimes on the same seed and script give empty diffs in 10 of 10 runs.
+
+**4. Domain and kit.**
+- `althar-domain`, generated from `packages/domain/src` by `packages/domain/scripts/rust.ts --check`: vocabularies, lifecycles, id format, time format, and the edge checks of `move` and `make`, refusing under tests and logging in a release.
+- `althar-kit`:
+  - Clock: system and stepped.
+  - The background registry, with clippy `disallowed-methods` on `tokio::spawn`.
+  - Spawner lanes: foreground, background and remote, with output capped (`over`).
+  - Process groups and the staged stop: Unix `setsid`/`killpg`, Windows Job Objects.
+  - The process reader (`/proc`, libproc, Toolhelp), writing start times in the TypeScript form.
+  - Error codes generated from `packages/contracts/src/versions/errorCodes.ts` and `packages/runtime/src/kit/errors/errorCodes.ts`.
+- **Done when:** vectors from `kit/time/slots.ts` (daylight saving) and the lifecycles pass, and the tests of `tests/kit/background/*` and `tests/kit/machine/stopping*` are ported and green.
+
+**5. Reads of a real profile, served by Rust.**
+- `apps/runtime`'s binary `althar-runtime`: the fd-3 channel (`channels.ts` framing; `open-window`, `close-window`; control messages `shutdown`, `first-screen`, `language`, `online`, and `seal`/`open` passed through), a skeleton composition root, read-only mode.
+- `GetConnectionInfo`, `Status`, `ListProjects`, `GetHome`, the board's and a thread's reads (`GetThread`, `GetThreadItem`), and `Watch`/`WatchFrom`/`WatchLive`: the feed from `change_log`, positions, `SnapshotRequired`, an empty lane, kept cards from `board_card_views`.
+- The shell gains `ALTHAR_RUNTIME_PROGRAM`.
+- **Done when:** on `startupProfile`, `earlierTurns` and the 282-item seed every answer equals the TypeScript runtime's at the same position (task 3's harness); the read and subscribing conformance cases pass; memory and time to first answer are recorded on Linux and a Mac.
+
+**Next, in order:**
+6. Commands, receipts, FollowUps and `move`.
+7. `althar-git` and worktrees.
+8. The ACP client and the registry.
+9. `althar-tools` on rmcp, with `tools.json`.
+10. Sessions and turns.
+
+---
+
+## 7. Risks and open questions for the owner
+
+1. **It reverses written decisions.**
+   - shape.md, "Where Rust goes": the runtime stays TypeScript, and a thin Rust writer comes later only by measurement. Phase 0 also said nothing measured shows the language is the limit.
+   - foundations.md, "Remote connections and native workers": keep the TypeScript workspace as the authority.
+   - foundations.md, "Effect on the runtime side", and agents.md, "The Node the adapters run on".
+
+   Agree the reasons (memory, multi-threading, one language with the worker, relay, native app and a cloud sync service), and amend those documents in the same change that accepts this plan. The latency gain depends on objects-first and parallel cards (§1.10), not on Rust alone.
+2. **Node stays for the adapters** (about 120 MB unpacked). Options: accept it; compile the adapters with Bun, with our patches; or, later, our own adapters for Claude Code and Codex. Is the third worth the dependence on private protocols?
+3. **Platforms.**
+   - Windows: the shell's runtime host is Unix-only today; ConPTY, Job Objects and named pipes are needed, and the TypeScript runtime runs on Windows now. Do we ship Rust on Windows at R6, or keep TypeScript there longer?
+   - Mac: libproc, Claude Code's sandbox probe, and one more signed binary (with fewer entitlements than Node's JIT).
+   - Linux: the Flatpak's `flatpak-spawn` bridges (`onDevice`, `CODEX_PATH`) and CPU group delegation.
+4. **Today's native dependencies:**
+   - `node:sqlite` → rusqlite: pin SQLite at least at Node 24's version, with FTS5.
+   - `node-pty` → `portable-pty`; `sharp` → `image`; `worker_threads` → threads.
+   - `@simplewebauthn` → `webauthn-rs` (MPL-2.0) or our own: the licence is a decision.
+   - The keychain stays the shell's.
+   - File watching: there is none to port.
+5. **Data both ways.**
+   - Byte-identical JSON: field order, JavaScript number formatting.
+   - **Lone UTF-16 surrogates**, which JavaScript strings can hold and Rust strings can't. Reading must mend them; writing then changes bytes.
+   - **Limits counted in UTF-16 units**: 4,000 characters of a command, the 1,000/3,000 cut, a save every 2,000 characters.
+   - JavaScript regular expressions in Rust (10 lookbehinds: `fancy-regex` or rewrites held by vectors).
+   - `localeCompare` and `Intl` (ICU4X, as the native store already uses), automations' time zones (jiff).
+   - Is a switch back after a Rust-only release ever supported? The plan assumes back and forth only within one release that ships both.
+6. **The CLI, host and worker during the switch.**
+   - The CLI keeps its in-process TypeScript runtime until R5, gains `--runtime rust`, then links the Rust library.
+   - `apps/host` stays TypeScript until R5. Its updater must carry both runtimes during the switch, so its release archive grows.
+   - Workers don't change: they are already Rust, the proto is unchanged, and their Node stays for adapters.
+   - The relay and the phone don't change; the wire check still guards them.
+7. **The cloud.** Should `althar-record` and `althar-protocol` be the base of the cloud's sync service? If yes, design for several workspaces in one process and the durability gate now.
+8. **The moving oracle.** Agree the R4 freeze of TypeScript runtime features, and the `owed.json` rule until then.
+9. **Capacity.** One 4-core machine carrying both ports at once roughly doubles calendar time. Are more machines possible, or can the runtime's bulk wait for the window's kit waves?
+10. **Effect's guarantees in Rust.** Cancellation safety at await points, panics (abort or catch per task), and allocator fragmentation in a long-lived process (mimalloc or jemalloc, measured in R1). Each needs a written rule in `apps/runtime/ARCHITECTURE.md` and a review owner.
+
+### Critical files for implementation
+
+- /home/user/althar/packages/persistence-sqlite/src/migrations/index.ts
+- /home/user/althar/apps/native/crates/contract/src/wire/mod.rs (with `generated/` and `/home/user/althar/apps/native/scripts/contract.ts`)
+- /home/user/althar/packages/contracts/src/conformance/server.ts (with `/home/user/althar/packages/runtime/tests/support/protocolServer.ts`)
+- /home/user/althar/apps/desktop/src/runtime/parent/pipeParent.ts (with `/home/user/althar/apps/native/crates/shell/src/runtime/launch.rs`)
+- /home/user/althar/packages/provider-adapters/src/testing/script.ts (with `fakeAgentMain.ts` and `/home/user/althar/packages/provider-adapters/src/registry/registry.ts`)
+
+Further, for scope: `/home/user/althar/packages/runtime/layers.js`, `/home/user/althar/packages/runtime/src/kit/background/background.ts`, `/home/user/althar/packages/runtime/src/store/records/followUps.ts`, `/home/user/althar/packages/runtime/tools.md`, `/home/user/althar/docs/plans/shape.md`, `/home/user/althar/docs/research/shape-phase-0.md`, `/home/user/althar/Cargo.toml`.

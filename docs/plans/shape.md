@@ -291,6 +291,16 @@ kept safe by the cloud, from the changes its runtime ships.
     receipts, compare-and-set, field edits from a declarative schema,
     lifecycle edges generated from one source, Yjs, and `althar-access`.
 
+**Amended, 20 December 2026:** the runtime moves to Rust as a whole, with
+today's runtime as its oracle throughout ([the runtime in Rust](native/runtime.md)).
+The reasons are memory first (the runtime takes 127 MiB as Electron's utility
+process and 268 MiB under Node, against a native window's ~150), then one
+language with the worker, the relay, the native app and the cloud's sync
+service, and a writer that isn't one thread. Latency at a team's size still
+rests on objects first and cards worked out off the writer, not on the
+language. The rules stay held as one: `althar-access` is Rust already, and the
+phone's TypeScript copy is held to the same vectors.
+
 ## Scale
 
 **What grows with what:**

@@ -107,6 +107,8 @@ Not built yet: a second window as an owner (a workspace takes one; its owner cou
 
 ### Remote connections and native workers
 
+**Amended, 20 Dec 2026:** the workspace stays the durable project authority, but it moves from TypeScript/Node to Rust ([the runtime in Rust](../plans/native/runtime.md)), switched per profile at a launch boundary once it holds to today's runtime on every platform together. Until then this section stands as written.
+
 **Decided, 16 Nov 2026:** the connection-only client path above is implemented; native workers and protected approval enrollment remain ahead. Keep the existing TypeScript/Node workspace as the durable project authority. Build the worker supervisor and small sandbox execution agent in Rust. A worker owns execution and its recovery journal, not a second project database, scheduler or permission policy. The desktop can be a client and, later, a worker for a remote workspace; these are separate identities and capabilities.
 
 - **Clients connect to a workspace over HTTPS and WSS.** HTTPS handles pairing and connection management; WSS carries bounded commands, replies and event streams using the shared client API. Existing local MessagePorts/private sockets stay. A reachable endpoint may use Tailscale or another private network, or direct HTTPS with valid server identity. No Tailscale dependency, Althar account or relay is required for direct use. SSH remains an optional setup or connection route, using the person's SSH configuration and host-key checks.
@@ -239,6 +241,8 @@ The workspace owns the store's one writer. What a screen reads (a task's view, t
 Althar is built to product standard from the first commit. A shortcut is allowed only in behaviour, and only where it is easy to fill in later. Recorded facts and data shapes are complete from the start: process and session ids, event order, who said what, and every task as a graph even where the workflow is fixed. Smarter behaviour is a later change if the facts are kept. If they are missing, the history can't be recovered.
 
 ## Effect on the runtime side
+
+**Amended, 20 Dec 2026:** the runtime is being rewritten in Rust ([the runtime in Rust](../plans/native/runtime.md)), which meets these rules without Effect, as the worker does: bounded retries, staged cancellation, owned process trees, named failure classes, ports with fakes, validation at every boundary. Until the switch, the TypeScript runtime is the oracle and keeps Effect as written here.
 
 TypeScript code on the runtime side is written with [Effect](https://effect.website) 4, pinned to one exact release across the repository and upgraded on purpose. The planned Rust worker must meet the same cancellation, ownership, validation and recovery rules without depending on Effect. The runtime supervises agents and processes for a long time: bounded retries, cancellation in stages, owned process trees, named failure classes, ports with fakes in CI, runtime validation of anything untrusted, and tracing across processes. Plain promises give none of that by default.
 
