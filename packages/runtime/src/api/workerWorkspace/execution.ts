@@ -1087,6 +1087,7 @@ export const workerExecution = (
         const unready = unreadyOf(pool.list(projectId).find((one) => one.workerId === workerId)?.readiness, providerId)
         if (unready !== undefined) return yield* failed(new Error(unready))
       }
+      let starting: Promise<WorkerAgentProcess> | undefined
       const made = Effect.scoped(
         Effect.gen(function* () {
           // Reserved for this folder by its start (`reserve`), this open uses the reservation; else it takes it here. A
@@ -1157,7 +1158,7 @@ export const workerExecution = (
           if (setup !== undefined && input.setupBegins !== undefined) yield* input.setupBegins
           const agent = yield* Effect.tryPromise({
             try: (signal) =>
-              pool.start(
+              (starting = pool.start(
                 workerId,
                 { projectId, folderId, providerId: folder ? '' : providerId },
                 {
@@ -1172,7 +1173,7 @@ export const workerExecution = (
                   ...(folder ? { keep: true } : {}),
                   ...(keeping ? { taskFolder: true } : {}),
                 },
-              ),
+              )),
             catch: failed,
           })
           return {
@@ -1196,7 +1197,11 @@ export const workerExecution = (
             () => undefined,
           ),
         )
-      const { agent, entries, limits, sent } = yield* Effect.acquireRelease(made, ({ agent }) => stop(agent))
+      // Its wait on the worker, minutes where it sets the folder up, is cut short by a stop: the start's abort reaches the
+      // worker, which stops what it began, and an agent that came as it was cut short is stopped as it lands.
+      const { agent, entries, limits, sent } = yield* Effect.acquireRelease(made, ({ agent }) => stop(agent), { interruptible: true }).pipe(
+        Effect.onInterrupt(() => Effect.sync(() => void starting?.then((late) => late.stop()).catch(() => undefined))),
+      )
       if (
         movesOf(worktrees) !== generation ||
         worktrees.some((one) => barred.has(barKey(workerId, one)) || (placedOn.has(one) && placedOn.get(one) !== workerId))
@@ -1442,23 +1447,30 @@ export const workerExecution = (
             return { hold: taken.hold, joined: true }
           }
         }
-        const scope = yield* Scope.make()
-        const opened = yield* Effect.exit(
-          openRun({
-            ...input,
-            shared: true,
-            folder: opensFolders(input.workerId, input.projectId),
-            forLead: input.kind === 'agents',
-          }).pipe(Scope.provide(scope)),
+        // Cut short as it opens, by a stop, it is closed all the same: what it reserved there, and began, is let go.
+        return yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            const scope = yield* Scope.make()
+            const opened = yield* Effect.exit(
+              restore(
+                openRun({
+                  ...input,
+                  shared: true,
+                  folder: opensFolders(input.workerId, input.projectId),
+                  forLead: input.kind === 'agents',
+                }).pipe(Scope.provide(scope)),
+              ),
+            )
+            if (opened._tag === 'Failure') {
+              yield* Scope.close(scope, opened)
+              return yield* Effect.failCause(opened.cause)
+            }
+            const hold = opened.value
+            yield* watch(hold, scope)
+            yield* use(hold, input.kind)
+            return { hold, joined: false }
+          }),
         )
-        if (opened._tag === 'Failure') {
-          yield* Scope.close(scope, opened)
-          return yield* Effect.failCause(opened.cause)
-        }
-        const hold = opened.value
-        yield* watch(hold, scope)
-        yield* use(hold, input.kind)
-        return { hold, joined: false }
       }),
     )
 
@@ -1524,6 +1536,7 @@ export const workerExecution = (
         const output = new PassThrough({ highWaterMark: limit })
         output.on('error', () => undefined)
         let process: WorkerManagedProcess | undefined
+        let starting: Promise<WorkerManagedProcess> | undefined
         let overflowed = false
         const stop = (child: WorkerManagedProcess) => Effect.tryPromise(() => child.stop()).pipe(Effect.catch(() => Effect.void))
         const commandId = `proc_${randomUUID().replaceAll('-', '')}`
@@ -1539,7 +1552,7 @@ export const workerExecution = (
                   )
             const child = yield* Effect.tryPromise({
               try: () =>
-                start({
+                (starting = start({
                   id: commandId,
                   directory: checkout === undefined ? folder : input.directory,
                   ...(checkout === undefined ? {} : { checkout }),
@@ -1555,19 +1568,30 @@ export const workerExecution = (
                     output.destroy(new Error('The worker helper exceeded its output buffer.'))
                     if (process !== undefined) void process.stop().catch(() => undefined)
                   },
-                }),
+                })),
               catch: (error) => failed(unavailable(error)),
             })
             return { child, base: checkout === undefined ? undefined : { head: checkout.head, tree: checkout.tree } }
           }),
         )
-        const { child, base } = yield* Effect.acquireRelease(made, ({ child }) =>
-          stop(child).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                output.destroy()
-              }),
+        // Cut short by a stop as it starts, it is let go at once: one the worker starts all the same is stopped as it comes.
+        const { child, base } = yield* Effect.acquireRelease(
+          made,
+          ({ child }) =>
+            stop(child).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  output.destroy()
+                }),
+              ),
             ),
+          { interruptible: true },
+        ).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              output.destroy()
+              void starting?.then((late) => late.stop()).catch(() => undefined)
+            }),
           ),
         )
         process = child
