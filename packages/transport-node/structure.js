@@ -22,6 +22,11 @@ export const structure = {
         "Reaching a workspace over SSH: the command, OpenSSH's literal arguments, its process and clean-up, and the stdio bridge's protocol",
     },
     {
+      path: 'wsl',
+      purpose:
+        "Reaching a workspace in a WSL distro on this PC: wsl.exe's literal arguments, what it says as it fails, and the stdio bridge through it",
+    },
+    {
       path: 'https',
       purpose:
         'Reaching a workspace directly: HTTPS origins and bootstrap, binary WebSocket, pairing credentials, and a self-signed certificate for a workspace phones reach',

@@ -127,21 +127,25 @@ export type CloudSignInState = typeof CloudSignInState.Type
 
 /**
  * Signing in to Althar Cloud and out of it, and the account signed in: the person's own, so no socket may (`socket`
- * unsaid). What the cloud refuses comes back as `CloudRefused`, why in its code; signed out meanwhile, as `signed_out`.
+ * unsaid), and this computer's, so only a window on it (`here`): a window paired with a workspace on another computer
+ * keeps its own computer's account. What the cloud refuses comes back as `CloudRefused`, why in its code; signed out
+ * meanwhile, as `signed_out`.
  */
 export const CloudApi = RpcGroup.make(
   /** Who is signed in, as kept on this computer: no call to the cloud, so it answers at once, offline too. */
-  call('GetCloudAccount', {}, CloudAccount),
+  call('GetCloudAccount', {}, CloudAccount, { here: true }),
   /** Starts signing in: its id, to ask how it stands. A sign-in already under way stops. */
-  command('StartCloudSignIn', {}, Schema.Struct({ flowId: Schema.String, state: CloudSignInState })),
-  call('GetCloudSignIn', { flowId: Schema.String }, CloudSignInState),
-  command('CancelCloudSignIn', { flowId: Schema.String }, Schema.Void),
+  command('StartCloudSignIn', {}, Schema.Struct({ flowId: Schema.String, state: CloudSignInState }), { here: true }),
+  call('GetCloudSignIn', { flowId: Schema.String }, CloudSignInState, { here: true }),
+  command('CancelCloudSignIn', { flowId: Schema.String }, Schema.Void, { here: true }),
   /** Ends this computer's session with the cloud, and forgets it. Nothing else changes. */
-  command('SignOutOfCloud', {}, Schema.Void),
+  command('SignOutOfCloud', {}, Schema.Void, { here: true }),
   /** Puts the window's line about a sign-in that ended without the person choosing to aside; the account still says it. */
-  command('PutCloudEndingAside', {}, Schema.Void),
+  command('PutCloudEndingAside', {}, Schema.Void, { here: true }),
   /** Changes the person's name, handle or both, as the cloud keeps them: who they are now. */
-  command('ChangeCloudProfile', { name: Schema.optional(Schema.String), handle: Schema.optional(Schema.String) }, CloudPerson),
+  command('ChangeCloudProfile', { name: Schema.optional(Schema.String), handle: Schema.optional(Schema.String) }, CloudPerson, {
+    here: true,
+  }),
   /** Makes a picture the person's, as the cloud keeps it (cropped square): who they are now. */
   command(
     'SetCloudPicture',
@@ -150,28 +154,29 @@ export const CloudApi = RpcGroup.make(
       bodyBase64: Schema.String.check(Schema.isMaxLength(Math.ceil(CLOUD_PICTURE_BYTES / 3) * 4)),
     },
     CloudPerson,
+    { here: true },
   ),
-  command('RemoveCloudPicture', {}, CloudPerson),
-  call('GetCloudSignInWays', {}, CloudSignInWays),
+  command('RemoveCloudPicture', {}, CloudPerson, { here: true }),
+  call('GetCloudSignInWays', {}, CloudSignInWays, { here: true }),
   /**
    * Removes a passkey, once the person proved it is them lately (`ConfirmCloudIdentity`). `account`, where the window
    * had it, is the account it was asked of: refused, and nothing done, where this computer is signed in to another now.
    */
-  command('RemoveCloudPasskey', { passkeyId: Schema.String, account: Schema.optional(Schema.String) }, Schema.Void),
+  command('RemoveCloudPasskey', { passkeyId: Schema.String, account: Schema.optional(Schema.String) }, Schema.Void, { here: true }),
   /** Unlinks an account elsewhere, once the person proved it is them lately; `account` as for a passkey. */
-  command('UnlinkCloudProvider', { provider: CloudProvider, account: Schema.optional(Schema.String) }, Schema.Void),
-  call('GetCloudPlaces', {}, Schema.Array(CloudPlace)),
+  command('UnlinkCloudProvider', { provider: CloudProvider, account: Schema.optional(Schema.String) }, Schema.Void, { here: true }),
+  call('GetCloudPlaces', {}, Schema.Array(CloudPlace), { here: true }),
   /** Signs the person out wherever that is: another computer, a phone, a browser. Here is `SignOutOfCloud`. */
-  command('EndCloudPlace', { placeId: Schema.String }, Schema.Void),
+  command('EndCloudPlace', { placeId: Schema.String }, Schema.Void, { here: true }),
   /**
    * Opens the cloud's page in the person's browser where they prove it is them with a passkey, for this computer's
    * session, for ten minutes: the page, to open again.
    */
-  command('ConfirmCloudIdentity', {}, Schema.Struct({ page: Schema.String })),
+  command('ConfirmCloudIdentity', {}, Schema.Struct({ page: Schema.String }), { here: true }),
   /**
    * Asks for the account to be deleted in thirty days, once the person proved it is them lately: when it will be.
    * `account` as for a passkey, so it is never another's that is deleted.
    */
-  command('ScheduleCloudDeletion', { account: Schema.optional(Schema.String) }, Schema.Struct({ dueAt: Schema.String })),
-  command('CancelCloudDeletion', {}, Schema.Void),
+  command('ScheduleCloudDeletion', { account: Schema.optional(Schema.String) }, Schema.Struct({ dueAt: Schema.String }), { here: true }),
+  command('CancelCloudDeletion', {}, Schema.Void, { here: true }),
 ).middleware(ClientAuthority)

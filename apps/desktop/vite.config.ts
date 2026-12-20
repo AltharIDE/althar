@@ -6,13 +6,15 @@ import { defineConfig } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
 import DurationSequencer from '@althar/testing/sequencer'
 
+import { oneByte } from './scripts/oneByte'
+
 const pages = join(import.meta.dirname, 'src/renderer')
 
 /* The window: a React app, loaded from a file, so its paths are relative. */
 export default defineConfig(({ mode }) => ({
   root: 'src/renderer',
   base: './',
-  plugins: [react(), documents()],
+  plugins: [react(), documents(), oneByte()],
   css: {
     modules: {
       localsConvention: 'camelCaseOnly',
@@ -28,7 +30,11 @@ export default defineConfig(({ mode }) => ({
     target: 'chrome140',
     sourcemap: true,
     chunkSizeWarningLimit: 2_000,
-    rollupOptions: { input: { index: join(pages, 'index.html') } },
+    rollupOptions: {
+      input: { index: join(pages, 'index.html') },
+      // In ASCII, so V8 keeps the script a byte a character: one character past Latin-1 makes it two (vite.node.config.ts).
+      output: { charset: 'ascii' },
+    },
   },
   test: {
     ...testing('medium'),

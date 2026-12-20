@@ -35,6 +35,72 @@ interface Registration {
   readonly role: 'paired_device' | 'socket'
 }
 
+/** A device's name and key as given, checked: an Ed25519 public key, raw, in base64url, said the one way it can be. */
+const checkedDevice = (input: { readonly name: string; readonly publicKey: string }) =>
+  Effect.gen(function* () {
+    const publicKey = yield* Schema.decodeUnknownEffect(ClientPublicKey)(input.publicKey).pipe(Effect.mapError(authenticationFailed))
+    const name = yield* Schema.decodeUnknownEffect(ClientName)(input.name.trim()).pipe(Effect.mapError(authenticationFailed))
+    if (Buffer.from(publicKey, 'base64url').toString('base64url') !== publicKey) return yield* authenticationFailed()
+    yield* Effect.tryPromise({
+      try: () => webcrypto.subtle.importKey('raw', Buffer.from(publicKey, 'base64url'), 'Ed25519', false, ['verify']),
+      catch: authenticationFailed,
+    })
+    return { name, publicKey }
+  })
+
+/**
+ * A device the person's, written in the transaction its caller holds and said on the workspace's own log in it
+ * (docs/research/what-spans-projects.md), so every client lists the devices as they are.
+ */
+const addDevice = (actorId: string, device: Registration) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const deviceId = yield* newId(Ids.device)
+    const createdAt = yield* now
+    yield* sql`INSERT INTO devices ${sql.insert({ id: deviceId, name: device.name, createdAt })}`
+    yield* sql`INSERT INTO client_devices ${sql.insert({ deviceId, actorId, publicKey: device.publicKey, role: device.role, revision: 1, createdAt })}`
+    yield* (yield* Ledger).notify({ aggregateType: 'client_device', aggregateId: deviceId, aggregateRevision: 1 })
+    return { ...device, deviceId, revision: 1, createdAt, revokedAt: null } satisfies RegisteredClient
+  })
+
+/**
+ * Why a window's key isn't enrolled as the workspace's owner: the workspace has an owner, by another key (`owned`); the
+ * key is another device's, or one revoked (`key_taken`); the key or its name isn't one (`bad_key`); or the store holds
+ * no workspace yet (`unset`).
+ */
+export class OwnerRefused extends Schema.TaggedError<OwnerRefused>()('OwnerRefused', {
+  why: Schema.Literals(['owned', 'key_taken', 'bad_key', 'unset']),
+}) {}
+
+/**
+ * The person's window enrolled as the workspace's owner, by its key: a paired device, which is the person on the
+ * workspace, as its window on this computer would be (docs/decisions/foundations.md, "A paired window is the person on
+ * its workspace"). Made on a store nothing else has open, which only the host does, while the workspace's service is
+ * stopped and no agent runs: never through the API, which an agent's socket reaches. Once: the same key again is the
+ * same device, and a workspace with an owner refuses another's. The workspace, its owner's device, and whether it is new.
+ */
+export const enrollOwner = (owner: { readonly name: string; readonly publicKey: string }) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const device = yield* checkedDevice(owner).pipe(Effect.mapError(() => new OwnerRefused({ why: 'bad_key' })))
+    return yield* Effect.gen(function* () {
+      const [workspace] = yield* sql<{ id: string; personId: string }>`SELECT id, person_id FROM runtime_workspaces WHERE singleton = 1`
+      if (workspace === undefined) return yield* new OwnerRefused({ why: 'unset' })
+      const [taken] = yield* sql<{ deviceId: string; role: string; revokedAt: string | null }>`
+        SELECT device_id, role, revoked_at FROM client_devices WHERE public_key = ${device.publicKey}`
+      if (taken !== undefined) {
+        if (taken.role === 'paired_device' && taken.revokedAt === null)
+          return { workspaceId: workspace.id, deviceId: taken.deviceId, enrolled: false }
+        return yield* new OwnerRefused({ why: 'key_taken' })
+      }
+      const [owned] = yield* sql<{ deviceId: string }>`
+        SELECT device_id FROM client_devices WHERE role = 'paired_device' AND revoked_at IS NULL LIMIT 1`
+      if (owned !== undefined) return yield* new OwnerRefused({ why: 'owned' })
+      const { deviceId } = yield* addDevice(workspace.personId, { ...device, role: 'paired_device' })
+      return { workspaceId: workspace.id, deviceId, enrolled: true }
+    }).pipe(sql.withTransaction)
+  })
+
 export class ClientIdentities extends Context.Service<
   ClientIdentities,
   {
@@ -93,13 +159,7 @@ export class ClientIdentities extends Context.Service<
 
       const register = (input: Registration) =>
         Effect.gen(function* () {
-          const publicKey = yield* Schema.decodeUnknownEffect(ClientPublicKey)(input.publicKey).pipe(Effect.mapError(authenticationFailed))
-          const name = yield* Schema.decodeUnknownEffect(ClientName)(input.name.trim()).pipe(Effect.mapError(authenticationFailed))
-          if (Buffer.from(publicKey, 'base64url').toString('base64url') !== publicKey) return yield* authenticationFailed()
-          yield* Effect.tryPromise({
-            try: () => webcrypto.subtle.importKey('raw', Buffer.from(publicKey, 'base64url'), 'Ed25519', false, ['verify']),
-            catch: authenticationFailed,
-          })
+          const { name, publicKey } = yield* checkedDevice(input)
           return yield* Effect.gen(function* () {
             const [existing] = yield* sql<{ deviceId: string }>`SELECT device_id FROM client_devices WHERE public_key = ${publicKey}`
             if (existing !== undefined) {
@@ -113,12 +173,11 @@ export class ClientIdentities extends Context.Service<
             const [count] = yield* sql<{ count: number }>`SELECT count(*) AS count FROM client_devices WHERE revoked_at IS NULL`
             if ((count?.count ?? 0) >= MAX_CLIENTS)
               return yield* codedError({ _tag: 'DeviceRefused', why: 'too_many' }, { reason: 'ClientLimit' })
-            const deviceId = yield* newId(Ids.device).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto))
-            const createdAt = yield* now
-            yield* sql`INSERT INTO devices ${sql.insert({ id: deviceId, name, createdAt })}`
-            yield* sql`INSERT INTO client_devices ${sql.insert({ deviceId, actorId: instance.personId, publicKey, role: input.role, revision: 1, createdAt })}`
-            yield* deviceChanged(deviceId, 1)
-            return { deviceId, name, publicKey, role: input.role, revision: 1, createdAt, revokedAt: null }
+            return yield* addDevice(instance.personId, { name, publicKey, role: input.role }).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.provideService(Ledger, ledger),
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+            )
           }).pipe(sql.withTransaction)
         }).pipe(Effect.mapError((error) => (error instanceof ApiError ? error : storageFailed())))
 
@@ -127,9 +186,12 @@ export class ClientIdentities extends Context.Service<
           const [client] = yield* find(deviceId)
           if (client === undefined) return yield* codedError({ _tag: 'DeviceRefused', why: 'not_found' }, { reason: 'ClientNotFound' })
           yield* Effect.gen(function* () {
+            const at = yield* now
             const [taken] = yield* sql<{ revision: number }>`
-              UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${yield* now}), revision = revision + 1
+              UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${at}), revision = revision + 1
               WHERE device_id = ${deviceId} AND revoked_at IS NULL RETURNING revision`
+            // Its approvers go with it (ADR-119): what it signed but hadn't sent is turned away. The device's change says it.
+            yield* sql`UPDATE approvers SET revoked_at = ${at}, revision = revision + 1 WHERE device_id = ${deviceId} AND revoked_at IS NULL`
             if (taken !== undefined) yield* deviceChanged(deviceId, taken.revision)
           }).pipe(sql.withTransaction)
           for (const [nonce, pending] of challenges) if (pending.challenge.deviceId === deviceId) challenges.delete(nonce)

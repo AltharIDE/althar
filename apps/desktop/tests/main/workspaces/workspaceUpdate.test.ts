@@ -95,6 +95,50 @@ describe('a workspace updated from its window', () => {
     expect(latest).toHaveBeenCalledOnce()
   })
 
+  it('makes the window the owner of a workspace it updated over SSH, and of none it didn’t update or reached otherwise', async () => {
+    const claim = vi.fn(async () => true)
+    const signal = new AbortController().signal
+    const applied = workspaceOn(async () => ran(0, '{"state":"applied"}'))
+    const updates = workspaceUpdates({
+      run: applied,
+      program: 'ssh',
+      wsl: 'wsl.exe',
+      latest: async () => sameData,
+      signal,
+      claim,
+      ...theirs,
+    })
+    await expect(updates.update(runner)).resolves.toEqual({ state: 'applied' })
+    expect(claim).toHaveBeenCalledExactlyOnceWith(runner, signal)
+    const ubuntu = { id: 'h2', name: 'Ubuntu', workspaceId: `home_${'2'.repeat(32)}`, wsl: { distro: 'Ubuntu', user: 'althar' } }
+    await expect(updates.update(ubuntu)).resolves.toEqual({ state: 'applied' })
+    const current = workspaceOn(async () => ran(0, '{"state":"current"}'))
+    const none = workspaceUpdates({ run: current, program: 'ssh', latest: async () => sameData, signal, claim, ...theirs })
+    await expect(none.update(runner)).rejects.toThrow('no newer')
+    expect(claim).toHaveBeenCalledOnce()
+  })
+
+  it('updates a workspace in a WSL distro through wsl.exe, as its user, with nothing of Windows’ own environment', async () => {
+    const run = workspaceOn(async () => ran(0, '{"state":"applied"}'))
+    const ubuntu = { id: 'h2', name: 'Ubuntu', workspaceId: `home_${'2'.repeat(32)}`, wsl: { distro: 'Ubuntu', user: 'althar' } }
+    const wsl = 'C:\\Windows\\System32\\wsl.exe'
+    const latest = vi.fn(async () => sameData)
+    const updates = workspaceUpdates({ run, program: 'ssh', wsl, latest, signal: new AbortController().signal, ...theirs })
+    await expect(updates.update(ubuntu)).resolves.toEqual({ state: 'applied' })
+    expect(run.mock.calls.map(([program]) => program)).toEqual([wsl, wsl])
+    for (const [, args, options] of run.mock.calls as unknown as ReadonlyArray<
+      [string, ReadonlyArray<string>, { environment?: NodeJS.ProcessEnv }]
+    >) {
+      expect(args.slice(0, 9)).toEqual(['--distribution', 'Ubuntu', '--user', 'althar', '--cd', '~', '--exec', '/bin/sh', '-c'])
+      expect(options.environment?.WSL_UTF8).toBe('1')
+    }
+    expect(run.mock.calls[0]?.[1].at(-1)).toContain('release-info --json')
+    expect(run.mock.calls[1]?.[1].at(-1)).toContain('update --apply --wait --json')
+    // Off Windows there's no wsl.exe to reach it by.
+    const elsewhere = workspaceUpdates({ run, program: 'ssh', latest, signal: new AbortController().signal, ...theirs })
+    await expect(elsewhere.check(ubuntu)).rejects.toThrow('Ubuntu')
+  })
+
   it('asks before 0.1.0 → 0.2.0, which moves the data, and then lets the workspace’s updater apply it', async () => {
     const [from, to] = [published('0.1.0'), published('0.2.0')]
     // The published pair: one API, two storage formats.

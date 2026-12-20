@@ -407,9 +407,9 @@ export const startWindows = (options: WindowsOptions) => {
      * workspace takes that window's place, its own window coming out from behind it where it's parked there or elsewhere, or
      * opening there; or brought forward where it's shown in another window already. `apart`, or asked from no window, it
      * has a window of its own: brought forward, or opened beside. On one of its projects, or on New project, which its
-     * preload holds until the page listens.
+     * preload holds until the page listens: with a folder of its own computer picked there, by its path, where one is given.
      */
-    openWorkspace: (workspace: WindowWorkspace, projectId?: string, fresh?: boolean, from?: number, apart = false) => {
+    openWorkspace: (workspace: WindowWorkspace, projectId?: string, fresh?: boolean, from?: number, apart = false, folder?: string) => {
       const on = (window: BrowserWindow) => {
         const current = options.workspaceOf(window.webContents.id)
         return workspace.kind === 'local'
@@ -423,7 +423,7 @@ export const startWindows = (options: WindowsOptions) => {
       const tellIt = (window: BrowserWindow, loading: boolean) => {
         const say = (send: () => void) => (loading ? window.webContents.once('did-finish-load', send) : send())
         if (projectId !== undefined) say(() => tell(window.webContents, 'althar:workspaces-project', projectId))
-        if (fresh === true) say(() => tell(window.webContents, 'althar:workspaces-new-project'))
+        if (fresh === true) say(() => tell(window.webContents, 'althar:workspaces-new-project', ...(folder === undefined ? [] : [folder])))
       }
       if (existing !== undefined) {
         // A pick that keeps the window where it is, or brings forward a workspace shown elsewhere, is the latest from it: a

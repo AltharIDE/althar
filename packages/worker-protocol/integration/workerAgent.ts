@@ -1,7 +1,7 @@
 import { deepEqual, equal, match, ok, rejects } from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { connect as connectTcp, createServer as createTcpServer, type Socket } from 'node:net'
 import type { AddressInfo } from 'node:net'
@@ -236,6 +236,8 @@ const hello = (
     connectionId: '',
     fetchesFromCodeHost: false,
     keepsTaskFolders: false,
+    tearsDown: false,
+    runsMcpServers: false,
     journalId: journal,
     capabilities: [
       {
@@ -1053,6 +1055,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1114,6 +1117,7 @@ void test('revocation withdraws the lease and leaves the in-flight stop unconfir
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -1182,6 +1186,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
       wantedAgents: [],
       relayNames: [],
       homeAddresses: [],
+      wantedServerPrograms: [],
       reportsSignIn: false,
       signedIn: [],
       sequence: 1,
@@ -2185,7 +2190,7 @@ void test(
       pool.connected().some((one) => one.workerId === workerId && one.keepsTaskFolders === true),
       stderr,
     )
-    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, folderId }]), [])
+    deepEqual(await pool.keepFolders(workerId, [projectId], [{ projectId, folderId }]), { dropped: [], torn: [] })
     const fromHost = {
       size: 0,
       head,
@@ -2195,12 +2200,16 @@ void test(
     }
     // Its setup passes only the second time it runs.
     const setup = { directory: '', commands: ['echo ran >> setup.log; [ "$(wc -l < setup.log)" -ge 2 ]'] }
+    // Its teardown says, outside the folder, where it ran and with which stack: the third start's, the latest, is the one kept.
+    const torn = join(root, 'torn')
+    const teardownOf = (said: string) => ({ directory: '', commands: [`echo "${said} $PWD $COMPOSE_PROJECT_NAME" > ${torn}`] })
     const open = (known?: string[]) =>
       pool.start(workerId, folderOnly, {
         checkout: { ...fromHost, ...(known === undefined ? {} : { known }) },
         keep: true,
         taskFolder: true,
         setup,
+        teardown: teardownOf('earlier'),
       })
     let commands = 0
     const run = async (folder: Awaited<ReturnType<typeof open>>, command: string) => {
@@ -2276,13 +2285,33 @@ void test(
       keep: true,
       taskFolder: true,
       setup,
+      teardown: teardownOf('latest'),
     })
     third.output.resume()
     equal(third.kept, true)
     equal(third.setup, undefined)
     deepEqual(third.setAside ?? [], [])
     equal(await run(third, 'wc -l < setup.log; cat pushed.txt'), ['2', 'pushed'].join('\n'))
+    // What runs there has the folder's own Compose stack, named for it.
+    equal(await run(third, 'echo "$COMPOSE_PROJECT_NAME"'), folderId)
+    // Its teardown is kept beside it, never in it, where its agents reach.
+    equal(await run(third, 'ls -A .. | grep teardown'), `.${folderId}.teardown`)
+    const folder = realpathSync(third.workspacePath)
     equal((await third.stop()).outcome, AgentRunOutcome.STOPPED)
+    ok(!existsSync(torn))
+
+    // Let go, it is torn down first, with the teardown the latest start sent, in its folder with its stack, and says so.
+    const letGo = await pool.keepFolders(workerId, [projectId], [])
+    deepEqual(letGo.dropped, [{ projectId, folderId }])
+    deepEqual(
+      letGo.torn.map(({ folderId: folder, repositories }) => ({
+        folder,
+        codes: repositories.map(({ code, timedOut }) => [code, timedOut]),
+      })),
+      [{ folder: folderId, codes: [[0, false]] }],
+    )
+    equal(readFileSync(torn, 'utf8').trim(), `latest ${folder} ${folderId}`)
+    ok(!existsSync(folder))
   },
 )
 
@@ -3083,13 +3112,17 @@ void test(
       ok(reconcile?.case === 'reconcile')
       return { again, file: reconcile.value.canvases }
     }
-    for (const answer of answers) {
+    for (const [at, answer] of answers.entries()) {
       const { again, file } = await reconciled()
       for (const frame of answer(file)) again.send(frame)
       again.send({ case: 'exit', value: create(AgentRunExitSchema, { runId, outcome: AgentRunOutcome.STOPPED }) })
       // The stream ends without recording it: the worker keeps the folder, and is asked again as it comes back.
       await rejects(again.read(), { code: status.UNAVAILABLE })
       ok(runs.has(runId))
+      // What came is handed over as its stream ends, which may be after the worker hears it end: a stream closed first hands
+      // it over once what was mid-way is let go.
+      for (const by = Date.now() + 8000; taken.length <= at; await delay(20))
+        if (Date.now() > by) throw new Error(`What came of answer ${at} was never handed over: ${JSON.stringify(taken)}`)
     }
     equal(taken.length, 5)
     match(taken[0]!, /checkout is gone/)

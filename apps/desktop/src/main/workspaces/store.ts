@@ -3,11 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import { HttpsWorkspaceTarget, WorkspaceId } from '@althar/contracts'
-import { httpsOrigin, sshArguments } from '@althar/transport-node'
+import { httpsOrigin, isWslTarget, sshArguments } from '@althar/transport-node'
 import { words } from '@althar/words'
 import { Schema } from 'effect'
 
-import type { RemoteWorkspace, SshWorkspaceTarget } from '../../workspaces/workspaces'
+import type { RemoteWorkspace, SetupTarget, SshWorkspaceTarget, WslWorkspaceTarget } from '../../workspaces/workspaces'
 
 const MAX_BYTES = 384 * 1024
 const MAX_WORKSPACES = 50
@@ -18,6 +18,7 @@ const target = Schema.Struct({
   configFile: Schema.optional(Schema.String),
   port: Schema.optional(Schema.Int),
 })
+const wsl = Schema.Struct({ distro: Schema.String, user: Schema.optional(Schema.String) })
 const base = {
   id: Schema.String.check(Schema.isPattern(/^remote_[0-9a-f]{32}$/)),
   name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120)),
@@ -25,13 +26,15 @@ const base = {
 }
 // homes.json keeps the words it was written in, which a release before this one reads too: its list under `homes`,
 // each workspace's id under `homeId`.
-const workspace = Schema.Union([
+const sshOrHttps = Schema.Union([
   Schema.Struct({ ...base, ssh: target }).pipe(Schema.encodeKeys({ workspaceId: 'homeId' })),
   Schema.Struct({
     ...base,
     https: HttpsWorkspaceTarget,
   }).pipe(Schema.encodeKeys({ workspaceId: 'homeId' })),
 ])
+const inWsl = Schema.Struct({ ...base, wsl }).pipe(Schema.encodeKeys({ workspaceId: 'homeId' }))
+const workspace = Schema.Union([sshOrHttps, inWsl])
 const file = Schema.Union([
   Schema.Struct({
     version: Schema.Literal(1),
@@ -39,9 +42,13 @@ const file = Schema.Union([
       Schema.isMaxLength(MAX_WORKSPACES),
     ),
   }).pipe(Schema.encodeKeys({ workspaces: 'homes' })),
-  Schema.Struct({ version: Schema.Literal(2), workspaces: Schema.Array(workspace).check(Schema.isMaxLength(MAX_WORKSPACES)) }).pipe(
-    Schema.encodeKeys({ workspaces: 'homes' }),
-  ),
+  // Workspaces in a WSL distro under a key of their own, which a release before them passes over rather than refusing the
+  // file: it reads the others as ever (a write of its own leaves them out).
+  Schema.Struct({
+    version: Schema.Literal(2),
+    workspaces: Schema.Array(sshOrHttps).check(Schema.isMaxLength(MAX_WORKSPACES)),
+    wsl: Schema.optional(Schema.Array(inWsl).check(Schema.isMaxLength(MAX_WORKSPACES))),
+  }).pipe(Schema.encodeKeys({ workspaces: 'homes' })),
 ])
 const unsafe = () => new Error(words.main.app.workspaceStore.unsafe)
 const controls = (value: string) => Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
@@ -66,11 +73,27 @@ export const workspaceTarget = (value: unknown): SshWorkspaceTarget => {
     throw new Error(words.main.app.workspaceStore.target)
   }
 }
+/** A distro, and the user named where it isn't the default: only names wsl.exe takes as they are. */
+export const wslTarget = (value: unknown): WslWorkspaceTarget => {
+  try {
+    if (typeof value !== 'object' || value === null || Object.keys(value).some((key) => !['distro', 'user'].includes(key))) throw unsafe()
+    const parsed = Schema.decodeUnknownSync(wsl)(value)
+    if (!isWslTarget(parsed)) throw unsafe()
+    return parsed
+  } catch {
+    throw new Error(words.main.app.workspaceStore.distro)
+  }
+}
+/** Where a workspace is checked or set up, as the window names it: a distro, or an SSH target. */
+export const setupTarget = (value: unknown): SetupTarget =>
+  typeof value === 'object' && value !== null && 'distro' in value ? wslTarget(value) : workspaceTarget(value)
+
 export const savedWorkspace = (value: unknown): RemoteWorkspace => {
-  if (typeof value !== 'object' || value === null || 'ssh' in value === 'https' in value) throw unsafe()
+  if (typeof value !== 'object' || value === null || ['ssh', 'https', 'wsl'].filter((key) => key in value).length !== 1) throw unsafe()
   const parsed = Schema.decodeUnknownSync(Schema.toType(workspace))(value)
   workspaceName(parsed.name)
-  if ('ssh' in parsed) workspaceTarget(parsed.ssh)
+  if ('wsl' in parsed) wslTarget(parsed.wsl)
+  else if ('ssh' in parsed) workspaceTarget(parsed.ssh)
   else if (httpsOrigin(parsed.https.origin) !== parsed.https.origin || parsed.https.workspaceId !== parsed.workspaceId) throw unsafe()
   return parsed
 }
@@ -124,12 +147,13 @@ export const workspaceStore = (profile: string) => {
         JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, bytesRead))),
       )
       const ids = new Set<string>()
-      for (const one of parsed.workspaces) {
+      const workspaces: ReadonlyArray<RemoteWorkspace> = [...parsed.workspaces, ...('wsl' in parsed ? (parsed.wsl ?? []) : [])]
+      for (const one of workspaces) {
         savedWorkspace(one)
         if (ids.has(one.id)) throw unsafe()
         ids.add(one.id)
       }
-      return parsed.workspaces
+      return workspaces
     } catch {
       throw unsafe()
     } finally {
@@ -153,7 +177,16 @@ export const workspaceStore = (profile: string) => {
     const next = tail
       .then(async () => {
         const updated = update(await read())
-        const contents = Buffer.from(JSON.stringify(Schema.encodeSync(file)({ version: 2, workspaces: updated.workspaces })))
+        const inDistros = updated.workspaces.filter((one) => one.wsl !== undefined)
+        const contents = Buffer.from(
+          JSON.stringify(
+            Schema.encodeSync(file)({
+              version: 2,
+              workspaces: updated.workspaces.filter((one) => one.wsl === undefined) as ReadonlyArray<typeof sshOrHttps.Type>,
+              ...(inDistros.length === 0 ? {} : { wsl: inDistros as ReadonlyArray<typeof inWsl.Type> }),
+            }),
+          ),
+        )
         if (updated.workspaces.length > MAX_WORKSPACES || contents.length > MAX_BYTES) throw new Error(words.main.app.workspaceStore.full)
         const temporary = join(profile, `workspaces-${randomUUID()}.tmp`)
         try {
@@ -184,7 +217,8 @@ export const workspaceStore = (profile: string) => {
         const existing = workspaces.find(
           (one) =>
             one.workspaceId === parsed.workspaceId &&
-            JSON.stringify({ ssh: one.ssh, https: one.https }) === JSON.stringify({ ssh: parsed.ssh, https: parsed.https }),
+            JSON.stringify({ ssh: one.ssh, https: one.https, wsl: one.wsl }) ===
+              JSON.stringify({ ssh: parsed.ssh, https: parsed.https, wsl: parsed.wsl }),
         )
         if (existing !== undefined) return { workspaces, result: existing }
         const previous = workspaces.find((one) => one.id === parsed.id)

@@ -244,7 +244,8 @@ export function TabsFrame({ children }: { children: ReactNode }) {
   const tabs = useTabs()
   // A project Manage workspaces asked for, in this window or another's: its tab, and the window on it.
   const showProject = useEffectEvent((projectId: string) => tabs.open(projectId))
-  const showNew = useEffectEvent(() => tabs.newProject())
+  // New project, asked by main: from Manage workspaces, or with a folder chosen on this PC that's in this window's distro.
+  const showNew = useEffectEvent((folder?: string) => tabs.newProject(undefined, folder))
   const { host: frameHost, client } = useServices()
   useEffect(() => frameHost.workspaces?.onProject(showProject), [frameHost.workspaces])
   useEffect(() => frameHost.workspaces?.onNewProject(showNew), [frameHost.workspaces])

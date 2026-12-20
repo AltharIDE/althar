@@ -114,6 +114,8 @@ export interface IssueSummary {
   readonly priority: { readonly level: string; readonly name: string } | null
   readonly container: string | null
   readonly updatedAt: string
+  /** When it was made, where its tracker says. */
+  readonly createdAt?: string
 }
 
 /** How many links in one message are unfurled. */
@@ -332,6 +334,7 @@ const summaryOf = (product: Product, issue: Issue): IssueSummary => ({
   priority: issue.priority,
   container: issue.container,
   updatedAt: issue.updatedAt,
+  ...(issue.createdAt === undefined ? {} : { createdAt: issue.createdAt }),
 })
 
 /** What read_issue takes: an issue, or several; with or without their latest comments. */
@@ -872,6 +875,7 @@ export class Issues extends Context.Service<
               priority: kept.priority ?? null,
               container: kept.container ?? null,
               updatedAt: kept.updatedAt ?? '',
+              ...(kept.createdAt === undefined ? {} : { createdAt: kept.createdAt }),
               partOf: link.partOf === 1,
               link: link.id,
             }
