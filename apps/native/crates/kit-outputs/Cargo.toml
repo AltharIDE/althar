@@ -18,8 +18,8 @@ gpui-kit.workspace = true
 # everyone else builds keeps compiling; each comes off once its components compile and pass clippy.
 # ShipButton, ChecksWait, NoOutputs, Usage, PostScreenshots.
 wip-ship = []
-# ChangeSet, MergeNeeds, ChangeTrack: their stories slot in ShipButton and ChecksWait, and ChangeSet draws MergeFeel.
-wip-change-set = ["wip-ship", "althar-kit/wip-merge-feel"]
+# ChangeSet, MergeNeeds, ChangeTrack: their stories slot in ShipButton and ChecksWait.
+wip-change-set = ["wip-ship"]
 # ChangeView, LineComments, WhatItMade: on the reading parts.
 wip-view = []
 

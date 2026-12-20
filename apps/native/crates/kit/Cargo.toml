@@ -41,5 +41,3 @@ wip-foundations = []
 wip-lib = []
 wip-overlays = []
 wip-controls = []
-# The outputs porter's: MergeFeel (primitives/merge_feel.rs).
-wip-merge-feel = []
