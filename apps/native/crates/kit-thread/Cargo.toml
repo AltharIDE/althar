@@ -12,6 +12,22 @@ althar-kit-reads = { path = "../kit-reads" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
+# A story's dates (`jiff::Timestamp`) and its data props, read straight from the gallery's JSON.
+jiff.workspace = true
+serde.workspace = true
 
+# Its tests draw in GPUI's test app, and read each part's accessibility node as the gallery does (`test_window`).
 [dev-dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+
+[features]
+# The thread's second half, group by group, each behind its porter's own switch while it is written, so the crate
+# everyone else builds keeps compiling (crates/kit/PORTING.md, "Rules"); the switches come off once each group compiles
+# and passes clippy, and nothing is left behind one.
+wip-steps = []
+wip-reviews = []
+wip-asks = []
+wip-cards = []
+wip-canvas = []
