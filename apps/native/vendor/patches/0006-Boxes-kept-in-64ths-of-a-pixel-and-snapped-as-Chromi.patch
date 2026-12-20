@@ -1,0 +1,1365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Sun, 20 Dec 2026 21:10:29 +0000
+Subject: [PATCH 6/7] Boxes kept in 64ths of a pixel, and snapped as Chromium
+ paints them
+
+GPUI rounded every box to the device's pixels as it laid it out: an authored length to
+the nearest pixel, a measured text up to the next one, and each box's edges, after
+layout, to the nearest (a half toward zero). Chromium lays a page out in LayoutUnits,
+64ths of a device pixel (layout_unit.h), and rounds only as it paints, so a 10.5px line
+left the box after it at 33 rather than 32.5, an 11px icon centred in a 24px button sat
+at 6 rather than 6.5, and a story drifted from Chromium by a pixel every few rows.
+
+Layout, in device pixels, as Chromium's:
+
+- An authored length is truncated to a LayoutUnit (`LayoutUnit(float)`); a border's width
+  is whole device pixels, rounded down and at least one
+  (`StyleBuilderConverter::ClampLineWidth`).
+- A measured size is rounded up to a LayoutUnit, as a shaped text's advance is
+  (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`), and a text's height is its
+  lines', each a whole number of LayoutUnits.
+- Each box's offset from its parent and its size are truncated to LayoutUnits, as
+  Chromium's integer arithmetic leaves a flex share, a percentage or a centring (an odd
+  LayoutUnit halved loses its half), and its position in the window is the sum of its
+  ancestors' offsets. Bounds, hitboxes and scroll extents keep these fractions.
+- A line's height is `ComputedLineHeightAsFixed`'s: a length rounded to a LayoutUnit, a
+  number times the font size (itself rounded to one) truncated to one, and CSS's
+  `normal` (gpui::line_height_normal, a negative fraction, as Blink once wrote it) the
+  first font's own ascent, descent and line gap, each rounded to a pixel at the size the
+  device draws it (`SimpleFontData::PlatformInit`): 11px of JetBrains Mono is 14px tall,
+  of Inter 13 (TextSystem::normal_line_height, layout_line_height; Window::line_height
+  gives it).
+- A text has a min-content width: laid out as narrow as it goes, its widest row between
+  break opportunities (UAX #14, so "tastemakers-" before "site"), or a letter under
+  overflow-wrap: anywhere; and a text wrapped at less than a word that can't break is as
+  wide as that word, as CSS's fit-content is (WrappedLine::widest_row). A flex item of
+  text shrinks to it, as CSS's does, rather than overflowing at its max-content width.
+
+Paint, in whole device pixels:
+
+- A quad, its border and the clip of a content mask are snapped as Chromium snaps a box
+  it paints (`ToPixelSnappedRect`, `ToSnappedClipRect`): its origin rounded a half up
+  (`LayoutUnit::Round`), and its far edge where its size takes it
+  (`SnapSizeToPixel(size, location)`), which keeps a pixel of a box more than 4
+  LayoutUnits across. Under a paint scale bounds are drawn where the scale puts them, as
+  before.
+- A shadow's shape is the box snapped as its background is, then moved by its offset and
+  grown by its spread, unsnapped (`BoxPainterBase::PaintNormalBoxShadow`).
+- A line's glyphs are drawn from its top rounded to a whole device pixel, a half up
+  (`TextFragmentPainter`), with the baseline and underline offsets worked out from the
+  device's pixels (`CalculateLeadingSpace`); a glyph's subpixel position is the nearest
+  quarter, a half up, as Skia's (`SkGlyphPositionRoundingSpec`), and an emoji's the
+  nearest pixel, a half up.
+
+These are the rules of a Chromium that applies the device scale as a zoom, as it does
+for a real display (and Electron on one); a page under an emulated device scale lays
+out and snaps in CSS pixels instead.
+
+Tests that expected the old rounding (an underline's y, a clipped decoration, padding
+that snapped to 4px, a border of 1.6px drawn 2px wide) expect Chromium's.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01De4V3qCtfaos43SvaQCeS2
+---
+ gpui/src/elements/div.rs             |  18 +--
+ gpui/src/elements/text.rs            | 118 ++++++++++++--
+ gpui/src/geometry.rs                 |   8 +
+ gpui/src/style.rs                    |  14 +-
+ gpui/src/taffy.rs                    | 190 ++++++++++++----------
+ gpui/src/text_system.rs              |  62 ++++++-
+ gpui/src/text_system/line.rs         |  90 ++++++++++-
+ gpui/src/text_system/line_wrapper.rs |  17 ++
+ gpui/src/util.rs                     |  91 +++++++++++
+ gpui/src/window.rs                   | 234 ++++++++++++++++++++-------
+ 10 files changed, 663 insertions(+), 179 deletions(-)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 7d67693..882d0e7 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2569,14 +2569,14 @@ impl Interactivity {
+                 .map(|handle| handle.0.borrow_mut());
+ 
+             let rem_size = window.rem_size();
+-            // Taffy lays the box out with the padding snapped to the device pixel
+-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
+-            // rem size, it exceeds `bounds` and leaves the box scrollable by the
+-            // sub-pixel difference.
++            // Taffy lays the box out with the padding truncated to the device's
++            // LayoutUnits (`to_taffy`); recomputed untruncated, e.g. py_1 at a
++            // fractional rem size, it exceeds `bounds` and leaves the box scrollable
++            // by the difference.
+             let padding = style
+                 .padding
+                 .to_pixels(bounds.size.into(), rem_size)
+-                .map(|edge| window.pixel_snap(*edge));
++                .map(|edge| window.to_layout_unit(*edge));
+             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
+             // The floating point values produced by Taffy and ours often vary
+             // slightly after ~5 decimal places. This can lead to cases where after
+@@ -5908,17 +5908,17 @@ mod tests {
+                 _window: &mut Window,
+                 _cx: &mut Context<Self>,
+             ) -> impl IntoElement {
+-                // 4.25px of padding snaps to 4px in layout, so a 42px child
+-                // fits the 50px box exactly.
++                // 4.1px of padding is 4.09375px in layout, truncated to 64ths
++                // of a pixel, so a 41.8125px child fits the 50px box exactly.
+                 div().size_full().child(
+                     div()
+                         .id("container")
+                         .h(px(50.))
+                         .w(px(100.))
+-                        .py(px(4.25))
++                        .py(px(4.1))
+                         .overflow_y_scroll()
+                         .track_scroll(&self.scroll_handle)
+-                        .child(div().w_full().h(px(42.))),
++                        .child(div().w_full().h(px(41.8125))),
+                 )
+             }
+         }
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 6c1ba23..2fc375c 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -671,11 +671,25 @@ impl TextMeasure {
+         } = self;
+         let font_size = *font_size;
+         let line_height = *line_height;
++        // Chromium wraps a line where its advance in LayoutUnits passes the width, both on
++        // the same grid. Here the width comes back from layout in device pixels through the
++        // scale factor, and the advance is a float; layout's rounding up to a LayoutUnit, read
++        // with slack, can leave the width a hair short of the advance it came from, so the
++        // comparison allows the same slack and more.
++        let slack = Pixels(1. / 2048. / self.scale_factor);
+         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
+-            known_dimensions.width.or(match available_space.width {
+-                crate::AvailableSpace::Definite(x) => Some(x),
+-                _ => None,
+-            })
++            known_dimensions
++                .width
++                .or(match available_space.width {
++                    crate::AvailableSpace::Definite(x) => Some(x),
++                    // Its min-content width: laid out as narrow as it goes, so its widest line
++                    // is its widest run between break opportunities (UAX #14, a hyphen's
++                    // after it), or under `overflow-wrap: anywhere` its widest letter, which
++                    // a flex item of text shrinks to, as CSS's does.
++                    crate::AvailableSpace::MinContent => Some(Pixels::ZERO),
++                    crate::AvailableSpace::MaxContent => None,
++                })
++                .map(|width| width + slack)
+         } else {
+             None
+         };
+@@ -690,6 +704,7 @@ impl TextMeasure {
+                     _ => None,
+                 });
+ 
++                let width = width.map(|width| width + slack);
+                 match text_overflow {
+                     TextOverflow::Truncate(s) => (width, s, TruncateFrom::End),
+                     TextOverflow::TruncateStart(s) => (width, s, TruncateFrom::Start),
+@@ -814,11 +829,20 @@ impl TextMeasure {
+             });
+         }
+ 
++        // Its lines' height, whole LayoutUnits each, and its widest line's advance, which
++        // layout takes up to a LayoutUnit (`ShapeResult::SnappedWidth`), as Chromium measures
++        // a text: neither is rounded to a pixel until it's painted, so a 10.5px line leaves
++        // what follows it at a half. A wrapped text is as wide as it was wrapped at, or its
++        // widest row where a word that can't break overflows that, as CSS's fit-content is:
++        // laid out at a min-content width of zero, that's its min-content width.
+         let mut size: Size<Pixels> = Size::default();
+         for line in &lines {
+             let line_size = line.size(line_height);
+             size.height += line_size.height;
+-            size.width = size.width.max(line_size.width).ceil();
++            size.width = size.width.max(line_size.width);
++            if line.layout.unwrapped_layout.width > line_size.width {
++                size.width = size.width.max(line.widest_row());
++            }
+         }
+         if final_layout || element_state.0.borrow().is_none() {
+             element_state.0.borrow_mut().replace(TextLayoutInner {
+@@ -881,13 +905,9 @@ impl TextLayout {
+     ) -> TextMeasure {
+         let text_style = window.text_style();
+         let font_size = text_style.font_size.to_pixels(window.rem_size());
+-        // Kept in 64ths of a pixel, as Chromium keeps it, rather than snapped to the device:
+-        // a paragraph's lines then add up to the height Chromium gives it.
+-        let line_height = crate::layout_unit(
+-            text_style
+-                .line_height
+-                .to_pixels(font_size.into(), window.rem_size()),
+-        );
++        // In LayoutUnits, as Chromium lays a line out, rather than snapped to the device: a
++        // paragraph's lines then add up to the height Chromium gives it.
++        let line_height = window.line_height();
+ 
+         let runs = if let Some(runs) = runs {
+             runs
+@@ -1499,6 +1519,80 @@ mod tests {
+         });
+     }
+ 
++    #[crate::test]
++    fn text_is_measured_in_layout_units(cx: &mut crate::TestAppContext) {
++        let cx = cx.add_empty_window();
++        cx.update(|window, cx| {
++            let unconstrained = Size {
++                width: crate::AvailableSpace::MaxContent,
++                height: crate::AvailableSpace::MaxContent,
++            };
++            let mut measure_at =
++                |font_size: f32, line_height: crate::DefiniteLength, scale: f32| {
++                    window.set_scale_factor(scale);
++                    window.text_style_stack.push(crate::TextStyleRefinement {
++                        font_size: Some(crate::px(font_size).into()),
++                        line_height: Some(line_height),
++                        ..Default::default()
++                    });
++                    let size = TextLayout::default()
++                        .measurement("States".into(), None, window)
++                        .measure(Size::default(), unconstrained, true, window, cx);
++                    window.text_style_stack.pop();
++                    size
++                };
++
++            // A 10.5px line is 10.5px tall, as Chromium lays it out, not a pixel's worth; and its
++            // advance, six letters of 0.6em at 7px, is left for layout to take up to a 64th.
++            let size = measure_at(7., crate::px(10.5).into(), 1.);
++            assert_eq!(size.height, crate::px(10.5));
++            assert_eq!(size.width, crate::px(6. * 0.6 * 7.));
++
++            // A number times the font size is truncated to a LayoutUnit: 11 x 1.45 is 15.95.
++            assert_eq!(
++                measure_at(11., crate::relative(1.45), 1.).height,
++                crate::px(1020. / 64.)
++            );
++
++            // `normal` is the font's ascent (1.025em), descent (0.275em) and line gap (none),
++            // each rounded at the size the device draws it.
++            let normal = crate::line_height_normal();
++            assert_eq!(measure_at(11., normal, 1.).height, crate::px(11. + 3.));
++            assert_eq!(
++                measure_at(11., normal, 2.).height,
++                crate::px((23. + 6.) / 2.)
++            );
++            assert_eq!(measure_at(13., normal, 1.).height, crate::px(13. + 4.));
++        });
++    }
++
++    #[crate::test]
++    fn text_has_a_min_content_width(cx: &mut crate::TestAppContext) {
++        let cx = cx.add_empty_window();
++        cx.update(|window, cx| {
++            let min_content = Size {
++                width: crate::AvailableSpace::MinContent,
++                height: crate::AvailableSpace::MaxContent,
++            };
++            let mut measure_with = |overflow_wrap: crate::OverflowWrap| {
++                window.text_style_stack.push(crate::TextStyleRefinement {
++                    font_size: Some(crate::px(10.).into()),
++                    overflow_wrap: Some(overflow_wrap),
++                    ..Default::default()
++                });
++                let size = TextLayout::default()
++                    .measurement("tastemakers-site".into(), None, window)
++                    .measure(Size::default(), min_content, false, window, cx);
++                window.text_style_stack.pop();
++                size.width
++            };
++            // Its widest run between break opportunities, "tastemakers-", 12 letters of 6px;
++            // where it may break anywhere, a letter.
++            assert_eq!(measure_with(crate::OverflowWrap::Normal), crate::px(72.));
++            assert_eq!(measure_with(crate::OverflowWrap::Anywhere), crate::px(6.));
++        });
++    }
++
+     #[test]
+     fn test_into_element_for() {
+         use crate::{ParentElement as _, SharedString, div};
+diff --git a/gpui/src/geometry.rs b/gpui/src/geometry.rs
+index 26ff595..8bdf298 100644
+--- a/gpui/src/geometry.rs
++++ b/gpui/src/geometry.rs
+@@ -3819,6 +3819,14 @@ pub const fn relative(fraction: f32) -> DefiniteLength {
+     DefiniteLength::Fraction(fraction)
+ }
+ 
++/// CSS's `line-height: normal`, for a text style's line height: each font's own ascent,
++/// descent and line gap, rounded as Chromium rounds them
++/// ([`crate::TextSystem::normal_line_height`]). A line height is never negative, so a negative
++/// fraction of the font size stands for it, as Blink once wrote `normal` as -100%.
++pub const fn line_height_normal() -> DefiniteLength {
++    DefiniteLength::Fraction(-1.)
++}
++
+ /// Returns the Golden Ratio, i.e. `~(1.0 + sqrt(5.0)) / 2.0`.
+ pub const fn phi() -> DefiniteLength {
+     relative(std::f32::consts::GOLDEN_RATIO)
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 18bfb9a..75d5288 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -463,7 +463,7 @@ pub struct TextStyle {
+     /// The font size to use, in pixels or rems.
+     pub font_size: AbsoluteLength,
+ 
+-    /// The line height to use, in pixels or fractions
++    /// The line height to use, in pixels or fractions, or `normal` ([`crate::line_height_normal`]).
+     pub line_height: DefiniteLength,
+ 
+     /// The font weight, e.g. bold
+@@ -605,11 +605,21 @@ impl TextStyle {
+             .to_pixels(self.font_size.to_pixels(px(16.)))
+     }
+ 
+-    /// Returns the rounded line height in pixels.
++    /// Returns the line height in pixels, in 64ths of one. `normal` wants the font's own
++    /// metrics, which [`crate::TextSystem::layout_line_height`] reads; without them it's taken
++    /// as 1.2 times the font size.
+     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
++        if self.line_height_is_normal() {
++            return crate::layout_unit(self.font_size.to_pixels(rem_size) * 1.2);
++        }
+         crate::layout_unit(self.line_height.to_pixels(self.font_size, rem_size))
+     }
+ 
++    /// Whether the line height is `normal` ([`crate::line_height_normal`]).
++    pub fn line_height_is_normal(&self) -> bool {
++        matches!(self.line_height, DefiniteLength::Fraction(fraction) if fraction < 0.)
++    }
++
+     /// Convert this text style into a [`TextRun`], for the given length of the text.
+     pub fn to_run(&self, len: usize) -> TextRun {
+         TextRun {
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 35ee914..9503eeb 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -2,8 +2,7 @@ use crate::{
+     AbsoluteLength, App, Bounds, DefiniteLength, Edges, GridTemplate, Length, PathHash, Pixels,
+     Point, Size, Style, Window, size,
+     util::{
+-        ceil_to_device_pixel, round_half_toward_zero, round_stroke_to_device_pixel,
+-        round_to_device_pixel,
++        border_width_to_device_pixel, ceil_to_layout_unit, round_to_device_pixel, to_layout_unit,
+     },
+ };
+ use gpui_util::collections::{FxHashMap, FxHashSet};
+@@ -553,7 +552,7 @@ impl TaffyLayoutEngine {
+                                 window,
+                                 cx,
+                             );
+-                            snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
++                            measured_size_in_layout_units(measured_size, scale_factor).into()
+                         },
+                     )
+                 },
+@@ -561,80 +560,25 @@ impl TaffyLayoutEngine {
+             .expect(EXPECT_MESSAGE);
+     }
+ 
+-    // Pixel snapping
++    // Layout units
+     //
+-    // Painting primitives at non-integer pixel coordinates produces blurry
+-    // output. Pixel snapping converts layout coordinates into integer
+-    // device-pixel coordinates so painted edges land exactly on physical
+-    // pixel boundaries.
++    // Boxes are laid out as Chromium lays them out, in its `LayoutUnit`s: 64ths of a device
++    // pixel (layout_unit.h; the device scale is a zoom, as it is on a real display), and
++    // snapped to whole pixels only as they're painted (`Window::paint_quad` and the rest, as
++    // Chromium's `ToPixelSnappedRect`). Taffy works in device pixels, and:
+     //
+-    // Non-integer coordinates can arise for several reasons, including:
+-    //   - flex distribution, percentages, centering, and text measurement
+-    //     can produce fractional element sizes and positions;
+-    //   - at fractional scale factors (for example 125% or 150%), integer
+-    //     logical-pixel values can map to non-integer device-pixel values.
++    //  - an authored length is truncated to a LayoutUnit, as `LayoutUnit(float)` takes one
++    //    (`to_taffy`); a border's width is whole device pixels, rounded down and at least one,
++    //    as Chromium computes it (`StyleBuilderConverter::ClampLineWidth`);
++    //  - a measured leaf's size is rounded up to a LayoutUnit, as Chromium takes a shaped
++    //    text's advance (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`);
++    //  - each box's offset from its parent and its size are truncated to LayoutUnits, as
++    //    Chromium's integer arithmetic leaves a flex share, a percentage or a centring (an odd
++    //    LayoutUnit halved loses its half), and its window position is the sum of its
++    //    ancestors' offsets, as Chromium's paint offset is.
+     //
+-    // We pixel-snap by rounding in device-pixel space, after multiplying
+-    // by `scale_factor`, so that snapping targets physical pixels. Bounds
+-    // are divided by `scale_factor` before being returned to GPUI.
+-    //
+-    // Midpoints are rounded toward zero. This is a stylistic choice: a
+-    // 1-logical-pixel line at 150% scale should render as 1 dp rather than
+-    // 2 dp.
+-    //
+-    // Pixel snapping is done in two phases:
+-    //
+-    //  1. Pre-layout metric snapping. Before Taffy computes layout, all
+-    //     authored absolute lengths are rounded in `to_taffy`. This
+-    //     includes borders, padding, gaps, and explicit sizes.
+-    //     Custom-measured leaf nodes have their measured sizes rounded up
+-    //     to integer device-pixel lengths.
+-    //
+-    //  2. Post-layout edge snapping. After Taffy resolves the tree, layout
+-    //     relationships such as flex shares, grid tracks, percentages, and
+-    //     centering can produce new fractional edge positions. Boxes now
+-    //     have edges in absolute coordinates, and snapping must decide
+-    //     where those edges land on the device-pixel grid.
+-    //
+-    // Ideally, post-layout snapping would satisfy:
+-    //
+-    //  - Edge closure. Two raw layout edges at the same absolute position
+-    //    should snap to the same pixel column.
+-    //  - Translation stability. A component's internal geometry should not
+-    //    change when it moves to a new absolute position.
+-    //
+-    // These goals are in tension because rounding is not associative.
+-    // The simple local schemes make different tradeoffs:
+-    //
+-    //  - Absolute edge rounding gives each window coordinate one answer,
+-    //    so coincident edges always close globally. But a span's snapped
+-    //    length is `round(far) - round(near)`, which may change by 1 dp
+-    //    as its absolute origin moves.
+-    //
+-    //  - Parent-relative edge rounding rounds each child inside its
+-    //    parent's coordinate space. This guarantees translation stability,
+-    //    but a shared edge reached through different parents can
+-    //    accumulate different rounding, causing non-closure between
+-    //    cousins.
+-    //
+-    //  - Length rounding rounds each width, height, and thickness
+-    //    independently and then places boxes from those rounded lengths.
+-    //    Sizes stay stable under translation, but neighboring boxes derive
+-    //    their shared boundary from different sources, so closure is not
+-    //    guaranteed.
+-    //
+-    // We apply absolute edge rounding for each element's outer box in
+-    // post-layout rounding to preserve closure. Border and padding widths
+-    // are not touched by post-layout rounding; they keep their pre-layout
+-    // rounded value so that they remain stable under translation.
+-    //
+-    // This gives both closure and translation stability in the case that
+-    // all local metrics are integer device-pixel lengths. Pre-layout
+-    // rounding covers that in most cases. The exception is metrics
+-    // resolved by layout relationships, such as percentages. Outer box
+-    // edges will still close globally, and painted border widths are still
+-    // snapped independently, but the raw content-box origin can carry a
+-    // 1dp residual into descendants.
++    // So a 10.5px line leaves the box after it at y 32.5, as Chromium does, rather than at 33,
++    // and a story's boxes don't drift from Chromium's by a pixel every few rows.
+ 
+     pub fn layout_bounds(&mut self, id: LayoutId, scale_factor: f32) -> Bounds<Pixels> {
+         if let Some(layout) = self.absolute_layout_bounds.get(&id).cloned() {
+@@ -646,6 +590,7 @@ impl TaffyLayoutEngine {
+         let layout_size = layout.size;
+         let parent = self.taffy.parent(id.0);
+ 
++        let location = Point::from(layout_location).map(to_layout_unit);
+         let absolute_outer_origin = match parent {
+             Some(parent_id) => {
+                 let parent_id = LayoutId::from(parent_id);
+@@ -654,20 +599,15 @@ impl TaffyLayoutEngine {
+                     .absolute_outer_origins
+                     .get(&parent_id)
+                     .expect("parent absolute outer origin should be cached");
+-                parent_origin + Point::from(layout_location)
++                parent_origin + location
+             }
+-            None => Point::from(layout_location),
++            None => location,
+         };
+         self.absolute_outer_origins
+             .insert(id, absolute_outer_origin);
+ 
+-        let absolute_far = absolute_outer_origin + Point::from(Size::from(layout_size));
+-        let snapped_bounds = Bounds::from_corners(
+-            absolute_outer_origin.map(round_half_toward_zero),
+-            absolute_far.map(round_half_toward_zero),
+-        );
+-
+-        let bounds = (snapped_bounds / scale_factor).map(Pixels);
++        let size = Size::from(layout_size).map(to_layout_unit);
++        let bounds = (Bounds::new(absolute_outer_origin, size) / scale_factor).map(Pixels);
+         self.absolute_layout_bounds.insert(id, bounds);
+         bounds
+     }
+@@ -737,8 +677,10 @@ impl From<LayoutId> for NodeId {
+     }
+ }
+ 
+-fn snap_measured_size_to_device_pixels(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
+-    size.map(|d| ceil_to_device_pixel(d.0.max(0.0), scale_factor))
++/// A measured leaf's size in device pixels, rounded up to LayoutUnits, as Chromium takes a
++/// shaped text's advance (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`).
++fn measured_size_in_layout_units(size: Size<Pixels>, scale_factor: f32) -> Size<f32> {
++    size.map(|d| ceil_to_layout_unit(d.0.max(0.0) * scale_factor))
+ }
+ 
+ fn border_widths_to_taffy(
+@@ -747,7 +689,7 @@ fn border_widths_to_taffy(
+     scale_factor: f32,
+ ) -> TaffyRect<taffy::style::LengthPercentage> {
+     let snap = |w: &AbsoluteLength| {
+-        taffy::style::LengthPercentage::length(round_stroke_to_device_pixel(
++        taffy::style::LengthPercentage::length(border_width_to_device_pixel(
+             w.to_pixels(rem_size).0,
+             scale_factor,
+         ))
+@@ -911,8 +853,9 @@ impl LayoutStyle {
+ }
+ 
+ impl ToTaffy<f32> for AbsoluteLength {
++    /// A length in device pixels, truncated to a LayoutUnit as Chromium takes a CSS length.
+     fn to_taffy(&self, rem_size: Pixels, scale_factor: f32) -> f32 {
+-        round_to_device_pixel(self.to_pixels(rem_size).0, scale_factor)
++        to_layout_unit(self.to_pixels(rem_size).0 * scale_factor)
+     }
+ }
+ 
+@@ -1615,8 +1558,77 @@ mod tests {
+         );
+     }
+ 
++    #[crate::test]
++    fn boxes_are_kept_in_layout_units_until_painted(cx: &mut TestAppContext) {
++        let at_scale = |scale_factor: f32| {
++            frame(move |window| {
++                window.set_scale_factor(scale_factor);
++                div()
++                    .flex()
++                    .flex_col()
++                    .items_start()
++                    // A label's 10.5px line, then a row 50.8px tall.
++                    .child(MeasuredLeaf::new(size(px(30.), px(10.5))))
++                    .child(div().debug_selector(|| "row".into()).w(px(10.)).h(px(50.8)))
++                    // An 11px icon centred in a 24px button.
++                    .child(
++                        div()
++                            .debug_selector(|| "button".into())
++                            .flex()
++                            .items_center()
++                            .justify_center()
++                            .size(px(24.))
++                            .child(div().debug_selector(|| "icon".into()).size(px(11.))),
++                    )
++                    // Centred with a LayoutUnit to spare, which halved is dropped.
++                    .child(
++                        div().flex().items_center().w(px(4.)).h(px(10.)).child(
++                            div()
++                                .debug_selector(|| "odd".into())
++                                .w(px(1.))
++                                .h(px(10. - 1. / 64. / scale_factor)),
++                        ),
++                    )
++                    // A measured advance, up to a LayoutUnit.
++                    .child(
++                        div()
++                            .debug_selector(|| "measured".into())
++                            .child(MeasuredLeaf::new(size(px(10.3), px(5.)))),
++                    )
++                    .into_any_element()
++            })
++        };
++        let frames = assert_frames_match_uncached_with(
++            cx,
++            vec![at_scale(1.), at_scale(2.)],
++            |_| {},
++            |window| window.rendered_frame.debug_bounds.clone(),
++        );
++        for (scale, bounds) in [1f32, 2.].into_iter().zip(frames) {
++            let at = |selector: &str| bounds[selector];
++            let row = at("row");
++            assert_eq!(row.origin.y, px(10.5), "scale {scale}");
++            // 50.8 truncated to 64ths of a device pixel.
++            assert_eq!(
++                row.size.height,
++                px((50.8 * scale * 64.).trunc() / 64. / scale)
++            );
++            let button = at("button");
++            assert_eq!(button.origin.y, row.origin.y + row.size.height);
++            let icon = at("icon");
++            assert_eq!(icon.origin - button.origin, crate::point(px(6.5), px(6.5)));
++            let odd = at("odd");
++            let odd_container_y = button.origin.y + px(24.);
++            assert_eq!(odd.origin.y, odd_container_y, "scale {scale}");
++            assert_eq!(
++                at("measured").size.width,
++                px((10.3 * scale * 64.).ceil() / 64. / scale)
++            );
++        }
++    }
++
+     #[test]
+-    fn border_widths_to_taffy_use_stroke_snapping() {
++    fn border_widths_to_taffy_are_whole_device_pixels_rounded_down() {
+         let border_widths = Edges {
+             top: Pixels(0.0).into(),
+             right: Pixels(0.4).into(),
+@@ -1639,7 +1651,7 @@ mod tests {
+         );
+         assert_eq!(
+             taffy_border.left,
+-            taffy::style::LengthPercentage::length(2.0)
++            taffy::style::LengthPercentage::length(1.0)
+         );
+     }
+ }
+diff --git a/gpui/src/text_system.rs b/gpui/src/text_system.rs
+index 5aa6f98..4af047f 100644
+--- a/gpui/src/text_system.rs
++++ b/gpui/src/text_system.rs
+@@ -13,8 +13,10 @@ use schemars::JsonSchema;
+ use serde::{Deserialize, Serialize};
+ 
+ use crate::{
+-    Bounds, DevicePixels, Hsla, OverflowWrap, Pixels, PlatformTextSystem, Point, Result,
+-    SharedString, Size, StrikethroughStyle, TextRenderingMode, UnderlineStyle, px,
++    Bounds, DefiniteLength, DevicePixels, Hsla, OverflowWrap, Pixels, PlatformTextSystem, Point,
++    Result, SharedString, Size, StrikethroughStyle, TextRenderingMode, TextStyle, UnderlineStyle,
++    px,
++    util::{round_to_layout_unit, to_layout_unit},
+ };
+ use anyhow::Context as _;
+ use core::fmt;
+@@ -498,6 +500,57 @@ impl TextSystem {
+         })
+     }
+ 
++    /// `line-height: normal` for a font, as Chromium sets it: its ascent, descent and line gap,
++    /// each rounded to a whole pixel at the size the device draws it
++    /// (`SimpleFontData::PlatformInit`: `lroundf(ascent) + lroundf(descent) +
++    /// lroundf(line_gap)`, the ascent and descent as `FontMetrics::AscentDescentWithHacks` rounds
++    /// them), in logical pixels. A font's own: 11px of JetBrains Mono is 14px, of Inter 13.
++    pub fn normal_line_height(
++        &self,
++        font_id: FontId,
++        font_size: Pixels,
++        scale_factor: f32,
++    ) -> Pixels {
++        self.read_metrics(font_id, |metrics| {
++            let device = |length: Pixels| (length.0.abs() * scale_factor + 0.5).floor();
++            let spacing = device(metrics.ascent(font_size))
++                + device(metrics.descent(font_size))
++                + device(metrics.line_gap(font_size));
++            px(spacing / scale_factor)
++        })
++    }
++
++    /// A text style's line height as Chromium lays its lines out (`ComputedLineHeightAsFixed`),
++    /// in logical pixels: a length rounded to a LayoutUnit of the device
++    /// (`LayoutUnit::FromFloatRound`), a number times its font size, rounded to a LayoutUnit,
++    /// then truncated to one (`MinimumValueForLength` of `ComputedFontSizeAsFixed`), and
++    /// `normal` from its first font ([`Self::normal_line_height`]).
++    pub fn layout_line_height(
++        &self,
++        style: &TextStyle,
++        rem_size: Pixels,
++        scale_factor: f32,
++    ) -> Pixels {
++        let font_size = style.font_size.to_pixels(rem_size);
++        if style.line_height_is_normal() {
++            return self.normal_line_height(
++                self.resolve_font(&style.font()),
++                font_size,
++                scale_factor,
++            );
++        }
++        let device = match style.line_height {
++            DefiniteLength::Absolute(length) => {
++                round_to_layout_unit(length.to_pixels(rem_size).0 * scale_factor)
++            }
++            DefiniteLength::Fraction(fraction) => {
++                let font_size = round_to_layout_unit(font_size.0 * scale_factor);
++                to_layout_unit(font_size * (fraction * 100.) / 100.)
++            }
++        };
++        px(device / scale_factor)
++    }
++
+     fn read_metrics<T>(&self, font_id: FontId, read: impl FnOnce(&FontMetrics) -> T) -> T {
+         if let Some(metrics) = self.font_metrics.read().get(&font_id) {
+             return read(metrics);
+@@ -1406,8 +1459,9 @@ impl FontMetrics {
+ 
+ /// Where the baseline sits from the top of a line box `line_height` tall, as Chromium sets a
+ /// line of a font with this ascent and descent: both rounded to whole pixels, and the leading
+-/// left over split in two with the half above floored. Chromium does this in CSS pixels at
+-/// every device scale.
++/// left over split in two with the half above floored (`CalculateLeadingSpace`). Chromium does
++/// this in the pixels it lays out in: the device's where it zooms by the device scale, as on a
++/// real display (`paint_line` gives it device pixels), CSS pixels where it emulates one.
+ pub fn baseline_in_line(line_height: Pixels, ascent: Pixels, descent: Pixels) -> Pixels {
+     let ascent = ascent.round();
+     let descent = descent.round();
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 39f0b1c..8257c0b 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -2,6 +2,7 @@ use crate::{
+     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
+     WrappedLineLayout, baseline_in_line, black, fill, point, px, size, underline_y_offset,
++    util::snap_to_pixel,
+ };
+ use derive_more::{Deref, DerefMut};
+ use smallvec::SmallVec;
+@@ -456,6 +457,50 @@ impl WrappedLine {
+         self.layout.len()
+     }
+ 
++    /// The advance of its widest row, without the spaces that end a row, which hang past
++    /// it in CSS (`white-space: normal`). Wider than the width it was wrapped at where a
++    /// word that can't break overflows it, as a text's min-content width is.
++    pub fn widest_row(&self) -> Pixels {
++        let layout = &self.layout.unwrapped_layout;
++        let glyphs: Vec<&crate::ShapedGlyph> = layout
++            .runs
++            .iter()
++            .flat_map(|run| run.glyphs.iter())
++            .collect();
++        let x_after = |ordinal: usize| {
++            glyphs
++                .get(ordinal + 1)
++                .map_or(layout.width, |glyph| glyph.position.x)
++        };
++        let mut row_starts: SmallVec<[usize; 4]> = SmallVec::new();
++        row_starts.push(0);
++        for boundary in &self.layout.wrap_boundaries {
++            let ordinal = layout.runs[..boundary.run_ix]
++                .iter()
++                .map(|run| run.glyphs.len())
++                .sum::<usize>()
++                + boundary.glyph_ix;
++            row_starts.push(ordinal);
++        }
++        let mut widest = Pixels::ZERO;
++        for (row, &start) in row_starts.iter().enumerate() {
++            let end = row_starts.get(row + 1).copied().unwrap_or(glyphs.len());
++            let Some(start_x) = glyphs.get(start).map(|glyph| glyph.position.x) else {
++                continue;
++            };
++            let last_ink = (start..end).rev().find(|&ordinal| {
++                !self.text[glyphs[ordinal].index..]
++                    .chars()
++                    .next()
++                    .is_some_and(char::is_whitespace)
++            });
++            if let Some(last_ink) = last_ink {
++                widest = widest.max(x_after(last_ink) - start_x);
++            }
++        }
++        widest
++    }
++
+     /// Paint this line of text to the window.
+     pub fn paint(
+         &self,
+@@ -537,11 +582,26 @@ fn paint_line(
+     ),
+ ) -> Result<()> {
+     window.paint_layer(|window| {
++        // Chromium draws a line's glyphs from its top rounded to a whole pixel, a half up
++        // (`TextFragmentPainter`, "Round the physical y-axis to ensure the actual text glyphs
++        // are drawn at a whole-pixel y-offset"), however fractional the line's box, and its
++        // baseline a whole number of pixels below that, from the ascent and descent of the font
++        // at the size the device draws it; its decorations sit the same way on every line.
++        let scale_factor = window.scale_factor();
++        let drawn_top = |top: Pixels| px(snap_to_pixel(top.0 * scale_factor) / scale_factor);
+         let baseline_offset = point(
+             px(0.),
+-            baseline_in_line(line_height, layout.ascent, layout.descent),
++            baseline_in_line(
++                line_height * scale_factor,
++                layout.ascent * scale_factor,
++                layout.descent * scale_factor,
++            ) / scale_factor,
+         );
+-        let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
++        let underline_y_offset = underline_y_offset(
++            line_height * scale_factor,
++            layout.ascent * scale_factor,
++            layout.descent * scale_factor,
++        ) / scale_factor;
+         let mut decoration_runs = decoration_runs.iter();
+         let mut wraps = wrap_boundaries.iter().peekable();
+         let mut run_end = 0;
+@@ -558,8 +618,9 @@ fn paint_line(
+                 layout,
+                 wraps.peek(),
+             ),
+-            origin.y,
++            drawn_top(origin.y),
+         );
++        let mut row_top = origin.y;
+         // Each glyph is placed from an anchor, not by adding up the steps from the start of
+         // the line: in f32 the sum drifts by whole pixels over thousands of glyphs.
+         let mut anchor_x = glyph_origin.x;
+@@ -624,7 +685,8 @@ fn paint_line(
+                         layout,
+                         wraps.peek(),
+                     );
+-                    glyph_origin.y += line_height;
++                    row_top += line_height;
++                    glyph_origin.y = drawn_top(row_top);
+                     anchor_x = glyph_origin.x;
+                     anchor_position = glyph.position.x;
+                 }
+@@ -976,6 +1038,20 @@ mod tests {
+     };
+     use std::rc::Rc;
+ 
++    /// Where a row's underline is drawn: from the row's top rounded to a device pixel, a half
++    /// up, as Chromium draws the text it decorates, at the offset the device's metrics give.
++    fn underline_y(
++        window: &Window,
++        top: Pixels,
++        line_height: Pixels,
++        ascent: Pixels,
++        descent: Pixels,
++    ) -> Pixels {
++        let scale = window.scale_factor();
++        px((top.0 * scale + 0.5).floor() / scale)
++            + underline_y_offset(line_height * scale, ascent * scale, descent * scale) / scale
++    }
++
+     /// Helper: build a ShapedLine from glyph descriptors without the platform text system.
+     /// Each glyph is described as (byte_index, x_position).
+     fn make_shaped_line(
+@@ -1112,7 +1188,7 @@ mod tests {
+                     )
+                     .unwrap();
+                     let start = px(origin_x + offset);
+-                    let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
++                    let y = underline_y(window, origin.y, line_height, line.ascent, line.descent);
+                     assert_eq!(
+                         strokes,
+                         [
+@@ -1198,7 +1274,7 @@ mod tests {
+                 / 2.;
+             let origin = point(px(40.25), px(10.25));
+             let line_height = px(20.);
+-            let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
++            let y = underline_y(window, origin.y, line_height, line.ascent, line.descent);
+             for (align, offset) in [
+                 (TextAlign::Left, 0.),
+                 (TextAlign::Center, 16.),
+@@ -1267,7 +1343,7 @@ mod tests {
+                     / 2.;
+                 let origin = point(px(40.25), px(10.25));
+                 let line_height = px(20.);
+-                let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
++                let y = underline_y(window, origin.y, line_height, line.ascent, line.descent);
+                 let wrapped = WrappedLine {
+                     layout: Arc::new(WrappedLineLayout {
+                         unwrapped_layout: line.layout,
+diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
+index d32a35a..d3b2d73 100644
+--- a/gpui/src/text_system/line_wrapper.rs
++++ b/gpui/src/text_system/line_wrapper.rs
+@@ -901,6 +901,23 @@ mod tests {
+             .collect()
+     }
+ 
++    #[test]
++    fn test_wrap_line_breaks_after_a_hyphen() {
++        // UAX #14, as Chromium breaks a line: after a hyphen, never before it. Each letter is
++        // 9.6px wide, and 13 fit.
++        let mut wrapper = build_wrapper();
++        assert_eq!(
++            wrapper
++                .wrap_line(
++                    &[LineFragment::text("tastemakers-site")],
++                    px(125.),
++                    IndentAdjustment::default()
++                )
++                .collect::<Vec<_>>(),
++            &[Boundary::new(12, 0)],
++        );
++    }
++
+     #[test]
+     fn test_wrap_line() {
+         let mut wrapper = build_wrapper();
+diff --git a/gpui/src/util.rs b/gpui/src/util.rs
+index 13ee752..095aa1f 100644
+--- a/gpui/src/util.rs
++++ b/gpui/src/util.rs
+@@ -160,6 +160,61 @@ pub(crate) fn ceil_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
+     (logical * scale_factor).ceil()
+ }
+ 
++// Blink lays a page out in `LayoutUnit`s, 64ths of a pixel (layout_unit.h: `FixedPoint<6>`), of
++// the device's pixels where the device scale is applied as a zoom, as it is for a real display's.
++// These take a length in device pixels to one, and back to a whole pixel as Blink paints it.
++//
++// A value meant to be on that grid can be off it by float error, a LayoutUnit taken to logical
++// pixels at a fractional scale factor and back: each reads it with a 64th of a LayoutUnit (a
++// 4096th of a pixel) of slack, so it lands where Blink's integer arithmetic does.
++
++/// LayoutUnits per pixel.
++pub(crate) const LAYOUT_UNITS_PER_PIXEL: f32 = 64.;
++const LAYOUT_UNIT_SLACK: f32 = 1. / 64.;
++
++/// A length as a LayoutUnit, truncated toward zero, as Blink takes a CSS length or a float it
++/// worked out (`FixedPoint(float value)`, layout_unit.h).
++#[inline]
++pub(crate) fn to_layout_unit(device: f32) -> f32 {
++    let units = device * LAYOUT_UNITS_PER_PIXEL;
++    (units + LAYOUT_UNIT_SLACK.copysign(units)).trunc() / LAYOUT_UNITS_PER_PIXEL
++}
++
++/// A length rounded up to a LayoutUnit, as Blink takes a shaped text's advance
++/// (`LayoutUnit::FromFloatCeil`, by `ShapeResult::SnappedWidth`).
++#[inline]
++pub(crate) fn ceil_to_layout_unit(device: f32) -> f32 {
++    (device * LAYOUT_UNITS_PER_PIXEL - LAYOUT_UNIT_SLACK).ceil() / LAYOUT_UNITS_PER_PIXEL
++}
++
++/// A length rounded to the nearest LayoutUnit (`LayoutUnit::FromFloatRound`).
++#[inline]
++pub(crate) fn round_to_layout_unit(device: f32) -> f32 {
++    (device * LAYOUT_UNITS_PER_PIXEL).round() / LAYOUT_UNITS_PER_PIXEL
++}
++
++/// A LayoutUnit to the nearest whole pixel, a half up, as Blink snaps an edge as it paints
++/// (`LayoutUnit::Round`: `ToInt() + ((Fraction().RawValue() + 32) >> 6)`). Read on the grid
++/// first, so float error at a half can't turn it down.
++#[inline]
++pub(crate) fn snap_to_pixel(device: f32) -> f32 {
++    (round_to_layout_unit(device) + 0.5).floor()
++}
++
++/// A border's width as Blink computes it: whole device pixels, rounded down, but never less
++/// than one if it's more than none (`StyleBuilderConverter::ClampLineWidth`).
++#[inline]
++pub(crate) fn border_width_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
++    let device = logical * scale_factor;
++    if device <= 0. {
++        0.
++    } else if device < 1. {
++        1.
++    } else {
++        (device + LAYOUT_UNIT_SLACK / LAYOUT_UNITS_PER_PIXEL).floor()
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use crate::TestAppContext;
+@@ -216,6 +271,42 @@ mod tests {
+         assert_eq!(ceil_to_device_pixel(2.0, 2.0), 4.0);
+     }
+ 
++    #[test]
++    fn test_layout_units() {
++        // A CSS length is truncated toward zero to a 64th, as `LayoutUnit(float)` does.
++        assert_eq!(to_layout_unit(10.4), 665. / 64.);
++        assert_eq!(to_layout_unit(-10.4), -665. / 64.);
++        assert_eq!(to_layout_unit(10.5), 10.5);
++        // Centring halves a LayoutUnit, and Blink's integer division drops the half.
++        assert_eq!(to_layout_unit(641. / 128.), 5.);
++        assert_eq!(to_layout_unit(-641. / 128.), -5.);
++        // A LayoutUnit taken through a fractional scale factor and back stays where it was.
++        for units in [1, 63, 641, 2080, 6401] {
++            let device = units as f32 / 64.;
++            let back = (device / 1.5) * 1.5;
++            assert_eq!(to_layout_unit(back), device);
++            assert_eq!(ceil_to_layout_unit(back), device);
++            assert_eq!(snap_to_pixel(back), (device + 0.5).floor());
++        }
++        // A text's advance is rounded up to a 64th.
++        assert_eq!(ceil_to_layout_unit(10.001), 641. / 64.);
++        assert_eq!(round_to_layout_unit(15.95), 1021. / 64.);
++
++        // An edge snaps to the nearest pixel, a half up, as `LayoutUnit::Round` does.
++        assert_eq!(snap_to_pixel(32.5), 33.);
++        assert_eq!(snap_to_pixel(32.49), 32.);
++        assert_eq!(snap_to_pixel(-0.5), 0.);
++        assert_eq!(snap_to_pixel(-1.5), -1.);
++        assert_eq!(snap_to_pixel(-0.6), -1.);
++
++        // A border is whole device pixels, down, and at least one.
++        assert_eq!(border_width_to_device_pixel(0., 1.), 0.);
++        assert_eq!(border_width_to_device_pixel(0.4, 1.), 1.);
++        assert_eq!(border_width_to_device_pixel(1.5, 1.), 1.);
++        assert_eq!(border_width_to_device_pixel(1., 1.75), 1.);
++        assert_eq!(border_width_to_device_pixel(2., 1.5), 3.);
++    }
++
+     #[test]
+     fn test_round_half_toward_zero_f64() {
+         assert_eq!(round_half_toward_zero_f64(0.5), 0.0);
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index cb3ba4c..b3d3e10 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -82,8 +82,10 @@ use self::a11y::A11y;
+ #[cfg(not(target_family = "wasm"))]
+ use self::a11y::ROOT_NODE_ID;
+ use crate::util::{
+-    atomic_incr_if_not_zero, ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
++    LAYOUT_UNITS_PER_PIXEL, atomic_incr_if_not_zero, border_width_to_device_pixel,
++    ceil_to_device_pixel, floor_to_device_pixel, round_half_toward_zero,
+     round_half_toward_zero_f64, round_stroke_to_device_pixel, round_to_device_pixel,
++    round_to_layout_unit, snap_to_pixel, to_layout_unit,
+ };
+ pub use prompts::*;
+ 
+@@ -3971,9 +3973,14 @@ impl Window {
+         }
+     }
+ 
+-    /// The line height associated with the current text style.
++    /// The line height associated with the current text style, as its lines are laid out
++    /// ([`crate::TextSystem::layout_line_height`]).
+     pub fn line_height(&self) -> Pixels {
+-        self.text_style().line_height_in_pixels(self.rem_size())
++        self.text_system().layout_line_height(
++            &self.text_style(),
++            self.rem_size(),
++            self.scale_factor(),
++        )
+     }
+ 
+     /// Rounds a logical value to the nearest device pixel.
+@@ -3982,6 +3989,14 @@ impl Window {
+         px(round_to_device_pixel(value.0, self.scale_factor()) / self.scale_factor())
+     }
+ 
++    /// A length as layout keeps it: in device pixels truncated to 64ths, as Chromium takes a
++    /// CSS length to a `LayoutUnit`, and back in logical pixels.
++    #[inline]
++    pub(crate) fn to_layout_unit(&self, value: Pixels) -> Pixels {
++        let scale_factor = self.scale_factor();
++        px(to_layout_unit(value.0 * scale_factor) / scale_factor)
++    }
++
+     /// f64 variant of [`Self::pixel_snap`].
+     #[inline]
+     pub fn pixel_snap_f64(&self, value: f64) -> f64 {
+@@ -4093,17 +4108,28 @@ impl Window {
+         }
+     }
+ 
++    /// Bounds snapped to whole device pixels as Chromium snaps a box it paints, its
++    /// background, its border, the clip of its overflow (`ToPixelSnappedRect`,
++    /// physical_rect.h): its origin rounded, a half up (`LayoutUnit::Round`), and its far edge
++    /// where its size takes it from there (`SnapSizeToPixel(size, location)`, layout_unit.h),
++    /// which is its own edge rounded the same way, except that a box more than 4 LayoutUnits
++    /// across keeps a pixel.
+     #[inline]
+     fn snap_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+         let scale_factor = self.scale_factor();
+-        let left = round_to_device_pixel(bounds.left().0, scale_factor);
+-        let top = round_to_device_pixel(bounds.top().0, scale_factor);
+-        let right = round_to_device_pixel(bounds.right().0, scale_factor).max(left);
+-        let bottom = round_to_device_pixel(bounds.bottom().0, scale_factor).max(top);
+-        Bounds::from_corners(
+-            point(ScaledPixels(left), ScaledPixels(top)),
+-            point(ScaledPixels(right), ScaledPixels(bottom)),
+-        )
++        let snap_span = |origin: Pixels, length: Pixels| {
++            let origin = round_to_layout_unit(origin.0 * scale_factor);
++            let length = round_to_layout_unit(length.0 * scale_factor);
++            let near = snap_to_pixel(origin);
++            let mut far = snap_to_pixel(origin + length).max(near);
++            if far == near && length * LAYOUT_UNITS_PER_PIXEL > 4. {
++                far = near + 1.;
++            }
++            (ScaledPixels(near), ScaledPixels(far))
++        };
++        let (left, right) = snap_span(bounds.origin.x, bounds.size.width);
++        let (top, bottom) = snap_span(bounds.origin.y, bounds.size.height);
++        Bounds::from_corners(point(left, top), point(right, bottom))
+     }
+ 
+     /// Rounds half-to-zero but clamps any non-zero input up to 1 dp so thin strokes do not disappear.
+@@ -4136,10 +4162,18 @@ impl Window {
+         )
+     }
+ 
++    /// The content mask as drawn: snapped as Chromium snaps an overflow clip
++    /// (`ToSnappedClipRect`, paint_property_tree_builder.cc), so a box's content is cut where
++    /// its background ends; under a paint scale, the whole device pixels it covers.
+     #[inline]
+     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
++        let bounds = self.content_mask().bounds;
+         ContentMask {
+-            bounds: self.cover_bounds(self.content_mask().bounds),
++            bounds: if self.paint_scale.is_identity() {
++                self.snap_bounds(bounds)
++            } else {
++                self.cover_bounds(bounds)
++            },
+         }
+     }
+ 
+@@ -5095,9 +5129,9 @@ impl Window {
+         result
+     }
+ 
+-    /// Bounds as they're drawn, in device pixels: snapped to them as GPUI draws, unless they're
+-    /// scaled, when they're drawn where the scale puts them, edges antialiased, as Chromium
+-    /// draws a transformed layer.
++    /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
++    /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
++    /// scale puts them, edges antialiased, as Chromium draws a transformed layer.
+     #[inline]
+     fn painted_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+         if self.paint_scale.is_identity() {
+@@ -5109,25 +5143,42 @@ impl Window {
+         }
+     }
+ 
+-    /// A stroke's width as drawn: snapped unless scaled.
++    /// A border's width as drawn: whole device pixels, rounded down and at least one, as
++    /// Chromium computes it (`StyleBuilderConverter::ClampLineWidth`), unless scaled.
+     #[inline]
+-    fn painted_stroke(&self, width: Pixels) -> ScaledPixels {
++    fn painted_border_width(&self, width: Pixels) -> ScaledPixels {
+         if self.paint_scale.is_identity() {
+-            self.snap_stroke(width)
++            ScaledPixels(border_width_to_device_pixel(width.0, self.scale_factor()))
+         } else {
+             ScaledPixels(width.0 * self.paint_scale.scale * self.scale_factor())
+         }
+     }
+ 
+-    /// Bounds covered as drawn: whole device pixels around them unless scaled.
++    /// A shadow's shape as drawn, in device pixels: the box snapped as its background is,
++    /// then moved by the shadow's offset and grown by its spread, unsnapped, as Chromium
++    /// draws one (`BoxPainterBase::PaintNormalBoxShadow` from `PixelSnappedContouredBorder`).
+     #[inline]
+-    fn painted_cover_bounds(&self, bounds: Bounds<Pixels>) -> Bounds<ScaledPixels> {
+-        if self.paint_scale.is_identity() {
+-            self.cover_bounds(bounds)
++    fn painted_shadow_shape(
++        &self,
++        bounds: Bounds<Pixels>,
++        offset: Point<Pixels>,
++        spread: Pixels,
++    ) -> Bounds<ScaledPixels> {
++        let scale_factor = self.painted_scale_factor();
++        let shape = self.painted_bounds(bounds);
++        let shape = Bounds {
++            origin: shape.origin + offset.map(|c| ScaledPixels(c.0 * scale_factor)),
++            size: shape.size,
++        }
++        .dilate(ScaledPixels(spread.0 * scale_factor));
++        // Spread away, a shape is an empty point, on the pixel grid.
++        if shape.size.width <= ScaledPixels(0.) || shape.size.height <= ScaledPixels(0.) {
++            Bounds::new(
++                shape.center().map(|c| ScaledPixels(c.0.floor())),
++                Size::default(),
++            )
+         } else {
+-            self.paint_scale
+-                .map_bounds(bounds)
+-                .scale(self.scale_factor())
++            shape
+         }
+     }
+ 
+@@ -5536,7 +5587,7 @@ impl Window {
+                 continue;
+             }
+             let shape_bounds =
+-                self.painted_cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
++                self.painted_shadow_shape(bounds, shadow.offset, shadow.spread_radius);
+             if shape_bounds.is_empty() {
+                 continue;
+             }
+@@ -5571,13 +5622,12 @@ impl Window {
+         let scale_factor = self.painted_scale_factor();
+         let content_mask = self.snapped_content_mask();
+         let opacity = self.element_opacity();
+-        let element_bounds = self.painted_cover_bounds(bounds);
++        let element_bounds = self.painted_bounds(bounds);
+         let element_corner_radii = corner_radii.scale(scale_factor);
+         for shadow in shadows {
+             if !shadow.inset {
+                 continue;
+             }
+-            let hole = (bounds + shadow.offset).dilate(-shadow.spread_radius);
+             // Clamp at zero so a large spread can't produce negative radii, which would
+             // break the SDF in the shader.
+             let zero = Pixels::ZERO;
+@@ -5594,7 +5644,11 @@ impl Window {
+                 content_mask,
+                 corner_radii: element_corner_radii,
+                 color: shadow.color.opacity(opacity),
+-                shape_bounds: self.painted_cover_bounds(hole),
++                shape_bounds: self.painted_shadow_shape(
++                    bounds,
++                    shadow.offset,
++                    -shadow.spread_radius,
++                ),
+                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
+                 inset: true.into(),
+                 pad: 0,
+@@ -5658,7 +5712,9 @@ impl Window {
+ 
+         let opacity = self.element_opacity();
+         let snapped_bounds = self.painted_bounds(quad.bounds);
+-        let snapped_border_widths = quad.border_widths.map(|width| self.painted_stroke(*width));
++        let snapped_border_widths = quad
++            .border_widths
++            .map(|width| self.painted_border_width(*width));
+         let quad = Quad {
+             order: 0,
+             bounds: snapped_bounds,
+@@ -5860,17 +5916,19 @@ impl Window {
+         let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
+         let font_size = self.painted_font_size(font_size);
+ 
+-        let quantized_origin = Point::new(
+-            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
+-                / SUBPIXEL_VARIANTS_X as f32,
+-            round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
+-                / SUBPIXEL_VARIANTS_Y as f32,
+-        );
+-        let subpixel_variant = Point::new(
+-            (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
+-            (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
+-        );
+-        let integer_origin = quantized_origin.map(|c| ScaledPixels(c.trunc()));
++        // Where Skia puts a glyph Chromium draws: to the nearest of its subpixel positions,
++        // a half up (`SkGlyphPositionRoundingSpec`, an eighth of a pixel added before a
++        // quarter's taken), so a line at x.125 draws its first glyph a quarter right.
++        let quantize = |c: f32, variants: u8| {
++            let variants = variants as f32;
++            let quantized = (c * variants + 0.5).floor() / variants;
++            let integer = quantized.floor();
++            (integer, ((quantized - integer) * variants) as u8)
++        };
++        let (integer_x, variant_x) = quantize(glyph_origin.x.0, SUBPIXEL_VARIANTS_X);
++        let (integer_y, variant_y) = quantize(glyph_origin.y.0, SUBPIXEL_VARIANTS_Y);
++        let subpixel_variant = Point::new(variant_x, variant_y);
++        let integer_origin = point(ScaledPixels(integer_x), ScaledPixels(integer_y));
+         let subpixel_rendering = self.should_use_subpixel_rendering(font_id, font_size);
+         let dilation = self.text_system().glyph_dilation_for_color(color);
+         let params = RenderGlyphParams {
+@@ -5960,7 +6018,7 @@ impl Window {
+         let scale_factor = self.scale_factor();
+         let glyph_origin = self.paint_scale.map_point(origin).scale(scale_factor);
+         let font_size = self.painted_font_size(font_size);
+-        let integer_origin = glyph_origin.map(|c| ScaledPixels(round_half_toward_zero(c.0)));
++        let integer_origin = glyph_origin.map(|c| ScaledPixels((c.0 + 0.5).floor()));
+         let params = RenderGlyphParams {
+             font_id,
+             glyph_id,
+@@ -11358,8 +11416,14 @@ mod tests {
+                         let expected = [(4. * scale, 6. * scale), (8. * scale, 16. * scale)].map(
+                             |(left, right)| {
+                                 Bounds::from_corners(
+-                                    point(ScaledPixels(left), ScaledPixels((10. * scale).floor())),
+-                                    point(ScaledPixels(right), ScaledPixels((12. * scale).ceil())),
++                                    point(
++                                        ScaledPixels(left),
++                                        ScaledPixels((10. * scale + 0.5).floor()),
++                                    ),
++                                    point(
++                                        ScaledPixels(right),
++                                        ScaledPixels((12. * scale + 0.5).floor()),
++                                    ),
+                                 )
+                             },
+                         );
+@@ -11473,20 +11537,78 @@ mod tests {
+         });
+     }
+ 
++    /// Where Chromium's `ToPixelSnappedRect` puts a span from `origin`, `length` long, in
++    /// device pixels: each edge rounded, a half up, and a pixel kept by more than 4/64 of one.
++    fn chromium_snapped_span(origin: f32, length: f32) -> (f32, f32) {
++        let near = (origin + 0.5).floor();
++        let far = (origin + length + 0.5).floor();
++        if far == near && length * 64. > 4. {
++            (near, near + 1.)
++        } else {
++            (near, far)
++        }
++    }
++
+     #[gpui::test]
+-    fn test_nonempty_content_masks_keep_covering_fractional_edges(cx: &mut TestAppContext) {
++    fn test_nonempty_content_masks_are_snapped_as_chromium_snaps_a_clip(cx: &mut TestAppContext) {
+         test_paint_at_scales(cx, |window| {
+-            let bounds = Bounds::new(point(px(30.25), px(40.25)), size(px(0.125), px(0.125)));
+-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+-                let snapped = window.snapped_content_mask().bounds;
+-                let scale = window.scale_factor();
+-                assert_eq!(snapped, window.cover_bounds(bounds));
+-                assert!(!snapped.is_empty());
+-                assert_eq!(snapped.left().0, (30.25 * scale).floor());
+-                assert_eq!(snapped.top().0, (40.25 * scale).floor());
+-                assert_eq!(snapped.right().0, (30.375 * scale).ceil());
+-                assert_eq!(snapped.bottom().0, (40.375 * scale).ceil());
+-            });
++            let scale = window.scale_factor();
++            for bounds in [
++                Bounds::new(point(px(30.25), px(40.25)), size(px(0.125), px(0.125))),
++                Bounds::new(point(px(30.5), px(40.5)), size(px(20.3), px(10.4))),
++            ] {
++                window.with_content_mask(Some(ContentMask { bounds }), |window| {
++                    let snapped = window.snapped_content_mask().bounds;
++                    assert!(!snapped.is_empty());
++                    let (left, right) = chromium_snapped_span(
++                        bounds.origin.x.0 * scale,
++                        bounds.size.width.0 * scale,
++                    );
++                    let (top, bottom) = chromium_snapped_span(
++                        bounds.origin.y.0 * scale,
++                        bounds.size.height.0 * scale,
++                    );
++                    let message = format!("scale={scale}, bounds={bounds:?}");
++                    assert_eq!(snapped.left().0, left, "{message}");
++                    assert_eq!(snapped.right().0, right, "{message}");
++                    assert_eq!(snapped.top().0, top, "{message}");
++                    assert_eq!(snapped.bottom().0, bottom, "{message}");
++                });
++            }
++        });
++    }
++
++    #[gpui::test]
++    fn test_quads_are_snapped_as_chromium_snaps_a_box(cx: &mut TestAppContext) {
++        test_paint_at_scales(cx, |window| {
++            let scale = window.scale_factor();
++            // A list after a 10.5px line, a check row 50.8 tall, a sliver, and boxes at
++            // each eighth of a pixel.
++            let mut cases = vec![
++                Bounds::new(point(px(12.), px(32.5)), size(px(405.), px(50.8))),
++                Bounds::new(point(px(12.), px(83.3)), size(px(405.), px(0.1))),
++            ];
++            for eighth in 0..8 {
++                let fraction = eighth as f32 / 8.;
++                cases.push(Bounds::new(
++                    point(px(10. + fraction), px(20. + fraction)),
++                    size(px(20.3), px(10.390625)),
++                ));
++            }
++            for bounds in cases {
++                window.next_frame.scene.clear();
++                window.paint_quad(crate::fill(bounds, crate::red()));
++                let quad = window.next_frame.scene.quads[0].bounds;
++                let (left, right) =
++                    chromium_snapped_span(bounds.origin.x.0 * scale, bounds.size.width.0 * scale);
++                let (top, bottom) =
++                    chromium_snapped_span(bounds.origin.y.0 * scale, bounds.size.height.0 * scale);
++                let message = format!("scale={scale}, bounds={bounds:?}, quad={quad:?}");
++                assert_eq!(quad.left().0, left, "{message}");
++                assert_eq!(quad.right().0, right, "{message}");
++                assert_eq!(quad.top().0, top, "{message}");
++                assert_eq!(quad.bottom().0, bottom, "{message}");
++            }
+         });
+     }
+ 

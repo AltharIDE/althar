@@ -3819,6 +3819,14 @@ pub const fn relative(fraction: f32) -> DefiniteLength {
     DefiniteLength::Fraction(fraction)
 }
 
+/// CSS's `line-height: normal`, for a text style's line height: each font's own ascent,
+/// descent and line gap, rounded as Chromium rounds them
+/// ([`crate::TextSystem::normal_line_height`]). A line height is never negative, so a negative
+/// fraction of the font size stands for it, as Blink once wrote `normal` as -100%.
+pub const fn line_height_normal() -> DefiniteLength {
+    DefiniteLength::Fraction(-1.)
+}
+
 /// Returns the Golden Ratio, i.e. `~(1.0 + sqrt(5.0)) / 2.0`.
 pub const fn phi() -> DefiniteLength {
     relative(std::f32::consts::GOLDEN_RATIO)
