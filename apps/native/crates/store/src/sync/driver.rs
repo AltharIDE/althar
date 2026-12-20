@@ -351,7 +351,8 @@ impl<W: Workspace> Inner<W> {
                 needs.push(need);
             }
         }
-        // A read that fails shows as failed in the store, and is asked again.
+        // Asked now, as they stand: what a read under way already asks waits for it. A read that fails shows as failed
+        // in the store, and is asked again.
         if !needs.is_empty() {
             drop(self.loader.load(needs));
         }
@@ -382,7 +383,7 @@ impl<W: Workspace> Inner<W> {
             let same =
                 still.is_some_and(|still| ask_of(&still, &self.pages) == ask_of(need, &self.pages));
             let name = need.key.name();
-            if failed || (same && !self.store.borrow().restarted_since(&need.key, sent)) {
+            if failed || (same && !self.store.borrow().overtaken(&need.key, sent)) {
                 self.state.borrow_mut().stuck.insert(name, now);
                 if !failed {
                     self.store.borrow_mut().stuck(&need.key);

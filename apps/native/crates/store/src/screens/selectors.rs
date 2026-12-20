@@ -5,13 +5,16 @@
 //! given the same one, and reads the same value while the store doesn't move.
 
 use std::any::Any;
-use std::sync::{Arc, Mutex};
+use std::cmp::Ordering;
+use std::sync::{Arc, LazyLock, Mutex};
 
+use icu_collator::options::CollatorOptions;
+use icu_collator::{Collator, CollatorBorrowed};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
 use crate::store::{CollectionView, Shown, ShownById, Snapshot};
-use crate::wire::{CollectionKey, ObjectKind, text_order};
+use crate::wire::{CollectionKey, ObjectKind};
 
 /// A part of a snapshot a selector is worked out from, told from another by what it is, not by what it holds.
 #[derive(Clone, Debug)]
@@ -219,14 +222,21 @@ pub struct HomeScreen {
     pub held: HeldPart,
 }
 
-/// Oldest first by when each task was made, then by id. The TypeScript store orders them by `localeCompare`; the times
-/// and ids it orders are ASCII of one shape, which code-unit order puts the same way.
-fn by_made(a: &Shown, b: &Shown) -> std::cmp::Ordering {
-    text_order(
-        a.task_created_at().unwrap_or(""),
-        b.task_created_at().unwrap_or(""),
-    )
-    .then_with(|| text_order(a.id(), b.id()))
+/// Text in the order the person's language sorts it, as the TypeScript store's `localeCompare` puts it (ICU's, in V8 and
+/// in JavaScriptCore): English's, which is Unicode's own, case and accents after the letters, `_` before `-`.
+static COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+    Collator::try_new(Default::default(), CollatorOptions::default())
+        .expect("the collator's data is compiled in")
+});
+
+/// Oldest first by when each task was made, then by id, each in the person's language's order (`localeCompare`).
+fn by_made(a: &Shown, b: &Shown) -> Ordering {
+    COLLATOR
+        .compare(
+            a.task_created_at().unwrap_or(""),
+            b.task_created_at().unwrap_or(""),
+        )
+        .then_with(|| COLLATOR.compare(a.id(), b.id()))
 }
 
 /// Home, from the projects and the cards of every project whose open cards are held: a task's card where the

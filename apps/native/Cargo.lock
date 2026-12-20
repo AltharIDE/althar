@@ -247,6 +247,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "althar-client"
+version = "0.0.0"
+dependencies = [
+ "althar-contract",
+ "althar-store",
+ "althar-words",
+ "futures-lite",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "althar-contract"
 version = "0.0.0"
 dependencies = [
@@ -266,10 +279,24 @@ name = "althar-gallery"
 version = "0.0.0"
 dependencies = [
  "althar-kit",
+ "althar-kit-board",
+ "althar-kit-browser",
+ "althar-kit-chrome",
+ "althar-kit-composer",
+ "althar-kit-coordinator",
+ "althar-kit-dock",
+ "althar-kit-files",
+ "althar-kit-home",
+ "althar-kit-outputs",
+ "althar-kit-reads",
+ "althar-kit-screens",
+ "althar-kit-setup",
+ "althar-kit-thread",
  "althar-tokens",
  "anyhow",
  "gpui-kit",
  "image",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
@@ -279,6 +306,160 @@ name = "althar-kit"
 version = "0.0.0"
 dependencies = [
  "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+ "image",
+ "irosashi",
+ "jiff 1.1.1",
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "url",
+]
+
+[[package]]
+name = "althar-kit-board"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-browser"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-chrome"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-composer"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-coordinator"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-dock"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-files"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-kit-reads",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-home"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-outputs"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-kit-reads",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-reads"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-screens"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-kit-board",
+ "althar-kit-browser",
+ "althar-kit-chrome",
+ "althar-kit-composer",
+ "althar-kit-coordinator",
+ "althar-kit-dock",
+ "althar-kit-files",
+ "althar-kit-home",
+ "althar-kit-outputs",
+ "althar-kit-reads",
+ "althar-kit-setup",
+ "althar-kit-thread",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-setup"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-kit-reads",
+ "althar-tokens",
+ "althar-words",
+ "gpui-kit",
+]
+
+[[package]]
+name = "althar-kit-thread"
+version = "0.0.0"
+dependencies = [
+ "althar-kit",
+ "althar-kit-reads",
+ "althar-tokens",
+ "althar-words",
  "gpui-kit",
 ]
 
@@ -286,48 +467,51 @@ dependencies = [
 name = "althar-native"
 version = "0.0.0"
 dependencies = [
+ "althar-client",
  "althar-contract",
- "althar-screens",
  "althar-shell",
  "althar-store",
- "althar-tokens",
+ "althar-window",
  "althar-words",
- "anyhow",
  "async-channel",
  "async-io",
  "futures-lite",
  "gpui-kit",
  "libc",
- "serde",
  "serde_json",
-]
-
-[[package]]
-name = "althar-screens"
-version = "0.0.0"
-dependencies = [
- "althar-contract",
- "althar-store",
- "althar-tokens",
- "althar-words",
- "async-channel",
- "futures-lite",
- "gpui-kit",
- "indexmap",
- "serde_json",
- "uuid",
 ]
 
 [[package]]
 name = "althar-shell"
 version = "0.0.0"
 dependencies = [
+ "aes",
  "althar-contract",
+ "althar-words",
+ "async-channel",
  "async-io",
+ "base64 0.22.1",
+ "crc32fast",
+ "flate2",
  "futures-lite",
+ "jiff 1.1.1",
  "libc",
+ "oo7",
+ "regex",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
+ "security-framework",
+ "semver",
  "serde",
  "serde_json",
+ "sha1_smol",
+ "tempfile",
+ "ureq",
+ "uuid",
+ "windows-registry 0.6.1",
+ "windows-sys 0.61.2",
+ "zbus 6.8.0",
 ]
 
 [[package]]
@@ -336,6 +520,7 @@ version = "0.0.0"
 dependencies = [
  "althar-store",
  "futures-lite",
+ "icu_collator",
  "indexmap",
  "serde",
  "serde_json",
@@ -349,9 +534,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "althar-window"
+version = "0.0.0"
+dependencies = [
+ "althar-client",
+ "althar-contract",
+ "althar-store",
+ "althar-tokens",
+ "althar-words",
+ "async-channel",
+ "futures-lite",
+ "gpui-kit",
+ "indexmap",
+ "serde_json",
+]
+
+[[package]]
 name = "althar-words"
 version = "0.0.0"
 dependencies = [
+ "ryu-js",
  "serde_json",
 ]
 
@@ -417,7 +619,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -428,7 +630,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1894,6 +2096,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
 dependencies = [
  "simd-adler32",
+]
+
+[[package]]
+name = "ferroni"
+version = "2.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "052c4bfb36aac0fe1f4bdbab276e14c9eca89067e598ecd0331a8684cbc21df6"
+dependencies = [
+ "aho-corasick",
+ "bitflags 2.13.2",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+ "smallvec",
 ]
 
 [[package]]
@@ -3596,6 +3812,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "icu_collator"
+version = "2.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fb9ddb9150d5c3ea1c74fd405798038b0a1700e1fef8cc75b0cdc37e97805b4b"
+dependencies = [
+ "icu_collator_data",
+ "icu_collections",
+ "icu_locale_core",
+ "icu_locale_fallback",
+ "icu_normalizer",
+ "icu_properties",
+ "icu_provider",
+ "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "zerovec",
+]
+
+[[package]]
+name = "icu_collator_data"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "183f47e821a327661c1ebe152f61d5b6c2000010d228cadbbf226e0e2b8c2634"
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3654,6 +3895,9 @@ dependencies = [
  "icu_properties",
  "icu_provider",
  "smallvec",
+ "utf16_iter",
+ "utf8_iter",
+ "write16",
  "zerovec",
 ]
 
@@ -3871,6 +4115,19 @@ name = "ipnet"
 version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
+
+[[package]]
+name = "irosashi"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "505d4e5d4496ddf47bd54aa4cd5ea14765d69aa9daff049ecdcdb689c47b92bd"
+dependencies = [
+ "bitflags 2.13.2",
+ "ferroni",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "is-docker"
@@ -5724,6 +5981,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcodegen"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4339fc7a1021c9c1621d87f5e3505f2805c8c105420ba2f2a4df86814590c142"
+
+[[package]]
 name = "quick-error"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6371,6 +6634,7 @@ version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -6435,6 +6699,12 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "ryu-js"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f232fd0249f55adbe7f15bee58bbbd3d40708000b84e6482066d2ba599e08a9"
 
 [[package]]
 name = "same-file"
@@ -7595,6 +7865,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "ureq"
+version = "3.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
+dependencies = [
+ "base64 0.23.1",
+ "flate2",
+ "log",
+ "percent-encoding",
+ "rustls",
+ "rustls-pki-types",
+ "ureq-proto",
+ "utf8-zero",
+]
+
+[[package]]
+name = "ureq-proto"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
+dependencies = [
+ "base64 0.23.1",
+ "http",
+ "httparse",
+ "log",
+]
+
+[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7639,6 +7937,21 @@ name = "utf-8"
 version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9"
+
+[[package]]
+name = "utf16_iter"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c7de35d9d8757dbc1f5125dc8b51438c68b4430546a735c3a9b91aaaaf9a18a"
+dependencies = [
+ "utf_types",
+]
+
+[[package]]
+name = "utf8-zero"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8c0a043c9540bae7c578c88f91dda8bd82e59ae27c21baca69c8b191aaf5a6e"
 
 [[package]]
 name = "utf8_iter"
@@ -8730,6 +9043,12 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "write16"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1890f4022759daae28ed4fe62859b1236caebfc61ede2f63ed4e695f3f6d936"
 
 [[package]]
 name = "writeable"

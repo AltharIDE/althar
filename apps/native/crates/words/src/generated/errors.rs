@@ -47,7 +47,7 @@ pub struct ErrorsGeneral {
 impl ErrorsGeneral {
     /// Files by their paths, five at most, the rest counted: a.ts, b.ts, c.ts, d.ts, e.ts and 2 more.
     pub fn five_of(&self, files: &[&str]) -> String {
-        (self.five_of)(files)
+        crate::js::Whole::whole((self.five_of)(files))
     }
 }
 
@@ -115,71 +115,71 @@ pub struct ErrorsGeneralCodes {
 }
 impl ErrorsGeneralCodes {
     pub fn no_client_version(&self, runtime_version: f64) -> String {
-        (self.no_client_version)(runtime_version)
+        crate::js::Whole::whole((self.no_client_version)(runtime_version))
     }
 
     /// `free` and `needed` are sizes in bytes.
     pub fn no_room(&self, free: f64, needed: f64) -> String {
-        (self.no_room)(free, needed)
+        crate::js::Whole::whole((self.no_room)(free, needed))
     }
 
     pub fn not_a_repository(&self, path: &str) -> String {
-        (self.not_a_repository)(path)
+        crate::js::Whole::whole((self.not_a_repository)(path))
     }
 
     pub fn branch_not_found(&self, repository: &str, branch: &str) -> String {
-        (self.branch_not_found)(repository, branch)
+        crate::js::Whole::whole((self.branch_not_found)(repository, branch))
     }
 
     pub fn unknown_agent(&self, agent_id: &str) -> String {
-        (self.unknown_agent)(agent_id)
+        crate::js::Whole::whole((self.unknown_agent)(agent_id))
     }
 
     pub fn not_connected(&self, service: Option<&str>) -> String {
-        (self.not_connected)(service)
+        crate::js::Whole::whole((self.not_connected)(service))
     }
 
     pub fn not_an_issue(&self, what: &str) -> String {
-        (self.not_an_issue)(what)
+        crate::js::Whole::whole((self.not_an_issue)(what))
     }
 
     pub fn cli_unanswered(&self, tool: &str) -> String {
-        (self.cli_unanswered)(tool)
+        crate::js::Whole::whole((self.cli_unanswered)(tool))
     }
 
     pub fn cli_elsewhere(&self, tool: &str, address: &str) -> String {
-        (self.cli_elsewhere)(tool, address)
+        crate::js::Whole::whole((self.cli_elsewhere)(tool, address))
     }
 
     pub fn other_account(&self, login: &str, expected: &str) -> String {
-        (self.other_account)(login, expected)
+        crate::js::Whole::whole((self.other_account)(login, expected))
     }
 
     /// `line` is the command that signs the account out.
     pub fn sign_out_failed(&self, line: &str) -> String {
-        (self.sign_out_failed)(line)
+        crate::js::Whole::whole((self.sign_out_failed)(line))
     }
 
     /// A command a rule would allow is on the project’s Never or Always ask me list.
     pub fn rule_on_another_list(&self, pattern: &str, list: &str, exact: bool) -> String {
-        (self.rule_on_another_list)(pattern, list, exact)
+        crate::js::Whole::whole((self.rule_on_another_list)(pattern, list, exact))
     }
 
     pub fn option_unavailable(&self, value: &str) -> String {
-        (self.option_unavailable)(value)
+        crate::js::Whole::whole((self.option_unavailable)(value))
     }
 
     pub fn coordinator_unavailable(&self, name: &str) -> String {
-        (self.coordinator_unavailable)(name)
+        crate::js::Whole::whole((self.coordinator_unavailable)(name))
     }
 
     /// `tool` is Claude Code or Codex.
     pub fn open_elsewhere(&self, tool: &str) -> String {
-        (self.open_elsewhere)(tool)
+        crate::js::Whole::whole((self.open_elsewhere)(tool))
     }
 
     pub fn instructions_too_long(&self, most: f64) -> String {
-        (self.instructions_too_long)(most)
+        crate::js::Whole::whole((self.instructions_too_long)(most))
     }
 }
 
@@ -264,43 +264,43 @@ pub struct ErrorsGeneralGoneOwnWay {
 }
 impl ErrorsGeneralGoneOwnWay {
     pub fn remote(&self) -> String {
-        (self.remote)()
+        crate::js::Whole::whole((self.remote)())
     }
 
     pub fn offered_model(&self) -> String {
-        (self.offered_model)()
+        crate::js::Whole::whole((self.offered_model)())
     }
 
     pub fn worker(&self) -> String {
-        (self.worker)()
+        crate::js::Whole::whole((self.worker)())
     }
 
     pub fn project_here(&self) -> String {
-        (self.project_here)()
+        crate::js::Whole::whole((self.project_here)())
     }
 
     pub fn worker_file(&self) -> String {
-        (self.worker_file)()
+        crate::js::Whole::whole((self.worker_file)())
     }
 
     pub fn task_file(&self, name: &str) -> String {
-        (self.task_file)(name)
+        crate::js::Whole::whole((self.task_file)(name))
     }
 
     pub fn terminal(&self, name: &str) -> String {
-        (self.terminal)(name)
+        crate::js::Whole::whole((self.terminal)(name))
     }
 
     pub fn picture(&self) -> String {
-        (self.picture)()
+        crate::js::Whole::whole((self.picture)())
     }
 
     pub fn snapshot(&self) -> String {
-        (self.snapshot)()
+        crate::js::Whole::whole((self.snapshot)())
     }
 
     pub fn preview(&self) -> String {
-        (self.preview)()
+        crate::js::Whole::whole((self.preview)())
     }
 }
 
@@ -357,55 +357,55 @@ pub struct ErrorsGeneralCantMerge {
 }
 impl ErrorsGeneralCantMerge {
     pub fn pull_request(&self) -> String {
-        (self.pull_request)()
+        crate::js::Whole::whole((self.pull_request)())
     }
 
     pub fn settled(&self) -> String {
-        (self.settled)()
+        crate::js::Whole::whole((self.settled)())
     }
 
     pub fn changed(&self) -> String {
-        (self.changed)()
+        crate::js::Whole::whole((self.changed)())
     }
 
     pub fn conflicts(&self, arg0: &Merge<'_>) -> String {
-        (self.conflicts)(arg0)
+        crate::js::Whole::whole((self.conflicts)(arg0))
     }
 
     pub fn resolving(&self, arg0: &Merge<'_>) -> String {
-        (self.resolving)(arg0)
+        crate::js::Whole::whole((self.resolving)(arg0))
     }
 
     pub fn busy(&self, arg0: &Merge<'_>) -> String {
-        (self.busy)(arg0)
+        crate::js::Whole::whole((self.busy)(arg0))
     }
 
     pub fn submodule(&self, arg0: &Merge<'_>) -> String {
-        (self.submodule)(arg0)
+        crate::js::Whole::whole((self.submodule)(arg0))
     }
 
     pub fn unreadable(&self) -> String {
-        (self.unreadable)()
+        crate::js::Whole::whole((self.unreadable)())
     }
 
     pub fn untracked(&self, arg0: &Merge<'_>) -> String {
-        (self.untracked)(arg0)
+        crate::js::Whole::whole((self.untracked)(arg0))
     }
 
     pub fn moved(&self, arg0: &Merge<'_>) -> String {
-        (self.moved)(arg0)
+        crate::js::Whole::whole((self.moved)(arg0))
     }
 
     pub fn missing(&self) -> Option<String> {
-        (self.missing)()
+        crate::js::Whole::whole((self.missing)())
     }
 
     pub fn nothing(&self, arg0: &Merge<'_>) -> String {
-        (self.nothing)(arg0)
+        crate::js::Whole::whole((self.nothing)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -422,23 +422,23 @@ pub struct ErrorsGeneralNotInWorkspace {
 }
 impl ErrorsGeneralNotInWorkspace {
     pub fn unsent(&self, name: &str) -> String {
-        (self.unsent)(name)
+        crate::js::Whole::whole((self.unsent)(name))
     }
 
     pub fn kept(&self, name: &str) -> String {
-        (self.kept)(name)
+        crate::js::Whole::whole((self.kept)(name))
     }
 
     pub fn old(&self, name: &str) -> String {
-        (self.old)(name)
+        crate::js::Whole::whole((self.old)(name))
     }
 
     pub fn sign_in(&self, name: &str, said: &str) -> String {
-        (self.sign_in)(name, said)
+        crate::js::Whole::whole((self.sign_in)(name, said))
     }
 
     pub fn push(&self, name: &str, said: &str) -> String {
-        (self.push)(name, said)
+        crate::js::Whole::whole((self.push)(name, said))
     }
 }
 
@@ -456,27 +456,27 @@ pub struct ErrorsGeneralNoChangeToOpen {
 }
 impl ErrorsGeneralNoChangeToOpen {
     pub fn working(&self) -> String {
-        (self.working)()
+        crate::js::Whole::whole((self.working)())
     }
 
     pub fn settled(&self) -> String {
-        (self.settled)()
+        crate::js::Whole::whole((self.settled)())
     }
 
     pub fn opened(&self) -> String {
-        (self.opened)()
+        crate::js::Whole::whole((self.opened)())
     }
 
     pub fn nothing(&self) -> String {
-        (self.nothing)()
+        crate::js::Whole::whole((self.nothing)())
     }
 
     pub fn uncommitted(&self, files: &str) -> String {
-        (self.uncommitted)(files)
+        crate::js::Whole::whole((self.uncommitted)(files))
     }
 
     pub fn conflicts(&self, files: &str) -> String {
-        (self.conflicts)(files)
+        crate::js::Whole::whole((self.conflicts)(files))
     }
 }
 
@@ -651,7 +651,7 @@ pub struct ErrorsWorkspaceGoalRefused {
 impl ErrorsWorkspaceGoalRefused {
     /// `most` is the longest a goal may be, in characters.
     pub fn length(&self, most: f64) -> String {
-        (self.length)(most)
+        crate::js::Whole::whole((self.length)(most))
     }
 }
 
@@ -677,7 +677,7 @@ pub struct ErrorsWorkspaceCloudRefused {
 }
 impl ErrorsWorkspaceCloudRefused {
     pub fn handle_taken(&self, handle: Option<&str>) -> String {
-        (self.handle_taken)(handle)
+        crate::js::Whole::whole((self.handle_taken)(handle))
     }
 }
 
@@ -716,35 +716,35 @@ pub struct ErrorsHostConnectorFailed {
 }
 impl ErrorsHostConnectorFailed {
     pub fn unauthorized(&self, arg0: &Failed<'_>) -> String {
-        (self.unauthorized)(arg0)
+        crate::js::Whole::whole((self.unauthorized)(arg0))
     }
 
     pub fn forbidden(&self, arg0: &Failed<'_>) -> String {
-        (self.forbidden)(arg0)
+        crate::js::Whole::whole((self.forbidden)(arg0))
     }
 
     pub fn not_found(&self, arg0: &Failed<'_>) -> String {
-        (self.not_found)(arg0)
+        crate::js::Whole::whole((self.not_found)(arg0))
     }
 
     pub fn rate_limited(&self, arg0: &Failed<'_>) -> String {
-        (self.rate_limited)(arg0)
+        crate::js::Whole::whole((self.rate_limited)(arg0))
     }
 
     pub fn unreachable(&self, arg0: &Failed<'_>) -> String {
-        (self.unreachable)(arg0)
+        crate::js::Whole::whole((self.unreachable)(arg0))
     }
 
     pub fn invalid_response(&self, arg0: &Failed<'_>) -> String {
-        (self.invalid_response)(arg0)
+        crate::js::Whole::whole((self.invalid_response)(arg0))
     }
 
     pub fn rejected(&self, arg0: &Failed<'_>) -> String {
-        (self.rejected)(arg0)
+        crate::js::Whole::whole((self.rejected)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -775,79 +775,79 @@ pub struct ErrorsHostPushRefused {
 }
 impl ErrorsHostPushRefused {
     pub fn behind(&self, arg0: &Push<'_>) -> String {
-        (self.behind)(arg0)
+        crate::js::Whole::whole((self.behind)(arg0))
     }
 
     pub fn moved(&self, arg0: &Push<'_>) -> String {
-        (self.moved)(arg0)
+        crate::js::Whole::whole((self.moved)(arg0))
     }
 
     pub fn never(&self, arg0: &Push<'_>) -> String {
-        (self.never)(arg0)
+        crate::js::Whole::whole((self.never)(arg0))
     }
 
     pub fn contributor_force_push(&self, arg0: &Push<'_>) -> String {
-        (self.contributor_force_push)(arg0)
+        crate::js::Whole::whole((self.contributor_force_push)(arg0))
     }
 
     pub fn maintainer_edits_disabled(&self, arg0: &Push<'_>) -> String {
-        (self.maintainer_edits_disabled)(arg0)
+        crate::js::Whole::whole((self.maintainer_edits_disabled)(arg0))
     }
 
     pub fn protected(&self, arg0: &Push<'_>) -> String {
-        (self.protected)(arg0)
+        crate::js::Whole::whole((self.protected)(arg0))
     }
 
     pub fn queued(&self, arg0: &Push<'_>) -> String {
-        (self.queued)(arg0)
+        crate::js::Whole::whole((self.queued)(arg0))
     }
 
     pub fn fork_gone(&self, arg0: &Push<'_>) -> String {
-        (self.fork_gone)(arg0)
+        crate::js::Whole::whole((self.fork_gone)(arg0))
     }
 
     pub fn unplaced(&self, arg0: &Push<'_>) -> String {
-        (self.unplaced)(arg0)
+        crate::js::Whole::whole((self.unplaced)(arg0))
     }
 
     pub fn no_push_address(&self, arg0: &Push<'_>) -> String {
-        (self.no_push_address)(arg0)
+        crate::js::Whole::whole((self.no_push_address)(arg0))
     }
 
     pub fn refused(&self, arg0: &Push<'_>) -> String {
-        (self.refused)(arg0)
+        crate::js::Whole::whole((self.refused)(arg0))
     }
 
     pub fn forbidden(&self, arg0: &Push<'_>) -> String {
-        (self.forbidden)(arg0)
+        crate::js::Whole::whole((self.forbidden)(arg0))
     }
 
     pub fn unreachable(&self, arg0: &Push<'_>) -> String {
-        (self.unreachable)(arg0)
+        crate::js::Whole::whole((self.unreachable)(arg0))
     }
 
     pub fn unanswered(&self, arg0: &Push<'_>) -> String {
-        (self.unanswered)(arg0)
+        crate::js::Whole::whole((self.unanswered)(arg0))
     }
 
     pub fn failed(&self, arg0: &Push<'_>) -> String {
-        (self.failed)(arg0)
+        crate::js::Whole::whole((self.failed)(arg0))
     }
 
     pub fn denied(&self, arg0: &Push<'_>) -> String {
-        (self.denied)(arg0)
+        crate::js::Whole::whole((self.denied)(arg0))
     }
 
     pub fn sign_in_denied(&self) -> Option<String> {
-        (self.sign_in_denied)()
+        crate::js::Whole::whole((self.sign_in_denied)())
     }
 
     pub fn sign_in_forbidden(&self) -> Option<String> {
-        (self.sign_in_forbidden)()
+        crate::js::Whole::whole((self.sign_in_forbidden)())
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -957,31 +957,31 @@ pub struct ErrorsProjectFolderRefused {
 }
 impl ErrorsProjectFolderRefused {
     pub fn unreadable(&self, arg0: &Folder<'_>) -> String {
-        (self.unreadable)(arg0)
+        crate::js::Whole::whole((self.unreadable)(arg0))
     }
 
     pub fn too_wide(&self, arg0: &Folder<'_>) -> String {
-        (self.too_wide)(arg0)
+        crate::js::Whole::whole((self.too_wide)(arg0))
     }
 
     pub fn too_many(&self, arg0: &Folder<'_>) -> String {
-        (self.too_many)(arg0)
+        crate::js::Whole::whole((self.too_many)(arg0))
     }
 
     pub fn broken_repository(&self, arg0: &Folder<'_>) -> String {
-        (self.broken_repository)(arg0)
+        crate::js::Whole::whole((self.broken_repository)(arg0))
     }
 
     pub fn repositories_inside(&self, arg0: &Folder<'_>) -> String {
-        (self.repositories_inside)(arg0)
+        crate::js::Whole::whole((self.repositories_inside)(arg0))
     }
 
     pub fn taken(&self, arg0: &Folder<'_>) -> String {
-        (self.taken)(arg0)
+        crate::js::Whole::whole((self.taken)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -997,19 +997,19 @@ pub struct ErrorsProjectCloneRefused {
 }
 impl ErrorsProjectCloneRefused {
     pub fn sso(&self, arg0: &Remote<'_>) -> String {
-        (self.sso)(arg0)
+        crate::js::Whole::whole((self.sso)(arg0))
     }
 
     pub fn not_found(&self, arg0: &Remote<'_>) -> String {
-        (self.not_found)(arg0)
+        crate::js::Whole::whole((self.not_found)(arg0))
     }
 
     pub fn failed(&self, arg0: &Remote<'_>) -> String {
-        (self.failed)(arg0)
+        crate::js::Whole::whole((self.failed)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1025,19 +1025,19 @@ pub struct ErrorsProjectPublishRefused {
 }
 impl ErrorsProjectPublishRefused {
     pub fn has_remote(&self, arg0: &Remote<'_>) -> String {
-        (self.has_remote)(arg0)
+        crate::js::Whole::whole((self.has_remote)(arg0))
     }
 
     pub fn taken(&self, arg0: &Remote<'_>) -> String {
-        (self.taken)(arg0)
+        crate::js::Whole::whole((self.taken)(arg0))
     }
 
     pub fn push_failed(&self, arg0: &Remote<'_>) -> String {
-        (self.push_failed)(arg0)
+        crate::js::Whole::whole((self.push_failed)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1051,7 +1051,7 @@ pub struct ErrorsProjectRepositoryRefused {
 }
 impl ErrorsProjectRepositoryRefused {
     pub fn taken(&self, name: &str, parent: &str) -> String {
-        (self.taken)(name, parent)
+        crate::js::Whole::whole((self.taken)(name, parent))
     }
 }
 
@@ -1065,11 +1065,11 @@ pub struct ErrorsProjectRepositoriesNeeded {
 }
 impl ErrorsProjectRepositoriesNeeded {
     pub fn no_such(&self, unknown: &[&str], choices: &[&str]) -> String {
-        (self.no_such)(unknown, choices)
+        crate::js::Whole::whole((self.no_such)(unknown, choices))
     }
 
     pub fn which(&self, choices: &[&str]) -> String {
-        (self.which)(choices)
+        crate::js::Whole::whole((self.which)(choices))
     }
 }
 
@@ -1112,7 +1112,7 @@ pub struct ErrorsProjectTableRefused {
 }
 impl ErrorsProjectTableRefused {
     pub fn broken(&self, line: Option<f64>) -> String {
-        (self.broken)(line)
+        crate::js::Whole::whole((self.broken)(line))
     }
 }
 
@@ -1130,27 +1130,27 @@ pub struct ErrorsProjectImageRefused {
 }
 impl ErrorsProjectImageRefused {
     pub fn unsupported(&self, arg0: &Image<'_>) -> String {
-        (self.unsupported)(arg0)
+        crate::js::Whole::whole((self.unsupported)(arg0))
     }
 
     pub fn too_large(&self, arg0: &Image<'_>) -> String {
-        (self.too_large)(arg0)
+        crate::js::Whole::whole((self.too_large)(arg0))
     }
 
     pub fn too_many(&self, arg0: &Image<'_>) -> String {
-        (self.too_many)(arg0)
+        crate::js::Whole::whole((self.too_many)(arg0))
     }
 
     pub fn missing(&self, arg0: &Image<'_>) -> String {
-        (self.missing)(arg0)
+        crate::js::Whole::whole((self.missing)(arg0))
     }
 
     pub fn unkept(&self) -> String {
-        (self.unkept)()
+        crate::js::Whole::whole((self.unkept)())
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1172,43 +1172,43 @@ pub struct ErrorsProjectFileRefused {
 }
 impl ErrorsProjectFileRefused {
     pub fn too_large(&self, arg0: &Sent<'_>) -> String {
-        (self.too_large)(arg0)
+        crate::js::Whole::whole((self.too_large)(arg0))
     }
 
     pub fn too_many_files(&self, arg0: &Sent<'_>) -> String {
-        (self.too_many_files)(arg0)
+        crate::js::Whole::whole((self.too_many_files)(arg0))
     }
 
     pub fn too_many(&self, arg0: &Sent<'_>) -> String {
-        (self.too_many)(arg0)
+        crate::js::Whole::whole((self.too_many)(arg0))
     }
 
     pub fn too_much(&self, arg0: &Sent<'_>) -> String {
-        (self.too_much)(arg0)
+        crate::js::Whole::whole((self.too_much)(arg0))
     }
 
     pub fn unreadable(&self, arg0: &Sent<'_>) -> String {
-        (self.unreadable)(arg0)
+        crate::js::Whole::whole((self.unreadable)(arg0))
     }
 
     pub fn missing(&self, arg0: &Sent<'_>) -> String {
-        (self.missing)(arg0)
+        crate::js::Whole::whole((self.missing)(arg0))
     }
 
     pub fn nowhere(&self) -> String {
-        (self.nowhere)()
+        crate::js::Whole::whole((self.nowhere)())
     }
 
     pub fn gone(&self) -> String {
-        (self.gone)()
+        crate::js::Whole::whole((self.gone)())
     }
 
     pub fn in_way(&self) -> String {
-        (self.in_way)()
+        crate::js::Whole::whole((self.in_way)())
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1223,11 +1223,11 @@ pub struct ErrorsProjectNoteRefused {
 }
 impl ErrorsProjectNoteRefused {
     pub fn long(&self, most: f64) -> String {
-        (self.long)(most)
+        crate::js::Whole::whole((self.long)(most))
     }
 
     pub fn full(&self, most: f64) -> String {
-        (self.full)(most)
+        crate::js::Whole::whole((self.full)(most))
     }
 }
 
@@ -1244,15 +1244,15 @@ pub struct ErrorsProjectPattern {
 }
 impl ErrorsProjectPattern {
     pub fn unknown_place(&self, name: &str, places: &[&str]) -> String {
-        (self.unknown_place)(name, places)
+        crate::js::Whole::whole((self.unknown_place)(name, places))
     }
 
     pub fn braces(&self, places: &[&str]) -> String {
-        (self.braces)(places)
+        crate::js::Whole::whole((self.braces)(places))
     }
 
     pub fn needs(&self, name: &str) -> String {
-        (self.needs)(name)
+        crate::js::Whole::whole((self.needs)(name))
     }
 }
 
@@ -1268,7 +1268,7 @@ impl ErrorsTool {
     /// One of the phrases below, or a tool’s own name as words, while it runs or once it is done. English puts its first
     /// word in that tense; a language that marks it otherwise says so here.
     pub fn tensed(&self, phrase: &str, tense: &str) -> String {
-        (self.tensed)(phrase, tense)
+        crate::js::Whole::whole((self.tensed)(phrase, tense))
     }
 }
 
@@ -1472,32 +1472,32 @@ pub struct ErrorsWork {
 impl ErrorsWork {
     /// How many repositories a worker takes, where a task has more, or none.
     pub fn repositories(&self, who: Option<&str>, count: f64, most: f64) -> String {
-        (self.repositories)(who, count, most)
+        crate::js::Whole::whole((self.repositories)(who, count, most))
     }
 
     /// Why a worker can't fetch a repository from its code host: what git said there, and how to sign it in.
     pub fn cant_fetch(&self, name: &str, arg1: &ErrorsWorkCantFetchArg1<'_>) -> String {
-        (self.cant_fetch)(name, arg1)
+        crate::js::Whole::whole((self.cant_fetch)(name, arg1))
     }
 
     /// Where a worker's agent doesn't offer the lead's model there, by the worker's name and the model's.
     pub fn worker_model(&self, name: &str, model: &str) -> String {
-        (self.worker_model)(name, model)
+        crate::js::Whole::whole((self.worker_model)(name, model))
     }
 
     /// Why a turn isn't undone (`said`, one of `undoRefused`), with the files it concerns after it.
     pub fn undo_files(&self, said: &str, files: &[&str]) -> String {
-        (self.undo_files)(said, files)
+        crate::js::Whole::whole((self.undo_files)(said, files))
     }
 
     /// What a review after a merge found, in a word: how many.
     pub fn found(&self, n: f64) -> String {
-        (self.found)(n)
+        crate::js::Whole::whole((self.found)(n))
     }
 
     /// An agent's own default model, by the agent's name.
     pub fn agent_default(&self, agent: &str) -> String {
-        (self.agent_default)(agent)
+        crate::js::Whole::whole((self.agent_default)(agent))
     }
 }
 
@@ -1512,15 +1512,15 @@ pub struct ErrorsWorkWorkerName {
 }
 impl ErrorsWorkWorkerName {
     pub fn mac(&self, id: &str) -> String {
-        (self.mac)(id)
+        crate::js::Whole::whole((self.mac)(id))
     }
 
     pub fn windows(&self, id: &str) -> String {
-        (self.windows)(id)
+        crate::js::Whole::whole((self.windows)(id))
     }
 
     pub fn linux(&self, id: &str) -> String {
-        (self.linux)(id)
+        crate::js::Whole::whole((self.linux)(id))
     }
 }
 
@@ -1535,15 +1535,15 @@ pub struct ErrorsWorkNeeds {
 }
 impl ErrorsWorkNeeds {
     pub fn installs(&self, tools: &[&str]) -> String {
-        (self.installs)(tools)
+        crate::js::Whole::whole((self.installs)(tools))
     }
 
     pub fn lead(&self, tools: &[ErrorsWorkNeedsLeadToolsItem<'_>]) -> String {
-        (self.lead)(tools)
+        crate::js::Whole::whole((self.lead)(tools))
     }
 
     pub fn both(&self, parts: &[&str]) -> String {
-        (self.both)(parts)
+        crate::js::Whole::whole((self.both)(parts))
     }
 }
 
@@ -1560,11 +1560,11 @@ pub struct ErrorsWorkPlanUnfit {
 }
 impl ErrorsWorkPlanUnfit {
     pub fn workspace(&self, workspace: &str) -> String {
-        (self.workspace)(workspace)
+        crate::js::Whole::whole((self.workspace)(workspace))
     }
 
     pub fn review(&self, workspace: &str) -> String {
-        (self.review)(workspace)
+        crate::js::Whole::whole((self.review)(workspace))
     }
 }
 
@@ -1587,44 +1587,44 @@ pub struct ErrorsWorkWorkerUnfit {
 }
 impl ErrorsWorkWorkerUnfit {
     pub fn gone(&self, name: &str) -> String {
-        (self.gone)(name)
+        crate::js::Whole::whole((self.gone)(name))
     }
 
     pub fn busy(&self, name: &str) -> String {
-        (self.busy)(name)
+        crate::js::Whole::whole((self.busy)(name))
     }
 
     pub fn full(&self, name: &str) -> String {
-        (self.full)(name)
+        crate::js::Whole::whole((self.full)(name))
     }
 
     pub fn agent(&self, name: &str) -> String {
-        (self.agent)(name)
+        crate::js::Whole::whole((self.agent)(name))
     }
 
     pub fn signed_out(&self, name: &str) -> String {
-        (self.signed_out)(name)
+        crate::js::Whole::whole((self.signed_out)(name))
     }
 
     pub fn unchecked(&self, name: &str) -> String {
-        (self.unchecked)(name)
+        crate::js::Whole::whole((self.unchecked)(name))
     }
 
     /// `problem` is the agent’s own words.
     pub fn agent_starts(&self, name: &str, problem: Option<&str>) -> String {
-        (self.agent_starts)(name, problem)
+        crate::js::Whole::whole((self.agent_starts)(name, problem))
     }
 
     pub fn sandbox(&self, name: &str, problem: &str) -> String {
-        (self.sandbox)(name, problem)
+        crate::js::Whole::whole((self.sandbox)(name, problem))
     }
 
     pub fn disk(&self, name: &str, free_gb: f64) -> String {
-        (self.disk)(name, free_gb)
+        crate::js::Whole::whole((self.disk)(name, free_gb))
     }
 
     pub fn git(&self, name: &str) -> String {
-        (self.git)(name)
+        crate::js::Whole::whole((self.git)(name))
     }
 }
 
@@ -1643,15 +1643,15 @@ pub struct ErrorsWorkPlacementRefused {
 }
 impl ErrorsWorkPlacementRefused {
     pub fn not_brought_back(&self, name: &str) -> String {
-        (self.not_brought_back)(name)
+        crate::js::Whole::whole((self.not_brought_back)(name))
     }
 
     pub fn kept_there(&self, name: &str, problem: Option<&str>) -> String {
-        (self.kept_there)(name, problem)
+        crate::js::Whole::whole((self.kept_there)(name, problem))
     }
 
     pub fn on_worker(&self, name: &str, home: &str) -> String {
-        (self.on_worker)(name, home)
+        crate::js::Whole::whole((self.on_worker)(name, home))
     }
 }
 
@@ -1663,7 +1663,7 @@ pub struct ErrorsWorkPresetRefused {
 }
 impl ErrorsWorkPresetRefused {
     pub fn name_taken(&self, name: &str) -> String {
-        (self.name_taken)(name)
+        crate::js::Whole::whole((self.name_taken)(name))
     }
 }
 
@@ -1688,63 +1688,63 @@ pub struct ErrorsWorkChangeRefused {
 }
 impl ErrorsWorkChangeRefused {
     pub fn queue_held(&self) -> String {
-        (self.queue_held)()
+        crate::js::Whole::whole((self.queue_held)())
     }
 
     pub fn task_gone(&self) -> String {
-        (self.task_gone)()
+        crate::js::Whole::whole((self.task_gone)())
     }
 
     pub fn unnamed(&self) -> String {
-        (self.unnamed)()
+        crate::js::Whole::whole((self.unnamed)())
     }
 
     pub fn no_worktree(&self) -> String {
-        (self.no_worktree)()
+        crate::js::Whole::whole((self.no_worktree)())
     }
 
     pub fn no_repository(&self, arg0: &Change<'_>) -> String {
-        (self.no_repository)(arg0)
+        crate::js::Whole::whole((self.no_repository)(arg0))
     }
 
     pub fn name_taken(&self, arg0: &Change<'_>) -> String {
-        (self.name_taken)(arg0)
+        crate::js::Whole::whole((self.name_taken)(arg0))
     }
 
     pub fn nothing_below(&self, arg0: &Change<'_>) -> String {
-        (self.nothing_below)(arg0)
+        crate::js::Whole::whole((self.nothing_below)(arg0))
     }
 
     pub fn nothing_waited(&self, arg0: &Change<'_>) -> String {
-        (self.nothing_waited)(arg0)
+        crate::js::Whole::whole((self.nothing_waited)(arg0))
     }
 
     pub fn stacks_and_waits(&self) -> String {
-        (self.stacks_and_waits)()
+        crate::js::Whole::whole((self.stacks_and_waits)())
     }
 
     pub fn branch_taken(&self, arg0: &Change<'_>) -> String {
-        (self.branch_taken)(arg0)
+        crate::js::Whole::whole((self.branch_taken)(arg0))
     }
 
     pub fn review_stays(&self) -> String {
-        (self.review_stays)()
+        crate::js::Whole::whole((self.review_stays)())
     }
 
     pub fn review_from_pull_request(&self) -> String {
-        (self.review_from_pull_request)()
+        crate::js::Whole::whole((self.review_from_pull_request)())
     }
 
     pub fn no_reviewer_model(&self, arg0: &Change<'_>) -> String {
-        (self.no_reviewer_model)(arg0)
+        crate::js::Whole::whole((self.no_reviewer_model)(arg0))
     }
 
     pub fn merge_line(&self) -> Option<String> {
-        (self.merge_line)()
+        crate::js::Whole::whole((self.merge_line)())
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1768,7 +1768,7 @@ pub struct ErrorsWorkSkillRefused {
 }
 impl ErrorsWorkSkillRefused {
     pub fn not_github(&self, source: &str) -> String {
-        (self.not_github)(source)
+        crate::js::Whole::whole((self.not_github)(source))
     }
 }
 
@@ -1795,71 +1795,71 @@ pub struct ErrorsWorkServerRefused {
 }
 impl ErrorsWorkServerRefused {
     pub fn not_read(&self) -> String {
-        (self.not_read)()
+        crate::js::Whole::whole((self.not_read)())
     }
 
     pub fn not_in_repository(&self, arg0: &Server<'_>) -> String {
-        (self.not_in_repository)(arg0)
+        crate::js::Whole::whole((self.not_in_repository)(arg0))
     }
 
     pub fn not_had(&self, arg0: &Server<'_>) -> String {
-        (self.not_had)(arg0)
+        crate::js::Whole::whole((self.not_had)(arg0))
     }
 
     pub fn no_agent(&self) -> String {
-        (self.no_agent)()
+        crate::js::Whole::whole((self.no_agent)())
     }
 
     pub fn bad_name(&self) -> String {
-        (self.bad_name)()
+        crate::js::Whole::whole((self.bad_name)())
     }
 
     pub fn althar(&self) -> String {
-        (self.althar)()
+        crate::js::Whole::whole((self.althar)())
     }
 
     pub fn nowhere(&self) -> String {
-        (self.nowhere)()
+        crate::js::Whole::whole((self.nowhere)())
     }
 
     pub fn both(&self) -> String {
-        (self.both)()
+        crate::js::Whole::whole((self.both)())
     }
 
     pub fn scheme(&self) -> String {
-        (self.scheme)()
+        crate::js::Whole::whole((self.scheme)())
     }
 
     pub fn arguments(&self) -> String {
-        (self.arguments)()
+        crate::js::Whole::whole((self.arguments)())
     }
 
     pub fn variables(&self) -> String {
-        (self.variables)()
+        crate::js::Whole::whole((self.variables)())
     }
 
     pub fn headers(&self) -> String {
-        (self.headers)()
+        crate::js::Whole::whole((self.headers)())
     }
 
     pub fn bad_variable(&self, arg0: &Server<'_>) -> String {
-        (self.bad_variable)(arg0)
+        crate::js::Whole::whole((self.bad_variable)(arg0))
     }
 
     pub fn bad_header(&self, arg0: &Server<'_>) -> String {
-        (self.bad_header)(arg0)
+        crate::js::Whole::whole((self.bad_header)(arg0))
     }
 
     pub fn taken(&self, arg0: &Server<'_>) -> String {
-        (self.taken)(arg0)
+        crate::js::Whole::whole((self.taken)(arg0))
     }
 
     pub fn unchanged(&self) -> Option<String> {
-        (self.unchanged)()
+        crate::js::Whole::whole((self.unchanged)())
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1906,35 +1906,35 @@ pub struct ErrorsWorkBranchRefused {
 }
 impl ErrorsWorkBranchRefused {
     pub fn no_clone(&self, arg0: &Branch<'_>) -> String {
-        (self.no_clone)(arg0)
+        crate::js::Whole::whole((self.no_clone)(arg0))
     }
 
     pub fn bad_name(&self, arg0: &Branch<'_>) -> String {
-        (self.bad_name)(arg0)
+        crate::js::Whole::whole((self.bad_name)(arg0))
     }
 
     pub fn not_connected(&self, arg0: &Branch<'_>) -> String {
-        (self.not_connected)(arg0)
+        crate::js::Whole::whole((self.not_connected)(arg0))
     }
 
     pub fn unreachable(&self, arg0: &Branch<'_>) -> String {
-        (self.unreachable)(arg0)
+        crate::js::Whole::whole((self.unreachable)(arg0))
     }
 
     pub fn branches_unread(&self, arg0: &Branch<'_>) -> String {
-        (self.branches_unread)(arg0)
+        crate::js::Whole::whole((self.branches_unread)(arg0))
     }
 
     pub fn unread(&self, arg0: &Branch<'_>) -> String {
-        (self.unread)(arg0)
+        crate::js::Whole::whole((self.unread)(arg0))
     }
 
     pub fn not_taken(&self, arg0: &Branch<'_>) -> String {
-        (self.not_taken)(arg0)
+        crate::js::Whole::whole((self.not_taken)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -1951,11 +1951,11 @@ pub struct ErrorsWorkScreenshotsRefused {
 }
 impl ErrorsWorkScreenshotsRefused {
     pub fn unkept(&self, caption: &str) -> String {
-        (self.unkept)(caption)
+        crate::js::Whole::whole((self.unkept)(caption))
     }
 
     pub fn no_pictures(&self, service: &str, noun: &str) -> String {
-        (self.no_pictures)(service, noun)
+        crate::js::Whole::whole((self.no_pictures)(service, noun))
     }
 }
 
@@ -1988,95 +1988,95 @@ pub struct ErrorsWorkAttachRefused {
 }
 impl ErrorsWorkAttachRefused {
     pub fn task_closed(&self, arg0: &Attach<'_>) -> String {
-        (self.task_closed)(arg0)
+        crate::js::Whole::whole((self.task_closed)(arg0))
     }
 
     pub fn link_unconnected(&self) -> String {
-        (self.link_unconnected)()
+        crate::js::Whole::whole((self.link_unconnected)())
     }
 
     pub fn not_a_pull_request(&self) -> String {
-        (self.not_a_pull_request)()
+        crate::js::Whole::whole((self.not_a_pull_request)())
     }
 
     pub fn other_repository(&self, arg0: &Attach<'_>) -> String {
-        (self.other_repository)(arg0)
+        crate::js::Whole::whole((self.other_repository)(arg0))
     }
 
     pub fn no_number(&self) -> String {
-        (self.no_number)()
+        crate::js::Whole::whole((self.no_number)())
     }
 
     pub fn repository_unconnected(&self) -> String {
-        (self.repository_unconnected)()
+        crate::js::Whole::whole((self.repository_unconnected)())
     }
 
     pub fn several(&self, arg0: &Attach<'_>) -> String {
-        (self.several)(arg0)
+        crate::js::Whole::whole((self.several)(arg0))
     }
 
     pub fn not_there(&self) -> String {
-        (self.not_there)()
+        crate::js::Whole::whole((self.not_there)())
     }
 
     pub fn host_said(&self, arg0: &Attach<'_>) -> String {
-        (self.host_said)(arg0)
+        crate::js::Whole::whole((self.host_said)(arg0))
     }
 
     pub fn closed(&self, arg0: &Attach<'_>) -> String {
-        (self.closed)(arg0)
+        crate::js::Whole::whole((self.closed)(arg0))
     }
 
     pub fn unplaced(&self, arg0: &Attach<'_>) -> String {
-        (self.unplaced)(arg0)
+        crate::js::Whole::whole((self.unplaced)(arg0))
     }
 
     pub fn fork_gone(&self, arg0: &Attach<'_>) -> String {
-        (self.fork_gone)(arg0)
+        crate::js::Whole::whole((self.fork_gone)(arg0))
     }
 
     pub fn edits_disabled(&self, arg0: &Attach<'_>) -> String {
-        (self.edits_disabled)(arg0)
+        crate::js::Whole::whole((self.edits_disabled)(arg0))
     }
 
     pub fn cant_push(&self, arg0: &Attach<'_>) -> String {
-        (self.cant_push)(arg0)
+        crate::js::Whole::whole((self.cant_push)(arg0))
     }
 
     pub fn elsewhere(&self, arg0: &Attach<'_>) -> String {
-        (self.elsewhere)(arg0)
+        crate::js::Whole::whole((self.elsewhere)(arg0))
     }
 
     pub fn followed(&self, arg0: &Attach<'_>) -> String {
-        (self.followed)(arg0)
+        crate::js::Whole::whole((self.followed)(arg0))
     }
 
     pub fn sent_to(&self, arg0: &Attach<'_>) -> String {
-        (self.sent_to)(arg0)
+        crate::js::Whole::whole((self.sent_to)(arg0))
     }
 
     pub fn unfetched(&self, arg0: &Attach<'_>) -> String {
-        (self.unfetched)(arg0)
+        crate::js::Whole::whole((self.unfetched)(arg0))
     }
 
     pub fn branch_taken(&self, arg0: &Attach<'_>) -> String {
-        (self.branch_taken)(arg0)
+        crate::js::Whole::whole((self.branch_taken)(arg0))
     }
 
     pub fn lead_working(&self, arg0: &Attach<'_>) -> String {
-        (self.lead_working)(arg0)
+        crate::js::Whole::whole((self.lead_working)(arg0))
     }
 
     pub fn uncommitted(&self, arg0: &Attach<'_>) -> String {
-        (self.uncommitted)(arg0)
+        crate::js::Whole::whole((self.uncommitted)(arg0))
     }
 
     pub fn conflicts(&self, arg0: &Attach<'_>) -> String {
-        (self.conflicts)(arg0)
+        crate::js::Whole::whole((self.conflicts)(arg0))
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -2104,75 +2104,75 @@ pub struct ErrorsWorkReviewRefused {
 }
 impl ErrorsWorkReviewRefused {
     pub fn link_unconnected(&self) -> String {
-        (self.link_unconnected)()
+        crate::js::Whole::whole((self.link_unconnected)())
     }
 
     pub fn not_a_pull_request(&self) -> String {
-        (self.not_a_pull_request)()
+        crate::js::Whole::whole((self.not_a_pull_request)())
     }
 
     pub fn other_repository(&self, arg0: &Review<'_>) -> String {
-        (self.other_repository)(arg0)
+        crate::js::Whole::whole((self.other_repository)(arg0))
     }
 
     pub fn no_number(&self) -> String {
-        (self.no_number)()
+        crate::js::Whole::whole((self.no_number)())
     }
 
     pub fn repository_unconnected(&self) -> String {
-        (self.repository_unconnected)()
+        crate::js::Whole::whole((self.repository_unconnected)())
     }
 
     pub fn several(&self, arg0: &Review<'_>) -> String {
-        (self.several)(arg0)
+        crate::js::Whole::whole((self.several)(arg0))
     }
 
     pub fn not_there(&self) -> String {
-        (self.not_there)()
+        crate::js::Whole::whole((self.not_there)())
     }
 
     pub fn host_said(&self, arg0: &Review<'_>) -> String {
-        (self.host_said)(arg0)
+        crate::js::Whole::whole((self.host_said)(arg0))
     }
 
     pub fn unsupported(&self) -> String {
-        (self.unsupported)()
+        crate::js::Whole::whole((self.unsupported)())
     }
 
     pub fn closed(&self, arg0: &Review<'_>) -> String {
-        (self.closed)(arg0)
+        crate::js::Whole::whole((self.closed)(arg0))
     }
 
     pub fn unfetched(&self, arg0: &Review<'_>) -> String {
-        (self.unfetched)(arg0)
+        crate::js::Whole::whole((self.unfetched)(arg0))
     }
 
     pub fn head_moved(&self, arg0: &Review<'_>) -> String {
-        (self.head_moved)(arg0)
+        crate::js::Whole::whole((self.head_moved)(arg0))
     }
 
     pub fn no_agent(&self) -> String {
-        (self.no_agent)()
+        crate::js::Whole::whole((self.no_agent)())
     }
 
     pub fn settled(&self) -> String {
-        (self.settled)()
+        crate::js::Whole::whole((self.settled)())
     }
 
     pub fn nothing_to_run(&self) -> String {
-        (self.nothing_to_run)()
+        crate::js::Whole::whole((self.nothing_to_run)())
     }
 
     pub fn copy_elsewhere(&self) -> String {
-        (self.copy_elsewhere)()
+        crate::js::Whole::whole((self.copy_elsewhere)())
     }
 
     pub fn nothing_runs(&self) -> String {
-        (self.nothing_runs)()
+        crate::js::Whole::whole((self.nothing_runs)())
     }
 
     pub fn unknown(&self) -> Option<String> {
-        (self.unknown)()
+        crate::js::Whole::whole((self.unknown)())
     }
 }
 
@@ -2204,84 +2204,84 @@ pub struct ErrorsWorkLaunchRefused {
 }
 impl ErrorsWorkLaunchRefused {
     pub fn no_repository_named(&self, arg0: &Launch<'_>) -> String {
-        (self.no_repository_named)(arg0)
+        crate::js::Whole::whole((self.no_repository_named)(arg0))
     }
 
     pub fn branch_in_worktree(&self) -> String {
-        (self.branch_in_worktree)()
+        crate::js::Whole::whole((self.branch_in_worktree)())
     }
 
     pub fn aside(&self) -> String {
-        (self.aside)()
+        crate::js::Whole::whole((self.aside)())
     }
 
     pub fn task_not_here(&self) -> String {
-        (self.task_not_here)()
+        crate::js::Whole::whole((self.task_not_here)())
     }
 
     pub fn runnable_gone(&self) -> String {
-        (self.runnable_gone)()
+        crate::js::Whole::whole((self.runnable_gone)())
     }
 
     pub fn task_repository_not_here(&self) -> String {
-        (self.task_repository_not_here)()
+        crate::js::Whole::whole((self.task_repository_not_here)())
     }
 
     pub fn no_way_to_run(&self, arg0: &Launch<'_>) -> String {
-        (self.no_way_to_run)(arg0)
+        crate::js::Whole::whole((self.no_way_to_run)(arg0))
     }
 
     pub fn worker_old(&self, arg0: &Launch<'_>) -> String {
-        (self.worker_old)(arg0)
+        crate::js::Whole::whole((self.worker_old)(arg0))
     }
 
     pub fn worker_taken(&self, arg0: &Launch<'_>) -> String {
-        (self.worker_taken)(arg0)
+        crate::js::Whole::whole((self.worker_taken)(arg0))
     }
 
     pub fn project_removed(&self) -> String {
-        (self.project_removed)()
+        crate::js::Whole::whole((self.project_removed)())
     }
 
     pub fn other_repository(&self, arg0: &Launch<'_>) -> String {
-        (self.other_repository)(arg0)
+        crate::js::Whole::whole((self.other_repository)(arg0))
     }
 
     pub fn which_repository(&self, arg0: &Launch<'_>) -> String {
-        (self.which_repository)(arg0)
+        crate::js::Whole::whole((self.which_repository)(arg0))
     }
 
     pub fn which_repository_in(&self, arg0: &Launch<'_>) -> String {
-        (self.which_repository_in)(arg0)
+        crate::js::Whole::whole((self.which_repository_in)(arg0))
     }
 
     pub fn preview_stopped(&self) -> String {
-        (self.preview_stopped)()
+        crate::js::Whole::whole((self.preview_stopped)())
     }
 
     /// `port` is where the run’s app should listen.
     pub fn preview_unreached(&self, port: f64) -> String {
-        (self.preview_unreached)(port)
+        crate::js::Whole::whole((self.preview_unreached)(port))
     }
 
     pub fn worker_no_task(&self, arg0: &Launch<'_>) -> String {
-        (self.worker_no_task)(arg0)
+        crate::js::Whole::whole((self.worker_no_task)(arg0))
     }
 
     pub fn no_worktree_for_worker(&self) -> String {
-        (self.no_worktree_for_worker)()
+        crate::js::Whole::whole((self.no_worktree_for_worker)())
     }
 
     pub fn worker_no_terminals(&self, arg0: &Launch<'_>) -> String {
-        (self.worker_no_terminals)(arg0)
+        crate::js::Whole::whole((self.worker_no_terminals)(arg0))
     }
 
     pub fn project_off_computer(&self) -> String {
-        (self.project_off_computer)()
+        crate::js::Whole::whole((self.project_off_computer)())
     }
 
     pub fn task_off_computer(&self) -> String {
-        (self.task_off_computer)()
+        crate::js::Whole::whole((self.task_off_computer)())
     }
 }
 
@@ -2369,51 +2369,51 @@ pub struct ErrorsWorkNudges {
 }
 impl ErrorsWorkNudges {
     pub fn usage(&self, agent: &str, during: &str) -> String {
-        (self.usage)(agent, during)
+        crate::js::Whole::whole((self.usage)(agent, during))
     }
 
     pub fn stuck(&self, step: &str) -> String {
-        (self.stuck)(step)
+        crate::js::Whole::whole((self.stuck)(step))
     }
 
     /// A lead's question, as it waits on the answer; empty where it asked nothing in words.
     pub fn waiting(&self, asked: &str) -> String {
-        (self.waiting)(asked)
+        crate::js::Whole::whole((self.waiting)(asked))
     }
 
     /// An agent's question, and how many more it asks with it.
     pub fn question(&self, asked: &str, more: f64) -> String {
-        (self.question)(asked, more)
+        crate::js::Whole::whole((self.question)(asked, more))
     }
 
     /// A command an agent asks to run, by its program alone: its arguments may hold a secret.
     pub fn command(&self, program: &str) -> String {
-        (self.command)(program)
+        crate::js::Whole::whole((self.command)(program))
     }
 
     /// Why an agent asks first, in its words; empty where it gave none.
     pub fn reason(&self, reason: &str) -> String {
-        (self.reason)(reason)
+        crate::js::Whole::whole((self.reason)(reason))
     }
 
     /// Issues a lead drafted to file, else changes it proposed to its issue.
     pub fn issues(&self, drafts: f64, changes: f64) -> String {
-        (self.issues)(drafts, changes)
+        crate::js::Whole::whole((self.issues)(drafts, changes))
     }
 
     /// A task a plan waits for was abandoned: its title, where it is known.
     pub fn abandoned(&self, title: Option<&str>) -> String {
-        (self.abandoned)(title)
+        crate::js::Whole::whole((self.abandoned)(title))
     }
 
     /// A task ready, with the first line of what its lead said it did; empty where it said nothing.
     pub fn ready(&self, said: &str) -> String {
-        (self.ready)(said)
+        crate::js::Whole::whole((self.ready)(said))
     }
 
     /// A review drafted of someone's pull request.
     pub fn drafted(&self, number: f64, author: &str) -> String {
-        (self.drafted)(number, author)
+        crate::js::Whole::whole((self.drafted)(number, author))
     }
 }
 
@@ -2462,27 +2462,27 @@ pub struct ErrorsWorkSchedule {
 impl ErrorsWorkSchedule {
     /// Every one of the days named: Every Friday, Every Monday and Thursday.
     pub fn every(&self, days: &[&str]) -> String {
-        (self.every)(days)
+        crate::js::Whole::whole((self.every)(days))
     }
 
     /// `minute` is two digits: 05.
     pub fn every_hour_at(&self, minute: &str) -> String {
-        (self.every_hour_at)(minute)
+        crate::js::Whole::whole((self.every_hour_at)(minute))
     }
 
     /// `when` is one of the above, `time` a time of day: Every weekday at 9:00.
     pub fn at(&self, when: &str, time: &str) -> String {
-        (self.at)(when, time)
+        crate::js::Whole::whole((self.at)(when, time))
     }
 
     /// An issue comes to have the label named.
     pub fn issue_labeled(&self, label: &str) -> String {
-        (self.issue_labeled)(label)
+        crate::js::Whole::whole((self.issue_labeled)(label))
     }
 
     /// The schedule inside a sentence, after “runs”: every weekday at 9:00.
     pub fn in_line(&self, said: &str) -> String {
-        (self.in_line)(said)
+        crate::js::Whole::whole((self.in_line)(said))
     }
 }
 

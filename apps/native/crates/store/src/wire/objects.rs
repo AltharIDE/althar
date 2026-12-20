@@ -9,6 +9,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use super::shapes::decoded;
+
 /// The kinds of object the store keeps (`ObjectKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectKind {
@@ -121,6 +123,19 @@ fn whole(json: &Map<String, Value>, field: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("no whole number `{field}`"))
 }
 
+/// A number as the wire says it: one that isn't finite as its text, as the contract's JSON says it.
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::String(text) => match text.as_str() {
+            "NaN" => Some(f64::NAN),
+            "Infinity" => Some(f64::INFINITY),
+            "-Infinity" => Some(f64::NEG_INFINITY),
+            _ => None,
+        },
+        _ => value.as_f64(),
+    }
+}
+
 impl KeptObject {
     /// An object from its JSON, as the workspace sends it; an error names what it lacks.
     pub fn from_json(value: Value) -> Result<KeptObject, String> {
@@ -160,7 +175,7 @@ impl KeptObject {
                     Some(Value::Object(item)) => Some(ItemFacts {
                         sequence: item
                             .get("sequence")
-                            .and_then(Value::as_f64)
+                            .and_then(number)
                             .ok_or("no item sequence")?,
                         withdrawn: item.get("kind").and_then(Value::as_str) == Some("user_message")
                             && item
@@ -377,17 +392,23 @@ impl FeedObject {
         }
     }
 
-    /// The object read from its JSON; none for one of a kind this client doesn't know.
+    /// The object read from its JSON as the contract's schemas decode it (`shapes`): what a newer workspace added left
+    /// out, and what it says that this client doesn't know as the schemas read it; none for one of a kind this client
+    /// doesn't know.
     pub fn from_json(value: Value) -> Result<Option<FeedObject>, String> {
-        match value.get("kind").and_then(Value::as_str) {
-            Some("gone") => serde_json::from_value(value)
+        let kind = match value.get("kind").and_then(Value::as_str) {
+            Some(kind @ "gone") => kind.to_owned(),
+            Some(kind) if ObjectKind::from_name(kind).is_some() => kind.to_owned(),
+            Some(_) => return Ok(None),
+            None => return Err("an object says its kind".into()),
+        };
+        let value = decoded(&kind, value);
+        if kind == "gone" {
+            serde_json::from_value(value)
                 .map(|gone| Some(FeedObject::Gone(gone)))
-                .map_err(|error| error.to_string()),
-            Some(kind) if ObjectKind::from_name(kind).is_some() => {
-                KeptObject::from_json(value).map(|object| Some(FeedObject::Kept(Arc::new(object))))
-            }
-            Some(_) => Ok(None),
-            None => Err("an object says its kind".into()),
+                .map_err(|error| error.to_string())
+        } else {
+            KeptObject::from_json(value).map(|object| Some(FeedObject::Kept(Arc::new(object))))
         }
     }
 

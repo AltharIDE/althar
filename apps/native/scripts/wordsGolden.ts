@@ -12,6 +12,13 @@
  * where there are a hundred or fewer, else each parameter's samples in turn with the others at their first, and each
  * pair of parameters on their first three. An object's samples vary its fields the same way, its literals' fields
  * together, member by member where it is a union.
+ *
+ * Then each sentence's further cases: each parameter in turn on a few more of what its type allows, the others at their
+ * first, a different few for each sentence so that every sentence meets some and every value some sentence (`MORE`):
+ * strings that start beyond the first plane, run long, or carry what replace, trim and case read, keys a sentence looks
+ * up by, and the strings its own body compares with; numbers at JavaScript's and Intl's edges and the ordinals'; lists
+ * of three to six; an object's literals crossed with its other fields. And numbers, each as Intl writes it and the form
+ * its count takes, which tests/golden.rs holds `EN_GB` to.
  */
 import type { ArgStruct, DataRT, DataStruct, Path, RT, TableStruct, Word } from './wordsModel.ts'
 import { argStructs, dotted, refuse, wordsPackage } from './wordsModel.ts'
@@ -36,6 +43,107 @@ const callback = (params: number, slot: boolean): Callback =>
 
 const MAX_STRUCT = 48
 const MAX_CASES = 160
+
+// The further samples: starting beyond the first plane, long, what replace reads besides `$&` and `$$`, spaces that
+// aren't ASCII's, capitals whose lower case depends on where they stand, a character and its accent apart, keys a
+// sentence looks up by (a tool's verb, a switch's name) and what every object has.
+const MORE_STRINGS = [
+  '𝐀𝐁𝐂',
+  'x'.repeat(40),
+  'word '.repeat(12).trim(),
+  'a😀'.repeat(8),
+  "$` and $' and $1 and $<n> and $$$&",
+  '\u00a0\u2028 spaced\ufeff\t',
+  'Ends with a point.',
+  'ΣΊΣΥΦΟΣ ΟΔΟΣ',
+  'İstanbul ǅ ﬁ straße',
+  'e\u0301clair',
+  'constructor',
+  '__proto__',
+]
+// What every string parameter is given: words that start beyond the first plane, which a sentence that cuts its first
+// letter off cuts in two; and keys sentences look a string up by (a tool's verb, with words after it and alone; a
+// switch's name), and one every object has, which none of them may find.
+const EVERY_STRING = ['😀 starts beyond the first plane', 'Read the file', 'Ship', 'writeSkills', 'toString']
+// Zero's sign, what isn't finite, where JavaScript and Intl change how they write (1e21, 1e-7, 2^53), halves and ties
+// at each rounding, the ordinals' edges, durations' edges and binary sizes.
+const MORE_NUMBERS = [
+  -0,
+  NaN,
+  Infinity,
+  -Infinity,
+  1e21,
+  1e-7,
+  5e-324,
+  Number.MAX_VALUE,
+  2 ** 53,
+  2 ** 53 + 2,
+  0.5,
+  -0.5,
+  2.5,
+  -2.5,
+  0.1 + 0.2,
+  0.05,
+  0.005,
+  0.0005,
+  0.0004999999999999999,
+  0.95,
+  0.9995,
+  1.0005,
+  1.005,
+  2.0005,
+  4.35,
+  8.345,
+  9.95,
+  99.5,
+  999.9995,
+  1e15 + 0.5,
+  // A double with two shortest decimals, of which JavaScript writes the nearer (…28.2, by its bits).
+  new DataView(BigUint64Array.of(0x430bfd0557ee2ac2n).buffer).getFloat64(0, true),
+  208551168441.77246,
+  9.804687499999999e23,
+  3,
+  4,
+  11,
+  12,
+  13,
+  22,
+  23,
+  101,
+  102,
+  103,
+  111,
+  112,
+  113,
+  59,
+  60,
+  61,
+  3599,
+  3600,
+  86399,
+  86400,
+  1000,
+  1023,
+  1024,
+  1_048_576,
+  1e6,
+  123_456_789.987,
+  -1234.5678,
+]
+const MORE = 4
+
+/** Of a list, `count` from a place each sentence begins at its own, in turn. */
+const some = <A>(list: readonly A[], from: number, count: number): A[] =>
+  Array.from({ length: Math.min(count, list.length) }, (_, i) => list[(from + i) % list.length]!)
+
+/** The strings a sentence's own body says, quoted, that may be what it compares a parameter with. */
+const literalsOf = (fn: unknown): string[] => {
+  if (typeof fn !== 'function') return []
+  const said = [...fn.toString().matchAll(/'((?:[^'\\\n]|\\.){1,40})'|"((?:[^"\\\n]|\\.){1,40})"/g)].map(
+    (match) => match[1] ?? match[2] ?? '',
+  )
+  return [...new Set(said.filter((each) => !each.includes('\\')))].slice(0, 6)
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Samples
@@ -143,6 +251,108 @@ const structSamples = (struct: ArgStruct, where: string): unknown[] => {
   const capped = out.slice(0, MAX_STRUCT)
   structCache.set(struct, capped)
   return capped
+}
+
+/** A parameter's further samples (`MORE`), from `from` on: none where its type is literals only. */
+const furtherSamples = (rt: RT, name: string, where: string, from: number, literals: readonly string[]): unknown[] => {
+  switch (rt.k) {
+    case 'str':
+      return rt.lits !== undefined ? [] : [...new Set([...literals, ...EVERY_STRING, ...some(MORE_STRINGS, from, MORE)])]
+    case 'num':
+      return rt.lits !== undefined ? [] : some(MORE_NUMBERS, from, MORE)
+    case 'numstr':
+      return some(MORE_NUMBERS, from, MORE / 2)
+    case 'opt':
+      return furtherSamples(rt.of, name, where, from, literals)
+    case 'arr': {
+      const items = samples(rt.of, name, where)
+      const more = furtherSamples(rt.of, name, where, from, literals)
+      const pool = [...items, ...more]
+      const lists = some([3, 4, 5, 6], from, 2).map((length) => some(pool, from + length, length))
+      // A list of what sentences look up, two of which they find.
+      return rt.of.k === 'str' && rt.of.lits === undefined ? [...lists, ['writeSkills', 'toString', 'pushProtected']] : lists
+    }
+    case 'args':
+      return crossedSamples(rt.s, where, from, literals)
+    default:
+      return []
+  }
+}
+
+/** An object's literals crossed with its other fields, and each of those on a further sample of its own. */
+const crossedSamples = (struct: ArgStruct, where: string, from: number, literals: readonly string[]): unknown[] => {
+  const members = struct.members.length > 0 ? struct.members : [struct.fields]
+  const out: unknown[] = []
+  for (const member of members) {
+    const literal = (rt: RT) => (rt.k === 'str' && rt.lits !== undefined) || rt.k === 'bool'
+    const fields = member.map((field) => {
+      const rt: RT = field.optional && field.rt.k !== 'opt' ? { k: 'opt', of: field.rt, none: 'undefined' } : field.rt
+      return { key: field.key, rt, values: samples(rt, field.key, where), literal: literal(field.rt) }
+    })
+    const made = (pick: (field: (typeof fields)[number], index: number) => unknown) => {
+      const object: Record<string, unknown> = {}
+      fields.forEach((field, index) => {
+        const value = pick(field, index)
+        if (value !== undefined) object[field.key] = value
+      })
+      return object
+    }
+    const tags = fields.filter((field) => field.literal)
+    const rest = fields.filter((field) => !field.literal)
+    // Each literal's every value, with every other field on its second and third.
+    for (const tag of tags)
+      for (const value of tag.values.slice(1))
+        for (const at of [1, 2])
+          out.push(made((field) => (field === tag ? value : field.literal ? field.values[0] : (field.values[at] ?? field.values[0]))))
+    // Each other field of strings, numbers or lists of them on a further sample, the rest at their first.
+    const plain = (rt: RT): boolean =>
+      rt.k === 'opt' || rt.k === 'arr' ? plain(rt.of) : rt.k === 'str' || rt.k === 'num' || rt.k === 'numstr'
+    for (const field of rest.filter((one) => plain(one.rt)))
+      for (const value of furtherSamples(field.rt, field.key, where, from, literals).slice(0, 2))
+        out.push(made((each) => (each === field ? value : each.values[0])))
+  }
+  return some(out, from, 16)
+}
+
+/** A number JSON can't hold, as golden.json writes it: `{ "$n": "-0" }`, and NaN and the infinities by their names. */
+const special = (value: unknown): unknown =>
+  typeof value === 'number' && (!Number.isFinite(value) || Object.is(value, -0))
+    ? { $n: Object.is(value, -0) ? '-0' : String(value) }
+    : Array.isArray(value)
+      ? value.map(special)
+      : typeof value === 'object' && value !== null && !isSlot(value)
+        ? Object.fromEntries(Object.entries(value).map(([key, each]) => [key, special(each)]))
+        : value
+
+/**
+ * Numbers as Intl writes them for the locale and the form a count of each takes: a double's every bit as hex, so
+ * nothing reads it otherwise. Drawn from bits, from decimals with a half at the last place, and across magnitudes.
+ */
+const numberCases = (tag: string): [string, string, string][] => {
+  const view = new DataView(new ArrayBuffer(8))
+  let seed = 7n
+  const next = () => {
+    seed = (seed * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n)
+    return seed
+  }
+  const out: [string, string, string][] = []
+  const rules = new Intl.PluralRules(tag)
+  const add = (value: number) => {
+    view.setFloat64(0, value)
+    out.push([view.getBigUint64(0).toString(16).padStart(16, '0'), value.toLocaleString(tag), rules.select(value)])
+  }
+  for (const value of [...NUMBERS, ...MORE_NUMBERS]) add(value)
+  while (out.length < 1_200) {
+    view.setBigUint64(0, next())
+    const value = view.getFloat64(0)
+    if (!Number.isNaN(value)) add(value)
+  }
+  for (let i = 0; i < 1_200; i++) {
+    const places = 1 + Number(next() % 4n)
+    add(Number(next() % 10_000_000_000n) / 10 ** places + 5 / 10 ** (places + 1))
+  }
+  for (let i = 0; i < 1_200; i++) add((Number(next() % 1_000_000n) / 1_000_000) * 10 ** (Number(next() % 34n) - 8))
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -356,7 +566,19 @@ export const goldenFiles = async (tree: Word): Promise<Record<string, string>> =
       if (sig.ret.k === 'table') tableCases(out as Record<string, unknown>, sig.ret, shownCall, path, args, [])
       else cases.push({ call: shownCall, path, args, at: [], out: canonical(out, sig.ret, shownCall) })
     }
+    // Its further cases: each parameter in turn on more samples, the others at their first.
+    if (sig.ret.k === 'table') return
+    sentence += 1
+    const literals = literalsOf(fn)
+    const first = dims.map((dim) => dim[0])
+    for (const [i, param] of sig.params.entries())
+      for (const value of furtherSamples(param.rt, param.name, path, sentence * 7 + i * 3, literals)) {
+        const args = first.map((each, j) => (j === i ? value : each))
+        const shownCall = `${path}(${args.map(shown).join(', ')})`
+        cases.push({ call: shownCall, path, args, at: [], out: canonical(fn(...args), sig.ret, shownCall) })
+      }
   }
+  let sentence = 0
 
   const noteTable = (struct: TableStruct) => {
     if (tables.has(struct.name)) return
@@ -415,10 +637,11 @@ export const goldenFiles = async (tree: Word): Promise<Record<string, string>> =
   // A callback is no JSON: it is written as null, and read as the one `decode` writes for its parameter.
   const json = (value: unknown) => JSON.stringify(value, (_, each: unknown) => (typeof each === 'function' ? null : each))
   // A case's call as Bun's was is said again from these where it fails (tests/golden.rs), not kept beside them.
-  const caseLines = cases.map(({ path, args, at, out }) => json({ path, args, at, out }))
+  const caseLines = cases.map(({ path, args, at, out }) => json({ path, args: special(args), at: special(at), out: special(out) }))
   const keyLines = keys.map((key) => json(key))
+  const numberLines = numberCases('en-GB').map((one) => json(one))
   return {
-    'tests/golden.json': `{"keys":[\n${keyLines.join(',\n')}\n],"cases":[\n${caseLines.join(',\n')}\n]}\n`,
+    'tests/golden.json': `{"keys":[\n${keyLines.join(',\n')}\n],"cases":[\n${caseLines.join(',\n')}\n],"numbers":[\n${numberLines.join(',\n')}\n]}\n`,
     'tests/golden/calls.rs': callsFile(tree, arms, [...tables.values()]),
   }
 }

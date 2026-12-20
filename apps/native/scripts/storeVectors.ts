@@ -3,12 +3,16 @@
  * tests/sync/oracle.test.ts) — a fake workspace changed at random, the feed sent now and then, reads landing behind it
  * and out of order, logs restarted, the watch refused or broken, the workspace upgraded, the client closed and opened
  * again on what it kept, screens holding and letting go, and presses taken, refused, lost or left unanswered — each seed
- * the same run every time. It records every call that changes the store, with what it was given and what it gave, and
- * after each step what a screen reads of it: what moved in its snapshot, each screen's view that moved, and what it
- * needs. The Rust store (apps/native/crates/store) replays each call and must show the same (tests/vectors.rs).
+ * the same run every time; and a run written out by hand of what those come to rarely or never (`runScripted`). It
+ * records every call that changes the store, and what the driver asks of it (whether a read was overtaken), with what
+ * it was given and what it gave, and after each step what a screen reads of it: what moved in its snapshot, each
+ * screen's view that moved, what it needs, and how often it told its listeners. The Rust store
+ * (apps/native/crates/store) replays each call and must show the same (tests/vectors.rs).
  *
- * It writes apps/native/crates/store/tests/vectors/seed-NN.json, and with `--check` writes nothing and fails where those
- * files aren't what it would write.
+ * It writes apps/native/crates/store/tests/vectors/seed-NN.json and scripted.json; the driver's scenarios
+ * (scenarios.json) and what the contract's schemas decode (decoded.json, and the shapes the Rust store decodes by,
+ * src/wire/shapes.json), each said where it is made below. With `--check` it writes nothing and fails where those files
+ * aren't what it would write.
  *
  *   bun apps/native/scripts/storeVectors.ts [--check]
  *
@@ -23,7 +27,8 @@
  * - `obs`, after each step, of the newest store: `snap`, its maps whose identity moved since the last step, each as
  *   `{o, s, d}` (an FNV-1a hash of its keys in order, the entries whose identity moved, the keys gone); `v`, each screen's
  *   view whose value is another than at the last step (named in `vn` the first time); and `q`, what it says of itself
- *   where that differs from the last step.
+ *   where that differs from the last step; `l`, how many times the stores told their listeners since the last step, that
+ *   one moved and that one heard the feed, where they did.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -37,8 +42,10 @@ import {
   type KeptObject,
   type KeptState,
   LET_GO,
+  makeStore,
   makeSync,
   type Need,
+  type Pages,
   type Press,
   type Projections,
   screensOf,
@@ -48,17 +55,37 @@ import {
   WAITS,
   GATHER,
 } from '@althar/client-store'
-import { type FakeWorkspace, makeFakeWorkspace, memoryKept, message, type Random, seeded, wordsOf } from '@althar/client-store/testing'
+import {
+  boardTask,
+  type FakeWorkspace,
+  listedProject,
+  makeFakeWorkspace,
+  memoryKept,
+  message,
+  ownCard,
+  type Random,
+  seeded,
+  taskCard,
+  wordsOf,
+} from '@althar/client-store/testing'
 import {
   ApiError,
+  CardObject,
   type CollectionAsk,
   type CollectionKey,
   collectionName,
+  CollectionRead,
   type CollectionsRead,
+  FeedObjects,
+  type FeedObject,
   type FeedPositions,
-  type HeardEvent,
+  GoneObject,
+  HeardEvent,
+  ItemObject,
+  ProjectObject,
+  WatchEvent,
 } from '@althar/contracts'
-import { Effect, Exit, Scope } from 'effect'
+import { Arbitrary, Clock, Effect, Exit, Schema, type SchemaAST, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 const root = resolve(import.meta.dir, '../../..')
@@ -149,7 +176,7 @@ const MOVING = new Set([
   'startOver',
   'restore',
 ])
-const CALLS = [...MOVING, 'release', 'mark', 'watching', 'keep', 'keepAgainWhole'] as const
+const CALLS = [...MOVING, 'release', 'mark', 'watching', 'keep', 'keepAgainWhole', 'overtaken'] as const
 
 /** A press's edits as the vectors say them, by the press the exporter made. */
 type EditSpec =
@@ -211,6 +238,8 @@ class Recorder {
   readonly specs = new WeakMap<Press, ReadonlyArray<EditSpec>>()
   /** The screens' views named so far, by short name. */
   private readonly named = new Set<string>()
+  /** How many times the stores told their listeners since the last step: that one moved (`subscribe`), and that one heard the feed (`onHeard`). */
+  private told: [number, number] = [0, 0]
 
   private ref = (value: unknown) => this.table.ref(value)
 
@@ -276,6 +305,8 @@ class Recorder {
       case 'forget':
       case 'stuck':
         return [collectionName(args[0] as CollectionKey)]
+      case 'overtaken':
+        return [collectionName(args[0] as CollectionKey), args[1]]
       case 'heard':
         return [(args[0] as ReadonlyArray<HeardEvent>).map(this.event), args[1]]
       case 'read':
@@ -299,7 +330,7 @@ class Recorder {
 
   private out(name: string, out: unknown, moved: boolean): unknown {
     if (name === 'keep') return this.changes(out as KeptChanges)
-    if (name === 'mark') return out
+    if (name === 'mark' || name === 'overtaken') return out
     return MOVING.has(name) ? (moved ? 1 : 0) : null
   }
 
@@ -307,6 +338,8 @@ class Recorder {
   instrument(store: Store) {
     const index = this.stores.length
     this.stores.push({ store, snapshot: store.getSnapshot(), views: new Map(), asked: new Map(), held: new Map() })
+    store.subscribe(() => void (this.told[0] += 1))
+    store.onHeard(() => void (this.told[1] += 1))
     const methods = store as unknown as Record<string, (...args: ReadonlyArray<unknown>) => unknown>
     for (const name of CALLS) {
       const original = methods[name]
@@ -320,6 +353,13 @@ class Recorder {
         return out
       }
     }
+  }
+
+  /** What a store says of a collection, asked outright (`needs`, `older`), as the driver asks it. */
+  said(store: Store, name: 'needs' | 'older', key: CollectionKey) {
+    const out = needOf(store[name](key))
+    this.step().calls.push([name, [collectionName(key)], out])
+    return out
   }
 
   /** A store opened on what was kept: what it was given before anything else heard of it. */
@@ -336,7 +376,7 @@ class Recorder {
   private view = (view: CollectionView) => [view.members.map(this.ref), placeOf(view.from), bits(view), view.version]
 
   /** What the newest store shows, and says of itself, after a step, as it moved since the last. */
-  observe(fake: FakeWorkspace, cards: ReadonlyArray<string>) {
+  observe(fake: Pick<FakeWorkspace, 'projects' | 'threads'>, cards: ReadonlyArray<string>) {
     const watched = this.stores.at(-1)
     if (watched === undefined) return
     const { store } = watched
@@ -344,6 +384,9 @@ class Recorder {
     const now = store.getSnapshot()
     watched.snapshot = now
     const obs: Record<string, unknown> = {}
+    // How many times the stores told their listeners since the last step, where they did.
+    if (this.told.some((times) => times > 0)) obs['l'] = this.told
+    this.told = [0, 0]
     const snap: Record<string, unknown> = {}
     const objects = (value: KeptObject) => this.ref(value)
     const cardsMoved = delta(before.cards, now.cards, objects)
@@ -734,6 +777,337 @@ const runSeed = (seed: number) =>
     return { seed, table: recorder.table.entries, steps }
   })
 
+/* ---- A run written out: what the random ones come to rarely or never --------------------------------------------- */
+
+/** The fake's ids' digits: 32 hex digits, which a vector writes short. */
+const hex = (number: number) => number.toString(16).padStart(32, '0')
+
+/*
+ * The store alone, given by hand what the seeded runs come to rarely or never: a change heard again, one after a gap and
+ * one of another history at the same place, an event of a kind it doesn't know; a log restarted to no position; more
+ * changes than the store remembers, and a read landing behind them all; reads of a collection forgotten meanwhile, of
+ * another version, that the workspace has none of, answered in a way the client doesn't know or not at all; presses
+ * whose change names them but brings none of what they made, a press sent twice, answered once lost and refused unheld;
+ * a project gone, and one whose coordinator goes; and Home's cards made at the same moment, which go by their ids as
+ * the person's language sorts them. Written as a seed's run is (`scripted.json`).
+ */
+const runScripted = () => {
+  const recorder = new Recorder()
+  const store = makeStore()
+  recorder.opened(undefined, undefined, [])
+  recorder.instrument(store)
+  const workspaceId = `wksp_${hex(1)}`
+  const P = `proj_${hex(2)}`
+  const Q = `proj_${hex(3)}`
+  const T1 = 'thread_one'
+  const T2 = 'thread_two'
+  const COORD = 'thread_coordinator'
+  const world = { projects: () => [P, Q], threads: () => [T1, T2, COORD, 'thread_none'] }
+  // Ids Home has made at the same moment, which go as the person's language sorts them, not by their code units: case
+  // and accents after the letters, `_` before `-`, digits as text.
+  const ids = ['task_b', 'Task_c', 'task_A', 'task-a', 'task_a', 'tâsk_a', 'task_10', 'task_9', 'TASK_B', 'task_ä']
+  const cards = [...ids.slice(0, 4), 'task_none']
+  const sameMoment = '2026-02-01T00:00:00.000Z'
+  let now = 1_000
+  const observe = () => {
+    recorder.observe(world, cards)
+    now += 10
+  }
+
+  const itemsOf = (threadId: string): CollectionKey => ({ of: 'items', threadId })
+  const openOf = (projectId: string): CollectionKey => ({ of: 'open', projectId })
+  const settledOf = (projectId: string): CollectionKey => ({ of: 'settled', projectId })
+  const projects: CollectionKey = { of: 'projects' }
+
+  // The workspace's order, and where each log stands.
+  let cursor = 10
+  const sequences = new Map([
+    [workspaceId, 1],
+    [P, 1],
+    [Q, 1],
+  ])
+  const positions: FeedPositions = {
+    workspaceId,
+    logs: [...sequences].map(([log, sequence]) => ({ log, sequence, checkpoint: hex(sequence) })),
+  }
+  const change = (
+    log: string,
+    more: {
+      readonly type?: string
+      readonly id?: string
+      readonly projectId?: string | null
+      readonly threadId?: string
+      readonly objects?: ReadonlyArray<FeedObject>
+      readonly command?: string
+      readonly sequence?: number
+      readonly checkpoint?: string
+    } = {},
+  ): HeardEvent => {
+    const sequence = more.sequence ?? (sequences.get(log) ?? 0) + 1
+    sequences.set(log, sequence)
+    cursor += 1
+    return {
+      _tag: 'Changed',
+      cursor,
+      log,
+      sequence,
+      checkpoint: more.checkpoint ?? hex(sequence),
+      aggregateType: more.type ?? 'task',
+      aggregateId: more.id ?? 'task_b',
+      projectId: more.projectId === undefined ? (log === workspaceId ? null : log) : more.projectId,
+      threadId: more.threadId ?? null,
+      ...(more.objects === undefined ? {} : { objects: more.objects }),
+      ...(more.command === undefined ? {} : { command: more.command }),
+    }
+  }
+  const answer = (collections: ReadonlyArray<unknown>, at = cursor) => ({ cursor: at, positions, collections }) as CollectionsRead
+  // Each read's own objects, as a workspace sends them: the Rust store, given them from JSON, never has the same object twice.
+  const range = (
+    members: ReadonlyArray<FeedObject>,
+    from: ReadonlyArray<string | number> | null = null,
+    version: number | null = null,
+    log: string | null = null,
+  ) => ({
+    _tag: 'Range',
+    members: members.map((one) => structuredClone(one)),
+    from,
+    version,
+    log,
+  })
+  const read = (asks: ReadonlyArray<CollectionAsk>, collections: ReadonlyArray<unknown>, at = cursor) =>
+    store.read(asks, answer(collections, at), now, store.mark())
+  const newest = (...keys: ReadonlyArray<CollectionKey>): ReadonlyArray<CollectionAsk> => keys.map((key) => ({ key }))
+
+  const card = (id: string, projectId: string, at: number, settledAt: string | null = null) =>
+    taskCard({ projectId, at, task: boardTask({ id, threadId: `thread_of_${id}`, title: id, createdAt: sameMoment, settledAt }) })
+  const projectA = (at: number, coordinatorThreadId: string | null) => listedProject({ id: P, at, name: 'Alpha', coordinatorThreadId })
+  const projectB = listedProject({ id: Q, at: 5, name: 'Beta' })
+  const first = message({ id: 'item_1', threadId: T1, sequence: 1, at: 5, text: 'hello' })
+  const second = message({ id: 'item_2', threadId: T1, sequence: 2, at: 5, text: 'hello again' })
+  // At the same place as the second: the two go by their keys.
+  const beside = message({ id: 'item_3', threadId: T1, sequence: 2, at: 5, text: 'beside it' })
+  const openCards = ids.map((id) => card(id, P, 5))
+  const settledCard = card('task_settled', P, 5, '2026-02-02T00:00:00.000Z')
+  const qOpen = card('task_q', Q, 5)
+  const qSettled = card('task_q_settled', Q, 5, '2026-02-02T00:00:00.000Z')
+
+  let presses = 0
+  const pressing = (edit: EditSpec, made?: KeptObject) => {
+    presses += 1
+    const commandId = `cmd_${hex(presses)}`
+    const edits: ReadonlyArray<Edit> =
+      edit.k === 'item' && made !== undefined
+        ? [
+            {
+              kind: 'item',
+              id: made.id,
+              to: () => made,
+              made: edit.made === 'words' ? { madeAs: (object) => object.kind === 'item' && wordsOf(object) === wordsOf(made) } : true,
+            },
+          ]
+        : 'rename' in edit
+          ? [renaming(edit.id, edit.rename)]
+          : [{ kind: 'card', id: edit.id, to: () => null }]
+    const press: Press = { commandId, edits }
+    recorder.specs.set(press, [edit])
+    store.press(press, now)
+    return { commandId, press }
+  }
+  const sending = (threadId: string, text: string, made: 'cause' | 'words') => {
+    const mine = message({ id: `item_mine_${presses + 1}`, threadId, sequence: 100 + presses, at: cursor, text })
+    return pressing({ k: 'item', id: mine.id, send: recorder.table.ref(mine), made }, mine)
+  }
+
+  // Home before anything is held, then every collection held, and the threads the watch follows.
+  observe()
+  for (const key of [projects, openOf(P), settledOf(P), itemsOf(T1), itemsOf(T2), openOf(Q), settledOf(Q)]) store.hold(key)
+  store.watching(new Set([T1, COORD]))
+  observe()
+
+  // The first read: where the watch starts.
+  read(newest(projects, openOf(P), settledOf(P), itemsOf(T1), openOf(Q), settledOf(Q)), [
+    range([projectA(5, COORD), projectB]),
+    range([...openCards, ownCard(P, 5)], null, null, P),
+    range([settledCard], null, null, P),
+    range([first, second, beside], null, 1, P),
+    range([qOpen, ownCard(Q, 5)], null, null, Q),
+    range([qSettled], null, null, Q),
+  ])
+  observe()
+
+  // What it needs of a collection it holds and of one it doesn't, and whether a read was overtaken.
+  recorder.said(store, 'needs', itemsOf('thread_none'))
+  recorder.said(store, 'older', itemsOf(T1))
+  store.overtaken(itemsOf('thread_none'), 1)
+  store.overtaken(openOf(P), 1)
+  observe()
+
+  // The change where it stands, heard again; a project whose coordinator goes, on the workspace's log; one it doesn't know.
+  store.heard(
+    [
+      change(P, { sequence: 1 }),
+      change(workspaceId, { type: 'project', id: P, objects: [projectA(cursor + 1, null)] }),
+      { _tag: 'Unknown' } as HeardEvent,
+    ],
+    now,
+  )
+  observe()
+  // Another history at the same place, then a gap: each log read again from where it goes on.
+  store.heard([change(Q, { sequence: 1, checkpoint: hex(0xbeef) })], now)
+  observe()
+  store.heard([change(P, { sequence: 5 })], now)
+  observe()
+  // A log restarted to no position: the store forgets where it stood there, and takes the next change as where it stands.
+  store.heard([{ _tag: 'SnapshotRequired', log: Q, why: 'too_old', position: null }], now)
+  store.heard([change(Q, { sequence: 7 })], now)
+  observe()
+
+  // Read again after the restart, while the feed brings an item later than the read: it stays.
+  {
+    const mark = store.mark()
+    const at = cursor
+    const late = message({ id: 'item_late', threadId: T1, sequence: 4, at: cursor + 1, text: 'late' })
+    store.heard([change(P, { type: 'user_input', id: late.id, threadId: T1, objects: [late] })], now)
+    store.read(newest(itemsOf(T1)), answer([range([first, second], null, 1, P)], at), now, mark)
+  }
+  // A read given no mark of its own.
+  store.read(
+    newest(openOf(P), settledOf(P), projects),
+    answer([
+      range([...openCards, ownCard(P, 5)], null, null, P),
+      range([settledCard], null, null, P),
+      range([projectA(cursor, null), projectB]),
+    ]),
+    now,
+  )
+  // One forgotten while it was read.
+  {
+    const mark = store.mark()
+    store.release(itemsOf(T2))
+    store.forget(itemsOf(T2))
+    store.read(
+      newest(itemsOf(T2)),
+      answer([range([message({ id: 'item_t2', threadId: T2, sequence: 1, at: 5, text: 'two' })], null, 1, P)]),
+      now,
+      mark,
+    )
+  }
+  observe()
+
+  // Read whole, then its newest page again: it holds all of it still. An older page of another version, and what moved
+  // since of another: it is read afresh.
+  read(newest(itemsOf(T1)), [range([second], [2], 1, P)])
+  observe()
+  read([{ key: itemsOf(T1), before: [2] }], [range([first], null, 2, P)])
+  observe()
+  read(newest(itemsOf(T1)), [range([first, second], null, 2, P)])
+  read([{ key: itemsOf(T1), since: { cursor, version: 2 } }], [{ _tag: 'Changes', members: [], version: 3, log: P }])
+  observe()
+  // An answer this client doesn't know, and one cut short.
+  read(newest(openOf(Q), settledOf(Q)), [{ _tag: 'Unknown' }])
+  observe()
+
+  // None of it: of one not held, an older page, and one held with its members.
+  read(newest(itemsOf('thread_none')), [{ _tag: 'NotFound' }])
+  read(newest(itemsOf(T1)), [range([first, second], null, 3, P)])
+  read([{ key: itemsOf(T1), before: [2] }], [{ _tag: 'NotFound' }])
+  observe()
+  read(newest(itemsOf(T1)), [range([first, second], null, 3, P)])
+  read(newest(openOf(Q), settledOf(Q)), [range([qOpen, ownCard(Q, 5)], null, null, Q), range([qSettled], null, null, Q)])
+  observe()
+  read(newest(openOf(Q)), [{ _tag: 'NotFound' }])
+  observe()
+
+  // A project gone, then a read landing older than its going, which doesn't bring it back.
+  {
+    const mark = store.mark()
+    const at = cursor
+    store.heard([change(workspaceId, { type: 'project', id: Q, objects: [{ kind: 'gone', of: 'project', id: Q, at: cursor + 1 }] })], now)
+    store.read(newest(projects), answer([range([projectA(at, null), { kind: 'gone', of: 'project', id: Q, at }])], at), now, mark)
+  }
+  observe()
+
+  // Presses whose change names them but brings none of what they made: its thread current through that change, a later
+  // one moving it after, a thread held but not read, and a message it knows by its words, which comes after.
+  {
+    const { commandId } = sending(T1, 'mine one', 'cause')
+    store.heard(
+      [change(P, { type: 'user_input', id: 'item_mine_1', threadId: T1, objects: [card('task_b', P, cursor + 1)], command: commandId })],
+      now,
+    )
+    observe()
+  }
+  {
+    const { commandId } = sending(T1, 'mine two', 'cause')
+    store.heard(
+      [
+        change(P, { type: 'user_input', threadId: T1, objects: [], command: commandId }),
+        change(P, { type: 'thread', id: T1, threadId: T1 }),
+      ],
+      now,
+    )
+    observe()
+  }
+  {
+    store.hold(itemsOf(T2))
+    const { commandId } = sending(T2, 'mine three', 'cause')
+    store.heard([change(P, { type: 'user_input', threadId: T2, objects: [], command: commandId })], now)
+    observe()
+  }
+  {
+    read(newest(itemsOf(T1)), [range([first, second], null, 3, P)])
+    const { commandId } = sending(T1, 'hello again', 'words')
+    store.heard([change(P, { type: 'user_input', threadId: T1, objects: [card('task_b', P, cursor + 1)], command: commandId })], now)
+    observe()
+    const said = message({ id: 'item_said', threadId: T1, sequence: 9, at: cursor + 1, text: 'hello again' })
+    store.heard([change(P, { type: 'user_input', id: said.id, threadId: T1, objects: [said] })], now)
+    observe()
+  }
+  // A press sent twice, one answered once it was lost, one refused that the store doesn't hold.
+  {
+    const edit: EditSpec = { k: 'card', id: 'task_b', rename: 'pressed twice' }
+    const { commandId } = pressing(edit)
+    const again: Press = { commandId, edits: [renaming('task_b', 'pressed twice')] }
+    recorder.specs.set(again, [edit])
+    store.press(again, now)
+    const lost = pressing({ k: 'card', id: 'task_A', hide: true })
+    store.lost(lost.commandId, now)
+    store.answered(lost.commandId, now)
+    store.refused(`cmd_${hex(0xfff)}`)
+    observe()
+  }
+  // A collection let go that no screen held, one forgotten that a screen holds, and a project's open cards forgotten.
+  store.release(itemsOf('thread_none'))
+  store.forget(openOf(P))
+  store.release(openOf(Q))
+  store.forget(openOf(Q))
+  observe()
+
+  // More changes than the store remembers, then a read asked before them: it is out of date from just after it.
+  {
+    const mark = store.mark()
+    const at = cursor
+    store.heard(
+      Array.from({ length: 4_100 }, () => change(P)),
+      now,
+    )
+    observe()
+    store.read(newest(openOf(P)), answer([range([...openCards, ownCard(P, 5)], null, null, P)], at), now, mark)
+    store.overtaken(openOf(P), mark)
+    observe()
+  }
+
+  // What it keeps, and all of it again.
+  now += LET_GO * 2
+  store.tick(now)
+  store.keep()
+  store.keepAgainWhole()
+  store.keep()
+  observe()
+  const steps = recorder.steps.filter((one) => one.obs !== undefined || one.calls.length > 0)
+  return { seed: 0, table: recorder.table.entries, steps }
+}
+
 /**
  * The fake workspace's ids and checkpoints are 32 hex digits, mostly zeros: each is written `~` and its digits without
  * the zeros before them (`proj_~1f` for `proj_0000…001f`), and read back by padding them again. Nothing else the fake
@@ -755,6 +1129,1010 @@ const write = (vector: { readonly seed: number; readonly table: ReadonlyArray<un
     ].join('\n'),
   )
 
+/* ---- What the contract's schemas make of an object a newer workspace sends ---------------------------------------- */
+
+/*
+ * A client decodes what a workspace sends by the contract's schemas, which make of what a newer workspace says what
+ * this client can show (versions/open.ts): a struct keeps only its own fields; an open union's member it doesn't know
+ * reads as its fallback, as null (a thread's item, `KnownOrNull`) or is left out of its list (a card's calls,
+ * `KnownArray`); open literals' other text reads as their fallback (a gone object's `of`). The Rust store decodes the
+ * objects it keeps by the same shapes, worked out here from the schemas (crates/store/src/wire/shapes.json, read by
+ * its wire/shapes.rs), and is held to what the schemas decode: objects of each kind as a newer workspace may send them,
+ * drawn from the schemas' own encoded side, with a field of their own added to every struct, each beside what the
+ * schemas decode it as (tests/vectors/decoded.json, read by tests/decoded.rs).
+ */
+
+/*
+ * A shape, as the Rust store decodes by it:
+ *   '*'                          the value as sent
+ *   number                       the shape at that index of the table (a struct, made once)
+ *   { o, q?, t? }                a struct: only its fields `o`, each by its shape; `q` those it may leave out; `t` those
+ *                                said as literals, which tell it from the others of a union
+ *   { r }                        a record: each value by its shape
+ *   { a }                        a list: each by its shape
+ *   { k, m, f, n?, d? }          an open union by `k`: a member by its tag in `m`; one it doesn't know `{ [k]: f }`, or
+ *                                null where `n` (KnownOrNull), or left out of its list where `d` (KnownArray)
+ *   { l, f }                     open literals: one of `l`, or `f`
+ *   { u }                        a union: the first of `[kind, shape]` the value is of
+ */
+type Shape = string | number | { readonly [key: string]: unknown }
+// The schemas' own nodes, read as plain data: each kind's fields are the AST's (SchemaAST).
+// oxlint-disable-next-line typescript/no-explicit-any
+type Ast = { readonly _tag: SchemaAST.AST['_tag'] } & Record<string, any>
+
+const shapes = () => {
+  const table: Array<Shape> = []
+  const made = new Map<unknown, number>()
+  const problems: Array<string> = []
+
+  const literals = (ast: Ast): ReadonlyArray<string | number | boolean> | undefined => {
+    if (ast._tag === 'Literal') return [ast.literal]
+    if (ast._tag === 'Union' && ast.types.every((one: Ast) => one._tag === 'Literal')) return ast.types.map((one: Ast) => one.literal)
+    return undefined
+  }
+  const tagsOf = (ast: Ast, key: string): ReadonlyArray<string> => {
+    const field = ast._tag === 'Objects' ? ast.propertySignatures.find((one: Ast) => one.name === key)?.type : undefined
+    return (field === undefined ? [] : (literals(field) ?? [])).filter((one): one is string => typeof one === 'string')
+  }
+  /** OpenUnion's fallback: `{ [key]: fallback }`, decoded from a key none of the members say. */
+  const fallbackOf = (ast: Ast): { readonly key: string; readonly fallback: string } | undefined => {
+    if (ast._tag !== 'Objects' || ast.encoding === undefined || ast.propertySignatures.length !== 1) return undefined
+    const [only] = ast.propertySignatures
+    return only.type._tag === 'Literal' ? { key: only.name, fallback: only.type.literal } : undefined
+  }
+  const kindOf = (ast: Ast): string => {
+    switch (ast._tag) {
+      case 'Objects':
+        return 'o'
+      case 'Arrays':
+        return 'a'
+      case 'String':
+      case 'TemplateLiteral':
+        return 's'
+      case 'Number':
+        return 'n'
+      case 'Boolean':
+        return 'b'
+      case 'Null':
+        return 'z'
+      case 'Undefined':
+        return 'v'
+      case 'Literal':
+        return ast.literal === null ? 'z' : typeof ast.literal === 'string' ? 's' : typeof ast.literal === 'number' ? 'n' : 'b'
+      case 'Suspend':
+        return kindOf(ast.thunk())
+      default:
+        return '*'
+    }
+  }
+
+  const open = (ast: Ast, path: string): { readonly [key: string]: unknown } | undefined => {
+    if (ast._tag !== 'Union') return undefined
+    const last = fallbackOf(ast.types.at(-1))
+    if (last === undefined) return undefined
+    const members: Record<string, Shape> = {}
+    const each = (one: Ast) => {
+      if (one._tag === 'Union') return one.types.forEach(each)
+      const shape = of(one, `${path}<${tagsOf(one, last.key).join('|')}>`)
+      for (const tag of tagsOf(one, last.key)) members[tag] = shape
+      if (tagsOf(one, last.key).length === 0) problems.push(`${path}: a member of an open union says no ${last.key}`)
+    }
+    ast.types.slice(0, -1).forEach(each)
+    return { k: last.key, m: members, f: last.fallback }
+  }
+
+  const of = (ast: Ast, path: string): Shape => {
+    if (ast._tag === 'Suspend') return of(ast.thunk(), path)
+    const known = made.get(ast)
+    if (known !== undefined) return known
+    if (ast.encoding !== undefined) {
+      const from: Ast = ast.encoding.at(-1).to
+      // KnownOrNull: anything, from null or an open union.
+      if (ast._tag === 'Unknown' && from._tag === 'Union' && from.types.length === 2 && from.types[1]._tag === 'Null') {
+        const union = open(from.types[0], path)
+        if (union !== undefined) return { ...union, n: 1 }
+      }
+      // KnownArray: a list of anything, from a list of an open union.
+      if (ast._tag === 'Arrays' && from._tag === 'Arrays' && from.elements.length === 0 && from.rest.length === 1) {
+        const union = open(from.rest[0], path)
+        if (union !== undefined) return { a: { ...union, d: 1 } }
+      }
+      problems.push(`${path}: ${ast._tag} decoded from ${from._tag}, which the shapes don't say`)
+      return '*'
+    }
+    switch (ast._tag) {
+      case 'Objects': {
+        if (ast.indexSignatures.length > 0) {
+          if (ast.propertySignatures.length > 0) problems.push(`${path}: a record with fields`)
+          const value = of(ast.indexSignatures[0].type, `${path}[*]`)
+          return value === '*' ? '*' : { r: value }
+        }
+        // Made once, and named by its place in the table: a struct may hold itself, through a suspended schema.
+        const at = table.length
+        made.set(ast, at)
+        table.push('*')
+        const fields: Record<string, Shape> = {}
+        const optional: Array<string> = []
+        const tags: Record<string, ReadonlyArray<unknown>> = {}
+        for (const field of ast.propertySignatures) {
+          fields[field.name] = of(field.type, `${path}.${String(field.name)}`)
+          if (field.type.context?.isOptional === true) optional.push(field.name)
+          const said = literals(field.type)
+          if (said !== undefined) tags[field.name] = said
+        }
+        table[at] = {
+          o: fields,
+          ...(optional.length > 0 ? { q: optional } : {}),
+          ...(Object.keys(tags).length > 0 ? { t: tags } : {}),
+        }
+        return at
+      }
+      case 'Arrays': {
+        if (ast.elements.length > 0) problems.push(`${path}: a tuple`)
+        const each = ast.rest.length === 0 ? '*' : of(ast.rest[0], `${path}[]`)
+        return each === '*' ? '*' : { a: each }
+      }
+      case 'Union': {
+        const union = open(ast, path)
+        if (union !== undefined) return union
+        // OpenLiterals: the literals, and any other text decoded as the fallback.
+        const last: Ast = ast.types.at(-1)
+        if (last._tag === 'Literal' && last.encoding !== undefined) {
+          const said: Array<unknown> = []
+          const each = (one: Ast) => (one._tag === 'Union' ? one.types.forEach(each) : said.push(one.literal))
+          ast.types.slice(0, -1).forEach(each)
+          return { l: said, f: last.literal }
+        }
+        // A union within a union is one union, but for an open one, which decodes as its own.
+        const flat = (one: Ast): ReadonlyArray<Ast> =>
+          one._tag === 'Union' && fallbackOf(one.types.at(-1)) === undefined && one.types.at(-1).encoding === undefined
+            ? one.types.flatMap(flat)
+            : [one]
+        const members = ast.types.flatMap(flat).map((one: Ast, index: number) => [kindOf(one), of(one, `${path}|${index}`)] as const)
+        // As sent, but where undefined, which crosses the wire as null, is one where null isn't: it leaves its field out.
+        const kinds = members.map(([kind]: readonly [string, Shape]) => kind)
+        const leftOut = kinds.includes('v') && !kinds.includes('z') && !kinds.includes('*')
+        return !leftOut && members.every(([, shape]: readonly [string, Shape]) => shape === '*') ? '*' : { u: members }
+      }
+      case 'Declaration':
+        problems.push(`${path}: a declaration`)
+        return '*'
+      default:
+        return '*'
+    }
+  }
+
+  const roots = {
+    card: of(CardObject.ast as Ast, 'card'),
+    item: of(ItemObject.ast as Ast, 'item'),
+    project: of(ProjectObject.ast as Ast, 'project'),
+    gone: of(GoneObject.ast as Ast, 'gone'),
+  }
+  if (problems.length > 0) throw new Error(`The objects' schemas say what the shapes can't:\n${problems.join('\n')}`)
+  return { roots, table }
+}
+
+/** A value with each half of a surrogate pair alone made U+FFFD, as JSON can carry it to the Rust side. */
+const whole = (value: unknown): unknown => {
+  const text = (said: string) => said.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd')
+  if (typeof value === 'string') return text(value)
+  if (Array.isArray(value)) return value.map(whole)
+  if (typeof value === 'object' && value !== null)
+    return Object.fromEntries(Object.entries(value).map(([key, one]) => [text(key), whole(one)]))
+  return value
+}
+
+/** A value with a field of a newer workspace's own added to each object in it. */
+const newer = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(newer)
+    : typeof value === 'object' && value !== null
+      ? { ...Object.fromEntries(Object.entries(value).map(([key, one]) => [key, newer(one)])), newer: { said: [1] } }
+      : value
+
+/** Values of a schema's encoded side, as a newer workspace may send them, from a fixed seed. */
+const drawnSent = (schema: Schema.Top, seed: string, count: number): ReadonlyArray<unknown> =>
+  Effect.runSync(Arbitrary.sampleEffect(Arbitrary.schema(Schema.toEncoded(Schema.toCodecJson(schema))), { count, size: 6, seed }))
+
+/** Objects, reads and the feed's events as a newer workspace sends them, each beside what the contract's schemas decode it as. */
+const decodedVectors = () => {
+  const objects = Schema.decodeUnknownSync(Schema.toCodecJson(FeedObjects))
+  const read = Schema.decodeUnknownSync(Schema.toCodecJson(CollectionRead))
+  const event = Schema.decodeUnknownSync(Schema.toCodecJson(HeardEvent))
+  type Of = 'object' | 'read' | 'event'
+  const decode = (of: Of, sent: unknown) => (of === 'object' ? (objects([sent])[0] ?? null) : of === 'read' ? read(sent) : event(sent))
+  const vectors: Array<{ readonly of: Of; readonly sent: unknown; readonly decoded: unknown }> = []
+  /** Each as drawn, with a newer workspace's own field in every struct where that still decodes: in a record's values it may not. */
+  const add = (of: Of, drawn: ReadonlyArray<unknown>) => {
+    for (const one of drawn.map(whole))
+      for (const sent of [newer(one), one]) {
+        try {
+          vectors.push({ of, sent, decoded: decode(of, sent) })
+          break
+        } catch {
+          continue
+        }
+      }
+  }
+  for (const [kind, schema] of [
+    ['card', CardObject],
+    ['item', ItemObject],
+    ['project', ProjectObject],
+    ['gone', GoneObject],
+  ] as const)
+    add('object', drawnSent(schema, `decoded:${kind}`, 30))
+  // A kind of object this client doesn't know, which its list leaves out, and a gone one of a kind it doesn't know.
+  add('object', [
+    { kind: 'widget', id: 'widget_1', at: 3 },
+    { kind: 'gone', of: 'widget', id: 'widget_1', at: 4 },
+  ])
+  add('read', drawnSent(CollectionRead, 'decoded:read', 12))
+  add('read', [
+    { _tag: 'Range', members: [], from: null, version: null, log: null, restarted: 'sideways' },
+    { _tag: 'Partial', members: [] },
+  ])
+  // The feed's changes and restarts, the store's of its events; one of another kind, a newer workspace's own and a
+  // restart for a reason this client doesn't know.
+  const tags = (drawn: ReadonlyArray<unknown>, tag: string) => drawn.filter((one) => (one as { readonly _tag?: unknown })._tag === tag)
+  const events = drawnSent(WatchEvent, 'decoded:event', 400)
+  add('event', tags(events, 'Changed').slice(0, 16))
+  add('event', tags(events, 'SnapshotRequired').slice(0, 8))
+  add('event', tags(events, 'Streaming').slice(0, 2))
+  add('event', [
+    { _tag: 'Rewound', log: 'proj_1' },
+    { _tag: 'SnapshotRequired', log: 'proj_1', why: 'sideways', position: null },
+  ])
+  return vectors
+}
+
+/* ---- The driver's scenarios: the store kept current with a fake workspace, step by step ------------------------- */
+
+/*
+ * The driver (sync/driver.ts) run through scenarios, each from a workspace with a project, two tasks and a message: a
+ * screen holds and lets go, the workspace changes, its feed is sent, reads are held back and let go, fail, and the
+ * clock moves. Each traces every read asked, each watch opened and each write of what changed, with when; and at each
+ * `obs`, what the store shows and says of itself where it moved since the last. The Rust driver runs the same
+ * (tests/scenarios.rs) and must trace the same. The scripted ones are below; the rest are of the random ones a review
+ * drew (`drawn`), those where the two once differed.
+ */
+
+type Op = ReadonlyArray<unknown>
+
+const SCRIPTED: Record<string, ReadonlyArray<Op>> = {
+  // What is asked within a moment goes in one read; what comes after it, in the next.
+  gather: [
+    ['hold', 'projects'],
+    ['adjust', 10],
+    ['hold', 'open:0'],
+    ['adjust', 9],
+    ['hold', 'settled:0'],
+    ['adjust', 1],
+    ['hold', 'items:1'],
+    ['obs'],
+    ['adjust', 25],
+    ['obs'],
+    ['adjust', 100],
+    ['obs'],
+  ],
+  gatherBoundary: [
+    ['hold', 'projects'],
+    ['adjust', 20],
+    ['hold', 'open:0'],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['hold', 'items:1'],
+    ['adjust', 19],
+    ['hold', 'items:2'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  // A thread followed a moment after it is let go, then caught up from where it missed.
+  letGo: [
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['hold', 'items:1'],
+    ['adjust', 50],
+    ['obs'],
+    ['release', 'items:1'],
+    ['adjust', 4999],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['say', 1, 'x'],
+    ['deliver'],
+    ['adjust', 10],
+    ['obs'],
+    ['hold', 'items:1'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  letGoBack: [
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['hold', 'items:1'],
+    ['adjust', 50],
+    ['release', 'items:1'],
+    ['adjust', 3000],
+    ['hold', 'items:1'],
+    ['adjust', 3000],
+    ['obs'],
+    ['release', 'items:1'],
+    ['release', 'items:1'],
+    ['adjust', 6000],
+    ['obs'],
+  ],
+  holdRelease: [
+    ['hold', 'projects'],
+    ['hold', 'items:1'],
+    ['adjust', 5],
+    ['release', 'items:1'],
+    ['adjust', 30],
+    ['obs'],
+    ['adjust', 5000],
+    ['obs'],
+  ],
+  // Presses: taken and named by nothing, taken and named, unheld, never answered, lost, answered and closed, refused, late; a change the workspace can't tell the objects of; read again while reads fail.
+  pressSilent: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'silent'],
+    ['obs'],
+    ['adjust', 4999],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 19],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 100],
+    ['obs'],
+  ],
+  pressOk: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'ok'],
+    ['obs'],
+    ['deliver'],
+    ['obs'],
+    ['adjust', 10],
+    ['obs'],
+  ],
+  pressOkUnheld: [
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['press', 1, 'ok'],
+    ['obs'],
+    ['adjust', 5000],
+    ['obs'],
+    ['deliver'],
+    ['adjust', 10],
+    ['obs'],
+  ],
+  pressNever: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'never'],
+    ['obs'],
+    ['adjust', 20000],
+    ['obs'],
+    ['rename', 1, 'x'],
+    ['deliver'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+    ['adjust', 10000],
+    ['obs'],
+  ],
+  pressLost: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'lost'],
+    ['obs'],
+    ['adjust', 5000],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+  ],
+  pressClosed: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'closed'],
+    ['obs'],
+    ['deliver'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 5000],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  pressRefused: [['hold', 'projects'], ['hold', 'open:0'], ['adjust', 50], ['press', 0, 'refused'], ['obs'], ['adjust', 1], ['obs']],
+  pressDelayed: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'delayed', 3000],
+    ['obs'],
+    ['adjust', 3000],
+    ['obs'],
+    ['deliver'],
+    ['adjust', 1],
+    ['obs'],
+  ],
+  pressUnknownChange: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'ok'],
+    ['rename', 1, 'y', { unknown: true }],
+    ['deliver'],
+    ['adjust', 30],
+    ['obs'],
+    ['adjust', 5000],
+    ['obs'],
+    ['adjust', 30],
+    ['obs'],
+  ],
+  pressCheckingDown: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['press', 0, 'silent'],
+    ['adjust', 4990],
+    ['down', true],
+    ['adjust', 10],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 1000],
+    ['obs'],
+    ['adjust', 10000],
+    ['obs'],
+    ['down', false],
+    ['adjust', 1000],
+    ['obs'],
+  ],
+  // Reads that fail show as failed, and are asked again a moment after.
+  readsDown: [
+    ['down', true],
+    ['hold', 'projects'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 999],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['down', false],
+    ['adjust', 1000],
+    ['adjust', 20],
+    ['obs'],
+  ],
+  readsDownLater: [
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['down', true],
+    ['hold', 'open:0'],
+    ['hold', 'items:1'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 500],
+    ['hold', 'settled:0'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 480],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['down', false],
+    ['adjust', 1000],
+    ['obs'],
+  ],
+  // What changed is kept a moment after; the watch ends, is refused whole; a log restarts, here or elsewhere; a kind is worked out anew.
+  keep: [
+    ['kept'],
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['obs'],
+    ['adjust', 1999],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['rename', 0, 'z'],
+    ['deliver'],
+    ['adjust', 1000],
+    ['rename', 1, 'w'],
+    ['deliver'],
+    ['adjust', 1000],
+    ['obs'],
+    ['adjust', 1000],
+    ['obs'],
+  ],
+  watchEnds: [
+    ['hold', 'projects'],
+    ['hold', 'items:1'],
+    ['adjust', 50],
+    ['endWatches'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 998],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  watchRefused: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['refuseWatches'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+    ['adjust', 1000],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  restartLog: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['hold', 'items:1'],
+    ['adjust', 50],
+    ['restartLog', 0, 'moved'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  restartElsewhere: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['hold', 'items:1'],
+    ['adjust', 50],
+    ['restartLog', 0, 'elsewhere'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  projections: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['setProjections', { card: 5, item: 1, project: 1 }],
+    ['endWatches'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 1000],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  // Reads held back and let go out of order; a thread the workspace has none of; a screen holding many.
+  pausedReads: [
+    ['pauseReads'],
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 30],
+    ['rename', 0, 'a'],
+    ['deliver'],
+    ['adjust', 5],
+    ['obs'],
+    ['press', 0, 'ok'],
+    ['deliver'],
+    ['adjust', 5],
+    ['obs'],
+    ['resumeReads'],
+    ['adjust', 5],
+    ['obs'],
+    ['adjust', 50],
+    ['obs'],
+  ],
+  missing: [
+    ['hold', 'projects'],
+    ['hold', 'items:9'],
+    ['hold', 'open:7'],
+    ['adjust', 50],
+    ['obs'],
+    ['release', 'items:9'],
+    ['adjust', 6000],
+    ['obs'],
+  ],
+  manyHolds: [
+    ['hold', 'projects'],
+    ['hold', 'projects'],
+    ['release', 'projects'],
+    ['hold', 'open:0'],
+    ['release', 'open:0'],
+    ['hold', 'settled:0'],
+    ['release', 'settled:0'],
+    ['hold', 'items:0'],
+    ['release', 'items:0'],
+    ['hold', 'items:2'],
+    ['adjust', 3],
+    ['release', 'items:2'],
+    ['adjust', 40],
+    ['obs'],
+    ['adjust', 6000],
+    ['obs'],
+  ],
+  // A read under way that a later settle needs is waited for, never asked again, in whichever order the reads land.
+  overlap: [
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['obs'],
+    ['pauseReads'],
+    ['hold', 'settled:0'],
+    ['adjust', 24],
+    ['obs'],
+    ['hold', 'open:0'],
+    ['adjust', 24],
+    ['obs'],
+    ['resumeReads'],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 2000],
+    ['obs'],
+  ],
+  overlapReversed: [
+    ['hold', 'projects'],
+    ['adjust', 50],
+    ['obs'],
+    ['pauseReads'],
+    ['hold', 'settled:0'],
+    ['adjust', 24],
+    ['obs'],
+    ['hold', 'open:0'],
+    ['adjust', 24],
+    ['obs'],
+    ['resumeReversed'],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 2000],
+    ['obs'],
+  ],
+  // A read that lands behind one asked after it isn't stuck: it is asked again at once, and never shows as failed.
+  overtaken: [
+    ['pauseReads'],
+    ['hold', 'settled:0'],
+    ['adjust', 24],
+    ['obs'],
+    ['addTask', 0, 'x'],
+    ['deliver'],
+    ['hold', 'open:0'],
+    ['hold', 'projects'],
+    ['adjust', 24],
+    ['obs'],
+    ['resumeReversed'],
+    ['obs'],
+    ['adjust', 1],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 2000],
+    ['obs'],
+  ],
+  // A press waits out its time while its board is read: that read can't stand for it, and the board is read again at once.
+  checkedWhileRead: [
+    ['hold', 'projects'],
+    ['hold', 'open:0'],
+    ['adjust', 50],
+    ['obs'],
+    ['press', 0, 'silent'],
+    ['adjust', 4970],
+    ['pauseReads'],
+    ['rename', 1, 'y', { unknown: true }],
+    ['deliver'],
+    ['adjust', 25],
+    ['obs'],
+    ['adjust', 15],
+    ['obs'],
+    ['resumeReads'],
+    ['obs'],
+    ['adjust', 20],
+    ['obs'],
+    ['adjust', 2000],
+    ['obs'],
+  ],
+}
+
+/** The random scenarios the Rust driver once differed from this one in: a read joined, or asked again, as it lands. */
+const DRAWN = [11, 13, 19, 24, 28, 29, 30, 32, 34, 36, 49, 53, 58, 60, 62, 69, 81, 86, 88, 89, 93, 105, 122, 125, 146, 148, 149]
+
+/** The review's random scenarios, the same every time: 70 steps each, an `obs` after every one. */
+const drawn = (count: number): ReadonlyArray<ReadonlyArray<Op>> => {
+  let state = 12345
+  const next = () => {
+    state = (Math.imul(state, 1103515245) + 12345) >>> 0
+    return state / 2 ** 32
+  }
+  const below = (n: number) => Math.floor(next() * n)
+  const pick = <A>(list: ReadonlyArray<A>) => list[below(list.length)] as A
+  const all: Array<ReadonlyArray<Op>> = []
+  for (let scenario = 0; scenario < count; scenario += 1) {
+    const ops: Array<Op> = []
+    if (next() < 0.5) ops.push(['kept'])
+    if (next() < 0.5) ops.push(['pages', { items: 1 + below(2), settled: 1, open: next() < 0.3 ? 1 : undefined }])
+    let projects = 1
+    let threads = 3
+    let tasks = 2
+    const held: Array<string> = []
+    const keys = () => [
+      'projects',
+      'items:99',
+      'open:99',
+      ...Array.from({ length: projects }, (_, index) => [`open:${index}`, `settled:${index}`]).flat(),
+      ...Array.from({ length: threads }, (_, index) => `items:${index}`),
+    ]
+    for (let step = 0; step < 70; step += 1) {
+      const roll = below(100)
+      if (roll < 14) {
+        const key = pick(keys())
+        held.push(key)
+        ops.push(['hold', key])
+      } else if (roll < 20 && held.length > 0) ops.push(['release', held.splice(below(held.length), 1)[0]])
+      else if (roll < 22 && held.length > 0) ops.push(['older', pick(held)])
+      else if (roll < 32) ops.push(['adjust', next() < 0.5 ? below(30) : below(7000)])
+      else if (roll < 42) ops.push(['deliver'])
+      else if (roll < 47) ops.push(['say', below(threads), `said ${step}`])
+      else if (roll < 51) ops.push(['rename', below(tasks), `renamed ${step}`, next() < 0.25 ? { unknown: true } : {}])
+      else if (roll < 53) ops.push(['settle', below(tasks)])
+      else if (roll < 54) ops.push(['reopen', below(tasks)])
+      else if (roll < 55 && tasks > 2) {
+        ops.push(['remove', below(tasks)])
+        tasks -= 1
+      } else if (roll < 56) ops.push(['withdraw', below(threads)])
+      else if (roll < 57) ops.push(['hide', below(threads)])
+      else if (roll < 58) ops.push(['rewrite', below(threads)])
+      else if (roll < 59) ops.push(['touch', below(threads)])
+      else if (roll < 61) {
+        ops.push(['addTask', below(projects), `task ${step}`])
+        tasks += 1
+        threads += 1
+      } else if (roll < 62) {
+        ops.push(['addProject', `project ${step}`])
+        projects += 1
+        threads += 1
+      } else if (roll < 70)
+        ops.push(['press', below(tasks), pick(['ok', 'ok', 'ok', 'silent', 'refused', 'lost', 'closed', 'delayed', 'never']), below(6000)])
+      else if (roll < 73) ops.push(['down', next() < 0.5])
+      else if (roll < 75) ops.push(['endWatches'])
+      else if (roll < 76) ops.push(['refuseWatches'])
+      else if (roll < 78) ops.push(['restartLog', below(projects), pick(['moved', 'too_old', 'elsewhere'])])
+      else if (roll < 82) ops.push(['pauseReads'])
+      else if (roll < 85) ops.push(['resumeReads'])
+      else if (roll < 87) ops.push(['resumeReversed'])
+      else if (roll < 88) {
+        ops.push(['setProjections', { card: below(3), item: 1, project: 1 }])
+        ops.push(['endWatches'])
+      } else if (roll < 89) ops.push(['reopenStore'])
+      else ops.push(['adjust', below(25)])
+      ops.push(['obs'])
+    }
+    ops.push(['resumeReads'], ['down', false], ['deliver'], ['adjust', 20000], ['obs'], ['adjust', 20000], ['obs'])
+    all.push(ops)
+  }
+  return all
+}
+
+const scenarios = (): Record<string, ReadonlyArray<Op>> => {
+  const random = drawn(Math.max(...DRAWN) + 1)
+  return { ...SCRIPTED, ...Object.fromEntries(DRAWN.map((index) => [`random${index}`, random[index] as ReadonlyArray<Op>])) }
+}
+
+/** What a scenario does, traced: each read with when and what it asks, each watch, each write, and what moved at each `obs`. */
+const runScenario = (ops: ReadonlyArray<Op>) =>
+  Effect.gen(function* () {
+    const trace: Array<unknown> = []
+    const fake = makeFakeWorkspace()
+    const projectId = fake.addProject('P')
+    fake.addTask(projectId, 'first')
+    fake.addTask(projectId, 'second')
+    fake.say(fake.threads()[1] ?? '', 'hello')
+    fake.deliver()
+    let down = false
+    const keyOf = (name: string): CollectionKey => {
+      const [of, index] = name.split(':')
+      if (of === 'projects') return { of: 'projects' }
+      if (of === 'items') return { of: 'items', threadId: fake.threads()[Number(index)] ?? 'thread_none' }
+      return { of: of === 'open' ? 'open' : 'settled', projectId: fake.projects()[Number(index)] ?? 'proj_none' }
+    }
+    const nth = (list: ReadonlyArray<string>, index: unknown) => list[Number(index) % Math.max(1, list.length)] ?? ''
+    const workspace: FakeWorkspace['workspace'] = {
+      ...fake.workspace,
+      getCollections: (asks) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          const how = (ask: CollectionAsk) =>
+            ask.since !== undefined ? `since ${ask.since.cursor}` : ask.before === undefined ? 'newest' : 'older'
+          trace.push(['get', now, asks.map((ask) => [collectionName(ask.key), how(ask)])])
+          return down ? Effect.fail(new Error('down')) : fake.workspace.getCollections(asks)
+        }),
+      watchFrom: (positions, wanted) => {
+        trace.push(['watch', fake.cursor(), (wanted.threads ?? []).map((threadId) => fake.threads().indexOf(threadId))])
+        return fake.workspace.watchFrom(positions, wanted)
+      },
+    }
+    const memory = memoryKept()
+    const kept = {
+      ...memory,
+      write: (changes: KeptChanges) =>
+        Effect.flatMap(Clock.currentTimeMillis, (now) => {
+          trace.push(['write', now, changes.whole, changes.objects.length, changes.collections.length])
+          return memory.write(changes)
+        }),
+    }
+    const pages = ops.find((op) => op[0] === 'pages')?.[1] as Pages | undefined
+    const options = { ...(ops.some((op) => op[0] === 'kept') ? { kept } : {}), ...(pages === undefined ? {} : { pages }) }
+    let scope = yield* Scope.make()
+    let sync = yield* Scope.provide(makeSync(workspace, options), scope)
+    let presses = 0
+    // What the last `obs` said, so each says only what moved.
+    const said = new Map<string, string>()
+    for (const op of ops) {
+      switch (op[0]) {
+        case 'kept':
+        case 'pages':
+          break
+        case 'hold':
+          yield* Effect.forkChild(sync.hold(keyOf(String(op[1]))))
+          break
+        case 'release':
+          yield* Effect.forkChild(sync.release(keyOf(String(op[1]))))
+          break
+        case 'older':
+          yield* Effect.forkChild(Effect.exit(sync.older(keyOf(String(op[1])))))
+          break
+        case 'adjust':
+          yield* TestClock.adjust(Number(op[1]))
+          break
+        case 'deliver':
+          fake.deliver()
+          break
+        case 'say':
+          fake.say(nth(fake.threads(), op[1]), String(op[2]))
+          break
+        case 'rename':
+          fake.rename(nth(fake.tasks(), op[1]), String(op[2]), (op[3] ?? {}) as { readonly unknown?: boolean })
+          break
+        case 'down':
+          down = op[1] === true
+          break
+        case 'endWatches':
+          fake.endWatches()
+          break
+        case 'refuseWatches':
+          fake.refuseWatches()
+          break
+        case 'restartLog':
+          fake.restartLog(nth(fake.projects(), op[1]), op[2] as 'moved' | 'too_old' | 'elsewhere')
+          break
+        case 'addProject':
+          fake.addProject(String(op[1]))
+          break
+        case 'addTask':
+          fake.addTask(nth(fake.projects(), op[1]), String(op[2]))
+          break
+        case 'settle':
+          fake.settle(nth(fake.tasks(), op[1]))
+          break
+        case 'reopen':
+          fake.reopen(nth(fake.tasks(), op[1]))
+          break
+        case 'remove':
+          fake.remove(nth(fake.tasks(), op[1]))
+          break
+        case 'withdraw':
+        case 'hide': {
+          const one = fake.itemsOf(nth(fake.threads(), op[1]))[0]
+          if (one !== undefined && op[0] === 'withdraw') fake.withdraw(one)
+          else if (one !== undefined) fake.hide(one)
+          break
+        }
+        case 'rewrite':
+          fake.rewrite(nth(fake.threads(), op[1]))
+          break
+        case 'touch':
+          fake.touch(nth(fake.threads(), op[1]))
+          break
+        case 'pauseReads':
+          fake.pauseReads()
+          break
+        case 'resumeReads':
+          fake.resumeReads()
+          break
+        case 'resumeReversed':
+          fake.resumeReads((held) => [...held].reverse())
+          break
+        case 'setProjections':
+          fake.setProjections(op[1] as Projections)
+          break
+        case 'reopenStore':
+          yield* Scope.close(scope, Exit.void)
+          scope = yield* Scope.make()
+          sync = yield* Scope.provide(makeSync(workspace, options), scope)
+          break
+        case 'press': {
+          presses += 1
+          const commandId = `cmd_${presses}`
+          const task = nth(fake.tasks(), op[1])
+          const title = `pressed ${presses}`
+          const runIt = () => fake.rename(task, title, { command: commandId })
+          const sends: Record<string, Effect.Effect<void, unknown>> = {
+            ok: Effect.sync(runIt),
+            silent: Effect.void,
+            refused: Effect.fail(refusal()),
+            lost: Effect.fail('lost'),
+            closed: Effect.andThen(Effect.sync(runIt), Effect.fail(closed())),
+            delayed: Effect.andThen(Effect.sleep(Number(op[3])), Effect.sync(runIt)),
+          }
+          const press: Press = { commandId, edits: [renaming(task, title)] }
+          yield* Effect.forkChild(Effect.exit(sync.press(press, sends[String(op[2])] ?? Effect.never)))
+          break
+        }
+        case 'obs': {
+          const snapshot = sync.store.getSnapshot()
+          const now = {
+            presses: snapshot.presses,
+            views: [...snapshot.collections]
+              .map(([name, view]): [string, number, string] => [name, view.members.length, bits(view)])
+              .toSorted((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
+            followed: fake.followed().map((list) => list.map((threadId) => fake.threads().indexOf(threadId))),
+            asked: fake.asked().length,
+            busy: sync.busy(),
+            holding: sync.store.holding().map(collectionName),
+            kept: sync.store.kept().map(collectionName),
+            nextWait: sync.store.nextWait() ?? null,
+          }
+          const moved: Record<string, unknown> = {}
+          for (const [name, value] of Object.entries(now)) {
+            const text = JSON.stringify(value)
+            if (said.get(name) === text) continue
+            said.set(name, text)
+            moved[name] = value
+          }
+          trace.push(['obs', yield* Clock.currentTimeMillis, moved])
+          break
+        }
+        default:
+          throw new Error(`No such step: ${String(op[0])}`)
+      }
+      for (let turn = 0; turn < 8; turn += 1) yield* Effect.yieldNow
+    }
+    yield* Scope.close(scope, Exit.void)
+    return trace
+  })
+
+/** The scenarios as written: one line for each scenario's steps and for each line of its trace. */
+const writeScenarios = (
+  runs: ReadonlyArray<{ readonly name: string; readonly ops: ReadonlyArray<Op>; readonly trace: ReadonlyArray<unknown> }>,
+) =>
+  `[\n${runs
+    .map(
+      ({ name, ops, trace }) =>
+        `{"name":${JSON.stringify(name)},\n"ops":${JSON.stringify(ops)},\n"trace":[\n${trace.map((one) => JSON.stringify(one)).join(',\n')}\n]}`,
+    )
+    .join(',\n')}\n]\n`
+
 const stale: Array<string> = []
 let bytes = 0
 for (let seed = 1; seed <= SEEDS; seed += 1) {
@@ -771,6 +2149,68 @@ for (let seed = 1; seed <= SEEDS; seed += 1) {
   if (before === text) continue
   stale.push(file)
   if (!check) writeFileSync(file, text)
+}
+
+{
+  const text = write(runScripted())
+  bytes += text.length
+  const file = join(output, 'scripted.json')
+  let before: string | undefined
+  try {
+    before = readFileSync(file, 'utf8')
+  } catch {
+    before = undefined
+  }
+  if (before !== text) {
+    stale.push(file)
+    if (!check) writeFileSync(file, text)
+  }
+}
+
+{
+  const generated: ReadonlyArray<readonly [string, string]> = [
+    [join(root, 'apps/native/crates/store/src/wire/shapes.json'), `${JSON.stringify(shapes())}\n`],
+    [
+      join(output, 'decoded.json'),
+      // A number that isn't finite as the wire says it, which JSON can't: what was left out (undefined) is left out.
+      `[\n${decodedVectors()
+        .map((one) =>
+          JSON.stringify(one, (_, value: unknown) => (typeof value === 'number' && !Number.isFinite(value) ? String(value) : value)),
+        )
+        .join(',\n')}\n]\n`,
+    ],
+  ]
+  for (const [file, text] of generated) {
+    bytes += text.length
+    let before: string | undefined
+    try {
+      before = readFileSync(file, 'utf8')
+    } catch {
+      before = undefined
+    }
+    if (before === text) continue
+    stale.push(file)
+    if (!check) writeFileSync(file, text)
+  }
+}
+
+{
+  const runs = []
+  for (const [name, ops] of Object.entries(scenarios()))
+    runs.push({ name, ops, trace: await Effect.runPromise(Effect.provide(Effect.scoped(runScenario(ops)), TestClock.layer())) })
+  const text = short(writeScenarios(runs))
+  bytes += text.length
+  const file = join(output, 'scenarios.json')
+  let before: string | undefined
+  try {
+    before = readFileSync(file, 'utf8')
+  } catch {
+    before = undefined
+  }
+  if (before !== text) {
+    stale.push(file)
+    if (!check) writeFileSync(file, text)
+  }
 }
 
 if (check && stale.length > 0) {

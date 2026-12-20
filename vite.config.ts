@@ -175,6 +175,20 @@ export default defineConfig({
       'bun.lock',
       // The old access rules' answers, written once on a single line; laid out, they would be several times the size.
       'packages/access/core/tests/vectors.json',
+      // What the native app's generators write and check as written (apps/native/scripts): laid out again, each `--check`
+      // would call it stale.
+      'apps/native/crates/store/tests/vectors/**',
+      'apps/native/crates/store/src/wire/shapes.json',
+      'apps/native/crates/words/tests/golden.json',
+      'apps/native/crates/tokens/tests/chromium.json',
+      'apps/native/crates/contract/tests/fixtures/*.json',
+      'apps/native/crates/gallery/data/**',
+      'apps/native/crates/kit/tests/motion/golden.json',
+      'apps/native/crates/kit/tests/qr/golden.json',
+      // The kit's grammars and theme as apps/native/scripts/syntax.ts writes them from Shiki's, and the snippets its
+      // golden is of, read as written.
+      'apps/native/crates/kit/assets/syntax/**',
+      'apps/native/crates/kit/tests/syntax/**',
       // The native app's vendored crates, as published with our patches (apps/native/vendor/README.md).
       'apps/native/vendor/**',
     ],

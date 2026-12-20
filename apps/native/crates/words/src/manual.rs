@@ -154,13 +154,28 @@ mod tests {
 
     #[test]
     fn untimed_drops_the_time_when_says_too() {
-        let untimed = kit_coordinator_automation_card_untimed;
-        assert_eq!(untimed("Mon at 9:30", "Every day at 9:30"), "Mon");
-        assert_eq!(untimed("Mon at 12:30", "Every day at 12:30"), "Mon");
-        assert_eq!(untimed("Mon at 12:30", "Every day at 2:30"), "Mon at 12:30");
-        assert_eq!(untimed("Mon at 123:30", "at 123:30"), "Mon at 123:30");
-        assert_eq!(untimed("at 9:30", " at 9:30"), "at 9:30");
-        assert_eq!(untimed("", ""), "");
+        // What Bun's `untimed` gives for each (packages/words, kit/coordinator.ts).
+        let cases = [
+            ("Mon at 9:30", "Every day at 9:30", "Mon"),
+            ("Mon at 12:30", "Every day at 12:30", "Mon"),
+            ("Mon at 12:30", "Every day at 2:30", "Mon at 12:30"),
+            ("Mon at 2:30", "Every day at 12:30", "Mon at 2:30"),
+            ("Mon at 123:30", "at 123:30", "Mon at 123:30"),
+            ("at 9:30", " at 9:30", "at 9:30"),
+            ("Mon at 9:30", "at 9:30", "Mon at 9:30"),
+            ("😀 at 9:30", "😀 at 9:30", "😀"),
+            ("Mon at 09:30", "at 9:30", "Mon at 09:30"),
+            ("Mon at 9:3", "at 9:3", "Mon at 9:3"),
+            ("Mon at 9:30 ", "at 9:30 ", "Mon at 9:30 "),
+            ("", "", ""),
+        ];
+        for (next, when, said) in cases {
+            assert_eq!(
+                kit_coordinator_automation_card_untimed(next, when),
+                said,
+                "{next:?} under {when:?}"
+            );
+        }
     }
 
     #[test]

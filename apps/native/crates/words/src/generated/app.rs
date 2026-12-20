@@ -71,15 +71,15 @@ pub struct AppTaskGraph {
 }
 impl AppTaskGraph {
     pub fn review(&self, n: f64) -> String {
-        (self.review)(n)
+        crate::js::Whole::whole((self.review)(n))
     }
 
     pub fn later(&self, minutes: f64) -> String {
-        (self.later)(minutes)
+        crate::js::Whole::whole((self.later)(minutes))
     }
 
     pub fn added(&self, labels: &[&str]) -> String {
-        (self.added)(labels)
+        crate::js::Whole::whole((self.added)(labels))
     }
 }
 
@@ -134,20 +134,20 @@ pub struct AppTaskGraphOutcome {
 }
 impl AppTaskGraphOutcome {
     pub fn passed(&self, count: f64) -> String {
-        (self.passed)(count)
+        crate::js::Whole::whole((self.passed)(count))
     }
 
     pub fn findings(&self, n: f64) -> String {
-        (self.findings)(n)
+        crate::js::Whole::whole((self.findings)(n))
     }
 
     pub fn settled(&self, n: f64) -> String {
-        (self.settled)(n)
+        crate::js::Whole::whole((self.settled)(n))
     }
 
     /// Its pull request by name, as a draft or merged.
     pub fn change(&self, draft: bool, name: &str, merged: bool) -> String {
-        (self.change)(draft, name, merged)
+        crate::js::Whole::whole((self.change)(draft, name, merged))
     }
 }
 
@@ -171,7 +171,7 @@ pub struct AppTaskGraphFace {
 }
 impl AppTaskGraphFace {
     pub fn now(&self, took: Option<&str>) -> String {
-        (self.now)(took)
+        crate::js::Whole::whole((self.now)(took))
     }
 }
 
@@ -201,51 +201,51 @@ pub struct AppTaskWorkStep {
 }
 impl AppTaskWorkStep {
     pub fn whole(&self, name: &str, branch: &str, toward: Option<&str>) -> String {
-        (self.whole)(name, branch, toward)
+        crate::js::Whole::whole((self.whole)(name, branch, toward))
     }
 
     pub fn waits(&self, name: &str) -> String {
-        (self.waits)(name)
+        crate::js::Whole::whole((self.waits)(name))
     }
 
     /// A row on hover, after its stamp: which change or helper, and its branch.
     pub fn titled(&self, stamp: &str, name: &str, branch: &str) -> String {
-        (self.titled)(stamp, name, branch)
+        crate::js::Whole::whole((self.titled)(stamp, name, branch))
     }
 
     /// A helper's row: who it is, and where it works.
     pub fn helper_row<T>(&self, name: T, branch: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.helper_row)(slots.put(name), branch);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// A change shipped or merged, by name and branch.
     pub fn change_row<T>(&self, name: T, branch: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.change_row)(slots.put(name), slots.put(branch));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// A change kept together with another, onto its branch.
     pub fn joined_row<T>(&self, name: T, branch: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.joined_row)(slots.put(name), slots.put(branch));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// A change dropped: its branch is kept.
     pub fn dropped_row<T>(&self, name: T, branch: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.dropped_row)(slots.put(name), slots.put(branch));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// A change started: its branch, what it works toward where that isn't the task's, and what it waits for.
     pub fn new_row<T>(&self, name: T, branch: T, toward: Option<T>, waits: Option<&str>) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.new_row)(slots.put(name), slots.put(branch), toward.map(|item| slots.put(item)), waits);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -261,7 +261,7 @@ impl AppTaskTaskThread {
     pub fn started<T>(&self, title: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.started)(slots.put(title));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -281,7 +281,7 @@ pub struct AppTaskSmallChange {
 }
 impl AppTaskSmallChange {
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -300,32 +300,32 @@ impl AppTaskSmallChangeExplain {
     pub fn no_reviewer<T>(&self, lead: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.no_reviewer)(slots.put(lead));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn before_ship<T>(&self, lead: T, reviewer: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.before_ship)(slots.put(lead), slots.put(reviewer));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn full_task<T>(&self, reviewer: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.full_task)(slots.put(reviewer));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn no_review<T>(&self, lead: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.no_review)(slots.put(lead));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// `all`: whether everything the review finds comes back, or only something major.
     pub fn after<T>(&self, lead: T, reviewer: T, all: bool) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.after)(slots.put(lead), slots.put(reviewer), all);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -356,19 +356,19 @@ pub struct AppTaskReach {
 }
 impl AppTaskReach {
     pub fn reads(&self, author: &str) -> String {
-        (self.reads)(author)
+        crate::js::Whole::whole((self.reads)(author))
     }
 
     pub fn offline_means(&self, source: &str) -> String {
-        (self.offline_means)(source)
+        crate::js::Whole::whole((self.offline_means)(source))
     }
 
     pub fn posts_means(&self, source: &str) -> String {
-        (self.posts_means)(source)
+        crate::js::Whole::whole((self.posts_means)(source))
     }
 
     pub fn posts_itself_means(&self, source: &str) -> String {
-        (self.posts_itself_means)(source)
+        crate::js::Whole::whole((self.posts_itself_means)(source))
     }
 }
 
@@ -382,7 +382,7 @@ pub struct AppTaskReviewCard {
 impl AppTaskReviewCard {
     /// The pull request it reviews, by its number as its host writes it.
     pub fn key(&self, number: &str) -> String {
-        (self.key)(number)
+        crate::js::Whole::whole((self.key)(number))
     }
 }
 
@@ -399,12 +399,12 @@ pub struct AppTaskBehind {
 impl AppTaskBehind {
     /// What it listens to is only ever its pull requests, so the chip counts them as such.
     pub fn sources(&self, n: f64) -> String {
-        (self.sources)(n)
+        crate::js::Whole::whole((self.sources)(n))
     }
 
     /// What was heard, in a line: dana commented on PR #12, Checks passed on PR #12.
     pub fn heard(&self, from: Option<&str>, verb: &str, r#where: Option<&str>) -> String {
-        (self.heard)(from, verb, r#where)
+        crate::js::Whole::whole((self.heard)(from, verb, r#where))
     }
 }
 
@@ -421,7 +421,7 @@ pub struct AppTaskHelperWork {
 }
 impl AppTaskHelperWork {
     pub fn ran(&self, title: &str) -> String {
-        (self.ran)(title)
+        crate::js::Whole::whole((self.ran)(title))
     }
 }
 
@@ -434,7 +434,7 @@ pub struct AppTaskModelMove {
 }
 impl AppTaskModelMove {
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -453,12 +453,12 @@ pub struct AppTaskReports {
 impl AppTaskReports {
     /// A pull request the task opened, or a branch it pushed, where Althar's report doesn't say.
     pub fn opened(&self, name: &str) -> String {
-        (self.opened)(name)
+        crate::js::Whole::whole((self.opened)(name))
     }
 
     /// A review after a merge, in the same task: which pull request it read.
     pub fn after_merge(&self, words: &str) -> String {
-        (self.after_merge)(words)
+        crate::js::Whole::whole((self.after_merge)(words))
     }
 }
 
@@ -474,19 +474,19 @@ pub struct AppTaskReviewOutcomes {
 }
 impl AppTaskReviewOutcomes {
     pub fn fixed(&self, n: f64) -> String {
-        (self.fixed)(n)
+        crate::js::Whole::whole((self.fixed)(n))
     }
 
     pub fn declined(&self, n: f64) -> String {
-        (self.declined)(n)
+        crate::js::Whole::whole((self.declined)(n))
     }
 
     pub fn open(&self, n: f64) -> String {
-        (self.open)(n)
+        crate::js::Whole::whole((self.open)(n))
     }
 
     pub fn all(&self, outcomes: &[&str]) -> String {
-        (self.all)(outcomes)
+        crate::js::Whole::whole((self.all)(outcomes))
     }
 }
 
@@ -501,7 +501,7 @@ pub struct AppTaskStarted {
 impl AppTaskStarted {
     /// Where they stand, in a few words: working, merged.
     pub fn stands(&self, words: &[&str]) -> String {
-        (self.stands)(words)
+        crate::js::Whole::whole((self.stands)(words))
     }
 }
 
@@ -524,7 +524,7 @@ pub struct AppTaskBackgroundOutput {
 }
 impl AppTaskBackgroundOutput {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -557,18 +557,18 @@ pub struct AppTaskNotices {
 impl AppTaskNotices {
     /// The task ends on its branch because `host` isn't connected.
     pub fn ends_on_branch_host(&self, host: &str) -> String {
-        (self.ends_on_branch_host)(host)
+        crate::js::Whole::whole((self.ends_on_branch_host)(host))
     }
 
     /// How the pull request can still open, once `host` is connected.
     pub fn connect_host(&self, host: &str) -> String {
-        (self.connect_host)(host)
+        crate::js::Whole::whole((self.connect_host)(host))
     }
 
     /// The person's MCP servers a lead started without on `worker`, a computer of theirs that runs tasks (Settings ›
     /// Computers): one by its name, or how many. A quiet line, said once; `mcpWhy` says why for each.
     pub fn mcp_left_out(&self, count: f64, server: &str, worker: &str) -> String {
-        (self.mcp_left_out)(count, server, worker)
+        crate::js::Whole::whole((self.mcp_left_out)(count, server, worker))
     }
 }
 
@@ -585,22 +585,22 @@ pub struct AppTaskNoticesMcpWhy {
 impl AppTaskNoticesMcpWhy {
     /// The worker's release is older than the person's own servers running there.
     pub fn update(&self, server: &str, worker: &str) -> String {
-        (self.update)(server, worker)
+        crate::js::Whole::whole((self.update)(server, worker))
     }
 
     /// The program the server starts (`npx`, `docker`) isn't on the worker, and isn't one Althar installs there.
     pub fn missing(&self, server: &str, worker: &str, program: &str) -> String {
-        (self.missing)(server, worker, program)
+        crate::js::Whole::whole((self.missing)(server, worker, program))
     }
 
     /// The worker was asked for the program just now: it is still finding it, or installing it.
     pub fn checking(&self, server: &str, worker: &str, program: &str) -> String {
-        (self.checking)(server, worker, program)
+        crate::js::Whole::whole((self.checking)(server, worker, program))
     }
 
     /// A server at an address the workspace couldn't pass on to the worker.
     pub fn unreachable(&self, server: &str, worker: &str) -> String {
-        (self.unreachable)(server, worker)
+        crate::js::Whole::whole((self.unreachable)(server, worker))
     }
 }
 
@@ -640,23 +640,23 @@ impl AppTaskStuck {
     /// What went wrong, in a few words: the buttons under it are the ways on. `where` is the computer the agent runs on, by
     /// the window's name for it (this Mac, or the workspace's); `resets` is when a usage limit resets, as a time of day.
     pub fn what(&self, stuck: &Stuck<'_>, agent: &str, r#where: &str, resets: Option<&str>) -> String {
-        (self.what)(stuck, agent, r#where, resets)
+        crate::js::Whole::whole((self.what)(stuck, agent, r#where, resets))
     }
 
     /// What stops its agent on this computer, before the reason with its path as code (DEV-285).
     pub fn local<T>(&self, agent: &str, reason: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.local)(agent, slots.put(reason));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn reviewed(&self, rounds: f64) -> String {
-        (self.reviewed)(rounds)
+        crate::js::Whole::whole((self.reviewed)(rounds))
     }
 
     /// One provider within the agent refused its sign-in, not the agent: which, and for which model.
     pub fn refused(&self, provider: &str, model: &str) -> String {
-        (self.refused)(provider, model)
+        crate::js::Whole::whole((self.refused)(provider, model))
     }
 
     /// What Althar did before it asked.
@@ -666,7 +666,7 @@ impl AppTaskStuck {
 
     /// For the pull request, which Althar opens itself: what went wrong.
     pub fn publishing(&self, stuck: &Stuck<'_>) -> String {
-        (self.publishing)(stuck)
+        crate::js::Whole::whole((self.publishing)(stuck))
     }
 }
 
@@ -704,11 +704,11 @@ pub struct AppTaskStuckAgainSessionEnded {
 }
 impl AppTaskStuckAgainSessionEnded {
     pub fn again(&self, agent: &str) -> String {
-        (self.again)(agent)
+        crate::js::Whole::whole((self.again)(agent))
     }
 
     pub fn trying_again(&self, agent: &str) -> String {
-        (self.trying_again)(agent)
+        crate::js::Whole::whole((self.trying_again)(agent))
     }
 }
 
@@ -720,11 +720,11 @@ pub struct AppTaskStuckAgainOverBudget {
 }
 impl AppTaskStuckAgainOverBudget {
     pub fn again(&self, agent: &str) -> String {
-        (self.again)(agent)
+        crate::js::Whole::whole((self.again)(agent))
     }
 
     pub fn trying_again(&self, agent: &str) -> String {
-        (self.trying_again)(agent)
+        crate::js::Whole::whole((self.trying_again)(agent))
     }
 }
 
@@ -736,11 +736,11 @@ pub struct AppTaskStuckAgainRestarted {
 }
 impl AppTaskStuckAgainRestarted {
     pub fn again(&self, agent: &str) -> String {
-        (self.again)(agent)
+        crate::js::Whole::whole((self.again)(agent))
     }
 
     pub fn trying_again(&self, agent: &str) -> String {
-        (self.trying_again)(agent)
+        crate::js::Whole::whole((self.trying_again)(agent))
     }
 }
 
@@ -758,11 +758,11 @@ pub struct AppTaskStuckFix {
 }
 impl AppTaskStuckFix {
     pub fn provider(&self, provider: &str) -> String {
-        (self.provider)(provider)
+        crate::js::Whole::whole((self.provider)(provider))
     }
 
     pub fn worker(&self, name: &str) -> String {
-        (self.worker)(name)
+        crate::js::Whole::whole((self.worker)(name))
     }
 }
 
@@ -808,11 +808,11 @@ pub struct AppTaskStuckOut {
 }
 impl AppTaskStuckOut {
     pub fn again(&self, agent: &str) -> String {
-        (self.again)(agent)
+        crate::js::Whole::whole((self.again)(agent))
     }
 
     pub fn trying_again(&self, agent: &str) -> String {
-        (self.trying_again)(agent)
+        crate::js::Whole::whole((self.trying_again)(agent))
     }
 }
 
@@ -843,7 +843,7 @@ pub struct AppTaskStuckReview {
 }
 impl AppTaskStuckReview {
     pub fn retried(&self, agent: &str) -> String {
-        (self.retried)(agent)
+        crate::js::Whole::whole((self.retried)(agent))
     }
 }
 
@@ -863,21 +863,21 @@ pub struct AppTaskLimit {
 }
 impl AppTaskLimit {
     pub fn what(&self, agent: &str, resets: Option<&str>, left: Option<f64>) -> String {
-        (self.what)(agent, resets, left)
+        crate::js::Whole::whole((self.what)(agent, resets, left))
     }
 
     /// Held for the reset on its own: whose limit, and until when.
     pub fn held(&self, agent: &str, at: &str, left: Option<f64>) -> String {
-        (self.held)(agent, at, left)
+        crate::js::Whole::whole((self.held)(agent, at, left))
     }
 
     pub fn out(&self, at: &str) -> String {
-        (self.out)(at)
+        crate::js::Whole::whole((self.out)(at))
     }
 
     /// Whose limit it is, where its agent has several accounts.
     pub fn account(&self, agent: &str, account: &str) -> String {
-        (self.account)(agent, account)
+        crate::js::Whole::whole((self.account)(agent, account))
     }
 }
 
@@ -893,7 +893,7 @@ pub struct AppTaskPermission {
 impl AppTaskPermission {
     /// Under a card the project always asks about, whatever else would answer.
     pub fn held(&self, project: &str) -> String {
-        (self.held)(project)
+        crate::js::Whole::whole((self.held)(project))
     }
 }
 
@@ -952,125 +952,125 @@ pub struct AppTaskOutputs {
 impl AppTaskOutputs {
     /// Over what it is: a change, or what another task made.
     pub fn story(&self, change: bool) -> String {
-        (self.story)(change)
+        crate::js::Whole::whole((self.story)(change))
     }
 
     /// Work with no pull request, its host not connected: what connecting it gives, beside the button that does.
     pub fn connect_first(&self, host: &str) -> String {
-        (self.connect_first)(host)
+        crate::js::Whole::whole((self.connect_first)(host))
     }
 
     pub fn connect_ship(&self, host: &str) -> String {
-        (self.connect_ship)(host)
+        crate::js::Whole::whole((self.connect_ship)(host))
     }
 
     pub fn connect(&self, host: &str) -> String {
-        (self.connect)(host)
+        crate::js::Whole::whole((self.connect)(host))
     }
 
     /// Work with no pull request, where Althar can tell no code host for it: why it can only merge here or push, by its remote.
     pub fn no_host(&self, remote: Option<&str>) -> String {
-        (self.no_host)(remote)
+        crate::js::Whole::whole((self.no_host)(remote))
     }
 
     pub fn closed(&self, change: &Named<'_>, host: &str) -> String {
-        (self.closed)(change, host)
+        crate::js::Whole::whole((self.closed)(change, host))
     }
 
     pub fn accept(&self, n: f64) -> String {
-        (self.accept)(n)
+        crate::js::Whole::whole((self.accept)(n))
     }
 
     /// In a task of several, what is left of it once some merged: by name.
     pub fn accept_left(&self, names: &[&str]) -> String {
-        (self.accept_left)(names)
+        crate::js::Whole::whole((self.accept_left)(names))
     }
 
     /// Only the first of those left, the one the others build on.
     pub fn merge_only(&self, repository: &str) -> String {
-        (self.merge_only)(repository)
+        crate::js::Whole::whole((self.merge_only)(repository))
     }
 
     pub fn merge_without_queue(&self, repository: &str) -> String {
-        (self.merge_without_queue)(repository)
+        crate::js::Whole::whole((self.merge_without_queue)(repository))
     }
 
     pub fn mark_ready_in(&self, repository: &str) -> String {
-        (self.mark_ready_in)(repository)
+        crate::js::Whole::whole((self.mark_ready_in)(repository))
     }
 
     /// Every draft of a task of several, or as many as are drafts where others aren't.
     pub fn mark_all_ready(&self, n: f64, all: bool) -> String {
-        (self.mark_all_ready)(n, all)
+        crate::js::Whole::whole((self.mark_all_ready)(n, all))
     }
 
     /// One of the task's earlier pull requests, before its latest: merged or closed. In a task of several repositories, by its own.
     pub fn earlier(&self, change: &AppTaskOutputsEarlierChange<'_>, host: &str, repository: Option<&str>) -> String {
-        (self.earlier)(change, host, repository)
+        crate::js::Whole::whole((self.earlier)(change, host, repository))
     }
 
     /// In a task of several repositories, by none: they may be in a repository that has had no pull request yet.
     pub fn unshipped(&self, n: f64, change: Option<&Named<'_>>) -> String {
-        (self.unshipped)(n, change)
+        crate::js::Whole::whole((self.unshipped)(n, change))
     }
 
     pub fn push(&self, n: f64) -> String {
-        (self.push)(n)
+        crate::js::Whole::whole((self.push)(n))
     }
 
     pub fn push_to(&self, n: f64, repository: &str) -> String {
-        (self.push_to)(n, repository)
+        crate::js::Whole::whole((self.push_to)(n, repository))
     }
 
     /// Beside the commits its remote doesn't have: its branch, pushed alone, with the person's own git.
     pub fn push_branch(&self, remote: &str) -> String {
-        (self.push_branch)(remote)
+        crate::js::Whole::whole((self.push_branch)(remote))
     }
 
     /// The remotes of several repositories, by name, in that press.
     pub fn remotes(&self, names: &[&str]) -> String {
-        (self.remotes)(names)
+        crate::js::Whole::whole((self.remotes)(names))
     }
 
     pub fn open_on(&self, host: &str) -> String {
-        (self.open_on)(host)
+        crate::js::Whole::whole((self.open_on)(host))
     }
 
     /// A pull request's own link on its card, read out.
     pub fn open_on_host(&self, name: &str, host: &str) -> String {
-        (self.open_on_host)(name, host)
+        crate::js::Whole::whole((self.open_on_host)(name, host))
     }
 
     /// Where merging here conflicts: in a task of several, the repository's branch, else the branch alone.
     pub fn conflicts(&self, repository: Option<&str>, branch: &str, files: &[&str]) -> String {
-        (self.conflicts)(repository, branch, files)
+        crate::js::Whole::whole((self.conflicts)(repository, branch, files))
     }
 
     /// Merging here stays on the computer the task is on (this Mac, or its home): the button says so, under what isn't pushed.
     pub fn merge_here(&self, label: &str, r#where: &str) -> String {
-        (self.merge_here)(label, r#where)
+        crate::js::Whole::whole((self.merge_here)(label, r#where))
     }
 
     /// Merged and pushed, with nothing left between it and its base: said in a line.
     pub fn merged_all(&self, merged: &[Merged<'_>], r#where: &str) -> String {
-        (self.merged_all)(merged, r#where)
+        crate::js::Whole::whole((self.merged_all)(merged, r#where))
     }
 
     /// Merged here: whether its remote has it yet.
     pub fn merged(&self, merged: &[Merged<'_>], r#where: &str) -> String {
-        (self.merged)(merged, r#where)
+        crate::js::Whole::whole((self.merged)(merged, r#where))
     }
 
     pub fn push_here(&self, merged: &[Merged<'_>]) -> String {
-        (self.push_here)(merged)
+        crate::js::Whole::whole((self.push_here)(merged))
     }
 
     pub fn new_on(&self, thing: &str, host: &str) -> String {
-        (self.new_on)(thing, host)
+        crate::js::Whole::whole((self.new_on)(thing, host))
     }
 
     pub fn connect_for(&self, host: &str) -> String {
-        (self.connect_for)(host)
+        crate::js::Whole::whole((self.connect_for)(host))
     }
 }
 
@@ -1102,21 +1102,21 @@ pub struct AppTaskShipControl {
 }
 impl AppTaskShipControl {
     pub fn commits(&self, n: f64) -> String {
-        (self.commits)(n)
+        crate::js::Whole::whole((self.commits)(n))
     }
 
     pub fn pushing(&self, commits: &str) -> String {
-        (self.pushing)(commits)
+        crate::js::Whole::whole((self.pushing)(commits))
     }
 
     /// Its pull request in the merge queue, which locks its branch: Ship takes it out before it pushes.
     pub fn queued(&self, pr: &str) -> String {
-        (self.queued)(pr)
+        crate::js::Whole::whole((self.queued)(pr))
     }
 
     /// Its pull request waiting to merge once its checks pass: new commits call that merge off.
     pub fn merge_waits(&self, pr: &str) -> String {
-        (self.merge_waits)(pr)
+        crate::js::Whole::whole((self.merge_waits)(pr))
     }
 }
 
@@ -1134,11 +1134,11 @@ pub struct AppTaskNoOutputs {
 }
 impl AppTaskNoOutputs {
     pub fn working(&self, lead: &str) -> String {
-        (self.working)(lead)
+        crate::js::Whole::whole((self.working)(lead))
     }
 
     pub fn stopped(&self, lead: &str) -> String {
-        (self.stopped)(lead)
+        crate::js::Whole::whole((self.stopped)(lead))
     }
 }
 
@@ -1153,12 +1153,12 @@ pub struct AppTaskScreenshots {
 impl AppTaskScreenshots {
     /// A pull request by name, as the line and the button say it: PR #142.
     pub fn named(&self, change: &Named<'_>) -> String {
-        (self.named)(change)
+        crate::js::Whole::whole((self.named)(change))
     }
 
     /// Where the screenshots go, in the sheet: a comment on kestrel/api #142.
     pub fn destination(&self, change: &AppTaskScreenshotsDestinationChange<'_>) -> String {
-        (self.destination)(change)
+        crate::js::Whole::whole((self.destination)(change))
     }
 }
 
@@ -1252,105 +1252,105 @@ pub struct AppTaskParts {
 impl AppTaskParts {
     /// A task on a worker: its files, as they are there, copied into a folder the person picks.
     pub fn copy_worker(&self, computer: &str) -> String {
-        (self.copy_worker)(computer)
+        crate::js::Whole::whole((self.copy_worker)(computer))
     }
 
     /// A helper its lead started, at work on one of its changes (ADR-087).
     pub fn helper(&self, name: &str) -> String {
-        (self.helper)(name)
+        crate::js::Whole::whole((self.helper)(name))
     }
 
     pub fn helper_on(&self, change: Option<&str>, model: &str) -> String {
-        (self.helper_on)(change, model)
+        crate::js::Whole::whole((self.helper_on)(change, model))
     }
 
     /// What working toward another branch does, said for this task as its runtime decides it: an open pull request it
     /// follows can't change its history, so its commits go to a fresh branch and a new pull request; without one, its
     /// branch is rebased onto it. A task with some repositories of each says both.
     pub fn toward_note(&self, open: &str) -> String {
-        (self.toward_note)(open)
+        crate::js::Whole::whole((self.toward_note)(open))
     }
 
     pub fn files(&self, n: f64) -> String {
-        (self.files)(n)
+        crate::js::Whole::whole((self.files)(n))
     }
 
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 
     /// In the worktree's footer, the editor by its name, with the outside mark: VS Code ↗.
     pub fn open_in(&self, editor: &str) -> String {
-        (self.open_in)(editor)
+        crate::js::Whole::whole((self.open_in)(editor))
     }
 
     pub fn uncommitted(&self, n: f64) -> String {
-        (self.uncommitted)(n)
+        crate::js::Whole::whole((self.uncommitted)(n))
     }
 
     /// Only the checks its host requires fail it; an optional one's failure is said after, quietly (#1117).
     pub fn checks_said(&self, checks: &Checks<'_>, counted: &Failures<'_>) -> String {
-        (self.checks_said)(checks, counted)
+        crate::js::Whole::whole((self.checks_said)(checks, counted))
     }
 
     /// Where a pull request stands, and how its checks do.
     pub fn stands(&self, change: &AppTaskPartsStandsChange<'_>, standing: Option<&str>, counted: &AppTaskPartsStandsCounted<'_>) -> String {
-        (self.stands)(change, standing, counted)
+        crate::js::Whole::whole((self.stands)(change, standing, counted))
     }
 
     /// A change that waits for another of the task's to merge, without building on its code.
     pub fn waits_for(&self, name: &str) -> String {
-        (self.waits_for)(name)
+        crate::js::Whole::whole((self.waits_for)(name))
     }
 
     /// Merge on a change stacked on another's open pull request: the one below first.
     pub fn merge_through(&self, below: &str, short: &str) -> String {
-        (self.merge_through)(below, short)
+        crate::js::Whole::whole((self.merge_through)(below, short))
     }
 
     pub fn on_host(&self, host: &str) -> String {
-        (self.on_host)(host)
+        crate::js::Whole::whole((self.on_host)(host))
     }
 
     /// Sent to the lead as the person's own message: the checks that fail, on which pull request.
     pub fn fix_ask(&self, names: &[&str], short: &str) -> String {
-        (self.fix_ask)(names, short)
+        crate::js::Whole::whole((self.fix_ask)(names, short))
     }
 
     pub fn findings(&self, n: f64) -> String {
-        (self.findings)(n)
+        crate::js::Whole::whole((self.findings)(n))
     }
 
     pub fn post_on(&self, short: &str) -> String {
-        (self.post_on)(short)
+        crate::js::Whole::whole((self.post_on)(short))
     }
 
     pub fn in_tracker(&self, tracker: &str) -> String {
-        (self.in_tracker)(tracker)
+        crate::js::Whole::whole((self.in_tracker)(tracker))
     }
 
     pub fn running_on(&self, worker: &str) -> String {
-        (self.running_on)(worker)
+        crate::js::Whole::whole((self.running_on)(worker))
     }
 
     pub fn shots(&self, n: f64) -> String {
-        (self.shots)(n)
+        crate::js::Whole::whole((self.shots)(n))
     }
 
     pub fn draft_note(&self, branch: &str) -> String {
-        (self.draft_note)(branch)
+        crate::js::Whole::whole((self.draft_note)(branch))
     }
 
     pub fn review_ask(&self, pr: &str) -> String {
-        (self.review_ask)(pr)
+        crate::js::Whole::whole((self.review_ask)(pr))
     }
 
     pub fn issue_ask(&self, issue: &str) -> String {
-        (self.issue_ask)(issue)
+        crate::js::Whole::whole((self.issue_ask)(issue))
     }
 
     pub fn page_ask(&self, url: &str) -> String {
-        (self.page_ask)(url)
+        crate::js::Whole::whole((self.page_ask)(url))
     }
 }
 
@@ -1465,43 +1465,43 @@ pub struct AppTaskView {
 impl AppTaskView {
     /// Dictation carried once the person leaves the task: whose it is, and putting another thread's here.
     pub fn carried_to(&self, task: &str) -> String {
-        (self.carried_to)(task)
+        crate::js::Whole::whole((self.carried_to)(task))
     }
 
     pub fn placeholder(&self, lead: &str) -> String {
-        (self.placeholder)(lead)
+        crate::js::Whole::whole((self.placeholder)(lead))
     }
 
     /// Another agent's model, picked: nothing happens until the person says something.
     pub fn handing_over(&self, to: &str, from: &str) -> String {
-        (self.handing_over)(to, from)
+        crate::js::Whole::whole((self.handing_over)(to, from))
     }
 
     /// A conflict with its default branch Althar didn't ask its lead to resolve, and why; the button asks it anyway (ADR-030).
     pub fn conflict_unsent(&self, why: &str) -> String {
-        (self.conflict_unsent)(why)
+        crate::js::Whole::whole((self.conflict_unsent)(why))
     }
 
     /// Althar couldn't look for a conflict here, whatever its host says, and why; the button looks again, fetching anew.
     pub fn conflict_unchecked(&self, why: &str) -> String {
-        (self.conflict_unchecked)(why)
+        crate::js::Whole::whole((self.conflict_unchecked)(why))
     }
 
     pub fn keep(&self, from: &str) -> String {
-        (self.keep)(from)
+        crate::js::Whole::whole((self.keep)(from))
     }
 
     /// What the lead is asked when merging its branch here conflicts: in each repository, the branch it merges into and where.
     pub fn resolve(&self, conflicts: &[AppTaskViewResolveConflictsItem<'_>]) -> String {
-        (self.resolve)(conflicts)
+        crate::js::Whole::whole((self.resolve)(conflicts))
     }
 
     pub fn file_all(&self, count: f64) -> String {
-        (self.file_all)(count)
+        crate::js::Whole::whole((self.file_all)(count))
     }
 
     pub fn files(&self, count: f64) -> String {
-        (self.files)(count)
+        crate::js::Whole::whole((self.files)(count))
     }
 }
 
@@ -1533,16 +1533,16 @@ pub struct AppTaskUseTask {
 impl AppTaskUseTask {
     /// A pull request that was to close as the task was abandoned.
     pub fn still_open(&self, name: &str, why: &str) -> String {
-        (self.still_open)(name, why)
+        crate::js::Whole::whole((self.still_open)(name, why))
     }
 
     pub fn branch_kept(&self, name: &str, why: &str) -> String {
-        (self.branch_kept)(name, why)
+        crate::js::Whole::whole((self.branch_kept)(name, why))
     }
 
     /// What File all says of the drafts it left as they changed since the person looked, by their titles, and whether others were filed.
     pub fn changed(&self, titles: &[&str], others: bool) -> String {
-        (self.changed)(titles, others)
+        crate::js::Whole::whole((self.changed)(titles, others))
     }
 }
 
@@ -1580,11 +1580,11 @@ pub struct AppTaskTeam {
 impl AppTaskTeam {
     /// The team in a line, at the head of a row's menu: Opus 5.5 · High, GPT-6.1 Sol reviews.
     pub fn team(&self, lead: &str, review: Option<&str>) -> String {
-        (self.team)(lead, review)
+        crate::js::Whole::whole((self.team)(lead, review))
     }
 
     pub fn reviews(&self, name: &str) -> String {
-        (self.reviews)(name)
+        crate::js::Whole::whole((self.reviews)(name))
     }
 }
 
@@ -1668,71 +1668,71 @@ pub struct AppConversationAgents {
 impl AppConversationAgents {
     /// A quiet wait on something outside: why, when it was last checked (null: not yet), when next, and what failed.
     pub fn external_wait(&self, reason: &str, last_checked: Option<&str>, next_check: &str, error: Option<&str>) -> String {
-        (self.external_wait)(reason, last_checked, next_check, error)
+        crate::js::Whole::whole((self.external_wait)(reason, last_checked, next_check, error))
     }
 
     /// What stops the agent on this computer, as the runtime says it.
     pub fn cant_start(&self, why: &str) -> String {
-        (self.cant_start)(why)
+        crate::js::Whole::whole((self.cant_start)(why))
     }
 
     pub fn trying_again(&self, service: &str, at: &str) -> String {
-        (self.trying_again)(service, at)
+        crate::js::Whole::whole((self.trying_again)(service, at))
     }
 
     /// Work waiting for a free agent on this computer: how many are busy, and how many run at a time.
     pub fn queued(&self, busy: f64, at_once: f64) -> String {
-        (self.queued)(busy, at_once)
+        crate::js::Whole::whole((self.queued)(busy, at_once))
     }
 
     pub fn busy(&self, busy: f64, at_once: f64) -> String {
-        (self.busy)(busy, at_once)
+        crate::js::Whole::whole((self.busy)(busy, at_once))
     }
 
     /// Work placed on a worker waits for it.
     pub fn waits_for_worker(&self, worker: &str) -> String {
-        (self.waits_for_worker)(worker)
+        crate::js::Whole::whole((self.waits_for_worker)(worker))
     }
 
     pub fn waits_for_busy_worker(&self, worker: &str, busy: f64, at_once: f64) -> String {
-        (self.waits_for_busy_worker)(worker, busy, at_once)
+        crate::js::Whole::whole((self.waits_for_busy_worker)(worker, busy, at_once))
     }
 
     /// Why a task is held back, on hover. `where` is this computer (This Mac); `until` is what frees it up.
     pub fn held_why(&self, r#where: &str, at_once: f64, configured: Option<f64>, until: &str) -> String {
-        (self.held_why)(r#where, at_once, configured, until)
+        crate::js::Whole::whole((self.held_why)(r#where, at_once, configured, until))
     }
 
     pub fn at_once(&self, at_once: f64) -> String {
-        (self.at_once)(at_once)
+        crate::js::Whole::whole((self.at_once)(at_once))
     }
 
     pub fn at_once_of(&self, at_once: f64, configured: f64) -> String {
-        (self.at_once_of)(at_once, configured)
+        crate::js::Whole::whole((self.at_once_of)(at_once, configured))
     }
 
     /// Where a task stands in its project's line.
     pub fn in_line(&self, place: f64) -> String {
-        (self.in_line)(place)
+        crate::js::Whole::whole((self.in_line)(place))
     }
 
     /// The same, on the chip over its composer; Up next is the board's line.
     pub fn up_next(&self, place: f64) -> String {
-        (self.up_next)(place)
+        crate::js::Whole::whole((self.up_next)(place))
     }
 
     /// A task holding an agent only by what it left running, by name (one or two), else how many commands.
     pub fn left_running(&self, title: &str, names: &[&str]) -> String {
-        (self.left_running)(title, names)
+        crate::js::Whole::whole((self.left_running)(title, names))
     }
 
     /// A task holding more than one agent.
     pub fn holding(&self, title: &str, count: f64) -> String {
-        (self.holding)(title, count)
+        crate::js::Whole::whole((self.holding)(title, count))
     }
 
     pub fn queued_count(&self, n: f64) -> String {
-        (self.queued_count)(n)
+        crate::js::Whole::whole((self.queued_count)(n))
     }
 }
 
@@ -1748,19 +1748,19 @@ pub struct AppConversationAgentsWaitsFor {
 }
 impl AppConversationAgentsWaitsFor {
     pub fn alone(&self, agent: &str, at: &str) -> String {
-        (self.alone)(agent, at)
+        crate::js::Whole::whole((self.alone)(agent, at))
     }
 
     pub fn review(&self, agent: &str, at: &str) -> String {
-        (self.review)(agent, at)
+        crate::js::Whole::whole((self.review)(agent, at))
     }
 
     pub fn settle(&self, agent: &str, at: &str) -> String {
-        (self.settle)(agent, at)
+        crate::js::Whole::whole((self.settle)(agent, at))
     }
 
     pub fn work(&self, agent: &str, at: &str) -> String {
-        (self.work)(agent, at)
+        crate::js::Whole::whole((self.work)(agent, at))
     }
 }
 
@@ -1776,19 +1776,19 @@ pub struct AppConversationAgentsOutOfUsage {
 }
 impl AppConversationAgentsOutOfUsage {
     pub fn alone(&self, agent: &str, at: &str) -> String {
-        (self.alone)(agent, at)
+        crate::js::Whole::whole((self.alone)(agent, at))
     }
 
     pub fn review(&self, agent: &str, at: &str) -> String {
-        (self.review)(agent, at)
+        crate::js::Whole::whole((self.review)(agent, at))
     }
 
     pub fn settle(&self, agent: &str, at: &str) -> String {
-        (self.settle)(agent, at)
+        crate::js::Whole::whole((self.settle)(agent, at))
     }
 
     pub fn work(&self, agent: &str, at: &str) -> String {
-        (self.work)(agent, at)
+        crate::js::Whole::whole((self.work)(agent, at))
     }
 }
 
@@ -1803,15 +1803,15 @@ pub struct AppConversationAgentsQueuedOf {
 }
 impl AppConversationAgentsQueuedOf {
     pub fn for_worker(&self, n: f64, worker: &str) -> String {
-        (self.for_worker)(n, worker)
+        crate::js::Whole::whole((self.for_worker)(n, worker))
     }
 
     pub fn held_back(&self, n: f64, until: &str) -> String {
-        (self.held_back)(n, until)
+        crate::js::Whole::whole((self.held_back)(n, until))
     }
 
     pub fn busy(&self, n: f64, busy: f64, at_once: f64) -> String {
-        (self.busy)(n, busy, at_once)
+        crate::js::Whole::whole((self.busy)(n, busy, at_once))
     }
 }
 
@@ -1833,16 +1833,16 @@ impl AppConversationModels {
 
     /// How a model is reached, on hover.
     pub fn via(&self, agent: &str) -> String {
-        (self.via)(agent)
+        crate::js::Whole::whole((self.via)(agent))
     }
 
     pub fn via_account(&self, agent: &str, account: &str) -> String {
-        (self.via_account)(agent, account)
+        crate::js::Whole::whole((self.via_account)(agent, account))
     }
 
     /// The account added to how a model is reached, already said as `via …`.
     pub fn with_account(&self, via: &str, account: &str) -> String {
-        (self.with_account)(via, account)
+        crate::js::Whole::whole((self.with_account)(via, account))
     }
 }
 
@@ -1856,11 +1856,11 @@ pub struct AppConversationModelChoice {
 }
 impl AppConversationModelChoice {
     pub fn not_kept(&self, model: &str, effort: &str) -> String {
-        (self.not_kept)(model, effort)
+        crate::js::Whole::whole((self.not_kept)(model, effort))
     }
 
     pub fn not_switched(&self, model: &str, off: bool) -> String {
-        (self.not_switched)(model, off)
+        crate::js::Whole::whole((self.not_switched)(model, off))
     }
 }
 
@@ -1884,11 +1884,11 @@ pub struct AppConversationUsePicks {
 }
 impl AppConversationUsePicks {
     pub fn commands(&self, agent: &str) -> String {
-        (self.commands)(agent)
+        crate::js::Whole::whole((self.commands)(agent))
     }
 
     pub fn not_started(&self, agent: &str) -> String {
-        (self.not_started)(agent)
+        crate::js::Whole::whole((self.not_started)(agent))
     }
 }
 
@@ -1935,19 +1935,19 @@ pub struct AppConversationComposerCommandsGoal {
 }
 impl AppConversationComposerCommandsGoal {
     pub fn takes(&self, set: bool) -> String {
-        (self.takes)(set)
+        crate::js::Whole::whole((self.takes)(set))
     }
 
     pub fn what(&self, turns: f64) -> String {
-        (self.what)(turns)
+        crate::js::Whole::whole((self.what)(turns))
     }
 
     pub fn turns(&self, status: &str, rounds: f64, limit: f64) -> String {
-        (self.turns)(status, rounds, limit)
+        crate::js::Whole::whole((self.turns)(status, rounds, limit))
     }
 
     pub fn task_what(&self, turns: f64) -> String {
-        (self.task_what)(turns)
+        crate::js::Whole::whole((self.task_what)(turns))
     }
 }
 
@@ -1971,7 +1971,7 @@ pub struct AppConversationComposerCommandsModel {
 }
 impl AppConversationComposerCommandsModel {
     pub fn does(&self, owner: &str) -> String {
-        (self.does)(owner)
+        crate::js::Whole::whole((self.does)(owner))
     }
 }
 
@@ -1983,7 +1983,7 @@ pub struct AppConversationComposerCommandsCompact {
 }
 impl AppConversationComposerCommandsCompact {
     pub fn full(&self, percent: f64) -> String {
-        (self.full)(percent)
+        crate::js::Whole::whole((self.full)(percent))
     }
 }
 
@@ -1994,7 +1994,7 @@ pub struct AppConversationComposerCommandsInterrupt {
 }
 impl AppConversationComposerCommandsInterrupt {
     pub fn does(&self, owner: &str) -> String {
-        (self.does)(owner)
+        crate::js::Whole::whole((self.does)(owner))
     }
 }
 
@@ -2014,7 +2014,7 @@ pub struct AppConversationComposerCommandsRun {
 }
 impl AppConversationComposerCommandsRun {
     pub fn own(&self, repository: &str) -> String {
-        (self.own)(repository)
+        crate::js::Whole::whole((self.own)(repository))
     }
 }
 
@@ -2026,11 +2026,11 @@ pub struct AppConversationComposerCommandsShip {
 }
 impl AppConversationComposerCommandsShip {
     pub fn does(&self, reviewed: bool) -> String {
-        (self.does)(reviewed)
+        crate::js::Whole::whole((self.does)(reviewed))
     }
 
     pub fn commits(&self, n: f64) -> String {
-        (self.commits)(n)
+        crate::js::Whole::whole((self.commits)(n))
     }
 }
 
@@ -2089,7 +2089,7 @@ impl AppConversationHelpMeFix {
     /// `name` is the run's, null where it is only its command; `code` its exit code, where known; `tail` the end of its
     /// output, null where none is kept, and then `last`, the last line it printed, where known.
     pub fn prompt(&self, run: &AppConversationHelpMeFixPromptRun<'_>) -> String {
-        (self.prompt)(run)
+        crate::js::Whole::whole((self.prompt)(run))
     }
 }
 
@@ -2102,7 +2102,7 @@ pub struct AppConversationPlanIt {
 }
 impl AppConversationPlanIt {
     pub fn message(&self, title: &str, slug: &str) -> String {
-        (self.message)(title, slug)
+        crate::js::Whole::whole((self.message)(title, slug))
     }
 }
 
@@ -2145,45 +2145,45 @@ pub struct AppConversationComments {
 }
 impl AppConversationComments {
     pub fn at(&self, address: &str, size: &str) -> String {
-        (self.at)(address, size)
+        crate::js::Whole::whole((self.at)(address, size))
     }
 
     /// What the lead reads before them.
     pub fn heading(&self, count: f64) -> String {
-        (self.heading)(count)
+        crate::js::Whole::whole((self.heading)(count))
     }
 
     /// What the lead reads before them, where some are on canvases.
     pub fn heading_canvas(&self, count: f64) -> String {
-        (self.heading_canvas)(count)
+        crate::js::Whole::whole((self.heading_canvas)(count))
     }
 
     pub fn canvas_line(&self, name: &str, version: f64, place: &str) -> String {
-        (self.canvas_line)(name, version, place)
+        crate::js::Whole::whole((self.canvas_line)(name, version, place))
     }
 
     pub fn canvas_version(&self, name: &str, version: f64) -> String {
-        (self.canvas_version)(name, version)
+        crate::js::Whole::whole((self.canvas_version)(name, version))
     }
 
     pub fn on_board(&self, label: &str, board: &str) -> String {
-        (self.on_board)(label, board)
+        crate::js::Whole::whole((self.on_board)(label, board))
     }
 
     pub fn board_line(&self, board: &str, page: Option<&str>, size: &str) -> String {
-        (self.board_line)(board, page, size)
+        crate::js::Whole::whole((self.board_line)(board, page, size))
     }
 
     pub fn board_of(&self, board: &str, page: Option<&str>) -> String {
-        (self.board_of)(board, page)
+        crate::js::Whole::whole((self.board_of)(board, page))
     }
 
     pub fn page_line(&self, address: &str, size: &str, device: Option<&str>) -> String {
-        (self.page_line)(address, size, device)
+        crate::js::Whole::whole((self.page_line)(address, size, device))
     }
 
     pub fn picture_line(&self, n: f64) -> String {
-        (self.picture_line)(n)
+        crate::js::Whole::whole((self.picture_line)(n))
     }
 }
 
@@ -2219,28 +2219,28 @@ pub struct AppConversationDictationText {
 }
 impl AppConversationDictationText {
     pub fn absent(&self, name: &str, here: &str, size: &str) -> String {
-        (self.absent)(name, here, size)
+        crate::js::Whole::whole((self.absent)(name, here, size))
     }
 
     pub fn partial(&self, name: &str, here: &str, on_disk: &str, size: &str) -> String {
-        (self.partial)(name, here, on_disk, size)
+        crate::js::Whole::whole((self.partial)(name, here, on_disk, size))
     }
 
     pub fn gigabytes(&self, gb: f64) -> String {
-        (self.gigabytes)(gb)
+        crate::js::Whole::whole((self.gigabytes)(gb))
     }
 
     pub fn megabytes(&self, mb: f64) -> String {
-        (self.megabytes)(mb)
+        crate::js::Whole::whole((self.megabytes)(mb))
     }
 
     /// How long a download has left.
     pub fn about_seconds(&self, seconds: f64) -> String {
-        (self.about_seconds)(seconds)
+        crate::js::Whole::whole((self.about_seconds)(seconds))
     }
 
     pub fn about_minutes(&self, minutes: f64) -> String {
-        (self.about_minutes)(minutes)
+        crate::js::Whole::whole((self.about_minutes)(minutes))
     }
 }
 
@@ -2289,11 +2289,11 @@ pub struct AppConversationOpenIn {
 impl AppConversationOpenIn {
     /// The system's file manager shows a file; an editor opens it.
     pub fn show_in(&self, name: &str) -> String {
-        (self.show_in)(name)
+        crate::js::Whole::whole((self.show_in)(name))
     }
 
     pub fn open_in(&self, name: &str) -> String {
-        (self.open_in)(name)
+        crate::js::Whole::whole((self.open_in)(name))
     }
 }
 
@@ -2349,21 +2349,21 @@ pub struct AppConversationThread {
 impl AppConversationThread {
     /// A web search's row, while it runs or where it didn't go through: what it searched for.
     pub fn web(&self, query: &str) -> String {
-        (self.web)(query)
+        crate::js::Whole::whole((self.web)(query))
     }
 
     /// The skills a row names.
     pub fn skill_names(&self, names: &[&str]) -> String {
-        (self.skill_names)(names)
+        crate::js::Whole::whole((self.skill_names)(names))
     }
 
     /// A running turn's one line: the verb of what it runs, and what it runs it on.
     pub fn doing(&self, verb: &str, target: &str) -> String {
-        (self.doing)(verb, target)
+        crate::js::Whole::whole((self.doing)(verb, target))
     }
 
     pub fn refused_why(&self, who: &str, why: &str) -> String {
-        (self.refused_why)(who, why)
+        crate::js::Whole::whole((self.refused_why)(who, why))
     }
 }
 
@@ -2565,40 +2565,40 @@ pub struct AppConversationThreadBlocks {
 impl AppConversationThreadBlocks {
     /// Under a call the person's own rule refused: what the lead was told, and the way to the rules.
     pub fn refused(&self, words: &str) -> String {
-        (self.refused)(words)
+        crate::js::Whole::whole((self.refused)(words))
     }
 
     pub fn read_skill(&self, names: &[&str]) -> String {
-        (self.read_skill)(names)
+        crate::js::Whole::whole((self.read_skill)(names))
     }
 
     /// A sub-agent's row, after what it was asked: its kind, where the agent says, and how many calls it has made.
     pub fn sub_agent(&self, r#type: Option<&str>, calls: f64) -> String {
-        (self.sub_agent)(r#type, calls)
+        crate::js::Whole::whole((self.sub_agent)(r#type, calls))
     }
 
     /// The checks that failed: by name while there are two at most, else how many.
     pub fn failing(&self, names: &[&str]) -> String {
-        (self.failing)(names)
+        crate::js::Whole::whole((self.failing)(names))
     }
 
     /// Checks its host doesn't require that failed (#1117): nothing held back by them.
     pub fn optional(&self, names: &[&str]) -> String {
-        (self.optional)(names)
+        crate::js::Whole::whole((self.optional)(names))
     }
 
     /// What a note of failed checks says: those that failed, then the optional ones.
     pub fn checks_said(&self, said: &[&str]) -> String {
-        (self.checks_said)(said)
+        crate::js::Whole::whole((self.checks_said)(said))
     }
 
     pub fn outsider(&self, from: &str) -> String {
-        (self.outsider)(from)
+        crate::js::Whole::whole((self.outsider)(from))
     }
 
     /// What passing it on says to the lead, in the person's name: who did what, where, and what they said, quoted.
     pub fn passed(&self, from: &str, verb: &str, r#where: &str, text: &str) -> String {
-        (self.passed)(from, verb, r#where, text)
+        crate::js::Whole::whole((self.passed)(from, verb, r#where, text))
     }
 }
 
@@ -2613,11 +2613,11 @@ pub struct AppConversationThreadBlocksServer {
 }
 impl AppConversationThreadBlocksServer {
     pub fn needs_auth(&self, agent: &str, server: &str) -> String {
-        (self.needs_auth)(agent, server)
+        crate::js::Whole::whole((self.needs_auth)(agent, server))
     }
 
     pub fn failed(&self, _agent: &str, server: &str) -> String {
-        (self.failed)(_agent, server)
+        crate::js::Whole::whole((self.failed)(_agent, server))
     }
 }
 
@@ -2629,7 +2629,7 @@ pub struct AppConversationThreadBlocksCompaction {
 impl AppConversationThreadBlocksCompaction {
     /// A compaction's line, as it stands, with how far it took the context where Althar knows.
     pub fn line(&self, status: &str, span: Option<&str>, error: Option<&str>) -> String {
-        (self.line)(status, span, error)
+        crate::js::Whole::whole((self.line)(status, span, error))
     }
 }
 
@@ -2668,7 +2668,7 @@ pub struct AppConversationThreadBlocksHeard {
 }
 impl AppConversationThreadBlocksHeard {
     pub fn checks_failed(&self, failed: f64, total: f64) -> String {
-        (self.checks_failed)(failed, total)
+        crate::js::Whole::whole((self.checks_failed)(failed, total))
     }
 }
 
@@ -2685,19 +2685,19 @@ pub struct AppConversationThreadBlocksBot {
 }
 impl AppConversationThreadBlocksBot {
     pub fn heard(&self, name: &str) -> String {
-        (self.heard)(name)
+        crate::js::Whole::whole((self.heard)(name))
     }
 
     pub fn quiet(&self, name: &str) -> String {
-        (self.quiet)(name)
+        crate::js::Whole::whole((self.quiet)(name))
     }
 
     pub fn trust(&self, name: &str) -> String {
-        (self.trust)(name)
+        crate::js::Whole::whole((self.trust)(name))
     }
 
     pub fn trusted(&self, name: &str) -> String {
-        (self.trusted)(name)
+        crate::js::Whole::whole((self.trusted)(name))
     }
 }
 
@@ -2717,24 +2717,24 @@ pub struct AppConversationThreadBlocksSetup {
 }
 impl AppConversationThreadBlocksSetup {
     pub fn running(&self, setup: &SetupShown<'_>) -> String {
-        (self.running)(setup)
+        crate::js::Whole::whole((self.running)(setup))
     }
 
     pub fn done(&self, setup: &SetupShown<'_>) -> String {
-        (self.done)(setup)
+        crate::js::Whole::whole((self.done)(setup))
     }
 
     pub fn failed(&self, setup: &AppConversationThreadBlocksSetupFailedSetup<'_>) -> String {
-        (self.failed)(setup)
+        crate::js::Whole::whole((self.failed)(setup))
     }
 
     pub fn stopped(&self, setup: &WorkerCantFetchItem<'_>) -> String {
-        (self.stopped)(setup)
+        crate::js::Whole::whole((self.stopped)(setup))
     }
 
     /// A recorded setup that ran, but couldn't copy files it names from the person's checkout.
     pub fn missing(&self, setup: &WorkerCantFetchItem<'_>, files: &[&str]) -> String {
-        (self.missing)(setup, files)
+        crate::js::Whole::whole((self.missing)(setup, files))
     }
 }
 
@@ -2757,17 +2757,17 @@ pub struct AppConversationSystemLines {
 impl AppConversationSystemLines {
     /// The things a line says, in order, as one: "Queued #1571 and #1572, compacted the context".
     pub fn sentence(&self, did: &[&str]) -> String {
-        (self.sentence)(did)
+        crate::js::Whole::whole((self.sentence)(did))
     }
 
     /// One thing on its own, with the one fact that goes with it: "Compacted the context · 412k → 38k tokens".
     pub fn noted(&self, did: &str, note: &str) -> String {
-        (self.noted)(did, note)
+        crate::js::Whole::whole((self.noted)(did, note))
     }
 
     /// How often the same news came, one after the other: "Checks passed on #12 · 3×".
     pub fn times(&self, n: f64) -> String {
-        (self.times)(n)
+        crate::js::Whole::whole((self.times)(n))
     }
 }
 
@@ -2809,131 +2809,131 @@ pub struct AppConversationSystemLinesDid {
 }
 impl AppConversationSystemLinesDid {
     pub fn lost(&self, on: &[&str]) -> String {
-        (self.lost)(on)
+        crate::js::Whole::whole((self.lost)(on))
     }
 
     pub fn retried(&self, on: &[&str]) -> String {
-        (self.retried)(on)
+        crate::js::Whole::whole((self.retried)(on))
     }
 
     pub fn reconnected(&self) -> String {
-        (self.reconnected)()
+        crate::js::Whole::whole((self.reconnected)())
     }
 
     pub fn carried_on(&self) -> String {
-        (self.carried_on)()
+        crate::js::Whole::whole((self.carried_on)())
     }
 
     pub fn restarted(&self) -> String {
-        (self.restarted)()
+        crate::js::Whole::whole((self.restarted)())
     }
 
     pub fn started_again(&self) -> String {
-        (self.started_again)()
+        crate::js::Whole::whole((self.started_again)())
     }
 
     pub fn compacted(&self) -> String {
-        (self.compacted)()
+        crate::js::Whole::whole((self.compacted)())
     }
 
     pub fn compacting_stopped(&self) -> String {
-        (self.compacting_stopped)()
+        crate::js::Whole::whole((self.compacting_stopped)())
     }
 
     pub fn compacting_failed(&self) -> String {
-        (self.compacting_failed)()
+        crate::js::Whole::whole((self.compacting_failed)())
     }
 
     pub fn kept(&self, _on: &[&str], times: f64) -> String {
-        (self.kept)(_on, times)
+        crate::js::Whole::whole((self.kept)(_on, times))
     }
 
     pub fn queued(&self, on: &[&str]) -> String {
-        (self.queued)(on)
+        crate::js::Whole::whole((self.queued)(on))
     }
 
     pub fn will_merge(&self, on: &[&str]) -> String {
-        (self.will_merge)(on)
+        crate::js::Whole::whole((self.will_merge)(on))
     }
 
     pub fn merged(&self, on: &[&str]) -> String {
-        (self.merged)(on)
+        crate::js::Whole::whole((self.merged)(on))
     }
 
     pub fn closed(&self, on: &[&str]) -> String {
-        (self.closed)(on)
+        crate::js::Whole::whole((self.closed)(on))
     }
 
     pub fn ready(&self, on: &[&str]) -> String {
-        (self.ready)(on)
+        crate::js::Whole::whole((self.ready)(on))
     }
 
     pub fn found(&self, on: &[&str]) -> String {
-        (self.found)(on)
+        crate::js::Whole::whole((self.found)(on))
     }
 
     pub fn followed(&self, on: &[&str]) -> String {
-        (self.followed)(on)
+        crate::js::Whole::whole((self.followed)(on))
     }
 
     pub fn tagged(&self, on: &[&str]) -> String {
-        (self.tagged)(on)
+        crate::js::Whole::whole((self.tagged)(on))
     }
 
     pub fn pushed(&self, on: &[&str]) -> String {
-        (self.pushed)(on)
+        crate::js::Whole::whole((self.pushed)(on))
     }
 
     pub fn force_pushed(&self, on: &[&str]) -> String {
-        (self.force_pushed)(on)
+        crate::js::Whole::whole((self.force_pushed)(on))
     }
 
     pub fn shipped(&self, on: &[&str]) -> String {
-        (self.shipped)(on)
+        crate::js::Whole::whole((self.shipped)(on))
     }
 
     pub fn approved_run(&self, on: &[&str]) -> String {
-        (self.approved_run)(on)
+        crate::js::Whole::whole((self.approved_run)(on))
     }
 
     pub fn published(&self, on: &[&str]) -> String {
-        (self.published)(on)
+        crate::js::Whole::whole((self.published)(on))
     }
 
     pub fn checks_passed(&self, on: &[&str]) -> String {
-        (self.checks_passed)(on)
+        crate::js::Whole::whole((self.checks_passed)(on))
     }
 
     pub fn checks_failed(&self, on: &[&str]) -> String {
-        (self.checks_failed)(on)
+        crate::js::Whole::whole((self.checks_failed)(on))
     }
 
     pub fn checks_taken(&self) -> String {
-        (self.checks_taken)()
+        crate::js::Whole::whole((self.checks_taken)())
     }
 
     pub fn checks_fixed(&self) -> String {
-        (self.checks_fixed)()
+        crate::js::Whole::whole((self.checks_fixed)())
     }
 
     pub fn conflicted(&self, on: &[&str]) -> String {
-        (self.conflicted)(on)
+        crate::js::Whole::whole((self.conflicted)(on))
     }
 
     pub fn resolved(&self) -> String {
-        (self.resolved)()
+        crate::js::Whole::whole((self.resolved)())
     }
 
     pub fn model(&self, on: &[&str]) -> String {
-        (self.model)(on)
+        crate::js::Whole::whole((self.model)(on))
     }
 
     pub fn effort(&self, on: &[&str]) -> String {
-        (self.effort)(on)
+        crate::js::Whole::whole((self.effort)(on))
     }
 
     pub fn setting(&self, on: &[&str]) -> String {
-        (self.setting)(on)
+        crate::js::Whole::whole((self.setting)(on))
     }
 }
 
@@ -2948,15 +2948,15 @@ pub struct AppConversationSystemLinesArrived {
 }
 impl AppConversationSystemLinesArrived {
     pub fn merged(&self, who: Option<&str>, r#where: &str) -> String {
-        (self.merged)(who, r#where)
+        crate::js::Whole::whole((self.merged)(who, r#where))
     }
 
     pub fn closed(&self, who: Option<&str>, r#where: &str) -> String {
-        (self.closed)(who, r#where)
+        crate::js::Whole::whole((self.closed)(who, r#where))
     }
 
     pub fn ready(&self, who: Option<&str>, r#where: &str) -> String {
-        (self.ready)(who, r#where)
+        crate::js::Whole::whole((self.ready)(who, r#where))
     }
 }
 
@@ -2977,36 +2977,36 @@ pub struct AppConversationRounds {
 impl AppConversationRounds {
     /// What a stretch of work did, counted: each of these, then `counts` joins them.
     pub fn loaded_skills(&self, n: f64) -> String {
-        (self.loaded_skills)(n)
+        crate::js::Whole::whole((self.loaded_skills)(n))
     }
 
     pub fn read_skills(&self, n: f64) -> String {
-        (self.read_skills)(n)
+        crate::js::Whole::whole((self.read_skills)(n))
     }
 
     pub fn edited(&self, n: f64) -> String {
-        (self.edited)(n)
+        crate::js::Whole::whole((self.edited)(n))
     }
 
     pub fn read(&self, n: f64) -> String {
-        (self.read)(n)
+        crate::js::Whole::whole((self.read)(n))
     }
 
     pub fn looked_at(&self, n: f64) -> String {
-        (self.looked_at)(n)
+        crate::js::Whole::whole((self.looked_at)(n))
     }
 
     pub fn ran(&self, n: f64) -> String {
-        (self.ran)(n)
+        crate::js::Whole::whole((self.ran)(n))
     }
 
     pub fn counts(&self, counted: &[&str]) -> String {
-        (self.counts)(counted)
+        crate::js::Whole::whole((self.counts)(counted))
     }
 
     /// In a line of Althar's, in place of a list of files.
     pub fn in_files(&self, n: f64) -> String {
-        (self.in_files)(n)
+        crate::js::Whole::whole((self.in_files)(n))
     }
 }
 
@@ -3029,49 +3029,49 @@ pub struct AppConversationTurnTime {
 }
 impl AppConversationTurnTime {
     pub fn seconds(&self, seconds: f64) -> String {
-        (self.seconds)(seconds)
+        crate::js::Whole::whole((self.seconds)(seconds))
     }
 
     pub fn minutes(&self, minutes: f64, seconds: f64) -> String {
-        (self.minutes)(minutes, seconds)
+        crate::js::Whole::whole((self.minutes)(minutes, seconds))
     }
 
     pub fn hours(&self, hours: f64, minutes: f64) -> String {
-        (self.hours)(hours, minutes)
+        crate::js::Whole::whole((self.hours)(hours, minutes))
     }
 
     /// Each part of the time, after how long it took.
     pub fn place(&self, time: &str) -> String {
-        (self.place)(time)
+        crate::js::Whole::whole((self.place)(time))
     }
 
     pub fn handover(&self, time: &str) -> String {
-        (self.handover)(time)
+        crate::js::Whole::whole((self.handover)(time))
     }
 
     pub fn starting(&self, time: &str) -> String {
-        (self.starting)(time)
+        crate::js::Whole::whole((self.starting)(time))
     }
 
     pub fn thinking(&self, time: &str) -> String {
-        (self.thinking)(time)
+        crate::js::Whole::whole((self.thinking)(time))
     }
 
     pub fn tools(&self, time: &str) -> String {
-        (self.tools)(time)
+        crate::js::Whole::whole((self.tools)(time))
     }
 
     /// Where its commits went: the first change says they are commits, the rest only how many.
     pub fn commits_to(&self, commits: f64, name: &str) -> String {
-        (self.commits_to)(commits, name)
+        crate::js::Whole::whole((self.commits_to)(commits, name))
     }
 
     pub fn more_to(&self, commits: f64, name: &str) -> String {
-        (self.more_to)(commits, name)
+        crate::js::Whole::whole((self.more_to)(commits, name))
     }
 
     pub fn went(&self, changes: &[&str]) -> String {
-        (self.went)(changes)
+        crate::js::Whole::whole((self.went)(changes))
     }
 }
 
@@ -3102,11 +3102,11 @@ pub struct AppConversationRuleReceipt {
 }
 impl AppConversationRuleReceipt {
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 
     pub fn who(&self, project: &str) -> String {
-        (self.who)(project)
+        crate::js::Whole::whole((self.who)(project))
     }
 }
 
@@ -3119,7 +3119,7 @@ pub struct AppConversationSettingChangeOf {
 }
 impl AppConversationSettingChangeOf {
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -3168,33 +3168,33 @@ pub struct AppConversationFiles {
 }
 impl AppConversationFiles {
     pub fn too_large(&self, name: &str, megabytes: f64) -> String {
-        (self.too_large)(name, megabytes)
+        crate::js::Whole::whole((self.too_large)(name, megabytes))
     }
 
     pub fn too_many_files(&self, name: &str, most: f64) -> String {
-        (self.too_many_files)(name, most)
+        crate::js::Whole::whole((self.too_many_files)(name, most))
     }
 
     pub fn unreadable(&self, name: &str) -> String {
-        (self.unreadable)(name)
+        crate::js::Whole::whole((self.unreadable)(name))
     }
 
     pub fn elsewhere(&self, name: &str) -> String {
-        (self.elsewhere)(name)
+        crate::js::Whole::whole((self.elsewhere)(name))
     }
 
     pub fn too_many(&self, most: f64) -> String {
-        (self.too_many)(most)
+        crate::js::Whole::whole((self.too_many)(most))
     }
 
     /// A queued message taken back to edit whose files wouldn't fit beside those waiting: it stays in the queue.
     pub fn no_room(&self, most: f64) -> String {
-        (self.no_room)(most)
+        crate::js::Whole::whole((self.no_room)(most))
     }
 
     /// What a folder holds, beside its size.
     pub fn entries(&self, n: f64) -> String {
-        (self.entries)(n)
+        crate::js::Whole::whole((self.entries)(n))
     }
 }
 
@@ -3215,24 +3215,24 @@ pub struct AppConversationHanded {
 }
 impl AppConversationHanded {
     pub fn picture(&self, n: f64) -> String {
-        (self.picture)(n)
+        crate::js::Whole::whole((self.picture)(n))
     }
 
     pub fn size(&self, width: f64, height: f64) -> String {
-        (self.size)(width, height)
+        crate::js::Whole::whole((self.size)(width, height))
     }
 
     /// A size in bytes, kilobytes or megabytes.
     pub fn bytes(&self, bytes: f64) -> String {
-        (self.bytes)(bytes)
+        crate::js::Whole::whole((self.bytes)(bytes))
     }
 
     pub fn kilobytes(&self, kilobytes: f64) -> String {
-        (self.kilobytes)(kilobytes)
+        crate::js::Whole::whole((self.kilobytes)(kilobytes))
     }
 
     pub fn megabytes(&self, megabytes: f64) -> String {
-        (self.megabytes)(megabytes)
+        crate::js::Whole::whole((self.megabytes)(megabytes))
     }
 }
 
@@ -3264,47 +3264,47 @@ pub struct AppConversationImages {
 }
 impl AppConversationImages {
     pub fn unsupported(&self, name: &str) -> String {
-        (self.unsupported)(name)
+        crate::js::Whole::whole((self.unsupported)(name))
     }
 
     pub fn too_large(&self, name: &str) -> String {
-        (self.too_large)(name)
+        crate::js::Whole::whole((self.too_large)(name))
     }
 
     pub fn unreadable(&self, name: &str) -> String {
-        (self.unreadable)(name)
+        crate::js::Whole::whole((self.unreadable)(name))
     }
 
     pub fn too_many(&self, most: f64) -> String {
-        (self.too_many)(most)
+        crate::js::Whole::whole((self.too_many)(most))
     }
 
     /// A queued message taken back to edit whose images wouldn't fit beside those waiting: it stays in the queue.
     pub fn no_room(&self, most: f64) -> String {
-        (self.no_room)(most)
+        crate::js::Whole::whole((self.no_room)(most))
     }
 
     /// Images dropped for an agent that says it doesn't take them.
     pub fn refused(&self, agent: &str) -> String {
-        (self.refused)(agent)
+        crate::js::Whole::whole((self.refused)(agent))
     }
 
     /// Images waiting for an agent picked since, which doesn't take them.
     pub fn blocked(&self, agent: &str) -> String {
-        (self.blocked)(agent)
+        crate::js::Whole::whole((self.blocked)(agent))
     }
 
     /// What went with a queued message.
     pub fn attached(&self, n: f64) -> String {
-        (self.attached)(n)
+        crate::js::Whole::whole((self.attached)(n))
     }
 
     pub fn image(&self, n: f64) -> String {
-        (self.image)(n)
+        crate::js::Whole::whole((self.image)(n))
     }
 
     pub fn size(&self, width: f64, height: f64) -> String {
-        (self.size)(width, height)
+        crate::js::Whole::whole((self.size)(width, height))
     }
 }
 
@@ -3319,12 +3319,12 @@ pub struct AppConversationItems {
 impl AppConversationItems {
     /// The files that went with a queued message.
     pub fn attached_files(&self, n: f64) -> String {
-        (self.attached_files)(n)
+        crate::js::Whole::whole((self.attached_files)(n))
     }
 
     /// All that went with it: "1 image, 2 files".
     pub fn attached(&self, parts: &[&str]) -> String {
-        (self.attached)(parts)
+        crate::js::Whole::whole((self.attached)(parts))
     }
 }
 
@@ -3342,11 +3342,11 @@ pub struct AppConversationDraftCard {
 impl AppConversationDraftCard {
     /// What else an issue is filed with: Project: Q4 launch.
     pub fn detail(&self, name: &str, value: &str) -> String {
-        (self.detail)(name, value)
+        crate::js::Whole::whole((self.detail)(name, value))
     }
 
     pub fn values(&self, values: &[&str]) -> String {
-        (self.values)(values)
+        crate::js::Whole::whole((self.values)(values))
     }
 }
 
@@ -3400,11 +3400,11 @@ pub struct AppConversationPutOnHost {
 }
 impl AppConversationPutOnHost {
     pub fn title(&self, host: &str, thing: &str) -> String {
-        (self.title)(host, thing)
+        crate::js::Whole::whole((self.title)(host, thing))
     }
 
     pub fn note(&self, branch: &str) -> String {
-        (self.note)(branch)
+        crate::js::Whole::whole((self.note)(branch))
     }
 }
 
@@ -3472,25 +3472,25 @@ pub struct AppConversationPermissions {
 impl AppConversationPermissions {
     /// A rule that let a request through, as its receipt says it.
     pub fn prefix(&self, pattern: &str) -> String {
-        (self.prefix)(pattern)
+        crate::js::Whole::whole((self.prefix)(pattern))
     }
 
     /// How long a call has waited.
     pub fn minutes(&self, minutes: f64) -> String {
-        (self.minutes)(minutes)
+        crate::js::Whole::whole((self.minutes)(minutes))
     }
 
     pub fn hours(&self, hours: f64) -> String {
-        (self.hours)(hours)
+        crate::js::Whole::whole((self.hours)(hours))
     }
 
     pub fn hours_minutes(&self, hours: f64, minutes: f64) -> String {
-        (self.hours_minutes)(hours, minutes)
+        crate::js::Whole::whole((self.hours_minutes)(hours, minutes))
     }
 
     /// A call that waits while the person is away: how long, and where else it reached them.
     pub fn waiting(&self, waited: &str, device: &str, at: &str) -> String {
-        (self.waiting)(waited, device, at)
+        crate::js::Whole::whole((self.waiting)(waited, device, at))
     }
 }
 
@@ -3508,12 +3508,12 @@ pub struct AppConversationQuestions {
 impl AppConversationQuestions {
     /// Under a question in a list, where the agent said nothing first: who asks, and where.
     pub fn asks(&self, model: &str, r#where: Option<&str>) -> String {
-        (self.asks)(model, r#where)
+        crate::js::Whole::whole((self.asks)(model, r#where))
     }
 
     /// Under a question in a list: the others asked with it.
     pub fn more(&self, n: f64) -> String {
-        (self.more)(n)
+        crate::js::Whole::whole((self.more)(n))
     }
 }
 
@@ -3610,7 +3610,7 @@ pub struct AppSettingsAgentAccounts {
 impl AppSettingsAgentAccounts {
     /// The way to sign in with a folder already on that computer, by its name.
     pub fn folder_on(&self, home: &str) -> String {
-        (self.folder_on)(home)
+        crate::js::Whole::whole((self.folder_on)(home))
     }
 }
 
@@ -3625,17 +3625,17 @@ pub struct AppSettingsAccountSignIn {
 impl AppSettingsAccountSignIn {
     /// A new account's name until the person gives it one.
     pub fn new_name(&self, n: f64) -> String {
-        (self.new_name)(n)
+        crate::js::Whole::whole((self.new_name)(n))
     }
 
     /// How long a one-time code still works.
     pub fn minutes(&self, n: f64) -> String {
-        (self.minutes)(n)
+        crate::js::Whole::whole((self.minutes)(n))
     }
 
     /// A provider within an agent and what pays for it: OpenCode Go on a plan.
     pub fn provider_paid(&self, provider: &str, paid: &str) -> String {
-        (self.provider_paid)(provider, paid)
+        crate::js::Whole::whole((self.provider_paid)(provider, paid))
     }
 }
 
@@ -3649,7 +3649,7 @@ pub struct AppSettingsSignInEnding {
 impl AppSettingsSignInEnding {
     /// Claude Code (work): the agent, then which of its accounts.
     pub fn whose(&self, agent: &str, account: &str) -> String {
-        (self.whose)(agent, account)
+        crate::js::Whole::whole((self.whose)(agent, account))
     }
 }
 
@@ -3683,30 +3683,30 @@ pub struct AppSettingsPlan {
 impl AppSettingsPlan {
     /// A model's own window: Opus week.
     pub fn named(&self, label: &str, kind: &str) -> String {
-        (self.named)(label, kind)
+        crate::js::Whole::whole((self.named)(label, kind))
     }
 
     /// A window's limit as a sentence names it: weekly Opus limit. `kind` is from `limitOf`; either may be empty.
     pub fn limit(&self, kind: &str, label: &str) -> String {
-        (self.limit)(kind, label)
+        crate::js::Whole::whole((self.limit)(kind, label))
     }
 
     pub fn read(&self, age: &str) -> String {
-        (self.read)(age)
+        crate::js::Whole::whole((self.read)(age))
     }
 
     /// Hover on it: when the window resets, and the time left.
     pub fn resets_at(&self, at: &str, left: Option<&str>) -> String {
-        (self.resets_at)(at, left)
+        crate::js::Whole::whole((self.resets_at)(at, left))
     }
 
     /// The end of such a row: when it reset, short; and in full on hover.
     pub fn reset_at(&self, at: &str) -> String {
-        (self.reset_at)(at)
+        crate::js::Whole::whole((self.reset_at)(at))
     }
 
     pub fn reset_at_full(&self, at: &str) -> String {
-        (self.reset_at_full)(at)
+        crate::js::Whole::whole((self.reset_at_full)(at))
     }
 }
 
@@ -3738,27 +3738,27 @@ pub struct AppSettingsUpdates {
 }
 impl AppSettingsUpdates {
     pub fn restarting(&self, version: &str) -> String {
-        (self.restarting)(version)
+        crate::js::Whole::whole((self.restarting)(version))
     }
 
     pub fn could_not_restart(&self, version: &str) -> String {
-        (self.could_not_restart)(version)
+        crate::js::Whole::whole((self.could_not_restart)(version))
     }
 
     pub fn workspace(&self, name: &str, newest: &str) -> String {
-        (self.workspace)(name, newest)
+        crate::js::Whole::whole((self.workspace)(name, newest))
     }
 
     pub fn by_hand(&self, name: &str) -> String {
-        (self.by_hand)(name)
+        crate::js::Whole::whole((self.by_hand)(name))
     }
 
     pub fn workers(&self, count: f64) -> String {
-        (self.workers)(count)
+        crate::js::Whole::whole((self.workers)(count))
     }
 
     pub fn althar(&self, version: &str) -> String {
-        (self.althar)(version)
+        crate::js::Whole::whole((self.althar)(version))
     }
 }
 
@@ -3772,7 +3772,7 @@ pub struct AppSettingsUpdateStopped {
 impl AppSettingsUpdateStopped {
     /// `files` is this system's file manager: Finder.
     pub fn show(&self, files: &str) -> String {
-        (self.show)(files)
+        crate::js::Whole::whole((self.show)(files))
     }
 }
 
@@ -3806,12 +3806,12 @@ pub struct AppSettingsRules {
 impl AppSettingsRules {
     /// `fixed` is what is always so, whatever the rules say.
     pub fn checked(&self, fixed: &str) -> String {
-        (self.checked)(fixed)
+        crate::js::Whole::whole((self.checked)(fixed))
     }
 
     /// Under a kind's ⓘ: what it catches, after `lead` (Catches), and what it leaves.
     pub fn catches(&self, lead: &str, catches: &[&str], except: Option<&str>) -> String {
-        (self.catches)(lead, catches, except)
+        crate::js::Whole::whole((self.catches)(lead, catches, except))
     }
 }
 
@@ -3834,7 +3834,7 @@ pub struct AppSettingsRulesAllowAll {
 impl AppSettingsRulesAllowAll {
     /// `note` is what allowing everything does in this project.
     pub fn more(&self, note: &str) -> String {
-        (self.more)(note)
+        crate::js::Whole::whole((self.more)(note))
     }
 }
 
@@ -3877,7 +3877,7 @@ pub struct AppSettingsRulesAsksPublish {
 }
 impl AppSettingsRulesAsksPublish {
     pub fn more(&self, catches: &[&str]) -> String {
-        (self.more)(catches)
+        crate::js::Whole::whole((self.more)(catches))
     }
 }
 
@@ -3889,7 +3889,7 @@ pub struct AppSettingsRulesAsksSpeak {
 }
 impl AppSettingsRulesAsksSpeak {
     pub fn more(&self, catches: &[&str]) -> String {
-        (self.more)(catches)
+        crate::js::Whole::whole((self.more)(catches))
     }
 }
 
@@ -3930,7 +3930,7 @@ pub struct AppSettingsRulesCommands {
 }
 impl AppSettingsRulesCommands {
     pub fn remove(&self, pattern: &str) -> String {
-        (self.remove)(pattern)
+        crate::js::Whole::whole((self.remove)(pattern))
     }
 }
 
@@ -3948,12 +3948,12 @@ pub struct AppSettingsRulesSandbox {
 impl AppSettingsRulesSandbox {
     /// While anything else asks, the sites ask too: they go in only while the rules let the rest through.
     pub fn held(&self, count: &str) -> String {
-        (self.held)(count)
+        crate::js::Whole::whole((self.held)(count))
     }
 
     /// The button that opens a list, as a screen reader names it: the list's name.
     pub fn show_named(&self, name: &str) -> String {
-        (self.show_named)(name)
+        crate::js::Whole::whole((self.show_named)(name))
     }
 }
 
@@ -3982,20 +3982,20 @@ pub struct AppSettingsRulesTally {
 }
 impl AppSettingsRulesTally {
     pub fn asked(&self, allowed: f64) -> String {
-        (self.asked)(allowed)
+        crate::js::Whole::whole((self.asked)(allowed))
     }
 
     pub fn refused(&self, around: f64) -> String {
-        (self.refused)(around)
+        crate::js::Whole::whole((self.refused)(around))
     }
 
     pub fn most(&self, kind: &str, times: f64) -> String {
-        (self.most)(kind, times)
+        crate::js::Whole::whole((self.most)(kind, times))
     }
 
     /// A kind's line: its name, then what was asked and refused of it.
     pub fn line(&self, kind: &str, said: &[&str]) -> String {
-        (self.line)(kind, said)
+        crate::js::Whole::whole((self.line)(kind, said))
     }
 }
 
@@ -4009,7 +4009,7 @@ pub struct AppSettingsRuleLists {
 impl AppSettingsRuleLists {
     /// Why a command can't go ahead: a rule that comes first has it.
     pub fn on_other_list(&self, pattern: &str, on: &str) -> String {
-        (self.on_other_list)(pattern, on)
+        crate::js::Whole::whole((self.on_other_list)(pattern, on))
     }
 }
 
@@ -4039,30 +4039,30 @@ impl AppSettingsCommandComposer {
     pub fn loses_to<T>(&self, pattern: T, name: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.loses_to)(slots.put(pattern), name);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn same_as<T>(&self, pattern: T, name: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.same_as)(slots.put(pattern), name);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn wins_over<T>(&self, pattern: T, name: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.wins_over)(slots.put(pattern), name);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The command is there already, with the same choice.
     pub fn already<T>(&self, pattern: T, name: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.already)(slots.put(pattern), name);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn changes(&self, name: &str) -> String {
-        (self.changes)(name)
+        crate::js::Whole::whole((self.changes)(name))
     }
 }
 
@@ -4100,13 +4100,13 @@ impl AppSettingsCommandComposerDoingAsk {
     pub fn exact<T>(&self, pattern: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.exact)(slots.put(pattern));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn prefix<T>(&self, pattern: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.prefix)(slots.put(pattern));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -4120,13 +4120,13 @@ impl AppSettingsCommandComposerDoingAllow {
     pub fn exact<T>(&self, pattern: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.exact)(slots.put(pattern));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn prefix<T>(&self, pattern: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.prefix)(slots.put(pattern));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -4140,13 +4140,13 @@ impl AppSettingsCommandComposerDoingNever {
     pub fn exact<T>(&self, pattern: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.exact)(slots.put(pattern));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn prefix<T>(&self, pattern: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.prefix)(slots.put(pattern));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -4165,7 +4165,7 @@ pub struct AppSettingsSandboxList {
 }
 impl AppSettingsSandboxList {
     pub fn remove(&self, value: &str) -> String {
-        (self.remove)(value)
+        crate::js::Whole::whole((self.remove)(value))
     }
 }
 
@@ -4177,7 +4177,7 @@ pub struct AppSettingsSandboxListCommands {
 }
 impl AppSettingsSandboxListCommands {
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 }
 
@@ -4189,7 +4189,7 @@ pub struct AppSettingsSandboxListHosts {
 }
 impl AppSettingsSandboxListHosts {
     pub fn count(&self, n: f64) -> String {
-        (self.count)(n)
+        crate::js::Whole::whole((self.count)(n))
     }
 }
 
@@ -4249,43 +4249,43 @@ pub struct AppSettingsProjectPageUnshown {
 }
 impl AppSettingsProjectPageUnshown {
     pub fn general(&self, home: &str) -> String {
-        (self.general)(home)
+        crate::js::Whole::whole((self.general)(home))
     }
 
     pub fn tasks(&self, home: &str) -> String {
-        (self.tasks)(home)
+        crate::js::Whole::whole((self.tasks)(home))
     }
 
     pub fn tasks_line(&self, far: &str) -> String {
-        (self.tasks_line)(far)
+        crate::js::Whole::whole((self.tasks_line)(far))
     }
 
     pub fn rules(&self, home: &str) -> String {
-        (self.rules)(home)
+        crate::js::Whole::whole((self.rules)(home))
     }
 
     pub fn rules_line(&self, far: &str) -> String {
-        (self.rules_line)(far)
+        crate::js::Whole::whole((self.rules_line)(far))
     }
 
     pub fn running(&self, home: &str) -> String {
-        (self.running)(home)
+        crate::js::Whole::whole((self.running)(home))
     }
 
     pub fn instructions(&self, home: &str) -> String {
-        (self.instructions)(home)
+        crate::js::Whole::whole((self.instructions)(home))
     }
 
     pub fn instructions_line(&self, far: &str) -> String {
-        (self.instructions_line)(far)
+        crate::js::Whole::whole((self.instructions_line)(far))
     }
 
     pub fn notes(&self, home: &str) -> String {
-        (self.notes)(home)
+        crate::js::Whole::whole((self.notes)(home))
     }
 
     pub fn notes_line(&self, far: &str) -> String {
-        (self.notes_line)(far)
+        crate::js::Whole::whole((self.notes_line)(far))
     }
 }
 
@@ -4343,23 +4343,23 @@ pub struct AppSettingsCode {
 impl AppSettingsCode {
     /// KES issues · Linear: what the tracker's issues are called, then its product.
     pub fn issues_on(&self, issues: &str, product: &str) -> String {
-        (self.issues_on)(issues, product)
+        crate::js::Whole::whole((self.issues_on)(issues, product))
     }
 
     pub fn open_on(&self, product: &str) -> String {
-        (self.open_on)(product)
+        crate::js::Whole::whole((self.open_on)(product))
     }
 
     pub fn unshown_repositories(&self, home: &str) -> String {
-        (self.unshown_repositories)(home)
+        crate::js::Whole::whole((self.unshown_repositories)(home))
     }
 
     pub fn unshown_trackers(&self, home: &str) -> String {
-        (self.unshown_trackers)(home)
+        crate::js::Whole::whole((self.unshown_trackers)(home))
     }
 
     pub fn unshown_trackers_line(&self, far: &str) -> String {
-        (self.unshown_trackers_line)(far)
+        crate::js::Whole::whole((self.unshown_trackers_line)(far))
     }
 }
 
@@ -4372,11 +4372,11 @@ pub struct AppSettingsCodeStanding {
 }
 impl AppSettingsCodeStanding {
     pub fn connected(&self, login: &str) -> String {
-        (self.connected)(login)
+        crate::js::Whole::whole((self.connected)(login))
     }
 
     pub fn signed_out(&self, login: &str) -> String {
-        (self.signed_out)(login)
+        crate::js::Whole::whole((self.signed_out)(login))
     }
 }
 
@@ -4391,11 +4391,11 @@ pub struct AppSettingsTracker {
 impl AppSettingsTracker {
     /// A team by its key, and its name where that says more: KES (Kestrel).
     pub fn keyed(&self, key: &str, name: &str) -> String {
-        (self.keyed)(key, name)
+        crate::js::Whole::whole((self.keyed)(key, name))
     }
 
     pub fn disconnected(&self, tracker: &str) -> String {
-        (self.disconnected)(tracker)
+        crate::js::Whole::whole((self.disconnected)(tracker))
     }
 }
 
@@ -4467,31 +4467,31 @@ pub struct AppSettingsRunning {
 }
 impl AppSettingsRunning {
     pub fn make_first(&self, label: &str) -> String {
-        (self.make_first)(label)
+        crate::js::Whole::whole((self.make_first)(label))
     }
 
     pub fn up(&self, label: &str) -> String {
-        (self.up)(label)
+        crate::js::Whole::whole((self.up)(label))
     }
 
     pub fn edit(&self, label: &str) -> String {
-        (self.edit)(label)
+        crate::js::Whole::whole((self.edit)(label))
     }
 
     pub fn remove(&self, label: &str) -> String {
-        (self.remove)(label)
+        crate::js::Whole::whole((self.remove)(label))
     }
 
     pub fn all(&self, n: f64) -> String {
-        (self.all)(n)
+        crate::js::Whole::whole((self.all)(n))
     }
 
     pub fn commands(&self, n: f64) -> String {
-        (self.commands)(n)
+        crate::js::Whole::whole((self.commands)(n))
     }
 
     pub fn files_copied(&self, n: f64) -> String {
-        (self.files_copied)(n)
+        crate::js::Whole::whole((self.files_copied)(n))
     }
 }
 
@@ -4533,16 +4533,16 @@ pub struct AppSettingsProjectTasks {
 }
 impl AppSettingsProjectTasks {
     pub fn as_docs_say_else(&self, own: &str) -> String {
-        (self.as_docs_say_else)(own)
+        crate::js::Whole::whole((self.as_docs_say_else)(own))
     }
 
     pub fn connect(&self, host: &str) -> String {
-        (self.connect)(host)
+        crate::js::Whole::whole((self.connect)(host))
     }
 
     /// Where no pull request opens for a finished task, and why.
     pub fn on_branch_unconnected(&self, host: &str) -> String {
-        (self.on_branch_unconnected)(host)
+        crate::js::Whole::whole((self.on_branch_unconnected)(host))
     }
 }
 
@@ -4583,12 +4583,12 @@ pub struct AppSettingsProjectTasksWorkToward {
 impl AppSettingsProjectTasksWorkToward {
     /// A repository set apart, in a row of its own.
     pub fn title_in(&self, repository: &str) -> String {
-        (self.title_in)(repository)
+        crate::js::Whole::whole((self.title_in)(repository))
     }
 
     /// In a project of several repositories, as one branch stands for all of them, or each has its own.
     pub fn all(&self, count: f64) -> String {
-        (self.all)(count)
+        crate::js::Whole::whole((self.all)(count))
     }
 }
 
@@ -4609,17 +4609,17 @@ pub struct AppSettingsProjectTasksAccounts {
 impl AppSettingsProjectTasksAccounts {
     /// Which of an agent's accounts this project may use.
     pub fn title(&self, agent: &str) -> String {
-        (self.title)(agent)
+        crate::js::Whole::whole((self.title)(agent))
     }
 
     /// Its menu's trigger: how many of them it may use.
     pub fn count(&self, on: f64, all: f64) -> String {
-        (self.count)(on, all)
+        crate::js::Whole::whole((self.count)(on, all))
     }
 
     /// Those it may use, by name.
     pub fn named(&self, accounts: &[&str]) -> String {
-        (self.named)(accounts)
+        crate::js::Whole::whole((self.named)(accounts))
     }
 }
 
@@ -4680,7 +4680,7 @@ pub struct AppSettingsProjectTasksBots {
 impl AppSettingsProjectTasksBots {
     /// Under a bot's name: its account on the host.
     pub fn account(&self, login: &str) -> String {
-        (self.account)(login)
+        crate::js::Whole::whole((self.account)(login))
     }
 }
 
@@ -4700,7 +4700,7 @@ pub struct AppSettingsTaskFolderPlace {
 }
 impl AppSettingsTaskFolderPlace {
     pub fn not_back(&self, folder: &str, why: &str) -> String {
-        (self.not_back)(folder, why)
+        crate::js::Whole::whole((self.not_back)(folder, why))
     }
 }
 
@@ -4715,7 +4715,7 @@ pub struct AppSettingsTaskFolders {
 }
 impl AppSettingsTaskFolders {
     pub fn some_failed(&self, n: f64) -> String {
-        (self.some_failed)(n)
+        crate::js::Whole::whole((self.some_failed)(n))
     }
 }
 
@@ -4767,35 +4767,35 @@ pub struct AppSettingsAddWorker {
 }
 impl AppSettingsAddWorker {
     pub fn newest(&self, newest: Option<&str>) -> String {
-        (self.newest)(newest)
+        crate::js::Whole::whole((self.newest)(newest))
     }
 
     pub fn not_downloaded(&self, name: &str) -> String {
-        (self.not_downloaded)(name)
+        crate::js::Whole::whole((self.not_downloaded)(name))
     }
 
     pub fn sandbox_starts_and(&self, agents: &[&str]) -> String {
-        (self.sandbox_starts_and)(agents)
+        crate::js::Whole::whole((self.sandbox_starts_and)(agents))
     }
 
     pub fn sandbox_cant_start(&self, name: &str) -> String {
-        (self.sandbox_cant_start)(name)
+        crate::js::Whole::whole((self.sandbox_cant_start)(name))
     }
 
     pub fn agent_couldnt_start(&self, agent: &str, name: &str) -> String {
-        (self.agent_couldnt_start)(agent, name)
+        crate::js::Whole::whole((self.agent_couldnt_start)(agent, name))
     }
 
     pub fn reaches_not_connected(&self, home: &str) -> String {
-        (self.reaches_not_connected)(home)
+        crate::js::Whole::whole((self.reaches_not_connected)(home))
     }
 
     pub fn cant_reach(&self, home: &str) -> String {
-        (self.cant_reach)(home)
+        crate::js::Whole::whole((self.cant_reach)(home))
     }
 
     pub fn not_connected(&self, home: &str) -> String {
-        (self.not_connected)(home)
+        crate::js::Whole::whole((self.not_connected)(home))
     }
 }
 
@@ -4807,7 +4807,7 @@ pub struct AppSettingsAddWorkerAuthFailed {
 }
 impl AppSettingsAddWorkerAuthFailed {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4819,7 +4819,7 @@ pub struct AppSettingsAddWorkerUnreachable {
 }
 impl AppSettingsAddWorkerUnreachable {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4831,7 +4831,7 @@ pub struct AppSettingsAddWorkerHostKeyChanged {
 }
 impl AppSettingsAddWorkerHostKeyChanged {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4843,7 +4843,7 @@ pub struct AppSettingsAddWorkerNotEnoughDisk {
 }
 impl AppSettingsAddWorkerNotEnoughDisk {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4869,7 +4869,7 @@ pub struct AppSettingsAddWorkerAccountConflict {
 }
 impl AppSettingsAddWorkerAccountConflict {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4881,7 +4881,7 @@ pub struct AppSettingsAddWorkerLingerOff {
 }
 impl AppSettingsAddWorkerLingerOff {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4900,7 +4900,7 @@ pub struct AppSettingsAddWorkerSandboxMissing {
 }
 impl AppSettingsAddWorkerSandboxMissing {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -4922,19 +4922,19 @@ pub struct AppSettingsAgentsToInstall {
 }
 impl AppSettingsAgentsToInstall {
     pub fn download_of(&self, agent: &str) -> String {
-        (self.download_of)(agent)
+        crate::js::Whole::whole((self.download_of)(agent))
     }
 
     pub fn guide_of(&self, agent: &str) -> String {
-        (self.guide_of)(agent)
+        crate::js::Whole::whole((self.guide_of)(agent))
     }
 
     pub fn size(&self, size: &str) -> String {
-        (self.size)(size)
+        crate::js::Whole::whole((self.size)(size))
     }
 
     pub fn no_build(&self, r#where: &str) -> String {
-        (self.no_build)(r#where)
+        crate::js::Whole::whole((self.no_build)(r#where))
     }
 }
 
@@ -4961,39 +4961,39 @@ pub struct AppSettingsAgentsSection {
 }
 impl AppSettingsAgentsSection {
     pub fn r#use(&self, agent: &str) -> String {
-        (self.r#use)(agent)
+        crate::js::Whole::whole((self.r#use)(agent))
     }
 
     /// In an agent's page while it is off: what that means for its work.
     pub fn off_line(&self, agent: &str) -> String {
-        (self.off_line)(agent)
+        crate::js::Whole::whole((self.off_line)(agent))
     }
 
     /// None of the agents Althar runs is on the home yet: they are all under More agents.
     pub fn none(&self, r#where: &str) -> String {
-        (self.none)(r#where)
+        crate::js::Whole::whole((self.none)(r#where))
     }
 
     pub fn accounts(&self, count: f64) -> String {
-        (self.accounts)(count)
+        crate::js::Whole::whole((self.accounts)(count))
     }
 
     /// Its one account, by its name and what pays for it, where that is known.
     pub fn account(&self, name: &str, paid: &str) -> String {
-        (self.account)(name, paid)
+        crate::js::Whole::whole((self.account)(name, paid))
     }
 
     pub fn signed_out(&self, name: &str, alone: bool) -> String {
-        (self.signed_out)(name, alone)
+        crate::js::Whole::whole((self.signed_out)(name, alone))
     }
 
     pub fn signed_out_many(&self, count: f64) -> String {
-        (self.signed_out_many)(count)
+        crate::js::Whole::whole((self.signed_out_many)(count))
     }
 
     /// How many of its models work may use; nothing where it has none.
     pub fn models(&self, on: f64, all: f64) -> Option<String> {
-        (self.models)(on, all)
+        crate::js::Whole::whole((self.models)(on, all))
     }
 }
 
@@ -5012,12 +5012,12 @@ pub struct AppSettingsToolItem {
 }
 impl AppSettingsToolItem {
     pub fn remove(&self, name: &str) -> String {
-        (self.remove)(name)
+        crate::js::Whole::whole((self.remove)(name))
     }
 
     /// The button that shows a list, as a screen reader names it: the list's name.
     pub fn show_named(&self, name: &str) -> String {
-        (self.show_named)(name)
+        crate::js::Whole::whole((self.show_named)(name))
     }
 }
 
@@ -5067,26 +5067,26 @@ pub struct AppSettingsFromThisComputer {
 }
 impl AppSettingsFromThisComputer {
     pub fn adding(&self, home: &str) -> String {
-        (self.adding)(home)
+        crate::js::Whole::whole((self.adding)(home))
     }
 
     /// A server that reads variables the workspace needs set too.
     pub fn reads(&self, server: &str, variables: &[&str], home: &str) -> String {
-        (self.reads)(server, variables, home)
+        crate::js::Whole::whole((self.reads)(server, variables, home))
     }
 
     pub fn add(&self, home: &str) -> String {
-        (self.add)(home)
+        crate::js::Whole::whole((self.add)(home))
     }
 
     /// A skill whose commit GitHub no longer gives with the files approved here.
     pub fn changed(&self, name: &str) -> String {
-        (self.changed)(name)
+        crate::js::Whole::whole((self.changed)(name))
     }
 
     /// Past this many, the rest are counted.
     pub fn more(&self, count: f64) -> String {
-        (self.more)(count)
+        crate::js::Whole::whole((self.more)(count))
     }
 }
 
@@ -5099,11 +5099,11 @@ pub struct AppSettingsFromThisComputerMissing {
 impl AppSettingsFromThisComputerMissing {
     /// `device` is this computer: this Mac.
     pub fn servers(&self, count: f64, device: &str, home: &str) -> String {
-        (self.servers)(count, device, home)
+        crate::js::Whole::whole((self.servers)(count, device, home))
     }
 
     pub fn skills(&self, count: f64, device: &str, home: &str) -> String {
-        (self.skills)(count, device, home)
+        crate::js::Whole::whole((self.skills)(count, device, home))
     }
 }
 
@@ -5226,33 +5226,33 @@ pub struct AppSettingsSetting {
 impl AppSettingsSetting {
     /// Under Remove, on a workspace over SSH that runs an older Althar, which lets no window but its own manage workers.
     pub fn older_workspace(&self, home: &str) -> String {
-        (self.older_workspace)(home)
+        crate::js::Whole::whole((self.older_workspace)(home))
     }
 
     /// Add a worker… asked before the workspace's workers could be read: what was read decides how one is added.
     pub fn workers_unread(&self, home: &str) -> String {
-        (self.workers_unread)(home)
+        crate::js::Whole::whole((self.workers_unread)(home))
     }
 
     pub fn connecting(&self, r#where: &str) -> String {
-        (self.connecting)(r#where)
+        crate::js::Whole::whole((self.connecting)(r#where))
     }
 
     pub fn agent_here(&self, name: &str, r#where: &str) -> String {
-        (self.agent_here)(name, r#where)
+        crate::js::Whole::whole((self.agent_here)(name, r#where))
     }
 
     /// A switch of a whole agent the runtime didn't take: it is back as it was.
     pub fn not_turned(&self, name: &str, off: bool) -> String {
-        (self.not_turned)(name, off)
+        crate::js::Whole::whole((self.not_turned)(name, off))
     }
 
     pub fn version(&self, version: &str) -> String {
-        (self.version)(version)
+        crate::js::Whole::whole((self.version)(version))
     }
 
     pub fn awake_title(&self, device: &str) -> String {
-        (self.awake_title)(device)
+        crate::js::Whole::whole((self.awake_title)(device))
     }
 
     /// How many agents work at once, each line naming the machine it's about: this Mac, or the workspace the window is on.
@@ -5262,55 +5262,55 @@ impl AppSettingsSetting {
 
     /// The load in the window's bar: this computer's, or the workspace's the window is on.
     pub fn load_title(&self, r#where: &str) -> String {
-        (self.load_title)(r#where)
+        crate::js::Whole::whole((self.load_title)(r#where))
     }
 
     /// `chord` is the keys that send the other way: ⌘↵.
     pub fn send_mid_turn_note(&self, chord: &str) -> String {
-        (self.send_mid_turn_note)(chord)
+        crate::js::Whole::whole((self.send_mid_turn_note)(chord))
     }
 
     pub fn badge(&self, r#where: Option<&str>) -> String {
-        (self.badge)(r#where)
+        crate::js::Whole::whole((self.badge)(r#where))
     }
 
     /// `computer` is what this computer is called, mid-sentence: your Mac.
     pub fn theme_system(&self, computer: &str) -> String {
-        (self.theme_system)(computer)
+        crate::js::Whole::whole((self.theme_system)(computer))
     }
 
     pub fn accent_system(&self, computer: &str) -> String {
-        (self.accent_system)(computer)
+        crate::js::Whole::whole((self.accent_system)(computer))
     }
 
     pub fn accent_none(&self, computer: &str) -> String {
-        (self.accent_none)(computer)
+        crate::js::Whole::whole((self.accent_none)(computer))
     }
 
     pub fn accent_illegible(&self, computer: &str) -> String {
-        (self.accent_illegible)(computer)
+        crate::js::Whole::whole((self.accent_illegible)(computer))
     }
 
     /// Why the servers or skills couldn't be read, as the runtime said it: a workspace's, by its name, or else your agents'.
     pub fn servers_unread(&self, home: Option<&str>, why: &str) -> String {
-        (self.servers_unread)(home, why)
+        crate::js::Whole::whole((self.servers_unread)(home, why))
     }
 
     pub fn skills_unread(&self, home: Option<&str>, why: &str) -> String {
-        (self.skills_unread)(home, why)
+        crate::js::Whole::whole((self.skills_unread)(home, why))
     }
 
     /// A workspace's finished tasks keep their commits there.
     pub fn kept_on(&self, home: &str, n: f64) -> String {
-        (self.kept_on)(home, n)
+        crate::js::Whole::whole((self.kept_on)(home, n))
     }
 
     pub fn skills_update(&self, id: &str) -> String {
-        (self.skills_update)(id)
+        crate::js::Whole::whole((self.skills_update)(id))
     }
 
     pub fn skills_unchecked(&self, id: &str, why: &str) -> String {
-        (self.skills_unchecked)(id, why)
+        crate::js::Whole::whole((self.skills_unchecked)(id, why))
     }
 }
 
@@ -5378,7 +5378,7 @@ pub struct AppSettingsSections {
 impl AppSettingsSections {
     /// `device` is what this computer is called: this Mac.
     pub fn this_mac(&self, device: &str) -> String {
-        (self.this_mac)(device)
+        crate::js::Whole::whole((self.this_mac)(device))
     }
 }
 
@@ -5392,12 +5392,12 @@ pub struct AppSettingsInstructionsElsewhere {
 }
 impl AppSettingsInstructionsElsewhere {
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 
     /// `far` says that a window on another computer can't show them yet.
     pub fn line(&self, far: &str) -> String {
-        (self.line)(far)
+        crate::js::Whole::whole((self.line)(far))
     }
 }
 
@@ -5413,16 +5413,16 @@ pub struct AppSettingsChangedBy {
 }
 impl AppSettingsChangedBy {
     pub fn who(&self, by: &AppSettingsChangedByWhoBy<'_>) -> String {
-        (self.who)(by)
+        crate::js::Whole::whole((self.who)(by))
     }
 
     /// `labels` are the settings changed, by their names; `when` is how long ago.
     pub fn line(&self, who: &str, labels: &[&str], when: &str) -> String {
-        (self.line)(who, labels, when)
+        crate::js::Whole::whole((self.line)(who, labels, when))
     }
 
     pub fn show(&self, count: f64) -> String {
-        (self.show)(count)
+        crate::js::Whole::whole((self.show)(count))
     }
 }
 
@@ -5469,21 +5469,21 @@ pub struct AppSettingsPresets {
 impl AppSettingsPresets {
     /// Under a preset kept to one project: that, then what the preset is.
     pub fn kept_to_about(&self, project: &str, about: &str) -> String {
-        (self.kept_to_about)(project, about)
+        crate::js::Whole::whole((self.kept_to_about)(project, about))
     }
 
     pub fn team(&self, lead: Option<&str>, reviewer: Option<&str>) -> String {
-        (self.team)(lead, reviewer)
+        crate::js::Whole::whole((self.team)(lead, reviewer))
     }
 
     pub fn only_in(&self, project: &str) -> String {
-        (self.only_in)(project)
+        crate::js::Whole::whole((self.only_in)(project))
     }
 
     /// What a preset holds, in a line: where it works, how it's checked, how it ends, and who leads and reviews it, each
     /// model as people know it (Claude Opus 5.5). `device` is this computer as the app names it (this Mac).
     pub fn about(&self, input: &AppSettingsPresetsAboutInput<'_>) -> String {
-        (self.about)(input)
+        crate::js::Whole::whole((self.about)(input))
     }
 }
 
@@ -5657,16 +5657,16 @@ pub struct AppConnectionsWsl {
 impl AppConnectionsWsl {
     /// Under a WSL workspace's name, wherever a workspace says where it is.
     pub fn r#where(&self, device: &str) -> String {
-        (self.r#where)(device)
+        crate::js::Whole::whole((self.r#where)(device))
     }
 
     pub fn not_here_yet(&self, device: &str) -> String {
-        (self.not_here_yet)(device)
+        crate::js::Whole::whole((self.not_here_yet)(device))
     }
 
     /// A WSL workspace's window before it first connects (WorkspaceOpening).
     pub fn connecting(&self, distro: &str) -> String {
-        (self.connecting)(distro)
+        crate::js::Whole::whole((self.connecting)(distro))
     }
 }
 
@@ -5683,11 +5683,11 @@ pub struct AppConnectionsWslRoute {
 impl AppConnectionsWslRoute {
     /// Its line: what WSL has on this PC that can be a workspace.
     pub fn line(&self, installed: bool, usable: f64, first: &str, device: &str) -> String {
-        (self.line)(installed, usable, first, device)
+        crate::js::Whole::whole((self.line)(installed, usable, first, device))
     }
 
     pub fn linux(&self, device: &str) -> String {
-        (self.linux)(device)
+        crate::js::Whole::whole((self.linux)(device))
     }
 }
 
@@ -5718,36 +5718,36 @@ pub struct AppConnectionsWslForm {
 impl AppConnectionsWslForm {
     /// A distro's line under its name: its WSL, and whether it runs or is a workspace already.
     pub fn line(&self, version: f64, running: bool, saved: bool) -> String {
-        (self.line)(version, running, saved)
+        crate::js::Whole::whole((self.line)(version, running, saved))
     }
 
     pub fn stopped(&self, distro: &str) -> String {
-        (self.stopped)(distro)
+        crate::js::Whole::whole((self.stopped)(distro))
     }
 
     pub fn version_one(&self, distro: &str) -> String {
-        (self.version_one)(distro)
+        crate::js::Whole::whole((self.version_one)(distro))
     }
 
     pub fn no_distro(&self, device: &str) -> String {
-        (self.no_distro)(device)
+        crate::js::Whole::whole((self.no_distro)(device))
     }
 
     pub fn not_installed(&self, device: &str) -> String {
-        (self.not_installed)(device)
+        crate::js::Whole::whole((self.not_installed)(device))
     }
 
     pub fn open(&self, distro: &str) -> String {
-        (self.open)(distro)
+        crate::js::Whole::whole((self.open)(distro))
     }
 
     pub fn opening(&self, distro: &str) -> String {
-        (self.opening)(distro)
+        crate::js::Whole::whole((self.opening)(distro))
     }
 
     /// Once set up, before its window opens.
     pub fn opens(&self, device: &str, distro: &str, shortcut: &str) -> String {
-        (self.opens)(device, distro, shortcut)
+        crate::js::Whole::whole((self.opens)(device, distro, shortcut))
     }
 }
 
@@ -5769,33 +5769,33 @@ pub struct AppConnectionsWslSetUp {
 }
 impl AppConnectionsWslSetUp {
     pub fn steps(&self, distro: &str) -> Vec<String> {
-        (self.steps)(distro)
+        crate::js::Whole::whole((self.steps)(distro))
     }
 
     /// Under Start <distro>, once it's known: the user the workspace runs as there.
     pub fn runs_as(&self, login: &str) -> String {
-        (self.runs_as)(login)
+        crate::js::Whole::whole((self.runs_as)(login))
     }
 
     /// On the window's workspaces chip, while its dialog is closed: the step it's at.
     pub fn chip_at(&self, distro: &str, at: f64) -> String {
-        (self.chip_at)(distro, at)
+        crate::js::Whole::whole((self.chip_at)(distro, at))
     }
 
     pub fn starts(&self, device: &str) -> String {
-        (self.starts)(device)
+        crate::js::Whole::whole((self.starts)(device))
     }
 
     pub fn copying(&self, device: &str) -> String {
-        (self.copying)(device)
+        crate::js::Whole::whole((self.copying)(device))
     }
 
     pub fn running(&self, version: Option<&str>, distro: &str, login: Option<&str>) -> String {
-        (self.running)(version, distro, login)
+        crate::js::Whole::whole((self.running)(version, distro, login))
     }
 
     pub fn restart(&self, distro: &str) -> String {
-        (self.restart)(distro)
+        crate::js::Whole::whole((self.restart)(distro))
     }
 }
 
@@ -5824,7 +5824,7 @@ pub struct AppConnectionsWslSetUpTroublesMissing {
 }
 impl AppConnectionsWslSetUpTroublesMissing {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 }
 
@@ -5836,11 +5836,11 @@ pub struct AppConnectionsWslSetUpTroublesNotInstalled {
 }
 impl AppConnectionsWslSetUpTroublesNotInstalled {
     pub fn title(&self, device: &str) -> String {
-        (self.title)(device)
+        crate::js::Whole::whole((self.title)(device))
     }
 
     pub fn body(&self, device: &str) -> String {
-        (self.body)(device)
+        crate::js::Whole::whole((self.body)(device))
     }
 }
 
@@ -5852,7 +5852,7 @@ pub struct AppConnectionsWslSetUpTroublesWontStart {
 }
 impl AppConnectionsWslSetUpTroublesWontStart {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 }
 
@@ -5864,7 +5864,7 @@ pub struct AppConnectionsWslSetUpTroublesDropped {
 }
 impl AppConnectionsWslSetUpTroublesDropped {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 }
 
@@ -5876,11 +5876,11 @@ pub struct AppConnectionsWslSetUpTroublesNoSystemd {
 }
 impl AppConnectionsWslSetUpTroublesNoSystemd {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 
     pub fn body(&self, distro: &str) -> String {
-        (self.body)(distro)
+        crate::js::Whole::whole((self.body)(distro))
     }
 }
 
@@ -5892,11 +5892,11 @@ pub struct AppConnectionsWslSetUpTroublesSystemdPending {
 }
 impl AppConnectionsWslSetUpTroublesSystemdPending {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 
     pub fn body(&self, distro: &str) -> String {
-        (self.body)(distro)
+        crate::js::Whole::whole((self.body)(distro))
     }
 }
 
@@ -5908,11 +5908,11 @@ pub struct AppConnectionsWslSetUpTroublesNoUserManager {
 }
 impl AppConnectionsWslSetUpTroublesNoUserManager {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 
     pub fn body(&self, distro: &str) -> String {
-        (self.body)(distro)
+        crate::js::Whole::whole((self.body)(distro))
     }
 }
 
@@ -5924,7 +5924,7 @@ pub struct AppConnectionsWslSetUpTroublesUnsupported {
 }
 impl AppConnectionsWslSetUpTroublesUnsupported {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 }
 
@@ -5936,11 +5936,11 @@ pub struct AppConnectionsWslSetUpTroublesAccountConflict {
 }
 impl AppConnectionsWslSetUpTroublesAccountConflict {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 
     pub fn body(&self, distro: &str) -> String {
-        (self.body)(distro)
+        crate::js::Whole::whole((self.body)(distro))
     }
 }
 
@@ -5952,11 +5952,11 @@ pub struct AppConnectionsWslSetUpTroublesAccount {
 }
 impl AppConnectionsWslSetUpTroublesAccount {
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 
     pub fn body(&self, distro: &str) -> String {
-        (self.body)(distro)
+        crate::js::Whole::whole((self.body)(distro))
     }
 }
 
@@ -5968,7 +5968,7 @@ pub struct AppConnectionsWslSetUpTroublesUploadFailed {
 }
 impl AppConnectionsWslSetUpTroublesUploadFailed {
     pub fn title(&self, device: &str, distro: &str) -> String {
-        (self.title)(device, distro)
+        crate::js::Whole::whole((self.title)(device, distro))
     }
 }
 
@@ -5980,7 +5980,7 @@ pub struct AppConnectionsWslSetUpTroublesOther {
 }
 impl AppConnectionsWslSetUpTroublesOther {
     pub fn title(&self, distro: &str, at: f64) -> String {
-        (self.title)(distro, at)
+        crate::js::Whole::whole((self.title)(distro, at))
     }
 }
 
@@ -6003,36 +6003,36 @@ pub struct AppConnectionsWslFolder {
 }
 impl AppConnectionsWslFolder {
     pub fn in_distro(&self, distro: &str) -> String {
-        (self.in_distro)(distro)
+        crate::js::Whole::whole((self.in_distro)(distro))
     }
 
     pub fn title(&self, distro: &str) -> String {
-        (self.title)(distro)
+        crate::js::Whole::whole((self.title)(distro))
     }
 
     pub fn line(&self, distro: &str, workspace: bool, r#where: &str) -> String {
-        (self.line)(distro, workspace, r#where)
+        crate::js::Whole::whole((self.line)(distro, workspace, r#where))
     }
 
     pub fn set_up(&self, distro: &str) -> String {
-        (self.set_up)(distro)
+        crate::js::Whole::whole((self.set_up)(distro))
     }
 
     pub fn open(&self, distro: &str) -> String {
-        (self.open)(distro)
+        crate::js::Whole::whole((self.open)(distro))
     }
 
     pub fn opening(&self, distro: &str) -> String {
-        (self.opening)(distro)
+        crate::js::Whole::whole((self.opening)(distro))
     }
 
     pub fn here(&self, device: &str) -> String {
-        (self.here)(device)
+        crate::js::Whole::whole((self.here)(device))
     }
 
     /// The setup stopped, or another is under way: what's said in the offer's place.
     pub fn elsewhere(&self, target: &str) -> String {
-        (self.elsewhere)(target)
+        crate::js::Whole::whole((self.elsewhere)(target))
     }
 }
 
@@ -6050,11 +6050,11 @@ pub struct AppConnectionsPairing {
 impl AppConnectionsPairing {
     /// Where phones reach the workspace; `anywhere` where the relay is on too.
     pub fn same_wifi(&self, host: &str, anywhere: bool) -> String {
-        (self.same_wifi)(host, anywhere)
+        crate::js::Whole::whole((self.same_wifi)(host, anywhere))
     }
 
     pub fn reach(&self, host: &str, anywhere: bool) -> String {
-        (self.reach)(host, anywhere)
+        crate::js::Whole::whole((self.reach)(host, anywhere))
     }
 }
 
@@ -6069,7 +6069,7 @@ pub struct AppConnectionsPhonesDialog {
 }
 impl AppConnectionsPhonesDialog {
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 }
 
@@ -6109,54 +6109,54 @@ pub struct AppConnectionsElsewhere {
 impl AppConnectionsElsewhere {
     /// A new project's foot: what making it brings in too.
     pub fn and_then(&self, go: &str) -> String {
-        (self.and_then)(go)
+        crate::js::Whole::whole((self.and_then)(go))
     }
 
     pub fn worktree_count(&self, n: f64) -> String {
-        (self.worktree_count)(n)
+        crate::js::Whole::whole((self.worktree_count)(n))
     }
 
     pub fn conversation_count(&self, n: f64) -> String {
-        (self.conversation_count)(n)
+        crate::js::Whole::whole((self.conversation_count)(n))
     }
 
     pub fn uncommitted(&self, n: f64) -> String {
-        (self.uncommitted)(n)
+        crate::js::Whole::whole((self.uncommitted)(n))
     }
 
     pub fn unpushed(&self, n: f64) -> String {
-        (self.unpushed)(n)
+        crate::js::Whole::whole((self.unpushed)(n))
     }
 
     pub fn setup_of(&self, tool: &str) -> String {
-        (self.setup_of)(tool)
+        crate::js::Whole::whole((self.setup_of)(tool))
     }
 
     pub fn prompts(&self, n: f64) -> String {
-        (self.prompts)(n)
+        crate::js::Whole::whole((self.prompts)(n))
     }
 
     pub fn ran_in(&self, name: &str) -> String {
-        (self.ran_in)(name)
+        crate::js::Whole::whole((self.ran_in)(name))
     }
 
     pub fn last(&self, when: &str) -> String {
-        (self.last)(when)
+        crate::js::Whole::whole((self.last)(when))
     }
 
     /// What the main button brings in, counted.
     pub fn bring(&self, worktrees: f64, setups: f64, conversations: f64) -> Option<String> {
-        (self.bring)(worktrees, setups, conversations)
+        crate::js::Whole::whole((self.bring)(worktrees, setups, conversations))
     }
 
     /// A tool's setup of a repository, by name, among what was picked.
     pub fn setup_for(&self, tool: &str, repository: &str) -> String {
-        (self.setup_for)(tool, repository)
+        crate::js::Whole::whole((self.setup_for)(tool, repository))
     }
 
     /// A conversation, by its title, among what was picked.
     pub fn conversation(&self, title: &str) -> String {
-        (self.conversation)(title)
+        crate::js::Whole::whole((self.conversation)(title))
     }
 }
 
@@ -6215,68 +6215,68 @@ pub struct AppConnectionsRepositoryPage {
 }
 impl AppConnectionsRepositoryPage {
     pub fn here(&self, place: &str) -> String {
-        (self.here)(place)
+        crate::js::Whole::whole((self.here)(place))
     }
 
     pub fn not_here(&self, place: &str) -> String {
-        (self.not_here)(place)
+        crate::js::Whole::whole((self.not_here)(place))
     }
 
     pub fn stays(&self, place: &str) -> String {
-        (self.stays)(place)
+        crate::js::Whole::whole((self.stays)(place))
     }
 
     pub fn open(&self, host: &str) -> String {
-        (self.open)(host)
+        crate::js::Whole::whole((self.open)(host))
     }
 
     pub fn connect(&self, host: &str) -> String {
-        (self.connect)(host)
+        crate::js::Whole::whole((self.connect)(host))
     }
 
     pub fn sign_in_again(&self, host: &str) -> String {
-        (self.sign_in_again)(host)
+        crate::js::Whole::whole((self.sign_in_again)(host))
     }
 
     pub fn put_on(&self, name: &str) -> String {
-        (self.put_on)(name)
+        crate::js::Whole::whole((self.put_on)(name))
     }
 
     pub fn new_on(&self, thing: &str, host: &str) -> String {
-        (self.new_on)(thing, host)
+        crate::js::Whole::whole((self.new_on)(thing, host))
     }
 
     pub fn connect_for(&self, host: &str) -> String {
-        (self.connect_for)(host)
+        crate::js::Whole::whole((self.connect_for)(host))
     }
 
     /// The repository it forks, where its clone calls it something other than upstream.
     pub fn called_as(&self, remote: &str) -> String {
-        (self.called_as)(remote)
+        crate::js::Whole::whole((self.called_as)(remote))
     }
 
     pub fn target_label(&self, name: &str) -> String {
-        (self.target_label)(name)
+        crate::js::Whole::whole((self.target_label)(name))
     }
 
     pub fn upstream_branches(&self, upstream: &str) -> String {
-        (self.upstream_branches)(upstream)
+        crate::js::Whole::whole((self.upstream_branches)(upstream))
     }
 
     pub fn no_push(&self, upstream: &str) -> String {
-        (self.no_push)(upstream)
+        crate::js::Whole::whole((self.no_push)(upstream))
     }
 
     pub fn toward_label(&self, name: &str) -> String {
-        (self.toward_label)(name)
+        crate::js::Whole::whole((self.toward_label)(name))
     }
 
     pub fn leave_out(&self, name: &str) -> String {
-        (self.leave_out)(name)
+        crate::js::Whole::whole((self.leave_out)(name))
     }
 
     pub fn keeps(&self, tasks: f64) -> String {
-        (self.keeps)(tasks)
+        crate::js::Whole::whole((self.keeps)(tasks))
     }
 }
 
@@ -6301,7 +6301,7 @@ pub struct AppConnectionsRepositories {
 impl AppConnectionsRepositories {
     /// Under the heading's ⓘ: what they are, and where tasks work, never in the person's own.
     pub fn note(&self, place: &str, worktrees: Option<&str>) -> String {
-        (self.note)(place, worktrees)
+        crate::js::Whole::whole((self.note)(place, worktrees))
     }
 
     pub fn map(&self, place: &str) -> AppConnectionsRepositoriesMapAnswer {
@@ -6318,7 +6318,7 @@ pub struct AppConnectionsUseRepositories {
 }
 impl AppConnectionsUseRepositories {
     pub fn not_folder(&self, name: &str, device: &str) -> String {
-        (self.not_folder)(name, device)
+        crate::js::Whole::whole((self.not_folder)(name, device))
     }
 }
 
@@ -6334,11 +6334,11 @@ pub struct AppConnectionsRelay {
 impl AppConnectionsRelay {
     /// When a phone missed the workspace, as a person says it.
     pub fn missed_today(&self, time: &str) -> String {
-        (self.missed_today)(time)
+        crate::js::Whole::whole((self.missed_today)(time))
     }
 
     pub fn missed_on(&self, day: &str, time: &str) -> String {
-        (self.missed_on)(day, time)
+        crate::js::Whole::whole((self.missed_on)(day, time))
     }
 }
 
@@ -6369,23 +6369,23 @@ pub struct AppConnectionsCloudAccount {
 }
 impl AppConnectionsCloudAccount {
     pub fn added(&self, day: &str) -> String {
-        (self.added)(day)
+        crate::js::Whole::whole((self.added)(day))
     }
 
     pub fn last_used(&self, when: &str) -> String {
-        (self.last_used)(when)
+        crate::js::Whole::whole((self.last_used)(when))
     }
 
     pub fn linked(&self, day: &str) -> String {
-        (self.linked)(day)
+        crate::js::Whole::whole((self.linked)(day))
     }
 
     pub fn here(&self, device: &str, day: &str) -> String {
-        (self.here)(device, day)
+        crate::js::Whole::whole((self.here)(device, day))
     }
 
     pub fn seen(&self, when: &str, how: Option<&str>) -> String {
-        (self.seen)(when, how)
+        crate::js::Whole::whole((self.seen)(when, how))
     }
 }
 
@@ -6424,29 +6424,29 @@ pub struct AppConnectionsWorkers {
 }
 impl AppConnectionsWorkers {
     pub fn could_not_start(&self, names: &[&str]) -> String {
-        (self.could_not_start)(names)
+        crate::js::Whole::whole((self.could_not_start)(names))
     }
 
     /// Why it takes no task of a project yet: its git can't fetch the project's repository from its code host.
     pub fn cant_fetch(&self, repositories: &[&str]) -> String {
-        (self.cant_fetch)(repositories)
+        crate::js::Whole::whole((self.cant_fetch)(repositories))
     }
 
     pub fn cores(&self, n: f64) -> String {
-        (self.cores)(n)
+        crate::js::Whole::whole((self.cores)(n))
     }
 
     /// What a worker is, in a line: Linux · arm64 · 16 cores.
     pub fn kind(&self, platform: &str, architecture: &str, cores: &str) -> String {
-        (self.kind)(platform, architecture, cores)
+        crate::js::Whole::whole((self.kind)(platform, architecture, cores))
     }
 
     pub fn gigabytes(&self, amount: f64) -> String {
-        (self.gigabytes)(amount)
+        crate::js::Whole::whole((self.gigabytes)(amount))
     }
 
     pub fn megabytes(&self, amount: f64) -> String {
-        (self.megabytes)(amount)
+        crate::js::Whole::whole((self.megabytes)(amount))
     }
 }
 
@@ -6481,11 +6481,11 @@ pub struct AppConnectionsWorkerCheck {
 }
 impl AppConnectionsWorkerCheck {
     pub fn failed(&self, name: &str) -> String {
-        (self.failed)(name)
+        crate::js::Whole::whole((self.failed)(name))
     }
 
     pub fn unsaid(&self, name: &str) -> String {
-        (self.unsaid)(name)
+        crate::js::Whole::whole((self.unsaid)(name))
     }
 }
 
@@ -6532,43 +6532,43 @@ pub struct AppConnectionsWorkerReach {
 }
 impl AppConnectionsWorkerReach {
     pub fn same_tailnet_as(&self, home: &str, address: &str) -> String {
-        (self.same_tailnet_as)(home, address)
+        crate::js::Whole::whole((self.same_tailnet_as)(home, address))
     }
 
     pub fn on_workspaces_network(&self, machine: &str, home: &str) -> String {
-        (self.on_workspaces_network)(machine, home)
+        crate::js::Whole::whole((self.on_workspaces_network)(machine, home))
     }
 
     pub fn where_workspace_is(&self, network: &str, home: &str, address: &str) -> String {
-        (self.where_workspace_is)(network, home, address)
+        crate::js::Whole::whole((self.where_workspace_is)(network, home, address))
     }
 
     pub fn install_tailscale(&self, name: &str) -> String {
-        (self.install_tailscale)(name)
+        crate::js::Whole::whole((self.install_tailscale)(name))
     }
 
     pub fn never_reached(&self, name: &str, home: &str) -> String {
-        (self.never_reached)(name, home)
+        crate::js::Whole::whole((self.never_reached)(name, home))
     }
 
     pub fn cant_reach(&self, name: &str, home: &str) -> String {
-        (self.cant_reach)(name, home)
+        crate::js::Whole::whole((self.cant_reach)(name, home))
     }
 
     pub fn no_local_network(&self, on_tailscale: bool) -> String {
-        (self.no_local_network)(on_tailscale)
+        crate::js::Whole::whole((self.no_local_network)(on_tailscale))
     }
 
     pub fn another_network(&self, network: &str, on_tailscale: bool) -> String {
-        (self.another_network)(network, on_tailscale)
+        crate::js::Whole::whole((self.another_network)(network, on_tailscale))
     }
 
     pub fn or_on_workspaces_network(&self, home: &str) -> String {
-        (self.or_on_workspaces_network)(home)
+        crate::js::Whole::whole((self.or_on_workspaces_network)(home))
     }
 
     pub fn checked_at(&self, time: &str) -> String {
-        (self.checked_at)(time)
+        crate::js::Whole::whole((self.checked_at)(time))
     }
 }
 
@@ -6601,11 +6601,11 @@ pub struct AppConnectionsWorkerReachSaid {
 }
 impl AppConnectionsWorkerReachSaid {
     pub fn no_tailscale(&self, name: &str) -> String {
-        (self.no_tailscale)(name)
+        crate::js::Whole::whole((self.no_tailscale)(name))
     }
 
     pub fn rejected(&self, name: &str) -> String {
-        (self.rejected)(name)
+        crate::js::Whole::whole((self.rejected)(name))
     }
 }
 
@@ -6617,7 +6617,7 @@ pub struct AppConnectionsWorkerReachBoth {
 }
 impl AppConnectionsWorkerReachBoth {
     pub fn body(&self, home: &str, machine: &str) -> String {
-        (self.body)(home, machine)
+        crate::js::Whole::whole((self.body)(home, machine))
     }
 }
 
@@ -6629,7 +6629,7 @@ pub struct AppConnectionsWorkerReachSameTailnet {
 }
 impl AppConnectionsWorkerReachSameTailnet {
     pub fn body(&self, name: &str, home: &str, address: &str) -> String {
-        (self.body)(name, home, address)
+        crate::js::Whole::whole((self.body)(name, home, address))
     }
 }
 
@@ -6641,11 +6641,11 @@ pub struct AppConnectionsWorkerReachWorkspaceToo {
 }
 impl AppConnectionsWorkerReachWorkspaceToo {
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 
     pub fn body(&self, name: &str) -> String {
-        (self.body)(name)
+        crate::js::Whole::whole((self.body)(name))
     }
 }
 
@@ -6657,7 +6657,7 @@ pub struct AppConnectionsWorkerReachReaches {
 }
 impl AppConnectionsWorkerReachReaches {
     pub fn title(&self, name: &str, home: &str) -> String {
-        (self.title)(name, home)
+        crate::js::Whole::whole((self.title)(name, home))
     }
 }
 
@@ -6671,15 +6671,15 @@ pub struct AppConnectionsWorkerReachRejected {
 impl AppConnectionsWorkerReachRejected {
     /// `detail` is what the workspace said, where it did.
     pub fn line(&self, home: &str, host: &str, name: &str, detail: Option<&str>) -> String {
-        (self.line)(home, host, name, detail)
+        crate::js::Whole::whole((self.line)(home, host, name, detail))
     }
 
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 
     pub fn body(&self, home: &str, name: &str) -> String {
-        (self.body)(home, name)
+        crate::js::Whole::whole((self.body)(home, name))
     }
 }
 
@@ -6692,15 +6692,15 @@ pub struct AppConnectionsWorkerReachSomethingElse {
 }
 impl AppConnectionsWorkerReachSomethingElse {
     pub fn line(&self, home: &str, host: &str, name: &str) -> String {
-        (self.line)(home, host, name)
+        crate::js::Whole::whole((self.line)(home, host, name))
     }
 
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 
     pub fn body(&self, home: &str, name: &str) -> String {
-        (self.body)(home, name)
+        crate::js::Whole::whole((self.body)(home, name))
     }
 }
 
@@ -6713,11 +6713,11 @@ pub struct AppConnectionsWorkerReachNotTaking {
 }
 impl AppConnectionsWorkerReachNotTaking {
     pub fn line(&self, home: &str) -> String {
-        (self.line)(home)
+        crate::js::Whole::whole((self.line)(home))
     }
 
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 }
 
@@ -6730,15 +6730,15 @@ pub struct AppConnectionsWorkerReachMoved {
 }
 impl AppConnectionsWorkerReachMoved {
     pub fn line(&self, home: &str, before: &str, now: &str) -> String {
-        (self.line)(home, before, now)
+        crate::js::Whole::whole((self.line)(home, before, now))
     }
 
     pub fn title(&self, home: &str, network: &str) -> String {
-        (self.title)(home, network)
+        crate::js::Whole::whole((self.title)(home, network))
     }
 
     pub fn body(&self, name: &str) -> String {
-        (self.body)(name)
+        crate::js::Whole::whole((self.body)(name))
     }
 }
 
@@ -6751,15 +6751,15 @@ pub struct AppConnectionsWorkerReachFirewall {
 }
 impl AppConnectionsWorkerReachFirewall {
     pub fn line(&self, home: &str, network: &str) -> String {
-        (self.line)(home, network)
+        crate::js::Whole::whole((self.line)(home, network))
     }
 
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 
     pub fn body(&self, home: &str) -> String {
-        (self.body)(home)
+        crate::js::Whole::whole((self.body)(home))
     }
 }
 
@@ -6773,19 +6773,19 @@ pub struct AppConnectionsWorkerReachElsewhere {
 }
 impl AppConnectionsWorkerReachElsewhere {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 
     pub fn line(&self, home: &str) -> String {
-        (self.line)(home)
+        crate::js::Whole::whole((self.line)(home))
     }
 
     pub fn remove(&self, name: &str) -> String {
-        (self.remove)(name)
+        crate::js::Whole::whole((self.remove)(name))
     }
 
     pub fn keeps(&self, home: &str) -> String {
-        (self.keeps)(home)
+        crate::js::Whole::whole((self.keeps)(home))
     }
 }
 
@@ -6797,7 +6797,7 @@ pub struct AppConnectionsWorkerReachOff {
 }
 impl AppConnectionsWorkerReachOff {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 }
 
@@ -6812,24 +6812,24 @@ pub struct AppConnectionsWorkerReachNotConnected {
 }
 impl AppConnectionsWorkerReachNotConnected {
     pub fn never(&self, name: &str, home: &str) -> String {
-        (self.never)(name, home)
+        crate::js::Whole::whole((self.never)(name, home))
     }
 
     /// `unsaid`: its release can't say what it tried.
     pub fn never_line(&self, home: &str, unsaid: bool) -> String {
-        (self.never_line)(home, unsaid)
+        crate::js::Whole::whole((self.never_line)(home, unsaid))
     }
 
     pub fn offline(&self, name: &str) -> String {
-        (self.offline)(name)
+        crate::js::Whole::whole((self.offline)(name))
     }
 
     pub fn offline_since(&self, name: &str, time: &str) -> String {
-        (self.offline_since)(name, time)
+        crate::js::Whole::whole((self.offline_since)(name, time))
     }
 
     pub fn offline_line(&self, home: &str, unsaid: bool) -> String {
-        (self.offline_line)(home, unsaid)
+        crate::js::Whole::whole((self.offline_line)(home, unsaid))
     }
 }
 
@@ -6852,15 +6852,15 @@ pub struct AppConnectionsWorkerReachBehindWorker {
 }
 impl AppConnectionsWorkerReachBehindWorker {
     pub fn title(&self, name: &str) -> String {
-        (self.title)(name)
+        crate::js::Whole::whole((self.title)(name))
     }
 
     pub fn line(&self, home: &str) -> String {
-        (self.line)(home)
+        crate::js::Whole::whole((self.line)(home))
     }
 
     pub fn way(&self, name: &str) -> String {
-        (self.way)(name)
+        crate::js::Whole::whole((self.way)(name))
     }
 }
 
@@ -6874,19 +6874,19 @@ pub struct AppConnectionsWorkerReachBehindWorkspace {
 }
 impl AppConnectionsWorkerReachBehindWorkspace {
     pub fn title(&self, home: &str) -> String {
-        (self.title)(home)
+        crate::js::Whole::whole((self.title)(home))
     }
 
     pub fn line(&self, name: &str, home: &str) -> String {
-        (self.line)(name, home)
+        crate::js::Whole::whole((self.line)(name, home))
     }
 
     pub fn way(&self, home: &str) -> String {
-        (self.way)(home)
+        crate::js::Whole::whole((self.way)(home))
     }
 
     pub fn body(&self, name: &str) -> String {
-        (self.body)(name)
+        crate::js::Whole::whole((self.body)(name))
     }
 }
 
@@ -6905,23 +6905,23 @@ pub struct AppConnectionsWorkerReachRow {
 }
 impl AppConnectionsWorkerReachRow {
     pub fn update_workspace(&self, home: &str) -> String {
-        (self.update_workspace)(home)
+        crate::js::Whole::whole((self.update_workspace)(home))
     }
 
     pub fn since(&self, time: &str) -> String {
-        (self.since)(time)
+        crate::js::Whole::whole((self.since)(time))
     }
 
     pub fn since_then(&self, time: &str, then: &str) -> String {
-        (self.since_then)(time, then)
+        crate::js::Whole::whole((self.since_then)(time, then))
     }
 
     pub fn cant_reach(&self, home: &str) -> String {
-        (self.cant_reach)(home)
+        crate::js::Whole::whole((self.cant_reach)(home))
     }
 
     pub fn never(&self, home: &str) -> String {
-        (self.never)(home)
+        crate::js::Whole::whole((self.never)(home))
     }
 }
 
@@ -6933,7 +6933,7 @@ pub struct AppConnectionsWorkerReachCodeWaited {
 }
 impl AppConnectionsWorkerReachCodeWaited {
     pub fn line(&self, home: &str) -> String {
-        (self.line)(home)
+        crate::js::Whole::whole((self.line)(home))
     }
 }
 
@@ -6948,15 +6948,15 @@ pub struct AppConnectionsWorkerReachUnconnected {
 }
 impl AppConnectionsWorkerReachUnconnected {
     pub fn title(&self, name: &str, home: &str) -> String {
-        (self.title)(name, home)
+        crate::js::Whole::whole((self.title)(name, home))
     }
 
     pub fn line(&self, home: &str) -> String {
-        (self.line)(home)
+        crate::js::Whole::whole((self.line)(home))
     }
 
     pub fn on(&self, name: &str) -> String {
-        (self.on)(name)
+        crate::js::Whole::whole((self.on)(name))
     }
 }
 
@@ -6972,19 +6972,19 @@ pub struct AppConnectionsWorkerReachJoined {
 }
 impl AppConnectionsWorkerReachJoined {
     pub fn title(&self, name: &str, home: &str) -> String {
-        (self.title)(name, home)
+        crate::js::Whole::whole((self.title)(name, home))
     }
 
     pub fn port(&self, home: &str) -> String {
-        (self.port)(home)
+        crate::js::Whole::whole((self.port)(home))
     }
 
     pub fn port_body(&self, home: &str, port: Option<&str>) -> String {
-        (self.port_body)(home, port)
+        crate::js::Whole::whole((self.port_body)(home, port))
     }
 
     pub fn again_body(&self, home: &str) -> String {
-        (self.again_body)(home)
+        crate::js::Whole::whole((self.again_body)(home))
     }
 }
 
@@ -7037,24 +7037,24 @@ pub struct AppConnectionsConnectWorkspace {
 }
 impl AppConnectionsConnectWorkspace {
     pub fn lede(&self, device: &str) -> String {
-        (self.lede)(device)
+        crate::js::Whole::whole((self.lede)(device))
     }
 
     /// Under the pairing code; `command` is what prints one, `more` the link to setting one up.
     pub fn code_help<T>(&self, command: T, more: Option<T>) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.code_help)(slots.put(command), more.map(|item| slots.put(item)));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn same_identity<T>(&self, command: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.same_identity)(slots.put(command));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn paired(&self, relayed: bool) -> String {
-        (self.paired)(relayed)
+        crate::js::Whole::whole((self.paired)(relayed))
     }
 }
 
@@ -7116,13 +7116,13 @@ impl AppConnectionsDrawing {
     pub fn any_server_installs<T>(&self, ssh: T, device: &str, program: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.any_server_installs)(slots.put(ssh), device, slots.put(program));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn any_server_by_hand<T>(&self, ssh: T, device: &str) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.any_server_by_hand)(slots.put(ssh), device);
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -7160,42 +7160,42 @@ pub struct AppConnectionsSetUp {
 }
 impl AppConnectionsSetUp {
     pub fn facts(&self, arch: &str, gigabytes: f64, own: bool) -> String {
-        (self.facts)(arch, gigabytes, own)
+        crate::js::Whole::whole((self.facts)(arch, gigabytes, own))
     }
 
     pub fn sending(&self, device: &str, done: f64, total: f64) -> String {
-        (self.sending)(device, done, total)
+        crate::js::Whole::whole((self.sending)(device, done, total))
     }
 
     pub fn downloading(&self, done: f64, total: f64) -> String {
-        (self.downloading)(done, total)
+        crate::js::Whole::whole((self.downloading)(done, total))
     }
 
     pub fn checked(&self, version: &str, uploaded: bool) -> String {
-        (self.checked)(version, uploaded)
+        crate::js::Whole::whole((self.checked)(version, uploaded))
     }
 
     pub fn stopped_partway(&self, host: &str) -> String {
-        (self.stopped_partway)(host)
+        crate::js::Whole::whole((self.stopped_partway)(host))
     }
 
     pub fn setting_up(&self, target: &str) -> String {
-        (self.setting_up)(target)
+        crate::js::Whole::whole((self.setting_up)(target))
     }
 
     pub fn is_key(&self, host: &str) -> String {
-        (self.is_key)(host)
+        crate::js::Whole::whole((self.is_key)(host))
     }
 
     pub fn prints_key<T>(&self, command: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.prints_key)(slots.put(command));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// Once running: the version where it's known, whether as a user of its own, and whether it starts with the server.
     pub fn running(&self, version: Option<&str>, host: &str, own: bool, starts: bool) -> String {
-        (self.running)(version, host, own, starts)
+        crate::js::Whole::whole((self.running)(version, host, own, starts))
     }
 }
 
@@ -7234,14 +7234,14 @@ pub struct AppConnectionsSetUpTroublesAuthFailed {
 }
 impl AppConnectionsSetUpTroublesAuthFailed {
     pub fn title(&self, device: &str) -> String {
-        (self.title)(device)
+        crate::js::Whole::whole((self.title)(device))
     }
 
     /// `config` is the SSH config file's path.
     pub fn body<T>(&self, config: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.body)(slots.put(config));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -7253,7 +7253,7 @@ pub struct AppConnectionsSetUpTroublesDropped {
 }
 impl AppConnectionsSetUpTroublesDropped {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7265,7 +7265,7 @@ pub struct AppConnectionsSetUpTroublesUnreachable {
 }
 impl AppConnectionsSetUpTroublesUnreachable {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7277,7 +7277,7 @@ pub struct AppConnectionsSetUpTroublesKeyChanged {
 }
 impl AppConnectionsSetUpTroublesKeyChanged {
     pub fn title(&self, host: &str, device: &str) -> String {
-        (self.title)(host, device)
+        crate::js::Whole::whole((self.title)(host, device))
     }
 }
 
@@ -7289,7 +7289,7 @@ pub struct AppConnectionsSetUpTroublesKeyScan {
 }
 impl AppConnectionsSetUpTroublesKeyScan {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7301,7 +7301,7 @@ pub struct AppConnectionsSetUpTroublesUnsupported {
 }
 impl AppConnectionsSetUpTroublesUnsupported {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7327,7 +7327,7 @@ pub struct AppConnectionsSetUpTroublesDisk {
 }
 impl AppConnectionsSetUpTroublesDisk {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7350,7 +7350,7 @@ impl AppConnectionsSetUpTroublesNoRelease {
     pub fn body<T>(&self, by_hand: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.body)(slots.put(by_hand));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -7362,11 +7362,11 @@ pub struct AppConnectionsSetUpTroublesCannotDownload {
 }
 impl AppConnectionsSetUpTroublesCannotDownload {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 
     pub fn body(&self, device: &str) -> String {
-        (self.body)(device)
+        crate::js::Whole::whole((self.body)(device))
     }
 }
 
@@ -7378,11 +7378,11 @@ pub struct AppConnectionsSetUpTroublesUploadFailed {
 }
 impl AppConnectionsSetUpTroublesUploadFailed {
     pub fn title(&self, device: &str) -> String {
-        (self.title)(device)
+        crate::js::Whole::whole((self.title)(device))
     }
 
     pub fn body(&self, device: &str) -> String {
-        (self.body)(device)
+        crate::js::Whole::whole((self.body)(device))
     }
 }
 
@@ -7401,7 +7401,7 @@ pub struct AppConnectionsSetUpTroublesKnownHosts {
 }
 impl AppConnectionsSetUpTroublesKnownHosts {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7413,7 +7413,7 @@ pub struct AppConnectionsSetUpTroublesIdentity {
 }
 impl AppConnectionsSetUpTroublesIdentity {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7425,7 +7425,7 @@ pub struct AppConnectionsSetUpTroublesLockHeld {
 }
 impl AppConnectionsSetUpTroublesLockHeld {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7437,7 +7437,7 @@ pub struct AppConnectionsSetUpTroublesAccountConflict {
 }
 impl AppConnectionsSetUpTroublesAccountConflict {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7450,7 +7450,7 @@ pub struct AppConnectionsSetUpTroublesAccount {
 }
 impl AppConnectionsSetUpTroublesAccount {
     pub fn title(&self, host: &str) -> String {
-        (self.title)(host)
+        crate::js::Whole::whole((self.title)(host))
     }
 }
 
@@ -7462,7 +7462,7 @@ pub struct AppConnectionsSetUpTroublesOther {
 }
 impl AppConnectionsSetUpTroublesOther {
     pub fn title(&self, host: &str, at: f64) -> String {
-        (self.title)(host, at)
+        crate::js::Whole::whole((self.title)(host, at))
     }
 }
 
@@ -7474,7 +7474,7 @@ pub struct AppConnectionsSetUpStranger {
 }
 impl AppConnectionsSetUpStranger {
     pub fn title(&self, target: &str) -> String {
-        (self.title)(target)
+        crate::js::Whole::whole((self.title)(target))
     }
 }
 
@@ -7502,15 +7502,15 @@ pub struct AppConnectionsSetUpChip {
 }
 impl AppConnectionsSetUpChip {
     pub fn getting(&self, percent: f64) -> String {
-        (self.getting)(percent)
+        crate::js::Whole::whole((self.getting)(percent))
     }
 
     pub fn at(&self, at: f64) -> String {
-        (self.at)(at)
+        crate::js::Whole::whole((self.at)(at))
     }
 
     pub fn label(&self, host: &str, said: &str) -> String {
-        (self.label)(host, said)
+        crate::js::Whole::whole((self.label)(host, said))
     }
 }
 
@@ -7545,15 +7545,15 @@ pub struct AppConnectionsEditConnection {
 }
 impl AppConnectionsEditConnection {
     pub fn checking(&self, host: &str) -> String {
-        (self.checking)(host)
+        crate::js::Whole::whole((self.checking)(host))
     }
 
     pub fn different(&self, host: &str, workspace: &str, target: &str) -> String {
-        (self.different)(host, workspace, target)
+        crate::js::Whole::whole((self.different)(host, workspace, target))
     }
 
     pub fn saved_new(&self, name: &str) -> String {
-        (self.saved_new)(name)
+        crate::js::Whole::whole((self.saved_new)(name))
     }
 }
 
@@ -7602,17 +7602,17 @@ pub struct AppConnectionsWorkspaceMenu {
 }
 impl AppConnectionsWorkspaceMenu {
     pub fn running(&self, n: f64) -> String {
-        (self.running)(n)
+        crate::js::Whole::whole((self.running)(n))
     }
 
     /// After the count of what waits on the person there, for a screen reader.
     pub fn need_you(&self, n: f64) -> String {
-        (self.need_you)(n)
+        crate::js::Whole::whole((self.need_you)(n))
     }
 
     /// The chip's name for a screen reader: the workspace, and how it is connected.
     pub fn chip(&self, name: &str, state: Option<&str>, menu: &str) -> String {
-        (self.chip)(name, state, menu)
+        crate::js::Whole::whole((self.chip)(name, state, menu))
     }
 }
 
@@ -7653,23 +7653,23 @@ pub struct AppConnectionsManageWorkspaces {
 }
 impl AppConnectionsManageWorkspaces {
     pub fn forgot(&self, name: &str) -> String {
-        (self.forgot)(name)
+        crate::js::Whole::whole((self.forgot)(name))
     }
 
     pub fn more(&self, name: &str) -> String {
-        (self.more)(name)
+        crate::js::Whole::whole((self.more)(name))
     }
 
     /// What a project is doing, in a few words.
     pub fn doing(&self, working: f64, yours: f64) -> String {
-        (self.doing)(working, yours)
+        crate::js::Whole::whole((self.doing)(working, yours))
     }
 
     /// `add` is the link to a new project.
     pub fn no_projects<T>(&self, add: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.no_projects)(slots.put(add));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 }
 
@@ -7694,12 +7694,12 @@ pub struct AppConnectionsWorkspaceHolds {
 }
 impl AppConnectionsWorkspaceHolds {
     pub fn cant_change(&self, workspace: &str) -> String {
-        (self.cant_change)(workspace)
+        crate::js::Whole::whole((self.cant_change)(workspace))
     }
 
     /// Why a part isn't shown, before what still holds there: the same words wherever it is.
     pub fn far(&self, what: &str) -> String {
-        (self.far)(what)
+        crate::js::Whole::whole((self.far)(what))
     }
 }
 
@@ -7720,7 +7720,7 @@ pub struct AppConnectionsWorkspaceBehind {
 impl AppConnectionsWorkspaceBehind {
     /// Under the title, where no release brings it yet.
     pub fn unreleased(&self, workspace: &str) -> String {
-        (self.unreleased)(workspace)
+        crate::js::Whole::whole((self.unreleased)(workspace))
     }
 }
 
@@ -7732,11 +7732,11 @@ pub struct AppConnectionsWorkspaceBehindAgents {
 }
 impl AppConnectionsWorkspaceBehindAgents {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7748,11 +7748,11 @@ pub struct AppConnectionsWorkspaceBehindHosts {
 }
 impl AppConnectionsWorkspaceBehindHosts {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7764,11 +7764,11 @@ pub struct AppConnectionsWorkspaceBehindServers {
 }
 impl AppConnectionsWorkspaceBehindServers {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7780,11 +7780,11 @@ pub struct AppConnectionsWorkspaceBehindSkills {
 }
 impl AppConnectionsWorkspaceBehindSkills {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7796,11 +7796,11 @@ pub struct AppConnectionsWorkspaceBehindInstructions {
 }
 impl AppConnectionsWorkspaceBehindInstructions {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7812,11 +7812,11 @@ pub struct AppConnectionsWorkspaceBehindSettings {
 }
 impl AppConnectionsWorkspaceBehindSettings {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7828,11 +7828,11 @@ pub struct AppConnectionsWorkspaceBehindEditor {
 }
 impl AppConnectionsWorkspaceBehindEditor {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7846,11 +7846,11 @@ pub struct AppConnectionsWorkspaceBehindShown {
 }
 impl AppConnectionsWorkspaceBehindShown {
     pub fn update(&self, workspace: &str) -> String {
-        (self.update)(workspace)
+        crate::js::Whole::whole((self.update)(workspace))
     }
 
     pub fn coming(&self, workspace: &str) -> String {
-        (self.coming)(workspace)
+        crate::js::Whole::whole((self.coming)(workspace))
     }
 }
 
@@ -7869,15 +7869,15 @@ pub struct AppConnectionsUseWorkspaces {
 }
 impl AppConnectionsUseWorkspaces {
     pub fn minutes_ago(&self, n: f64) -> String {
-        (self.minutes_ago)(n)
+        crate::js::Whole::whole((self.minutes_ago)(n))
     }
 
     pub fn hours_ago(&self, n: f64) -> String {
-        (self.hours_ago)(n)
+        crate::js::Whole::whole((self.hours_ago)(n))
     }
 
     pub fn days_ago(&self, n: f64) -> String {
-        (self.days_ago)(n)
+        crate::js::Whole::whole((self.days_ago)(n))
     }
 }
 
@@ -8040,249 +8040,249 @@ pub struct AppConnectionsConnectFlow {
 }
 impl AppConnectionsConnectFlow {
     pub fn connect(&self, service: &str) -> String {
-        (self.connect)(service)
+        crate::js::Whole::whole((self.connect)(service))
     }
 
     pub fn again(&self, service: &str) -> String {
-        (self.again)(service)
+        crate::js::Whole::whole((self.again)(service))
     }
 
     pub fn ways(&self, service: &str) -> String {
-        (self.ways)(service)
+        crate::js::Whole::whole((self.ways)(service))
     }
 
     pub fn r#for(&self, projects: &[&str]) -> String {
-        (self.r#for)(projects)
+        crate::js::Whole::whole((self.r#for)(projects))
     }
 
     pub fn for_repositories(&self, projects: &[&str], repositories: &[&str], host: Option<&str>) -> String {
-        (self.for_repositories)(projects, repositories, host)
+        crate::js::Whole::whole((self.for_repositories)(projects, repositories, host))
     }
 
     pub fn for_many(&self, projects: &[&str], count: f64) -> String {
-        (self.for_many)(projects, count)
+        crate::js::Whole::whole((self.for_many)(projects, count))
     }
 
     pub fn kept(&self, r#where: &str) -> String {
-        (self.kept)(r#where)
+        crate::js::Whole::whole((self.kept)(r#where))
     }
 
     pub fn continue_with(&self, service: &str) -> String {
-        (self.continue_with)(service)
+        crate::js::Whole::whole((self.continue_with)(service))
     }
 
     pub fn approve_then_let(&self, owner: &str) -> String {
-        (self.approve_then_let)(owner)
+        crate::js::Whole::whole((self.approve_then_let)(owner))
     }
 
     pub fn in_your_browser(&self, host: &str) -> String {
-        (self.in_your_browser)(host)
+        crate::js::Whole::whole((self.in_your_browser)(host))
     }
 
     pub fn use_cli(&self, tool: &str) -> String {
-        (self.use_cli)(tool)
+        crate::js::Whole::whole((self.use_cli)(tool))
     }
 
     pub fn cli_here(&self, account: &str, r#where: &str) -> String {
-        (self.cli_here)(account, r#where)
+        crate::js::Whole::whole((self.cli_here)(account, r#where))
     }
 
     pub fn cli_at(&self, host: &str, account: &str) -> String {
-        (self.cli_at)(host, account)
+        crate::js::Whole::whole((self.cli_at)(host, account))
     }
 
     pub fn token_page(&self, service: &str) -> String {
-        (self.token_page)(service)
+        crate::js::Whole::whole((self.token_page)(service))
     }
 
     pub fn made_on(&self, host: &str) -> String {
-        (self.made_on)(host)
+        crate::js::Whole::whole((self.made_on)(host))
     }
 
     pub fn server_line(&self, project: &str) -> String {
-        (self.server_line)(project)
+        crate::js::Whole::whole((self.server_line)(project))
     }
 
     pub fn type_code(&self, service: &str) -> String {
-        (self.type_code)(service)
+        crate::js::Whole::whole((self.type_code)(service))
     }
 
     pub fn code_open(&self, page: &str) -> String {
-        (self.code_open)(page)
+        crate::js::Whole::whole((self.code_open)(page))
     }
 
     pub fn waiting_approve(&self, minutes: Option<f64>) -> String {
-        (self.waiting_approve)(minutes)
+        crate::js::Whole::whole((self.waiting_approve)(minutes))
     }
 
     pub fn let_in(&self, owner: &str) -> String {
-        (self.let_in)(owner)
+        crate::js::Whole::whole((self.let_in)(owner))
     }
 
     /// `login` and `owner` are set apart, in bold.
     pub fn not_installed<T>(&self, login: T, projects: &[&str], owner: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.not_installed)(slots.put(login), projects, slots.put(owner));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn install(&self, owner: &str) -> String {
-        (self.install)(owner)
+        crate::js::Whole::whole((self.install)(owner))
     }
 
     /// `pick` draws the step that picks the repositories, with their list under it past two.
     pub fn install_steps<T>(&self, repositories: &[&str], pick: impl Fn(&str) -> T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.install_steps)(repositories, &|a0: &str| slots.put(pick(a0)));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn waiting_for(&self, who: &str) -> String {
-        (self.waiting_for)(who)
+        crate::js::Whole::whole((self.waiting_for)(who))
     }
 
     pub fn owners_approve(&self, owner: &str) -> String {
-        (self.owners_approve)(owner)
+        crate::js::Whole::whole((self.owners_approve)(owner))
     }
 
     pub fn approve_on(&self, service: &str) -> String {
-        (self.approve_on)(service)
+        crate::js::Whole::whole((self.approve_on)(service))
     }
 
     pub fn approve_open(&self, product: &str, host: &str) -> String {
-        (self.approve_open)(product, host)
+        crate::js::Whole::whole((self.approve_open)(product, host))
     }
 
     pub fn account_on(&self, account: &str, host: &str) -> String {
-        (self.account_on)(account, host)
+        crate::js::Whole::whole((self.account_on)(account, host))
     }
 
     pub fn reaches_all(&self, account: &str, owner: Option<&str>, host: bool) -> String {
-        (self.reaches_all)(account, owner, host)
+        crate::js::Whole::whole((self.reaches_all)(account, owner, host))
     }
 
     pub fn own_service(&self, service: &str) -> String {
-        (self.own_service)(service)
+        crate::js::Whole::whole((self.own_service)(service))
     }
 
     pub fn projects_service(&self, project: &str, service: &str) -> String {
-        (self.projects_service)(project, service)
+        crate::js::Whole::whole((self.projects_service)(project, service))
     }
 
     pub fn asking(&self, host: &str) -> String {
-        (self.asking)(host)
+        crate::js::Whole::whole((self.asking)(host))
     }
 
     pub fn answers(&self, product: &str, host: &str) -> String {
-        (self.answers)(product, host)
+        crate::js::Whole::whole((self.answers)(product, host))
     }
 
     pub fn from_remote(&self, project: &str, remote: &str) -> String {
-        (self.from_remote)(project, remote)
+        crate::js::Whole::whole((self.from_remote)(project, remote))
     }
 
     pub fn nothing_at(&self, host: &str) -> String {
-        (self.nothing_at)(host)
+        crate::js::Whole::whole((self.nothing_at)(host))
     }
 
     pub fn not_service(&self, host: &str, service: &str) -> String {
-        (self.not_service)(host, service)
+        crate::js::Whole::whole((self.not_service)(host, service))
     }
 
     pub fn not_site(&self, host: &str) -> String {
-        (self.not_site)(host)
+        crate::js::Whole::whole((self.not_site)(host))
     }
 
     pub fn instead(&self, host: &str) -> String {
-        (self.instead)(host)
+        crate::js::Whole::whole((self.instead)(host))
     }
 
     pub fn make_on(&self, r#where: &str) -> String {
-        (self.make_on)(r#where)
+        crate::js::Whole::whole((self.make_on)(r#where))
     }
 
     pub fn open(&self, r#where: &str) -> String {
-        (self.open)(r#where)
+        crate::js::Whole::whole((self.open)(r#where))
     }
 
     pub fn open_access_tokens(&self, host: &str) -> String {
-        (self.open_access_tokens)(host)
+        crate::js::Whole::whole((self.open_access_tokens)(host))
     }
 
     pub fn github_filled(&self, owner: Option<&str>) -> String {
-        (self.github_filled)(owner)
+        crate::js::Whole::whole((self.github_filled)(owner))
     }
 
     /// `pick` draws the step that picks the repositories, with their list under it past two.
     pub fn github_steps<T>(&self, repositories: Option<&[&str]>, pick: impl Fn(&str) -> T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.github_steps)(repositories, &|a0: &str| slots.put(pick(a0)));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn made_for_key(&self, last: &str) -> String {
-        (self.made_for_key)(last)
+        crate::js::Whole::whole((self.made_for_key)(last))
     }
 
     pub fn email_from(&self, project: Option<&str>) -> String {
-        (self.email_from)(project)
+        crate::js::Whole::whole((self.email_from)(project))
     }
 
     pub fn kept_token(&self, r#where: &str) -> String {
-        (self.kept_token)(r#where)
+        crate::js::Whole::whole((self.kept_token)(r#where))
     }
 
     pub fn looks_like(&self, service: &str, product: &str) -> String {
-        (self.looks_like)(service, product)
+        crate::js::Whole::whole((self.looks_like)(service, product))
     }
 
     pub fn can_do(&self, service: &str) -> String {
-        (self.can_do)(service)
+        crate::js::Whole::whole((self.can_do)(service))
     }
 
     pub fn asked(&self, service: &str, owner: Option<&str>) -> String {
-        (self.asked)(service, owner)
+        crate::js::Whole::whole((self.asked)(service, owner))
     }
 
     pub fn connected_as(&self, login: &str) -> String {
-        (self.connected_as)(login)
+        crate::js::Whole::whole((self.connected_as)(login))
     }
 
     pub fn connected_to(&self, workspace: &str) -> String {
-        (self.connected_to)(workspace)
+        crate::js::Whole::whole((self.connected_to)(workspace))
     }
 
     pub fn is_back(&self, service: &str) -> String {
-        (self.is_back)(service)
+        crate::js::Whole::whole((self.is_back)(service))
     }
 
     pub fn didnt_take(&self, service: &str) -> String {
-        (self.didnt_take)(service)
+        crate::js::Whole::whole((self.didnt_take)(service))
     }
 
     pub fn didnt_answer(&self, service: &str) -> String {
-        (self.didnt_answer)(service)
+        crate::js::Whole::whole((self.didnt_answer)(service))
     }
 
     /// Where the service says which repositories the account may only read.
     pub fn cant_push_to(&self, names: &[&str]) -> String {
-        (self.cant_push_to)(names)
+        crate::js::Whole::whole((self.cant_push_to)(names))
     }
 
     pub fn cant_open(&self, product: &str) -> String {
-        (self.cant_open)(product)
+        crate::js::Whole::whole((self.cant_open)(product))
     }
 
     pub fn restricted_title(&self, owner: &str) -> String {
-        (self.restricted_title)(owner)
+        crate::js::Whole::whole((self.restricted_title)(owner))
     }
 
     pub fn sso_title(&self, owner: &str) -> String {
-        (self.sso_title)(owner)
+        crate::js::Whole::whole((self.sso_title)(owner))
     }
 
     pub fn counted(&self, product: &str, count: f64) -> String {
-        (self.counted)(product, count)
+        crate::js::Whole::whole((self.counted)(product, count))
     }
 }
 
@@ -8325,31 +8325,31 @@ pub struct AppConnectionsConnectFlowNeeds {
 }
 impl AppConnectionsConnectFlowNeeds {
     pub fn reach(&self, repositories: &[&str]) -> String {
-        (self.reach)(repositories)
+        crate::js::Whole::whole((self.reach)(repositories))
     }
 
     pub fn changes(&self, product: &str) -> String {
-        (self.changes)(product)
+        crate::js::Whole::whole((self.changes)(product))
     }
 
     pub fn checks(&self, product: &str) -> String {
-        (self.checks)(product)
+        crate::js::Whole::whole((self.checks)(product))
     }
 
     pub fn read(&self, product: &str) -> String {
-        (self.read)(product)
+        crate::js::Whole::whole((self.read)(product))
     }
 
     pub fn comment(&self, product: &str) -> String {
-        (self.comment)(product)
+        crate::js::Whole::whole((self.comment)(product))
     }
 
     pub fn r#move(&self, product: &str) -> String {
-        (self.r#move)(product)
+        crate::js::Whole::whole((self.r#move)(product))
     }
 
     pub fn account(&self, product: &str, service: &str, hosted: bool) -> String {
-        (self.account)(product, service, hosted)
+        crate::js::Whole::whole((self.account)(product, service, hosted))
     }
 }
 
@@ -8381,48 +8381,48 @@ pub struct AppConnectionsConnectFlowWhy {
 }
 impl AppConnectionsConnectFlowWhy {
     pub fn refused(&self, service: &str) -> String {
-        (self.refused)(service)
+        crate::js::Whole::whole((self.refused)(service))
     }
 
     pub fn scope(&self, scope: &str) -> String {
-        (self.scope)(scope)
+        crate::js::Whole::whole((self.scope)(scope))
     }
 
     pub fn permission(&self, permission: &str) -> String {
-        (self.permission)(permission)
+        crate::js::Whole::whole((self.permission)(permission))
     }
 
     pub fn role(&self, role: Option<&str>) -> String {
-        (self.role)(role)
+        crate::js::Whole::whole((self.role)(role))
     }
 
     /// Repositories the account may only read: someone else's, as a project cloned from another's repository is.
     pub fn read_only(&self, names: &[&str]) -> String {
-        (self.read_only)(names)
+        crate::js::Whole::whole((self.read_only)(names))
     }
 
     pub fn unseen(&self, names: &[&str]) -> String {
-        (self.unseen)(names)
+        crate::js::Whole::whole((self.unseen)(names))
     }
 
     pub fn no_push(&self, names: &[&str]) -> String {
-        (self.no_push)(names)
+        crate::js::Whole::whole((self.no_push)(names))
     }
 
     pub fn not_installed(&self, owner: &str) -> String {
-        (self.not_installed)(owner)
+        crate::js::Whole::whole((self.not_installed)(owner))
     }
 
     pub fn restricted(&self, owner: &str) -> String {
-        (self.restricted)(owner)
+        crate::js::Whole::whole((self.restricted)(owner))
     }
 
     pub fn sso(&self, owner: &str) -> String {
-        (self.sso)(owner)
+        crate::js::Whole::whole((self.sso)(owner))
     }
 
     pub fn unreadable(&self, service: &str) -> String {
-        (self.unreadable)(service)
+        crate::js::Whole::whole((self.unreadable)(service))
     }
 }
 
@@ -8454,52 +8454,52 @@ pub struct AppConnectionsConnectFlowFix {
 impl AppConnectionsConnectFlowFix {
     /// Sets a GitHub token's permission: to read only, or to read and write.
     pub fn github_set(&self, permission: &str, read_only: bool) -> String {
-        (self.github_set)(permission, read_only)
+        crate::js::Whole::whole((self.github_set)(permission, read_only))
     }
 
     pub fn github_add(&self, names: &[&str]) -> String {
-        (self.github_add)(names)
+        crate::js::Whole::whole((self.github_add)(names))
     }
 
     pub fn github_push(&self, names: &[&str], owner: &str) -> String {
-        (self.github_push)(names, owner)
+        crate::js::Whole::whole((self.github_push)(names, owner))
     }
 
     pub fn push(&self, service: &str) -> String {
-        (self.push)(service)
+        crate::js::Whole::whole((self.push)(service))
     }
 
     pub fn app_push(&self, owner: &str) -> String {
-        (self.app_push)(owner)
+        crate::js::Whole::whole((self.app_push)(owner))
     }
 
     pub fn github_scope(&self, scope: &str) -> String {
-        (self.github_scope)(scope)
+        crate::js::Whole::whole((self.github_scope)(scope))
     }
 
     pub fn remake(&self, service: &str, scope: &str) -> String {
-        (self.remake)(service, scope)
+        crate::js::Whole::whole((self.remake)(service, scope))
     }
 
     pub fn restricted(&self, owner: &str) -> String {
-        (self.restricted)(owner)
+        crate::js::Whole::whole((self.restricted)(owner))
     }
 
     pub fn sso(&self, owner: &str) -> String {
-        (self.sso)(owner)
+        crate::js::Whole::whole((self.sso)(owner))
     }
 
     /// For repositories the account may only read: work on a fork of your own, or ask for access; or only read.
     pub fn read_only(&self, names: &[&str]) -> String {
-        (self.read_only)(names)
+        crate::js::Whole::whole((self.read_only)(names))
     }
 
     pub fn change_on(&self, service: &str) -> String {
-        (self.change_on)(service)
+        crate::js::Whole::whole((self.change_on)(service))
     }
 
     pub fn authorize(&self, owner: &str) -> String {
-        (self.authorize)(owner)
+        crate::js::Whole::whole((self.authorize)(owner))
     }
 }
 
@@ -8513,15 +8513,15 @@ pub struct AppConnectionsConnectFlowExpires {
 }
 impl AppConnectionsConnectFlowExpires {
     pub fn renews(&self, service: &str) -> String {
-        (self.renews)(service)
+        crate::js::Whole::whole((self.renews)(service))
     }
 
     pub fn cli(&self, tool: &str) -> String {
-        (self.cli)(tool)
+        crate::js::Whole::whole((self.cli)(tool))
     }
 
     pub fn on(&self, date: &str) -> String {
-        (self.on)(date)
+        crate::js::Whole::whole((self.on)(date))
     }
 }
 
@@ -8554,11 +8554,11 @@ pub struct AppConnectionsConnectionsView {
 impl AppConnectionsConnectionsView {
     /// Where a project's code is, on a service not connected.
     pub fn here(&self, project: &str) -> String {
-        (self.here)(project)
+        crate::js::Whole::whole((self.here)(project))
     }
 
     pub fn on(&self, project: &str, host: &str) -> String {
-        (self.on)(project, host)
+        crate::js::Whole::whole((self.on)(project, host))
     }
 }
 
@@ -8635,29 +8635,29 @@ pub struct AppConnectionsCodeHosts {
 }
 impl AppConnectionsCodeHosts {
     pub fn connected(&self, login: &str) -> String {
-        (self.connected)(login)
+        crate::js::Whole::whole((self.connected)(login))
     }
 
     pub fn signed_out(&self, login: &str) -> String {
-        (self.signed_out)(login)
+        crate::js::Whole::whole((self.signed_out)(login))
     }
 
     /// Connect's name for a screen reader, saying which it connects.
     pub fn connect_one(&self, service: &str) -> String {
-        (self.connect_one)(service)
+        crate::js::Whole::whole((self.connect_one)(service))
     }
 
     pub fn sign_in_again_to(&self, which: &str) -> String {
-        (self.sign_in_again_to)(which)
+        crate::js::Whole::whole((self.sign_in_again_to)(which))
     }
 
     pub fn disconnect_one(&self, which: &str) -> String {
-        (self.disconnect_one)(which)
+        crate::js::Whole::whole((self.disconnect_one)(which))
     }
 
     /// A connection's name, where it isn't the hosted service: the service, and its workspace or server.
     pub fn named(&self, service: &str, r#where: &str) -> String {
-        (self.named)(service, r#where)
+        crate::js::Whole::whole((self.named)(service, r#where))
     }
 }
 
@@ -8702,11 +8702,11 @@ pub struct AppConnectionsCodeHostsAddOne {
 }
 impl AppConnectionsCodeHostsAddOne {
     pub fn server(&self, service: &str) -> String {
-        (self.server)(service)
+        crate::js::Whole::whole((self.server)(service))
     }
 
     pub fn workspace(&self, service: &str) -> String {
-        (self.workspace)(service)
+        crate::js::Whole::whole((self.workspace)(service))
     }
 }
 
@@ -8801,7 +8801,7 @@ pub struct AppProjectsFoot {
 }
 impl AppProjectsFoot {
     pub fn open(&self, address: &str) -> String {
-        (self.open)(address)
+        crate::js::Whole::whole((self.open)(address))
     }
 }
 
@@ -8846,34 +8846,34 @@ pub struct AppProjectsPageView {
 }
 impl AppProjectsPageView {
     pub fn sized(&self, width: f64, height: f64) -> String {
-        (self.sized)(width, height)
+        crate::js::Whole::whole((self.sized)(width, height))
     }
 
     pub fn sign_in(&self, service: &str) -> String {
-        (self.sign_in)(service)
+        crate::js::Whole::whole((self.sign_in)(service))
     }
 
     /// A page asked for something pages here don't get; its host is '' where it has none.
     pub fn asked(&self, host: &str, what: &str) -> String {
-        (self.asked)(host, what)
+        crate::js::Whole::whole((self.asked)(host, what))
     }
 
     pub fn download(&self, name: &str) -> String {
-        (self.download)(name)
+        crate::js::Whole::whole((self.download)(name))
     }
 
     pub fn failed(&self, host: &str) -> String {
-        (self.failed)(host)
+        crate::js::Whole::whole((self.failed)(host))
     }
 
     /// A run the page shows, once it ended or was stopped: where it answered no longer does.
     pub fn run_stopped(&self, shown: Option<&str>) -> String {
-        (self.run_stopped)(shown)
+        crate::js::Whole::whole((self.run_stopped)(shown))
     }
 
     /// What that asks the lead, sent as the person's message; the page's host and port, or '' where the page says none.
     pub fn ask_words(&self, host: &str) -> String {
-        (self.ask_words)(host)
+        crate::js::Whole::whole((self.ask_words)(host))
     }
 }
 
@@ -8931,17 +8931,17 @@ pub struct AppProjectsReport {
 }
 impl AppProjectsReport {
     pub fn about(&self, what: &str) -> String {
-        (self.about)(what)
+        crate::js::Whole::whole((self.about)(what))
     }
 
     /// An update's failure as the report carries it, with why.
     pub fn about_update(&self, why: &str) -> String {
-        (self.about_update)(why)
+        crate::js::Whole::whole((self.about_update)(why))
     }
 
     /// A stuck step, as the report's about line has it: the stuck Implement step.
     pub fn stuck(&self, step: &str) -> String {
-        (self.stuck)(step)
+        crate::js::Whole::whole((self.stuck)(step))
     }
 
     pub fn saved(&self, file: &str) -> AppProjectsReportSavedAnswer {
@@ -8987,40 +8987,40 @@ pub struct AppProjectsReportValue {
 }
 impl AppProjectsReportValue {
     pub fn app(&self, version: &str, electron: &str) -> String {
-        (self.app)(version, electron)
+        crate::js::Whole::whole((self.app)(version, electron))
     }
 
     pub fn system(&self, os: &str, arch: &str) -> String {
-        (self.system)(os, arch)
+        crate::js::Whole::whole((self.system)(os, arch))
     }
 
     pub fn version(&self, version: Option<&str>) -> String {
-        (self.version)(version)
+        crate::js::Whole::whole((self.version)(version))
     }
 
     pub fn adapter(&self, version: &str) -> String {
-        (self.adapter)(version)
+        crate::js::Whole::whole((self.adapter)(version))
     }
 
     pub fn not_here(&self, computer: &str) -> String {
-        (self.not_here)(computer)
+        crate::js::Whole::whole((self.not_here)(computer))
     }
 
     /// What is known of one agent, in a row.
     pub fn agent(&self, facts: &[&str]) -> String {
-        (self.agent)(facts)
+        crate::js::Whole::whole((self.agent)(facts))
     }
 
     pub fn errors(&self, count: f64) -> String {
-        (self.errors)(count)
+        crate::js::Whole::whole((self.errors)(count))
     }
 
     pub fn log(&self, bytes: f64) -> String {
-        (self.log)(bytes)
+        crate::js::Whole::whole((self.log)(bytes))
     }
 
     pub fn migrations(&self, count: f64, last: Option<&str>) -> String {
-        (self.migrations)(count, last)
+        crate::js::Whole::whole((self.migrations)(count, last))
     }
 }
 
@@ -9034,7 +9034,7 @@ pub struct AppProjectsReportValueSignIn {
 }
 impl AppProjectsReportValueSignIn {
     pub fn not_installed(&self, computer: &str) -> String {
-        (self.not_installed)(computer)
+        crate::js::Whole::whole((self.not_installed)(computer))
     }
 }
 
@@ -9054,7 +9054,7 @@ pub struct AppProjectsAltharPage {
 }
 impl AppProjectsAltharPage {
     pub fn ready(&self, version: &str) -> String {
-        (self.ready)(version)
+        crate::js::Whole::whole((self.ready)(version))
     }
 }
 
@@ -9082,20 +9082,20 @@ pub struct AppProjectsRuns {
 impl AppProjectsRuns {
     /// Work toward moved while something runs on the old branch's copy.
     pub fn runs_on(&self, names: &[&str], r#where: &str, next: &str) -> String {
-        (self.runs_on)(names, r#where, next)
+        crate::js::Whole::whole((self.runs_on)(names, r#where, next))
     }
 
     /// Under a place in the picker: what failed there, by its name, and the code it left with.
     pub fn exited(&self, name: &str, code: Option<f64>) -> String {
-        (self.exited)(name, code)
+        crate::js::Whole::whole((self.exited)(name, code))
     }
 
     pub fn unfetched(&self, name: &str) -> String {
-        (self.unfetched)(name)
+        crate::js::Whole::whole((self.unfetched)(name))
     }
 
     pub fn failed(&self, n: f64) -> String {
-        (self.failed)(n)
+        crate::js::Whole::whole((self.failed)(n))
     }
 }
 
@@ -9112,15 +9112,15 @@ pub struct AppProjectsRunsMix {
 }
 impl AppProjectsRunsMix {
     pub fn one(&self, repository: &str, branch: &str, rest: f64) -> String {
-        (self.one)(repository, branch, rest)
+        crate::js::Whole::whole((self.one)(repository, branch, rest))
     }
 
     pub fn several(&self, moved: f64, rest: f64) -> String {
-        (self.several)(moved, rest)
+        crate::js::Whole::whole((self.several)(moved, rest))
     }
 
     pub fn all(&self, moved: f64) -> String {
-        (self.all)(moved)
+        crate::js::Whole::whole((self.all)(moved))
     }
 }
 
@@ -9153,16 +9153,16 @@ pub struct AppProjectsArtifactOnBoard {
 }
 impl AppProjectsArtifactOnBoard {
     pub fn drawing_next(&self, version: f64) -> String {
-        (self.drawing_next)(version)
+        crate::js::Whole::whole((self.drawing_next)(version))
     }
 
     /// A permission to do what can't be undone: what it does, then that it can't.
     pub fn irreversible(&self, verb: &str) -> String {
-        (self.irreversible)(verb)
+        crate::js::Whole::whole((self.irreversible)(verb))
     }
 
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -9190,15 +9190,15 @@ pub struct AppProjectsArtifactRoom {
 }
 impl AppProjectsArtifactRoom {
     pub fn start_failed(&self, why: &str) -> String {
-        (self.start_failed)(why)
+        crate::js::Whole::whole((self.start_failed)(why))
     }
 
     pub fn send_failed(&self, why: &str) -> String {
-        (self.send_failed)(why)
+        crate::js::Whole::whole((self.send_failed)(why))
     }
 
     pub fn by_lead(&self, task: &str) -> String {
-        (self.by_lead)(task)
+        crate::js::Whole::whole((self.by_lead)(task))
     }
 }
 
@@ -9258,7 +9258,7 @@ pub struct AppProjectsSaveCanvas {
 impl AppProjectsSaveCanvas {
     /// The project's rule for its artifacts, in a few words: where they go, and when.
     pub fn rule(&self, r#where: &str, when: &str) -> String {
-        (self.rule)(r#where, when)
+        crate::js::Whole::whole((self.rule)(r#where, when))
     }
 }
 
@@ -9334,59 +9334,59 @@ pub struct AppProjectsAutomationWords {
 }
 impl AppProjectsAutomationWords {
     pub fn running_since(&self, when: &str) -> String {
-        (self.running_since)(when)
+        crate::js::Whole::whole((self.running_since)(when))
     }
 
     /// When it runs next, read in a sentence: tomorrow at 9:00, tonight at 2:00, on Friday at 16:00.
     pub fn next_at(&self, when: &DayAhead<'_>, time: &str) -> String {
-        (self.next_at)(when, time)
+        crate::js::Whole::whole((self.next_at)(when, time))
     }
 
     /// When it runs next, as a card says it at its right: Next tomorrow 9:00.
     pub fn next(&self, when: &DayAhead<'_>, time: &str) -> String {
-        (self.next)(when, time)
+        crate::js::Whole::whole((self.next)(when, time))
     }
 
     /// When it runs next, under its name on its page.
     pub fn runs_next(&self, when: &DayAhead<'_>, time: &str) -> String {
-        (self.runs_next)(when, time)
+        crate::js::Whole::whole((self.runs_next)(when, time))
     }
 
     pub fn ran_today(&self, time: &str) -> String {
-        (self.ran_today)(time)
+        crate::js::Whole::whole((self.ran_today)(time))
     }
 
     pub fn ran_yesterday(&self, time: &str) -> String {
-        (self.ran_yesterday)(time)
+        crate::js::Whole::whole((self.ran_yesterday)(time))
     }
 
     /// On a day of the last week, or an earlier date.
     pub fn ran_on(&self, day: &str, time: &str) -> String {
-        (self.ran_on)(day, time)
+        crate::js::Whole::whole((self.ran_on)(day, time))
     }
 
     pub fn missed(&self, computer: &str) -> String {
-        (self.missed)(computer)
+        crate::js::Whole::whole((self.missed)(computer))
     }
 
     pub fn needs_you_on(&self, what: &str) -> String {
-        (self.needs_you_on)(what)
+        crate::js::Whole::whole((self.needs_you_on)(what))
     }
 
     pub fn running_on(&self, what: &str) -> String {
-        (self.running_on)(what)
+        crate::js::Whole::whole((self.running_on)(what))
     }
 
     pub fn end_none(&self, computer: &str) -> String {
-        (self.end_none)(computer)
+        crate::js::Whole::whole((self.end_none)(computer))
     }
 
     pub fn asleep(&self, computer: &str) -> String {
-        (self.asleep)(computer)
+        crate::js::Whole::whole((self.asleep)(computer))
     }
 
     pub fn minutes(&self, n: f64) -> String {
-        (self.minutes)(n)
+        crate::js::Whole::whole((self.minutes)(n))
     }
 }
 
@@ -9478,11 +9478,11 @@ pub struct AppProjectsAutomationsView {
 impl AppProjectsAutomationsView {
     /// Where the workspace doesn't show them: what isn't shown, and what still holds there.
     pub fn unshown_title(&self, home: &str) -> String {
-        (self.unshown_title)(home)
+        crate::js::Whole::whole((self.unshown_title)(home))
     }
 
     pub fn unshown_line(&self, far: &str) -> String {
-        (self.unshown_line)(far)
+        crate::js::Whole::whole((self.unshown_line)(far))
     }
 }
 
@@ -9495,7 +9495,7 @@ pub struct AppProjectsAutomationInThread {
 }
 impl AppProjectsAutomationInThread {
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -9541,11 +9541,11 @@ pub struct AppProjectsFinderEntries {
 }
 impl AppProjectsFinderEntries {
     pub fn allow(&self, what: &str) -> String {
-        (self.allow)(what)
+        crate::js::Whole::whole((self.allow)(what))
     }
 
     pub fn merge(&self, change: &str) -> String {
-        (self.merge)(change)
+        crate::js::Whole::whole((self.merge)(change))
     }
 }
 
@@ -9622,23 +9622,23 @@ impl AppProjectsOneBox {
     pub fn ask_row<T>(&self, quoted: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.ask_row)(slots.put(quoted));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     /// The row that starts a task of what was typed, given quoted.
     pub fn start_row<T>(&self, quoted: T) -> Vec<Part<T>> {
         let slots = Slots::new();
         let parts = (self.start_row)(slots.put(quoted));
-        slots.fill(parts)
+        crate::js::Whole::whole(slots.fill(parts))
     }
 
     pub fn quoted(&self, text: &str) -> String {
-        (self.quoted)(text)
+        crate::js::Whole::whole((self.quoted)(text))
     }
 
     /// What is put in the coordinator's composer, as the person's own message.
     pub fn start_message(&self, text: &str) -> String {
-        (self.start_message)(text)
+        crate::js::Whole::whole((self.start_message)(text))
     }
 }
 
@@ -9762,11 +9762,11 @@ impl AppProjectsLoad {
 
     /// Memory held, in the unit that fits it.
     pub fn gigabytes(&self, amount: f64) -> String {
-        (self.gigabytes)(amount)
+        crate::js::Whole::whole((self.gigabytes)(amount))
     }
 
     pub fn megabytes(&self, amount: f64) -> String {
-        (self.megabytes)(amount)
+        crate::js::Whole::whole((self.megabytes)(amount))
     }
 }
 
@@ -9795,16 +9795,16 @@ pub struct AppProjectsStartView {
 }
 impl AppProjectsStartView {
     pub fn stays_here(&self, name: &str, here: &str) -> String {
-        (self.stays_here)(name, here)
+        crate::js::Whole::whole((self.stays_here)(name, here))
     }
 
     pub fn new_on(&self, thing: &str, host: &str) -> String {
-        (self.new_on)(thing, host)
+        crate::js::Whole::whole((self.new_on)(thing, host))
     }
 
     /// Over another computer's workspace's welcome, an agent signing in there.
     pub fn sign_in_on(&self, agent: &str, home: &str) -> String {
-        (self.sign_in_on)(agent, home)
+        crate::js::Whole::whole((self.sign_in_on)(agent, home))
     }
 }
 
@@ -9824,27 +9824,27 @@ pub struct AppProjectsStartViewFirst {
 }
 impl AppProjectsStartViewFirst {
     pub fn agents_here(&self, device: &str) -> String {
-        (self.agents_here)(device)
+        crate::js::Whole::whole((self.agents_here)(device))
     }
 
     pub fn agents_list(&self, device: &str) -> String {
-        (self.agents_list)(device)
+        crate::js::Whole::whole((self.agents_list)(device))
     }
 
     pub fn away_title(&self, device: &str) -> String {
-        (self.away_title)(device)
+        crate::js::Whole::whole((self.away_title)(device))
     }
 
     pub fn away_label(&self, device: &str) -> String {
-        (self.away_label)(device)
+        crate::js::Whole::whole((self.away_label)(device))
     }
 
     pub fn find(&self, device: &str) -> String {
-        (self.find)(device)
+        crate::js::Whole::whole((self.find)(device))
     }
 
     pub fn missing(&self, device: &str) -> String {
-        (self.missing)(device)
+        crate::js::Whole::whole((self.missing)(device))
     }
 }
 
@@ -9866,23 +9866,23 @@ pub struct AppProjectsFirstProject {
 }
 impl AppProjectsFirstProject {
     pub fn no_repository(&self, folder: &str) -> String {
-        (self.no_repository)(folder)
+        crate::js::Whole::whole((self.no_repository)(folder))
     }
 
     pub fn not_a_folder(&self, file: &str) -> String {
-        (self.not_a_folder)(file)
+        crate::js::Whole::whole((self.not_a_folder)(file))
     }
 
     pub fn inside(&self, name: &str, of: &str) -> String {
-        (self.inside)(name, of)
+        crate::js::Whole::whole((self.inside)(name, of))
     }
 
     pub fn unopened(&self, name: &str) -> String {
-        (self.unopened)(name)
+        crate::js::Whole::whole((self.unopened)(name))
     }
 
     pub fn not_a_repository(&self, name: &str) -> String {
-        (self.not_a_repository)(name)
+        crate::js::Whole::whole((self.not_a_repository)(name))
     }
 }
 
@@ -9898,7 +9898,7 @@ pub struct AppProjectsWorkspaceWelcome {
 impl AppProjectsWorkspaceWelcome {
     /// A code host connected, by the account it is connected with.
     pub fn signed_in_as(&self, login: &str) -> String {
-        (self.signed_in_as)(login)
+        crate::js::Whole::whole((self.signed_in_as)(login))
     }
 }
 
@@ -9943,46 +9943,46 @@ pub struct AppProjectsSetupSide {
 }
 impl AppProjectsSetupSide {
     pub fn here(&self, home: &str) -> String {
-        (self.here)(home)
+        crate::js::Whole::whole((self.here)(home))
     }
 
     pub fn new_on(&self, thing: &str, host: &str) -> String {
-        (self.new_on)(thing, host)
+        crate::js::Whole::whole((self.new_on)(thing, host))
     }
 
     pub fn then_new(&self, thing: &str) -> String {
-        (self.then_new)(thing)
+        crate::js::Whole::whole((self.then_new)(thing))
     }
 
     pub fn or_others(&self, names: &[&str]) -> String {
-        (self.or_others)(names)
+        crate::js::Whole::whole((self.or_others)(names))
     }
 
     pub fn owners_failed(&self, host: &str) -> String {
-        (self.owners_failed)(host)
+        crate::js::Whole::whole((self.owners_failed)(host))
     }
 
     pub fn into(self, r#where: &str) -> String {
-        (self.into)(r#where)
+        crate::js::Whole::whole((self.into)(r#where))
     }
 
     /// On another computer's workspace, where it goes is the workspace's usual place.
     pub fn fresh_on(&self, home: &str) -> String {
-        (self.fresh_on)(home)
+        crate::js::Whole::whole((self.fresh_on)(home))
     }
 
     pub fn remove(&self, name: &str) -> String {
-        (self.remove)(name)
+        crate::js::Whole::whole((self.remove)(name))
     }
 
     /// Under the way of taking a folder, on another computer’s workspace.
     pub fn folder_note(&self, home: &str) -> String {
-        (self.folder_note)(home)
+        crate::js::Whole::whole((self.folder_note)(home))
     }
 
     /// Where a host’s issues are: the repository or group.
     pub fn issues_on(&self, r#where: &str) -> String {
-        (self.issues_on)(r#where)
+        crate::js::Whole::whole((self.issues_on)(r#where))
     }
 }
 
@@ -9999,19 +9999,19 @@ pub struct AppProjectsSetupSideFolder {
 }
 impl AppProjectsSetupSideFolder {
     pub fn ready(&self, remote: Option<&str>) -> Option<String> {
-        (self.ready)(remote)
+        crate::js::Whole::whole((self.ready)(remote))
     }
 
     pub fn project(&self, name: &str) -> String {
-        (self.project)(name)
+        crate::js::Whole::whole((self.project)(name))
     }
 
     pub fn back(&self, name: &str) -> String {
-        (self.back)(name)
+        crate::js::Whole::whole((self.back)(name))
     }
 
     pub fn open(&self, name: &str) -> String {
-        (self.open)(name)
+        crate::js::Whole::whole((self.open)(name))
     }
 }
 
@@ -10042,16 +10042,16 @@ impl AppProjectsNewProjectView {
     }
 
     pub fn look_failed(&self, home: &str) -> String {
-        (self.look_failed)(home)
+        crate::js::Whole::whole((self.look_failed)(home))
     }
 
     pub fn open(&self, name: &str) -> String {
-        (self.open)(name)
+        crate::js::Whole::whole((self.open)(name))
     }
 
     /// Create, where the folders chosen were a project removed from Althar: it comes back, whatever the tab named it.
     pub fn bring_back(&self, name: &str) -> String {
-        (self.bring_back)(name)
+        crate::js::Whole::whole((self.bring_back)(name))
     }
 }
 
@@ -10070,19 +10070,19 @@ pub struct AppProjectsDraft {
 }
 impl AppProjectsDraft {
     pub fn inside_repository(&self, name: &str) -> String {
-        (self.inside_repository)(name)
+        crate::js::Whole::whole((self.inside_repository)(name))
     }
 
     pub fn not_a_folder(&self, name: &str) -> String {
-        (self.not_a_folder)(name)
+        crate::js::Whole::whole((self.not_a_folder)(name))
     }
 
     pub fn couldnt_open(&self, name: &str) -> String {
-        (self.couldnt_open)(name)
+        crate::js::Whole::whole((self.couldnt_open)(name))
     }
 
     pub fn already_project(&self, folder: &str, project: &str) -> String {
-        (self.already_project)(folder, project)
+        crate::js::Whole::whole((self.already_project)(folder, project))
     }
 }
 
@@ -10112,42 +10112,42 @@ pub struct AppProjectsSetup {
 impl AppProjectsSetup {
     /// Cloned from one host: the repositories, and what a change is called there.
     pub fn on_host(&self, host: &str, remotes: &[&str], changes: &str) -> String {
-        (self.on_host)(host, remotes, changes)
+        crate::js::Whole::whole((self.on_host)(host, remotes, changes))
     }
 
     /// Cloned from several.
     pub fn at_hosts(&self, remotes: &[Remote<'_>]) -> String {
-        (self.at_hosts)(remotes)
+        crate::js::Whole::whole((self.at_hosts)(remotes))
     }
 
     pub fn at(&self, remote: &str) -> String {
-        (self.at)(remote)
+        crate::js::Whole::whole((self.at)(remote))
     }
 
     pub fn on_remote(&self, host: &str, path: &str) -> String {
-        (self.on_remote)(host, path)
+        crate::js::Whole::whole((self.on_remote)(host, path))
     }
 
     pub fn cloning(&self, remote: &str) -> String {
-        (self.cloning)(remote)
+        crate::js::Whole::whole((self.cloning)(remote))
     }
 
     /// Publishing: whose and what, on which host, where it has a name.
     pub fn publishing(&self, path: &str, host: Option<&str>) -> String {
-        (self.publishing)(path, host)
+        crate::js::Whole::whole((self.publishing)(path, host))
     }
 
     pub fn opening(&self, name: &str) -> String {
-        (self.opening)(name)
+        crate::js::Whole::whole((self.opening)(name))
     }
 
     pub fn bringing_back(&self, name: &str) -> String {
-        (self.bringing_back)(name)
+        crate::js::Whole::whole((self.bringing_back)(name))
     }
 
     /// What Create will do, and where the code stays when it goes nowhere.
     pub fn create(&self, things: &[Doing<'_>], stays_on: Option<&str>) -> String {
-        (self.create)(things, stays_on)
+        crate::js::Whole::whole((self.create)(things, stays_on))
     }
 }
 
@@ -10186,24 +10186,24 @@ pub struct AppProjectsProjectView {
 impl AppProjectsProjectView {
     /// Dictation carried once the person leaves the coordinator: whose it is, and putting another thread's here.
     pub fn carried_to(&self, project: &str) -> String {
-        (self.carried_to)(project)
+        crate::js::Whole::whole((self.carried_to)(project))
     }
 
     /// Another agent's model, picked: nothing happens until the person says something.
     pub fn handing_over(&self, to: &str, from: &str) -> String {
-        (self.handing_over)(to, from)
+        crate::js::Whole::whole((self.handing_over)(to, from))
     }
 
     pub fn keep(&self, from: &str) -> String {
-        (self.keep)(from)
+        crate::js::Whole::whole((self.keep)(from))
     }
 
     pub fn queue(&self, n: f64) -> String {
-        (self.queue)(n)
+        crate::js::Whole::whole((self.queue)(n))
     }
 
     pub fn signed_out(&self, agent: &str, instead: &str) -> String {
-        (self.signed_out)(agent, instead)
+        crate::js::Whole::whole((self.signed_out)(agent, instead))
     }
 }
 
@@ -10228,24 +10228,24 @@ pub struct AppProjectsAsides {
 }
 impl AppProjectsAsides {
     pub fn asked(&self, when: &str) -> String {
-        (self.asked)(when)
+        crate::js::Whole::whole((self.asked)(when))
     }
 
     pub fn clear_failed(&self, title: &str, why: &str) -> String {
-        (self.clear_failed)(title, why)
+        crate::js::Whole::whole((self.clear_failed)(title, why))
     }
 
     pub fn task_failed(&self, title: &str, why: &str) -> String {
-        (self.task_failed)(title, why)
+        crate::js::Whole::whole((self.task_failed)(title, why))
     }
 
     pub fn start_failed(&self, why: &str) -> String {
-        (self.start_failed)(why)
+        crate::js::Whole::whole((self.start_failed)(why))
     }
 
     /// An aside named in a sentence: by its title, where it has one.
     pub fn named(&self, title: &str) -> String {
-        (self.named)(title)
+        crate::js::Whole::whole((self.named)(title))
     }
 }
 
@@ -10280,30 +10280,30 @@ pub struct AppProjectsFront {
 impl AppProjectsFront {
     /// The tracker its tasks name, by the key their issues share, else by its name: KES issues, Trello cards, ClickUp tasks.
     pub fn issues(&self, tracker: &str, product: &str) -> String {
-        (self.issues)(tracker, product)
+        crate::js::Whole::whole((self.issues)(tracker, product))
     }
 
     /// What opening a repository or tracker part says it does: Open on GitHub, Open on Linear.
     pub fn open_on(&self, r#where: &str) -> String {
-        (self.open_on)(r#where)
+        crate::js::Whole::whole((self.open_on)(r#where))
     }
 
     pub fn more_trackers(&self, n: f64) -> String {
-        (self.more_trackers)(n)
+        crate::js::Whole::whole((self.more_trackers)(n))
     }
 
     pub fn always_asks(&self, whats: &[&str]) -> String {
-        (self.always_asks)(whats)
+        crate::js::Whole::whole((self.always_asks)(whats))
     }
 
     /// A command of the person’s own rules, named among what always asks.
     pub fn command(&self, pattern: &str) -> String {
-        (self.command)(pattern)
+        crate::js::Whole::whole((self.command)(pattern))
     }
 
     /// More than two: how many, rather than a list that runs on.
     pub fn always_asks_many(&self, n: f64) -> String {
-        (self.always_asks_many)(n)
+        crate::js::Whole::whole((self.always_asks_many)(n))
     }
 }
 
@@ -10321,23 +10321,23 @@ pub struct AppProjectsFirstConnections {
 }
 impl AppProjectsFirstConnections {
     pub fn app_may_not_push(&self, service: &str) -> String {
-        (self.app_may_not_push)(service)
+        crate::js::Whole::whole((self.app_may_not_push)(service))
     }
 
     pub fn no_push(&self, service: &str, login: &str) -> String {
-        (self.no_push)(service, login)
+        crate::js::Whole::whole((self.no_push)(service, login))
     }
 
     pub fn scope(&self, scope: &str) -> String {
-        (self.scope)(scope)
+        crate::js::Whole::whole((self.scope)(scope))
     }
 
     pub fn role(&self, login: &str) -> String {
-        (self.role)(login)
+        crate::js::Whole::whole((self.role)(login))
     }
 
     pub fn refused(&self, service: &str) -> String {
-        (self.refused)(service)
+        crate::js::Whole::whole((self.refused)(service))
     }
 }
 
@@ -10350,7 +10350,7 @@ pub struct AppProjectsTaskAsk {
 }
 impl AppProjectsTaskAsk {
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 }
 
@@ -10452,56 +10452,56 @@ pub struct AppProjectsBoardView {
 impl AppProjectsBoardView {
     /// Chats on Scratch, off the lanes (a task is a conversation plus parts): the chip that lists them.
     pub fn scratch(&self, count: f64) -> String {
-        (self.scratch)(count)
+        crate::js::Whole::whole((self.scratch)(count))
     }
 
     pub fn starts_in(&self, seconds: f64) -> String {
-        (self.starts_in)(seconds)
+        crate::js::Whole::whole((self.starts_in)(seconds))
     }
 
     /// A picture it handed back with no name, as the thread says it.
     pub fn picture(&self, n: f64) -> String {
-        (self.picture)(n)
+        crate::js::Whole::whole((self.picture)(n))
     }
 
     pub fn findings_so_far(&self, n: f64) -> String {
-        (self.findings_so_far)(n)
+        crate::js::Whole::whole((self.findings_so_far)(n))
     }
 
     pub fn blocking(&self, n: f64) -> String {
-        (self.blocking)(n)
+        crate::js::Whole::whole((self.blocking)(n))
     }
 
     pub fn merged(&self, name: &str) -> String {
-        (self.merged)(name)
+        crate::js::Whole::whole((self.merged)(name))
     }
 
     pub fn closed(&self, name: &str) -> String {
-        (self.closed)(name)
+        crate::js::Whole::whole((self.closed)(name))
     }
 
     /// Settled with its pull request open on its host, as the host last said: an abandoned task's, left open.
     pub fn still_open(&self, name: &str) -> String {
-        (self.still_open)(name)
+        crate::js::Whole::whole((self.still_open)(name))
     }
 
     pub fn close_change(&self, name: &str) -> String {
-        (self.close_change)(name)
+        crate::js::Whole::whole((self.close_change)(name))
     }
 
     /// When a kept task was kept, under its title.
     pub fn kept_at(&self, ago: &str) -> String {
-        (self.kept_at)(ago)
+        crate::js::Whole::whole((self.kept_at)(ago))
     }
 
     /// One change among several, and how it stands.
     pub fn one_stands(&self, name: &str, stands: &str) -> String {
-        (self.one_stands)(name, stands)
+        crate::js::Whole::whole((self.one_stands)(name, stands))
     }
 
     /// Several that stand alike: how many of the changes counted, and how. At least two.
     pub fn several_stand(&self, stands: &str, alike: f64, counted: f64) -> String {
-        (self.several_stand)(stands, alike, counted)
+        crate::js::Whole::whole((self.several_stand)(stands, alike, counted))
     }
 }
 
@@ -10540,15 +10540,15 @@ pub struct AppProjectsBoardViewChecks {
 }
 impl AppProjectsBoardViewChecks {
     pub fn passed(&self, n: f64) -> String {
-        (self.passed)(n)
+        crate::js::Whole::whole((self.passed)(n))
     }
 
     pub fn so_far(&self, passed: f64, total: f64) -> String {
-        (self.so_far)(passed, total)
+        crate::js::Whole::whole((self.so_far)(passed, total))
     }
 
     pub fn failed(&self, n: f64) -> String {
-        (self.failed)(n)
+        crate::js::Whole::whole((self.failed)(n))
     }
 }
 
@@ -10644,7 +10644,7 @@ pub struct AppProjectsWorkActions {
 }
 impl AppProjectsWorkActions {
     pub fn queued_not_started(&self, why: &str) -> String {
-        (self.queued_not_started)(why)
+        crate::js::Whole::whole((self.queued_not_started)(why))
     }
 }
 
@@ -10658,7 +10658,7 @@ pub struct AppProjectsBoardNeeds {
 impl AppProjectsBoardNeeds {
     /// Someone else’s pull request under review: its number and who opened it.
     pub fn reviewing(&self, number: f64, author: &str) -> String {
-        (self.reviewing)(number, author)
+        crate::js::Whole::whole((self.reviewing)(number, author))
     }
 }
 
@@ -10671,7 +10671,7 @@ pub struct AppProjectsIdeas {
 impl AppProjectsIdeas {
     /// The ideas with no project, for the system Althar runs on, said of this computer as it names it: this Mac, this PC, this computer.
     pub fn on_this_computer(&self, platform: &str, device: &str) -> Vec<String> {
-        (self.on_this_computer)(platform, device)
+        crate::js::Whole::whole((self.on_this_computer)(platform, device))
     }
 }
 
@@ -10695,31 +10695,31 @@ pub struct AppProjectsChats {
 impl AppProjectsChats {
     /// A chat named in a sentence: by its title, where it has one.
     pub fn quoted(&self, title: &str) -> String {
-        (self.quoted)(title)
+        crate::js::Whole::whole((self.quoted)(title))
     }
 
     pub fn pin_failed(&self, title: &str, why: &str) -> String {
-        (self.pin_failed)(title, why)
+        crate::js::Whole::whole((self.pin_failed)(title, why))
     }
 
     pub fn unpin_failed(&self, title: &str, why: &str) -> String {
-        (self.unpin_failed)(title, why)
+        crate::js::Whole::whole((self.unpin_failed)(title, why))
     }
 
     pub fn rename_failed(&self, title: &str, why: &str) -> String {
-        (self.rename_failed)(title, why)
+        crate::js::Whole::whole((self.rename_failed)(title, why))
     }
 
     pub fn archive_failed(&self, title: &str, why: &str) -> String {
-        (self.archive_failed)(title, why)
+        crate::js::Whole::whole((self.archive_failed)(title, why))
     }
 
     pub fn start_failed(&self, why: &str) -> String {
-        (self.start_failed)(why)
+        crate::js::Whole::whole((self.start_failed)(why))
     }
 
     pub fn hand_off_failed(&self, title: &str, project: &str, why: &str) -> String {
-        (self.hand_off_failed)(title, project, why)
+        crate::js::Whole::whole((self.hand_off_failed)(title, project, why))
     }
 }
 
@@ -10737,7 +10737,7 @@ pub struct AppProjectsHomeView {
 }
 impl AppProjectsHomeView {
     pub fn last_work(&self, when: &str) -> String {
-        (self.last_work)(when)
+        crate::js::Whole::whole((self.last_work)(when))
     }
 }
 
@@ -10756,23 +10756,23 @@ pub struct AppProjectsHomeViewEvent {
 }
 impl AppProjectsHomeViewEvent {
     pub fn opened(&self, noun: &str, number: &str) -> String {
-        (self.opened)(noun, number)
+        crate::js::Whole::whole((self.opened)(noun, number))
     }
 
     pub fn found(&self, n: f64) -> String {
-        (self.found)(n)
+        crate::js::Whole::whole((self.found)(n))
     }
 
     pub fn answered(&self, n: f64) -> String {
-        (self.answered)(n)
+        crate::js::Whole::whole((self.answered)(n))
     }
 
     pub fn coordinator_answered(&self, n: f64) -> String {
-        (self.coordinator_answered)(n)
+        crate::js::Whole::whole((self.coordinator_answered)(n))
     }
 
     pub fn since(&self, at: &str) -> String {
-        (self.since)(at)
+        crate::js::Whole::whole((self.since)(at))
     }
 }
 
@@ -10803,20 +10803,20 @@ pub struct AppProjectsNeeds {
 impl AppProjectsNeeds {
     /// Commits after its last pull request, in none yet, and how big they are.
     pub fn in_none(&self, commits: f64, add: f64, del: f64) -> String {
-        (self.in_none)(commits, add, del)
+        crate::js::Whole::whole((self.in_none)(commits, add, del))
     }
 
     pub fn branch_size(&self, files: f64, add: f64, del: f64) -> String {
-        (self.branch_size)(files, add, del)
+        crate::js::Whole::whole((self.branch_size)(files, add, del))
     }
 
     /// A review drafted, in a line: whose pull request, and what the draft found.
     pub fn by(&self, author: &str) -> String {
-        (self.by)(author)
+        crate::js::Whole::whole((self.by)(author))
     }
 
     pub fn findings(&self, n: f64) -> String {
-        (self.findings)(n)
+        crate::js::Whole::whole((self.findings)(n))
     }
 }
 
@@ -10836,11 +10836,11 @@ pub struct AppProjectsNeedsSettled {
 impl AppProjectsNeedsSettled {
     /// Where an always or a never was kept.
     pub fn kept_in(&self, project: &str) -> String {
-        (self.kept_in)(project)
+        crate::js::Whole::whole((self.kept_in)(project))
     }
 
     pub fn answered_in(&self, project: &str) -> String {
-        (self.answered_in)(project)
+        crate::js::Whole::whole((self.answered_in)(project))
     }
 }
 
@@ -10857,7 +10857,7 @@ pub struct AppProjectsHomeAsk {
 }
 impl AppProjectsHomeAsk {
     pub fn placeholder_in(&self, project: &str) -> String {
-        (self.placeholder_in)(project)
+        crate::js::Whole::whole((self.placeholder_in)(project))
     }
 }
 
@@ -10878,7 +10878,7 @@ pub struct AppProjectsHandOff {
 }
 impl AppProjectsHandOff {
     pub fn ask(&self, title: &str) -> String {
-        (self.ask)(title)
+        crate::js::Whole::whole((self.ask)(title))
     }
 }
 
@@ -10908,21 +10908,21 @@ pub struct AppProjectsRunsOn {
 impl AppProjectsRunsOn {
     /// With room for this task: how busy it is against its number, where it runs any, and what it has free.
     pub fn free(&self, worker: &AppProjectsRunsOnFreeWorker) -> String {
-        (self.free)(worker)
+        crate::js::Whole::whole((self.free)(worker))
     }
 
     /// With no room now (at its number, or an older release's one task), it can still be picked: the task waits for it in Up next.
     pub fn queues(&self, worker: &AppProjectsRunsOnQueuesWorker) -> String {
-        (self.queues)(worker)
+        crate::js::Whole::whole((self.queues)(worker))
     }
 
     /// A worker's state, as Settings › Computers says it: At work, Full; and what it lacks for this task.
     pub fn unfit(&self, unfit: &Unfit<'_>, agent_name: impl Fn(&str) -> String) -> Option<String> {
-        (self.unfit)(unfit, &agent_name)
+        crate::js::Whole::whole((self.unfit)(unfit, &agent_name))
     }
 
     pub fn note(&self, home: &str) -> String {
-        (self.note)(home)
+        crate::js::Whole::whole((self.note)(home))
     }
 }
 
@@ -10999,7 +10999,7 @@ pub struct AppSharedHostRepositories {
 impl AppSharedHostRepositories {
     /// Where a repository already is: this computer.
     pub fn on_device(&self, device: &str) -> String {
-        (self.on_device)(device)
+        crate::js::Whole::whole((self.on_device)(device))
     }
 }
 
@@ -11112,12 +11112,12 @@ pub struct AppSharedMergeHere {
 impl AppSharedMergeHere {
     /// Into one branch, naming the repositories where it is said beside them.
     pub fn into(self, repositories: &[&str], branch: &str) -> String {
-        (self.into)(repositories, branch)
+        crate::js::Whole::whole((self.into)(repositories, branch))
     }
 
     /// Where each repository has a default branch of its own.
     pub fn into_each(&self, repositories: &[&str]) -> String {
-        (self.into_each)(repositories)
+        crate::js::Whole::whole((self.into_each)(repositories))
     }
 }
 
@@ -11141,50 +11141,50 @@ pub struct AppSharedTime {
 }
 impl AppSharedTime {
     pub fn minutes_ago(&self, minutes: f64) -> String {
-        (self.minutes_ago)(minutes)
+        crate::js::Whole::whole((self.minutes_ago)(minutes))
     }
 
     pub fn hours_ago(&self, hours: f64) -> String {
-        (self.hours_ago)(hours)
+        crate::js::Whole::whole((self.hours_ago)(hours))
     }
 
     /// A day that isn’t today, with the time on it: Tue 14:05, 3 May 14:05.
     pub fn day_at(&self, day: &str, at: &str) -> String {
-        (self.day_at)(day, at)
+        crate::js::Whole::whole((self.day_at)(day, at))
     }
 
     pub fn in_minutes(&self, minutes: f64) -> String {
-        (self.in_minutes)(minutes)
+        crate::js::Whole::whole((self.in_minutes)(minutes))
     }
 
     /// With the minutes left over, where there are any.
     pub fn in_hours(&self, hours: f64, minutes: f64) -> String {
-        (self.in_hours)(hours, minutes)
+        crate::js::Whole::whole((self.in_hours)(hours, minutes))
     }
 
     /// With the hours left over, where there are any.
     pub fn in_days(&self, days: f64, hours: f64) -> String {
-        (self.in_days)(days, hours)
+        crate::js::Whole::whole((self.in_days)(days, hours))
     }
 
     pub fn seconds(&self, seconds: f64) -> String {
-        (self.seconds)(seconds)
+        crate::js::Whole::whole((self.seconds)(seconds))
     }
 
     pub fn minutes(&self, minutes: f64) -> String {
-        (self.minutes)(minutes)
+        crate::js::Whole::whole((self.minutes)(minutes))
     }
 
     pub fn minutes_seconds(&self, minutes: f64, seconds: f64) -> String {
-        (self.minutes_seconds)(minutes, seconds)
+        crate::js::Whole::whole((self.minutes_seconds)(minutes, seconds))
     }
 
     pub fn hours_minutes(&self, hours: f64, minutes: f64) -> String {
-        (self.hours_minutes)(hours, minutes)
+        crate::js::Whole::whole((self.hours_minutes)(hours, minutes))
     }
 
     pub fn days_hours(&self, days: f64, hours: f64) -> String {
-        (self.days_hours)(days, hours)
+        crate::js::Whole::whole((self.days_hours)(days, hours))
     }
 }
 
@@ -11227,63 +11227,63 @@ pub struct AppSharedStanding {
 }
 impl AppSharedStanding {
     pub fn commits(&self, n: f64) -> String {
-        (self.commits)(n)
+        crate::js::Whole::whole((self.commits)(n))
     }
 
     pub fn parted(&self, short: &str) -> String {
-        (self.parted)(short)
+        crate::js::Whole::whole((self.parted)(short))
     }
 
     pub fn unpushed(&self, n: f64, short: &str) -> String {
-        (self.unpushed)(n, short)
+        crate::js::Whole::whole((self.unpushed)(n, short))
     }
 
     pub fn going(&self, n: f64, short: &str) -> String {
-        (self.going)(n, short)
+        crate::js::Whole::whole((self.going)(n, short))
     }
 
     /// Commits to push that bring the branch up to date with the one the pull request conflicts with: pushing them clears the conflict.
     pub fn push_resolves(&self, target: Option<&str>) -> String {
-        (self.push_resolves)(target)
+        crate::js::Whole::whole((self.push_resolves)(target))
     }
 
     pub fn conflict(&self, target: Option<&str>) -> String {
-        (self.conflict)(target)
+        crate::js::Whole::whole((self.conflict)(target))
     }
 
     pub fn failed(&self, failing: &[&str], failed: f64) -> String {
-        (self.failed)(failing, failed)
+        crate::js::Whole::whole((self.failed)(failing, failed))
     }
 
     pub fn running(&self, passed: f64, total: f64) -> String {
-        (self.running)(passed, total)
+        crate::js::Whole::whole((self.running)(passed, total))
     }
 
     pub fn cancelled(&self, cancelled: &[&str]) -> String {
-        (self.cancelled)(cancelled)
+        crate::js::Whole::whole((self.cancelled)(cancelled))
     }
 
     pub fn passed(&self, n: f64) -> String {
-        (self.passed)(n)
+        crate::js::Whole::whole((self.passed)(n))
     }
 
     /// Checks its host doesn't require that failed or were cancelled: nothing in the way, so no red (#1117).
     pub fn optional(&self, names: &[&str]) -> String {
-        (self.optional)(names)
+        crate::js::Whole::whole((self.optional)(names))
     }
 
     pub fn passed_required(&self, n: f64) -> String {
-        (self.passed_required)(n)
+        crate::js::Whole::whole((self.passed_required)(n))
     }
 
     /// Its host takes the required ones as met, though some were skipped or said nothing rather than passed.
     pub fn met_required(&self, n: f64) -> String {
-        (self.met_required)(n)
+        crate::js::Whole::whole((self.met_required)(n))
     }
 
     /// Some skipped, or said nothing: not all passed, though none is in the way.
     pub fn so_far(&self, passed: f64, total: f64) -> String {
-        (self.so_far)(passed, total)
+        crate::js::Whole::whole((self.so_far)(passed, total))
     }
 }
 
@@ -11297,7 +11297,7 @@ pub struct AppSharedStandingNext {
 }
 impl AppSharedStandingNext {
     pub fn push(&self, n: f64) -> String {
-        (self.push)(n)
+        crate::js::Whole::whole((self.push)(n))
     }
 }
 
@@ -11311,7 +11311,7 @@ pub struct AppSharedStandingDoing {
 }
 impl AppSharedStandingDoing {
     pub fn push(&self, n: f64) -> String {
-        (self.push)(n)
+        crate::js::Whole::whole((self.push)(n))
     }
 }
 
@@ -11328,19 +11328,19 @@ pub struct AppSharedStandingNextFailed {
 }
 impl AppSharedStandingNextFailed {
     pub fn merge(&self, why: &str) -> String {
-        (self.merge)(why)
+        crate::js::Whole::whole((self.merge)(why))
     }
 
     pub fn push(&self, why: &str) -> String {
-        (self.push)(why)
+        crate::js::Whole::whole((self.push)(why))
     }
 
     pub fn ship(&self, why: &str) -> String {
-        (self.ship)(why)
+        crate::js::Whole::whole((self.ship)(why))
     }
 
     pub fn fix_after_merge(&self, why: &str) -> String {
-        (self.fix_after_merge)(why)
+        crate::js::Whole::whole((self.fix_after_merge)(why))
     }
 }
 
@@ -11356,19 +11356,19 @@ pub struct AppSharedStandingLabel {
 }
 impl AppSharedStandingLabel {
     pub fn merge(&self, r#where: &str) -> String {
-        (self.merge)(r#where)
+        crate::js::Whole::whole((self.merge)(r#where))
     }
 
     pub fn push(&self, n: f64, r#where: &str) -> String {
-        (self.push)(n, r#where)
+        crate::js::Whole::whole((self.push)(n, r#where))
     }
 
     pub fn merge_again(&self, r#where: &str) -> String {
-        (self.merge_again)(r#where)
+        crate::js::Whole::whole((self.merge_again)(r#where))
     }
 
     pub fn push_again(&self, n: f64, r#where: &str) -> String {
-        (self.push_again)(n, r#where)
+        crate::js::Whole::whole((self.push_again)(n, r#where))
     }
 }
 
@@ -11390,24 +11390,24 @@ pub struct AppSharedShip {
 }
 impl AppSharedShip {
     pub fn commits(&self, n: f64) -> String {
-        (self.commits)(n)
+        crate::js::Whole::whole((self.commits)(n))
     }
 
     pub fn failed(&self, why: &str) -> String {
-        (self.failed)(why)
+        crate::js::Whole::whole((self.failed)(why))
     }
 
     pub fn label(&self, n: f64) -> String {
-        (self.label)(n)
+        crate::js::Whole::whole((self.label)(n))
     }
 
     /// What Ship does, on hover: its review reads them first, where the plan has a reviewer, and then they go up.
     pub fn hint(&self, n: f64, reviewed: bool) -> String {
-        (self.hint)(n, reviewed)
+        crate::js::Whole::whole((self.hint)(n, reviewed))
     }
 
     pub fn again(&self, n: f64) -> String {
-        (self.again)(n)
+        crate::js::Whole::whole((self.again)(n))
     }
 }
 
@@ -11430,16 +11430,16 @@ pub struct AppSharedAfterMerge {
 impl AppSharedAfterMerge {
     /// Under the word, which already says what it found: which merge it was about.
     pub fn after(&self, change: &str) -> String {
-        (self.after)(change)
+        crate::js::Whole::whole((self.after)(change))
     }
 
     pub fn sentence(&self, n: f64, change: &str) -> String {
-        (self.sentence)(n, change)
+        crate::js::Whole::whole((self.sentence)(n, change))
     }
 
     /// What Fix it does, on hover.
     pub fn fix_hint(&self, change: &str) -> String {
-        (self.fix_hint)(change)
+        crate::js::Whole::whole((self.fix_hint)(change))
     }
 }
 
@@ -11465,12 +11465,12 @@ pub struct AppSharedSteps {
 impl AppSharedSteps {
     /// Its work went on in another task: where, in place of who stopped it.
     pub fn folded(&self, task: &str) -> String {
-        (self.folded)(task)
+        crate::js::Whole::whole((self.folded)(task))
     }
 
     /// Who stopped it, followed by the reason it gave.
     pub fn because(&self, by: &str, why: &str) -> String {
-        (self.because)(by, why)
+        crate::js::Whole::whole((self.because)(by, why))
     }
 }
 
@@ -11508,7 +11508,7 @@ pub struct AppSharedStepsStoppedByWho {
 }
 impl AppSharedStepsStoppedByWho {
     pub fn lead(&self, task: &str) -> String {
-        (self.lead)(task)
+        crate::js::Whole::whole((self.lead)(task))
     }
 }
 
@@ -11527,16 +11527,16 @@ pub struct AppSharedLocal {
 impl AppSharedLocal {
     /// Up next, what it waits for, in place of its place in line.
     pub fn after(&self, wait: &Wait<'_>) -> String {
-        (self.after)(wait)
+        crate::js::Whole::whole((self.after)(wait))
     }
 
     /// On a card or in the header, what it waits for.
     pub fn waits(&self, wait: &Wait<'_>) -> String {
-        (self.waits)(wait)
+        crate::js::Whole::whole((self.waits)(wait))
     }
 
     pub fn in_checkout_at(&self, path: &str) -> String {
-        (self.in_checkout_at)(path)
+        crate::js::Whole::whole((self.in_checkout_at)(path))
     }
 }
 
@@ -11554,20 +11554,20 @@ pub struct AppSharedBlockers {
 }
 impl AppSharedBlockers {
     pub fn starts_when(&self, names: &[&str]) -> String {
-        (self.starts_when)(names)
+        crate::js::Whole::whole((self.starts_when)(names))
     }
 
     pub fn held(&self, when: &str) -> String {
-        (self.held)(when)
+        crate::js::Whole::whole((self.held)(when))
     }
 
     pub fn abandoned(&self, name: &str) -> String {
-        (self.abandoned)(name)
+        crate::js::Whole::whole((self.abandoned)(name))
     }
 
     /// On a task that waits for this one: what else it waits for, or when it starts.
     pub fn also_waits(&self, names: &[&str]) -> String {
-        (self.also_waits)(names)
+        crate::js::Whole::whole((self.also_waits)(names))
     }
 }
 
@@ -11581,11 +11581,11 @@ pub struct AppSharedStandIn {
 }
 impl AppSharedStandIn {
     pub fn place(&self, given: &str) -> String {
-        (self.place)(given)
+        crate::js::Whole::whole((self.place)(given))
     }
 
     pub fn why(&self, given: &str, when: &str, why: Option<&str>) -> String {
-        (self.why)(given, when, why)
+        crate::js::Whole::whole((self.why)(given, when, why))
     }
 }
 

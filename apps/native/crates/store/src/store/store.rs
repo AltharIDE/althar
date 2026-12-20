@@ -774,9 +774,9 @@ impl Store {
     /// A read that lands behind the feed: of the changes between that the feed couldn't keep it current through, the
     /// first leaves it out of date; where the store remembers none so far back, it is out of date from just after the
     /// read.
-    fn behind(&mut self, name: &str, at: i64) {
+    fn behind(&mut self, name: &str, at: i64) -> bool {
         if at >= self.cursor {
-            return;
+            return false;
         }
         let first = if at + 1 < self.remembered_from {
             Some(at + 1)
@@ -786,11 +786,12 @@ impl Store {
                 .find(|touch| touch.cursor > at && touch.names.iter().any(|one| one == name))
                 .map(|touch| touch.cursor)
         };
-        let Some(first) = first else { return };
+        let Some(first) = first else { return false };
         if let Some(one) = self.held.get_mut(name) {
             one.stale_from = Some(first);
         }
         self.dirty.insert(name.to_owned());
+        true
     }
 
     /// A part of a collection read: it takes the place of what was held there, and what it no longer has goes.
@@ -846,6 +847,7 @@ impl Store {
         if one.from.is_read() && version != one.version {
             unread(one, &mut self.dirty);
         }
+        let moved_on = !one.from.is_read() || at > one.as_of;
         let afresh = !one.from.is_read() || restarted || one.stale_from.is_some();
         for member in members {
             self.synced
@@ -893,7 +895,12 @@ impl Store {
             one.stale_from = None;
             one.as_of = one.as_of.max(at);
             one.read_after = one.read_after.max(mark);
-            self.behind(&name, at);
+            if self.behind(&name, at)
+                && moved_on
+                && let Some(one) = self.held.get_mut(&name)
+            {
+                one.behind_after = mark;
+            }
         }
         self.dirty.insert(name);
     }
@@ -924,11 +931,17 @@ impl Store {
                 .put(member, &mut self.moved, member.at().max(at));
         }
         let one = self.held.get_mut(&name).expect("held above");
+        let moved_on = at > one.as_of;
         one.stale_from = None;
         one.as_of = one.as_of.max(at);
         one.read_after = one.read_after.max(mark);
         one.failed = false;
-        self.behind(&name, at);
+        if self.behind(&name, at)
+            && moved_on
+            && let Some(one) = self.held.get_mut(&name)
+        {
+            one.behind_after = mark;
+        }
         self.dirty.insert(name);
     }
 
@@ -1496,12 +1509,16 @@ impl Store {
         }
     }
 
-    /// Whether a collection's log restarted since a read of it was asked (`mark`): the read couldn't stand for it.
-    pub fn restarted_since(&self, key: &CollectionKey, sent: i64) -> bool {
-        self.held
-            .get(&key.name())
-            .and_then(|one| one.truncated)
-            .is_some_and(|after| after >= sent)
+    /// Whether a read of a collection asked at `sent` (`mark`) was overtaken by the time it landed, so that what it
+    /// still needs isn't the same asked again: its log restarted since, which the read can't stand for; a press that
+    /// waited out its time asked for it read again since; or the read moved it on, but landed behind where the store
+    /// stood, out of date from a change it came before.
+    pub fn overtaken(&self, key: &CollectionKey, sent: i64) -> bool {
+        self.held.get(&key.name()).is_some_and(|one| {
+            one.truncated.is_some_and(|after| after >= sent)
+                || one.check_after >= sent
+                || one.behind_after >= sent
+        })
     }
 
     /// How many screens hold a collection.

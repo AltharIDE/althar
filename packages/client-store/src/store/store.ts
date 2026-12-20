@@ -214,11 +214,12 @@ export const makeStore = () => {
    * leaves it out of date; where the store remembers none so far back, it is out of date from just after the read.
    */
   const behind = (one: Held, at: number) => {
-    if (at >= cursor) return
+    if (at >= cursor) return false
     const first = at + 1 < rememberedFrom ? at + 1 : touches.find((touch) => touch.cursor > at && touch.names.includes(one.name))?.cursor
-    if (first === undefined) return
+    if (first === undefined) return false
     one.staleFrom = first
     dirty.add(one.name)
+    return true
   }
 
   /**
@@ -434,6 +435,7 @@ export const makeStore = () => {
       one.asOf = 0
     }
     if (one.from !== undefined && read.version !== one.version) unread(one)
+    const movedOn = one.from === undefined || at > one.asOf
     const afresh = one.from === undefined || read.restarted !== undefined || one.staleFrom !== null
     for (const member of read.members) synced.put(member, moved, Math.max(member.at, at))
     // What the part read no longer has, where it holds for no later than the read, goes.
@@ -456,7 +458,7 @@ export const makeStore = () => {
       one.staleFrom = null
       one.asOf = Math.max(one.asOf, at)
       one.readAfter = Math.max(one.readAfter, mark)
-      behind(one, at)
+      if (behind(one, at) && movedOn) one.behindAfter = mark
     }
     dirty.add(one.name)
   }
@@ -471,11 +473,12 @@ export const makeStore = () => {
       return
     }
     for (const member of read.members) synced.put(member, moved, Math.max(member.at, at))
+    const movedOn = at > one.asOf
     one.staleFrom = null
     one.asOf = Math.max(one.asOf, at)
     one.readAfter = Math.max(one.readAfter, mark)
     one.failed = false
-    behind(one, at)
+    if (behind(one, at) && movedOn) one.behindAfter = mark
     dirty.add(one.name)
   }
 
@@ -846,10 +849,16 @@ export const makeStore = () => {
       return { key, want: 'older', before: one.from }
     },
 
-    /** Whether a collection's log restarted since a read of it was asked (`mark`): the read couldn't stand for it. */
-    restartedSince: (key: CollectionKey, sent: number): boolean => {
-      const truncated = held.get(collectionName(key))?.truncated
-      return truncated !== undefined && truncated !== null && truncated.after >= sent
+    /**
+     * Whether a read of a collection asked at `sent` (`mark`) was overtaken by the time it landed, so that what it still
+     * needs isn't the same asked again: its log restarted since, which the read can't stand for; a press that waited out
+     * its time asked for it read again since; or the read moved it on, but landed behind where the store stood, out of
+     * date from a change it came before.
+     */
+    overtaken: (key: CollectionKey, sent: number): boolean => {
+      const one = held.get(collectionName(key))
+      if (one === undefined) return false
+      return (one.truncated !== null && one.truncated.after >= sent) || one.checkAfter >= sent || one.behindAfter >= sent
     },
 
     /** How many screens hold a collection. */
