@@ -1,0 +1,291 @@
+//! `case.json`, as conformance/README.md lays it out: the story's root, the accessibility tree a screen reader gets,
+//! and the lines of text painted.
+//!
+//! The tree is GPUI's own, read from `Window::debug_a11y_tree_json` with a screen reader simulated: its roles, names,
+//! descriptions, values, levels, toggled, expanded and selected, its numeric values, its order and its focus. That
+//! JSON doesn't print a node's box, nor the states a part of its own may write that GPUI's divs can't (disabled,
+//! read-only, required, invalid, busy, modal, live, has-popup, current); those come from the kit's record of the same
+//! node (`althar_kit::observe`), found by its AccessKit id. A node in the tree the kit didn't record has no box, and
+//! the capture fails rather than guess one.
+
+use std::collections::HashMap;
+
+use althar_kit::observe;
+use anyhow::{Context as _, Result, bail};
+use gpui_kit::{Bounds, Hsla, Pixels, Rgba, accesskit};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::roles;
+
+#[derive(Serialize)]
+pub struct Case {
+    pub story: &'static str,
+    pub theme: &'static str,
+    pub scale: f32,
+    pub viewport: Size,
+    pub layout: &'static str,
+    pub root: Rect,
+    pub settled: bool,
+    pub nodes: Vec<Node>,
+    pub texts: Vec<Text>,
+}
+
+#[derive(Serialize)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Serialize, Clone, Copy)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// To 0.01 of a CSS pixel, as the README rounds every box.
+fn round(value: f32) -> f64 {
+    (value as f64 * 100.).round() / 100.
+}
+
+impl Rect {
+    /// `bounds`, from `origin`'s top-left corner.
+    pub fn of(bounds: Bounds<Pixels>, origin: Bounds<Pixels>) -> Rect {
+        Rect {
+            x: round(f32::from(bounds.left() - origin.left())),
+            y: round(f32::from(bounds.top() - origin.top())),
+            width: round(f32::from(bounds.size.width)),
+            height: round(f32::from(bounds.size.height)),
+        }
+    }
+
+    /// `bounds` in the viewport.
+    pub fn absolute(bounds: Bounds<Pixels>) -> Rect {
+        Rect::of(bounds, Bounds::default())
+    }
+}
+
+#[derive(Serialize)]
+pub struct Node {
+    pub role: &'static str,
+    pub name: String,
+    pub description: String,
+    pub value: Option<String>,
+    pub level: Option<u64>,
+    pub states: Vec<&'static str>,
+    pub props: serde_json::Map<String, Value>,
+    #[serde(rename = "box")]
+    pub bounds: Rect,
+    pub depth: usize,
+    pub layer: usize,
+}
+
+#[derive(Serialize)]
+pub struct Text {
+    pub text: String,
+    #[serde(rename = "box")]
+    pub bounds: Rect,
+    pub color: String,
+}
+
+/// Whitespace collapsed, as an accessible name is.
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The meaningful nodes of the tree, in its order, each with its box from the kit's record.
+pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Result<Vec<Node>> {
+    let tree: Value = serde_json::from_str(tree).context("the accessibility tree is JSON")?;
+    let all = tree["nodes"].as_object().context("the tree has nodes")?;
+    let top = tree["root"].as_str().context("the tree has a root")?;
+    let focus = tree["gpui_focus"].as_str();
+    let recorded: HashMap<u64, &observe::Node> =
+        recorded.iter().map(|node| (node.id, node)).collect();
+
+    let mut kept = Vec::new();
+    // Depth first, as a screen reader reads it: (the node's key, how many kept nodes hold it).
+    let mut stack = vec![(top.to_owned(), 0usize)];
+    while let Some((key, depth)) = stack.pop() {
+        let node = &all[&key];
+        let aria = &node["aria"];
+        let role = aria["role"].as_str().unwrap_or_default();
+        let name = collapse(aria["label"].as_str().unwrap_or_default());
+        let mut holds = depth;
+        if let Some(aria_role) = roles::aria(role) {
+            let id: u64 = node["accesskit_id"]
+                .as_str()
+                .context("a node has an id")?
+                .parse()?;
+            let record = recorded.get(&id).with_context(|| {
+                format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
+            })?;
+            let focusable = record.node.supports_action(accesskit::Action::Focus);
+            if roles::kept(aria_role, !name.is_empty(), focusable) {
+                kept.push(node_of(
+                    aria_role,
+                    role,
+                    name,
+                    aria,
+                    &record.node,
+                    focus == Some(key.as_str()),
+                    record,
+                    root,
+                    depth,
+                ));
+                holds += 1;
+            }
+        } else if role.is_empty() {
+            bail!("a node in the tree has no role: {node}");
+        }
+        if let Some(children) = node["children"].as_array() {
+            for child in children.iter().rev() {
+                stack.push((
+                    child.as_str().context("a child is a key")?.to_owned(),
+                    holds,
+                ));
+            }
+        }
+    }
+    Ok(kept)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn node_of(
+    aria_role: &'static str,
+    role: &str,
+    name: String,
+    aria: &Value,
+    record: &accesskit::Node,
+    focused: bool,
+    recorded: &observe::Node,
+    root: Bounds<Pixels>,
+    depth: usize,
+) -> Node {
+    let mut states = Vec::new();
+    match aria["toggled"].as_str() {
+        Some("True") if role == "ToggleButton" => states.push("pressed"),
+        Some("True") => states.push("checked"),
+        Some("Mixed") => states.push("mixed"),
+        _ => {}
+    }
+    match aria["expanded"].as_bool() {
+        Some(true) => states.push("expanded"),
+        Some(false) => states.push("collapsed"),
+        None => {}
+    }
+    if aria["selected"].as_bool() == Some(true) {
+        states.push("selected");
+    }
+    if focused {
+        states.push("focused");
+    }
+    if role == "MultilineTextInput" {
+        states.push("multiline");
+    }
+    // What the tree's JSON leaves out, from the same node as the kit recorded it.
+    for (state, set) in [
+        ("disabled", record.is_disabled()),
+        ("readonly", record.is_read_only()),
+        ("required", record.is_required()),
+        ("invalid", record.invalid().is_some()),
+        ("busy", record.is_busy()),
+        ("modal", record.is_modal()),
+    ] {
+        if set {
+            states.push(state);
+        }
+    }
+    states.sort_unstable();
+
+    let mut props = serde_json::Map::new();
+    for (prop, field) in [
+        ("valuenow", "numeric_value"),
+        ("valuemin", "min_numeric_value"),
+        ("valuemax", "max_numeric_value"),
+    ] {
+        if let Some(number) = aria[field].as_f64() {
+            props.insert(prop.into(), number.into());
+        }
+    }
+    if let Some(current) = record.aria_current() {
+        props.insert(
+            "current".into(),
+            format!("{current:?}").to_lowercase().into(),
+        );
+    }
+    if let Some(popup) = record.has_popup() {
+        props.insert(
+            "haspopup".into(),
+            format!("{popup:?}").to_lowercase().into(),
+        );
+    }
+    match record.live() {
+        Some(accesskit::Live::Polite) => _ = props.insert("live".into(), "polite".into()),
+        Some(accesskit::Live::Assertive) => _ = props.insert("live".into(), "assertive".into()),
+        _ => {}
+    }
+
+    let value = aria["value"].as_str().map(collapse).or_else(|| {
+        aria["numeric_value"]
+            .as_f64()
+            .map(|number| number.to_string())
+    });
+    Node {
+        role: aria_role,
+        name,
+        description: collapse(aria["description"].as_str().unwrap_or_default()),
+        value,
+        level: aria["level"].as_u64(),
+        states,
+        props,
+        bounds: Rect::of(recorded.bounds, root),
+        depth,
+        // Overlays come with the components that open them.
+        layer: 0,
+    }
+}
+
+/// The lines of text painted and shown, in reading order: top to bottom, then left to right.
+pub fn texts(lines: &[observe::Line], root: Bounds<Pixels>) -> Vec<Text> {
+    let mut texts: Vec<Text> = lines
+        .iter()
+        .filter(|line| line.visible && line.color.a > 0.)
+        .map(|line| {
+            // The glyphs' box, as a browser gives a line of text: the font's ascent and descent, centred in the line.
+            let glyphs = line.ascent + line.descent;
+            let mut bounds = line.bounds;
+            bounds.origin.y += (bounds.size.height - glyphs) / 2.;
+            bounds.size.height = glyphs;
+            Text {
+                text: collapse(&line.text),
+                bounds: Rect::of(bounds, root),
+                color: hex(line.color),
+            }
+        })
+        .collect();
+    texts.sort_by(|a, b| {
+        (a.bounds.y, a.bounds.x)
+            .partial_cmp(&(b.bounds.y, b.bounds.x))
+            .unwrap()
+    });
+    texts
+}
+
+/// `#rrggbb`, with `aa` where it isn't opaque.
+fn hex(colour: Hsla) -> String {
+    let Rgba { r, g, b, a } = Rgba::from(colour);
+    let byte = |channel: f32| (channel.clamp(0., 1.) * 255.).round() as u8;
+    if byte(a) == 255 {
+        format!("#{:02x}{:02x}{:02x}", byte(r), byte(g), byte(b))
+    } else {
+        format!(
+            "#{:02x}{:02x}{:02x}{:02x}",
+            byte(r),
+            byte(g),
+            byte(b),
+            byte(a)
+        )
+    }
+}

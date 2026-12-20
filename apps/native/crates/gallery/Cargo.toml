@@ -1,0 +1,18 @@
+[package]
+name = "althar-gallery"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# The kit's stories, rendered headless for the conformance suite (apps/native/conformance/README.md): each written
+# as the web side writes it, so the two can be compared.
+[dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
+althar-tokens = { path = "../tokens" }
+anyhow.workspace = true
+gpui-kit = { workspace = true, features = ["test-support"] }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+serde.workspace = true
+serde_json.workspace = true

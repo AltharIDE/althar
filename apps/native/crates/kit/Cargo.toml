@@ -1,0 +1,19 @@
+[package]
+name = "althar-kit"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Althar's kit on gpui-base: the theme from althar-tokens, the fonts the web kit loads, and the components, area by
+# area as packages/ui's (docs/plans/native.md, "The kit").
+[dependencies]
+althar-tokens = { path = "../tokens" }
+gpui-kit.workspace = true
+# Where a line may break, by Unicode's rules: the version GPUI wraps its own text with.
+icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+
+[features]
+# What the conformance gallery reads of a frame: each part's accessibility node and the lines of text it painted.
+test-support = ["gpui-kit/test-support"]
