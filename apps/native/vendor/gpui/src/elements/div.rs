@@ -2569,14 +2569,14 @@ impl Interactivity {
                 .map(|handle| handle.0.borrow_mut());
 
             let rem_size = window.rem_size();
-            // Taffy lays the box out with the padding snapped to the device pixel
-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
-            // rem size, it exceeds `bounds` and leaves the box scrollable by the
-            // sub-pixel difference.
+            // Taffy lays the box out with the padding truncated to the device's
+            // LayoutUnits (`to_taffy`); recomputed untruncated, e.g. py_1 at a
+            // fractional rem size, it exceeds `bounds` and leaves the box scrollable
+            // by the difference.
             let padding = style
                 .padding
                 .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+                .map(|edge| window.to_layout_unit(*edge));
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after
@@ -5908,17 +5908,17 @@ mod tests {
                 _window: &mut Window,
                 _cx: &mut Context<Self>,
             ) -> impl IntoElement {
-                // 4.25px of padding snaps to 4px in layout, so a 42px child
-                // fits the 50px box exactly.
+                // 4.1px of padding is 4.09375px in layout, truncated to 64ths
+                // of a pixel, so a 41.8125px child fits the 50px box exactly.
                 div().size_full().child(
                     div()
                         .id("container")
                         .h(px(50.))
                         .w(px(100.))
-                        .py(px(4.25))
+                        .py(px(4.1))
                         .overflow_y_scroll()
                         .track_scroll(&self.scroll_handle)
-                        .child(div().w_full().h(px(42.))),
+                        .child(div().w_full().h(px(41.8125))),
                 )
             }
         }
