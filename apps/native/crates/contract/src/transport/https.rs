@@ -14,23 +14,30 @@
 //! 3. Where the workspace's own address doesn't answer within 4 seconds, its relay names, in order: TCP to the relay
 //!    region's nodes, the workspace's relay name in TLS and Host, the same pin deciding.
 
+use serde::{Deserialize, Serialize};
+
 use super::connection::{Connection, Driver};
 use crate::ApiError;
 use crate::generated::ClientIdentity;
 
-/// A workspace as a device paired with it knows it (the contract's `HttpsWorkspaceTarget`).
-#[derive(Clone, Debug)]
+/// A workspace as a device paired with it knows it (the contract's `HttpsWorkspaceTarget`), as homes.json keeps it: its
+/// id under `homeId`, the key it had before, so a window of another release reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HttpsTarget {
     /// `https://host[:port]`, without a path.
     pub origin: String,
+    #[serde(rename = "homeId")]
     pub workspace_id: String,
     pub device_id: String,
-    /// The SHA-256 of the workspace's TLS key, in hex, as its pairing code gave it.
+    /// The SHA-256 of the workspace's TLS key (its SPKI's DER), in hex, as its pairing code gave it.
     pub tls_key_pin: String,
-    /// The workspace's certificate, base64url DER.
+    /// The workspace's certificate, base64url DER: a saved preview target may lack it, and is paired again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tls_certificate: Option<String>,
-    /// The workspace's names at Althar's relay, in the order to try them.
-    pub relays: Vec<String>,
+    /// The workspace's names at Althar's relay, in the order to try them, as it last said them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relays: Option<Vec<String>>,
 }
 
 /// Connects to a workspace over HTTPS. Not yet: it says so as a refusal a window can show.
