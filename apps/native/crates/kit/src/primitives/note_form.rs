@@ -1,0 +1,220 @@
+//! `primitives/NoteForm`: a one-line note sent with an action: sending a change back, saying why. It takes focus when
+//! it appears. Enter or the button sends it; sent empty, it says what is missing rather than greying the button out.
+//! Escape or Cancel, from anywhere in the form, puts it away.
+
+use std::rc::Rc;
+
+use althar_words::words;
+use gpui_kit::{
+    App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Refineable,
+    RenderOnce, SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
+};
+
+use crate::primitives::{
+    Button, ButtonVariant, Field, FieldError, Form,
+    handlers::{On, Then},
+    overlay::{after_frame, focus_first},
+    provide::Provide,
+};
+
+/// What a note form keeps: what is typed, and whether it was sent empty.
+#[derive(Default)]
+struct Draft {
+    text: String,
+    missing: bool,
+    shown: bool,
+}
+
+/// The words a note form says, where the consumer's differ from the kit's.
+#[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct NoteFormText {
+    /// What to write, as the field's placeholder and name.
+    pub placeholder: Option<SharedString>,
+    /// The button that sends it: Send to the lead.
+    pub submit: Option<SharedString>,
+    pub cancel: Option<SharedString>,
+    /// Said when it is sent empty.
+    pub empty: Option<SharedString>,
+}
+
+/// A one-line note, sent or put away.
+#[derive(IntoElement)]
+pub struct NoteForm {
+    id: ElementId,
+    on_submit: On<SharedString>,
+    on_cancel: Then,
+    default_value: Option<SharedString>,
+    pending: bool,
+    text: NoteFormText,
+    style: StyleRefinement,
+}
+
+impl NoteForm {
+    pub fn new(
+        id: impl Into<ElementId>,
+        on_submit: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+        on_cancel: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> NoteForm {
+        NoteForm {
+            id: id.into(),
+            on_submit: Rc::new(on_submit),
+            on_cancel: Rc::new(on_cancel),
+            default_value: None,
+            pending: false,
+            text: NoteFormText::default(),
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// What the field starts with.
+    pub fn default_value(mut self, value: impl Into<SharedString>) -> NoteForm {
+        self.default_value = Some(value.into());
+        self
+    }
+
+    /// Sending: the button says so and ignores presses.
+    pub fn pending(mut self, pending: bool) -> NoteForm {
+        self.pending = pending;
+        self
+    }
+
+    pub fn text(mut self, text: NoteFormText) -> NoteForm {
+        self.text = text;
+        self
+    }
+}
+
+impl Styled for NoteForm {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for NoteForm {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let kit = &words().kit.primitives.note_form;
+        let placeholder = self
+            .text
+            .placeholder
+            .clone()
+            .unwrap_or(kit.placeholder.into());
+        let empty = self.text.empty.clone().unwrap_or(kit.empty.into());
+        let default = self.default_value.clone().unwrap_or_default();
+        let draft = window.use_keyed_state((id.clone(), "draft"), cx, |_, _| Draft {
+            text: default.to_string(),
+            ..Draft::default()
+        });
+        let focus = crate::control::focus_handle(&(id.clone(), "form").into(), window, cx);
+        let focus = focus.tab_stop(false);
+        // It takes focus as it appears: its field's.
+        if !draft.read(cx).shown {
+            draft.update(cx, |draft, _| draft.shown = true);
+            let focus = focus.clone();
+            after_frame(window, cx, move |window, cx| {
+                focus_first(&focus, window, cx);
+            });
+        }
+        let missing = draft.read(cx).missing;
+
+        let submit: Then = {
+            let (draft, on_submit, focus) = (draft.clone(), self.on_submit.clone(), focus.clone());
+            Rc::new(move |window, cx| {
+                let said = draft.read(cx).text.trim().to_owned();
+                if said.is_empty() {
+                    draft.update(cx, |draft, _| draft.missing = true);
+                    // Back to the field, to write it.
+                    let focus = focus.clone();
+                    after_frame(window, cx, move |window, cx| {
+                        focus_first(&focus, window, cx);
+                    });
+                    window.refresh();
+                } else {
+                    on_submit(said.into(), window, cx);
+                }
+            })
+        };
+        let on_change = {
+            let draft = draft.clone();
+            move |value: &SharedString, window: &mut Window, cx: &mut App| {
+                let filled = !value.trim().is_empty();
+                draft.update(cx, |draft, _| {
+                    draft.text = value.to_string();
+                    if filled {
+                        draft.missing = false;
+                    }
+                });
+                window.refresh();
+            }
+        };
+        let field = Field::new((id.clone(), "field"))
+            .aria_label(placeholder.to_string())
+            .placeholder(placeholder.to_string())
+            .default_value(default.to_string())
+            .invalid(missing)
+            .when(missing, |field| field.description(empty.clone()))
+            .on_change(on_change)
+            .w_full();
+        let (cancel, pressed) = (self.on_cancel.clone(), submit.clone());
+        let escape = self.on_cancel.clone();
+        let mut form = div()
+            .id(id.clone())
+            .track_focus(&focus)
+            .flex_1()
+            .flex()
+            .flex_wrap()
+            .items_start()
+            .gap(px(8.))
+            // The form's Escape, not the panel's around it.
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key != "escape" || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                escape(window, cx);
+            })
+            // What is missing says so under the field, so the buttons beside it stay put.
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(px(240.))
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .child(field)
+                    .when(missing, |entry| {
+                        entry.child(FieldError::new((id.clone(), "error"), empty.clone()))
+                    }),
+            )
+            // The two buttons go together: where the line is short they move under the field as a pair, at its end.
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .ml_auto()
+                    .child(
+                        Button::new(
+                            (id.clone(), "cancel"),
+                            self.text.cancel.clone().unwrap_or(kit.cancel.into()),
+                        )
+                        .variant(ButtonVariant::Quiet)
+                        .on_click(move |_, window, cx| cancel(window, cx)),
+                    )
+                    .child(
+                        Button::new(
+                            (id.clone(), "submit"),
+                            self.text.submit.clone().unwrap_or(kit.submit.into()),
+                        )
+                        .busy(self.pending)
+                        .on_click(move |_, window, cx| pressed(window, cx)),
+                    ),
+            );
+        form.style().refine(&self.style);
+        Provide::new(Rc::new(Form::new(submit)), form)
+    }
+}

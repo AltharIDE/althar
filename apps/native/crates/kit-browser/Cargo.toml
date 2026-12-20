@@ -1,0 +1,16 @@
+[package]
+name = "althar-kit-browser"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+althar-kit = { path = "../kit" }
+althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
+gpui-kit.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

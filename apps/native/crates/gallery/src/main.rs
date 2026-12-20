@@ -1,21 +1,29 @@
 //! The kit's stories, rendered headless for the conformance suite: the native side of
-//! `apps/native/conformance/README.md`, as Storybook and `conformance/web/capture.ts` are the web side.
+//! `apps/native/conformance/README.md`, as Storybook and `conformance/web/capture.ts` are the web side. Every story is
+//! drawn from the exported data (`crates/gallery/data`) through what each area registers (`stories/<area>`).
 //!
 //!   althar-gallery capture [--stories <glob,…>] [--themes light,dark] [--scales 1,2] [--viewport 900x900]
 //!                          [--out <dir>]
-//!   althar-gallery list
+//!   althar-gallery list [--missing | --ported] [--stories <glob,…>]
 //!
 //! Each case is one story in one theme at one scale, written to `<out>/<story id>/<theme>@<scale>/` as `case.json`
-//! and `shot.png`.
+//! and `shot.png`. `capture` draws only the stories that lack nothing, and says why it skips the rest; `list` lists
+//! every story, `--ported` those that lack nothing, and `--missing` each of the others with what it lacks, then how
+//! many lack each thing and how far each area is.
 
 mod capture;
 mod case;
+mod data;
 mod frame;
 mod roles;
 mod stories;
 mod storybook;
+mod tree;
 
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 use althar_kit::Appearance;
 use anyhow::{Context as _, Result, bail};
@@ -29,20 +37,107 @@ pub struct Options {
     pub out: PathBuf,
 }
 
+const USAGE: &str = "usage: althar-gallery capture [--stories <glob,…>] [--themes light,dark] [--scales 1,2] \
+                     [--viewport 900x900] [--out <dir>] | list [--missing | --ported] [--stories <glob,…>]";
+
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("capture") => capture::run(options(args.collect())?),
-        Some("list") => {
-            for story in stories::all() {
+        Some("list") => list(args.collect()),
+        _ => bail!(USAGE),
+    }
+}
+
+/// Which stories `list` lists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Listing {
+    All,
+    Ported,
+    Missing,
+}
+
+fn list(args: Vec<String>) -> Result<()> {
+    let mut listing = Listing::All;
+    let mut patterns = vec!["*".to_owned()];
+    let mut args = args.into_iter();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--missing" => listing = Listing::Missing,
+            "--ported" => listing = Listing::Ported,
+            "--stories" => {
+                patterns = args
+                    .next()
+                    .context("--stories needs a value")?
+                    .split(',')
+                    .map(|pattern| pattern.trim().to_owned())
+                    .filter(|pattern| !pattern.is_empty())
+                    .collect()
+            }
+            _ => bail!(USAGE),
+        }
+    }
+    let data = data::Data::new();
+    let selected = stories::select(&data, &patterns)?;
+    if listing == Listing::All {
+        for story in &selected {
+            println!("{}", story.id);
+        }
+        return Ok(());
+    }
+    // Per area: how many stories, how many ported; per thing lacked: how many stories lack it.
+    let mut areas: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut lacked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut plays = 0;
+    for story in &selected {
+        let lacks = stories::lacks(&data, story);
+        let area = areas.entry(story.area.to_string()).or_default();
+        area.0 += 1;
+        if lacks.is_empty() {
+            area.1 += 1;
+            plays += usize::from(story.play);
+            if listing == Listing::Ported {
                 println!("{}", story.id);
             }
-            Ok(())
+            continue;
         }
-        _ => bail!(
-            "usage: althar-gallery capture [--stories <glob,…>] [--themes light,dark] [--scales 1,2] [--viewport 900x900] [--out <dir>] | list"
-        ),
+        if listing == Listing::Missing {
+            let said: Vec<String> = lacks.iter().map(ToString::to_string).collect();
+            println!("{}: {}", story.id, said.join("; "));
+        }
+        for lack in lacks {
+            lacked
+                .entry(lack.to_string())
+                .or_default()
+                .insert(story.id.clone());
+        }
     }
+    let (total, ported) = areas.values().fold((0, 0), |(total, ported), area| {
+        (total + area.0, ported + area.1)
+    });
+    println!();
+    println!(
+        "{ported} of {total} stories ported, {} not; {plays} of those ported have a play the gallery doesn't run yet",
+        total - ported
+    );
+    println!();
+    println!("by area (ported of all):");
+    for (area, (all, ported)) in &areas {
+        println!("  {area}: {ported} of {all}");
+    }
+    if listing == Listing::Missing && !lacked.is_empty() {
+        println!();
+        println!("by what is missing (stories that lack it):");
+        let mut by_count: Vec<(&String, usize)> = lacked
+            .iter()
+            .map(|(what, stories)| (what, stories.len()))
+            .collect();
+        by_count.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        for (what, count) in by_count {
+            println!("  {count:5}  {what}");
+        }
+    }
+    Ok(())
 }
 
 fn options(args: Vec<String>) -> Result<Options> {

@@ -1,0 +1,21 @@
+# The workspace.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = '0.1.0'
+license = """
+Apache-2.0"""
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+count = 42
+ratio = 1.5e3
+enabled = true
+when = 2026-12-20T10:00:00Z
+
+[[bin]]
+name = "althar"
+path = "src/main.rs"

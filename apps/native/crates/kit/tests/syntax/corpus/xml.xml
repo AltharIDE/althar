@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app's settings. -->
+<plist version="1.0">
+  <dict>
+    <key>CFBundleName</key>
+    <string>Althar &amp; more</string>
+    <key>Count</key>
+    <integer>3</integer>
+    <ns:item xmlns:ns="urn:x" ns:attr='single'/>
+    <![CDATA[ raw <text> here ]]>
+  </dict>
+</plist>

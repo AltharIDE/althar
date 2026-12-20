@@ -1,0 +1,181 @@
+//! `primitives/Spinner`: work in motion, in cobalt.
+
+use std::{f32::consts::TAU, time::Duration};
+
+use gpui_kit::{
+    App, Bounds, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, canvas, div, px,
+};
+use serde::Deserialize;
+
+use crate::{
+    ActiveTheme,
+    aria::{Aria, AriaExt, Live},
+    observe::Observe,
+    primitives::{
+        VisuallyHidden,
+        looping::looping,
+        ring::{fill, sector},
+    },
+    theme::{colour, wash},
+};
+
+/// `animation: spin 0.8s linear infinite`.
+const TURN: Duration = Duration::from_millis(800);
+/// `border: 1.5px solid`.
+const RING: f32 = 1.5;
+/// `.onFill`'s `color-mix(in srgb, currentColor 30%, transparent)`.
+const ON_FILL_TRACK: f32 = 0.3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpinnerSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl SpinnerSize {
+    /// Its width and height, its border inside them.
+    fn side(self) -> f32 {
+        match self {
+            SpinnerSize::Small => 9.,
+            SpinnerSize::Medium => 11.,
+            SpinnerSize::Large => 13.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SpinnerTone {
+    /// Cobalt, on paper.
+    #[default]
+    Live,
+    /// In the words' own colour, on a violet or ink surface.
+    OnFill,
+}
+
+/// What a story's JSON gives a spinner.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SpinnerProps {
+    pub size: SpinnerSize,
+    pub tone: SpinnerTone,
+    /// Says what is in progress when nothing next to the spinner does. Without it the spinner is decoration.
+    pub label: Option<SharedString>,
+}
+
+/// Work in motion, in cobalt: a ring three-quarters dim, its bright quarter turning once every 0.8s. With less motion
+/// it stands still and still reads as busy. With a label it is a status, and the label is its text; without one it is
+/// decoration, and nothing of it reaches a screen reader.
+#[derive(IntoElement)]
+pub struct Spinner {
+    id: ElementId,
+    props: SpinnerProps,
+    /// What the consumer sets on the wheel, as a `className` does.
+    style: StyleRefinement,
+}
+
+impl Spinner {
+    pub fn new(id: impl Into<ElementId>) -> Spinner {
+        Spinner {
+            id: id.into(),
+            props: SpinnerProps::default(),
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// Everything a story's JSON gives it at once.
+    pub fn props(mut self, props: SpinnerProps) -> Spinner {
+        self.props = props;
+        self
+    }
+
+    pub fn size(mut self, size: SpinnerSize) -> Spinner {
+        self.props.size = size;
+        self
+    }
+
+    pub fn tone(mut self, tone: SpinnerTone) -> Spinner {
+        self.props.tone = tone;
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Spinner {
+        self.props.label = Some(label.into());
+        self
+    }
+}
+
+impl Styled for Spinner {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// The ring, its bright quarter where the border's top is, turned `turn` of the way round: a circle's top border runs
+/// between its diagonals, from 225° to 315°.
+fn wheel(bounds: Bounds<Pixels>, track: Hsla, head: Hsla, turn: f32, window: &mut Window) {
+    let side = f32::from(bounds.size.width.min(bounds.size.height));
+    let outer = side / 2.;
+    let inner = (outer - RING).max(0.);
+    let centre = bounds.center();
+    let start = 1.25 * std::f32::consts::PI + turn * TAU;
+    let quarter = TAU / 4.;
+    fill(
+        &sector(centre, inner, outer, start, start + quarter),
+        head,
+        window,
+    );
+    fill(
+        &sector(centre, inner, outer, start + quarter, start + TAU),
+        track,
+        window,
+    );
+}
+
+impl RenderOnce for Spinner {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().tokens;
+        let (track, head) = match self.props.tone {
+            SpinnerTone::Live => (colour(theme.live_dim), colour(theme.live)),
+            // `color-mix(in srgb, currentColor 30%, transparent)` and `currentColor`.
+            SpinnerTone::OnFill => {
+                let current = window.text_style().color;
+                (wash(current, ON_FILL_TRACK), current)
+            }
+        };
+        // With less motion it stands still, and still reads as busy: three-quarters dim.
+        let turn = looping(&self.id, TURN, window, cx).unwrap_or(0.);
+        let side = px(self.props.size.side());
+        let mut spin = div().flex_none().size(side);
+        spin.style().refine(&self.style);
+        let spin = spin.child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| wheel(bounds, track, head, turn, window),
+            )
+            .size_full(),
+        );
+        let Some(label) = self.props.label else {
+            return spin.into_any_element();
+        };
+        // `<span role="status">`: Chromium names a status by nothing but an aria-label, so its words are read as what
+        // it holds, not as its name.
+        div()
+            .id(self.id)
+            .flex()
+            .role(Role::Status)
+            .child(spin)
+            .child(VisuallyHidden::new(label))
+            .aria(Aria {
+                live: Some(Live::Polite),
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+    }
+}

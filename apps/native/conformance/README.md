@@ -319,8 +319,10 @@ C4 ([the plan](../../../docs/plans/native.md#c4-budgets)) measures each app's
 window side, its processes less the runtime, on the same scenarios: a profile
 seeded through the desktop's end-to-end fixtures, the app brought to a screen,
 and its memory sampled once the screen has settled and again after the
-scenario's interaction (PSS on Linux; `phys_footprint` on macOS and the private
-working set on Windows are named in `budget/memory.ts`, to be filled in).
+scenario's interaction (on Linux each page the window side maps counted once,
+beside PSS; `phys_footprint` on macOS and the private working set on Windows are
+named in `budget/memory.ts`, to be filled in). [budget/README.md](budget/README.md)
+says what is the same on both apps and why the budget counts as it does;
 `budget/budget.ts` says each option.
 
 ```bash
@@ -338,6 +340,6 @@ bun run budget --compare
 ```
 
 Results go to `out/budget/<scenario>/<app>.json`, with the seeded profiles in
-`out/budget/seeds/`. The native app has no driver yet, so it can't take a
-scenario's steps: `--undriven` measures its window as it opens, and `--compare`
-won't hold such a result to the budget.
+`out/budget/seeds/`. The native app is driven through its `test-hooks` build;
+one without it can't take a scenario's steps: `--undriven` measures its window
+as it opens, and `--compare` won't hold such a result to the budget.

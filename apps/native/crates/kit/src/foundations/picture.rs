@@ -1,0 +1,306 @@
+//! What a browser does with an inline `<svg>`: the kit's drawings (icons, marks, the seal) are SVG documents, drawn
+//! here in full colour at the box's exact size in device pixels, as Chromium rasterises an `<svg>` at its size, rather
+//! than through GPUI's `svg()`, which draws a one-colour mask at twice the size and scales it down. A document's
+//! `currentColor` is the colour of the text around it as it is when painted, as a browser resolves it.
+//!
+//! Each document is drawn once per colour and size and kept, as a page's set of drawings is small; a document is told
+//! apart by its text, so one made again the same is the same picture.
+
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    panic::Location,
+    sync::Arc,
+};
+
+use gpui_kit::{
+    App, Bounds, Corners, DevicePixels, Element, ElementId, Global, GlobalElementId, Hsla,
+    InspectorElementId, LayoutId, Pixels, RenderImage, Rgba, SharedString, Style, SvgSize, Window,
+    point, px, relative, size,
+};
+
+/// An SVG document filling its box: `Picture::new(svg)`, where `svg` is a whole document whose root says its
+/// `width` and `height` in CSS px (its `viewBox` is laid into them as a browser lays it, `xMidYMid meet`).
+pub struct Picture {
+    svg: SharedString,
+    kept: bool,
+    /// Drawn at this many pixels whatever its box, and stretched to it, as a `<canvas>` of that size is.
+    pixels: Option<(i32, i32)>,
+}
+
+impl Picture {
+    pub fn new(svg: impl Into<SharedString>) -> Picture {
+        Picture {
+            svg: svg.into(),
+            kept: true,
+            pixels: None,
+        }
+    }
+
+    /// A frame of something that moves: drawn each time it is painted, and let go once it has been shown, since the
+    /// next frame is another picture.
+    pub fn moving(svg: impl Into<SharedString>) -> Picture {
+        Picture {
+            svg: svg.into(),
+            kept: false,
+            pixels: None,
+        }
+    }
+
+    /// What a `<canvas>` `width` by `height` pixels shows: the document drawn once at that size, whatever the scale,
+    /// and stretched to its box, smoothed, as a browser stretches a canvas.
+    pub fn canvas(svg: impl Into<SharedString>, width: i32, height: i32) -> Picture {
+        Picture {
+            svg: svg.into(),
+            kept: true,
+            pixels: Some((width, height)),
+        }
+    }
+}
+
+/// The pictures drawn so far, by their document, colour and size in device pixels.
+#[derive(Default)]
+struct Drawn {
+    pictures: HashMap<(u64, u32, i32, i32), Arc<RenderImage>>,
+}
+
+impl Global for Drawn {}
+
+/// How many pictures are kept before they are all let go: far more than a window shows, so only a long session that
+/// has drawn many projects' marks at many sizes ever reaches it.
+const KEPT: usize = 4096;
+
+impl Element for Picture {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // The box snapped to device pixels as Chromium snaps an `<svg>`'s (`PixelSnappedIntRect`: each edge to the
+        // nearest, a half going up), so the picture is drawn one pixel for one where a browser draws it. A canvas's
+        // picture is stretched to its box unsnapped, as a browser stretches one.
+        let scale = window.scale_factor();
+        let edge = |logical: Pixels| (f32::from(logical) * scale + 0.5).floor();
+        let (left, top) = (edge(bounds.left()), edge(bounds.top()));
+        let (right, bottom) = (edge(bounds.right()), edge(bounds.bottom()));
+        let (width, height) = self
+            .pixels
+            .unwrap_or(((right - left) as i32, (bottom - top) as i32));
+        let bounds = match self.pixels {
+            Some(_) => bounds,
+            None => Bounds::from_corners(
+                point(px(left / scale), px(top / scale)),
+                point(px(right / scale), px(bottom / scale)),
+            ),
+        };
+        if width <= 0
+            || height <= 0
+            || bounds.size.width <= Pixels::ZERO
+            || bounds.size.height <= Pixels::ZERO
+        {
+            return;
+        }
+        let current = window.text_style().color;
+        let draw = |cx: &App| {
+            let svg = with_current_colour(&self.svg, current);
+            let renderer = cx.svg_renderer();
+            // The kit's own documents, made by its code: one that doesn't parse leaves its box empty, as a browser
+            // leaves a broken `<svg>`.
+            renderer
+                .parse_svg(svg.as_bytes())
+                .and_then(|parsed| {
+                    renderer.render_parsed(
+                        &parsed,
+                        SvgSize::ExactSize(size(DevicePixels(width), DevicePixels(height))),
+                    )
+                })
+                .ok()
+        };
+        let picture = if self.kept {
+            let mut hasher = DefaultHasher::new();
+            self.svg.hash(&mut hasher);
+            let key = (hasher.finish(), packed(current), width, height);
+            match cx.default_global::<Drawn>().pictures.get(&key) {
+                Some(picture) => picture.clone(),
+                None => {
+                    let Some(picture) = draw(cx) else { return };
+                    let drawn = &mut cx.default_global::<Drawn>().pictures;
+                    if drawn.len() >= KEPT {
+                        drawn.clear();
+                    }
+                    drawn.insert(key, picture.clone());
+                    picture
+                }
+            }
+        } else {
+            // Held by the frame that shows it alone: the window lets its pixels go once a frame no longer paints it.
+            let Some(picture) = draw(cx) else { return };
+            picture
+        };
+        let _ = window.paint_image(bounds, bounds, Corners::default(), picture, 0, false);
+    }
+}
+
+/// A colour as one number, for telling pictures apart.
+fn packed(colour: Hsla) -> u32 {
+    let Rgba { r, g, b, a } = colour.to_rgb();
+    let byte = |channel: f32| (channel.clamp(0., 1.) * 255.).round() as u32;
+    byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a)
+}
+
+/// A colour as a document writes it, `rgba(…)`, its channels as the 8 bits a browser keeps of them.
+pub fn css(colour: Hsla) -> String {
+    let Rgba { r, g, b, a } = colour.to_rgb();
+    let byte = |channel: f32| (channel.clamp(0., 1.) * 255.).round() as u8;
+    format!(
+        "rgba({},{},{},{})",
+        byte(r),
+        byte(g),
+        byte(b),
+        a.clamp(0., 1.)
+    )
+}
+
+/// The document with its root's `color` set, which `currentColor` reads: each fill and stroke in it, so one that isn't
+/// opaque fades each, as a browser draws it. A root that says `color="currentColor"` itself (Iconoir's) is given the
+/// colour in its place, as the browser inherits it there.
+fn with_current_colour(svg: &str, current: Hsla) -> String {
+    let Some(open) = svg.find("<svg") else {
+        return svg.to_string();
+    };
+    let at = open + "<svg".len();
+    let root = &svg[at..at + svg[at..].find('>').unwrap_or(0)];
+    if let Some(own) = root.find(r#" color=""#) {
+        let value = at + own + r#" color=""#.len();
+        if let Some(length) = svg[value..].find('"') {
+            return format!(
+                "{}{}{}",
+                &svg[..value],
+                css(current),
+                &svg[value + length..]
+            );
+        }
+    }
+    format!(r#"{} color="{}"{}"#, &svg[..at], css(current), &svg[at..])
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use gpui_kit::{DevicePixels, SvgRenderer, SvgSize, hsla, size};
+
+    use super::with_current_colour;
+
+    /// What resvg draws of a document, as RGBA pixels, at `side` device pixels square.
+    fn drawn(svg: &str, side: i32) -> Vec<[u8; 4]> {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let parsed = renderer.parse_svg(svg.as_bytes()).unwrap();
+        let image = renderer
+            .render_parsed(
+                &parsed,
+                SvgSize::ExactSize(size(DevicePixels(side), DevicePixels(side))),
+            )
+            .unwrap();
+        image
+            .as_bytes(0)
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|[b, g, r, a]| [*r, *g, *b, *a])
+            .collect()
+    }
+
+    #[test]
+    fn current_colour_is_the_text_s() {
+        let svg = with_current_colour(
+            r#"<svg width="4" height="4" viewBox="0 0 4 4" xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4" fill="currentColor"/></svg>"#,
+            hsla(0., 1., 0.5, 1.),
+        );
+        assert!(
+            drawn(&svg, 4)
+                .iter()
+                .all(|pixel| *pixel == [255, 0, 0, 255])
+        );
+    }
+
+    /// Each fill in a colour that isn't opaque is faded, so where two meet they're darker, as a browser draws them.
+    #[test]
+    fn a_colour_that_is_not_opaque_fades_each_fill() {
+        let svg = with_current_colour(
+            r#"<svg width="4" height="4" viewBox="0 0 4 4" xmlns="http://www.w3.org/2000/svg"><rect width="4" height="4" fill="currentColor"/><rect width="2" height="4" fill="currentColor"/></svg>"#,
+            hsla(0., 0., 0., 0.5),
+        );
+        let pixels = drawn(&svg, 4);
+        assert_eq!(pixels[0][3], 192);
+        assert_eq!(pixels[3][3], 128);
+    }
+
+    /// A root that names its own colour `currentColor`, as Iconoir's do, takes the text's in its place.
+    #[test]
+    fn a_root_s_own_current_colour_is_the_text_s() {
+        let svg = with_current_colour(
+            r#"<svg width="4" height="4" viewBox="0 0 4 4" xmlns="http://www.w3.org/2000/svg" color="currentColor"><rect width="4" height="4" fill="currentColor"/></svg>"#,
+            hsla(0., 1., 0.5, 1.),
+        );
+        assert_eq!(svg.matches("color=").count(), 1);
+        assert!(
+            drawn(&svg, 4)
+                .iter()
+                .all(|pixel| *pixel == [255, 0, 0, 255])
+        );
+    }
+
+    /// A `viewBox` that isn't square sits in the middle of a square box, as `xMidYMid meet` sets it.
+    #[test]
+    fn lays_the_view_box_in_as_a_browser_does() {
+        let svg = r#"<svg width="4" height="4" viewBox="0 0 4 2" xmlns="http://www.w3.org/2000/svg"><rect width="4" height="2" fill="black"/></svg>"#;
+        let pixels = drawn(svg, 4);
+        let alpha = |x: usize, y: usize| pixels[y * 4 + x][3];
+        assert_eq!(alpha(0, 0), 0);
+        assert_eq!(alpha(0, 1), 255);
+        assert_eq!(alpha(3, 2), 255);
+        assert_eq!(alpha(3, 3), 0);
+    }
+}

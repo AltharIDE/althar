@@ -1,0 +1,317 @@
+//! `primitives/Model`: a model, its mark and its name, and how it is reached on hover ([`Model`]); models as a list in
+//! words ([`ModelList`]); and text that names models by id, each drawn as its mark and name ([`WithModels`]).
+
+use gpui_kit::{
+    AnyElement, App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+use crate::{
+    ActiveTheme,
+    foundations::{Brand, BrandMark},
+    primitives::{Tooltip, VisuallyHidden},
+    theme::colour,
+};
+
+/// A model as the consumer knows it, resolved from whatever runtime offers it.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelInfo {
+    pub id: SharedString,
+    pub name: SharedString,
+    /// The short name (Opus 5), for lines where the full name is noise.
+    pub short: SharedString,
+    /// The mark it is drawn with; without one, no mark.
+    pub mark: Option<Brand>,
+    /// The runtime that drives it, by id.
+    pub runtime: SharedString,
+    /// Context window, in thousands of tokens, where the runtime says.
+    pub context: Option<f64>,
+    pub note: Option<SharedString>,
+    /// How it is reached, shown on hover: via Claude Code · work.
+    pub via: Option<SharedString>,
+    /// Where it runs, only where the same model is offered twice: beside the name in lists, never on a chip.
+    pub route: Option<SharedString>,
+}
+
+/// A model: its mark and its name, and how it is reached on hover.
+#[derive(IntoElement)]
+pub struct Model {
+    id: ElementId,
+    model: ModelInfo,
+    short: bool,
+    strong: bool,
+    style: StyleRefinement,
+}
+
+impl Model {
+    pub fn new(id: impl Into<ElementId>, model: ModelInfo) -> Model {
+        Model {
+            id: id.into(),
+            model,
+            short: false,
+            strong: false,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// The short name.
+    pub fn short(mut self, short: bool) -> Model {
+        self.short = short;
+        self
+    }
+
+    /// Weighted, for where the model is who is speaking.
+    pub fn strong(mut self, strong: bool) -> Model {
+        self.strong = strong;
+        self
+    }
+}
+
+impl Styled for Model {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Model {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().tokens;
+        let model = self.model;
+        // Baseline-aligned, so the name sits on the line of the text around it; the mark centres on the name.
+        let mut label = div()
+            .flex()
+            .items_baseline()
+            .gap(px(if self.strong { 6. } else { 5. }))
+            .text_size(px(11.5))
+            .text_color(colour(if self.strong { theme.t_1 } else { theme.t_2 }))
+            .whitespace_nowrap()
+            .when(self.strong, |label| {
+                label.font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            })
+            .when_some(model.mark, |label, mark| {
+                label.child(BrandMark::new(mark).self_center())
+            })
+            .child(
+                div()
+                    .min_w(px(0.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(if self.short {
+                        model.short.clone()
+                    } else {
+                        model.name.clone()
+                    }),
+            )
+            .when_some(
+                model.route.clone().filter(|_| !self.short),
+                |label, route| {
+                    label.child(div().flex_none().text_color(colour(theme.t_3)).child(route))
+                },
+            )
+            .when_some(model.via.clone(), |label, via| {
+                label
+                    .relative()
+                    .child(VisuallyHidden::new(format!(", {via}")))
+            });
+        label.style().refine(&self.style);
+        match model.via.clone() {
+            None => label.into_any_element(),
+            Some(via) => {
+                let tip: SharedString = match self.short {
+                    true => format!("{}, {via}", model.name).into(),
+                    false => via,
+                };
+                Tooltip::new(self.id, label.into_any_element(), tip).into_any_element()
+            }
+        }
+    }
+}
+
+/// The literals a list of `count` names is joined with, in the words' locale: "A, B and C" gives `["", ", ", " and ",
+/// ""]`.
+fn joins(count: usize) -> Vec<String> {
+    const MARK: &str = "\u{0}";
+    let marks = vec![MARK; count];
+    althar_words::EN_GB
+        .list(&marks, althar_words::ListType::Conjunction)
+        .split(MARK)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Models as a list in words, A and B, A, B and C: each once, by id, with its mark beside its own name.
+#[derive(IntoElement)]
+pub struct ModelList {
+    id: ElementId,
+    models: Vec<ModelInfo>,
+    short: bool,
+    strong: bool,
+}
+
+impl ModelList {
+    pub fn new(id: impl Into<ElementId>, models: Vec<ModelInfo>) -> ModelList {
+        ModelList {
+            id: id.into(),
+            models,
+            short: false,
+            strong: false,
+        }
+    }
+
+    pub fn short(mut self, short: bool) -> ModelList {
+        self.short = short;
+        self
+    }
+
+    pub fn strong(mut self, strong: bool) -> ModelList {
+        self.strong = strong;
+        self
+    }
+}
+
+impl RenderOnce for ModelList {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut once: Vec<ModelInfo> = Vec::new();
+        for model in self.models {
+            if !once.iter().any(|other| other.id == model.id) {
+                once.push(model);
+            }
+        }
+        if once.is_empty() {
+            return div().into_any_element();
+        }
+        let joins = joins(once.len());
+        let mut parts: Vec<AnyElement> = Vec::new();
+        for (index, model) in once.into_iter().enumerate() {
+            if !joins[index].is_empty() {
+                parts.push(SharedString::from(joins[index].clone()).into_any_element());
+            }
+            parts.push(
+                Model::new((self.id.clone(), format!("{index}")), model)
+                    .short(self.short)
+                    .strong(self.strong)
+                    .into_any_element(),
+            );
+        }
+        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
+            parts.push(SharedString::from(last.clone()).into_any_element());
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .items_baseline()
+            .children(parts)
+            .into_any_element()
+    }
+}
+
+/// Text that may name models by id, each id drawn as its mark and name.
+#[derive(IntoElement)]
+pub struct WithModels {
+    id: ElementId,
+    models: Vec<ModelInfo>,
+    text: SharedString,
+}
+
+impl WithModels {
+    pub fn new(
+        id: impl Into<ElementId>,
+        models: Vec<ModelInfo>,
+        text: impl Into<SharedString>,
+    ) -> WithModels {
+        WithModels {
+            id: id.into(),
+            models,
+            text: text.into(),
+        }
+    }
+}
+
+/// `text` cut at each model id it names, the longest first where ids overlap: the words between, and each model.
+pub fn split_by_models<'a>(
+    text: &'a str,
+    models: &'a [ModelInfo],
+) -> Vec<Result<&'a str, &'a ModelInfo>> {
+    let mut ids: Vec<&ModelInfo> = models.iter().filter(|model| !model.id.is_empty()).collect();
+    ids.sort_by_key(|model| std::cmp::Reverse(model.id.len()));
+    let mut parts = Vec::new();
+    let mut rest = text;
+    'outer: while !rest.is_empty() {
+        for at in 0..rest.len() {
+            if !rest.is_char_boundary(at) {
+                continue;
+            }
+            if let Some(model) = ids.iter().find(|model| rest[at..].starts_with(&*model.id)) {
+                if at > 0 {
+                    parts.push(Ok(&rest[..at]));
+                }
+                parts.push(Err(*model));
+                rest = &rest[at + model.id.len()..];
+                continue 'outer;
+            }
+        }
+        parts.push(Ok(rest));
+        break;
+    }
+    parts
+}
+
+impl RenderOnce for WithModels {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let parts: Vec<AnyElement> = split_by_models(&self.text, &self.models)
+            .into_iter()
+            .enumerate()
+            .map(|(index, part)| match part {
+                Ok(words) => SharedString::from(words.to_owned()).into_any_element(),
+                Err(model) => Model::new((self.id.clone(), format!("{index}")), model.clone())
+                    .into_any_element(),
+            })
+            .collect();
+        div().flex().flex_wrap().items_baseline().children(parts)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelInfo, joins, split_by_models};
+
+    #[test]
+    fn a_list_is_joined_as_the_words_join_one() {
+        assert_eq!(joins(1), ["", ""]);
+        assert_eq!(joins(2), ["", " and ", ""]);
+        assert_eq!(joins(3), ["", ", ", " and ", ""]);
+    }
+
+    #[test]
+    fn text_is_cut_at_each_model_it_names_the_longest_first() {
+        let model = |id: &str| ModelInfo {
+            id: id.to_owned().into(),
+            ..ModelInfo::default()
+        };
+        let models = [
+            model("gpt-5.2"),
+            model("gpt-5.2-codex"),
+            model("claude-sonnet-5"),
+        ];
+        let parts = split_by_models("Ran on claude-sonnet-5, then gpt-5.2-codex led.", &models);
+        let shown: Vec<String> = parts
+            .iter()
+            .map(|part| match part {
+                Ok(words) => words.to_string(),
+                Err(model) => format!("[{}]", model.id),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "Ran on ",
+                "[claude-sonnet-5]",
+                ", then ",
+                "[gpt-5.2-codex]",
+                " led."
+            ]
+        );
+    }
+}

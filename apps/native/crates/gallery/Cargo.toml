@@ -11,8 +11,42 @@ license.workspace = true
 [dependencies]
 althar-kit = { path = "../kit", features = ["test-support"] }
 althar-tokens = { path = "../tokens" }
+# The areas, each behind its feature, so a port builds the gallery with its own area alone while another's is broken.
+althar-kit-reads = { path = "../kit-reads", optional = true }
+althar-kit-files = { path = "../kit-files", optional = true }
+althar-kit-thread = { path = "../kit-thread", optional = true }
+althar-kit-composer = { path = "../kit-composer", optional = true }
+althar-kit-coordinator = { path = "../kit-coordinator", optional = true }
+althar-kit-board = { path = "../kit-board", optional = true }
+althar-kit-dock = { path = "../kit-dock", optional = true }
+althar-kit-home = { path = "../kit-home", optional = true }
+althar-kit-outputs = { path = "../kit-outputs", optional = true }
+althar-kit-browser = { path = "../kit-browser", optional = true }
+althar-kit-chrome = { path = "../kit-chrome", optional = true }
+althar-kit-setup = { path = "../kit-setup", optional = true }
+althar-kit-screens = { path = "../kit-screens", optional = true }
 anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
+# The instant the stories were exported at, which the kit's clock is fixed at while they are drawn.
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[features]
+# Every area: what CI and the suite build. A port builds `--no-default-features --features <area>` (crates/kit/PORTING.md).
+default = ["all"]
+all = ["reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup", "screens"]
+reads = ["dep:althar-kit-reads"]
+files = ["dep:althar-kit-files", "reads"]
+thread = ["dep:althar-kit-thread", "reads"]
+composer = ["dep:althar-kit-composer"]
+coordinator = ["dep:althar-kit-coordinator"]
+board = ["dep:althar-kit-board"]
+dock = ["dep:althar-kit-dock"]
+home = ["dep:althar-kit-home"]
+outputs = ["dep:althar-kit-outputs", "reads"]
+browser = ["dep:althar-kit-browser"]
+chrome = ["dep:althar-kit-chrome"]
+setup = ["dep:althar-kit-setup", "reads"]
+screens = ["dep:althar-kit-screens", "reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup"]

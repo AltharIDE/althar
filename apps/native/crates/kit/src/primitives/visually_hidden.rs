@@ -1,0 +1,47 @@
+//! `primitives/VisuallyHidden`: text for screen readers only.
+
+use gpui_kit::{
+    App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+};
+
+/// Text for screen readers only, hidden as Radix's `VisuallyHidden` hides it: in a 1px box pulled out of the flow, and
+/// clipped away entirely (`clip: rect(0 0 0 0)`), so nothing of it is painted and it takes no room.
+///
+/// GPUI names a part by its `aria_label`, not by the text it holds, so a part that the web names through words hidden
+/// here (a status, a button whose glyph says it) names itself with the same words: this keeps them in the part, where
+/// the web has them, and out of sight.
+#[derive(IntoElement)]
+pub struct VisuallyHidden {
+    text: SharedString,
+}
+
+impl VisuallyHidden {
+    pub fn new(text: impl Into<SharedString>) -> VisuallyHidden {
+        VisuallyHidden { text: text.into() }
+    }
+
+    /// The words it holds.
+    pub fn text(&self) -> &SharedString {
+        &self.text
+    }
+}
+
+impl RenderOnce for VisuallyHidden {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // `position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap`, and the
+        // clip to nothing as a box of no size that clips what it holds.
+        div()
+            .absolute()
+            .size(px(1.))
+            .m(px(-1.))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .size(px(0.))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(self.text),
+            )
+    }
+}

@@ -1,0 +1,106 @@
+//! A node drawn: text as text, an HTML element by the gallery, a component by what its area registered, a story's
+//! own component by its builder or its first render. Drawn as its parent is laid out ([`Drawn`]), so what it reads of
+//! the window (the type it inherits, what is forced on it) is what is there.
+
+use althar_kit::slot::Slotted;
+use gpui_kit::{
+    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    rgb,
+};
+
+use super::{
+    Props, html,
+    props::{Node, What},
+    registry::registry,
+    scope::Content,
+};
+use crate::data::{ElementKind, Value};
+
+/// A node, drawn when it is laid out.
+#[derive(IntoElement)]
+pub struct Drawn(pub Node);
+
+impl RenderOnce for Drawn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        draw(&self.0, None, window, cx)
+    }
+}
+
+/// A node drawn with what a part puts on it ([`SlotNode`](super::SlotNode)): an HTML element takes it on itself.
+#[derive(IntoElement)]
+pub struct DrawnSlotted(pub Node, pub Slotted);
+
+impl RenderOnce for DrawnSlotted {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        draw(&self.0, Some(self.1), window, cx)
+    }
+}
+
+/// `node`, with what a slot puts on it where it is an HTML element.
+pub fn draw(
+    node: &Node,
+    slotted: Option<Slotted>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let at = &node.at;
+    let value = match &node.what {
+        What::Story => {
+            let drawing = at.drawing().clone();
+            return match &drawing.content {
+                Content::Drawn(build) => build(&Props::new(&drawing.args, at.clone()), window, cx),
+                Content::Tree(_) => missing(format!("the story {}", drawing.id)),
+            };
+        }
+        What::Value(value) => value,
+    };
+    match value {
+        Value::String(_) | Value::Number(_) => {
+            let text = node.text().unwrap_or_default();
+            let text: SharedString = match at.case() {
+                Some(case) => case.of(&text),
+                None => text,
+            };
+            text.into_any_element()
+        }
+        Value::Element(element) => match &element.kind {
+            ElementKind::Html => html::draw(element, at, slotted, window),
+            ElementKind::Component(module) => {
+                match registry().component_of(module, &element.name) {
+                    Some(build) => build(&Props::new(&element.props, at.clone()), window, cx),
+                    None => missing(format!("{} ({module})", element.name)),
+                }
+            }
+            ElementKind::Local(renders) => {
+                let file = at.drawing().file.clone();
+                match (registry().local_of(&file, &element.name), renders) {
+                    (Some(build), _) => build(&Props::new(&element.props, at.clone()), window, cx),
+                    (None, Some(renders)) => {
+                        let nodes = Node::flatten(renders, &at.child(&*element.name));
+                        match nodes.len() {
+                            1 => nodes.into_iter().next().map(IntoElement::into_any_element),
+                            _ => Some(div().flex().children(nodes).into_any_element()),
+                        }
+                        .unwrap_or_else(|| div().into_any_element())
+                    }
+                    (None, None) => missing(format!("{}, a component of {file}", element.name)),
+                }
+            }
+        },
+        Value::Thrown(thrown) => missing(format!("a render that threw: {thrown}")),
+        _ => div().into_any_element(),
+    }
+}
+
+/// What can't be drawn, said where it would be: a story that lacks anything isn't captured, so this shows only in a
+/// story drawn by hand while it is ported.
+pub fn missing(what: String) -> AnyElement {
+    div()
+        .p(px(2.))
+        .border_1()
+        .border_color(rgb(0xd00000))
+        .text_color(rgb(0xd00000))
+        .text_size(px(10.))
+        .child(format!("not ported: {what}"))
+        .into_any_element()
+}

@@ -1,0 +1,1175 @@
+//! `primitives/Select`: one value from a list, in a field that opens the list. As Radix's select (`position="popper"`):
+//! the list opens under the field, 4px from it, at least as wide as it, on the value chosen; the arrows, Home and End
+//! move in it, and letters typed find an option by what it is called (on the closed field they choose it at once).
+//! A press on the field opens it as the button goes down, and the press's own release chooses only once the pointer has
+//! moved more than 10px; Enter, Space or a release on an option chooses it. Escape, a press outside or a choice closes
+//! it, and focus goes back to the field unless `return_focus` says not to.
+//!
+//! The web's select is modal: it hides the rest of the page from assistive technology while it is open. GPUI has no
+//! way to hide a part's nodes, so only the field hides itself while its list is open; the rest of the window is still
+//! read.
+
+use std::{cell::Cell, rc::Rc, time::Duration};
+
+use althar_tokens as tokens;
+use gpui_kit::{
+    AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+use crate::primitives::handlers::{Asks, On};
+use crate::{
+    ActiveTheme,
+    aria::{Aria, AriaExt as _},
+    control::{FOCUS_OFFSET, Pointer, eased_over, focus_handle, focus_ring, shadows},
+    forced::{self, Kind},
+    foundations::{Icon, IconName},
+    motion::Pop,
+    observe::Observe,
+    primitives::{
+        Field, Popover, control_name,
+        menu::next_match,
+        overlay::{
+            Align, Anchored, Change, Changer, EscapeKey, Kept, OnOpenChange, OpenWith, Opening,
+            Placement, Placing, Trigger, WithOverlay, after_frame, follow,
+        },
+    },
+    text::Typed,
+    theme::colour,
+};
+
+/// How long letters typed are added up.
+const TYPEAHEAD: Duration = Duration::from_secs(1);
+/// How far the pointer must move after the press that opened it before its release chooses.
+const DRAG: f32 = 10.;
+
+/// One option.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SelectOption {
+    pub value: SharedString,
+    pub label: SharedString,
+    pub disabled: bool,
+}
+
+/// How the field looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SelectVariant {
+    /// Text until hovered, for a value in a row.
+    #[default]
+    Quiet,
+    /// A field, for a choice inside a card.
+    Filled,
+}
+
+/// What a story's JSON gives a select, beside its handlers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SelectProps {
+    /// What is being chosen; the field's accessible name. Left out inside a FormRow, which names it.
+    pub label: Option<SharedString>,
+    pub options: Vec<SelectOption>,
+    /// The value chosen, or none yet, which shows the placeholder.
+    pub value: Option<SharedString>,
+    /// Shown while nothing is chosen.
+    pub placeholder: Option<SharedString>,
+    pub disabled: bool,
+    pub variant: SelectVariant,
+    /// The field's width; it does not grow with the value.
+    pub width: Option<f32>,
+    pub open: Option<bool>,
+    pub default_open: bool,
+    pub searchable: bool,
+}
+
+type OnChange = On<SharedString>;
+
+/// One value from a list.
+#[derive(IntoElement)]
+pub struct Select {
+    id: ElementId,
+    props: SelectProps,
+    on_change: Option<OnChange>,
+    on_open_change: Option<OnOpenChange>,
+    return_focus: Option<Asks>,
+    style: StyleRefinement,
+}
+
+impl Select {
+    pub fn new(
+        id: impl Into<ElementId>,
+        options: Vec<SelectOption>,
+        value: Option<SharedString>,
+    ) -> Select {
+        Select {
+            id: id.into(),
+            props: SelectProps {
+                options,
+                value,
+                ..SelectProps::default()
+            },
+            on_change: None,
+            on_open_change: None,
+            return_focus: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn props(mut self, props: SelectProps) -> Select {
+        self.props = props;
+        self
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Select {
+        self.props.label = Some(label.into());
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Select {
+        self.props.placeholder = Some(placeholder.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Select {
+        self.props.disabled = disabled;
+        self
+    }
+
+    pub fn variant(mut self, variant: SelectVariant) -> Select {
+        self.props.variant = variant;
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Select {
+        self.props.width = Some(width);
+        self
+    }
+
+    pub fn open(mut self, open: bool) -> Select {
+        self.props.open = Some(open);
+        self
+    }
+
+    pub fn default_open(mut self, open: bool) -> Select {
+        self.props.default_open = open;
+        self
+    }
+
+    pub fn on_change(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> Select {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_open_change(mut self, on: impl Fn(bool, &mut Window, &mut App) + 'static) -> Select {
+        self.on_open_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Whether closing gives focus back to the field: not where choosing takes it on, such as back to a field being
+    /// typed in.
+    pub fn return_focus(mut self, on: impl Fn(&App) -> bool + 'static) -> Select {
+        self.return_focus = Some(Rc::new(on));
+        self
+    }
+}
+
+impl Styled for Select {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// What a select keeps beside what every overlay does.
+#[derive(Default)]
+struct SelectKept {
+    /// Letters typed in the last second, and the task that forgets them.
+    search: String,
+    forget: Option<Task<()>>,
+    /// Where the press that opened it went down, until its release.
+    press: Option<Point<Pixels>>,
+    /// That release came too near where it went down to choose.
+    release_ignored: bool,
+    /// A press on the field while the list was open closed it; the field's own press is the same press.
+    swallow: bool,
+}
+
+/// What the field and every option need.
+#[derive(Clone)]
+struct Choosing {
+    options: Rc<Vec<SelectOption>>,
+    focuses: Rc<Vec<FocusHandle>>,
+    value: Option<SharedString>,
+    on_change: Option<OnChange>,
+    changer: Changer,
+    kept: gpui_kit::Entity<SelectKept>,
+}
+
+impl Choosing {
+    fn enabled(&self) -> Vec<usize> {
+        (0..self.options.len())
+            .filter(|index| !self.options[*index].disabled)
+            .collect()
+    }
+
+    /// The option chosen, or the first that can be.
+    fn first(&self) -> Option<usize> {
+        let chosen = self
+            .value
+            .as_ref()
+            .and_then(|value| {
+                self.options
+                    .iter()
+                    .position(|option| option.value == *value)
+            })
+            .filter(|index| !self.options[*index].disabled);
+        chosen.or(self.enabled().first().copied())
+    }
+
+    fn choose(&self, index: usize, window: &mut Window, cx: &mut App) {
+        let option = &self.options[index];
+        if option.disabled {
+            return;
+        }
+        if let Some(on) = &self.on_change {
+            on(option.value.clone(), window, cx);
+        }
+        self.changer.change(false, window, cx);
+    }
+
+    /// Radix's typeahead: the letters typed in the last second, and the next option that starts with them.
+    fn type_ahead(
+        &self,
+        typed: &str,
+        current: Option<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<usize> {
+        let search = format!("{}{typed}", self.kept.read(cx).search);
+        let enabled = self.enabled();
+        let texts: Vec<SharedString> = enabled
+            .iter()
+            .map(|index| self.options[*index].label.clone())
+            .collect();
+        let at = current.and_then(|current| enabled.iter().position(|index| *index == current));
+        let next = next_match(&texts, &search, at).map(|at| enabled[at]);
+        let kept = self.kept.clone();
+        let forget = window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(TYPEAHEAD).await;
+            cx.update(|_, cx| kept.update(cx, |kept, _| kept.search.clear()))
+                .ok();
+        });
+        self.kept.update(cx, |kept, _| {
+            kept.search = search;
+            kept.forget = Some(forget);
+        });
+        next
+    }
+
+    fn typing_ahead(&self, cx: &App) -> bool {
+        !self.kept.read(cx).search.is_empty()
+    }
+}
+
+impl RenderOnce for Select {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.props.searchable {
+            return searchable(self, window, cx);
+        }
+        let id = self.id.clone();
+        let props = self.props;
+        let theme = cx.theme().tokens;
+        let kept = Kept::of(&id, props.default_open, window, cx);
+        let select_kept =
+            window.use_keyed_state((id.clone(), "select"), cx, |_, _| SelectKept::default());
+        let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
+        let shown = changer.shown(cx) && !props.disabled;
+        let trigger_focus = focus_handle(&(id.clone(), "trigger").into(), window, cx);
+        let content_focus = focus_handle(&(id.clone(), "content").into(), window, cx);
+        let focuses: Vec<FocusHandle> = props
+            .options
+            .iter()
+            .map(|option| {
+                focus_handle(
+                    &(id.clone(), format!("option-{}", option.value)).into(),
+                    window,
+                    cx,
+                )
+            })
+            .collect();
+        let choosing = Choosing {
+            options: Rc::new(props.options.clone()),
+            focuses: Rc::new(focuses),
+            value: props.value.clone(),
+            on_change: self.on_change.clone(),
+            changer: changer.clone(),
+            kept: select_kept.clone(),
+        };
+
+        let on_escape = {
+            let changer = changer.clone();
+            Rc::new(
+                move |key: &mut EscapeKey, window: &mut Window, cx: &mut App| {
+                    if !key.default_prevented() {
+                        changer.change(false, window, cx);
+                    }
+                    true
+                },
+            )
+        };
+        match follow(&kept, shown, on_escape, window, cx) {
+            Change::Opened => {
+                // It opens on the value chosen.
+                let (choosing, content) = (choosing.clone(), content_focus.clone());
+                after_frame(window, cx, move |window, cx| match choosing.first() {
+                    Some(first) => choosing.focuses[first].focus(window, cx),
+                    None => content.focus(window, cx),
+                });
+            }
+            Change::Shut => {
+                select_kept.update(cx, |kept, _| {
+                    kept.press = None;
+                    kept.release_ignored = false;
+                });
+                if self.return_focus.as_ref().is_none_or(|back| back(cx)) {
+                    let trigger = trigger_focus.clone();
+                    after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+                }
+            }
+            Change::Same => {}
+        }
+        let layer = kept.read(cx).layer.clone();
+        if let Some(layer) = &layer {
+            let closer = changer.clone();
+            let (changer, anchor, select_kept) = (
+                changer.clone(),
+                kept.read(cx).anchor.clone(),
+                select_kept.clone(),
+            );
+            layer.on_outside(Rc::new(move |at, window, cx| {
+                // A press on the field closes it, as any press outside does, and does nothing more.
+                if anchor.get().is_some_and(|anchor| anchor.contains(&at)) {
+                    select_kept.update(cx, |kept, _| kept.swallow = true);
+                }
+                changer.change(false, window, cx);
+            }));
+            layer.on_close(
+                Rc::new(move |window, cx| closer.change(false, window, cx)),
+                cx,
+            );
+        }
+
+        let (anchor, placed, hovered, pressed) = {
+            let kept = kept.read(cx);
+            (
+                kept.anchor.clone(),
+                kept.placed.clone(),
+                kept.hovered.clone(),
+                kept.pressed.clone(),
+            )
+        };
+        let field = field(&id, &props, shown, &trigger_focus, &self.style, window, cx);
+        let disabled = props.disabled;
+        let trigger = Trigger::new(field, anchor.clone())
+            .kept(hovered, pressed)
+            .when(!disabled, |trigger| {
+                let (press, keys) = (choosing.clone(), choosing.clone());
+                trigger
+                    .on_press(move |event: &MouseDownEvent, window, cx| {
+                        if press.kept.read(cx).swallow {
+                            press.kept.update(cx, |kept, _| kept.swallow = false);
+                            return;
+                        }
+                        if event.button != MouseButton::Left
+                            || event.modifiers.control
+                            || press.changer.shown(cx)
+                        {
+                            return;
+                        }
+                        press
+                            .kept
+                            .update(cx, |kept, _| kept.press = Some(event.position));
+                        press.changer.change(true, window, cx);
+                        window.prevent_default();
+                    })
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if keys.changer.shown(cx) {
+                            return;
+                        }
+                        let modified =
+                            key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
+                        let typing = keys.typing_ahead(cx);
+                        if !modified
+                            && let Some(typed) = key
+                                .key_char
+                                .as_ref()
+                                .filter(|typed| typed.chars().count() == 1)
+                            && !(typed == " " && typing)
+                        {
+                            // Letters typed on the closed field choose at once.
+                            let current = keys.value.as_ref().and_then(|value| {
+                                keys.options
+                                    .iter()
+                                    .position(|option| option.value == *value)
+                            });
+                            if key.key != "space"
+                                && let Some(next) = keys.type_ahead(typed, current, window, cx)
+                                && let Some(on) = &keys.on_change
+                            {
+                                on(keys.options[next].value.clone(), window, cx);
+                            }
+                        }
+                        if typing && key.key == "space" {
+                            return;
+                        }
+                        if matches!(key.key.as_str(), "space" | "enter" | "up" | "down")
+                            && !modified
+                        {
+                            keys.changer.change(true, window, cx);
+                            window.prevent_default();
+                        }
+                    })
+            });
+
+        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let content = pop.shown.then(|| {
+            let anchored = anchor.get();
+            let available = placed.get().map(|placed| placed.available);
+            let content_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+            let options: Vec<AnyElement> = props
+                .options
+                .iter()
+                .enumerate()
+                .map(|(index, option)| {
+                    Item {
+                        id: (id.clone(), format!("option-{}", option.value)).into(),
+                        index,
+                        checked: props.value.as_ref() == Some(&option.value),
+                        option: option.clone(),
+                        choosing: choosing.clone(),
+                        content: content_focus.clone(),
+                        live: shown,
+                    }
+                    .make(window, cx)
+                })
+                .collect();
+            let keys = choosing.clone();
+            let release = (choosing.clone(), content_bounds.clone());
+            let content = div()
+                .id((id.clone(), "content"))
+                .role(Role::ListBox)
+                .track_focus(&content_focus)
+                .root_type(cx.theme())
+                .relative()
+                .flex()
+                .flex_col()
+                .when_some(anchored, |content, anchored| {
+                    content.min_w(anchored.size.width)
+                })
+                .when_some(available, |content, available| {
+                    content.max_h(available.height)
+                })
+                .overflow_y_scroll()
+                .p(px(4.))
+                .bg(colour(theme.paper))
+                .border_1()
+                .border_color(colour(theme.line_2))
+                .rounded(px(tokens::R_LG))
+                .shadow(shadows(theme.lift_pop))
+                .opacity(pop.opacity)
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    content_key(&keys, event, window, cx)
+                })
+                .child(
+                    // Where the list is, and the release of the press that opened it.
+                    canvas(
+                        move |bounds, _, _| bounds,
+                        move |_, bounds, window, _| {
+                            let (choosing, content_bounds) = release.clone();
+                            content_bounds.set(Some(bounds));
+                            window.on_mouse_event(
+                                move |event: &MouseUpEvent, phase, window, cx| {
+                                    if phase != DispatchPhase::Capture {
+                                        return;
+                                    }
+                                    let Some(at) =
+                                        choosing.kept.update(cx, |kept, _| kept.press.take())
+                                    else {
+                                        return;
+                                    };
+                                    let moved = (event.position.x - at.x)
+                                        .abs()
+                                        .max((event.position.y - at.y).abs());
+                                    let near = moved <= px(DRAG);
+                                    choosing
+                                        .kept
+                                        .update(cx, |kept, _| kept.release_ignored = near);
+                                    let inside = content_bounds
+                                        .get()
+                                        .is_some_and(|bounds| bounds.contains(&event.position));
+                                    if !near && !inside {
+                                        choosing.changer.change(false, window, cx);
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .children(options);
+            Anchored::new(
+                anchor,
+                Placing::new(Placement::Below, Align::Start).offset(4.),
+                content.observe(),
+            )
+            .scale(pop.scale)
+            .placed(placed)
+            .layer(layer)
+            .inert(!shown)
+            .into_any_element()
+        });
+        WithOverlay::new(trigger, content, tokens::Z_TIP).into_any_element()
+    }
+}
+
+/// What a searchable list keeps: whether it is open, what is typed, and which option the keys are on.
+#[derive(Default)]
+struct Search {
+    open: Option<bool>,
+    query: String,
+    active: usize,
+}
+
+/// A long list behind a field that finds in it: a popover holding a field over a listbox. Typing narrows the list, the
+/// arrows move in what is left, and Return chooses; a press chooses, and focus stays in the field, which owns the
+/// keys.
+///
+/// The web's field is a `combobox` whose `aria-activedescendant` names the option the keys are on; the kit's field is
+/// a text field GPUI can't give another role or an active descendant, so the option says it is selected only by
+/// `aria-selected`, as the web's does too.
+fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = select.id.clone();
+    let props = select.props;
+    let theme = cx.theme().tokens;
+    let text = &althar_words::words().kit.primitives.select;
+    let (name, description) = control_name(props.label.clone());
+    let search = window.use_keyed_state((id.clone(), "search"), cx, |_, _| Search {
+        open: Some(props.default_open),
+        ..Search::default()
+    });
+    let open = props.open.or(search.read(cx).open).unwrap_or(false) && !props.disabled;
+    let query = search.read(cx).query.trim().to_lowercase();
+    let options = Rc::new(props.options.clone());
+    let found: Rc<Vec<usize>> = Rc::new(
+        (0..options.len())
+            .filter(|index| options[*index].label.to_lowercase().contains(&query))
+            .collect(),
+    );
+    let chosen = props
+        .value
+        .as_ref()
+        .and_then(|value| options.iter().position(|option| option.value == *value));
+    let at = search.read(cx).active.min(found.len().saturating_sub(1));
+
+    let on_change = select.on_change.clone();
+    let set_open: On<bool> = {
+        let (search, on_open_change) = (search.clone(), select.on_open_change.clone());
+        Rc::new(move |next, window, cx| {
+            search.update(cx, |search, _| {
+                search.open = Some(next);
+                // It opens on the value chosen, with nothing typed.
+                if next {
+                    search.query.clear();
+                    search.active = chosen.unwrap_or(0);
+                }
+            });
+            if let Some(on) = &on_open_change {
+                on(next, window, cx);
+            }
+            window.refresh();
+        })
+    };
+    let choose: On<usize> = {
+        let (options, set_open) = (options.clone(), set_open.clone());
+        Rc::new(move |index, window, cx| {
+            let option = &options[index];
+            if option.disabled {
+                return;
+            }
+            if let Some(on) = &on_change {
+                on(option.value.clone(), window, cx);
+            }
+            set_open(false, window, cx);
+        })
+    };
+
+    // The field that opens it: the value chosen, or the placeholder, quieter.
+    let shown = chosen
+        .map(|index| (options[index].label.clone(), false))
+        .or(props
+            .placeholder
+            .clone()
+            .map(|placeholder| (placeholder, true)));
+    let trigger_id: ElementId = (id.clone(), "trigger").into();
+    let style = select.style.clone();
+    let field_props = props.clone();
+    let trigger = OpenWith(Box::new(move |opening: Opening| {
+        let element = SearchTrigger {
+            id: trigger_id,
+            props: field_props,
+            name,
+            description,
+            shown,
+            opening,
+            style,
+        }
+        .into_any_element();
+        (element, true)
+    }));
+
+    let field = {
+        let (keys, found, choose) = (search.clone(), found.clone(), choose.clone());
+        let search = search.clone();
+        div()
+            .pt(px(6.))
+            .px(px(6.))
+            .pb(px(4.))
+            .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                let key = &event.keystroke;
+                if key.modifiers.modified() {
+                    return;
+                }
+                let at = keys.read(cx).active.min(found.len().saturating_sub(1));
+                match key.key.as_str() {
+                    "down" => keys.update(cx, |search, _| {
+                        search.active = (at + 1).min(found.len().saturating_sub(1))
+                    }),
+                    "up" => keys.update(cx, |search, _| search.active = at.saturating_sub(1)),
+                    "enter" => {
+                        if let Some(index) = found.get(at) {
+                            choose(*index, window, cx);
+                        }
+                    }
+                    _ => return,
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                window.refresh();
+            })
+            .child(
+                Field::new((id.clone(), "find"))
+                    .placeholder(text.search)
+                    .aria_label(text.search)
+                    .w_full()
+                    .on_change({
+                        let search = search.clone();
+                        move |query, window, cx| {
+                            search.update(cx, |search, _| {
+                                search.query = query.to_string();
+                                search.active = 0;
+                            });
+                            window.refresh();
+                        }
+                    }),
+            )
+    };
+    let items: Vec<AnyElement> = found
+        .iter()
+        .enumerate()
+        .map(|(place, index)| {
+            let option = &options[*index];
+            let checked = chosen == Some(*index);
+            let (hover, press) = (search.clone(), choose.clone());
+            let index = *index;
+            div()
+                .id((id.clone(), format!("found-{}", option.value)))
+                .role(Role::ListBoxOption)
+                .aria_label(option.label.clone())
+                .aria_selected(checked)
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.))
+                .h(px(28.))
+                .px(px(8.))
+                .rounded(px(5.))
+                .text_size(px(12.5))
+                .text_color(colour(if option.disabled {
+                    theme.t_4
+                } else {
+                    theme.t_1
+                }))
+                .when(!option.disabled, |item| item.cursor_pointer())
+                .when(checked, |item| item.font_weight(gpui_kit::FontWeight(550.)))
+                .when(place == at, |item| item.bg(colour(theme.hover_paper)))
+                .on_hover(move |hovered, window, cx| {
+                    if *hovered {
+                        hover.update(cx, |search, _| search.active = place);
+                        window.refresh();
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(move |_, window, cx| press(index, window, cx))
+                .child(option.label.clone())
+                .when(checked, |item| {
+                    item.child(
+                        div()
+                            .flex()
+                            .ml_auto()
+                            .child(Icon::new(IconName::Check).size(11.)),
+                    )
+                })
+                .aria(Aria {
+                    disabled: option.disabled,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+        })
+        .collect();
+    let list = div()
+        .id((id.clone(), "options"))
+        .role(Role::ListBox)
+        .aria_label(props.label.clone().unwrap_or(text.search.into()))
+        .flex()
+        .flex_col()
+        .max_h(px(280.))
+        .px(px(4.))
+        .pb(px(4.))
+        .overflow_y_scroll()
+        .when(found.is_empty(), |list| {
+            list.child(
+                div()
+                    .py(px(6.))
+                    .px(px(8.))
+                    .text_size(px(12.5))
+                    .text_color(colour(theme.t_3))
+                    .child(text.none),
+            )
+        })
+        .children(items)
+        .observe();
+    let set = set_open.clone();
+    Popover::new(
+        id.clone(),
+        trigger,
+        props.label.clone().unwrap_or(text.search.into()),
+    )
+    .padded(false)
+    .open(open)
+    .on_open_change(move |next, window, cx| set(next, window, cx))
+    .min_w(px(props.width.unwrap_or(0.).max(220.)))
+    .child(field)
+    .child(list)
+    .into_any_element()
+}
+
+/// The button that opens a searchable list.
+#[derive(IntoElement)]
+struct SearchTrigger {
+    id: ElementId,
+    props: SelectProps,
+    name: Option<SharedString>,
+    description: Option<SharedString>,
+    /// What it shows, and whether that is the placeholder.
+    shown: Option<(SharedString, bool)>,
+    opening: Opening,
+    style: StyleRefinement,
+}
+
+impl RenderOnce for SearchTrigger {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().tokens;
+        let open = self.opening.expanded == Some(true);
+        let focus = self.opening.focus.clone();
+        let forced = forced::take(Kind::new("button"));
+        let pointer = Pointer::read(&self.id, &focus, forced, window, cx);
+        let (background, edge_ink, ink) =
+            look(&self.props, pointer.hovered, pointer.held, open, cx);
+        let background = eased_over(
+            (self.id.clone(), "background"),
+            colour(background),
+            tokens::FAST,
+            tokens::EASE,
+            window,
+            cx,
+        );
+        let edge_ink = eased_over(
+            (self.id.clone(), "edge"),
+            colour(edge_ink),
+            tokens::FAST,
+            tokens::EASE,
+            window,
+            cx,
+        );
+        let disabled = self.props.disabled;
+        let quiet = self.props.variant == SelectVariant::Quiet;
+        let mut button = div()
+            .id(self.id.clone())
+            .role(Role::Button)
+            .when_some(self.name, |button, name| button.aria_label(name))
+            .when_some(self.description, |button, description| {
+                button.aria_description(description)
+            })
+            .aria_expanded(open)
+            .when(!disabled, |button| {
+                button.track_focus(&focus).cursor_pointer()
+            })
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .gap(px(6.))
+            .min_w(px(0.))
+            .h(px(24.))
+            .pl(px(7.))
+            .pr(px(6.))
+            .rounded(px(tokens::R))
+            .text_size(px(12.5))
+            .whitespace_nowrap()
+            .text_color(colour(ink))
+            .bg(background)
+            .shadow(vec![crate::control::edge(1., edge_ink)])
+            .when(quiet, |button| button.ml(px(-7.)))
+            .when(!quiet, |button| {
+                button.font_weight(gpui_kit::FontWeight::MEDIUM)
+            })
+            .when_some(self.props.width, |button, width| button.w(px(width)))
+            .children(self.shown.map(|(shown, placeholder)| {
+                div()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .when(placeholder, |shown| shown.text_color(colour(theme.t_3)))
+                    .child(shown)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .text_color(colour(theme.t_3))
+                    .child(Icon::new(IconName::ChevronD).size(9.)),
+            )
+            .when(pointer.focus_visible, |button| {
+                button.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
+            });
+        button.style().refine(&self.style);
+        Pointer::track(&self.id, button, window, cx)
+            .aria(Aria {
+                disabled,
+                has_popup: self.opening.popup,
+                ..Aria::default()
+            })
+            .observe()
+    }
+}
+
+/// A field's background, edge and words, as the pointer and its list have it.
+fn look(
+    props: &SelectProps,
+    hovered: bool,
+    held: bool,
+    open: bool,
+    cx: &App,
+) -> (tokens::Rgba, tokens::Rgba, tokens::Rgba) {
+    field_look(props.variant, props.disabled, hovered, held, open, cx)
+}
+
+/// What Select's `.trigger` and its `.quiet` or `.filled` look are, for a field of that `variant` (BranchSelect's
+/// composes them).
+pub(super) fn field_look(
+    variant: SelectVariant,
+    disabled: bool,
+    hovered: bool,
+    held: bool,
+    open: bool,
+    cx: &App,
+) -> (tokens::Rgba, tokens::Rgba, tokens::Rgba) {
+    let theme = cx.theme().tokens;
+    let quiet = variant == SelectVariant::Quiet;
+    let lit = (hovered && !disabled) || open;
+    let none = tokens::Rgba::TRANSPARENT;
+    // `:hover` and `[data-state='open']` light it; `:active` sets the background alone.
+    let background = match (held && !disabled, quiet, lit) {
+        (true, _, _) => theme.pressed_paper,
+        (false, true, true) => theme.paper,
+        (false, true, false) => none,
+        (false, false, true) => theme.parts.field_hover.unwrap_or(theme.n_3),
+        (false, false, false) => theme.tile,
+    };
+    let edge_ink = if quiet && !lit { none } else { theme.line_2 };
+    let ink = match (disabled, quiet, lit) {
+        (true, _, _) => theme.t_4,
+        (false, true, false) => theme.t_2,
+        _ => theme.t_1,
+    };
+    (background, edge_ink, ink)
+}
+
+/// The field: the value, or the placeholder, and a chevron.
+fn field(
+    id: &ElementId,
+    props: &SelectProps,
+    open: bool,
+    focus: &FocusHandle,
+    style: &StyleRefinement,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let theme = cx.theme().tokens;
+    let (name, description) = control_name(props.label.clone());
+    let field_id: ElementId = (id.clone(), "trigger").into();
+    let forced = forced::take(Kind::new("button").role("combobox"));
+    let pointer = Pointer::read(&field_id, focus, forced, window, cx);
+    let disabled = props.disabled;
+    let quiet = props.variant == SelectVariant::Quiet;
+    let (background, edge_ink, ink) = look(props, pointer.hovered, pointer.held, open, cx);
+    let background = eased_over(
+        (field_id.clone(), "background"),
+        colour(background),
+        tokens::FAST,
+        tokens::EASE,
+        window,
+        cx,
+    );
+    let edge_ink = eased_over(
+        (field_id.clone(), "edge"),
+        colour(edge_ink),
+        tokens::FAST,
+        tokens::EASE,
+        window,
+        cx,
+    );
+    let chosen = props
+        .value
+        .as_ref()
+        .and_then(|value| props.options.iter().find(|option| option.value == *value));
+    let shown: Option<SharedString> = chosen
+        .map(|option| option.label.clone())
+        .or(props.placeholder.clone());
+    let mut field = div()
+        .id(field_id.clone())
+        // Open, its list is modal: the field is hidden from assistive technology, as the rest of the page is.
+        .when(!open, |field| {
+            field
+                .role(Role::ComboBox)
+                .aria_expanded(false)
+                .when_some(name.clone(), |field, name| field.aria_label(name))
+                .when_some(description.clone(), |field, description| {
+                    field.aria_description(description)
+                })
+                .when_some(chosen.map(|option| option.label.clone()), |field, value| {
+                    field.aria_value(value)
+                })
+        })
+        .when(!disabled, |field| field.track_focus(focus).cursor_pointer())
+        .relative()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.))
+        .min_w(px(0.))
+        .h(px(24.))
+        .pl(px(7.))
+        .pr(px(6.))
+        .rounded(px(tokens::R))
+        .text_size(px(12.5))
+        .whitespace_nowrap()
+        .text_color(colour(ink))
+        .bg(background)
+        .shadow(vec![crate::control::edge(1., edge_ink)])
+        .when(quiet, |field| field.ml(px(-7.)))
+        .when(!quiet, |field| {
+            field.font_weight(gpui_kit::FontWeight::MEDIUM)
+        })
+        .when_some(props.width, |field, width| field.w(px(width)))
+        .child(div().overflow_hidden().text_ellipsis().children(shown))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .text_color(colour(theme.t_3))
+                .child(Icon::new(IconName::ChevronD).size(9.)),
+        )
+        .when(pointer.focus_visible, |field| {
+            field.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
+        });
+    field.style().refine(style);
+    Pointer::track(&field_id, field, window, cx)
+        .aria(Aria {
+            disabled,
+            has_popup: (!open).then_some(crate::aria::HasPopup::Listbox),
+            ..Aria::default()
+        })
+        .observe()
+        .into_any_element()
+}
+
+/// The list's keys: Tab stays; letters find; the arrows, Home and End move, without going round.
+fn content_key(choosing: &Choosing, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let key = &event.keystroke;
+    if key.key == "tab" {
+        window.prevent_default();
+        cx.stop_propagation();
+        return;
+    }
+    let modified = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
+    let current = choosing
+        .focuses
+        .iter()
+        .position(|focus| focus.is_focused(window));
+    if !modified
+        && let Some(typed) = key
+            .key_char
+            .as_ref()
+            .filter(|typed| typed.chars().count() == 1)
+        && !(key.key == "space" && choosing.typing_ahead(cx))
+        && key.key != "space"
+    {
+        if let Some(next) = choosing.type_ahead(typed, current, window, cx) {
+            choosing.focuses[next].focus(window, cx);
+        }
+        cx.stop_propagation();
+        return;
+    }
+    if modified {
+        return;
+    }
+    let enabled = choosing.enabled();
+    if enabled.is_empty() {
+        return;
+    }
+    let at = current.and_then(|current| enabled.iter().position(|index| *index == current));
+    let next = match (at, key.key.as_str()) {
+        (_, "home") => Some(0),
+        (_, "end") => Some(enabled.len() - 1),
+        (None, "down") => Some(0),
+        (None, "up") => Some(enabled.len() - 1),
+        (Some(at), "down") => Some((at + 1).min(enabled.len() - 1)),
+        (Some(at), "up") => Some(at.saturating_sub(1)),
+        _ => None,
+    };
+    if let Some(next) = next {
+        choosing.focuses[enabled[next]].focus(window, cx);
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+}
+
+/// One option as it is drawn.
+struct Item {
+    id: ElementId,
+    index: usize,
+    checked: bool,
+    option: SelectOption,
+    choosing: Choosing,
+    content: FocusHandle,
+    live: bool,
+}
+
+impl Item {
+    fn make(self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Item {
+            id,
+            index,
+            checked,
+            option,
+            choosing,
+            content,
+            live,
+        } = self;
+        let theme = cx.theme().tokens;
+        let focus = choosing.focuses[index].clone();
+        let disabled = option.disabled;
+        let pointer = Pointer::read(&id, &focus, forced::Forced::default(), window, cx);
+        let highlighted = focus.is_focused(window);
+        let background = match (disabled, pointer.held, highlighted) {
+            (false, true, _) => theme.pressed_paper,
+            (_, _, true) => theme.hover_paper,
+            _ => tokens::Rgba::TRANSPARENT,
+        };
+        let (moved, up, keys) = (choosing.clone(), choosing.clone(), choosing.clone());
+        let item = div()
+            .id(id.clone())
+            .role(Role::ListBoxOption)
+            .aria_label(option.label.clone())
+            // Radix's: the option chosen says so while it is the one highlighted.
+            .aria_selected(checked && highlighted)
+            .track_focus(&focus.clone().tab_stop(false))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .h(px(28.))
+            .px(px(8.))
+            .rounded(px(5.))
+            .text_size(px(12.5))
+            .text_color(colour(if disabled { theme.t_4 } else { theme.t_1 }))
+            .when(checked, |item| item.font_weight(gpui_kit::FontWeight(550.)))
+            .bg(colour(background))
+            .child(option.label.clone())
+            .when(checked, |item| {
+                item.child(
+                    div()
+                        .flex()
+                        .ml_auto()
+                        .child(Icon::new(IconName::Check).size(11.)),
+                )
+            })
+            .when(live, |item| {
+                let leave = content.clone();
+                item.on_mouse_move(move |_, window, cx| {
+                    // The pointer highlights what it is over; a disabled option gives focus to the list.
+                    let target = if disabled {
+                        leave.clone()
+                    } else {
+                        moved.focuses[index].clone()
+                    };
+                    if !target.is_focused(window) {
+                        target.focus(window, cx);
+                    }
+                })
+                .on_hover({
+                    let content = content.clone();
+                    move |hovered, window, cx| {
+                        if !*hovered && focus.is_focused(window) {
+                            content.focus(window, cx);
+                        }
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                    if up.kept.read(cx).release_ignored {
+                        up.kept.update(cx, |kept, _| kept.release_ignored = false);
+                        return;
+                    }
+                    up.choose(index, window, cx);
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.modifiers.modified() {
+                        return;
+                    }
+                    if key.key == "enter" || (key.key == "space" && !keys.typing_ahead(cx)) {
+                        keys.choose(index, window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+            });
+        Pointer::track(&id, item, window, cx)
+            .aria(Aria {
+                disabled,
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+    }
+}
