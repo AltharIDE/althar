@@ -7,6 +7,7 @@ import type {
   WorkerLocalMcpCommand,
   WorkerManagedCommand,
   WorkerManagedProcess,
+  WorkerServerProgram,
   WorkerSetup,
   WorkerTeardown,
   WorkerTorn,
@@ -289,6 +290,17 @@ export interface WorkerAdmin {
 export interface WorkerExecutionPlatform {
   /** Agent programs installed on the workspace, for the workers it manages. */
   readonly wantAgents?: (ids: ReadonlyArray<string>) => void
+  /**
+   * The programs the person's MCP servers start, by name or absolute path, for the workers that run those servers to find,
+   * or install where a package runner is missing: added to those asked for before, as sessions read the servers.
+   */
+  readonly wantServerPrograms?: (programs: ReadonlyArray<string>) => void
+  /**
+   * Where a connected worker has each program asked for, as its check last said (a path, or none where it isn't there); null
+   * for one whose release doesn't run the person's servers; undefined for one that doesn't look for their programs, set up
+   * by hand, and where it isn't connected.
+   */
+  readonly serverPrograms?: (workerId: string) => ReadonlyArray<WorkerServerProgram> | null | undefined
   /**
    * The workspace's names at Althar's relay (`h-…`), in order, none without one, given as they change: its workers hear its
    * names for them there (`w-…`), to reach it through the relay where its own addresses don't answer (apps/relay/PROTOCOL.md,

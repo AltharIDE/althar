@@ -385,8 +385,9 @@ pub(crate) async fn check_again() {
     }
 }
 
-/// Install the home's known agent programs and run the same readiness check as Settings.
-pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
+/// The release's own setup commands (`althar-worker.js`, or an older release's `althar-host.js worker`), with the
+/// worker's environment.
+fn setup_command() -> io::Result<Command> {
     let program = env::current_exe()?
         .parent()
         .map(Path::to_path_buf)
@@ -394,12 +395,6 @@ pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
     let worker = program.join("dist/althar-worker.js");
     let mut command = Command::new(program.join("node/bin/node"));
     worker_environment(&mut command);
-    // The check launches its sandbox probe through this user's systemd.
-    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
-        if let Some(value) = env::var_os(name) {
-            command.env(name, value);
-        }
-    }
     if worker.is_file() {
         command.arg(worker);
     } else {
@@ -407,11 +402,44 @@ pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
             .arg(program.join("dist/althar-host.js"))
             .arg("worker");
     }
+    Ok(command)
+}
+
+/// Install the home's known agent programs and run the same readiness check as Settings.
+pub(crate) async fn check_agents(agents: &[String]) -> io::Result<bool> {
+    let mut command = setup_command()?;
+    // The check launches its sandbox probe through this user's systemd.
+    for name in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"] {
+        if let Some(value) = env::var_os(name) {
+            command.env(name, value);
+        }
+    }
     let status = timeout(
         Duration::from_secs(30 * 60),
         command
             .args(["check", "--agents"])
             .args(agents)
+            .current_dir(env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .kill_on_drop(true)
+            .status(),
+    )
+    .await??;
+    Ok(status.success())
+}
+
+/// Looks for the programs its home's MCP servers start, by name or path, a package runner it lacks installed into the
+/// worker's own folder, without root (`althar-worker.js programs`), and keeps where each is beside its check, which its
+/// heartbeats carry home: whether it has them all. It never runs anything with sudo: a program that needs root to install
+/// is said as missing, in the task's thread, for its lead to ask the person.
+pub(crate) async fn check_programs(programs: &[String]) -> io::Result<bool> {
+    let mut command = setup_command()?;
+    let status = timeout(
+        Duration::from_secs(15 * 60),
+        command
+            .arg("programs")
+            .args(programs)
             .current_dir(env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from))
             .stdin(Stdio::null())
             .stdout(Stdio::null())

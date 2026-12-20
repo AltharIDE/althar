@@ -35,13 +35,13 @@ use crate::{
     agent_files::{FilePut, finish_put, send_canvases, send_file, send_listing},
     agent_history,
     agent_managed::ManagedCommands,
-    agent_readiness::readiness_from,
+    agent_readiness::{PROGRAMS, readiness_from, server_program},
     agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, hold_folder, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, check_again,
-        check_again_after, check_agents, install_given_tools, not_set_up, passed, set_up_by,
-        set_up_with, tools_of, worker_environment,
+        check_again_after, check_agents, check_programs, install_given_tools, not_set_up, passed,
+        set_up_by, set_up_with, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_slots::{AgentSlots, Connection, gone},
@@ -580,6 +580,10 @@ struct ProvisioningState {
     last: Option<(Vec<String>, Instant, u32)>,
     /// When a run's failed start last asked for the worker's own check.
     rechecked: Option<Instant>,
+    /// Whether the programs its home's MCP servers start are being looked for.
+    finding: bool,
+    /// The programs last looked for, when, and how many looks at them have missed one in a row since.
+    found: Option<(Vec<String>, Instant, u32)>,
 }
 
 impl Provisioning {
@@ -620,6 +624,49 @@ impl Provisioning {
                 _ => 1,
             };
             state.last = Some((agents, Instant::now(), failures));
+        });
+    }
+
+    /// The programs its home's MCP servers start, as its heartbeats' replies ask for them: looked for, a package runner
+    /// installed where it lacks one (`check_programs`), when they change, and again as `check_again_after` says, so one
+    /// its lead installed since is seen within minutes.
+    fn find_programs(&self, mut programs: Vec<String>) {
+        if programs.is_empty()
+            || programs.len() > PROGRAMS
+            || !programs.iter().all(|program| server_program(program))
+        {
+            return;
+        }
+        programs.sort_unstable();
+        programs.dedup();
+        {
+            let mut state = self.0.lock().expect("provisioning state");
+            if state.finding
+                || state.found.as_ref().is_some_and(|(previous, at, misses)| {
+                    previous == &programs && at.elapsed() < check_again_after(*misses)
+                })
+            {
+                return;
+            }
+            state.finding = true;
+        }
+        let state = Arc::clone(&self.0);
+        tokio::spawn(async move {
+            let all = match check_programs(&programs).await {
+                Ok(all) => all,
+                Err(error) => {
+                    eprintln!("Could not look for the programs of the home's MCP servers: {error}");
+                    false
+                }
+            };
+            let mut state = state.lock().expect("provisioning state");
+            state.finding = false;
+            let misses = match &state.found {
+                _ if all => 0,
+                Some((previous, _, misses)) if previous == &programs => misses.saturating_add(1),
+                _ => 1,
+            };
+            state.found = Some((programs, Instant::now(), misses));
         });
     }
 
@@ -729,6 +776,7 @@ impl Slot {
                 _ => Vec::new(),
             },
             wanted_agents: Vec::new(),
+            wanted_server_programs: Vec::new(),
             relay_names: Vec::new(),
             home_addresses: Vec::new(),
             readiness: match &self.sign_ins {
@@ -757,6 +805,7 @@ impl Slot {
         }
         if let Some(provisioning) = &self.provisioning {
             provisioning.request(heartbeat.wanted_agents);
+            provisioning.find_programs(heartbeat.wanted_server_programs);
         }
         Ok(())
     }
@@ -1688,6 +1737,9 @@ async fn watch_slot(
             // What a reconcile asks of a run's folder comes home before the folder goes (send_home).
             brings_home: true,
             tears_down: true,
+            // Its agents start the person's MCP servers as they start on the home (agents' own input carries them); one set
+            // up by its home looks for their programs as it asks (`Provisioning::find_programs`).
+            runs_mcp_servers: true,
         };
         // What it holds, as much as its hello has room for once framed.
         agent_history::tell(
