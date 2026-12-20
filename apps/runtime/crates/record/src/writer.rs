@@ -4,13 +4,14 @@
 //! store's "no I/O inside a transaction").
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tokio::sync::oneshot;
 
 use crate::error::StoreError;
+use crate::owner::Owner;
 
 /// A job for the writer's thread, given its connection.
 pub(crate) type Job = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -25,8 +26,12 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
-    /// Starts the thread with the connection that writes.
-    pub(crate) fn start(mut connection: Connection) -> std::io::Result<Self> {
+    /// Starts the thread with the connection that writes, and the profile's lock, which it lets go of only once that
+    /// connection has closed, however the store was closed.
+    pub(crate) fn start(
+        mut connection: Connection,
+        owner: Option<Arc<Owner>>,
+    ) -> std::io::Result<Self> {
         let (jobs, received) = mpsc::channel::<Job>();
         let thread = thread::Builder::new()
             .name(String::from("althar-record-writer"))
@@ -34,6 +39,8 @@ impl Writer {
                 for job in received {
                     job(&mut connection);
                 }
+                drop(connection);
+                drop(owner);
             })?;
         Ok(Self {
             jobs: Some(jobs),
@@ -63,10 +70,13 @@ impl Writer {
         }
     }
 
-    /// Stops the thread once the jobs before this are done, and waits for it: its connection closes with it.
+    /// Stops the thread once the jobs before this are done, and waits for it: its connection closes with it. Closed from
+    /// its own thread, by a job that held the store's last handle, it stops once that job is done, unwaited.
     pub(crate) fn close(&mut self) {
         drop(self.jobs.take());
-        if let Some(thread) = self.thread.take() {
+        if let Some(thread) = self.thread.take()
+            && thread.thread().id() != thread::current().id()
+        {
             let _ = thread.join();
         }
     }

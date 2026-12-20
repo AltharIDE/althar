@@ -228,7 +228,10 @@ impl ReadLane {
         self.room.close();
         self.sent.close();
         drop(self.jobs.take());
-        if let Some(thread) = self.thread.take() {
+        // Closed from its own thread, by a read that held the store's last handle, it stops once that read is done.
+        if let Some(thread) = self.thread.take()
+            && thread.thread().id() != thread::current().id()
+        {
             let _ = thread.join();
         }
     }
