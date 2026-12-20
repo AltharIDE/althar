@@ -4,6 +4,29 @@
 //! app's `althar-contract` makes its calls with these); a workspace reads and checks the payload ([`validate`]), and
 //! answers it through its area's trait ([`generated::areas`], routed by [`server`]), which the runtime's protocol
 //! (`apps/runtime/crates/protocol`) serves.
+//!
+//! An area's trait has a method for each of its calls, and none of its own: a workspace that leaves one out doesn't
+//! compile.
+//!
+//! ```compile_fail
+//! use althar_wire::generated::areas::CollectionsCalls;
+//!
+//! struct Workspace;
+//! impl CollectionsCalls<()> for Workspace {}
+//! ```
+//!
+//! ```
+//! use althar_wire::generated::areas::CollectionsCalls;
+//! use althar_wire::generated::{CollectionsRead, GetCollectionsPayload};
+//! use althar_wire::{Answered, Failure};
+//!
+//! struct Workspace;
+//! impl CollectionsCalls<()> for Workspace {
+//!     async fn get_collections(&self, _: &(), _: GetCollectionsPayload) -> Answered<CollectionsRead> {
+//!         Err(Failure::die("not yet"))
+//!     }
+//! }
+//! ```
 
 #[macro_use]
 mod macros;

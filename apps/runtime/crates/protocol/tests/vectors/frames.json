@@ -1,0 +1,1228 @@
+{
+  "apiVersion": 2,
+  "scenarios": [
+    {
+      "name": "answers",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": "two",
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": "two",
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 3,
+              "tag": "OpenProject",
+              "payload": {
+                "commandId": "cmd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "grant": "g"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 3,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Fail",
+                      "error": {
+                        "_tag": "ApiError",
+                        "reason": "ApiVersionMismatch",
+                        "message": "This workspace runs a newer Althar than this one. Update this one, then connect again.",
+                        "clientVersion": 2,
+                        "runtimeVersion": 3,
+                        "code": {
+                          "_tag": "ApiVersionMismatch",
+                          "runtimeVersion": 3,
+                          "clientVersion": 2
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 4,
+              "tag": "GetMachine",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Defect",
+                "defect": "unused"
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 5,
+              "tag": "Teleport",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 5,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Die",
+                      "defect": "Unknown request tag: Teleport"
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 6,
+              "tag": "GetThread",
+              "payload": {
+                "threadId": "t",
+                "limit": 501
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 6,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Die",
+                      "defect": "Expected a value between 0 and 500\n  at [\"limit\"]"
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 7,
+              "tag": "Status",
+              "payload": {},
+              "headers": []
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 7,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Fail",
+                      "error": {
+                        "_tag": "ApiError",
+                        "reason": "ApiVersionMismatch",
+                        "message": "This client didn’t say which API version it speaks; this runtime serves version 2.",
+                        "runtimeVersion": 2,
+                        "code": {
+                          "_tag": "ApiVersionMismatch",
+                          "runtimeVersion": 2
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 8,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "1"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 8,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Fail",
+                      "error": {
+                        "_tag": "ApiError",
+                        "reason": "ApiVersionMismatch",
+                        "message": "This workspace runs a newer Althar than this one. Update this one, then connect again.",
+                        "clientVersion": 1,
+                        "runtimeVersion": 2,
+                        "code": {
+                          "_tag": "ApiVersionMismatch",
+                          "runtimeVersion": 2,
+                          "clientVersion": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 9,
+              "tag": "Status",
+              "payload": null,
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 9,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Die",
+                      "defect": "Expected object"
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 10,
+              "tag": "Status",
+              "payload": {
+                "more": 1
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 10,
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 11,
+              "tag": "AbandonTask",
+              "payload": {
+                "commandId": "cmd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "taskId": "task_1"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 11,
+                "exit": {
+                  "_tag": "Success",
+                  "value": null
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 12,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["X-Althar-Api-Version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 12,
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Ping"
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Pong"
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Ack",
+              "requestId": 77
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Interrupt",
+              "requestId": 78
+            }
+          ],
+          "then": [],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "name": "checks",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "CancelWorkerUpdate",
+              "payload": {
+                "commandId": "cmd_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "workerId": "wrk_1"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Die",
+                      "defect": "Expected a string matching the RegExp ^wrk_[a-f0-9]{32}$\n  at [\"workerId\"]"
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 2,
+              "tag": "FindProjects",
+              "payload": {
+                "named": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 2,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Die",
+                      "defect": "Expected a value with a length of at most 300\n  at [\"named\"]"
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 3,
+              "tag": "FindProjects",
+              "payload": {
+                "named": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Defect",
+                "defect": "unused"
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 4,
+              "tag": "GetThread",
+              "payload": {
+                "threadId": "t",
+                "limit": -1
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 4,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Die",
+                      "defect": "Expected a value between 0 and 500\n  at [\"limit\"]"
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "name": "interrupts",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "GetThread",
+              "payload": {
+                "threadId": "never"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Interrupt",
+              "requestId": 1
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Interrupt",
+                      "fiberId": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 2,
+              "tag": "GetThread",
+              "payload": {
+                "threadId": "never"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": "three",
+              "tag": "GetThread",
+              "payload": {
+                "threadId": "never"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [1],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 2,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Interrupt",
+                      "fiberId": 0
+                    }
+                  ]
+                }
+              }
+            ],
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": "three",
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Interrupt",
+                      "fiberId": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "name": "streams",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "Watch",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Chunk",
+                "requestId": 1,
+                "values": [
+                  {
+                    "_tag": "Changed",
+                    "cursor": 1,
+                    "log": "proj_33333333333333333333333333333333",
+                    "sequence": 1,
+                    "checkpoint": "44444444444444444444444444444444",
+                    "aggregateType": "task",
+                    "aggregateId": "task_1",
+                    "projectId": null,
+                    "threadId": null
+                  },
+                  {
+                    "_tag": "Changed",
+                    "cursor": 2,
+                    "log": "proj_33333333333333333333333333333333",
+                    "sequence": 2,
+                    "checkpoint": "44444444444444444444444444444444",
+                    "aggregateType": "task",
+                    "aggregateId": "task_2",
+                    "projectId": null,
+                    "threadId": null
+                  }
+                ]
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Ack",
+              "requestId": 1
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Chunk",
+                "requestId": 1,
+                "values": [
+                  {
+                    "_tag": "Changed",
+                    "cursor": 3,
+                    "log": "proj_33333333333333333333333333333333",
+                    "sequence": 3,
+                    "checkpoint": "44444444444444444444444444444444",
+                    "aggregateType": "task",
+                    "aggregateId": "task_3",
+                    "projectId": null,
+                    "threadId": null
+                  }
+                ]
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Ack",
+              "requestId": 1
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Success",
+                  "value": null
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 2,
+              "tag": "Watch",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Chunk",
+                "requestId": 2,
+                "values": [
+                  {
+                    "_tag": "Changed",
+                    "cursor": 1,
+                    "log": "proj_33333333333333333333333333333333",
+                    "sequence": 1,
+                    "checkpoint": "44444444444444444444444444444444",
+                    "aggregateType": "task",
+                    "aggregateId": "task_1",
+                    "projectId": null,
+                    "threadId": null
+                  },
+                  {
+                    "_tag": "Changed",
+                    "cursor": 2,
+                    "log": "proj_33333333333333333333333333333333",
+                    "sequence": 2,
+                    "checkpoint": "44444444444444444444444444444444",
+                    "aggregateType": "task",
+                    "aggregateId": "task_2",
+                    "projectId": null,
+                    "threadId": null
+                  }
+                ]
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Interrupt",
+              "requestId": 2
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 2,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Interrupt",
+                      "fiberId": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Ack",
+              "requestId": 2
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 3,
+              "tag": "WatchLive",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Defect",
+                "defect": "unused"
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 4,
+              "tag": "WatchAttention",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 4,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Fail",
+                      "error": {
+                        "_tag": "ApiError",
+                        "reason": "ApiVersionMismatch",
+                        "message": "This workspace runs a newer Althar than this one. Update this one, then connect again.",
+                        "clientVersion": 2,
+                        "runtimeVersion": 3,
+                        "code": {
+                          "_tag": "ApiVersionMismatch",
+                          "runtimeVersion": 3,
+                          "clientVersion": 2
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "name": "eof",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "GetThread",
+              "payload": {
+                "threadId": "never"
+              },
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Eof"
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 2,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Ping"
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Pong"
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Interrupt",
+              "requestId": 1
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Failure",
+                  "cause": [
+                    {
+                      "_tag": "Interrupt",
+                      "fiberId": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 3,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 3,
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        }
+      ]
+    },
+    {
+      "name": "not the protocol: no envelope",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [
+            [
+              1,
+              {
+                "_tag": "Exit",
+                "requestId": 1,
+                "exit": {
+                  "_tag": "Success",
+                  "value": {
+                    "apiVersion": 2,
+                    "appVersion": "vectors",
+                    "agents": []
+                  }
+                }
+              }
+            ]
+          ],
+          "closed": false
+        },
+        {
+          "send": {
+            "_tag": "Ping"
+          },
+          "then": [],
+          "closed": true
+        }
+      ]
+    },
+    {
+      "name": "not the protocol: a negative id",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": -1,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version", "2"]]
+            }
+          ],
+          "then": [],
+          "closed": true
+        }
+      ]
+    },
+    {
+      "name": "not the protocol: a message it has not",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Teleport"
+            }
+          ],
+          "then": [],
+          "closed": true
+        }
+      ]
+    },
+    {
+      "name": "not the protocol: a header that is no pair",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [
+            0,
+            {
+              "_tag": "Request",
+              "id": 1,
+              "tag": "Status",
+              "payload": {},
+              "headers": [["x-althar-api-version"]]
+            }
+          ],
+          "then": [],
+          "closed": true
+        }
+      ]
+    },
+    {
+      "name": "not the protocol: a close with more",
+      "ready": [[0]],
+      "steps": [
+        {
+          "send": [1, {}],
+          "then": [],
+          "closed": true
+        }
+      ]
+    }
+  ]
+}

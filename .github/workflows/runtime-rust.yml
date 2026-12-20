@@ -1,0 +1,76 @@
+name: runtime-rust
+
+# The runtime's crates in Rust, in the repository's root workspace (docs/plans/native/runtime.md): the wire
+# (packages/contracts/rust, althar-wire) and the runtime's protocol (apps/runtime/crates/protocol), formatted, linted and
+# tested, the protocol's among them held to what Effect's RPC server says frame by frame and to the call-authority
+# table, by vectors the TypeScript runtime writes (packages/runtime/tests/api/clients/rpcFrames.test.ts and
+# callAuthority.test.ts, which run here too, holding the TypeScript to the same files). Then the contract's clients
+# against the Rust protocol's contract server: the TypeScript one, clientProtocol over streamPort
+# (packages/transport-node/tests/stream/rustServer.test.ts), and the native app's (its contract crate's server.rs).
+# Whether the Rust is what the generator writes from api.schema.json is the contract's check (`bun run check` in
+# packages/contracts), in harness.yml.
+on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/runtime/**'
+      - 'packages/contracts/**'
+      - 'packages/transport-node/src/**'
+      - 'packages/transport-node/tests/stream/rustServer.test.ts'
+      - 'packages/runtime/src/store/instance/clientContext.ts'
+      - 'packages/runtime/tests/api/clients/callAuthority.test.ts'
+      - 'packages/runtime/tests/api/clients/rpcFrames.test.ts'
+      - 'apps/native/crates/contract/**'
+      - '.github/workflows/runtime-rust.yml'
+      - '.bun-version'
+      - '.node-version'
+      - 'bun.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Rust runtime crates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p althar-wire -p althar-protocol --all-targets -- -D warnings
+      - run: cargo test --locked -p althar-wire -p althar-protocol
+      - run: cargo build --locked -p althar-protocol --example contract_server
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - name: The vectors are what the TypeScript runtime says
+        working-directory: packages/runtime
+        run: bunx vitest run tests/api/clients/callAuthority.test.ts tests/api/clients/rpcFrames.test.ts --maxWorkers=1
+      - name: The TypeScript client on the Rust protocol
+        working-directory: packages/transport-node
+        env:
+          ALTHAR_RUST_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
+        run: bunx vitest run tests/stream/rustServer.test.ts --maxWorkers=1
+      # Not --locked: the native workspace's lock names crates of the window's that this tree may not have yet, which
+      # cargo drops as it reads it. native.yml holds the lock itself.
+      - name: The native client on the Rust protocol
+        working-directory: apps/native
+        env:
+          ALTHAR_CONTRACT_SERVER: ${{ github.workspace }}/target/debug/examples/contract_server
+        run: cargo test -p althar-contract --test server

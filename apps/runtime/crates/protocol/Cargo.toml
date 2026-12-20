@@ -17,5 +17,4 @@ serde_json = { version = "=1.0.154", features = ["float_roundtrip", "unbounded_d
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
-tempfile = "=3.27.0"
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "test-util", "time"] }

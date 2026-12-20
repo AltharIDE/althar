@@ -29,7 +29,6 @@ dependencies = [
  "althar-wire",
  "futures-core",
  "serde_json",
- "tempfile",
  "tokio",
 ]
 

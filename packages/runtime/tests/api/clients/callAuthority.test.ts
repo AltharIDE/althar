@@ -1,6 +1,12 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import {
   Api,
   API_CALLS,
+  API_VERSION_HEADER,
+  ApiError,
+  apiVersionRefusal,
   type ClientIdentity,
   hereOnly,
   ownClientsOnly,
@@ -10,8 +16,10 @@ import {
   socketCanCall,
 } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
+import { Schema } from 'effect'
+import { Headers } from 'effect/http'
 
-import { refusedBy } from '../../../src/store/instance/clientContext'
+import { refusalOf, refusedBy } from '../../../src/store/instance/clientContext'
 
 /*
  * Every call of the API against every kind of client, as the runtime's middleware holds it (`refusedBy`): what each may
@@ -78,5 +86,71 @@ describe("each call's authority", () => {
   it("takes nothing only the person's own may make from a client of another person", () => {
     const stranger = { ...client('paired_device', 'dev_window'), actorId: 'act_someone' }
     for (const [tag, refused] of refusals(stranger)) if (ownClientsOnly(tag)) assert.strictEqual(refused, 'admin', tag)
+  })
+})
+
+/*
+ * The same table as vectors, which the Rust runtime's protocol runs too (apps/runtime/crates/protocol/tests/vectors.rs):
+ * each kind of client, and the rule that refuses it each call it may not make; the error each rule refuses with; and the
+ * refusal of a request by the API version its headers say, as Effect's server reads them. ALTHAR_WRITE_VECTORS=1 writes
+ * the file; otherwise it is held to what the runtime does now.
+ */
+const VECTORS = join(import.meta.dirname, '../../../../../apps/runtime/crates/protocol/tests/vectors/callAuthority.json')
+const encoded = (error: ApiError | undefined) => (error === undefined ? null : Schema.encodeSync(Schema.toCodecJson(ApiError))(error))
+const kinds: ReadonlyArray<{ readonly name: string; readonly identity: ClientIdentity; readonly listener: boolean }> = [
+  { name: 'window', identity: client('window'), listener: true },
+  { name: 'internal', identity: client('internal'), listener: true },
+  { name: 'paired window', identity: client('paired_device', 'dev_window'), listener: true },
+  { name: 'paired window, on a listener that takes no admin call', identity: client('paired_device', 'dev_window'), listener: false },
+  { name: 'socket here', identity: client('socket'), listener: true },
+  { name: 'socket here, on a listener that takes no admin call', identity: client('socket'), listener: false },
+  { name: 'socket from another computer', identity: client('socket', 'dev_phone'), listener: true },
+  {
+    name: "another person's paired window",
+    identity: { ...client('paired_device', 'dev_window'), actorId: 'act_someone' },
+    listener: true,
+  },
+]
+const HEADERS: ReadonlyArray<ReadonlyArray<readonly [string, string]>> = [
+  [],
+  [[API_VERSION_HEADER, '2']],
+  [[API_VERSION_HEADER, '02']],
+  [['X-Althar-Api-Version', '2']],
+  [[API_VERSION_HEADER, '1']],
+  [[API_VERSION_HEADER, '3']],
+  [[API_VERSION_HEADER, '2.0']],
+  [[API_VERSION_HEADER, ' 2']],
+  [[API_VERSION_HEADER, '']],
+  [[API_VERSION_HEADER, 'two']],
+  [
+    [API_VERSION_HEADER, '2'],
+    [API_VERSION_HEADER, '2'],
+  ],
+  [['x-althar-lane', 'background']],
+]
+const vectors = () => ({
+  workspace,
+  clients: kinds.map(({ name, identity, listener }) => ({
+    name,
+    identity,
+    listener,
+    refused: Object.fromEntries([...refusals(identity, listener)].filter(([, refused]) => refused !== undefined)),
+  })),
+  calls: [...API_CALLS].toSorted(),
+  errors: Object.fromEntries(
+    (['socket', 'here', 'admin'] as const).map((refused) => [refused, encoded(refusalOf(refused, 'OpenInEditor'))]),
+  ),
+  versions: HEADERS.map((headers) => ({ headers, refusal: encoded(apiVersionRefusal(Headers.fromInput(headers))) })),
+})
+
+describe("each call's authority, as vectors", () => {
+  it('is what the Rust protocol is held to', () => {
+    const now = vectors()
+    if (process.env.ALTHAR_WRITE_VECTORS === '1') writeFileSync(VECTORS, `${JSON.stringify(now, null, 2)}\n`)
+    assert.deepStrictEqual(
+      JSON.parse(readFileSync(VECTORS, 'utf8')),
+      JSON.parse(JSON.stringify(now)),
+      'Run this test with ALTHAR_WRITE_VECTORS=1 to write the vectors again, and review their diff.',
+    )
   })
 })

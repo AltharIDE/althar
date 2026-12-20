@@ -25,7 +25,7 @@ import { Instance } from '../store/instance/instance'
 import { Nudges } from '../read/host/nudges'
 import { ApiCommands } from './clients/apiCommands'
 import { ClientIdentities } from './clients/identities'
-import { AdminListener, CurrentClient, refusedBy, senderOf } from '../store/instance/clientContext'
+import { AdminListener, CurrentClient, refusalOf, refusedBy, senderOf } from '../store/instance/clientContext'
 import type { DecisionSender } from '../store/records/envelope'
 import { UsageData } from '../read/usage/usageData'
 import { Queries } from '../read/queries/queries'
@@ -144,9 +144,6 @@ export const handlers = apiLayer(
   }),
 )
 
-/** What a call only the person's own clients may make answers another with (`AdminOnly`). */
-const notAdmin = () => Effect.fail(codedError({ _tag: 'Forbidden', why: 'admin' }))
-
 /** How many reads nobody waits on run at once (`BACKGROUND`): a few, so a press always finds the thread all but free. */
 export const BEHIND_AT_ONCE = 2
 
@@ -251,11 +248,9 @@ export const connection = (
               yield* identities.check(identity)
               // Each call's rules, as the contract declares them on it (`packages/contracts/src/api/rpc.ts`).
               const refused = refusedBy(rpc.annotations, identity, instance, listener)
-              if (refused === 'socket') return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
-              // This computer's own, asked from another: as a window there refuses it before it goes (`refusedHere`).
-              if (refused === 'here') return yield* codedError({ _tag: 'WorkspaceKeeps', call: rpc._tag }, { detail: rpc._tag })
+              if (refused === 'socket' || refused === 'here') return yield* refusalOf(refused, rpc._tag)
               // Refused as the call's own failure, so a command's receipt keeps it as before.
-              const allowed = refused === 'admin' ? notAdmin() : effect
+              const allowed = refused === 'admin' ? Effect.fail(refusalOf(refused, rpc._tag)) : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
               const lane = allowed.pipe(
                 Effect.provideService(Foreground, !background),

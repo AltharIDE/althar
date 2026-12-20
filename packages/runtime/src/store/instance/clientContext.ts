@@ -1,4 +1,4 @@
-import { AdminOnly, HereOnly, SocketAllowed, type ClientIdentity, type MessageSender } from '@althar/contracts'
+import { AdminOnly, type ApiError, codedError, HereOnly, SocketAllowed, type ClientIdentity, type MessageSender } from '@althar/contracts'
 import { Context } from 'effect'
 
 /** Authenticated ingress supplies this context; RPC payloads never do. Undefined only for in-process runtime work. */
@@ -44,3 +44,15 @@ export const refusedBy = (
 /** Who a client's messages and answers are from, as its identity says: a paired device, by its device, or its role. */
 export const senderOf = (identity: ClientIdentity): MessageSender =>
   identity.role === 'paired_device' ? { kind: 'paired_device', deviceId: identity.deviceId } : { kind: identity.role }
+
+/**
+ * The error a call's rule refuses a client it with (`refusedBy`): what the runtime's middleware answers, and the Rust
+ * runtime's protocol too (`apps/runtime/crates/protocol/tests/vectors/callAuthority.json` holds the two to it).
+ */
+export const refusalOf = (refused: 'socket' | 'here' | 'admin', tag: string): ApiError =>
+  refused === 'socket'
+    ? codedError({ _tag: 'PersonRequired', why: 'socket' })
+    : refused === 'here'
+      ? // This computer's own, asked from another: as a window there refuses it before it goes (`refusedHere`).
+        codedError({ _tag: 'WorkspaceKeeps', call: tag }, { detail: tag })
+      : codedError({ _tag: 'Forbidden', why: 'admin' })

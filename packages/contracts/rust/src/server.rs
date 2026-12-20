@@ -133,10 +133,14 @@ where
     }
 }
 
-/// A call a server knows but doesn't answer, as a test's server leaves every call it doesn't use: it dies, a stream as
-/// it starts, as `Effect.die('unused')` and `Stream.die('unused')` do. `None` for a name the API doesn't have.
-pub fn unanswered(tag: &str) -> Option<Routed> {
+/// A call a server knows but doesn't answer, as a test's server leaves every call it doesn't use: its payload read and
+/// checked as any call's is, then it dies, a stream as it starts, as `Effect.die('unused')` and `Stream.die('unused')`
+/// do. `None` for a name the API doesn't have.
+pub fn unanswered(tag: &str, payload: Value) -> Option<Routed> {
     let rules = rules(tag)?;
+    if let Err(why) = crate::generated::areas::check(tag, payload)? {
+        return Some(Routed::Refused(why));
+    }
     Some(if rules.kind == CallKind::Stream {
         Routed::Stream(Box::pin(Died(Some(Failure::die("unused")))))
     } else {

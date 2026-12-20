@@ -948,10 +948,13 @@ const validation = (ty: Ty, value: string, depth: number): Array<string> => {
 }
 
 /** A struct's or a union's check, for one a payload reaches: what each field or member holds, each failure said where. */
+/** A struct's JSON is an object, as Effect's schema says where a payload isn't one. */
+const ADMITS_OBJECT =
+  '    fn admits(json: &Value) -> Result<(), Invalid> {\n        if json.is_object() {\n            Ok(())\n        } else {\n            Err(Invalid::new("Expected object"))\n        }\n    }\n\n'
 const emitValidate = (type: Named): string | undefined => {
   if (type.kind === 'alias') return undefined
-  const head = `impl Validate for ${type.name} {`
-  if (!needs({ t: 'named', name: type.name })) return `${head}\n    fn validate(&self) -> Result<(), Invalid> {\n        Ok(())\n    }\n}`
+  const head = `impl Validate for ${type.name} {\n${type.kind === 'struct' ? ADMITS_OBJECT : ''}`
+  if (!needs({ t: 'named', name: type.name })) return `${head}    fn validate(&self) -> Result<(), Invalid> {\n        Ok(())\n    }\n}`
   const lines: Array<string> = []
   if (type.kind === 'struct') {
     for (const field of type.fields) {
@@ -980,8 +983,8 @@ const emitValidate = (type: Named): string | undefined => {
       lines.push(`    ${type.name}::${unknown}(_) => Ok(()),`)
     }
     lines.push('}')
-  } else return `${head}\n    fn validate(&self) -> Result<(), Invalid> {\n        Ok(())\n    }\n}`
-  return `${head}\n    fn validate(&self) -> Result<(), Invalid> {\n${indent(lines, '        ').join('\n')}\n    }\n}`
+  } else return `${head}    fn validate(&self) -> Result<(), Invalid> {\n        Ok(())\n    }\n}`
+  return `${head}    fn validate(&self) -> Result<(), Invalid> {\n${indent(lines, '        ').join('\n')}\n    }\n}`
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1146,7 +1149,8 @@ use serde_json::Value;
 
 #[allow(unused_imports)]
 use super::*;
-use crate::server::{Answered, Routed, answer, stream};
+use crate::rpc::{Call, StreamCall};
+use crate::server::{Answered, Routed, answer, decode, stream};
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
 
@@ -1184,6 +1188,15 @@ pub fn route<Cx: Send + Sync + 'static, H: Api<Cx> + 'static>(
     let (handler, cx) = (handler.clone(), cx.clone());
     Some(match tag {
 ${calls.map(routeOf).join('\n')}
+        _ => return None,
+    })
+}
+
+/// A call's payload read and checked, as \`route\` reads it before its method: why, where it doesn't. \`None\` for a name
+/// the API doesn't have.
+pub fn check(tag: &str, payload: Value) -> Option<Result<(), String>> {
+    Some(match tag {
+${calls.map((call) => `        ${quote(call.tag)} => decode::<<calls::${typeName(call.tag)} as ${call.rpc.kind === 'stream' ? 'StreamCall' : 'Call'}>::Payload>(payload).map(drop),`).join('\n')}
         _ => return None,
     })
 }

@@ -175,6 +175,14 @@ pub struct WriteLaunchPreviewSocketPayload {
 }
 
 impl Validate for WriteLaunchPreviewSocketPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("data", || {
             let value = &self.data;
@@ -201,6 +209,14 @@ pub struct WriteTerminalPayload {
 }
 
 impl Validate for WriteTerminalPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("data", || {
             let value = &self.data;

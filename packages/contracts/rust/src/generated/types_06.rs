@@ -44,6 +44,14 @@ pub struct PushBranchPayload {
 }
 
 impl Validate for PushBranchPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -60,6 +68,14 @@ pub struct PushBranchPayloadHead {
 }
 
 impl Validate for PushBranchPayloadHead {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -88,6 +104,14 @@ pub struct PushFromWorkerPayload {
 }
 
 impl Validate for PushFromWorkerPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -106,6 +130,14 @@ pub struct PushHerePayload {
 }
 
 impl Validate for PushHerePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -127,6 +159,14 @@ pub struct PushPayload {
 }
 
 impl Validate for PushPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -201,6 +241,14 @@ pub struct PutCloudEndingAsidePayload {
 }
 
 impl Validate for PutCloudEndingAsidePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -334,6 +382,14 @@ pub struct QuotedLine {
 }
 
 impl Validate for QuotedLine {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("text", || {
             let value = &self.text;
@@ -371,6 +427,14 @@ pub struct ReadBackgroundOutputPayload {
 }
 
 impl Validate for ReadBackgroundOutputPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -392,6 +456,14 @@ pub struct ReadCanvasPiecePayload {
 }
 
 impl Validate for ReadCanvasPiecePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("length", || {
             let value = &self.length;
@@ -424,6 +496,14 @@ pub struct ReadCanvasTextPayload {
 }
 
 impl Validate for ReadCanvasTextPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -447,6 +527,14 @@ pub struct ReadCodePayload {
 }
 
 impl Validate for ReadCodePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("line", || {
             let value = &self.line;
@@ -471,6 +559,14 @@ pub struct ReadDocumentPayload {
 }
 
 impl Validate for ReadDocumentPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -494,6 +590,14 @@ pub struct ReadFilePiecePayload {
 }
 
 impl Validate for ReadFilePiecePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("length", || {
             let value = &self.length;
@@ -519,6 +623,14 @@ pub struct ReadFolderPayload {
 }
 
 impl Validate for ReadFolderPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -535,6 +647,14 @@ pub struct ReadHostReachPayload {
 }
 
 impl Validate for ReadHostReachPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -550,6 +670,14 @@ pub struct ReadLaunchOutputPayload {
 }
 
 impl Validate for ReadLaunchOutputPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -569,6 +697,14 @@ pub struct ReadLaunchPreviewPayload {
 }
 
 impl Validate for ReadLaunchPreviewPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("path", || {
             let value = &self.path;
@@ -603,6 +739,14 @@ pub struct ReadLaunchPreviewSocketPayload {
 }
 
 impl Validate for ReadLaunchPreviewSocketPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("socket", || {
             let value = &self.socket;
@@ -626,6 +770,14 @@ pub struct ReadOutputPayload {
 }
 
 impl Validate for ReadOutputPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -641,6 +793,14 @@ pub struct ReadPicturePayload {
 }
 
 impl Validate for ReadPicturePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -660,6 +820,14 @@ pub struct ReadTablePayload {
 }
 
 impl Validate for ReadTablePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("after", || {
             let value = &self.after;
@@ -689,6 +857,14 @@ pub struct ReadWorkerFilePayload {
 }
 
 impl Validate for ReadWorkerFilePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("folderId", || {
             let value = &self.folder_id;
@@ -730,6 +906,14 @@ pub struct ReadWorkerSnapshotChunkPayload {
 }
 
 impl Validate for ReadWorkerSnapshotChunkPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("folderId", || {
             let value = &self.folder_id;
@@ -763,6 +947,14 @@ pub struct RefreshTaskPayload {
 }
 
 impl Validate for RefreshTaskPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -783,6 +975,14 @@ pub struct RegisterClientDevicePayload {
 }
 
 impl Validate for RegisterClientDevicePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("name", || {
             let value = &self.name;
@@ -895,6 +1095,14 @@ pub struct ReleaseWorkerSnapshotPayload {
 }
 
 impl Validate for ReleaseWorkerSnapshotPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("id", || {
             let value = &self.id;
@@ -920,6 +1128,14 @@ pub struct RemoveAccountPayload {
 }
 
 impl Validate for RemoveAccountPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -938,6 +1154,14 @@ pub struct RemoveAcpConnectionPayload {
 }
 
 impl Validate for RemoveAcpConnectionPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -958,6 +1182,14 @@ pub struct RemoveCloudPasskeyPayload {
 }
 
 impl Validate for RemoveCloudPasskeyPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -974,6 +1206,14 @@ pub struct RemoveCloudPicturePayload {
 }
 
 impl Validate for RemoveCloudPicturePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -991,6 +1231,14 @@ pub struct RemovePresetPayload {
 }
 
 impl Validate for RemovePresetPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1009,6 +1257,14 @@ pub struct RemoveProjectPayload {
 }
 
 impl Validate for RemoveProjectPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1026,6 +1282,14 @@ pub struct RemoveServerPayload {
 }
 
 impl Validate for RemoveServerPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1045,6 +1309,14 @@ pub struct RemoveTaskFolderPayload {
 }
 
 impl Validate for RemoveTaskFolderPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("seen", || {
             let value = &self.seen;
@@ -1070,6 +1342,14 @@ pub struct RemoveWorkerPayload {
 }
 
 impl Validate for RemoveWorkerPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("workerId", || {
             let value = &self.worker_id;
@@ -1094,6 +1374,14 @@ pub struct RenameAccountPayload {
 }
 
 impl Validate for RenameAccountPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1113,6 +1401,14 @@ pub struct RenameProjectPayload {
 }
 
 impl Validate for RenameProjectPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1132,6 +1428,14 @@ pub struct RenameTaskPayload {
 }
 
 impl Validate for RenameTaskPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1150,6 +1454,14 @@ pub struct ReopenTaskPayload {
 }
 
 impl Validate for ReopenTaskPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1172,6 +1484,14 @@ pub struct ReplacePullRequestPayload {
 }
 
 impl Validate for ReplacePullRequestPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1189,6 +1509,14 @@ pub struct ReportUnreachedPayload {
 }
 
 impl Validate for ReportUnreachedPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("at", || {
             let value = &self.at;
@@ -1244,6 +1572,14 @@ pub struct RepositoryFilesSetting {
 }
 
 impl Validate for RepositoryFilesSetting {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1295,6 +1631,14 @@ pub struct RepositoryOwner {
 }
 
 impl Validate for RepositoryOwner {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1361,6 +1705,14 @@ pub struct RepositorySetup {
 }
 
 impl Validate for RepositorySetup {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1378,6 +1730,14 @@ pub struct ResetPresetPayload {
 }
 
 impl Validate for ResetPresetPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1395,6 +1755,14 @@ pub struct ResizeTerminalPayload {
 }
 
 impl Validate for ResizeTerminalPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("cols", || {
             let value = &self.cols;
@@ -1423,6 +1791,14 @@ pub struct ResolveConflictsNowPayload {
 }
 
 impl Validate for ResolveConflictsNowPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1447,6 +1823,14 @@ pub struct ResumeTaskPayload {
 }
 
 impl Validate for ResumeTaskPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1654,6 +2038,14 @@ pub struct RevokeClientDevicePayload {
 }
 
 impl Validate for RevokeClientDevicePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1672,6 +2064,14 @@ pub struct RevokeConnectionDevicePayload {
 }
 
 impl Validate for RevokeConnectionDevicePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1689,6 +2089,14 @@ pub struct RollBackSkillPayload {
 }
 
 impl Validate for RollBackSkillPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1708,6 +2116,14 @@ pub struct RouteShipPayload {
 }
 
 impl Validate for RouteShipPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1749,6 +2165,14 @@ pub struct RunAutomationNowPayload {
 }
 
 impl Validate for RunAutomationNowPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("revision", || {
             let value = &self.revision;
@@ -1776,6 +2200,14 @@ pub struct RunItPayload {
 }
 
 impl Validate for RunItPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1912,6 +2344,14 @@ pub struct RunProjectPayload {
 }
 
 impl Validate for RunProjectPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1952,6 +2392,14 @@ pub struct SandboxEdits {
 }
 
 impl Validate for SandboxEdits {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -1990,6 +2438,14 @@ pub struct SaveAcpConnectionPayload {
 }
 
 impl Validate for SaveAcpConnectionPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("connection", || {
             let value = &self.connection;
@@ -2020,6 +2476,14 @@ pub struct SaveCanvasPayload {
 }
 
 impl Validate for SaveCanvasPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2045,6 +2509,14 @@ pub struct SavePresetPayload {
 }
 
 impl Validate for SavePresetPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2072,6 +2544,14 @@ pub struct SayPresencePayload {
 }
 
 impl Validate for SayPresencePayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2145,6 +2625,14 @@ pub struct ScheduleBranchChecksFailed {
 }
 
 impl Validate for ScheduleBranchChecksFailed {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2160,6 +2648,14 @@ pub struct ScheduleBranchPushed {
 }
 
 impl Validate for ScheduleBranchPushed {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2175,6 +2671,14 @@ pub struct ScheduleChangesRequested {
 }
 
 impl Validate for ScheduleChangesRequested {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2190,6 +2694,14 @@ pub struct ScheduleChecksFailed {
 }
 
 impl Validate for ScheduleChecksFailed {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2208,6 +2720,14 @@ pub struct ScheduleCloudDeletionPayload {
 }
 
 impl Validate for ScheduleCloudDeletionPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2234,6 +2754,14 @@ pub struct ScheduleHour {
 }
 
 impl Validate for ScheduleHour {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("minute", || {
             let value = &self.minute;
@@ -2254,6 +2782,14 @@ pub struct ScheduleIssueAssigned {
 }
 
 impl Validate for ScheduleIssueAssigned {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2270,6 +2806,14 @@ pub struct ScheduleIssueLabeled {
 }
 
 impl Validate for ScheduleIssueLabeled {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("label", || {
             let value = &self.label;
@@ -2290,6 +2834,14 @@ pub struct ScheduleIssueOpened {
 }
 
 impl Validate for ScheduleIssueOpened {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2305,6 +2857,14 @@ pub struct ScheduleMentioned {
 }
 
 impl Validate for ScheduleMentioned {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2320,6 +2880,14 @@ pub struct SchedulePullRequestApproved {
 }
 
 impl Validate for SchedulePullRequestApproved {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2335,6 +2903,14 @@ pub struct SchedulePullRequestClosed {
 }
 
 impl Validate for SchedulePullRequestClosed {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2350,6 +2926,14 @@ pub struct SchedulePullRequestCommented {
 }
 
 impl Validate for SchedulePullRequestCommented {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2365,6 +2949,14 @@ pub struct SchedulePullRequestConflicted {
 }
 
 impl Validate for SchedulePullRequestConflicted {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2380,6 +2972,14 @@ pub struct SchedulePullRequestMerged {
 }
 
 impl Validate for SchedulePullRequestMerged {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2395,6 +2995,14 @@ pub struct SchedulePullRequestOpened {
 }
 
 impl Validate for SchedulePullRequestOpened {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2410,6 +3018,14 @@ pub struct SchedulePullRequestPushed {
 }
 
 impl Validate for SchedulePullRequestPushed {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2425,6 +3041,14 @@ pub struct ScheduleReviewRequested {
 }
 
 impl Validate for ScheduleReviewRequested {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2523,6 +3147,14 @@ pub struct SearchTasksPayload {
 }
 
 impl Validate for SearchTasksPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("limit", || {
             let value = &self.limit;
@@ -2554,6 +3186,14 @@ pub struct SeeCanvasPayload {
 }
 
 impl Validate for SeeCanvasPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2572,6 +3212,14 @@ pub struct SeeTaskPayload {
 }
 
 impl Validate for SeeTaskPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2602,6 +3250,14 @@ pub struct SendPayload {
 }
 
 impl Validate for SendPayload {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         check::at("canvasComments", || {
             let value = &self.canvas_comments;
@@ -2653,6 +3309,14 @@ pub struct SentCanvasComment {
 }
 
 impl Validate for SentCanvasComment {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2682,6 +3346,14 @@ pub struct SentFileGrant {
 }
 
 impl Validate for SentFileGrant {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2697,6 +3369,14 @@ pub struct SentFileKept {
 }
 
 impl Validate for SentFileKept {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2730,6 +3410,14 @@ pub struct SentImageData {
 }
 
 impl Validate for SentImageData {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
@@ -2746,6 +3434,14 @@ pub struct SentImageDigest {
 }
 
 impl Validate for SentImageDigest {
+    fn admits(json: &Value) -> Result<(), Invalid> {
+        if json.is_object() {
+            Ok(())
+        } else {
+            Err(Invalid::new("Expected object"))
+        }
+    }
+
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }

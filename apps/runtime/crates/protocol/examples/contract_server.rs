@@ -121,7 +121,7 @@ impl Router<Caller> for ContractServer {
                     stopped,
                 }))
             }
-            _ => unanswered(tag),
+            _ => unanswered(tag, payload),
         }
     }
 }
