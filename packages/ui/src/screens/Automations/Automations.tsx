@@ -3,7 +3,7 @@ import { type ReactNode, useId } from 'react'
 import { type Words, words } from '@althar/words'
 
 import { inOrder } from '../../lib/dom/inOrder'
-import { Icon, type IconName } from '../../foundations/Icon/Icon'
+import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/dom/cx'
 import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
@@ -12,26 +12,28 @@ import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Problem } from '../../primitives/Problem/Problem'
 import { Menu, MenuItem } from '../../primitives/Menu/Menu'
-import { AutomationChip, type AutomationRunMark, type AutomationTone, type AutomationTrigger, RunMarks } from './Marks'
+import { AutomationChip, type AutomationRunMark, type AutomationTone, type AutomationTrigger, RunMarks, TRIGGER_MARKS } from './Marks'
 import s from './Automations.module.css'
 
 export type { AutomationRunMark, AutomationTone, AutomationTrigger } from './Marks'
 
 /*
  * A project's Automations tab, a view of its own beside the board: work
- * that starts by itself, on a schedule. A head with the way to make one and
- * to pause them all, then the automations as cards, one column down the
- * middle of the project's ground. The one that paused itself comes first,
- * violet, saying why in place of its prompt; one the person paused is
- * quiet. Each card says when it runs and where it stands, two lines of its
- * prompt, and its last seven runs as marks with what the last one did; the
- * whole card opens the automation as its own page (AutomationPage). Making
- * one is asking the coordinator, or New automation: no form opens in the
- * list. With none yet, the tab says what they are for and offers a few to
- * start from, each opening a new one filled in, with New automation for a
- * blank one. While there are too few to fill a row, the same starters fill
- * out the rest of it beside the cards, dashed and quiet. Once all are paused,
- * a band under the head says so with Resume all, and every card is quiet.
+ * that starts by itself, at a time or as something happens. A head with the
+ * way to make one and to pause them all, then the automations as cards, one
+ * list down the middle of the project's ground, in the order they are given.
+ * The one that paused itself comes first, violet, saying why in place of its
+ * prompt; one the person paused is quiet. Each card's chip marks what starts
+ * it (a clock, a pull request, the branch, an issue); it says when it runs
+ * and where it stands, two lines of its prompt, and its last seven runs as
+ * marks with what the last one did; the whole card opens the automation as
+ * its own page (AutomationPage). Making one is asking the coordinator, or
+ * New automation: no form opens in the list. With none yet, the tab says
+ * what they are for and offers a few to start from, each opening a new one
+ * filled in, with New automation for a blank one. While there are too few to
+ * fill a row, the same starters fill out the rest of it beside the cards,
+ * dashed and quiet. Once all are paused, a band under the head says so with
+ * Resume all, and every card is quiet.
  */
 
 export interface AutomationsText extends Omit<Words['kit']['screens']['automations'], 'empty'> {
@@ -49,7 +51,7 @@ export interface AutomationTile {
   name: string
   /** When it runs, in words: Every weekday at 9:00. */
   when: string
-  /** What starts it: a time, or pull requests as they come in, each its own group. */
+  /** What starts it, as its chip marks it: a time where unsaid. */
   trigger?: AutomationTrigger
   /** Where it stands, in a few words, at its right: Next tomorrow 9:00, Running since 9:21, Paused itself. */
   standing: string
@@ -164,26 +166,16 @@ function Paused({ onResume, t }: { onResume?: () => void; t: AutomationsText }) 
 /** A row's worth: the cards a row holds at its widest, and so how many make one whole. */
 const ROW = 3
 
-/** Their groups, in order: those on a schedule, then those that run as pull requests come in. */
-const GROUPS: readonly AutomationTrigger[] = ['time', 'pullRequests']
-
-/** What starts it, as its starter shows it. */
-const MARK = { time: 'clock', pullRequests: 'pr' } as const satisfies Record<AutomationTrigger, IconName>
-
 /**
  * While the person's own don't fill a row, the starters fill out the rest of it, dashed and quiet beside the cards, each
- * one press from a new one filled in: those of the kind of the group they sit in. One already made from a starter, by
- * its name, isn't offered again.
+ * one press from a new one filled in. One already made from a starter, by its name, isn't offered again.
  */
 function Ideas({
   automations,
-  trigger,
   starters,
   onNew,
 }: {
   automations: readonly AutomationTile[]
-  /** What starts those of the group they sit in. */
-  trigger: AutomationTrigger
   starters: readonly AutomationStarter[]
   onNew: (starter?: string) => void
 }) {
@@ -193,7 +185,7 @@ function Ideas({
   return (
     <>
       {starters
-        .filter((one) => (one.trigger ?? 'time') === trigger && !made.has(one.name))
+        .filter((one) => !made.has(one.name))
         .slice(0, room)
         .map((one) => (
           <button key={one.id} type="button" className={s.idea} onClick={() => onNew(one.id)}>
@@ -204,7 +196,7 @@ function Ideas({
               <span className={s.ideaName}>{one.name}</span>
             </span>
             <span className={s.ideaWhen}>
-              <Icon name={MARK[one.trigger ?? 'time']} size={11} />
+              <Icon name={TRIGGER_MARKS[one.trigger ?? 'time']} size={11} />
               {one.when}
             </span>
             <span className={s.ideaPrompt}>{one.prompt}</span>
@@ -241,7 +233,7 @@ function NoneYet({
       </div>
       {starters.length > 0 && onNew !== undefined && (
         <>
-          <Heading level={below(level)} className={s.groupHead}>
+          <Heading level={below(level)} className={s.startersHead}>
             {t.starters}
           </Heading>
           <ul className={s.starters}>
@@ -250,7 +242,7 @@ function NoneYet({
                 <button type="button" className={s.starter} onClick={() => onNew(one.id)}>
                   <span className={s.starterName}>{one.name}</span>
                   <span className={s.starterWhen}>
-                    <Icon name={MARK[one.trigger ?? 'time']} size={12} />
+                    <Icon name={TRIGGER_MARKS[one.trigger ?? 'time']} size={12} />
                     {one.when}
                   </span>
                   <span className={s.starterPrompt}>{one.prompt}</span>
@@ -327,24 +319,12 @@ export function Automations({
         {none ? (
           <NoneYet starters={starters} level={below(headingLevel)} t={t} {...(onNew === undefined ? {} : { onNew })} />
         ) : (
-          GROUPS.map((trigger) => ({ trigger, ones: automations.filter((one) => (one.trigger ?? 'time') === trigger) }))
-            .filter((group) => group.ones.length > 0)
-            .map(({ trigger, ones }, i, shown) => (
-              <section key={trigger} className={s.group} aria-label={t.groups[trigger]}>
-                <Heading level={below(headingLevel)} className={s.groupHead}>
-                  {t.groups[trigger]} <span className={s.groupCount}>{ones.length}</span>
-                </Heading>
-                <div className={cx(s.cards, allPaused && s.cardsPaused)}>
-                  {ones.map((one) => (
-                    <Tile key={one.id} one={one} onOpen={onOpen} t={t} />
-                  ))}
-                  {/* the ideas fill out the last row of the page */}
-                  {onNew !== undefined && i === shown.length - 1 && (
-                    <Ideas automations={automations} trigger={trigger} starters={starters} onNew={onNew} />
-                  )}
-                </div>
-              </section>
-            ))
+          <div className={cx(s.cards, allPaused && s.cardsPaused)}>
+            {automations.map((one) => (
+              <Tile key={one.id} one={one} onOpen={onOpen} t={t} />
+            ))}
+            {onNew !== undefined && <Ideas automations={automations} starters={starters} onNew={onNew} />}
+          </div>
         )}
       </div>
     </div>

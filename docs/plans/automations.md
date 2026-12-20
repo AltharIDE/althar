@@ -347,10 +347,16 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   built. The poller's cursor is shared, and each automation's start is its
   own: what a poll found becomes every automation's occurrences in the
   transaction that moves the poller on, so neither runs ahead of the other.
-- **What the connectors lack:** a branch's head commit; a tracker query by
-  label and by updated-since; "opened since" on `listChanges`, and paging;
-  an issue's timeline, for when a label went on and who put it there
-  (`Issue` has its labels and `updatedAt`, nothing more).
+- **What the connectors lack:** an issue's timeline, for when a label went
+  on and who put it there. An issue says when it was made (`createdAt`)
+  where its tracker does. A listing of pull requests says how checks stand,
+  where reviews leave it and whether it conflicts where its host says so in
+  the same answer; where it doesn't, checks are read at the head, a few a
+  look, and a conflict the listing doesn't say isn't seen.
+- **Built:** every event in the table but Althar's own record, read on each
+  look as it stands (`workflow/tasks/automationEvents.ts`), with what each
+  automation has seen kept by it (`automation_seen`). Comments are read only
+  on the pull requests updated since the last look.
 - **Not its own echo.** Runs act with the person's own token, so "ignore our
   bot" can't work. Althar keeps what it did outward, in three places today:
   receipts for opening, marking ready, merging, closing and replying, and

@@ -78,22 +78,22 @@ describe('the Automations tab', () => {
     })
     withServices(<Room />, client)
     await screen.findByRole('heading', { name: 'Automations' })
-    const group = screen.getByRole('region', { name: 'On a schedule' })
-    expect(
-      within(group)
-        .getAllByRole('article')
-        .map((card) => within(card).getAllByRole('button')[0]?.textContent),
-    ).toEqual(['Sunday end-to-end', 'Morning review', 'Nightly bump', 'Changelog'])
-    expect(within(group).getByText('Failed three Sundays running.')).toBeTruthy()
-    expect(within(group).getByText('Paused itself')).toBeTruthy()
-    expect(within(group).getByText('Next tomorrow 9:00')).toBeTruthy()
-    expect(within(group).getByText('Running since 9:21')).toBeTruthy()
-    expect(within(group).getByText('Every night at 2:00')).toBeTruthy()
-    expect(within(group).getByText('Paused')).toBeTruthy()
-    expect(within(group).getAllByText('Hasn’t run yet')).toHaveLength(2)
+    expect(screen.getAllByRole('article').map((card) => within(card).getAllByRole('button')[0]?.textContent)).toEqual([
+      'Sunday end-to-end',
+      'Morning review',
+      'Nightly bump',
+      'Changelog',
+    ])
+    expect(screen.getByText('Failed three Sundays running.')).toBeTruthy()
+    expect(screen.getByText('Paused itself')).toBeTruthy()
+    expect(screen.getByText('Next tomorrow 9:00')).toBeTruthy()
+    expect(screen.getByText('Running since 9:21')).toBeTruthy()
+    expect(screen.getByText('Every night at 2:00')).toBeTruthy()
+    expect(screen.getByText('Paused')).toBeTruthy()
+    expect(screen.getAllByText('Hasn’t run yet')).toHaveLength(2)
     // Its last run's words, after when it was.
-    expect(within(group).getByRole('listitem', { name: 'Today 9:02 · Review #264' })).toBeTruthy()
-    await userEvent.click(within(group).getByRole('button', { name: 'Morning review' }))
+    expect(screen.getByRole('listitem', { name: 'Today 9:02 · Review #264' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Morning review' }))
     expect(opened()).toBe('auto1')
   })
 
@@ -168,7 +168,13 @@ describe('the Automations tab', () => {
       within(starters)
         .getAllByRole('button')
         .map((one) => one.querySelector('span')?.textContent),
-    ).toEqual(['Nightly dependency check', 'Review pull requests that ask for my review', 'Triage new issues'])
+    ).toEqual([
+      'Nightly dependency check',
+      'Review pull requests that ask for my review',
+      'Fix failing checks',
+      'Look into new bugs',
+      'Triage new issues',
+    ])
     expect(within(starters).getByText('Every night at 2:00')).toBeTruthy()
     await userEvent.click(within(starters).getByRole('button', { name: /^Nightly dependency check/ }))
     expect(opened()).toBe('new')
@@ -191,7 +197,7 @@ describe('the Automations tab', () => {
     )
   })
 
-  it('opens one that reviews pull requests as they come in from its starter: those that ask for my review, no time, nothing to say of sleep', async () => {
+  it('opens one that reviews each pull request as it opens from its starter: those that ask for my review, no time, nothing to say of sleep', async () => {
     const { client } = fakeClient()
     withServices(<Room />, client)
     const starters = await screen.findByRole('list')
@@ -199,9 +205,8 @@ describe('the Automations tab', () => {
     await userEvent.click(within(starters).getByRole('button', { name: /^Review pull requests that ask for my review/ }))
     expect((await screen.findByRole('textbox', { name: 'Name' })).getAttribute('value')).toBe('Review pull requests that ask for my review')
     expect(screen.getByRole('button', { name: /When a pull request opens/ })).toBeTruthy()
-    // Each run is a review: what it ends in stays so until it runs at a time again.
-    expect(screen.getByText('Review each new pull request')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Review each new pull request/ })).toBeNull()
+    // Each run a review of the one that opened, or a task of its own.
+    expect(screen.getByRole('button', { name: /Review the pull request/ })).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Pull requests to review' }).textContent).toContain('Only those that ask for my review')
     expect(screen.queryByText('If the Mac is asleep')).toBeNull()
     // Each is reviewed once, unless it is to be reviewed again on new pushes.
@@ -212,7 +217,7 @@ describe('the Automations tab', () => {
     expect(client.makeAutomation).toHaveBeenCalledWith(
       expect.objectContaining({
         definition: expect.objectContaining({
-          schedule: { every: 'pullRequest' },
+          schedule: { every: 'pullRequestOpened' },
           work: { kind: 'review', reviewRequested: true, newPushes: true },
         }),
         on: false,
@@ -220,41 +225,80 @@ describe('the Automations tab', () => {
     )
   })
 
-  it('makes a new one a review of each pull request once it runs as they come in, and lets it end otherwise at a time again', async () => {
+  it('opens one that runs as the default branch’s checks fail from its starter: a task, its card marked by the branch', async () => {
+    const { client } = fakeClient()
+    withServices(<Room />, client)
+    const starters = await screen.findByRole('list')
+    expect(within(starters).getByText('When the default branch’s checks fail')).toBeTruthy()
+    expect(within(starters).getByText('When an issue is labelled “bug”')).toBeTruthy()
+    await userEvent.click(within(starters).getByRole('button', { name: /^Fix failing checks/ }))
+    expect(await screen.findByRole('button', { name: /When the default branch’s checks fail/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Open a draft pull request/ })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.makeAutomation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        definition: expect.objectContaining({
+          schedule: { every: 'branchChecksFailed' },
+          work: { kind: 'task', review: null, end: 'draft' },
+        }),
+      }),
+    )
+  })
+
+  it('keeps a new one a task once it runs as a pull request opens, and offers a review of it too', async () => {
     const { client } = fakeClient()
     withServices(<Room opening="new" />, client)
     await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
-    expect(await screen.findByRole('menuitemradio', { name: /When a pull request opens/ })).toBeTruthy()
-    await userEvent.click(screen.getByRole('menuitemradio', { name: /When a pull request opens/ }))
+    const menu = within(await screen.findByRole('group', { name: 'Pull requests' }))
+    await userEvent.click(menu.getByRole('menuitemradio', { name: 'When a pull request opens' }))
     expect(screen.getByRole('button', { name: /When a pull request opens/ })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Nothing leaves this Mac/ })).toBeNull()
-    expect(screen.getByText('Review each new pull request')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /Nothing leaves this Mac/ }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Review the pull request' }))
+    expect(screen.getByRole('button', { name: /Review the pull request/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /When a pull request opens/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Every night at 2:00' }))
-    // At a time again, it is still a review of each, and can end otherwise.
+    // At a time again, it is still a review: of each new pull request.
     expect(screen.getByRole('button', { name: /Review each new pull request/ })).toBeTruthy()
   })
 
-  it('groups those that run as pull requests come in apart from those on a schedule, watching', async () => {
+  it('lists those that run as something happens among the rest, in one list, each saying when it runs, watching', async () => {
     const { client } = fakeClient({
       getAutomations: vi.fn(async () =>
         automationsSnapshot({
           automations: [
             automationSummary({ nextAt: local(30, 9) }),
-            automationSummary({ id: 'auto2', name: 'Review as they come', schedule: { every: 'pullRequest' }, nextAt: null }),
+            automationSummary({
+              id: 'auto2',
+              name: 'Review as they come',
+              schedule: { every: 'pullRequestOpened' },
+              reviewRequested: true,
+              nextAt: null,
+            }),
+            automationSummary({
+              id: 'auto3',
+              name: 'Look into bugs',
+              schedule: { every: 'issueLabeled', label: 'bug' },
+              work: 'task',
+              nextAt: null,
+              latest: [],
+            }),
           ],
         }),
       ),
     })
     withServices(<Room />, client)
-    const scheduled = await screen.findByRole('region', { name: 'On a schedule' })
-    const coming = screen.getByRole('region', { name: 'When a pull request opens' })
-    expect(within(scheduled).getByRole('button', { name: 'Morning review' })).toBeTruthy()
-    expect(within(scheduled).queryByRole('button', { name: 'Review as they come' })).toBeNull()
-    expect(within(coming).getByRole('button', { name: 'Review as they come' })).toBeTruthy()
-    expect(within(coming).getByText('Watching')).toBeTruthy()
-    // Its group says when it runs; its card, which pull requests it reviews.
-    expect(within(coming).getByText('Every pull request')).toBeTruthy()
+    await screen.findByRole('button', { name: 'Morning review' })
+    expect(screen.queryByRole('region')).toBeNull()
+    expect(screen.getAllByRole('article').map((card) => within(card).getAllByRole('button')[0]?.textContent)).toEqual([
+      'Morning review',
+      'Review as they come',
+      'Look into bugs',
+    ])
+    expect(screen.getAllByText('Watching')).toHaveLength(2)
+    // Each says when it runs; which pull requests a review takes is its page's.
+    expect(screen.getByText('When a pull request opens')).toBeTruthy()
+    expect(screen.getByText('When an issue is labelled “bug”')).toBeTruthy()
+    expect(screen.queryByText('Only those that ask for my review')).toBeNull()
   })
 
   it('says a schedule of a kind a newer workspace has as a newer kind, and the rest of its card as it is', async () => {
@@ -264,10 +308,9 @@ describe('the Automations tab', () => {
       ),
     })
     withServices(<Room />, client)
-    const group = await screen.findByRole('region', { name: 'On a schedule' })
-    expect(within(group).getByText('A newer kind of schedule')).toBeTruthy()
-    expect(within(group).getByText('Next tomorrow 9:00')).toBeTruthy()
-    await userEvent.click(within(group).getByRole('button', { name: 'Morning review' }))
+    expect(await screen.findByText('A newer kind of schedule')).toBeTruthy()
+    expect(screen.getByText('Next tomorrow 9:00')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Morning review' }))
     expect(opened()).toBe('auto1')
   })
 
@@ -605,6 +648,71 @@ describe('an automation’s page', () => {
       definition: expect.objectContaining({ schedule: { every: 'week', days: [5], at: '07:30' } }),
     })
     expect(await screen.findByRole('button', { name: /Every Friday at 7:30/ })).toBeTruthy()
+  })
+
+  it('runs as something happens, chosen from the When menu, and saves that schedule, a review of each kept where it can be', async () => {
+    const { client } = fakeClient()
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
+    // The events, each under what it happens to, after the times.
+    for (const group of ['When it runs', 'Pull requests', 'Default branch', 'Issues'])
+      expect(await screen.findByRole('group', { name: group })).toBeTruthy()
+    await userEvent.click(
+      within(screen.getByRole('group', { name: 'Pull requests' })).getByRole('menuitemradio', {
+        name: 'When a pull request’s checks fail',
+      }),
+    )
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: definition({ schedule: { every: 'checksFailed' }, work: { kind: 'review' } }),
+    })
+    expect(await screen.findByRole('button', { name: /When a pull request’s checks fail/ })).toBeTruthy()
+    // A review of the one whose checks failed: no choice of which, or of new pushes, and nothing to say of sleep.
+    expect(screen.getByRole('button', { name: /Review the pull request/ })).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: 'Pull requests to review' })).toBeNull()
+    expect(screen.queryByRole('switch', { name: 'Review new pushes' })).toBeNull()
+    expect(screen.queryByRole('combobox', { name: 'If the Mac is asleep' })).toBeNull()
+  })
+
+  it('makes a review a task once it runs as something happens to the default branch or an issue, where only a task can', async () => {
+    const { client } = fakeClient()
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: 'When the default branch’s checks fail' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: definition({ schedule: { every: 'branchChecksFailed' }, work: { kind: 'task', review: null, end: null } }),
+    })
+    const ends = await screen.findByRole('button', { name: /Nothing leaves this Mac/ })
+    await userEvent.click(ends)
+    expect(await screen.findByRole('menuitemradio', { name: 'Open a draft pull request' })).toBeTruthy()
+    expect(screen.queryByRole('menuitemradio', { name: /Review/ })).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    // Labelled asks for its label in place; Done sets it.
+    await userEvent.click(screen.getByRole('button', { name: /When the default branch’s checks fail/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'When an issue is labelled…' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Label' }), 'bug')
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ schedule: { every: 'issueLabeled', label: 'bug' } }),
+    })
+    expect(await screen.findByRole('button', { name: /When an issue is labelled “bug”/ })).toBeTruthy()
+  })
+
+  it('makes a review a task once labelled', async () => {
+    const { client } = fakeClient()
+    withServices(<Room opening="auto1" />, client)
+    await userEvent.click(await screen.findByRole('button', { name: /Every weekday at 9:00/ }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'When an issue is labelled…' }))
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Label' }), 'needs triage{Enter}')
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: definition({
+        schedule: { every: 'issueLabeled', label: 'needs triage' },
+        work: { kind: 'task', review: null, end: null },
+      }),
+    })
   })
 
   it('says what it can’t do, keeping what the runtime kept', async () => {

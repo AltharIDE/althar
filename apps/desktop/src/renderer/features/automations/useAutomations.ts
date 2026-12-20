@@ -16,7 +16,7 @@ import { canCall, messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/Services'
-import { FIRST_SCHEDULE, needsYou, type Starter } from './words'
+import { FIRST_SCHEDULE, FIRST_WORK, needsYou, type Starter } from './words'
 
 /*
  * A project's automations, as its Automations tab shows them, and one, as
@@ -249,7 +249,7 @@ export const blankDefinition = (
   schedule: FIRST_SCHEDULE,
   zone,
   lead,
-  work: { kind: 'task', review: null, end: null },
+  work: FIRST_WORK,
   ...AUTOMATION_DEFAULTS,
 })
 

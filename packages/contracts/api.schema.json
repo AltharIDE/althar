@@ -15035,7 +15035,7 @@
           "additionalProperties": true,
           "properties": {
             "every": {
-              "enum": ["pullRequest"],
+              "enum": ["pullRequestOpened"],
               "type": "string"
             }
           },
@@ -15046,10 +15046,198 @@
           "additionalProperties": true,
           "properties": {
             "every": {
+              "enum": ["reviewRequested"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestPushed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["checksFailed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestConflicted"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestApproved"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["changesRequested"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestCommented"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["mentioned"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestMerged"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestClosed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["branchPushed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["branchChecksFailed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueOpened"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueAssigned"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueLabeled"],
+              "type": "string"
+            },
+            "label": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          "required": ["every", "label"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
               "allOf": [
                 {
                   "not": {
-                    "enum": ["week", "hour", "pullRequest"]
+                    "enum": [
+                      "week",
+                      "hour",
+                      "pullRequestOpened",
+                      "reviewRequested",
+                      "pullRequestPushed",
+                      "checksFailed",
+                      "pullRequestConflicted",
+                      "pullRequestApproved",
+                      "changesRequested",
+                      "pullRequestCommented",
+                      "mentioned",
+                      "pullRequestMerged",
+                      "pullRequestClosed",
+                      "branchPushed",
+                      "branchChecksFailed",
+                      "issueOpened",
+                      "issueAssigned",
+                      "issueLabeled"
+                    ]
                   }
                 }
               ],
@@ -23675,11 +23863,180 @@
           "additionalProperties": true,
           "properties": {
             "every": {
-              "enum": ["pullRequest"],
+              "enum": ["pullRequestOpened"],
               "type": "string"
             }
           },
           "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["reviewRequested"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestPushed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["checksFailed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestConflicted"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestApproved"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["changesRequested"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestCommented"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["mentioned"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestMerged"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["pullRequestClosed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["branchPushed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["branchChecksFailed"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueOpened"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueAssigned"],
+              "type": "string"
+            }
+          },
+          "required": ["every"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "every": {
+              "enum": ["issueLabeled"],
+              "type": "string"
+            },
+            "label": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          "required": ["every", "label"],
           "type": "object"
         }
       ]

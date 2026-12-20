@@ -37,6 +37,7 @@ import {
   markOf,
   minuteChoices,
   REVIEW_SCOPE,
+  scopedOn,
   type Starter,
   STARTERS,
   standingOf,
@@ -67,8 +68,7 @@ const tileOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date): Aut
   return {
     id: one.id,
     name: one.name,
-    // Its group says it runs as pull requests come in; its card, which of them it reviews.
-    when: comesIn(one.schedule) ? REVIEW_SCOPE[one.reviewRequested ? 1 : 0].label : whenWords(one.schedule),
+    when: whenWords(one.schedule),
     trigger: triggerOf(one.schedule),
     standing: standing.words,
     tone: standing.tone,
@@ -101,7 +101,8 @@ const limitsOf = (
   change: (definition: AutomationDefinition) => void,
   posts?: Posts,
 ): ReadonlyArray<AutomationLimit> => [
-  ...(definition.work.kind === 'review'
+  // Which pull requests a review takes, and again on new pushes, only at a time or as each opens.
+  ...(definition.work.kind === 'review' && scopedOn(definition.schedule)
     ? [
         {
           id: 'reviewScope',
@@ -138,7 +139,7 @@ const limitsOf = (
     options: minuteChoices(definition.minutes),
     onChange: (value) => change({ ...definition, minutes: Number(value) }),
   },
-  // One that runs as pull requests come in finds what came while the computer slept once it wakes: nothing to choose.
+  // One that runs as something happens finds what happened while the computer slept once it wakes: nothing to choose.
   ...(comesIn(definition.schedule)
     ? []
     : [

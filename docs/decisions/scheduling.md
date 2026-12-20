@@ -359,20 +359,33 @@ dependency bump.
   of the limits kept by name in
   [what-agents-may-do.md](what-agents-may-do.md).
 
-- **When a pull request opens.** An automation that reviews pull requests can
-  run when one opens, not at a time: a review of each one opened, or asking
-  the person's review, after it was turned on, found within a few minutes
-  while Althar runs. It looks every five minutes, with the listing a review
-  at a time reads. What was open when it was turned on, or turned back on, is
-  kept as open before (`automation_open_before`), and only Run now reviews
-  it. Each look that finds some is a run of its own, a review each. A listing
-  the network stopped waits for the next look, saying nothing; one the host
-  refused is said once an hour, and three such hours pause it. On the wire it
-  is a kind of schedule, `{ every: 'pullRequest' }`, which an older client
-  says as a newer kind. Nothing but a review runs so: the runtime refuses
-  one that would make a change, and the coordinator's tools say why.
+- **On an event.** An automation can run when something happens, not at a
+  time, found within a few minutes while Althar runs. The events: a pull
+  request opens, asks the person's review, gets new commits, has its checks
+  fail, comes to conflict, is approved, has changes asked for, is commented
+  on, mentions the person, merges, or closes unmerged; the default branch
+  gets new commits, or its checks fail; an issue opens, is assigned to the
+  person, or is labelled with a label it names. Each is a kind of schedule on
+  the wire (`{ every: 'checksFailed' }`, `{ every: 'issueLabeled', label }`),
+  so an older client says a newer one as a newer kind. It looks every five
+  minutes, reading the project's repositories on their hosts or its trackers
+  as they are now (`workflow/tasks/automationEvents.ts`), each thing an event
+  is so of a sighting keyed by what it happened to and, where it can happen
+  to it again, its version: a pull request at its head, a branch's head, a
+  comment. What was so when it was turned on, or turned back on, is kept as
+  seen (`automation_seen`), and each it runs on after; one that no longer
+  holds, where a look read everything, is let go, so it runs again once it
+  holds again. Each look that finds some is a run of its own, a task or a
+  review of each, a few a run, the rest waiting for the next; Run now takes
+  the latest it hasn't run on. A task's brief says what happened, its
+  author's words quoted as theirs. A review follows only a pull request's
+  event; an open pull request Althar's own task opened is that task's to
+  watch. A listing the network stopped waits for the next look, saying
+  nothing; one the host refused is said once an hour, and three such hours
+  pause it. Reviewing pull requests as they open reads them as a review at a
+  time does.
 - **New pushes.** A review automation can review a pull request again once
-  commits are pushed to it (`newPushes`), at a time or when a pull request opens. Each
+  commits are pushed to it (`newPushes`), at a time or as pull requests open. Each
   review keeps the head it saw (`automation_occurrences.head`). A pull
   request it reviewed is reviewed again at another head only once that
   review is over, its run ended and its task settled, and nothing else is
@@ -382,10 +395,10 @@ dependency bump.
   as it does Althar's own. The reviews it starts from takes only pull
   requests that ask for the person's review.
 
-Not built yet: other events as triggers (checks failing on main, a label,
-Althar's own), a run that carries on its open pull request instead of opening
-another, runs in the cloud, and webhooks in place of looking once a workspace
-in the cloud takes them.
+Not built yet: Althar's own record as a trigger (a task finished), a label's
+timeline (who put it on, and when), a run that carries on its open pull
+request instead of opening another, runs in the cloud, and webhooks in place
+of looking once a workspace in the cloud takes them.
 
 ## Althar's share of the load
 

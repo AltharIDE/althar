@@ -12,24 +12,25 @@ import { AutomationCard, type AutomationCardProps, type AutomationPick } from '@
 import { ModelChoice } from '../../shared/models/ModelChoice'
 import { useModelNames } from '../../shared/models/modelNames'
 import {
-  comesIn,
-  ENDS,
+  endsFor,
   endsValueOf,
   endsWords,
   knownDefinition,
+  labelledOf,
+  labelOf,
   limitWords,
   nextSlot,
   nextWords,
   sameSchedule,
   sameStep,
   scheduleOf,
-  text,
   timeOf,
   weeklyOf,
   whenChoices,
   whenValueOf,
   whenWords,
   workOf,
+  workOn,
 } from './words'
 
 /*
@@ -40,9 +41,10 @@ import {
  * schedule a newer workspace has, which this window doesn't know, isn't changed
  * here: it would send another in its place. Where it can't be changed, each
  * row says its value; where the coordinator changed it, what it was, struck
- * through. One that runs as pull requests come in is a review of each: picking
- * it makes each run one, and what a run ends in stays so until it runs at a
- * time again.
+ * through. One that runs as something happens is a task each time, or, on
+ * what happens to a pull request, a review of that one: picking an event on
+ * the default branch or an issue makes a review a task, and Labelled asks for
+ * its label in place.
  */
 
 /** The reviewer a run gets once one is added: another agent than its lead's, else its lead's, each on its own model. */
@@ -146,21 +148,26 @@ export function AutomationCardOf({
             },
           }
         : {})}
-      ends={ENDS}
+      ends={endsFor(schedule)}
       endsValue={endsValueOf(work)}
-      {...(was === null || endsValueOf(was.work) === endsValueOf(work) ? {} : { endsWas: endsWords(was.work) })}
+      {...(was === null || endsValueOf(was.work) === endsValueOf(work) ? {} : { endsWas: endsWords(was.work, was.schedule) })}
       limits={limitWords(definition)}
       {...(edit === null
         ? {}
         : {
             onWhenChange: (value: string) => {
               const chosen = scheduleOf(value, edit.known.schedule)
-              edit.change({ ...edit.known, schedule: chosen, work: comesIn(chosen) && work.kind !== 'review' ? { kind: 'review' } : work })
+              edit.change({ ...edit.known, schedule: chosen, work: workOn(chosen, work) })
             },
             time: timeOf(edit.known.schedule),
             onTimeChange: (time: { readonly days: ReadonlyArray<number>; readonly at: string }) =>
               edit.change({ ...edit.known, schedule: weeklyOf(time) }),
-            ...(comesIn(schedule) ? {} : { onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }) }),
+            label: labelOf(edit.known.schedule),
+            onLabelChange: (_: string, label: string) => {
+              const chosen = labelledOf(label)
+              edit.change({ ...edit.known, schedule: chosen, work: workOn(chosen, work) })
+            },
+            onEndsChange: (value: string) => edit.change({ ...edit.known, work: workOf(value, work) }),
             ...(editsPrompt ? { onPromptChange: (prompt: string) => edit.change({ ...edit.known, prompt }) } : {}),
           })}
     />

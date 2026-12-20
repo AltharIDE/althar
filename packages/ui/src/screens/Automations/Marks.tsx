@@ -1,4 +1,4 @@
-import { Icon } from '../../foundations/Icon/Icon'
+import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { AutomationRunState } from '../../foundations/vocabulary'
 import { cx } from '../../lib/dom/cx'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
@@ -14,8 +14,16 @@ import s from './Automations.module.css'
 /** Where an automation stands, as its colour says it: violet where it waits on you, cobalt while it runs, quiet once paused. */
 export type AutomationTone = 'yours' | 'paused' | 'live' | 'quiet'
 
-/** What starts it: a time, or pull requests as they come in. */
-export type AutomationTrigger = 'time' | 'pullRequests'
+/** What starts it: a time, or something that happens to a pull request, the default branch or an issue. */
+export type AutomationTrigger = 'time' | 'pullRequests' | 'branch' | 'issues'
+
+/** What starts it, as its mark: a clock, a pull request, a branch, a tracker's issues. */
+export const TRIGGER_MARKS = {
+  time: 'clock',
+  pullRequests: 'pr',
+  branch: 'branch',
+  issues: 'issues',
+} as const satisfies Record<AutomationTrigger, IconName>
 
 /** One run, as its mark and its line show it. */
 export interface AutomationRunMark {
@@ -34,7 +42,7 @@ const TONES: Readonly<Record<AutomationTone, string | undefined>> = {
   quiet: undefined,
 }
 
-/** Its mark in a round chip: a clock for a schedule, a pull request for one that runs as they come in; paused, the pause; a live dot while a run runs. */
+/** Its mark in a round chip: what starts it (a clock for a schedule); paused, the pause; a live dot while a run runs. */
 export function AutomationChip({
   tone,
   paused,
@@ -49,7 +57,7 @@ export function AutomationChip({
   const glyph = size >= 36 ? 16 : 13
   return (
     <span className={cx(s.chip, TONES[tone])} style={{ width: size, height: size }} aria-hidden="true">
-      <Icon name={paused ? 'hold' : trigger === 'pullRequests' ? 'pr' : 'clock'} size={glyph} />
+      <Icon name={paused ? 'hold' : TRIGGER_MARKS[trigger]} size={glyph} />
       {tone === 'live' && (
         <span className={s.chipDot}>
           <LiveDot pulse />

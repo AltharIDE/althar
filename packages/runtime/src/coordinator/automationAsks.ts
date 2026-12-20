@@ -1,3 +1,4 @@
+import { BRANCH_EVENTS, ISSUE_EVENTS, PULL_REQUEST_EVENTS } from '@althar/contracts'
 import { Schema } from 'effect'
 
 import { StepPick } from '../workflow/plans/stepPick'
@@ -7,15 +8,27 @@ import { StepPick } from '../workflow/plans/stepPick'
  * proposal or a change of one names. The tools themselves are the coordinator's (coordinator.ts).
  */
 
-/* When an automation runs, as the coordinator says it: on days of the week at a time, or every hour at a minute past. */
+/* When an automation runs, as the coordinator says it: on days of the week at a time, every hour at a minute past, or on an event. */
 export const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const
+export const EVENTS = [...PULL_REQUEST_EVENTS, ...BRANCH_EVENTS, ...ISSUE_EVENTS] as const
 export const When = Schema.Struct({
   days: Schema.optional(Schema.Array(Schema.Literals(DAY_NAMES))),
   at: Schema.optional(Schema.String),
   every_hour_at: Schema.optional(Schema.Int),
-  a_pull_request_opens: Schema.optional(Schema.Boolean),
+  on: Schema.optional(Schema.Literals(EVENTS)),
+  label: Schema.optional(Schema.String),
 })
-/* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
+/* The event a `when` may name instead of a time, as the tools offer it. */
+export const whenOn = {
+  on: {
+    type: 'string',
+    enum: [...EVENTS],
+    description:
+      'Instead of a time, an event, looked for every few minutes, each run on one thing it happened to after it was turned on. Pull requests (anyone’s but those Althar’s tasks opened, while open): pullRequestOpened (ready for review, by anyone but you), reviewRequested (your review asked), pullRequestPushed, checksFailed, pullRequestConflicted, pullRequestApproved, changesRequested, pullRequestCommented, mentioned (you, in a comment), pullRequestMerged, pullRequestClosed (unmerged). The default branch: branchPushed, branchChecksFailed. Issues on the project’s trackers: issueOpened, issueAssigned (to you), issueLabeled (give label). Reviews only follow a pull request’s event.',
+  },
+  label: { type: 'string', description: 'For on: issueLabeled, the label, as the tracker names it.' },
+} as const
+/* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each pull request it runs on. */
 export const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
 export const reviewRequested = {
   type: 'boolean',

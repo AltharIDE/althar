@@ -149,6 +149,7 @@ import {
   ProposedAutomation,
   reviewRequested,
   type When,
+  whenOn,
 } from './automationAsks'
 import { describeModels, usableModels } from '../agents/models/usableModels'
 import { agentsOff } from '../agents/models/preferences'
@@ -2600,24 +2601,25 @@ export class Coordinator extends Context.Service<
           Effect.fail(error instanceof AutomationRefused ? new ToolRefused({ message: error.message }) : error),
         )
 
-      /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or when a pull request opens. */
+      /** When it runs, from what the coordinator says: days at a time, every hour at a minute past, or an event. */
       const scheduleOf = (when: typeof When.Type) =>
         Effect.gen(function* () {
-          if (when.a_pull_request_opens === true) return { every: 'pullRequest' } as const
           const asked =
-            when.every_hour_at !== undefined
-              ? { every: 'hour', minute: when.every_hour_at }
-              : {
-                  every: 'week',
-                  days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
-                  at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
-                }
+            when.on !== undefined
+              ? { every: when.on, ...(when.on === 'issueLabeled' ? { label: when.label ?? '' } : {}) }
+              : when.every_hour_at !== undefined
+                ? { every: 'hour', minute: when.every_hour_at }
+                : {
+                    every: 'week',
+                    days: (when.days ?? DAY_NAMES).map((day) => DAY_NAMES.indexOf(day) + 1),
+                    at: /^\d:/.test(when.at ?? '') ? `0${when.at ?? ''}` : (when.at ?? ''),
+                  }
           return yield* Schema.decodeUnknownEffect(Schedule)(asked).pipe(
             Effect.mapError(
               () =>
                 new ToolRefused({
                   message:
-                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as a_pull_request_opens for an automation that reviews pull requests.',
+                    'Say when as days and a time, such as days ["monday", "friday"] and at "09:00" (leave days out for every day), as every_hour_at, the minutes past the hour, or as on, an event (on issueLabeled with its label).',
                 }),
             ),
           )
@@ -2671,7 +2673,7 @@ export class Coordinator extends Context.Service<
       const automationLine = (one: AutomationSummary) => {
         const stands =
           one.state === 'on'
-            ? `on${one.nextAt !== null ? `, next at ${one.nextAt}` : isTimed(one.schedule) ? '' : ', looking for new pull requests every few minutes'}`
+            ? `on${one.nextAt !== null ? `, next at ${one.nextAt}` : isTimed(one.schedule) ? '' : ', looking every few minutes'}`
             : one.state === 'paused'
               ? one.pausedBy === 'itself'
                 ? `paused itself: ${one.pauseReason ?? ''}`
@@ -2680,7 +2682,9 @@ export class Coordinator extends Context.Service<
         const last = one.latest[0]
         const work =
           one.work === 'review'
-            ? `${one.reviewRequested ? 'reviews only pull requests asking for your review' : 'a review of each new pull request'}${one.newPushes ? ', again once new commits are pushed' : ''}`
+            ? isTimed(one.schedule) || one.schedule.every === 'pullRequestOpened'
+              ? `${one.reviewRequested ? 'reviews only pull requests asking for your review' : 'a review of each new pull request'}${one.newPushes ? ', again once new commits are pushed' : ''}`
+              : 'a review of the pull request it happened to'
             : 'a task from its prompt'
         return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${work}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
       }
@@ -3560,7 +3564,7 @@ export class Coordinator extends Context.Service<
           name: 'list_automations',
           roles: POOL,
           description:
-            "The project's automations on this computer: work Althar starts by itself on a schedule, or when a pull request opens. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
+            "The project's automations on this computer: work Althar starts by itself on a schedule, or on an event. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.",
           input: nothing,
           call: (_, access) => listAutomations(access),
         }),
@@ -3568,7 +3572,7 @@ export class Coordinator extends Context.Service<
           name: 'propose_automation',
           roles: POOL,
           description:
-            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or when a pull request opens ("review each pull request as it opens", "review what asks for my review"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often; or, for reviews, when a pull request opens, looked for every few minutes, each one opened or asking for review after it is turned on); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
+            'Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or on an event ("review each pull request as it opens", "when checks fail on a pull request, fix them", "when an issue is labelled bug, look into it"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person\'s own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often; or on an event, a run for each thing it happens to after it is turned on); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (on a schedule or pullRequestOpened, one review of each pull request opened by anyone but the person and not reviewed yet; on another pull request’s event, one of the pull request it happened to; its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.',
           input: {
             type: 'object',
             properties: {
@@ -3576,7 +3580,7 @@ export class Coordinator extends Context.Service<
               prompt: { type: 'string', description: "What each run's lead is asked, as the person would say it." },
               when: {
                 type: 'object',
-                description: 'Days and a time, every hour at a minute past, or when a pull request opens.',
+                description: 'Days and a time, every hour at a minute past, or an event.',
                 properties: {
                   days: {
                     type: 'array',
@@ -3590,7 +3594,7 @@ export class Coordinator extends Context.Service<
                     maximum: 59,
                     description: 'Instead of days and a time: every hour, at these minutes past.',
                   },
-                  a_pull_request_opens: { type: 'boolean', description: 'For reviews, instead of a time: when a pull request opens.' },
+                  ...whenOn,
                 },
               },
               lead: {
@@ -3631,7 +3635,7 @@ export class Coordinator extends Context.Service<
                   days: { type: 'array', items: { type: 'string', enum: [...DAY_NAMES] } },
                   at: { type: 'string' },
                   every_hour_at: { type: 'integer', minimum: 0, maximum: 59 },
-                  a_pull_request_opens: { type: 'boolean' },
+                  ...whenOn,
                 },
               },
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },

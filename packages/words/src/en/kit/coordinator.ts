@@ -62,7 +62,7 @@ interface AutomationCardText {
   /** The menus' names. */
   whenMenu: string
   endsMenu: string
-  /** The When menu's last item: days and a time of the person's own. */
+  /** The When menu's item after its times: days and a time of the person's own. */
   another: string
   days: string
   /** Each day's toggle, from Monday, and its whole name. */
@@ -73,6 +73,9 @@ interface AutomationCardText {
   set: string
   cancel: string
   noDays: string
+  /** A label asked for in place under When, by a choice that asks one: its field's name, and what it lacks. */
+  label: string
+  noLabel: string
   /** When's note: when it runs next. */
   next: (next: string) => string
   /** When it runs next without the time When already says: “tonight at 2:00” under “Every night at 2:00” is “tonight”. */
@@ -122,6 +125,8 @@ const automationCard: AutomationCardText = {
   set: 'Done',
   cancel: 'Cancel',
   noDays: 'Pick a day first',
+  label: 'Label',
+  noLabel: 'Name a label first',
   next: (next) => `next ${next}`,
   untimed: (next, when) => {
     const at = / at \d{1,2}:\d{2}$/.exec(next)?.[0]

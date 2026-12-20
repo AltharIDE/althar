@@ -17,8 +17,6 @@ interface AutomationsText {
   /** Where they run, while Althar isn't opened at login. */
   where: string
   atLogin: string
-  /** Their groups by what starts them, each with how many are in it. */
-  groups: { time: string; pullRequests: string }
   /** None yet: what they are for. */
   emptyTitle: string
   /** The few to start from. */
@@ -44,7 +42,6 @@ export const automations: AutomationsText = {
   allPausedNote: 'Runs under way finish.',
   where: 'Only while Althar is open.',
   atLogin: 'Open Althar at login',
-  groups: { time: 'On a schedule', pullRequests: 'When a pull request opens' },
   emptyTitle: 'Nothing runs by itself yet',
   starters: 'Start from one of these',
   empty: (example) => ['or ask the coordinator, as in ', example],
