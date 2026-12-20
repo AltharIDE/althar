@@ -17,6 +17,8 @@
     "contract": "bun scripts/contract.ts",
     "contract:check": "bun scripts/contract.ts --check",
     "contract:fixtures": "bun scripts/contractFixtures.ts",
+    "stories": "bun scripts/stories.ts",
+    "stories:check": "bun scripts/stories.ts --check",
     "capture": "bun conformance/web/capture.ts",
     "compare": "bun conformance/compare/compare.ts",
     "store-vectors": "bun scripts/storeVectors.ts"

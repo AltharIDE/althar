@@ -1,0 +1,4 @@
+# Written by `bun run stories` from packages/ui, as the web captures are written from Storybook: generated where
+# they are used, never kept, so a change to the kit never has to regenerate them (README.md).
+/stories/
+/fixtures/
