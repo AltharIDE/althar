@@ -230,6 +230,7 @@ const workspaceStore = {
   unsafe: 'Saved workspace connections could not be read safely. Check this app profile’s permissions.',
   name: 'Give the workspace a name of at most 120 characters, without control characters.',
   target: 'Use an SSH host or alias and absolute paths for optional connection settings.',
+  distro: 'Choose a WSL distro by its name.',
   forgotten: 'This saved workspace was forgotten. Check its host to connect again.',
   busy: 'Workspace connection settings are busy. Try again.',
   full: 'Forget an unused workspace before saving another connection.',
@@ -240,6 +241,7 @@ const workspaceStore = {
 const release = {
   none: 'No althar-host release is published to set a workspace up from.',
   rejected: 'The althar-host release failed its check.',
+  needsNewerApp: 'The newest althar-host release needs a newer Althar app.',
 }
 
 /** Setting a workspace up over SSH: the lines of What it ran. */
@@ -270,6 +272,17 @@ const setup = {
   downloadFailed: 'The release could not be downloaded.',
   tooLarge: 'The release is larger than its manifest says.',
   wrongDigest: 'The release did not match its signed digest.',
+  /** In a WSL distro on this PC, where Althar does as root what a server's administrator would. */
+  wsl: {
+    quitPartway: '(Althar quit partway: the distro keeps what it had)',
+    account: 'useradd --create-home althar: the distro’s default user is root, so the workspace gets a user of its own',
+    linger: (login: string) => `loginctl enable-linger ${login}: althar-host runs whenever the distro does`,
+    downloading: (version: string) => `althar-host ${version}: downloading in the distro`,
+    copying: (version: string) => `althar-host ${version}: copying in from this PC`,
+    noDownload: '(the distro couldn’t download it: copying it in from this PC instead)',
+    systemd: (distro: string) => `Turning systemd on in ${distro}: [boot] systemd=true in /etc/wsl.conf, then ${distro} starts again`,
+    reconnecting: (distro: string) => `wsl.exe closed. Starting ${distro} again: the setup goes on there meanwhile.`,
+  },
 }
 
 /** Adding this computer's MCP servers to a workspace: the system's dialog that asks, and what the window is told after. */

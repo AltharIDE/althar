@@ -350,10 +350,16 @@ If the computer is asleep at 2:00, it runs when it wakes, until 14:00."
   built. The poller's cursor is shared, and each automation's start is its
   own: what a poll found becomes every automation's occurrences in the
   transaction that moves the poller on, so neither runs ahead of the other.
-- **What the connectors lack:** a branch's head commit; a tracker query by
-  label and by updated-since; "opened since" on `listChanges`, and paging;
-  an issue's timeline, for when a label went on and who put it there
-  (`Issue` has its labels and `updatedAt`, nothing more).
+- **What the connectors lack:** an issue's timeline, for when a label went
+  on and who put it there. An issue says when it was made (`createdAt`)
+  where its tracker does. A listing of pull requests says how checks stand,
+  where reviews leave it and whether it conflicts where its host says so in
+  the same answer; where it doesn't, checks are read at the head, a few a
+  look, and a conflict the listing doesn't say isn't seen.
+- **Built:** every event in the table but Althar's own record, read on each
+  look as it stands (`workflow/tasks/automationEvents.ts`), with what each
+  automation has seen kept by it (`automation_seen`). Comments are read only
+  on the pull requests updated since the last look.
 - **Not its own echo.** Runs act with the person's own token, so "ignore our
   bot" can't work. Althar keeps what it did outward, in three places today:
   receipts for opening, marking ready, merging, closing and replying, and
@@ -696,6 +702,18 @@ version waits on either.
    a label added, a pull request opened or merged; shared pollers with
    their cursors, ETags and answers kept on disk; who may trigger, for
    labels, from the issue's timeline.
+
+   **Built of it** ([ADR-061](../decisions/scheduling.md#automations)): a
+   review automation that runs when a pull request opens, a review of each
+   one opened, or asking the person's review, after it was turned on; what
+   was open before kept, and reviewed only by Run now; a listing the network
+   stopped waited out, one the host refused said once an hour; and, where
+   it is asked, a pull request it reviewed reviewed again at a new head once
+   its last review is over, told what that one saw. Each such
+   automation lists on its own, every five minutes, with the listing a
+   review at a time reads: not yet one poller a repository shared by every
+   automation, and its ETags are still in memory. **Still to build of it:**
+   the other events, and the shared pollers.
 3. **Carrying on the open one:** the follow-up round Althar opens, for a
    change automation set to carry on its pull request (call 4).
 4. **More trackers:** Linear and GitLab triggers.

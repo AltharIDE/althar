@@ -57,7 +57,7 @@ NAMES = {'string': 'a string', 'number': 'a number', 'integer': 'a whole number'
 class Problem:
     rpc: str
     message: str
-    # The rule a change took from the call, where that is the problem: `socket` or `admin`.
+    # The rule a change took from the call, where that is the problem: `socket`, `admin` or `here`.
     rule: str | None = None
 
 
@@ -680,6 +680,9 @@ def check(before, after, walk_all=False):
         # A snapshot from before calls said so has no `admin`: those calls kept their check in their handlers, not yet in their rules.
         if was.get('admin') is False and now.get('admin'):
             problems.append(Problem(rpc, f'{rpc}: only the person\'s own clients may make it now, and an older phone, paired over the network, can\'t make this call.', 'admin'))
+        # A snapshot from before 19 Dec 2026 has no `here`: no client on another computer was the person yet.
+        if was.get('here') is False and now.get('here'):
+            problems.append(Problem(rpc, f'{rpc}: only a window on its workspace\'s computer may make it now, and an older window paired with a workspace on another computer can\'t make this call.', 'here'))
         streams = now.get('kind') == 'stream'
         if streams != (was.get('kind') == 'stream'):
             said = 'streams now, where it answered once' if streams else 'answers once now, where it streamed'

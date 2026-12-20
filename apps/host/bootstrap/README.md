@@ -1,6 +1,6 @@
 # Install an Althar workspace over SSH
 
-If you already have SSH access to a Linux server, Althar can use that login to set up a workspace. Setup checks the machine, verifies the host download, installs the service and waits for it to be ready. It can carry on when the SSH connection drops, and you can reconnect to see how far it got.
+If you already have SSH access to a Linux server, Althar can use that login to set up a workspace. On Windows, it can set one up in a WSL distro on the same PC the same way ([In a WSL distro](#in-a-wsl-distro)). Setup checks the machine, verifies the host download, installs the service and waits for it to be ready. It can carry on when the SSH connection drops, and you can reconnect to see how far it got.
 
 Start with a regular user on a 64-bit Linux server with Git, systemd and OpenSSH. Server-side download uses `curl`. The desktop can upload the verified archive if the server can't download it. If your server gives you root access first, setup can create a dedicated `althar` user, add your SSH public key and switch to that login.
 
@@ -56,6 +56,22 @@ Events have `protocol: 1`, `step`, and `state`. The steps are `reach`, `look`, `
 | `InvalidRequest`, `InvalidLogin`, `UnsafeState`, `SetupNotFound` | Check the operation, login, or setup state before retrying. |
 
 Once setup returns the workspace identity, use the SSH connection to open that workspace. The default launcher is `${XDG_DATA_HOME:-$HOME/.local/share}/althar-host-program/launcher`.
+
+## In a WSL distro
+
+On Windows, the desktop sets a workspace up in a Linux distro under WSL 2 on the same PC, with the same protocol and the same events. WSL is the way in, so there's no host key, no SSH key and no password for root: what a server's administrator does by hand, the desktop does itself and says each step. Each script goes to `wsl.exe --distribution <distro> [--user <user>] --cd ~ --exec /bin/sh -s` on stdin, with its operation and arguments set before it (`set -- <operation> <arguments>`), because Windows caps wsl.exe's command line at 32,767 characters and a signed manifest goes past it. wsl.exe gets `WSL_UTF8=1`; a WSL from before it answers in UTF-16, which the desktop reads too. [Setup in a distro](../../desktop/src/main/workspaces/wsl/wslSetup.ts)
+
+1. **Start the distro and find its user.** Run `id -un && id -u` as the distro's default user. This starts a stopped distro. The desktop keeps it running while it's open, so the workspace runs as long as Althar does.
+
+2. **Make it ready, as root.** Send `wsl.sh prepare <login>` as `--user root`. It checks that systemd runs in the distro, turns lingering on for the login, and waits for the login's user manager. If the default user is root, it makes a user of its own, `althar`, as `root-login` does on a server, and continues as that user: `setup done` reports `login: "althar"`, and every later step runs `--user althar`. An existing `althar` that Althar didn't make produces `AccountConflict`.
+
+   If systemd is off, the desktop can turn it on. `wsl.sh wsl-conf` prints the distro's `/etc/wsl.conf`. The desktop sets `systemd=true` in its `[boot]` section, keeps every other line, and sends the whole file back as base64 to `wsl.sh systemd <base64>`. Then it runs `wsl.exe --terminate <distro>`, so the distro starts again with systemd. If systemd is on in `wsl.conf` but the distro hasn't restarted since, `prepare` fails with `SystemdPending`. The desktop offers to restart the distro.
+
+3. **Set it up, as the user.** Run `ssh.sh`'s steps from `probe` onwards, as on a server. Each script runs with `XDG_RUNTIME_DIR=/run/user/$(id -u)`, because WSLg points it at a folder where `systemctl --user` finds nothing. The distro downloads the release itself. After `CannotDownload`, the desktop fetches and checks the archive, runs `prepare-upload`, and copies the archive to the returned `uploadPath` through `/mnt` (`wslpath -u`). It then completes with `install upload`, without asking.
+
+4. **Open it.** Its connection runs the launcher through wsl.exe, as the same user, and starts `althar-host.service` first if it isn't running (`systemctl --user start` waits until the service is ready). [WSL transport](../../../packages/transport-node/src/wsl/wsl.ts)
+
+In a distro, `NoSystemd` and `SystemdPending` mean systemd is off, or on but not started yet, and `NoUserManager` means lingering is on but no user manager came up. The desktop adds its own codes for what wsl.exe says: `WslNotInstalled` (WSL isn't installed), `WslWontStart` (WSL or the distro won't start) and `WslDistroMissing` (the distro was removed or renamed).
 
 ## Workers
 

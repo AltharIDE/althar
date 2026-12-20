@@ -17,9 +17,18 @@ import { usePreferences } from '../../shared/window/usePreferences'
 import { useNow } from '../../shared/words/time'
 import { farText, WorkspaceHolds, type Unshown } from '../workspaces/WorkspaceHolds'
 import { AutomationCardOf } from './AutomationCardOf'
-import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
+import {
+  type AutomationModel,
+  type AutomationsModel,
+  reviewOptions,
+  reviewWork,
+  useAutomation,
+  useAutomations,
+  useNewAutomation,
+} from './useAutomations'
 import {
   activeRun,
+  comesIn,
   endsInPullRequest,
   inOrder,
   knownDefinition,
@@ -28,11 +37,13 @@ import {
   markOf,
   minuteChoices,
   REVIEW_SCOPE,
+  scopedOn,
   type Starter,
   STARTERS,
   standingOf,
   text as automationText,
   timePassed,
+  triggerOf,
   whenShort,
   whenWords,
 } from './words'
@@ -60,6 +71,7 @@ const tileOf = (one: HeardAutomationSummary, allPaused: boolean, now: Date): Aut
     id: one.id,
     name: one.name,
     when: whenShort(one.schedule),
+    trigger: triggerOf(one.schedule),
     standing: standing.words,
     tone: standing.tone,
     paused: standing.paused,
@@ -92,7 +104,8 @@ const limitsOf = (
   change: (definition: AutomationDefinition) => void,
   posts?: Posts,
 ): ReadonlyArray<AutomationLimit> => [
-  ...(definition.work.kind === 'review'
+  // Which pull requests a review takes, and again on new pushes, only at a time or as each opens.
+  ...(definition.work.kind === 'review' && scopedOn(definition.schedule)
     ? [
         {
           id: 'reviewScope',
@@ -101,7 +114,14 @@ const limitsOf = (
           value: definition.work.reviewRequested ? 'requested' : 'all',
           options: REVIEW_SCOPE,
           onChange: (value: string) =>
-            change({ ...definition, work: value === 'requested' ? { kind: 'review', reviewRequested: true } : { kind: 'review' } }),
+            change({ ...definition, work: reviewWork({ ...reviewOptions(definition.work), requested: value === 'requested' }) }),
+        },
+        {
+          id: 'newPushes',
+          kind: 'switch' as const,
+          title: automationText.newPushes,
+          on: definition.work.newPushes === true,
+          onChange: (on: boolean) => change({ ...definition, work: reviewWork({ ...reviewOptions(definition.work), pushes: on }) }),
         },
       ]
     : []),
@@ -122,15 +142,20 @@ const limitsOf = (
     options: minuteChoices(definition.minutes),
     onChange: (value) => change({ ...definition, minutes: Number(value) }),
   },
-  {
-    id: 'late',
-    kind: 'select',
-    title: automationText.asleep,
-    note: automationText.asleepNote,
-    value: definition.late,
-    options: LATE,
-    onChange: (value) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
-  },
+  // One that runs as something happens finds what happened while the computer slept once it wakes: nothing to choose.
+  ...(comesIn(definition.schedule)
+    ? []
+    : [
+        {
+          id: 'late',
+          kind: 'select' as const,
+          title: automationText.asleep,
+          note: automationText.asleepNote,
+          value: definition.late,
+          options: LATE,
+          onChange: (value: string) => change({ ...definition, late: value === 'skip' ? 'skip' : 'once' }),
+        },
+      ]),
   { id: 'places', kind: 'words', title: automationText.places, words: automationText.placesWords },
   { id: 'fails', kind: 'words', title: automationText.fails, words: automationText.failsWords },
   ...(endsInPullRequest(definition.work)
@@ -167,7 +192,13 @@ function Tab({ model, onOpen, onNew }: { model: AutomationsModel; onOpen: (id: s
       automations={inOrder(snapshot.automations).map((one) => tileOf(one, snapshot.allPaused, now))}
       onOpen={onOpen}
       onNew={onNew}
-      starters={STARTERS.map(({ id, name, prompt, schedule }) => ({ id, name, prompt, when: whenWords(schedule) }))}
+      starters={STARTERS.map(({ id, name, prompt, schedule }) => ({
+        id,
+        name,
+        prompt,
+        when: whenWords(schedule),
+        trigger: triggerOf(schedule),
+      }))}
       allPaused={snapshot.allPaused}
       onPauseAll={model.setAllPaused}
       where={read && !preferences.openAtLogin}
@@ -231,6 +262,7 @@ function Page({
       tone={standing.tone}
       paused={standing.paused}
       finished={finished}
+      trigger={triggerOf(definition.schedule)}
       proposed={view.state === 'proposed'}
       on={view.state === 'on'}
       {...(finished || !offersOn ? {} : { onSwitch: (on: boolean) => (on ? model.turnOn() : model.pause()) })}
@@ -323,6 +355,7 @@ function New({
       statusTone="off"
       tone="quiet"
       paused={false}
+      trigger={triggerOf(definition.schedule)}
       proposed
       on={false}
       // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: its page, by the id it is made under. The form stays, busy, so a refusal lands in it.

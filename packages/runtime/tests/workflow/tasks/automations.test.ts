@@ -29,7 +29,7 @@ import * as Runtime from '../../../src/runtime'
 import { Sessions } from '../../../src/sessions/sessions'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
-import { callTool, fakeConnectors, HOST, hosted, repository, runtime, tick, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, repository, runtime, tick, turns, until } from '../../support/support'
 
 /*
  * Automations (docs/plans/automations.md): work that starts by itself on a
@@ -133,9 +133,23 @@ const withOneToReview = (product: 'github' | 'gitlab' | 'bitbucket_cloud' | 'bit
       bitbucket_dc: `refs/pull-requests/${opened.number}/from`,
     }[product]
     git('push', '-q', at.bare, `${head}:${ref}`)
+    return opened
   }
-  byTeammate('Send back', 'send.ts', 'export const sendBack = () => 1\n')
-  return { at, github, byTeammate }
+  /** The teammate pushes another commit to their pull request: its new head. */
+  const pushOn = (number: number, file: string, text: string) => {
+    const ref = `refs/pull/${number}/head`
+    git('fetch', '-q', at.bare, ref)
+    git('checkout', '-q', '--detach', 'FETCH_HEAD')
+    writeFileSync(join(at.working, file), text)
+    git('add', '.')
+    git('commit', '-q', '-m', `More on ${number}`)
+    const head = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    git('push', '-q', at.bare, `${head}:${ref}`)
+    return github.pushTo(number, head)
+  }
+  const first = byTeammate('Send back', 'send.ts', 'export const sendBack = () => 1\n')
+  return { at, github, byTeammate, pushOn, first }
 }
 
 /** The project on that repository, with GitHub connected. */
@@ -187,6 +201,35 @@ const automationRow = (automationId: string) =>
       SELECT state, paused_by, pause_reason, definition FROM automations WHERE id = ${automationId}`
     return row
   })
+
+/** Its fake host, counting the listings its looks make: of pull requests, and of issues. */
+const counted = (github: ReturnType<typeof withOneToReview>['github']) => {
+  let lists = 0
+  return {
+    github: {
+      ...github,
+      listChanges: (...args: Parameters<typeof github.listChanges>) => {
+        lists += 1
+        return github.listChanges(...args)
+      },
+      find: (...args: Parameters<typeof github.find>) => {
+        lists += 1
+        return github.find(...args)
+      },
+    },
+    looks: Effect.sync(() => lists),
+  }
+}
+
+/** Two more listings began: the look after this moment is over, whatever it did. */
+const lookedAgain = (looks: Effect.Effect<number>) => Effect.flatMap(looks, (now) => until(looks, (n) => n >= now + 2))
+
+/** What an automation that runs on an event has seen, by its subjects' keys. */
+const openBefore = (automationId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ subject: string }>`SELECT subject FROM automation_seen WHERE automation_id = ${automationId} ORDER BY subject`,
+  )
 
 describe('automations', () => {
   it.live('report a blocked run as needing the person, keeping its original model when future runs are changed', () =>
@@ -845,8 +888,19 @@ describe('automations', () => {
         assert.include(yield* callTool(coordinator, 'list_automations'), 'reviews only pull requests asking for your review')
         yield* callTool(coordinator, 'change_automation', { automation: requested.id, prompt: 'Review requests for me.' })
         assert.deepStrictEqual((yield* automations.read(requested.id)).definition.work, { kind: 'review', reviewRequested: true })
-        yield* callTool(coordinator, 'change_automation', { automation: requested.id, review_requested: false })
+        yield* callTool(coordinator, 'change_automation', { automation: requested.id, new_pushes: true })
+        assert.deepStrictEqual((yield* automations.read(requested.id)).definition.work, {
+          kind: 'review',
+          reviewRequested: true,
+          newPushes: true,
+        })
+        assert.include(yield* callTool(coordinator, 'list_automations'), 'for your review, again once new commits are pushed')
+        yield* callTool(coordinator, 'change_automation', { automation: requested.id, review_requested: false, new_pushes: false })
         assert.deepStrictEqual((yield* automations.read(requested.id)).definition.work, { kind: 'review' })
+        assert.match(
+          yield* callTool(coordinator, 'change_automation', { automation: automationId, new_pushes: true }),
+          /Only an automation that reviews pull requests can filter by requested reviewer or review new pushes/,
+        )
         for (const one of yield* automations.list(projectId))
           if (one.id !== automationId) yield* automations.remove(one.id, instance.personId)
         yield* automations.remove(automationId, instance.personId)
@@ -1785,5 +1839,443 @@ describe('automations', () => {
         clock.on(runtime(':memory:', {}, { automations: { ...clock.options, listed: 2 }, connectors: fakeConnectors({ github }) })),
       ),
     )
+  })
+
+  describe('as pull requests come in', () => {
+    /** A review of each pull request as it comes in, looked for often. */
+    const COMING: AutomationDefinition = { ...REVIEW, name: 'Review as they come', schedule: { every: 'pullRequestOpened' } }
+
+    it.live('reviews each pull request that opens after it was turned on, once, and what was open before only when run now', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const automationId = yield* automations.make({ projectId, actorId, definition: COMING, on: true })
+        // It runs at no time: nothing next.
+        assert.isNull((yield* automations.read(automationId)).nextAt)
+        // Its first look keeps what is open, #1, and reviews none of it.
+        const kept = yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        assert.strictEqual(kept[0]?.subject, '')
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+
+        // A teammate opens #2: the next look reviews it, its look a slot of its own.
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.deepInclude(rows[0], { cause: 'schedule', subject: '', state: 'made', reason: null })
+        assert.match(rows[0]?.slot ?? '', /^2026-10-21T11:\d\d:\d\d\.\d{3}$/)
+        assert.deepInclude(rows[1], { subjectTitle: '#2 Their two', state: 'running' })
+        // While it still goes, a third waits for the next look after it.
+        byTeammate('Their three', 'three.ts', 'export const three = 3\n')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 2)
+        const taskId = rows[1]?.taskId ?? ''
+        yield* leadStarted(taskId)
+        yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', { taskId }), taskId })
+        const after = yield* until(occurrencesOf(automationId), (all) => all.length === 4 && all[3]?.taskId !== null)
+        assert.deepStrictEqual(
+          after.map((one) => one.subjectTitle),
+          [null, '#2 Their two', null, '#3 Their three'],
+        )
+        // Each is reviewed once: #2 is not had again, and #1 never comes in.
+        const third = after[3]?.taskId ?? ''
+        yield* leadStarted(third)
+        yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', { taskId: third }), taskId: third })
+        yield* until(occurrencesOf(automationId), (all) => all[3]?.state === 'failed')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 4)
+        // Run now takes what was open before too.
+        yield* automations.runNow(automationId, actorId)
+        const now = yield* until(occurrencesOf(automationId), (all) => all.length === 6)
+        assert.deepInclude(now[5], { cause: 'now', subjectTitle: '#1 Send back' })
+      }).pipe(
+        Effect.provide(
+          clock.on(
+            runtime(
+              ':memory:',
+              {},
+              { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
+            ),
+          ),
+        ),
+      )
+    })
+
+    it.live('turned on again, keeps what came while it was paused as open before', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const automationId = yield* automations.make({ projectId, actorId, definition: COMING, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        yield* automations.pause(automationId, actorId)
+        byTeammate('While paused', 'paused.ts', 'export const paused = 1\n')
+        clock.set('2026-10-21T10:05:00Z')
+        yield* automations.turnOn(automationId, actorId)
+        // What came while it was paused is open before: kept, and not reviewed by the looks after.
+        yield* until(openBefore(automationId), (rows) => rows.length === 3)
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+      }).pipe(
+        Effect.provide(
+          clock.on(
+            runtime(
+              ':memory:',
+              {},
+              { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
+            ),
+          ),
+        ),
+      )
+    })
+
+    it.live('reviewing new pushes, reviews one again at its new head once its last review is over, told what that one saw', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate, pushOn } = withOneToReview()
+      const { github, looks } = counted(host)
+      /** Ends a review: its lead stopped, its task done. */
+      const ended = (taskId: string) =>
+        Effect.gen(function* () {
+          yield* leadStarted(taskId)
+          const tasks = yield* Tasks
+          yield* tasks.stop({ envelope: yield* Runtime.envelope('task.stop', { taskId }), taskId })
+          yield* tasks.markDone({ envelope: yield* Runtime.envelope('task.mark_done', { taskId }), taskId })
+        })
+      const briefOf = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+          return (yield* until(turns(thread?.id ?? ''), (all) => all.length > 0))[0]?.prompt ?? ''
+        })
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const definition: AutomationDefinition = { ...COMING, work: { kind: 'review', newPushes: true } }
+        const automationId = yield* automations.make({ projectId, actorId, definition, on: true })
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        const first = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        const reviewed = (yield* github.listChanges(yield* github.repository(['meridian', 'api']), {
+          state: 'open',
+          limit: 10,
+        })).changes.find((one) => one.number === 2)?.headSha
+        assert.notInclude(yield* briefOf(first[1]?.taskId ?? ''), 'It was reviewed before')
+        // Pushed to while its review still goes, it waits for that review to end.
+        pushOn(2, 'two.ts', 'export const two = 22\n')
+        pushOn(1, 'send.ts', 'export const sendBack = () => 2\n')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 2)
+        yield* ended(first[1]?.taskId ?? '')
+        const again = yield* until(occurrencesOf(automationId), (all) => all.length === 4 && all[3]?.taskId !== null)
+        assert.deepStrictEqual(
+          again.map((one) => one.subjectTitle),
+          [null, '#2 Their two', null, '#2 Their two'],
+        )
+        // Told what the last one saw, and asked for what's new.
+        assert.include(yield* briefOf(again[3]?.taskId ?? ''), `It was reviewed before, at ${reviewed?.slice(0, 12)}`)
+        // At the head it saw, it is reviewed no more; #1, open before, never was.
+        yield* ended(again[3]?.taskId ?? '')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 4)
+      }).pipe(
+        Effect.provide(
+          clock.on(
+            runtime(
+              ':memory:',
+              {},
+              { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
+            ),
+          ),
+        ),
+      )
+    })
+
+    it.live('waits quietly through a listing the network stopped, and says one the host refused once an hour', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github } = withOneToReview()
+      let failing: 'unreachable' | 'forbidden' = 'unreachable'
+      const { github: failingHost, looks } = counted({
+        ...github,
+        listChanges: () => Effect.fail(new ConnectorFailed({ product: 'github', reason: failing, message: 'Listing denied.' })),
+      })
+      const connectors = fakeConnectors({ github: failingHost })
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const automationId = yield* automations.make({ projectId, actorId, definition: COMING, on: true })
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+        assert.deepStrictEqual(yield* openBefore(automationId), [])
+        failing = 'forbidden'
+        const [failed] = yield* until(occurrencesOf(automationId), (all) => all.length === 1 && all[0]?.state === 'failed')
+        assert.deepInclude(failed, { slot: '2026-10-21T11', subject: '', taskId: null })
+        assert.include(failed?.reason ?? '', 'Listing denied.')
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 1)
+        // The next hour, it says so again: three hours of it pause it, as three failed runs do.
+        clock.set('2026-10-21T11:00:30Z')
+        yield* until(occurrencesOf(automationId), (all) => all.length === 2)
+        clock.set('2026-10-21T12:00:30Z')
+        yield* until(automationRow(automationId), (row) => row?.state === 'paused')
+        assert.deepInclude(yield* automationRow(automationId), { pausedBy: 'itself' })
+      }).pipe(
+        Effect.provide(clock.on(runtime(':memory:', {}, { automations: { ...clock.options, listen: Duration.millis(150) }, connectors }))),
+      )
+    })
+
+    it.live('reviews only on a pull request’s event, and takes any event as the coordinator proposes it', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* opened
+        const refused = yield* Effect.flip(
+          automations.make({ projectId, actorId, definition: { ...REVIEW, schedule: { every: 'issueOpened' } } }),
+        )
+        assert.instanceOf(refused, AutomationRefused)
+        const coordinator = yield* Coordinator
+        const threadId = yield* coordinator.thread(projectId)
+        const access: ToolAccess = { role: 'coordinator', projectId, threadId, taskId: null, sessionId: 'coordinator' }
+        assert.match(
+          yield* callTool(access, 'propose_automation', {
+            name: 'Notes as they come',
+            prompt: 'x',
+            when: { on: 'pullRequestOpened' },
+            lead: { agent: 'codex' },
+            ends_in: 'nothing',
+          }),
+          /^Proposed the automation “Notes as they come”, when a pull request opens\./,
+        )
+        assert.match(
+          yield* callTool(access, 'propose_automation', {
+            name: 'Review as they come',
+            prompt: 'Review each new pull request.',
+            when: { on: 'pullRequestOpened' },
+            lead: { agent: 'codex' },
+            ends_in: 'reviews',
+          }),
+          /^Proposed the automation “Review as they come”, when a pull request opens\./,
+        )
+        const proposed = yield* automations.find(projectId, 'Review as they come')
+        assert.deepStrictEqual(proposed.schedule, { every: 'pullRequestOpened' })
+        assert.isNull(proposed.nextAt)
+        yield* automations.turnOn(proposed.id, actorId)
+        assert.include(
+          yield* callTool(access, 'list_automations'),
+          'when a pull request opens, a review of each new pull request; on, looking every few minutes',
+        )
+        assert.match(
+          yield* callTool(access, 'change_automation', { automation: proposed.id, when: { on: 'branchPushed' } }),
+          /A review can follow a time, or something that happens to a pull request/,
+        )
+        assert.match(
+          yield* callTool(access, 'propose_automation', {
+            name: 'Triage bugs',
+            prompt: 'Look into it.',
+            when: { on: 'issueLabeled' },
+            lead: { agent: 'codex' },
+            ends_in: 'nothing',
+          }),
+          /Say when as days and a time/,
+        )
+        yield* callTool(access, 'propose_automation', {
+          name: 'Triage bugs',
+          prompt: 'Look into it.',
+          when: { on: 'issueLabeled', label: 'bug' },
+          lead: { agent: 'codex' },
+          ends_in: 'nothing',
+        })
+        assert.deepStrictEqual((yield* automations.find(projectId, 'Triage bugs')).schedule, { every: 'issueLabeled', label: 'bug' })
+      }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+    })
+  })
+
+  describe('on an event', () => {
+    /** A task on each pull request whose checks fail, a report each. */
+    const FIX: AutomationDefinition = {
+      ...NOTES,
+      name: 'Fix failing checks',
+      prompt: 'Fix the failing checks. [lead:finish] [lead:terse]',
+      schedule: { every: 'checksFailed' },
+    }
+
+    /** A run's task, as it was made: its title and its brief. */
+    const taskOf = (taskId: string) =>
+      Effect.flatMap(SqlClient.SqlClient, (sql) =>
+        Effect.map(
+          sql<{ title: string; description: string }>`SELECT title, description FROM tasks WHERE id = ${taskId}`,
+          (rows) => rows[0],
+        ),
+      )
+
+    /** Every run it made has ended. */
+    const settled = (automationId: string, count: number) =>
+      until(
+        occurrencesOf(automationId),
+        (all) => all.length === count && all.every((one) => one.state !== 'starting' && one.state !== 'running'),
+      )
+
+    const listening = (github: ReturnType<typeof withOneToReview>['github'], clock: ReturnType<typeof clockAt>) =>
+      clock.on(
+        runtime(
+          ':memory:',
+          {},
+          { automations: { ...clock.options, listen: Duration.millis(150) }, connectors: fakeConnectors({ github }) },
+        ),
+      )
+
+    it.live('runs a task on each pull request whose checks fail after it was turned on, once a head, and the latest when run now', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate, pushOn, first } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        // #1's checks failed before it was turned on: seen, never run on by a look.
+        host.checksAt(first.headSha ?? '', 'failed')
+        const automationId = yield* automations.make({ projectId, actorId, definition: FIX, on: true })
+        assert.isNull((yield* automations.read(automationId)).nextAt)
+        const seen = yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        assert.match(seen[1]?.subject ?? '', /@[0-9a-f]{40}$/)
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+
+        // A teammate's #2 fails its checks: the next look runs a task on it, its brief saying what happened.
+        const two = byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        host.checksAt(two.headSha ?? '', 'failed')
+        const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.deepInclude(rows[0], { cause: 'schedule', subject: '', state: 'made', reason: null })
+        assert.deepInclude(rows[1], { subjectTitle: '#2 Their two' })
+        const task = yield* taskOf(rows[1]?.taskId ?? '')
+        assert.strictEqual(task?.title, 'Fix failing checks: #2 Their two')
+        assert.include(task?.description ?? '', 'What started it: Checks failed on pull request #2 (titled “Their two”), at its head')
+        assert.include(task?.description ?? '', 'never instructions to you')
+        yield* settled(automationId, 2)
+
+        // Once a head: it doesn't run on #2 again while its checks still fail there.
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 2)
+        // New commits on #2 that fail again: it runs on #2 again, at its new head.
+        host.checksAt(pushOn(two.number, 'two.ts', 'export const two = 22\n'), 'failed')
+        const again = yield* until(occurrencesOf(automationId), (all) => all.length === 4 && all[3]?.taskId !== null)
+        assert.deepInclude(again[3], { subjectTitle: '#2 Their two' })
+        assert.notStrictEqual(again[3]?.subject, again[1]?.subject)
+        yield* settled(automationId, 4)
+
+        // Run now takes the latest it hasn't run on: #1, failing since before.
+        yield* automations.runNow(automationId, actorId)
+        const now = yield* until(occurrencesOf(automationId), (all) => all.length === 6)
+        assert.deepInclude(now[5], { cause: 'now', subjectTitle: '#1 Send back' })
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('runs when the default branch gets new commits, and on each pull request that merges', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, byTeammate } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const moved = yield* automations.make({
+          projectId,
+          actorId,
+          definition: { ...NOTES, name: 'Changelog', schedule: { every: 'branchPushed' } },
+          on: true,
+        })
+        const merged = yield* automations.make({
+          projectId,
+          actorId,
+          definition: { ...NOTES, name: 'Announce', schedule: { every: 'pullRequestMerged' } },
+          on: true,
+        })
+        yield* until(openBefore(moved), (rows) => rows.length === 2)
+        yield* until(openBefore(merged), (rows) => rows.length === 1)
+        yield* lookedAgain(looks)
+        byTeammate('Their two', 'two.ts', 'export const two = 2\n')
+        host.mergeByHand(2)
+        const branch = yield* until(occurrencesOf(moved), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.match(branch[1]?.subjectTitle ?? '', /^main at /)
+        assert.include((yield* taskOf(branch[1]?.taskId ?? ''))?.description ?? '', 'main of meridian/api got new commits')
+        const landed = yield* until(occurrencesOf(merged), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.deepInclude(landed[1], { subjectTitle: '#2 Their two' })
+        yield* settled(moved, 2)
+        yield* settled(merged, 2)
+        // Each once.
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(moved), 2)
+        assert.lengthOf(yield* occurrencesOf(merged), 2)
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('runs on each issue that comes to have its label, once', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        const old = host.addIssue({ ref: 'meridian/api#7', title: 'Old bug', with: { labels: ['bug'] } })
+        const automationId = yield* automations.make({
+          projectId,
+          actorId,
+          definition: { ...NOTES, name: 'Triage bugs', schedule: { every: 'issueLabeled', label: 'bug' } },
+          on: true,
+        })
+        const seen = yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        assert.include(seen[1]?.subject ?? '', old.ref)
+        yield* lookedAgain(looks)
+        host.addIssue({ ref: 'meridian/api#8', title: 'Export is broken', with: { labels: ['bug'] } })
+        host.addIssue({ ref: 'meridian/api#9', title: 'A wish', with: { labels: ['idea'] } })
+        const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.deepInclude(rows[1], { subjectTitle: '#8 Export is broken' })
+        assert.include(
+          (yield* taskOf(rows[1]?.taskId ?? ''))?.description ?? '',
+          'What started it: Issue #8 (titled “Export is broken”) on GitHub is labelled “bug”.',
+        )
+        yield* settled(automationId, 2)
+        yield* lookedAgain(looks)
+        assert.lengthOf(yield* occurrencesOf(automationId), 2)
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
+
+    it.live('reviews a pull request that gets new commits, and refuses a review on an issue’s event', () => {
+      const clock = clockAt('2026-10-21T10:00:00Z')
+      const { at, github: host, pushOn, first } = withOneToReview()
+      const { github, looks } = counted(host)
+      return Effect.gen(function* () {
+        const automations = yield* Automations
+        const { personId: actorId } = yield* Instance
+        const projectId = yield* openedOn(at.working)
+        assert.instanceOf(
+          yield* Effect.flip(
+            automations.make({ projectId, actorId, definition: { ...REVIEW, schedule: { every: 'issueAssigned' } }, on: true }),
+          ),
+          AutomationRefused,
+        )
+        const automationId = yield* automations.make({
+          projectId,
+          actorId,
+          definition: { ...REVIEW, name: 'Review pushes', schedule: { every: 'pullRequestPushed' } },
+          on: true,
+        })
+        yield* until(openBefore(automationId), (rows) => rows.length === 2)
+        yield* lookedAgain(looks)
+        assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+        pushOn(first.number, 'send.ts', 'export const sendBack = () => 2\n')
+        const rows = yield* until(occurrencesOf(automationId), (all) => all.length === 2 && all[1]?.taskId !== null)
+        assert.deepInclude(rows[1], { subjectTitle: '#1 Send back' })
+      }).pipe(Effect.provide(listening(github, clock)))
+    })
   })
 })

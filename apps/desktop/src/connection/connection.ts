@@ -1,9 +1,10 @@
 import { setLocale, words } from '@althar/words'
 import { Schema } from 'effect'
-import { ClientPublicKey } from '@althar/contracts'
+import { ClientDeviceId, ClientPublicKey } from '@althar/contracts'
 import { emitterPort } from '@althar/contracts'
 import {
   inspectSshHost,
+  inspectWslDistro,
   TransportError,
   completeDevicePairing,
   decodePairingCode,
@@ -13,8 +14,9 @@ import {
 } from '@althar/transport-node'
 import { Cause, Effect, Exit, Logger } from 'effect'
 
-import { bridgeWorkspace, sshRuntime, type ConnectionPort } from './bridge'
-import { workspaceTarget, savedWorkspace } from '../main/workspaces/store'
+import { bridgeWorkspace, problemOf, sshRuntime, type ConnectionPort } from './bridge'
+import { setupTarget, savedWorkspace } from '../main/workspaces/store'
+import { isWslTarget } from '../workspaces/workspaces'
 
 /* What this process tells the window is in the language main chose. */
 setLocale(process.env.ALTHAR_LOCALE_IN_USE ?? 'en')
@@ -70,8 +72,9 @@ parent.on('message', ({ data, ports }) => {
         process.exit(0)
       }
       if (data.type === 'inspect' && 'target' in data) {
+        const target = setupTarget(data.target)
         const result = await Effect.runPromiseExit(
-          inspectSshHost(workspaceTarget(data.target), sshRuntime()).pipe(Effect.provide(Logger.layer([]))),
+          (isWslTarget(target) ? inspectWslDistro(target) : inspectSshHost(target, sshRuntime())).pipe(Effect.provide(Logger.layer([]))),
           {
             signal: stop.signal,
           },
@@ -81,7 +84,10 @@ parent.on('message', ({ data, ports }) => {
           process.exit(0)
         }
         const error = Cause.squash(result.cause)
-        problem = error instanceof TransportError ? error.message : words.main.processes.connection.noStatus
+        problem =
+          error instanceof TransportError
+            ? problemOf(error, isWslTarget(target) ? target.distro : undefined)
+            : words.main.processes.connection.noStatus
         parent.postMessage({ type: 'disconnected', problem })
         process.exit(0)
       }
@@ -95,12 +101,13 @@ parent.on('message', ({ data, ports }) => {
           emitterPort(port),
           (identity) => parent.postMessage({ type: 'connected', identity }),
           'key' in data ? Schema.decodeUnknownSync(Key)(data.key) : undefined,
+          'owner' in data ? Schema.decodeUnknownSync(Schema.Struct({ deviceId: ClientDeviceId, key: Key }))(data.owner) : undefined,
         ).pipe(Effect.provide(Logger.layer([]))),
         { signal: stop.signal },
       )
       if (Exit.isFailure(result) && !Cause.hasInterruptsOnly(result.cause)) {
         const error = Cause.squash(result.cause)
-        problem = error instanceof TransportError ? error.message : words.main.processes.connection.closed
+        problem = error instanceof TransportError ? problemOf(error, workspace.wsl?.distro) : words.main.processes.connection.closed
       }
     } catch (error) {
       problem = error instanceof TransportError ? error.message : words.main.processes.connection.invalid

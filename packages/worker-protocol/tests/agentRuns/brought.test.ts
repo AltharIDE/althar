@@ -156,6 +156,33 @@ describe('what a worker brings back of a run the workspace reconciles', () => {
     expect(took).toHaveLength(1)
   })
 
+  it('names what the workspace holds, and takes a head it holds with no commits and a patch against that head', async () => {
+    const main = 'e'.repeat(40)
+    const { took, patches, receiving } = home([{ ...asked('ws_a'), holds: [main, 'main', 'f'.repeat(64)] }, asked('ws_b')])
+    // Of what it holds, the commits of the base's kind; the patch taken against the head's tree, for each.
+    expect(receiving.checkouts.map((one) => [one.holds, one.patchFromHead])).toEqual([
+      [[main], true],
+      [[], true],
+    ])
+    const patch = Buffer.from('draft')
+    await feed(receiving, [
+      snapshot({ workspaceId: 'ws_a', head: main, size: patch.byteLength, sha256: digest(patch), patchFromHead: true }),
+      { case: 'patch', value: create(AgentRunBytesSchema, { runId: RUN, data: patch }) },
+    ])
+    await feed(receiving, checkout(new Uint8Array(), new Uint8Array(), 'ws_b'))
+    expect(await receiving.end(true)).toBe(true)
+    expect(patches).toEqual(['draft', ''])
+    const [whole] = took
+    expect(
+      whole?.kind === 'whole' ? whole.checkouts.map((one) => [one.head, readBytes(one.commits).byteLength, one.fromHead]) : [],
+    ).toEqual([
+      [main, 0, true],
+      [BASE_HEAD, 0, undefined],
+    ])
+    // Where it named none, a new head comes with its commits, or not at all.
+    expect(home([asked()]).receiving.frame(snapshot({ head: main }))).toBe('invalid')
+  })
+
   it('waits for the workspace’s disk where it is slower than the worker', async () => {
     const { patches, receiving } = home([asked()])
     const patch = randomBytes(256 * 1024)

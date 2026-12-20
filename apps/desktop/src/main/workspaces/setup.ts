@@ -7,12 +7,22 @@ import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
-import { sshArguments, sshEnvironment } from '@althar/transport-node'
+import { isWslTarget as wslNameOk, sshArguments, sshEnvironment, wslEnvironment, wslProgram, wslText } from '@althar/transport-node'
 import { words } from '@althar/words'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
-import { SETUP_STEPS, type WorkspaceSetup, type SetupAction, type SetupStep, type SshWorkspaceTarget } from '../../workspaces/workspaces'
+import {
+  isWslTarget,
+  SETUP_STEPS,
+  type WorkspaceSetup,
+  type SetupAction,
+  type SetupStep,
+  type SetupTarget,
+  type SshWorkspaceTarget,
+  type WslWorkspaceTarget,
+} from '../../workspaces/workspaces'
 import { ReleaseProblem, type HostRelease } from './release'
+import { withSystemd, wslBootstrap, wslCopyIn, wslLogin, wslRoot, wslTroubleOf } from './wsl/wslSetup'
 
 /*
  * Setting a workspace up over SSH, as the host's bootstrap protocol has it (apps/host/bootstrap/README.md): the person's
@@ -20,6 +30,10 @@ import { ReleaseProblem, type HostRelease } from './release'
  * hands it to a setup that runs there on its own, under systemd, writing where it got to. This follows that setup,
  * by asking its status, until the workspace is running. So a dropped connection, a sleeping computer or a quit Althar
  * leaves it going or resumable: each step is safe to run again, and Try again starts again from where it stopped.
+ *
+ * In a WSL distro on this PC the same protocol runs through wsl.exe, as the distro's user, after wsl.sh has made it ready
+ * as root (wsl/wslSetup.ts): there's no key to trust, Althar keeps the distro running while it works, and what a server's
+ * administrator does by hand (systemd, lingering) it does itself, saying so.
  *
  * One setup at a time, for the whole app; where it got to is kept in the profile, so a restart of Althar opens on it.
  * Every call answers at once; the work goes on behind, and each change is told to every window.
@@ -34,6 +48,8 @@ export interface Ran {
 }
 export interface RunOptions {
   readonly input?: string
+  /** Its environment, where it isn't OpenSSH's (sshEnvironment's): wsl.exe's, told to speak UTF-8. */
+  readonly environment?: NodeJS.ProcessEnv
   /** Each line of its output, as it comes. */
   readonly line?: (line: string) => void
   readonly signal: AbortSignal
@@ -52,15 +68,27 @@ export interface SetupSystem {
   readonly home: string
   /** A new folder only this user can open, for one attempt's archive; `remove` takes it and all in it away. */
   readonly scratch: () => Promise<{ readonly path: string; readonly remove: () => Promise<void> }>
+  /** WSL's wsl.exe, by its arguments, for a setup in a distro; none off Windows. */
+  readonly wsl?: (args: ReadonlyArray<string>, options: RunOptions) => Promise<Ran>
+  /** Keeps a distro running while Althar is open, from the setup's start: WSL stops one as its last process ends. */
+  readonly keep?: (distro: string) => void
+  /** Lets a distro go, its keeper stopped: before Althar stops the distro itself, so the next keep starts a new one. */
+  readonly letGo?: (distro: string) => void
+  /**
+   * Makes the person's window the owner of the workspace set up over SSH, once it answers and before the window connects
+   * (owner.ts): its service stops a moment for it. It never throws.
+   */
+  readonly claim?: (target: SshWorkspaceTarget, workspaceId: string, signal: AbortSignal) => Promise<unknown>
 }
 
 /** What a setup keeps across a restart of Althar: where, how far, and what it learnt on the way. */
 interface Saved {
-  readonly target: SshWorkspaceTarget
+  readonly target: SetupTarget
   readonly at: number
   readonly madeUser: boolean
   readonly upload: boolean
   readonly linger?: string
+  readonly systemd?: boolean
   readonly version?: string
   readonly identity?: WorkspaceSetup['identity']
 }
@@ -128,11 +156,25 @@ const lastWords = (stderr: string) =>
     ?.slice(0, 300)
 
 /** Codes no Try again can help with: the server itself can't run a workspace. */
-export const FINAL = new Set(['UnsupportedOS', 'UnsupportedArchitecture', 'NoSystemd', 'AccountConflict', 'NoRelease'])
+export const FINAL = new Set(['UnsupportedOS', 'UnsupportedArchitecture', 'NoSystemd', 'AccountConflict', 'NoRelease', 'NeedsNewerApp'])
+/** In a distro, systemd off is Althar's to turn on (`systemd`), and a distro gone or WSL not there no Try again helps. */
+const FINAL_IN_WSL = new Set([
+  'UnsupportedArchitecture',
+  'NoSystemd',
+  'SystemdPending',
+  'AccountConflict',
+  'NoRelease',
+  'NeedsNewerApp',
+  'WslNotInstalled',
+])
+/** Whether no Try again can help with what stopped a setup on `target`. */
+export const isFinal = (target: SetupTarget, problem: string | undefined) => (isWslTarget(target) ? FINAL_IN_WSL : FINAL).has(problem ?? '')
 
 export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceSetup | null) => void) => {
   let setup: WorkspaceSetup | null = null
   let running: AbortController | null = null
+  // The person asked for systemd in the distro: the next run turns it on and starts the distro again first.
+  let systemdWanted = false
   // The key a run stopped on, for the person to trust: theirs to answer for that run only.
   let pendingKey: { file: string; line: string; run: AbortController } | null = null
   let saved = ''
@@ -147,12 +189,13 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
         typeof read.identity?.homeId === 'string'
           ? { ...read, identity: { workspaceId: read.identity.homeId, hostDeviceId: read.identity.hostDeviceId } }
           : read
-      if (typeof value.target?.target !== 'string' || typeof value.at !== 'number') return
+      const where = value.target as Partial<SshWorkspaceTarget & WslWorkspaceTarget> | undefined
+      if ((typeof where?.target !== 'string' && typeof where?.distro !== 'string') || typeof value.at !== 'number') return
       saved = text
       setup = {
         ...value,
         phase: 'stopped',
-        log: [words.main.app.setup.quitPartway],
+        log: [isWslTarget(value.target) ? words.main.app.setup.wsl.quitPartway : words.main.app.setup.quitPartway],
       }
       changed(setup)
     })
@@ -168,6 +211,7 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
             madeUser: setup.madeUser,
             upload: setup.upload,
             ...(setup.linger === undefined ? {} : { linger: setup.linger }),
+            ...(setup.systemd === undefined ? {} : { systemd: setup.systemd }),
             ...(setup.version === undefined ? {} : { version: setup.version }),
             ...(setup.identity === undefined ? {} : { identity: setup.identity }),
           } satisfies Saved)
@@ -193,6 +237,28 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
     let drops = 0
     // Reached once in this run: a connection failing after that dropped, rather than never answered.
     let reached = false
+    let turningOn = systemdWanted
+    systemdWanted = false
+    /** The SSH target, where the setup is a server's: the steps only a server has never run for a distro. */
+    const sshTarget = (): SshWorkspaceTarget => {
+      const target = setup!.target
+      if (isWslTarget(target)) throw new Stopped('InvalidRequest', setup!.at)
+      return target
+    }
+
+    /** wsl.exe, run in this run: where it never reached the distro's sh, WSL's own trouble, by its code. */
+    const wsl = async (args: ReadonlyArray<string>, options: Omit<RunOptions, 'signal'>) => {
+      if (system.wsl === undefined) throw new Stopped('WslNotInstalled', 0)
+      const ran = await system.wsl(args, { ...options, signal })
+      if (signal.aborted) throw signal.reason
+      if (ran.code !== 0 && eventsIn(ran.stdout).length === 0) {
+        const said = lastWords(wslText(ran.stderr).replaceAll('\0', ''))
+        if (said !== undefined) say(said)
+        const trouble = wslTroubleOf(ran.stderr, ran.stdout)
+        if (trouble !== undefined) throw new Stopped(trouble, 0)
+      }
+      return ran
+    }
 
     const sshArgs = (target: SshWorkspaceTarget, verbose = false) => {
       sshArguments(target)
@@ -223,17 +289,30 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
       { verbose = false, timeout = 60_000, event }: { verbose?: boolean; timeout?: number; event?: (event: Event) => void } = {},
     ) => {
       const target = setup!.target
-      const ran = await system.run('ssh', [...sshArgs(target, verbose), `sh -s -- ${[operation, ...args].map(quote).join(' ')}`], {
-        input: script,
-        signal,
-        timeout,
-        ...(event === undefined
+      const lines =
+        event === undefined
           ? {}
           : {
               line: (line: string) => {
                 for (const one of eventsIn(line)) event(one)
               },
-            }),
+            }
+      if (isWslTarget(target)) {
+        const piped = wslBootstrap(target, operation, args)
+        const ran = await wsl(piped.args, { input: piped.input, timeout, ...lines })
+        const events = eventsIn(ran.stdout)
+        // Its sh ended before the script said anything: it was stopped under it, or never ran.
+        if (ran.code !== 0 && events.length === 0) {
+          if (drops > 0 || reached) throw new Dropped()
+          throw new Stopped('WslWontStart', 0)
+        }
+        return { ...ran, events }
+      }
+      const ran = await system.run('ssh', [...sshArgs(target, verbose), `sh -s -- ${[operation, ...args].map(quote).join(' ')}`], {
+        input: script,
+        signal,
+        timeout,
+        ...lines,
       })
       if (signal.aborted) throw signal.reason
       const events = eventsIn(ran.stdout)
@@ -309,7 +388,7 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
     /** The public key the server took, from what OpenSSH said: the one to give the user Althar makes. */
     const acceptedKey = async (stderr: string) => {
       const fingerprint = loggedInWith(stderr)
-      const where = await resolve(setup!.target)
+      const where = await resolve(sshTarget())
       const agent = await system.run('ssh-add', ['-L'], { signal, timeout: 10_000 }).catch(() => ({ stdout: '' }))
       const files = await Promise.all(where.identities.map((path) => system.readFile(`${path}.pub`).catch(() => null)))
       const keys = [agent.stdout, ...files]
@@ -324,7 +403,8 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
 
     /** Reach the server and look it over: what it is, and whether it can be a workspace. */
     const look = async () => {
-      if (!setup!.log.at(-1)?.startsWith(`$ ssh ${setup!.target.target}`)) say(`$ ssh ${setup!.target.target}`)
+      const target = setup!.target
+      if (!isWslTarget(target) && !setup!.log.at(-1)?.startsWith(`$ ssh ${target.target}`)) say(`$ ssh ${target.target}`)
       const ran = await bootstrap('probe', ['1'], {
         verbose: true,
         event: (one) => {
@@ -359,9 +439,59 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
       if (failed !== undefined) throw new Stopped(typeof failed.code === 'string' ? failed.code : 'AccountCreationFailed', 1)
       if (!ran.events.some((one) => one.step === 'setup' && one.state === 'done' && one.login === 'althar'))
         throw new Stopped('AccountCreationFailed', 1)
-      const own = { ...setup!.target, target: `althar@${hostOf(setup!.target.target)}` }
+      const own = { ...sshTarget(), target: `althar@${hostOf(sshTarget().target)}` }
       set({ target: own, madeUser: true })
       say(`$ ssh ${own.target}  ${words.main.app.setup.asAlthar}`)
+    }
+
+    /**
+     * In a distro, before it's looked over: started and kept running while Althar is open, systemd there, and the
+     * user's manager lingering, so the workspace runs while the distro does; `althar` made where the default is root.
+     */
+    const prepare = async (target: WslWorkspaceTarget) => {
+      const reach = `$ wsl --distribution ${target.distro}${target.user === undefined ? '' : ` --user ${target.user}`}`
+      if (setup!.log.at(-1) !== reach) say(reach)
+      system.keep?.(target.distro)
+      // A distro started cold takes a while, its systemd with it.
+      const who = await wsl(wslLogin(target), { timeout: 120_000 })
+      const [login, uid] = who.stdout
+        .trim()
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+      if (who.code !== 0 || login === undefined || uid === undefined || !/^\d+$/.test(uid)) throw new Stopped('WslWontStart', 0)
+      advance(1)
+      reached = true
+      const root = uid === '0'
+      if (root) say(words.main.app.setup.wsl.account)
+      const piped = wslRoot(target, 'prepare', [root ? 'root' : login])
+      const ran = await wsl(piped.args, { input: piped.input, timeout: 60_000 })
+      const failed = eventsIn(ran.stdout).find((one) => one.state === 'failed')
+      if (failed !== undefined) throw new Stopped(typeof failed.code === 'string' ? failed.code : 'NoUserManager', 1)
+      const ready = eventsIn(ran.stdout).find((one) => one.step === 'look' && one.state === 'done')
+      if (ready === undefined || typeof ready.login !== 'string') throw new Stopped(ran.code === 0 ? 'NoUserManager' : 'WslWontStart', 1)
+      if (ready.login !== login) {
+        set({ target: { distro: target.distro, user: ready.login }, madeUser: true })
+        say(`$ wsl --distribution ${target.distro} --user ${ready.login}  ${words.main.app.setup.asAlthar}`)
+      }
+      say(words.main.app.setup.wsl.linger(ready.login))
+    }
+
+    /** systemd turned on in the distro's /etc/wsl.conf, and the distro started again with it, as the person asked. */
+    const turnOnSystemd = async (target: WslWorkspaceTarget) => {
+      say(words.main.app.setup.wsl.systemd(target.distro))
+      const read = wslRoot(target, 'wsl-conf')
+      const conf = await wsl(read.args, { input: read.input, timeout: 120_000 })
+      if (conf.code !== 0) throw new Stopped('WslWontStart', 1)
+      const written = wslRoot(target, 'systemd', [Buffer.from(withSystemd(conf.stdout)).toString('base64')])
+      const ran = await wsl(written.args, { input: written.input, timeout: 60_000 })
+      const failed = eventsIn(ran.stdout).find((one) => one.state === 'failed')
+      if (failed !== undefined) throw new Stopped(typeof failed.code === 'string' ? failed.code : 'NoSystemd', 1)
+      if (!eventsIn(ran.stdout).some((one) => one.step === 'setup' && one.state === 'done')) throw new Stopped('NoSystemd', 1)
+      say(`$ wsl --terminate ${target.distro}`)
+      // Its keeper goes with the distro: let go first, so prepare's keep starts one for the distro started again.
+      system.letGo?.(target.distro)
+      await wsl(['--terminate', target.distro], { timeout: 60_000 })
+      set({ systemd: true })
     }
 
     /** How the setup stands on the server: none yet, its transfer, or the host's own setup and its state. */
@@ -417,11 +547,12 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
         failedIn(ran.events)
         if (!detached) throw new Dropped()
       }
+      const inWsl = isWslTarget(setup!.target)
       if (!setup!.upload) {
-        say(words.main.app.setup.downloading(release.version))
+        say(inWsl ? words.main.app.setup.wsl.downloading(release.version) : words.main.app.setup.downloading(release.version))
         return install('download', release.url)
       }
-      say(words.main.app.setup.sending(release.version))
+      say(inWsl ? words.main.app.setup.wsl.copying(release.version) : words.main.app.setup.sending(release.version))
       const prepared = await bootstrap('prepare-upload', signed.slice(1))
       failedIn(prepared.events)
       const started = prepared.events.find((one) => one.step === 'get' && one.state === 'started')
@@ -445,6 +576,13 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
           throw new Stopped('UploadFailed', 2)
         }
         const target = setup!.target
+        if (isWslTarget(target)) {
+          // Through /mnt, where the distro reaches this PC's disk: no transfer of its own to drop.
+          const copied = await wsl(wslCopyIn(target, file, started.uploadPath), { timeout: 15 * 60_000 })
+          if (copied.code !== 0) throw new Stopped('UploadFailed', 2)
+          set({ progress: { bytes: release.bytes, total: release.bytes } })
+          return install('upload', started.uploadId)
+        }
         const sent = await system.run(
           'sftp',
           [
@@ -539,6 +677,8 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
             // The workspace it made, as it says: the one the window connects to must be it.
             const identity = now.events.find((one) => one.step === 'identity' && one.state === 'done')
             if (typeof identity?.homeId !== 'string' || typeof identity.hostDeviceId !== 'string') throw new Stopped('IdentityMismatch', 5)
+            const target = setup!.target
+            if (!isWslTarget(target)) await system.claim?.(target, identity.homeId, signal)
             say(words.main.app.setup.statusReady(identity.homeId))
             set({
               phase: 'done',
@@ -566,7 +706,17 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
      * on a server Althar can't finish), then follow what the server has, or get it there, and follow it.
      */
     const once = async () => {
+      const target = setup!.target
+      if (isWslTarget(target)) {
+        if (turningOn) {
+          await turnOnSystemd(target)
+          turningOn = false
+        }
+        await prepare(target)
+      }
       const looked = await look()
+      // In a distro, prepare gave the workspace a user of its own already.
+      if (looked.root && isWslTarget(setup!.target)) throw new Stopped('DedicatedUserRequired', 1)
       if (looked.root) {
         await releaseFor(looked.arch)
         await makeUser(looked.stderr)
@@ -594,10 +744,21 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
           return
         } catch (error) {
           if (signal.aborted) return
+          // A distro that can't download it has this PC's: copied in at once, as nothing needs the person's word for it.
+          if (error instanceof Stopped && error.code === 'CannotDownload' && isWslTarget(setup!.target) && !setup!.upload) {
+            say(words.main.app.setup.wsl.noDownload)
+            set({ upload: true })
+            continue
+          }
           if (error instanceof Dropped && drops < 5) {
             drops++
             set({ phase: 'reconnecting' })
-            say(words.main.app.setup.reconnecting(hostOf(setup!.target.target)))
+            const where = setup!.target
+            say(
+              isWslTarget(where)
+                ? words.main.app.setup.wsl.reconnecting(where.distro)
+                : words.main.app.setup.reconnecting(hostOf(where.target)),
+            )
             try {
               await system.wait(2000 * drops, signal)
             } catch {
@@ -635,12 +796,21 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
       return setup
     },
     /** Sets a workspace up on this target, from the start: another under way is called off. */
-    start: (given: SshWorkspaceTarget) => {
-      // It installs althar-host where it always goes, with its own profile: a launcher or profile given would read another.
-      const { launcher: _launcher, profile: _profile, ...target } = given
-      sshArguments(target)
+    start: (given: SetupTarget) => {
+      let target: SetupTarget
+      if (isWslTarget(given)) {
+        // Its user is found as it's set up: the distro's default, or althar made in its place.
+        if (system.wsl === undefined || !wslNameOk({ distro: given.distro })) throw new Error(words.main.app.workspaceStore.target)
+        target = { distro: given.distro }
+      } else {
+        // It installs althar-host where it always goes, with its own profile: a launcher or profile given would read another.
+        const { launcher: _launcher, profile: _profile, ...ssh } = given
+        sshArguments(ssh)
+        target = ssh
+      }
       running?.abort()
       pendingKey = null
+      systemdWanted = false
       setup = { target, phase: 'running', at: 0, upload: false, madeUser: false, log: [] }
       changed(setup)
       persist()
@@ -692,9 +862,14 @@ export const workspaceSetups = (system: SetupSystem, changed: (setup: WorkspaceS
           if (setup.phase !== 'failed' || setup.problem !== 'CannotDownload') return
           setup = { ...setup, upload: true }
           return begin()
+        case 'systemd':
+          if (setup.phase !== 'failed' || !isWslTarget(setup.target)) return
+          if (setup.problem !== 'NoSystemd' && setup.problem !== 'SystemdPending') return
+          systemdWanted = true
+          return begin()
         case 'resume':
           if (setup.phase !== 'failed' && setup.phase !== 'stopped') return
-          if (setup.phase === 'failed' && FINAL.has(setup.problem ?? '')) return
+          if (setup.phase === 'failed' && isFinal(setup.target, setup.problem)) return
           setup = {
             ...setup,
             log: [...setup.log, setup.phase === 'stopped' ? words.main.app.setup.resuming : words.main.app.setup.tryingAgain],
@@ -727,10 +902,14 @@ export type WorkspaceSetups = ReturnType<typeof workspaceSetups>
 export const canSetUp = (env: NodeJS.ProcessEnv = process.env) => env.FLATPAK_ID === undefined
 
 /** Runs a program by its path, as OpenSSH's are run: its own process group, the SSH environment, bounded output. */
-export const runProgram = (program: string, args: ReadonlyArray<string>, { input, line, signal, timeout }: RunOptions): Promise<Ran> =>
+export const runProgram = (
+  program: string,
+  args: ReadonlyArray<string>,
+  { input, line, signal, timeout, environment }: RunOptions,
+): Promise<Ran> =>
   new Promise((resolve) => {
     const child = spawn(program, [...args], {
-      env: sshEnvironment(process.env),
+      env: environment ?? sshEnvironment(process.env),
       windowsHide: true,
       detached: process.platform !== 'win32',
       stdio: 'pipe',
@@ -779,7 +958,10 @@ export const runProgram = (program: string, args: ReadonlyArray<string>, { input
     child.stdin.end(input ?? '')
   })
 
-/** The system as it is: OpenSSH beside the ssh the app reaches workspaces with, the network, and the profile's files. */
+/**
+ * The system as it is: OpenSSH beside the ssh the app reaches workspaces with, WSL's wsl.exe on Windows, the network, and
+ * the profile's files.
+ */
 export const nativeSetupSystem = (profile: string, release: SetupSystem['release'], own?: string): SetupSystem => {
   const tools = own ?? (process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/OpenSSH') : '/usr/bin')
   const executable = (name: string) => join(tools, process.platform === 'win32' ? `${name}.exe` : name)
@@ -791,6 +973,9 @@ export const nativeSetupSystem = (profile: string, release: SetupSystem['release
       return { path, remove: () => fs.rm(path, { recursive: true, force: true }) }
     },
     run: (program, args, options) => runProgram(executable(program), args, options),
+    ...(process.platform === 'win32'
+      ? { wsl: (args, options) => runProgram(wslProgram(), args, { ...options, environment: wslEnvironment(process.env) }) }
+      : {}),
     release,
     fetchArchive: async (found, to, progress, signal) => {
       const response = await fetch(found.url, { signal, redirect: 'follow' })

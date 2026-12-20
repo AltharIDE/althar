@@ -21,8 +21,18 @@ import { downloadRelease, getUpdateBytes } from '../updates/network'
 import { extractRelease } from '../updates/archive'
 import { bringProgram, workerAgentsIn } from '../worker/workerAgents'
 import type { Progress } from '@althar/runtime/installs'
-import { checkHere, checkWorker, linkShipped, shippedSandbox, workerPath, type CheckSystem } from '../worker/workerCheck'
-import { installTools } from '../worker/workerTools'
+import {
+  checkHere,
+  checkPrograms,
+  checkWorker,
+  linkShipped,
+  MAX_PROGRAMS,
+  SERVER_PROGRAM,
+  shippedSandbox,
+  workerPath,
+  type CheckSystem,
+} from '../worker/workerCheck'
+import { anyTool, installTools } from '../worker/workerTools'
 import {
   workspaceDial,
   joinedWords,
@@ -73,6 +83,9 @@ import {
  * - `sandbox`: what only root may do to let the sandbox start (newer Ubuntu's AppArmor rule for bubblewrap), with
  *   `sudo -n` where this login may without a password; then the check again. Without, it only says the command.
  * - `tools <name@version>…`: what a project needs that the worker installs itself (worker/workerTools.ts), before its setup.
+ * - `programs <program>…`: where it has each program its workspace's MCP servers start, a package runner it lacks
+ *   installed into its own folder (worker/workerCheck.ts's `checkPrograms`); kept where the worker reads it with its
+ *   heartbeats. The worker runs it as its workspace asks for them.
  * - `version`: the release it is, for its packaging to check.
  *
  * A worker's own release runs these as `althar-worker.js <command>` (worker.ts); a workspace's, as `althar-host worker
@@ -1190,6 +1203,18 @@ export const workerMain = async (
       case 'sandbox':
         await allowSandbox(out)
         return 0
+      case 'programs': {
+        // The programs its workspace's MCP servers start, as its heartbeats ask: each found, or installed where a package
+        // runner is missing. 1 where one isn't there, so the worker looks again sooner (`Provisioning`).
+        if (rest.length > MAX_PROGRAMS || rest.some((program) => !SERVER_PROGRAM.test(program)))
+          throw failed('InvalidRequest', 'The workspace asked for an invalid program.', 'programs')
+        const folder = workerFolder()
+        const found = await checkPrograms({ folder, current: join(programFolder(), 'current'), programs: rest }, system.check, (tool) =>
+          anyTool(join(folder, 'tools'), tool),
+        )
+        say(out, { step: 'programs', state: 'done', found: found.map(({ name, path }) => ({ name, found: path !== undefined })) })
+        return found.every(({ path }) => path !== undefined) ? 0 : 1
+      }
       case 'tools':
         // Plain lines, which the worker keeps as its setup's output: `path\t<folder>` for each tool, or why not.
         try {

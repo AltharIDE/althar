@@ -29,6 +29,17 @@ const WHEN = [
   { value: 'hourly', label: 'Every hour' },
 ]
 
+/** What it can run on, besides a time: each in its group, and one that asks for a label. */
+const EVENTS = [
+  { value: 'pullRequestOpened', label: 'When a pull request opens', group: 'Pull requests' },
+  { value: 'reviewRequested', label: 'When someone asks for my review', group: 'Pull requests' },
+  { value: 'checksFailed', label: 'When a pull request’s checks fail', group: 'Pull requests' },
+  { value: 'branchPushed', label: 'When the default branch gets new commits', group: 'Default branch' },
+  { value: 'branchChecksFailed', label: 'When the default branch’s checks fail', group: 'Default branch' },
+  { value: 'issueOpened', label: 'When an issue opens', group: 'Issues' },
+  { value: 'issueAssigned', label: 'When an issue is assigned to me', group: 'Issues' },
+] as const
+
 const ENDS = [
   { value: 'none', label: 'Nothing leaves this Mac' },
   { value: 'draft', label: 'Open a draft pull request' },
@@ -276,6 +287,82 @@ export const OnceTimePassed: Story = {
     const c = within(canvasElement)
     await expect(c.getByText('That time has passed. Pick another to turn it on.')).toBeInTheDocument()
     await expect(c.queryByRole('button', { name: 'Turn on' })).toBeNull()
+  },
+}
+
+/** A card on times and events, as a consumer keeps it: when it runs, and the label one asks for. */
+function EventCard() {
+  const picker = usePicker()
+  const [when, setWhen] = useState('nightly')
+  const [label, setLabel] = useState('')
+  return (
+    <AutomationCard
+      name="Nightly bump"
+      project={PROJECT}
+      prompt={PROMPT}
+      stage="proposed"
+      when={[
+        ...WHEN,
+        ...EVENTS,
+        ...(when === 'issueLabeled' ? [{ value: 'issueLabeled', label: `When an issue is labelled “${label}”`, group: 'Issues' }] : []),
+        { value: 'labelled', label: 'When an issue is labelled…', group: 'Issues', asks: 'label' },
+      ]}
+      whenValue={when}
+      onWhenChange={setWhen}
+      label={label}
+      onLabelChange={(_, chosen) => {
+        setLabel(chosen)
+        setWhen('issueLabeled')
+      }}
+      picker={picker}
+      ends={ENDS}
+      endsValue="draft"
+      onEndsChange={fn()}
+      review={{ on: false, onAdd: fn() }}
+      limits={LIMITS}
+      onTryOnce={fn()}
+      onTurnOn={fn()}
+    />
+  )
+}
+
+/**
+ * Not at a time but as something happens: the When menu's events, each under what it happens to, apart from the times.
+ * One asks for a label in place under When, as Another time… asks for days; with none it says so.
+ */
+export const AsSomethingHappens: Story = {
+  render: () => <EventCard />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const page = within(document.body)
+    await userEvent.click(c.getByRole('button', { name: /Every night at 2:00/ }))
+    await expect(await page.findByRole('group', { name: 'When it runs' })).toBeInTheDocument()
+    const branch = page.getByRole('group', { name: 'Default branch' })
+    await expect(page.getByRole('group', { name: 'Pull requests' })).toBeInTheDocument()
+    await userEvent.click(within(branch).getByRole('menuitemradio', { name: 'When the default branch’s checks fail' }))
+    await waitFor(() => expect(c.getByRole('button', { name: /When the default branch’s checks fail/ })).toBeInTheDocument())
+    // Labelled…: the label, in place; Done with none says so, Enter sets it.
+    await userEvent.click(c.getByRole('button', { name: /When the default branch’s checks fail/ }))
+    await userEvent.click(
+      within(await page.findByRole('group', { name: 'Issues' })).getByRole('menuitem', { name: 'When an issue is labelled…' }),
+    )
+    const field = await c.findByRole('textbox', { name: 'Label' })
+    await waitFor(() => expect(field).toHaveFocus())
+    await userEvent.click(c.getByRole('button', { name: 'Done' }))
+    await expect(c.getByText('Name a label first')).toBeInTheDocument()
+    await userEvent.type(field, 'bug{Enter}')
+    await waitFor(() => expect(c.getByRole('button', { name: /When an issue is labelled “bug”/ })).toBeInTheDocument())
+    await expect(c.queryByRole('textbox', { name: 'Label' })).toBeNull()
+    // Opened again, the labelled one is the one it is on, and asked again it starts from its label; Escape leaves it.
+    await userEvent.click(c.getByRole('button', { name: /When an issue is labelled “bug”/ }))
+    await expect(await page.findByRole('menuitemradio', { name: 'When an issue is labelled “bug”' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    await userEvent.click(page.getByRole('menuitem', { name: 'When an issue is labelled…' }))
+    await expect(await c.findByRole('textbox', { name: 'Label' })).toHaveValue('bug')
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(c.queryByRole('textbox', { name: 'Label' })).toBeNull())
   },
 }
 

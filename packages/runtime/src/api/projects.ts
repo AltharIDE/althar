@@ -13,7 +13,7 @@ import { publishRepository } from '../workflow/changes/publish'
 import { refreshRemotes } from '../connections/codeHosts/recordedRemotes'
 import { Connections } from '../connections/connections'
 import { Folders } from '../workspace/projects/folders'
-import { workspaceFolders } from './clients/workspaceFolders'
+import { grantedFolder, workspaceFolders } from './clients/workspaceFolders'
 import { vocabulary } from '../workspace/projects/vocabulary'
 import { conventionsOnBase } from '../policy/conventions'
 import { Instance } from '../store/instance/instance'
@@ -341,6 +341,7 @@ export const projectsHandlers = ({ actorId, api, positioned, envelope, personHom
           }),
         ),
       FindWorkspaceFolders: () => api(onHome),
+      GrantWorkspaceFolder: ({ path }) => api(grantedFolder((at) => folders.allow(at), path, personHome)),
       PlaceRepository: ({ grant, name }) => api(Effect.flatMap(folders.place(grant), (parent) => placeRepository(parent, name))),
       MakeRepository: ({ grant, name }) =>
         api(

@@ -37,6 +37,8 @@ const automationWords = {
   runAgain: 'Run again',
   holdsFinished: 'Finished: this holds only for a run you start.',
   passed: 'That time has passed. Pick another to turn it on.',
+  /** On, and running as something happens: at a card's right, and under its name on its page. */
+  watching: 'Watching',
   runningSince: (when: string) => `Running since ${when}`,
   /** When it runs next, read in a sentence: tomorrow at 9:00, tonight at 2:00, on Friday at 16:00. */
   nextAt: (when: DayAhead, time: string) => `${dayAhead(when)} at ${time}`,
@@ -65,6 +67,8 @@ const automationWords = {
   endDraft: 'Open a draft pull request',
   endReady: 'Open a pull request, ready for review',
   endReview: 'Review each new pull request',
+  /** On something that happens to a pull request: a review of that one. */
+  endReviewIt: 'Review the pull request',
   /* Its limits. */
   allowEverything: 'Allow everything',
   allowEverythingNote: 'Never pushes to the default branch or merges.',
@@ -74,6 +78,9 @@ const automationWords = {
   reviewScope: 'Pull requests to review',
   reviewEvery: 'Every pull request',
   reviewRequested: 'Only those that ask for my review',
+  newPushes: 'Review new pushes',
+  newPushesOn: 'On',
+  newPushesOff: 'Off',
   postsReviewsNote: 'Pull requests from outside the team still wait for you.',
   stopsAfter: 'Stops after',
   asleep: (computer: string) => `If ${computer} is asleep`,
@@ -93,6 +100,10 @@ const automationWords = {
   /* A schedule of a kind a newer Althar has, and why nothing of its automation changes here. */
   unknownSchedule: 'A newer kind of schedule',
   unknownScheduleNote: 'Update this Althar to change it.',
+  /** The When menu's events, under what they happen to. */
+  eventGroups: { pullRequest: 'Pull requests', branch: 'Default branch', issue: 'Issues' },
+  /** The When menu's last event: an issue labelled, its label asked for once picked. */
+  labelled: 'When an issue is labelled…',
   /** The times the When menu offers. */
   presets: {
     weekdays: 'Every weekday at 9:00',
@@ -109,10 +120,22 @@ const automationWords = {
       prompt:
         'Check the dependencies for new releases and security advisories. Where an update is safe, make it and run the tests; if they pass, open a draft pull request, and say what you left and why.',
     },
-    pullRequests: {
-      name: 'Weekly pull request review',
+    reviews: {
+      name: 'Review pull requests that ask for my review',
       prompt:
-        'Go through the open pull requests: say which are ready to merge, which wait on someone and on whom, and which have gone stale.',
+        'Review each new pull request: what it changes, what could break, and what it leaves out, such as tests or docs. Keep to what matters.',
+    },
+    checks: {
+      name: 'Fix failing checks',
+      prompt:
+        'Find why the checks failed at the default branch’s latest commit. If it’s in the code, fix it and open a draft pull request; if it’s flaky or outside the code, say so.',
+    },
+    bugs: {
+      name: 'Look into new bugs',
+      /** The label it runs on, as trackers usually name it. */
+      label: 'bug',
+      prompt:
+        'Reproduce the bug the issue reports and find where it comes from. If the fix is small and clear, make it with a test and open a draft pull request; otherwise, say what you found.',
     },
     issues: {
       name: 'Triage new issues',

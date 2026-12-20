@@ -174,7 +174,7 @@
   text-decoration-color: var(--t-3);
 }
 
-/* Another time…: a toggle for each day and the time, in place under When */
+/* Another time…: a toggle for each day and the time, in place under When; or a label, for a choice that asks one */
 .another {
   display: flex;
   flex-wrap: wrap;
@@ -244,6 +244,12 @@
 
 .date {
   width: 138px;
+}
+
+.labelField {
+  flex: 1;
+  min-width: 140px;
+  max-width: 240px;
 }
 
 .anotherEnd {

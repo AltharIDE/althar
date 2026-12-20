@@ -3,7 +3,7 @@ import { userEvent } from 'storybook/test'
 import { describe, expect, it, vi } from 'vitest'
 
 import { PageFrame } from '../../../src/browser/PageFrame/PageFrame'
-import { PagePanel } from '../../../src/browser/PagePanel/PagePanel'
+import { PageLine, PagePanel } from '../../../src/browser/PagePanel/PagePanel'
 import { Popover } from '../../../src/primitives/Popover/Popover'
 import { SidePanel } from '../../../src/primitives/SidePanel/SidePanel'
 
@@ -111,6 +111,30 @@ describe('the page’s bar', () => {
     expect(screen.getByRole('button', { name: 'Viewport: Phone' })).toHaveTextContent('390 × 844')
     expect(screen.getByRole('button', { name: 'Comment' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Back beside the conversation' })).toBeInTheDocument()
+  })
+})
+
+describe('the line under the bar', () => {
+  it('offers what helps after its words, one or a few, each doing its own', async () => {
+    const reload = vi.fn()
+    const ask = vi.fn()
+    render(
+      <PageLine
+        icon="offline"
+        action={[
+          { label: 'Reload', onAction: reload },
+          { label: 'Ask the lead to start it', onAction: ask },
+        ]}
+        onDismiss={vi.fn()}
+      >
+        localhost:3000 didn’t answer.
+      </PageLine>,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to start it' }))
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(reload).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Reload' }))
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 })
 
