@@ -76,7 +76,7 @@ export function PhoneApprovalPart({
           <p className={s.note}>{said.note(phone, approval.unlock)}</p>
           <span className={s.actions}>
             <Button size="small" variant="quiet" onClick={() => actions.onStop(id)}>
-              {said.remove}
+              {said.decline}
             </Button>
             <Button size="small" variant="signal" onClick={() => actions.onConfirm(id)}>
               {said.confirm}

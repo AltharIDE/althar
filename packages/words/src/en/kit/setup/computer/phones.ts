@@ -56,7 +56,7 @@ const phoneApproval = {
   kept: (place: string) => `Kept in ${place}`,
   note: (phone: string, unlock: string) => `Confirming lets ${phone} do anything this window can, asking for ${unlock} each time.`,
   confirm: 'Confirm',
-  remove: 'Remove',
+  decline: 'Don’t confirm',
   /** It approves: since Today, 3 Nov. */
   on: (since: string, place: string) => `Approves since ${since}, its key in ${place}`,
   stop: 'Stop approvals',
