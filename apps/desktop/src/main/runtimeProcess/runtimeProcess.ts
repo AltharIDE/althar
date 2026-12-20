@@ -160,6 +160,8 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         // The runtime says in its log when its thread ran late, and which calls took long (`kit/background/lag.ts` in the runtime): packaged or not, so a
         // slowness a person reports has its evidence in the logs on their computer.
         ALTHAR_LAG_LOG: '1',
+        // A development build of the app, unpackaged: its workspace takes a development build of the phone's app (ADR-119). Said either way.
+        ALTHAR_DEVELOPMENT: app.isPackaged ? '0' : '1',
         // The person's Althar account, on only where its feature flag is: said either way, so nothing inherited turns it on.
         ALTHAR_ACCOUNTS: options.accounts() ? '1' : '0',
         // The Node the agent adapters run on (ADR-033): the packaged app's own, as its binary doesn't run as Node; in dev, Electron's.
