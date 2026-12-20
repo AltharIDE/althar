@@ -1456,7 +1456,7 @@ export class Automations extends Context.Service<
           for (const key of gone) yield* sql`DELETE FROM automation_seen WHERE automation_id = ${row.id} AND subject = ${key}`
           const fresh = sighted.sightings
             .filter((one) => !seen.has(one.key))
-            .toSorted((a, b) => a.at.localeCompare(b.at))
+            .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
             // The same thing twice in one look (a pull request in two of its repositories' listings) runs once.
             .filter((one, i, all) => all.findIndex((other) => other.key === one.key) === i)
           // Its last run still going, what came waits for the next look, which finds it again.
@@ -1493,7 +1493,7 @@ export class Automations extends Context.Service<
               (one) => one.subject,
             ),
           )
-          const fresh = sighted.sightings.filter((one) => !had.has(one.key)).toSorted((a, b) => b.at.localeCompare(a.at))
+          const fresh = sighted.sightings.filter((one) => !had.has(one.key)).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))
           return { ...listedOf(sighted, fresh.slice(0, 1)), left: 0 }
         })
 

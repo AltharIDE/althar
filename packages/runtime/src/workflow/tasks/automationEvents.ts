@@ -1,5 +1,5 @@
 import { type EventSchedule, subjectOf } from '@althar/contracts'
-import { type ChangeQuery, type CodeHost, ConnectorFailed, type ListedChange, type Repository } from '@althar/connectors'
+import { type ChangeQuery, type CodeHost, ConnectorFailed, type ListedChange, products, type Repository } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -72,6 +72,9 @@ export interface LookAt {
 }
 
 type Found = { readonly sightings: ReadonlyArray<Omit<Sighting, 'named'> & { readonly number?: number }>; readonly whole: boolean }
+
+/** A time as its milliseconds: hosts and trackers write theirs each their own way, with an offset or none, with milliseconds or none. */
+const timeOf = (iso: string) => Date.parse(iso)
 
 /** A commit as a line says it: its first twelve characters. */
 const short = (sha: string) => sha.slice(0, 12)
@@ -212,10 +215,10 @@ const pullRequestsOf = (
         // Only those updated since the last look can have new comments: the newest few of them.
         const after = at.last ?? at.since
         const sightings = []
-        for (const one of theirs.filter((one) => one.updatedAt >= after).slice(0, READ_COMMENTS)) {
+        for (const one of theirs.filter((one) => timeOf(one.updatedAt) >= timeOf(after)).slice(0, READ_COMMENTS)) {
           const activity = yield* place.host.activity(repository, one.number, null)
           for (const comment of activity.comments) {
-            if (comment.at <= at.since || comment.author.bot || comment.author.login.toLowerCase() === me) continue
+            if (timeOf(comment.at) <= timeOf(at.since) || comment.author.bot || comment.author.login.toLowerCase() === me) continue
             if (every === 'mentioned' && !place.host.hosting.mentions(comment.body, me)) continue
             sightings.push({
               ...sighting(
@@ -335,7 +338,7 @@ const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =
     const found = yield* issues.find(projectId, search)
     if (found.issues.length === 0 && found.failed.length > 0) return { failed: found.failed.join(' '), passing: false }
     const said = (issue: (typeof found.issues)[number]) => {
-      const named = `${issue.key} (titled “${issue.title}”) on ${issue.product}`
+      const named = `${issue.key} (titled “${issue.title}”) on ${products[issue.product].name}`
       if (schedule.every === 'issueOpened') return `Issue ${named} was opened.`
       if (schedule.every === 'issueAssigned') return `Issue ${named} was assigned to the person.`
       return `Issue ${named} is labelled “${schedule.every === 'issueLabeled' ? schedule.label.trim() : ''}”.`
@@ -343,7 +346,7 @@ const onTrackers = (projectId: ProjectId, schedule: EventSchedule, at: LookAt) =
     return {
       sightings: found.issues
         // Opened since it was turned on, where the tracker says when it was made; else one it hadn't seen.
-        .filter((issue) => schedule.every !== 'issueOpened' || issue.createdAt === undefined || issue.createdAt > at.since)
+        .filter((issue) => schedule.every !== 'issueOpened' || issue.createdAt === undefined || timeOf(issue.createdAt) > timeOf(at.since))
         .map((issue) => ({
           key: `${issue.product}:${issue.ref}`,
           url: issue.url,

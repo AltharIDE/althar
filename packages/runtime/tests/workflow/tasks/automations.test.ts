@@ -1859,7 +1859,7 @@ describe('automations', () => {
         assert.deepInclude(rows[1], { subjectTitle: '#8 Export is broken' })
         assert.include(
           (yield* taskOf(rows[1]?.taskId ?? ''))?.description ?? '',
-          'What started it: Issue #8 (titled “Export is broken”) on github is labelled “bug”.',
+          'What started it: Issue #8 (titled “Export is broken”) on GitHub is labelled “bug”.',
         )
         yield* settled(automationId, 2)
         yield* lookedAgain(looks)
