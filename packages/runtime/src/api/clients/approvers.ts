@@ -11,7 +11,7 @@ import {
   codedError,
 } from '@althar/contracts'
 import { Ids, newId, now } from '@althar/domain'
-import { Database } from '@althar/persistence-sqlite'
+import { Database, Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, Effect, Layer } from 'effect'
 import { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
@@ -25,6 +25,11 @@ import { AttestationVerifier } from './attestation'
  * it with its new key's public half, its attestation, and a signature with the key, on its own connection. A device has
  * one approver at a time: a new one takes the place of the last. Revoking a device revokes its approvers
  * (`ClientIdentities.revoke`).
+ *
+ * Each change to an approver, and an enrollment made for a device, is said on the workspace's own log as a change to
+ * its device (`client_device`, by the device's id, at the approver's revision, or the device's for an enrollment), in
+ * the transaction that writes it: what lists a workspace's devices, and a device's own approver and enrollment, reads
+ * them again as it does for a device paired or revoked.
  */
 
 const MAX_ENROLLMENTS = 32
@@ -116,6 +121,8 @@ export class Approvers extends Context.Service<
     revokeOwn(deviceId: string): Effect.Effect<void, ApiError>
     readonly list: Effect.Effect<ReadonlyArray<Approver>, ApiError>
     own(deviceId: string): Effect.Effect<Approver | null, ApiError>
+    /** The enrollment the owner made for a device, waiting and unexpired: what the device itself sets up approvals from. */
+    ownEnrollment(deviceId: string): Effect.Effect<ApproverEnrollment | null>
     /** The device's approver that may approve now, as committed: what every approved call is checked by. */
     current(deviceId: string): Effect.Effect<CurrentApprover | undefined, ApiError>
   }
@@ -128,6 +135,10 @@ export class Approvers extends Context.Service<
       const instance = yield* Instance
       const verifier = yield* AttestationVerifier
       const random = yield* SecureRandom.SecureRandom
+      const ledger = yield* Ledger
+      /** An approver changed, said as a change to its device, in the transaction that writes it. */
+      const told = (deviceId: string, revision: number) =>
+        ledger.notify({ aggregateType: 'client_device', aggregateId: deviceId, aggregateRevision: revision })
       const enrollments = new Map<string, { readonly enrollment: ApproverEnrollment; readonly by: string }>()
 
       /** A device paired with the workspace now: a client device of the person's, not revoked. */
@@ -155,8 +166,11 @@ export class Approvers extends Context.Service<
             expiresAt: at + APPROVER_ENROLLMENT_LIFETIME,
           }
           enrollments.set(enrollment.enrollmentId, { enrollment, by: by.deviceId })
+          // Said as a change to the device, at its own revision, so the phone hears it has one waiting (`ownEnrollment`).
+          const [device] = yield* committed<{ revision: number }>`SELECT revision FROM client_devices WHERE device_id = ${deviceId}`
+          yield* told(deviceId, device?.revision ?? 1)
           return enrollment
-        }).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
+        }).pipe(Effect.catchTag(['SqlError', 'SchemaError'], () => Effect.fail(unreadable())))
 
       const enroll = (identity: ClientIdentity, input: Enrolling) =>
         Effect.gen(function* () {
@@ -214,12 +228,13 @@ export class Approvers extends Context.Service<
               enrolledBy: held.by,
               revision: 1,
             })}`
+            yield* told(identity.deviceId, 1)
             return yield* find(sql, id)
           }).pipe(sql.withTransaction)
           if (row === undefined) return yield* unreadable()
           yield* Effect.logInfo('An approval key was enrolled', { approverId: row.id, deviceId: row.deviceId, protection: row.protection })
           return approverOf(row)
-        }).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
+        }).pipe(Effect.catchTag(['SqlError', 'SchemaError'], () => Effect.fail(unreadable())))
 
       const confirm = (approverId: string) =>
         Effect.gen(function* () {
@@ -228,29 +243,37 @@ export class Approvers extends Context.Service<
             if (found === undefined) return yield* refused('not_found')
             if (found.revokedAt !== null) return yield* refused('revoked')
             if (!(yield* paired(sql, found.deviceId))) return yield* refused('device')
-            yield* sql`UPDATE approvers SET confirmed_at = ${yield* now}, revision = revision + 1
-              WHERE id = ${approverId} AND confirmed_at IS NULL`
+            const [moved] = yield* sql<{ revision: number }>`UPDATE approvers SET confirmed_at = ${yield* now}, revision = revision + 1
+              WHERE id = ${approverId} AND confirmed_at IS NULL RETURNING revision`
+            if (moved !== undefined) yield* told(found.deviceId, moved.revision)
             return yield* find(sql, approverId)
           }).pipe(sql.withTransaction)
           if (row === undefined) return yield* refused('not_found')
           yield* Effect.logInfo('An approver was let approve', { approverId, deviceId: row.deviceId })
           return approverOf(row)
-        }).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
+        }).pipe(Effect.catchTag(['SqlError', 'SchemaError'], () => Effect.fail(unreadable())))
 
       const revoke = (approverId: string) =>
         Effect.gen(function* () {
           const found = yield* find(sql, approverId)
           if (found === undefined) return yield* refused('not_found')
-          yield* sql`UPDATE approvers SET revoked_at = ${yield* now}, revision = revision + 1 WHERE id = ${approverId} AND revoked_at IS NULL`
+          yield* Effect.gen(function* () {
+            const [moved] = yield* sql<{ revision: number }>`UPDATE approvers SET revoked_at = ${yield* now}, revision = revision + 1
+              WHERE id = ${approverId} AND revoked_at IS NULL RETURNING revision`
+            if (moved !== undefined) yield* told(found.deviceId, moved.revision)
+          }).pipe(sql.withTransaction)
           yield* Effect.logInfo('An approver was revoked', { approverId, deviceId: found.deviceId })
-        }).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
+        }).pipe(Effect.catchTag(['SqlError', 'SchemaError'], () => Effect.fail(unreadable())))
 
       const revokeOwn = (deviceId: string) =>
         Effect.gen(function* () {
-          yield* sql`UPDATE approvers SET revoked_at = ${yield* now}, revision = revision + 1
-            WHERE device_id = ${deviceId} AND revoked_at IS NULL`
+          yield* Effect.gen(function* () {
+            const moved = yield* sql<{ revision: number }>`UPDATE approvers SET revoked_at = ${yield* now}, revision = revision + 1
+              WHERE device_id = ${deviceId} AND revoked_at IS NULL RETURNING revision`
+            for (const { revision } of moved) yield* told(deviceId, revision)
+          }).pipe(sql.withTransaction)
           yield* Effect.logInfo('A device turned its approvals off', { deviceId })
-        }).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
+        }).pipe(Effect.catchTag(['SqlError', 'SchemaError'], () => Effect.fail(unreadable())))
 
       const list = Effect.map(
         committed<Row>`SELECT ${committed.unsafe(COLUMNS)} FROM approvers WHERE revoked_at IS NULL ORDER BY enrolled_at, id LIMIT 200`,
@@ -275,7 +298,14 @@ export class Approvers extends Context.Service<
           },
         ).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
 
-      return Approvers.of({ createEnrollment, enroll, confirm, revoke, revokeOwn, list, own, current })
+      const ownEnrollment = (deviceId: string) =>
+        Effect.map(Clock.currentTimeMillis, (at) => {
+          for (const { enrollment } of enrollments.values())
+            if (enrollment.deviceId === deviceId && enrollment.expiresAt > at) return enrollment
+          return null
+        })
+
+      return Approvers.of({ createEnrollment, enroll, confirm, revoke, revokeOwn, list, own, ownEnrollment, current })
     }),
   )
 }

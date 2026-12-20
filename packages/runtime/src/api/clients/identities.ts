@@ -190,7 +190,7 @@ export class ClientIdentities extends Context.Service<
             const [taken] = yield* sql<{ revision: number }>`
               UPDATE client_devices SET revoked_at = coalesce(revoked_at, ${at}), revision = revision + 1
               WHERE device_id = ${deviceId} AND revoked_at IS NULL RETURNING revision`
-            // Its approvers go with it (ADR-119): what it signed but hadn't sent is turned away.
+            // Its approvers go with it (ADR-119): what it signed but hadn't sent is turned away. The device's change says it.
             yield* sql`UPDATE approvers SET revoked_at = ${at}, revision = revision + 1 WHERE device_id = ${deviceId} AND revoked_at IS NULL`
             if (taken !== undefined) yield* deviceChanged(deviceId, taken.revision)
           }).pipe(sql.withTransaction)

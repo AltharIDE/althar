@@ -24,6 +24,7 @@ export const approvalsHandlers = ({ identity, api }: ApiKit) =>
       RevokeApprover: ({ approverId }) => api(approvers.revoke(approverId)),
       ListApprovers: () => api(Effect.map(approvers.list, (list) => ({ approvers: list }))),
       GetOwnApprover: () => api(Effect.map(approvers.own(identity.deviceId), (approver) => ({ approver }))),
+      GetOwnApproverEnrollment: () => api(Effect.map(approvers.ownEnrollment(identity.deviceId), (enrollment) => ({ enrollment }))),
       RevokeOwnApprover: () => api(approvers.revokeOwn(identity.deviceId)),
     } satisfies Partial<ApiHandlers>
   })

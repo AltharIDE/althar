@@ -270,6 +270,60 @@ describe("a phone's approval key", () => {
     ),
   )
 
+  it.effect('is set up from the enrollment the window made, which only its own device reads, until it is used or expires', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { window, phone } = yield* workspace(fakeVerifier([]))
+        const pixel = yield* phone('Pixel')
+        const iphone = yield* phone('iPhone')
+        assert.isNull((yield* pixel.api.GetOwnApproverEnrollment({})).enrollment)
+        const enrollment = yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId })
+        assert.deepStrictEqual((yield* pixel.api.GetOwnApproverEnrollment({})).enrollment, enrollment)
+        assert.isNull((yield* iphone.api.GetOwnApproverEnrollment({})).enrollment)
+        yield* TestClock.adjust('5 minutes')
+        assert.isNull((yield* pixel.api.GetOwnApproverEnrollment({})).enrollment)
+        const again = yield* window.CreateApproverEnrollment({ deviceId: pixel.deviceId })
+        assert.deepStrictEqual((yield* pixel.api.GetOwnApproverEnrollment({})).enrollment, again)
+        yield* pixel.enrolling(again)
+        assert.isNull((yield* pixel.api.GetOwnApproverEnrollment({})).enrollment)
+      }),
+    ),
+  )
+
+  it.effect('says each change to it on the feed as a change to its device', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { window, phone, store } = yield* workspace(fakeVerifier([]))
+        const pixel = yield* phone('Pixel')
+        const iphone = yield* phone('iPhone')
+        const told = (deviceId: string) =>
+          Effect.map(
+            store(
+              sql(
+                (client) => client<{ count: number }>`
+                SELECT count(*) AS count FROM change_log WHERE aggregate_type = 'client_device' AND aggregate_id = ${deviceId}`,
+              ),
+            ),
+            ([row]) => row?.count ?? 0,
+          )
+        const tells = <A, E, R>(deviceId: string, change: Effect.Effect<A, E, R>) =>
+          Effect.gen(function* () {
+            const before = yield* told(deviceId)
+            const done = yield* change
+            assert.isAbove(yield* told(deviceId), before)
+            return done
+          })
+        const enrollment = yield* tells(pixel.deviceId, window.CreateApproverEnrollment({ deviceId: pixel.deviceId }))
+        const enrolled = yield* tells(pixel.deviceId, pixel.enrolling(enrollment))
+        yield* tells(pixel.deviceId, window.ConfirmApprover({ commandId: commandId(), approverId: enrolled.approverId }))
+        yield* tells(pixel.deviceId, window.RevokeApprover({ commandId: commandId(), approverId: enrolled.approverId }))
+        yield* tells(iphone.deviceId, iphone.approving)
+        yield* tells(iphone.deviceId, iphone.api.RevokeOwnApprover({ commandId: commandId() }))
+        yield* tells(pixel.deviceId, window.RevokeConnectionDevice({ commandId: commandId(), deviceId: pixel.deviceId }))
+      }),
+    ),
+  )
+
   it.effect('goes with its device, and the phone turns it off itself', () =>
     Effect.scoped(
       Effect.gen(function* () {

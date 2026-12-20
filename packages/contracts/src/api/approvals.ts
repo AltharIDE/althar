@@ -200,5 +200,8 @@ export const ApprovalsApi = RpcGroup.make(
   call('ListApprovers', {}, Schema.Struct({ approvers: Schema.Array(Approver) }), { socket: true, admin: true }),
   // A device's own approver: what it sees of itself, and turning approvals off from it, with no approval (Forget this workspace).
   call('GetOwnApprover', {}, Schema.Struct({ approver: Schema.NullOr(Approver) }), { socket: true }),
+  // The enrollment the owner's window made for this device, waiting and unexpired: the phone sets up approvals from it
+  // without scanning anything. Only ever the caller's own.
+  call('GetOwnApproverEnrollment', {}, Schema.Struct({ enrollment: Schema.NullOr(ApproverEnrollment) }), { socket: true }),
   command('RevokeOwnApprover', {}, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

@@ -35820,6 +35820,38 @@
         "type": "object"
       }
     },
+    "GetOwnApproverEnrollment": {
+      "admin": false,
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "here": false,
+      "kind": "call",
+      "lane": "immediate",
+      "payload": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "socket": true,
+      "success": {
+        "additionalProperties": true,
+        "properties": {
+          "enrollment": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ApproverEnrollment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["enrollment"],
+        "type": "object"
+      }
+    },
     "GetPairingStatus": {
       "admin": true,
       "error": {

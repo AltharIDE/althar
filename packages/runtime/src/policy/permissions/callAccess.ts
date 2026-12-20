@@ -149,6 +149,7 @@ export const callAccess = {
   BeginApproval: open,
   EnrollApprover: open,
   GetOwnApprover: open,
+  GetOwnApproverEnrollment: open,
   RevokeOwnApprover: open,
   CreateApproverEnrollment: org('homes.manage'),
   ConfirmApprover: org('homes.manage'),
