@@ -4,16 +4,13 @@ import { homedir, hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
 import type { Fetch } from '@althar/connectors'
-import { emitterPort } from '@althar/contracts'
 import { type EndpointRead, probeClaudeSandbox } from '@althar/provider-adapters'
 import type { PageDone } from '@althar/runtime/pageBridge'
 import { AfterOpen, Secrets, signInsOf, startup, lagLogged, watchLag } from '@althar/runtime'
 import { backupsIn, databaseIn, taskRoot } from '@althar/runtime/locations'
 import { type Host, startHost } from '@althar/runtime/host'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Logger, Queue, Stream } from 'effect'
-import { net } from 'electron'
 import { keepCompiledNow } from '../startup/compileCache'
-import { appFetchOf } from './appFetch'
 import { handledOf, watchCrashes } from './crashes'
 import { editorsHere, openInEditor } from './editors'
 import { runtimeFacts, runtimeNames } from './facts'
@@ -31,6 +28,7 @@ import { canvasTokens } from '../main/canvases/tokens'
 import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
+import { type ParentClient, parentHere } from './parent/parent'
 import { workersForProfile } from './workers'
 // The worker release built from the same commit as this app (apps/host's package): the one its workers run.
 import hostPackage from '../../../host/package.json'
@@ -51,12 +49,6 @@ import { said, sayIn } from '../startup/language'
  * a crash report (crashes.ts).
  */
 
-type Port = Parameters<typeof emitterPort>[0]
-interface ParentMessage {
-  readonly data: unknown
-  readonly ports: ReadonlyArray<Port>
-}
-
 /** What a fake usage endpoint answers: nothing, or one five-hour window at the share used a test names. */
 const fakePlan = (used: string | undefined): EndpointRead => {
   const usedPercent = Number(used)
@@ -73,14 +65,11 @@ const fakePlan = (used: string | undefined): EndpointRead => {
   }
 }
 
-const parent = (
-  process as unknown as {
-    parentPort: { on(event: 'message', listener: (message: ParentMessage) => void): void; postMessage(message: unknown): void }
-  }
-).parentPort
+/* Electron's main process, over the parent port, or the native app, over its pipe (parent/parent.ts). */
+const parent = parentHere()
 
 /* What the runtime couldn't handle goes to the main process, from the start, for a crash report (crashes.ts). */
-const crashes = watchCrashes((message) => parent.postMessage(message))
+const crashes = watchCrashes((message) => parent.post(message))
 
 /** The main process says where the profile and worktrees are; without them there is nothing to open. */
 const required = (name: string) => {
@@ -103,7 +92,7 @@ const agents = agentsLog(process.env.ALTHAR_LOGS)
 const signIns = signInsOf(__ALTHAR_SIGN_IN__, process.env)
 
 /* Secrets the main process is sealing or opening (sealing.ts). */
-const { ask: askMain, answer: answerSealed } = sealingWith((message) => parent.postMessage(message))
+const { ask: askMain, answer: answerSealed } = sealingWith((message) => parent.post(message))
 
 const secrets = Secrets.sealed(join(profile, 'secrets'), {
   seal: (value) => askMain('seal', value),
@@ -111,13 +100,16 @@ const secrets = Secrets.sealed(join(profile, 'secrets'), {
 })
 
 /* Screenshots agents ask for, which the main process draws, with Chromium (screenshots.ts). */
-const screenshots = screenshotsWith((message) => parent.postMessage(message))
+const screenshots = screenshotsWith((message) => parent.post(message))
 
 /* What the lead and the coordinator ask of the page beside their conversation, which the main process answers (pages.ts). */
-const pages = pagesWith((message) => parent.postMessage(message))
-const computer = computerWith((message) => parent.postMessage(message))
+const pages = pagesWith((message) => parent.post(message))
+const computer = computerWith((message) => parent.post(message))
 
-/** Code hosts and trackers are called over the app's own network, Chromium's (appFetch.ts). */
+/**
+ * Code hosts and trackers are called over the network the parent gives: Chromium's under Electron (appFetch.ts), Node's
+ * under the native app (parent/pipeParent.ts).
+ */
 const firstScreen = Deferred.makeUnsafe<void>()
 const opened = Effect.runPromise(Deferred.await(firstScreen))
 
@@ -129,7 +121,7 @@ void opened.then(() => probeClaudeSandbox())
 
 /* What this launch compiled is kept for the next (startup/compileCache.ts), a while after the first screen, so it doesn't compete with its reads. */
 void opened.then(() => void setTimeout(keepCompiledNow, 5_000).unref())
-const fetchNow = appFetchOf(net)
+const fetchNow = parent.fetch
 const appFetch: Fetch = async (input, init) => {
   await opened
   return Effect.runPromise(
@@ -207,7 +199,7 @@ const options = {
   canvasTokens: canvasTokens(),
   page: pages.ask,
   computer: computer.ask,
-  computerEnded: (owner: ComputerOwner) => parent.postMessage({ type: 'computer-turn-ended', owner }),
+  computerEnded: (owner: ComputerOwner) => parent.post({ type: 'computer-turn-ended', owner }),
   editors: {
     list: () =>
       device === undefined
@@ -261,12 +253,8 @@ const pressureIn = (named: string | undefined) => {
 }
 
 /* Ports and folders that arrive before the runtime is ready wait here. */
-interface ClientPort {
-  readonly port: Port
-  readonly role: 'window' | 'internal'
-}
-const early: Array<ClientPort> = []
-let accept = (port: Port, role: ClientPort['role']) => void early.push({ port, role })
+const early: Array<ParentClient> = []
+let accept = (client: ParentClient) => void early.push(client)
 /* Whether the command line's socket is open, as the main process says, once the runtime can open it (localSocket.ts). */
 let socketReady: (change: (on: boolean) => Effect.Effect<void>) => void = () => {}
 const socket = new Promise<(on: boolean) => Effect.Effect<void>>((resolve) => {
@@ -285,7 +273,7 @@ const ready = new Promise<Host>((resolve) => {
 /** The store an update couldn't move: what stopped, the copy from before (if one was made), and what was said. */
 const storeStopped = (stopped: 'moving' | 'copying', backup: string | null, reason: string) =>
   Effect.andThen(
-    Effect.sync(() => parent.postMessage({ type: 'store-failed', stopped, backup, reason })),
+    Effect.sync(() => parent.post({ type: 'store-failed', stopped, backup, reason })),
     Effect.never,
   )
 
@@ -294,7 +282,7 @@ const program = Effect.gen(function* () {
     Effect.annotateLogs({ stage: 'runtime-entry', elapsed_ms: Math.round(process.uptime() * 1000), pid: process.pid }),
   )
   // In a Flatpak, the person's own agents and editors live outside the sandbox: where they are, and how to run them there.
-  parent.postMessage({ type: 'startup-stage', stage: 'device' })
+  parent.post({ type: 'startup-stage', stage: 'device' })
   device = yield* startup('device', deviceHere())
   // The Codex its adapter drives, out on the device, where Codex's own sandbox works (flatpak/codex-host.sh says why, and what to do without one).
   if (process.env.FLATPAK_ID !== undefined) process.env.CODEX_PATH = '/app/bin/althar-host-codex'
@@ -342,15 +330,15 @@ const program = Effect.gen(function* () {
           agentSearch: { env: process.env, dirs: [] },
         }
       : undefined
-  parent.postMessage({ type: 'startup-stage', stage: 'data' })
+  parent.post({ type: 'startup-stage', stage: 'data' })
   const workerWorkspace = yield* workersForProfile(
     // Its workers, brought to the worker release built beside this app as they connect: one release for both.
     { profile, worktrees: options.worktreeRoot, release: hostPackage.version },
     (outcome) => {
-      parent.postMessage({ type: 'usage', usage: { name: 'worker_connection', properties: { outcome } }, usageAt: Date.now() })
+      parent.post({ type: 'usage', usage: { name: 'worker_connection', properties: { outcome } }, usageAt: Date.now() })
     },
     // Opened once the person adds a worker: one more of the runtime's own ports, which no canvas may reach (ADR-104).
-    (port) => parent.postMessage({ type: 'listening', ports: [port] }),
+    (port) => parent.post({ type: 'listening', ports: [port] }),
   )
   const workerOptions = { workers: workerWorkspace.execution }
   // This computer is the person's own, theirs alone: its home keeps a place for their chats with no project. The end-to-end
@@ -383,7 +371,7 @@ const program = Effect.gen(function* () {
         MigrationFailed: (failure) => storeStopped('moving', failure.backup, failure.reason),
         ForeignKeyViolations: (failure) => storeStopped('moving', failure.backup, said().store.rowsMissing(failure.tables)),
         BackupFailed: (failure) => storeStopped('copying', null, failure.reason),
-        DatabaseInUse: () => profileInUse((message) => parent.postMessage(message)),
+        DatabaseInUse: () => profileInUse((message) => parent.post(message)),
       }),
     ),
   )
@@ -397,9 +385,9 @@ const program = Effect.gen(function* () {
   // Reached from anywhere, through Althar's relay, once someone is signed in here: its pass from their account.
   yield* relayIn(profile, host, relayCloudOf(host.cloud), tlsHere(profile), `Althar ${options.appVersion}`, workerWorkspace.inject)
   isReady(host)
-  parent.postMessage({ type: 'runtime-ready' })
+  parent.post({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).
-  parent.postMessage({
+  parent.post({
     type: 'listening',
     ports: [host.toolPort, ...(workerPort === undefined ? [] : [workerPort])],
   })
@@ -409,21 +397,21 @@ const program = Effect.gen(function* () {
   // The command line's private socket, open unless the person turned it off, as the main process says (localSocket.ts).
   socketReady(yield* localSocket(profile, host))
   yield* Effect.forkScoped(
-    Stream.runForEach(host.usage, ({ event, at }) => Effect.sync(() => parent.postMessage({ type: 'usage', usage: event, usageAt: at }))),
+    Stream.runForEach(host.usage, ({ event, at }) => Effect.sync(() => parent.post({ type: 'usage', usage: event, usageAt: at }))),
   )
   // Tasks over and projects removed, for the main process to clear what their pages kept, where the person keeps it that long (ADR-100).
-  yield* Effect.forkScoped(Stream.runForEach(host.settling, (owners) => Effect.sync(() => parent.postMessage({ type: 'settled', owners }))))
+  yield* Effect.forkScoped(Stream.runForEach(host.settling, (owners) => Effect.sync(() => parent.post({ type: 'settled', owners }))))
   // What the runtime kept to what it belonged to and carried on past goes too, as a handled crash report (crashes.ts, ADR-047).
   yield* Effect.forkScoped(
-    Stream.runForEach(host.failures, (failure) => Effect.sync(() => parent.postMessage({ type: 'crash', crash: handledOf(failure) }))),
+    Stream.runForEach(host.failures, (failure) => Effect.sync(() => parent.post({ type: 'crash', crash: handledOf(failure) }))),
   )
-  const ports = yield* Queue.unbounded<ClientPort>()
-  accept = (port, role) => void Queue.offerUnsafe(ports, { port, role })
-  for (const client of early.splice(0)) accept(client.port, client.role)
+  const ports = yield* Queue.unbounded<ParentClient>()
+  accept = (client) => void Queue.offerUnsafe(ports, client)
+  for (const client of early.splice(0)) accept(client)
   for (;;) {
     const { port, role } = yield* Queue.take(ports)
     // Each window's connection lives until its port closes, as when it reloads.
-    yield* Effect.forkScoped(host.serve(emitterPort(port), role))
+    yield* Effect.forkScoped(host.serve(port, role))
   }
 })
 
@@ -448,23 +436,23 @@ fiber.addObserver((exit) => {
  * store isn't open, so main says what it can itself.
  */
 const tellFacts = (requestId: string, threadId: string | null) => {
-  if (!readyNow) return parent.postMessage({ type: 'facts', requestId, error: 'The store isn’t open.' })
+  if (!readyNow) return parent.post({ type: 'facts', requestId, error: 'The store isn’t open.' })
   void ready
     .then((host) => Effect.runPromise(runtimeFacts(host, threadId)))
     .then(
-      (value) => parent.postMessage({ type: 'facts', requestId, value }),
-      (error: unknown) => parent.postMessage({ type: 'facts', requestId, error: error instanceof Error ? error.message : String(error) }),
+      (value) => parent.post({ type: 'facts', requestId, value }),
+      (error: unknown) => parent.post({ type: 'facts', requestId, error: error instanceof Error ? error.message : String(error) }),
     )
 }
 
 /** The projects' and repositories' names, for the main process to hide in a crash report; at once, with none, while the store isn't open. */
 const tellNames = (requestId: string) => {
-  if (!readyNow) return parent.postMessage({ type: 'names', requestId, error: 'The store isn’t open.' })
+  if (!readyNow) return parent.post({ type: 'names', requestId, error: 'The store isn’t open.' })
   void ready
     .then((host) => Effect.runPromise(runtimeNames(host)))
     .then(
-      (value) => parent.postMessage({ type: 'names', requestId, value }),
-      (error: unknown) => parent.postMessage({ type: 'names', requestId, error: error instanceof Error ? error.message : String(error) }),
+      (value) => parent.post({ type: 'names', requestId, value }),
+      (error: unknown) => parent.post({ type: 'names', requestId, error: error instanceof Error ? error.message : String(error) }),
     )
 }
 
@@ -473,41 +461,41 @@ const tellNames = (requestId: string) => {
  * (`Host.ownSkills`), for a window on another computer's workspace to offer adding there; none, at once, while the store isn't open.
  */
 const tellOwn = (type: 'own-servers' | 'own-skills', requestId: string) => {
-  if (!readyNow) return parent.postMessage({ type, requestId, value: [] })
+  if (!readyNow) return parent.post({ type, requestId, value: [] })
   void ready
     .then((host) => Effect.runPromise<ReadonlyArray<unknown>, unknown>(type === 'own-servers' ? host.ownServers : host.ownSkills))
     .then(
-      (value) => parent.postMessage({ type, requestId, value }),
-      (error: unknown) => parent.postMessage({ type, requestId, error: error instanceof Error ? error.message : String(error) }),
+      (value) => parent.post({ type, requestId, value }),
+      (error: unknown) => parent.post({ type, requestId, error: error instanceof Error ? error.message : String(error) }),
     )
 }
 
 /** What Quit would stop (`Host.work`), for the main process to ask the person about; an error answer while the store isn't open, which main takes as nothing to ask. */
 const tellWork = (requestId: string) => {
-  if (!readyNow) return parent.postMessage({ type: 'work', requestId, error: 'The store isn’t open.' })
+  if (!readyNow) return parent.post({ type: 'work', requestId, error: 'The store isn’t open.' })
   void ready
     .then((host) => Effect.runPromise<Work, unknown>(host.work))
     .then(
-      (value) => parent.postMessage({ type: 'work', requestId, value }),
-      (error: unknown) => parent.postMessage({ type: 'work', requestId, error: error instanceof Error ? error.message : String(error) }),
+      (value) => parent.post({ type: 'work', requestId, value }),
+      (error: unknown) => parent.post({ type: 'work', requestId, error: error instanceof Error ? error.message : String(error) }),
     )
 }
 
 /** Which of the tasks and projects whose pages kept something are over, for the main process to clear; none while the store isn't open. */
 const tellSettled = (requestId: string, owners: ReadonlyArray<string>) => {
-  if (!readyNow) return parent.postMessage({ type: 'settled-among', requestId, value: [] })
+  if (!readyNow) return parent.post({ type: 'settled-among', requestId, value: [] })
   void ready
     .then((host) => Effect.runPromise(host.settledAmong(owners)))
     .then(
-      (value) => parent.postMessage({ type: 'settled-among', requestId, value }),
-      () => parent.postMessage({ type: 'settled-among', requestId, value: [] }),
+      (value) => parent.post({ type: 'settled-among', requestId, value }),
+      () => parent.post({ type: 'settled-among', requestId, value: [] }),
     )
 }
 
 /** A folder the person chose, from the main process: its grant goes back, for the window to open it by. */
 const allowFolder = (requestId: string, path: string) =>
   void ready.then((host) =>
-    Effect.runPromise(host.allowFolder(path)).then((grant) => parent.postMessage({ type: 'folder-allowed', requestId, grant })),
+    Effect.runPromise(host.allowFolder(path)).then((grant) => parent.post({ type: 'folder-allowed', requestId, grant })),
   )
 
 /** Whether the computer is online, as the main process reads it (ADR-060): the last said, once the store is open. */
@@ -521,10 +509,10 @@ const tellAccounts = (on: boolean) => void ready.then((host) => Effect.runPromis
 /** Whether the command line reaches this workspace (`commandLine`), as the main process keeps it: the socket opens or shuts. */
 const tellCommandLine = (on: boolean) => void socket.then((change) => Effect.runPromise(change(on)))
 
-parent.on('message', (message) => {
-  const data = message.data as {
+/** What the parent says, each message as it comes. */
+const hear = (message: unknown) => {
+  const data = message as {
     readonly type?: string
-    readonly role?: string
     readonly requestId?: string
     readonly path?: string
     readonly value?: string
@@ -539,7 +527,6 @@ parent.on('message', (message) => {
     readonly chosen?: unknown
     readonly locale?: unknown
   } | null
-  const port = message.ports[0]
   if (data?.type === 'language' && typeof data.locale === 'string') sayIn(data.locale)
   if (data?.type === 'sealed' && data.requestId !== undefined) {
     answerSealed(data.requestId, data)
@@ -548,7 +535,6 @@ parent.on('message', (message) => {
   if (data?.type === 'page-done' && data.requestId !== undefined) pages.answer(data.requestId, data as PageDone)
   if (data?.type === 'computer-done' && data.requestId !== undefined) computer.answer(data.requestId, data as unknown as ComputerDone)
   if (data?.type === 'first-screen') Effect.runSync(Deferred.succeed(firstScreen, undefined))
-  if (data?.type === 'connect' && port !== undefined) accept(port, data.role === 'internal' ? 'internal' : 'window')
   if (data?.type === 'allow-folder' && data.requestId !== undefined && data.path !== undefined) allowFolder(data.requestId, data.path)
   if (data?.type === 'facts' && data.requestId !== undefined) tellFacts(data.requestId, data.threadId ?? null)
   if (data?.type === 'names' && data.requestId !== undefined) tellNames(data.requestId)
@@ -572,4 +558,7 @@ parent.on('message', (message) => {
     Effect.runFork(Effect.logInfo('Runtime stopping').pipe(Effect.provide(Logger.layer([stdoutLogger]))))
     Effect.runFork(Fiber.interrupt(fiber))
   }
-})
+}
+
+// A client's port goes to be served with the rest, once the runtime is ready.
+parent.listen({ said: hear, client: (client) => accept(client) })
