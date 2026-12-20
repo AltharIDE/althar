@@ -1,0 +1,11 @@
+[package]
+name = "althar-tokens"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# The kit's tokens as plain Rust values, with no dependency, so any crate can read them; src/generated.rs is
+# written by apps/native/scripts/tokens.ts.
+[dependencies]

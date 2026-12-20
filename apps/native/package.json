@@ -1,0 +1,19 @@
+{
+  "name": "@althar/native",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Althar as a native app on GPUI: its generators and its conformance suite. The Rust is a Cargo workspace of its own (Cargo.toml).",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "check": "vp check",
+    "fix": "vp check --fix",
+    "tokens": "bun scripts/tokens.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.4",
+    "playwright": "1.65.1",
+    "typescript": "^7.0.2",
+    "vite-plus": "1.6.0"
+  }
+}

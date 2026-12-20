@@ -122,6 +122,16 @@
         "vitest": "5.1.0",
       },
     },
+    "apps/native": {
+      "name": "@althar/native",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@types/bun": "^1.4.4",
+        "playwright": "1.65.1",
+        "typescript": "^7.0.2",
+        "vite-plus": "1.6.0",
+      },
+    },
     "apps/report": {
       "name": "@althar/report",
       "version": "0.0.0",
@@ -555,6 +565,8 @@
     "@althar/domain": ["@althar/domain@workspace:packages/domain"],
 
     "@althar/host": ["@althar/host@workspace:apps/host"],
+
+    "@althar/native": ["@althar/native@workspace:apps/native"],
 
     "@althar/persistence-sqlite": ["@althar/persistence-sqlite@workspace:packages/persistence-sqlite"],
 
