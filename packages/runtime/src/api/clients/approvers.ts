@@ -142,7 +142,7 @@ export class Approvers extends Context.Service<
 
       const createEnrollment = (by: ClientIdentity, deviceId: string) =>
         Effect.gen(function* () {
-          if (!(yield* paired(sql, deviceId))) return yield* refused('device')
+          if (!(yield* paired(committed, deviceId))) return yield* refused('device')
           const at = yield* Clock.currentTimeMillis
           for (const [id, held] of enrollments)
             if (held.enrollment.expiresAt <= at || held.enrollment.deviceId === deviceId) enrollments.delete(id)
