@@ -959,7 +959,13 @@ describe('schema', () => {
           )
         })
         const latest = Math.max(...migrations.map(idOf))
-        assert.strictEqual(yield* Effect.provide(Effect.tap(checked, () => orphan), Layer.fresh(Database.layer({ filename }))), latest)
+        assert.strictEqual(
+          yield* Effect.provide(
+            Effect.tap(checked, () => orphan),
+            Layer.fresh(Database.layer({ filename })),
+          ),
+          latest,
+        )
         // A launch with no migration to run reads none of the store's rows: on one of 3 GB, that took 35 seconds.
         assert.strictEqual(yield* Effect.provide(checked, Layer.fresh(Database.layer({ filename }))), latest)
         const update = [...migrations, { key: '9999_noted', statements: ['CREATE TABLE noted (word TEXT NOT NULL) STRICT'] }]

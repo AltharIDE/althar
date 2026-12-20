@@ -10,6 +10,7 @@ import { camelToSnake, snakeToCamel } from 'effect/String'
 import { BackupFailed, backUpBeforeMigrating, latestBackup, reasonOf } from './backups'
 import { idOf, loaderFor, type Migration, MIGRATIONS_TABLE, migrations } from '../migrations'
 import { keepMade, madeBefore } from './inMemory'
+import { type Checkpointing, checkpointApart } from './checkpoints'
 import { checkMaintenance, DatabaseInMaintenance } from './maintenance'
 import { ReadLane } from './readLane'
 
@@ -52,6 +53,8 @@ export interface DatabaseOptions {
   readonly busyTimeout?: Duration.Duration
   /** Supplied by a trusted host during its reserved update; never accepted from RPC or environment. */
   readonly maintenanceToken?: string
+  /** How the store's checkpoints, made apart from the writer (checkpoints.ts), run and are told: as Althar runs them unless a test asks. */
+  readonly checkpoints?: Omit<Checkpointing, 'filename'>
 }
 
 /** Older code must not open a database whose recorded schema is newer than it understands. */
@@ -232,6 +235,8 @@ export const layer = (
             yield* sql`PRAGMA synchronous = NORMAL`
             yield* sql`PRAGMA foreign_keys = ON`
             yield* checkMaintenance(filename, options.maintenanceToken)
+            // Its commits never copy the WAL back into the file: a worker does, off the thread that answers the person.
+            yield* checkpointApart({ ...options.checkpoints, filename })
           }),
         ).pipe(Layer.provideMerge(connection(filename))),
         // The readers wait for a lock as long as the writer, and keep as many statements.
