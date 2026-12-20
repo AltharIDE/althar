@@ -265,13 +265,20 @@ version = "0.0.0"
 dependencies = [
  "async-io",
  "async-net",
+ "async-process",
  "base64 0.22.1",
  "futures-channel",
  "futures-lite",
+ "futures-rustls",
+ "httparse",
  "libc",
+ "ring",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
+ "url",
 ]
 
 [[package]]
@@ -486,6 +493,7 @@ name = "althar-shell"
 version = "0.0.0"
 dependencies = [
  "aes",
+ "althar-client",
  "althar-contract",
  "althar-words",
  "async-channel",
@@ -2384,6 +2392,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "futures-rustls"
+version = "0.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a8f2f12607f92c69b12ed746fabf9ca4f5c482cba46679c1a75b874ed7c26adb"
+dependencies = [
+ "futures-io",
+ "rustls",
+ "rustls-pki-types",
 ]
 
 [[package]]
