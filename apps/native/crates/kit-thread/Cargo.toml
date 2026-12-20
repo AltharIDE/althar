@@ -28,6 +28,6 @@ serde_json.workspace = true
 # and passes clippy, and nothing is left behind one.
 wip-steps = []
 wip-reviews = []
-wip-asks = []
+wip-asking = []
 wip-cards = []
 wip-canvas = []

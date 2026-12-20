@@ -41,13 +41,13 @@ pub mod review_offer;
 pub mod round;
 
 // What asks the person: a permission, a question, a small change to ship, a checkout.
-#[cfg(feature = "wip-asks")]
+#[cfg(feature = "wip-asking")]
 pub mod checkout_ask;
-#[cfg(feature = "wip-asks")]
+#[cfg(feature = "wip-asking")]
 pub mod permission;
-#[cfg(feature = "wip-asks")]
+#[cfg(feature = "wip-asking")]
 pub mod question;
-#[cfg(feature = "wip-asks")]
+#[cfg(feature = "wip-asking")]
 pub mod small_change;
 
 // Cards in the thread: a run, a file it made, and the asides beside it.
