@@ -1,0 +1,5134 @@
+{
+  "seed": 14,
+  "table": [
+    [
+      {
+        "workspaceId": "home_~1",
+        "logs": [
+          { "log": "proj_~1", "sequence": 22, "checkpoint": "~66" },
+          { "log": "proj_~b", "sequence": 21, "checkpoint": "~67" },
+          { "log": "proj_~15", "sequence": 22, "checkpoint": "~6c" },
+          { "log": "proj_~1f", "sequence": 22, "checkpoint": "~6a" },
+          { "log": "proj_~29", "sequence": 21, "checkpoint": "~6b" }
+        ]
+      }
+    ],
+    [
+      {
+        "kind": "item",
+        "id": "item_~46",
+        "threadId": "thread_~e",
+        "at": 45,
+        "item": {
+          "id": "item_~46",
+          "sequence": 2,
+          "agentId": null,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "kind": "user_message",
+          "content": { "text": "first 1", "links": [], "pictures": [], "files": [] },
+          "input": null
+        }
+      }
+    ],
+    [
+      1,
+      [
+        [["id"], "item_~47"],
+        [["at"], 46],
+        [["item", "id"], "item_~47"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      0,
+      [
+        [["logs", 2, "sequence"], 21],
+        [["logs", 2, "checkpoint"], "~68"]
+      ],
+      []
+    ],
+    [
+      {
+        "kind": "project",
+        "id": "proj_~1",
+        "at": 102,
+        "project": {
+          "id": "proj_~1",
+          "name": "project 0",
+          "slug": "project-0",
+          "ink": "clay",
+          "lastWorkAt": null,
+          "repository": null,
+          "repositories": [],
+          "worktrees": null,
+          "tasks": 0,
+          "running": 0,
+          "yours": 0,
+          "working": 0,
+          "usageLimit": "wait",
+          "rotateAccounts": false,
+          "onlyAccounts": null,
+          "coordinatorThreadId": "thread_~2"
+        },
+        "settledTotal": 2
+      }
+    ],
+    [
+      4,
+      [
+        [["id"], "proj_~b"],
+        [["at"], 103],
+        [["project", "id"], "proj_~b"],
+        [["project", "name"], "project 1"],
+        [["project", "slug"], "project-1"],
+        [["project", "coordinatorThreadId"], "thread_~c"],
+        [["settledTotal"], 1]
+      ],
+      []
+    ],
+    [
+      5,
+      [
+        [["id"], "proj_~15"],
+        [["at"], 104],
+        [["project", "id"], "proj_~15"],
+        [["project", "name"], "project 2"],
+        [["project", "slug"], "project-2"],
+        [["project", "coordinatorThreadId"], "thread_~16"]
+      ],
+      []
+    ],
+    [
+      6,
+      [
+        [["id"], "proj_~1f"],
+        [["at"], 106],
+        [["project", "id"], "proj_~1f"],
+        [["project", "name"], "project 3"],
+        [["project", "slug"], "project-3"],
+        [["project", "coordinatorThreadId"], "thread_~20"],
+        [["settledTotal"], 2]
+      ],
+      []
+    ],
+    [
+      7,
+      [
+        [["id"], "proj_~29"],
+        [["at"], 107],
+        [["project", "id"], "proj_~29"],
+        [["project", "name"], "project 4"],
+        [["project", "slug"], "project-4"],
+        [["project", "coordinatorThreadId"], "thread_~2a"],
+        [["settledTotal"], 1]
+      ],
+      []
+    ],
+    [
+      2,
+      [
+        [["id"], "item_~40"],
+        [["threadId"], "thread_~a"],
+        [["at"], 39],
+        [["item", "id"], "item_~40"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      9,
+      [
+        [["id"], "item_~41"],
+        [["at"], 40],
+        [["item", "id"], "item_~41"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      3,
+      [
+        [["logs", 1, "sequence"], 22],
+        [["logs", 1, "checkpoint"], "~6d"],
+        [["logs", 2, "sequence"], 22],
+        [["logs", 2, "checkpoint"], "~6c"]
+      ],
+      []
+    ],
+    [
+      {
+        "kind": "card",
+        "id": "task_~17",
+        "projectId": "proj_~15",
+        "at": 108,
+        "task": {
+          "taskId": "task_~17",
+          "threadId": "thread_~18",
+          "title": "renamed cold 0",
+          "slug": "renamed-cold-0",
+          "phase": "running",
+          "kind": "plain",
+          "plan": null,
+          "issue": null,
+          "change": null,
+          "step": null,
+          "summary": null,
+          "lead": null,
+          "leadModel": null,
+          "leadEffort": null,
+          "branch": null,
+          "startedAt": null,
+          "waits": null,
+          "queued": null,
+          "state": "open",
+          "createdAt": "2026-01-01T00:00:24.000Z",
+          "settledAt": null,
+          "changed": null,
+          "here": []
+        },
+        "calls": [],
+        "onHome": true,
+        "settled": false,
+        "turnsAt": null
+      }
+    ],
+    [
+      12,
+      [
+        [["id"], "task_~1b"],
+        [["at"], 14],
+        [["task", "taskId"], "task_~1b"],
+        [["task", "threadId"], "thread_~1c"],
+        [["task", "title"], "task 2.2"],
+        [["task", "slug"], "task-2-2"],
+        [["task", "createdAt"], "2026-01-01T00:00:28.000Z"]
+      ],
+      []
+    ],
+    [
+      13,
+      [
+        [["id"], "task_~1d"],
+        [["at"], 15],
+        [["task", "taskId"], "task_~1d"],
+        [["task", "threadId"], "thread_~1e"],
+        [["task", "title"], "task 2.3"],
+        [["task", "slug"], "task-2-3"],
+        [["task", "createdAt"], "2026-01-01T00:00:30.000Z"]
+      ],
+      []
+    ],
+    [
+      {
+        "id": "item_~40",
+        "sequence": 2,
+        "agentId": null,
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "kind": "user_message",
+        "content": { "text": "first 1", "links": [], "pictures": [], "files": [] },
+        "input": null
+      }
+    ],
+    [
+      15,
+      [
+        [["id"], "item_~41"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      16,
+      [
+        [["id"], "item_~46"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      17,
+      [
+        [["id"], "item_~47"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      14,
+      [
+        [["id"], "task_~13"],
+        [["projectId"], "proj_~b"],
+        [["at"], 109],
+        [["task", "taskId"], "task_~13"],
+        [["task", "threadId"], "thread_~14"],
+        [["task", "title"], "renamed cold 1"],
+        [["task", "slug"], "renamed-cold-1"],
+        [["task", "createdAt"], "2026-01-01T00:00:20.000Z"]
+      ],
+      []
+    ],
+    [5, [[["at"], 109]], []],
+    [
+      12,
+      [
+        [["at"], 110],
+        [["task", "title"], "renamed cold 2"],
+        [["task", "slug"], "renamed-cold-2"]
+      ],
+      []
+    ],
+    [6, [[["at"], 110]], []],
+    [
+      11,
+      [
+        [["logs", 2, "sequence"], 23],
+        [["logs", 2, "checkpoint"], "~6e"]
+      ],
+      []
+    ],
+    [
+      23,
+      [
+        [["logs", 3, "sequence"], 23],
+        [["logs", 3, "checkpoint"], "~6f"]
+      ],
+      []
+    ],
+    [7, [[["at"], 111]], []],
+    [
+      24,
+      [
+        [["logs", 0, "sequence"], 23],
+        [["logs", 0, "checkpoint"], "~70"]
+      ],
+      []
+    ],
+    [
+      10,
+      [
+        [["id"], "item_~45"],
+        [["threadId"], "thread_~e"],
+        [["at"], 44],
+        [["item", "id"], "item_~45"],
+        [["item", "sequence"], 1],
+        [["item", "content", "text"], "first 0"]
+      ],
+      []
+    ],
+    [
+      18,
+      [
+        [["id"], "item_~45"],
+        [["sequence"], 1],
+        [["content", "text"], "first 0"]
+      ],
+      []
+    ],
+    [
+      21,
+      [
+        [["id"], "task_~21"],
+        [["projectId"], "proj_~1f"],
+        [["at"], 111],
+        [["task", "taskId"], "task_~21"],
+        [["task", "threadId"], "thread_~22"],
+        [["task", "title"], "renamed 587"],
+        [["task", "slug"], "renamed-587"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:00:34.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:09.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      27,
+      [
+        [["at"], 113],
+        [["item", "input"], { "state": "withdrawn", "interrupting": false }]
+      ],
+      []
+    ],
+    [
+      26,
+      [
+        [["logs", 1, "sequence"], 23],
+        [["logs", 1, "checkpoint"], "~71"]
+      ],
+      []
+    ],
+    [
+      31,
+      [
+        [["logs", 3, "sequence"], 24],
+        [["logs", 3, "checkpoint"], "~72"]
+      ],
+      []
+    ],
+    [{ "kind": "gone", "of": "item", "id": "item_~59", "at": 115 }],
+    [
+      32,
+      [
+        [["logs", 2, "sequence"], 24],
+        [["logs", 2, "checkpoint"], "~73"]
+      ],
+      []
+    ],
+    [
+      29,
+      [
+        [["id"], "task_~5"],
+        [["projectId"], "proj_~1"],
+        [["at"], 3],
+        [["task", "taskId"], "task_~5"],
+        [["task", "threadId"], "thread_~6"],
+        [["task", "title"], "task 0.1"],
+        [["task", "slug"], "task-0-1"],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "createdAt"], "2026-01-01T00:00:06.000Z"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [
+      35,
+      [
+        [["id"], "task_~7"],
+        [["at"], 4],
+        [["task", "taskId"], "task_~7"],
+        [["task", "threadId"], "thread_~8"],
+        [["task", "title"], "task 0.2"],
+        [["task", "slug"], "task-0-2"],
+        [["task", "createdAt"], "2026-01-01T00:00:08.000Z"]
+      ],
+      []
+    ],
+    [
+      36,
+      [
+        [["id"], "task_~9"],
+        [["at"], 102],
+        [["task", "taskId"], "task_~9"],
+        [["task", "threadId"], "thread_~a"],
+        [["task", "title"], "task 0.3"],
+        [["task", "slug"], "task-0-3"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:00:10.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:06.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      37,
+      [
+        [["id"], "task_~d"],
+        [["projectId"], "proj_~b"],
+        [["at"], 7],
+        [["task", "taskId"], "task_~d"],
+        [["task", "threadId"], "thread_~e"],
+        [["task", "title"], "task 1.0"],
+        [["task", "slug"], "task-1-0"],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "createdAt"], "2026-01-01T00:00:14.000Z"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [
+      38,
+      [
+        [["id"], "task_~f"],
+        [["at"], 8],
+        [["task", "taskId"], "task_~f"],
+        [["task", "threadId"], "thread_~10"],
+        [["task", "title"], "task 1.1"],
+        [["task", "slug"], "task-1-1"],
+        [["task", "createdAt"], "2026-01-01T00:00:16.000Z"]
+      ],
+      []
+    ],
+    [
+      39,
+      [
+        [["id"], "task_~11"],
+        [["at"], 103],
+        [["task", "taskId"], "task_~11"],
+        [["task", "threadId"], "thread_~12"],
+        [["task", "title"], "task 1.2"],
+        [["task", "slug"], "task-1-2"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:00:18.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:07.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      40,
+      [
+        [["id"], "task_~19"],
+        [["projectId"], "proj_~15"],
+        [["at"], 104],
+        [["task", "taskId"], "task_~19"],
+        [["task", "threadId"], "thread_~1a"],
+        [["task", "title"], "task 2.1"],
+        [["task", "slug"], "task-2-1"],
+        [["task", "createdAt"], "2026-01-01T00:00:26.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:08.000Z"]
+      ],
+      []
+    ],
+    [
+      41,
+      [
+        [["id"], "task_~23"],
+        [["projectId"], "proj_~1f"],
+        [["at"], 18],
+        [["task", "taskId"], "task_~23"],
+        [["task", "threadId"], "thread_~24"],
+        [["task", "title"], "task 3.1"],
+        [["task", "slug"], "task-3-1"],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "createdAt"], "2026-01-01T00:00:36.000Z"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [
+      42,
+      [
+        [["id"], "task_~25"],
+        [["at"], 19],
+        [["task", "taskId"], "task_~25"],
+        [["task", "threadId"], "thread_~26"],
+        [["task", "title"], "task 3.2"],
+        [["task", "slug"], "task-3-2"],
+        [["task", "createdAt"], "2026-01-01T00:00:38.000Z"]
+      ],
+      []
+    ],
+    [
+      43,
+      [
+        [["id"], "task_~27"],
+        [["at"], 106],
+        [["task", "taskId"], "task_~27"],
+        [["task", "threadId"], "thread_~28"],
+        [["task", "title"], "task 3.3"],
+        [["task", "slug"], "task-3-3"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:00:40.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:10.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      44,
+      [
+        [["id"], "task_~2b"],
+        [["projectId"], "proj_~29"],
+        [["at"], 22],
+        [["task", "taskId"], "task_~2b"],
+        [["task", "threadId"], "thread_~2c"],
+        [["task", "title"], "task 4.0"],
+        [["task", "slug"], "task-4-0"],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "createdAt"], "2026-01-01T00:00:44.000Z"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [
+      45,
+      [
+        [["id"], "task_~2d"],
+        [["at"], 23],
+        [["task", "taskId"], "task_~2d"],
+        [["task", "threadId"], "thread_~2e"],
+        [["task", "title"], "task 4.1"],
+        [["task", "slug"], "task-4-1"],
+        [["task", "createdAt"], "2026-01-01T00:00:46.000Z"]
+      ],
+      []
+    ],
+    [
+      46,
+      [
+        [["id"], "task_~31"],
+        [["at"], 25],
+        [["task", "taskId"], "task_~31"],
+        [["task", "threadId"], "thread_~32"],
+        [["task", "title"], "task 4.3"],
+        [["task", "slug"], "task-4-3"],
+        [["task", "createdAt"], "2026-01-01T00:00:50.000Z"]
+      ],
+      []
+    ],
+    [
+      47,
+      [
+        [["id"], "task_~2f"],
+        [["at"], 107],
+        [["task", "taskId"], "task_~2f"],
+        [["task", "threadId"], "thread_~30"],
+        [["task", "title"], "task 4.2"],
+        [["task", "slug"], "task-4-2"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:00:48.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:11.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      30,
+      [
+        [["id"], "item_~35"],
+        [["threadId"], "thread_~2"],
+        [["at"], 28],
+        [["item", "id"], "item_~35"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"],
+        [["item", "input"], null]
+      ],
+      []
+    ],
+    [
+      49,
+      [
+        [["id"], "item_~85"],
+        [["at"], 112],
+        [["item", "id"], "item_~85"],
+        [["item", "sequence"], 4],
+        [["item", "content", "text"], "said 494"]
+      ],
+      []
+    ],
+    [
+      50,
+      [
+        [["id"], "item_~3a"],
+        [["threadId"], "thread_~6"],
+        [["at"], 33],
+        [["item", "id"], "item_~3a"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      51,
+      [
+        [["id"], "item_~3b"],
+        [["at"], 34],
+        [["item", "id"], "item_~3b"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      52,
+      [
+        [["id"], "item_~3d"],
+        [["threadId"], "thread_~8"],
+        [["at"], 36],
+        [["item", "id"], "item_~3d"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      53,
+      [
+        [["id"], "item_~3e"],
+        [["at"], 37],
+        [["item", "id"], "item_~3e"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      54,
+      [
+        [["id"], "item_~43"],
+        [["threadId"], "thread_~c"],
+        [["at"], 42],
+        [["item", "id"], "item_~43"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      55,
+      [
+        [["id"], "item_~44"],
+        [["at"], 43],
+        [["item", "id"], "item_~44"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      56,
+      [
+        [["id"], "item_~49"],
+        [["threadId"], "thread_~10"],
+        [["at"], 48],
+        [["item", "id"], "item_~49"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      57,
+      [
+        [["id"], "item_~4a"],
+        [["at"], 49],
+        [["item", "id"], "item_~4a"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      58,
+      [
+        [["id"], "item_~4c"],
+        [["threadId"], "thread_~12"],
+        [["at"], 51],
+        [["item", "id"], "item_~4c"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      59,
+      [
+        [["id"], "item_~4d"],
+        [["at"], 52],
+        [["item", "id"], "item_~4d"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      60,
+      [
+        [["id"], "item_~4f"],
+        [["threadId"], "thread_~14"],
+        [["at"], 54],
+        [["item", "id"], "item_~4f"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      61,
+      [
+        [["id"], "item_~50"],
+        [["at"], 55],
+        [["item", "id"], "item_~50"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      62,
+      [
+        [["id"], "item_~52"],
+        [["threadId"], "thread_~16"],
+        [["at"], 57],
+        [["item", "id"], "item_~52"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      63,
+      [
+        [["id"], "item_~53"],
+        [["at"], 58],
+        [["item", "id"], "item_~53"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      64,
+      [
+        [["id"], "item_~55"],
+        [["threadId"], "thread_~18"],
+        [["at"], 60],
+        [["item", "id"], "item_~55"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      65,
+      [
+        [["id"], "item_~56"],
+        [["at"], 61],
+        [["item", "id"], "item_~56"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      66,
+      [
+        [["id"], "item_~58"],
+        [["threadId"], "thread_~1a"],
+        [["at"], 63],
+        [["item", "id"], "item_~58"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      67,
+      [
+        [["id"], "item_~59"],
+        [["at"], 64],
+        [["item", "id"], "item_~59"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      68,
+      [
+        [["id"], "item_~5b"],
+        [["threadId"], "thread_~1c"],
+        [["at"], 66],
+        [["item", "id"], "item_~5b"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      69,
+      [
+        [["id"], "item_~5c"],
+        [["at"], 67],
+        [["item", "id"], "item_~5c"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      70,
+      [
+        [["id"], "item_~5e"],
+        [["threadId"], "thread_~1e"],
+        [["at"], 69],
+        [["item", "id"], "item_~5e"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      71,
+      [
+        [["id"], "item_~5f"],
+        [["at"], 70],
+        [["item", "id"], "item_~5f"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      72,
+      [
+        [["id"], "item_~61"],
+        [["threadId"], "thread_~20"],
+        [["at"], 72],
+        [["item", "id"], "item_~61"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      73,
+      [
+        [["id"], "item_~62"],
+        [["at"], 73],
+        [["item", "id"], "item_~62"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      74,
+      [
+        [["id"], "item_~64"],
+        [["threadId"], "thread_~22"],
+        [["at"], 75],
+        [["item", "id"], "item_~64"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      75,
+      [
+        [["id"], "item_~65"],
+        [["at"], 76],
+        [["item", "id"], "item_~65"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      76,
+      [
+        [["id"], "item_~67"],
+        [["threadId"], "thread_~24"],
+        [["at"], 78],
+        [["item", "id"], "item_~67"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      77,
+      [
+        [["id"], "item_~68"],
+        [["at"], 79],
+        [["item", "id"], "item_~68"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      78,
+      [
+        [["id"], "item_~6a"],
+        [["threadId"], "thread_~26"],
+        [["at"], 81],
+        [["item", "id"], "item_~6a"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      79,
+      [
+        [["id"], "item_~6b"],
+        [["at"], 82],
+        [["item", "id"], "item_~6b"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      80,
+      [
+        [["id"], "item_~70"],
+        [["threadId"], "thread_~2a"],
+        [["at"], 87],
+        [["item", "id"], "item_~70"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      81,
+      [
+        [["id"], "item_~71"],
+        [["at"], 88],
+        [["item", "id"], "item_~71"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      82,
+      [
+        [["id"], "item_~73"],
+        [["threadId"], "thread_~2c"],
+        [["at"], 90],
+        [["item", "id"], "item_~73"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      83,
+      [
+        [["id"], "item_~74"],
+        [["at"], 91],
+        [["item", "id"], "item_~74"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      84,
+      [
+        [["id"], "item_~76"],
+        [["threadId"], "thread_~2e"],
+        [["at"], 93],
+        [["item", "id"], "item_~76"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      85,
+      [
+        [["id"], "item_~77"],
+        [["at"], 94],
+        [["item", "id"], "item_~77"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      86,
+      [
+        [["id"], "item_~79"],
+        [["threadId"], "thread_~30"],
+        [["at"], 96],
+        [["item", "id"], "item_~79"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      87,
+      [
+        [["id"], "item_~7a"],
+        [["at"], 97],
+        [["item", "id"], "item_~7a"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      88,
+      [
+        [["id"], "item_~7c"],
+        [["threadId"], "thread_~32"],
+        [["at"], 99],
+        [["item", "id"], "item_~7c"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      89,
+      [
+        [["id"], "item_~7d"],
+        [["at"], 100],
+        [["item", "id"], "item_~7d"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      90,
+      [
+        [["id"], "item_~37"],
+        [["threadId"], "thread_~4"],
+        [["at"], 30],
+        [["item", "id"], "item_~37"],
+        [["item", "sequence"], 2],
+        [["item", "content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      91,
+      [
+        [["id"], "item_~38"],
+        [["at"], 31],
+        [["item", "id"], "item_~38"],
+        [["item", "sequence"], 3],
+        [["item", "content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      92,
+      [
+        [["id"], "item_~6e"],
+        [["threadId"], "thread_~28"],
+        [["at"], 85],
+        [["item", "id"], "item_~6e"]
+      ],
+      []
+    ],
+    [
+      93,
+      [
+        [["id"], "item_~86"],
+        [["at"], 114],
+        [["item", "id"], "item_~86"],
+        [["item", "sequence"], 4],
+        [["item", "content", "text"], "said 990"]
+      ],
+      []
+    ],
+    [
+      28,
+      [
+        [["id"], "item_~35"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      95,
+      [
+        [["id"], "item_~85"],
+        [["sequence"], 4],
+        [["content", "text"], "said 494"]
+      ],
+      []
+    ],
+    [
+      96,
+      [
+        [["id"], "item_~37"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      97,
+      [
+        [["id"], "item_~38"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      98,
+      [
+        [["id"], "item_~3a"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      99,
+      [
+        [["id"], "item_~3b"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      100,
+      [
+        [["id"], "item_~3d"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      101,
+      [
+        [["id"], "item_~3e"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      102,
+      [
+        [["id"], "item_~43"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      103,
+      [
+        [["id"], "item_~44"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      104,
+      [
+        [["id"], "item_~49"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      105,
+      [
+        [["id"], "item_~4a"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      106,
+      [
+        [["id"], "item_~4c"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      107,
+      [
+        [["id"], "item_~4d"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      108,
+      [
+        [["id"], "item_~4f"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      109,
+      [
+        [["id"], "item_~50"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      110,
+      [
+        [["id"], "item_~52"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      111,
+      [
+        [["id"], "item_~53"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      112,
+      [
+        [["id"], "item_~55"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      113,
+      [
+        [["id"], "item_~56"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      114,
+      [
+        [["id"], "item_~58"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [115, [[["id"], "item_~5b"]], []],
+    [
+      116,
+      [
+        [["id"], "item_~5c"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      117,
+      [
+        [["id"], "item_~5e"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      118,
+      [
+        [["id"], "item_~5f"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      119,
+      [
+        [["id"], "item_~61"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      120,
+      [
+        [["id"], "item_~62"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      121,
+      [
+        [["id"], "item_~64"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      122,
+      [
+        [["id"], "item_~65"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      123,
+      [
+        [["id"], "item_~67"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      124,
+      [
+        [["id"], "item_~68"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      125,
+      [
+        [["id"], "item_~6a"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      126,
+      [
+        [["id"], "item_~6b"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [127, [[["id"], "item_~6e"]], []],
+    [
+      128,
+      [
+        [["id"], "item_~86"],
+        [["sequence"], 4],
+        [["content", "text"], "said 990"]
+      ],
+      []
+    ],
+    [
+      129,
+      [
+        [["id"], "item_~70"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      130,
+      [
+        [["id"], "item_~71"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      131,
+      [
+        [["id"], "item_~73"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      132,
+      [
+        [["id"], "item_~74"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      133,
+      [
+        [["id"], "item_~76"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      134,
+      [
+        [["id"], "item_~77"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      135,
+      [
+        [["id"], "item_~79"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      136,
+      [
+        [["id"], "item_~7a"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      137,
+      [
+        [["id"], "item_~7c"],
+        [["sequence"], 2],
+        [["content", "text"], "first 1"]
+      ],
+      []
+    ],
+    [
+      138,
+      [
+        [["id"], "item_~7d"],
+        [["sequence"], 3],
+        [["content", "text"], "first 2"]
+      ],
+      []
+    ],
+    [
+      34,
+      [
+        [["logs", 2, "sequence"], 25],
+        [["logs", 2, "checkpoint"], "~75"],
+        [["logs", 4, "sequence"], 22],
+        [["logs", 4, "checkpoint"], "~74"]
+      ],
+      []
+    ],
+    [36, [[["task", "title"], "pressed 1"]], []],
+    [
+      140,
+      [
+        [["logs", 0, "sequence"], 26],
+        [["logs", 0, "checkpoint"], "~86"],
+        [["logs", 1, "sequence"], 28],
+        [["logs", 1, "checkpoint"], "~85"],
+        [["logs", 2, "sequence"], 27],
+        [["logs", 2, "checkpoint"], "~7f"],
+        [["logs", 3, "sequence"], 28],
+        [["logs", 3, "checkpoint"], "~87"],
+        [["logs", 4, "sequence"], 26],
+        [["logs", 4, "checkpoint"], "~84"]
+      ],
+      []
+    ],
+    [
+      94,
+      [
+        [["id"], "item_~36"],
+        [["threadId"], "thread_~4"],
+        [["at"], 29],
+        [["item", "id"], "item_~36"],
+        [["item", "sequence"], 1],
+        [["item", "content", "text"], "first 0"]
+      ],
+      []
+    ],
+    [
+      139,
+      [
+        [["id"], "item_~36"],
+        [["sequence"], 1],
+        [["content", "text"], "first 0"]
+      ],
+      []
+    ],
+    [
+      142,
+      [
+        [["logs", 0, "sequence"], 27],
+        [["logs", 0, "checkpoint"], "~88"]
+      ],
+      []
+    ],
+    [
+      141,
+      [
+        [["at"], 119],
+        [["task", "slug"], "pressed-1"]
+      ],
+      []
+    ],
+    [
+      146,
+      [
+        [["id"], "task_~9a"],
+        [["at"], 136],
+        [["task", "taskId"], "task_~9a"],
+        [["task", "threadId"], "thread_~9b"],
+        [["task", "title"], "task 879"],
+        [["task", "slug"], "task-879"],
+        [["task", "createdAt"], "2026-01-01T00:02:35.000Z"]
+      ],
+      []
+    ],
+    [
+      147,
+      [
+        [["id"], "task_~87"],
+        [["projectId"], "proj_~29"],
+        [["at"], 116],
+        [["task", "taskId"], "task_~87"],
+        [["task", "threadId"], "thread_~88"],
+        [["task", "title"], "task 877"],
+        [["task", "slug"], "task-877"],
+        [["task", "createdAt"], "2026-01-01T00:02:16.000Z"]
+      ],
+      []
+    ],
+    [
+      22,
+      [
+        [["at"], 117],
+        [["project", "name"], "project 515"],
+        [["project", "slug"], "project-515"]
+      ],
+      []
+    ],
+    [
+      143,
+      [
+        [["id"], "item_~89"],
+        [["threadId"], "thread_~2e"],
+        [["at"], 118],
+        [["item", "id"], "item_~89"],
+        [["item", "sequence"], 4],
+        [["item", "content", "text"], "said 436"]
+      ],
+      []
+    ],
+    [
+      148,
+      [
+        [["id"], "task_~3"],
+        [["projectId"], "proj_~1"],
+        [["at"], 120],
+        [["task", "taskId"], "task_~3"],
+        [["task", "threadId"], "thread_~4"],
+        [["task", "title"], "renamed 174"],
+        [["task", "slug"], "renamed-174"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:00:04.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:05.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      33,
+      [
+        [["id"], "item_~53"],
+        [["at"], 121]
+      ],
+      []
+    ],
+    [
+      150,
+      [
+        [["id"], "item_~8a"],
+        [["threadId"], "thread_~20"],
+        [["at"], 122],
+        [["item", "id"], "item_~8a"],
+        [["item", "content", "text"], "said 537"]
+      ],
+      []
+    ],
+    [
+      153,
+      [
+        [["id"], "item_~8b"],
+        [["threadId"], "thread_~e"],
+        [["at"], 123],
+        [["item", "id"], "item_~8b"],
+        [["item", "content", "text"], "said 856"]
+      ],
+      []
+    ],
+    [
+      151,
+      [
+        [["id"], "task_~8c"],
+        [["projectId"], "proj_~b"],
+        [["at"], 124],
+        [["task", "taskId"], "task_~8c"],
+        [["task", "threadId"], "thread_~8d"],
+        [["task", "title"], "task 104"],
+        [["task", "slug"], "task-104"],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "createdAt"], "2026-01-01T00:02:21.000Z"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [
+      155,
+      [
+        [["id"], "task_~8e"],
+        [["at"], 125],
+        [["task", "taskId"], "task_~8e"],
+        [["task", "threadId"], "thread_~8f"],
+        [["task", "title"], "task 290"],
+        [["task", "slug"], "task-290"],
+        [["task", "createdAt"], "2026-01-01T00:02:23.000Z"]
+      ],
+      []
+    ],
+    [
+      39,
+      [
+        [["at"], 126],
+        [["task", "title"], "renamed 637"],
+        [["task", "slug"], "renamed-637"]
+      ],
+      []
+    ],
+    [
+      154,
+      [
+        [["id"], "item_~90"],
+        [["threadId"], "thread_~1c"],
+        [["at"], 127],
+        [["item", "id"], "item_~90"],
+        [["item", "content", "text"], "said 238"]
+      ],
+      []
+    ],
+    [
+      157,
+      [
+        [["id"], "task_~94"],
+        [["projectId"], "proj_~29"],
+        [["at"], 130],
+        [["task", "taskId"], "task_~94"],
+        [["task", "threadId"], "thread_~95"],
+        [["task", "title"], "task 903"],
+        [["task", "slug"], "task-903"],
+        [["task", "createdAt"], "2026-01-01T00:02:29.000Z"]
+      ],
+      []
+    ],
+    [
+      159,
+      [
+        [["id"], "task_~96"],
+        [["projectId"], "proj_~1f"],
+        [["at"], 131],
+        [["task", "taskId"], "task_~96"],
+        [["task", "threadId"], "thread_~97"],
+        [["task", "title"], "task 476"],
+        [["task", "slug"], "task-476"],
+        [["task", "createdAt"], "2026-01-01T00:02:31.000Z"]
+      ],
+      []
+    ],
+    [25, [[["at"], 131]], []],
+    [
+      160,
+      [
+        [["id"], "task_~92"],
+        [["projectId"], "proj_~29"],
+        [["at"], 132],
+        [["task", "taskId"], "task_~92"],
+        [["task", "threadId"], "thread_~93"],
+        [["task", "title"], "task 26"],
+        [["task", "slug"], "task-26"],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "createdAt"], "2026-01-01T00:02:27.000Z"],
+        [["task", "settledAt"], "2026-01-01T00:02:31.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      8,
+      [
+        [["at"], 132],
+        [["settledTotal"], 2]
+      ],
+      []
+    ],
+    [{ "kind": "gone", "of": "card", "id": "task_~11", "at": 133 }],
+    [
+      20,
+      [
+        [["at"], 133],
+        [["settledTotal"], 0]
+      ],
+      []
+    ],
+    [
+      158,
+      [
+        [["id"], "item_~99"],
+        [["threadId"], "thread_~2"],
+        [["at"], 134],
+        [["item", "id"], "item_~99"],
+        [["item", "sequence"], 5],
+        [["item", "content", "text"], "said 490"]
+      ],
+      []
+    ],
+    [
+      80,
+      [
+        [["at"], 135],
+        [["item", "input"], { "state": "withdrawn", "interrupting": false }]
+      ],
+      []
+    ],
+    [4, [[["at"], 136]], []],
+    [
+      167,
+      [
+        [["id"], "item_~51"],
+        [["threadId"], "thread_~16"],
+        [["at"], 56],
+        [["item", "id"], "item_~51"],
+        [["item", "sequence"], 1],
+        [["item", "content", "text"], "first 0"],
+        [["item", "input"], null]
+      ],
+      []
+    ],
+    [
+      144,
+      [
+        [["id"], "item_~99"],
+        [["sequence"], 5],
+        [["content", "text"], "said 490"]
+      ],
+      []
+    ],
+    [
+      170,
+      [
+        [["id"], "item_~8b"],
+        [["sequence"], 4],
+        [["content", "text"], "said 856"]
+      ],
+      []
+    ],
+    [
+      171,
+      [
+        [["id"], "item_~51"],
+        [["sequence"], 1],
+        [["content", "text"], "first 0"]
+      ],
+      []
+    ],
+    [
+      172,
+      [
+        [["id"], "item_~90"],
+        [["sequence"], 4],
+        [["content", "text"], "said 238"]
+      ],
+      []
+    ],
+    [
+      173,
+      [
+        [["id"], "item_~8a"],
+        [["content", "text"], "said 537"]
+      ],
+      []
+    ],
+    [
+      174,
+      [
+        [["id"], "item_~89"],
+        [["content", "text"], "said 436"]
+      ],
+      []
+    ],
+    [156, [[["task", "title"], "pressed 2"]], []],
+    [
+      145,
+      [
+        [["logs", 0, "sequence"], 30],
+        [["logs", 0, "checkpoint"], "~8c"],
+        [["logs", 1, "sequence"], 29],
+        [["logs", 1, "checkpoint"], "~89"],
+        [["logs", 2, "sequence"], 28],
+        [["logs", 2, "checkpoint"], "~8d"]
+      ],
+      []
+    ],
+    [
+      169,
+      [
+        [["id"], "item_~72"],
+        [["threadId"], "thread_~2c"],
+        [["at"], 89],
+        [["item", "id"], "item_~72"]
+      ],
+      []
+    ],
+    [
+      175,
+      [
+        [["id"], "item_~72"],
+        [["sequence"], 1],
+        [["content", "text"], "first 0"]
+      ],
+      []
+    ],
+    [
+      176,
+      [
+        [["at"], 137],
+        [["task", "slug"], "pressed-2"]
+      ],
+      []
+    ],
+    [
+      37,
+      [
+        [["at"], 138],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [
+      178,
+      [
+        [["id"], "item_~9c"],
+        [["threadId"], "thread_~8"],
+        [["at"], 139],
+        [["item", "id"], "item_~9c"],
+        [["item", "sequence"], 4],
+        [["item", "content", "text"], "said 115"]
+      ],
+      []
+    ],
+    [
+      147,
+      [
+        [["at"], 140],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "settledAt"], "2026-01-01T00:02:36.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [168, [[["at"], 140]], []],
+    [
+      182,
+      [
+        [["id"], "item_~9e"],
+        [["threadId"], "thread_~1c"],
+        [["at"], 141],
+        [["item", "id"], "item_~9e"],
+        [["item", "sequence"], 5],
+        [["item", "content", "text"], "said 365"]
+      ],
+      []
+    ],
+    [{ "kind": "gone", "of": "item", "id": "item_~5e", "at": 142 }],
+    [
+      185,
+      [
+        [["id"], "item_~9f"],
+        [["threadId"], "thread_~20"],
+        [["at"], 143],
+        [["item", "id"], "item_~9f"],
+        [["item", "content", "text"], "said 809"]
+      ],
+      []
+    ],
+    [
+      183,
+      [
+        [["id"], "task_~a0"],
+        [["projectId"], "proj_~b"],
+        [["at"], 144],
+        [["task", "taskId"], "task_~a0"],
+        [["task", "threadId"], "thread_~a1"],
+        [["task", "title"], "task 366"],
+        [["task", "slug"], "task-366"],
+        [["task", "phase"], "running"],
+        [["task", "state"], "open"],
+        [["task", "createdAt"], "2026-01-01T00:02:41.000Z"],
+        [["task", "settledAt"], null],
+        [["onHome"], true],
+        [["settled"], false]
+      ],
+      []
+    ],
+    [165, [[["at"], 144]], []],
+    [
+      179,
+      [
+        [["id"], "item_~9c"],
+        [["sequence"], 4],
+        [["content", "text"], "said 115"]
+      ],
+      []
+    ],
+    [
+      190,
+      [
+        [["id"], "item_~9e"],
+        [["sequence"], 5],
+        [["content", "text"], "said 365"]
+      ],
+      []
+    ],
+    [
+      191,
+      [
+        [["id"], "item_~9f"],
+        [["content", "text"], "said 809"]
+      ],
+      []
+    ],
+    [
+      177,
+      [
+        [["logs", 1, "sequence"], 30],
+        [["logs", 1, "checkpoint"], "~90"],
+        [["logs", 2, "sequence"], 29],
+        [["logs", 2, "checkpoint"], "~8e"],
+        [["logs", 3, "sequence"], 29],
+        [["logs", 3, "checkpoint"], "~8f"]
+      ],
+      []
+    ],
+    [
+      189,
+      [
+        [["id"], "proj_~a2"],
+        [["at"], 146],
+        [["project", "id"], "proj_~a2"],
+        [["project", "name"], "project 0"],
+        [["project", "slug"], "project-0"],
+        [["project", "coordinatorThreadId"], "thread_~a3"]
+      ],
+      []
+    ],
+    [
+      193,
+      [
+        [
+          ["logs"],
+          [
+            { "log": "proj_~1", "sequence": 30, "checkpoint": "~8c" },
+            { "log": "proj_~b", "sequence": 30, "checkpoint": "~90" },
+            { "log": "proj_~15", "sequence": 29, "checkpoint": "~8e" },
+            { "log": "proj_~1f", "sequence": 30, "checkpoint": "~91" },
+            { "log": "proj_~29", "sequence": 26, "checkpoint": "~84" },
+            { "log": "proj_~a2", "sequence": 1, "checkpoint": "~92" }
+          ]
+        ]
+      ],
+      []
+    ],
+    [161, [[["at"], 145]], []],
+    [160, [[["at"], 145]], []],
+    [
+      197,
+      [
+        [["id"], "task_~a4"],
+        [["projectId"], "proj_~a2"],
+        [["at"], 147],
+        [["task", "taskId"], "task_~a4"],
+        [["task", "threadId"], "thread_~a5"],
+        [["task", "title"], "task 727"],
+        [["task", "slug"], "task-727"],
+        [["task", "createdAt"], "2026-01-01T00:02:45.000Z"]
+      ],
+      []
+    ],
+    [194, [[["at"], 147]], []],
+    [
+      198,
+      [
+        [["id"], "task_~a6"],
+        [["projectId"], "proj_~1f"],
+        [["at"], 148],
+        [["task", "taskId"], "task_~a6"],
+        [["task", "threadId"], "thread_~a7"],
+        [["task", "title"], "task 773"],
+        [["task", "slug"], "task-773"],
+        [["task", "createdAt"], "2026-01-01T00:02:47.000Z"]
+      ],
+      []
+    ],
+    [196, [[["at"], 148]], []],
+    [
+      200,
+      [
+        [["id"], "task_~a8"],
+        [["projectId"], "proj_~15"],
+        [["at"], 149],
+        [["task", "taskId"], "task_~a8"],
+        [["task", "threadId"], "thread_~a9"],
+        [["task", "title"], "task 698"],
+        [["task", "slug"], "task-698"],
+        [["task", "createdAt"], "2026-01-01T00:02:49.000Z"]
+      ],
+      []
+    ],
+    [{ "kind": "gone", "of": "card", "id": "task_~8e", "at": 150 }],
+    [189, [[["at"], 150]], []],
+    [
+      187,
+      [
+        [["id"], "item_~aa"],
+        [["threadId"], "thread_~2c"],
+        [["at"], 151],
+        [["item", "id"], "item_~aa"],
+        [["item", "sequence"], 4],
+        [["item", "content", "text"], "said 432"]
+      ],
+      []
+    ],
+    [
+      14,
+      [
+        [["at"], 152],
+        [["task", "phase"], "settled"],
+        [["task", "state"], "done"],
+        [["task", "settledAt"], "2026-01-01T00:02:50.000Z"],
+        [["onHome"], false],
+        [["settled"], true]
+      ],
+      []
+    ],
+    [
+      149,
+      [
+        [["at"], 152],
+        [["settledTotal"], 2]
+      ],
+      []
+    ],
+    [
+      205,
+      [
+        [["id"], "item_~ac"],
+        [["threadId"], "thread_~e"],
+        [["at"], 153],
+        [["item", "id"], "item_~ac"],
+        [["item", "sequence"], 5],
+        [["item", "content", "text"], "said 273"]
+      ],
+      []
+    ],
+    [
+      203,
+      [
+        [["id"], "task_~2d"],
+        [["at"], 154]
+      ],
+      []
+    ],
+    [163, [[["at"], 154]], []],
+    [
+      208,
+      [
+        [["id"], "item_~ae"],
+        [["threadId"], "thread_~30"],
+        [["at"], 156],
+        [["item", "id"], "item_~ae"],
+        [["item", "sequence"], 4],
+        [["item", "content", "text"], "said 226"]
+      ],
+      []
+    ],
+    [
+      192,
+      [
+        [["id"], "item_~ac"],
+        [["content", "text"], "said 273"]
+      ],
+      []
+    ],
+    [
+      212,
+      [
+        [["id"], "item_~aa"],
+        [["sequence"], 4],
+        [["content", "text"], "said 432"]
+      ],
+      []
+    ],
+    [
+      213,
+      [
+        [["id"], "item_~ae"],
+        [["content", "text"], "said 226"]
+      ],
+      []
+    ],
+    [
+      195,
+      [
+        [["logs", 1, "sequence"], 32],
+        [["logs", 1, "checkpoint"], "~99"],
+        [["logs", 2, "sequence"], 31],
+        [["logs", 2, "checkpoint"], "~98"],
+        [["logs", 3, "sequence"], 31],
+        [["logs", 3, "checkpoint"], "~94"],
+        [["logs", 4, "sequence"], 30],
+        [["logs", 4, "checkpoint"], "~9c"],
+        [["logs", 5, "sequence"], 2],
+        [["logs", 5, "checkpoint"], "~93"]
+      ],
+      []
+    ],
+    [146, [[["task", "title"], "pressed 4"]], []],
+    [
+      216,
+      [
+        [["at"], 159],
+        [["task", "slug"], "pressed-4"]
+      ],
+      []
+    ],
+    [184, [[["at"], 159]], []],
+    [
+      215,
+      [
+        [["logs", 0, "sequence"], 32],
+        [["logs", 0, "checkpoint"], "~9f"],
+        [["logs", 3, "sequence"], 32],
+        [["logs", 3, "checkpoint"], "~9e"]
+      ],
+      []
+    ],
+    [
+      219,
+      [
+        [["logs", 0, "sequence"], 31],
+        [["logs", 0, "checkpoint"], "~9d"],
+        [["logs", 3, "sequence"], 31],
+        [["logs", 3, "checkpoint"], "~94"]
+      ],
+      []
+    ],
+    [
+      217,
+      [
+        [["id"], "task_~b1"],
+        [["at"], 160],
+        [["task", "taskId"], "task_~b1"],
+        [["task", "threadId"], "thread_~b2"],
+        [["task", "title"], "task 677"],
+        [["task", "slug"], "task-677"],
+        [["task", "createdAt"], "2026-01-01T00:02:58.000Z"]
+      ],
+      []
+    ],
+    [218, [[["at"], 160]], []],
+    [
+      221,
+      [
+        [["id"], "task_~b3"],
+        [["projectId"], "proj_~15"],
+        [["at"], 161],
+        [["task", "taskId"], "task_~b3"],
+        [["task", "threadId"], "thread_~b4"],
+        [["task", "title"], "task 494"],
+        [["task", "slug"], "task-494"],
+        [["task", "createdAt"], "2026-01-01T00:03:00.000Z"]
+      ],
+      []
+    ],
+    [207, [[["at"], 161]], []],
+    [
+      220,
+      [
+        [["logs", 0, "sequence"], 33],
+        [["logs", 0, "checkpoint"], "~a0"],
+        [["logs", 2, "sequence"], 32],
+        [["logs", 2, "checkpoint"], "~a1"],
+        [["logs", 3, "sequence"], 32],
+        [["logs", 3, "checkpoint"], "~9e"]
+      ],
+      []
+    ],
+    [
+      225,
+      [
+        [["logs", 1, "sequence"], 33],
+        [["logs", 1, "checkpoint"], "~a2"]
+      ],
+      []
+    ],
+    [204, [[["at"], 162]], []],
+    [
+      223,
+      [
+        [["id"], "task_~b5"],
+        [["projectId"], "proj_~b"],
+        [["at"], 162],
+        [["task", "taskId"], "task_~b5"],
+        [["task", "threadId"], "thread_~b6"],
+        [["task", "title"], "task 174"],
+        [["task", "slug"], "task-174"],
+        [["task", "createdAt"], "2026-01-01T00:03:02.000Z"]
+      ],
+      []
+    ]
+  ],
+  "steps": [
+    {
+      "calls": [
+        ["open", [null, { "card": 0, "item": 1, "project": 1 }, []], null],
+        ["hold", ["projects"], 1],
+        ["hold", ["items:thread_~a"], 1],
+        ["mark", [], 1],
+        ["hold", ["items:thread_~e"], 1],
+        ["mark", [], 2],
+        ["hold", ["open:proj_~15"], 1],
+        ["mark", [], 3],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~e", "limit": 2 }],
+            {
+              "cursor": 108,
+              "positions": 0,
+              "collections": [{ "_tag": "Range", "members": [1, 2], "from": [2], "version": 1, "log": "proj_~b" }]
+            },
+            60,
+            2
+          ],
+          1
+        ],
+        ["watching", [["thread_~a", "thread_~e"]], null],
+        [
+          "read",
+          [
+            [{ "k": "projects" }, { "k": "items:thread_~a", "limit": 2 }],
+            {
+              "cursor": 107,
+              "positions": 3,
+              "collections": [
+                { "_tag": "Range", "members": [4, 5, 6, 7, 8], "from": null, "version": null, "log": null },
+                { "_tag": "Range", "members": [9, 10], "from": [2], "version": 1, "log": "proj_~1" }
+              ]
+            },
+            60,
+            1
+          ],
+          1
+        ],
+        ["stuck", ["projects"], 1],
+        [
+          "read",
+          [
+            [{ "k": "open:proj_~15" }],
+            {
+              "cursor": 109,
+              "positions": 11,
+              "collections": [{ "_tag": "Range", "members": [12, 13, 14], "from": null, "version": null, "log": "proj_~15" }]
+            },
+            60,
+            3
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 4240662375, "s": { "task_~17": 12, "task_~1b": 13, "task_~1d": 14 }, "d": [] },
+          "projects": { "o": 2422614130, "s": { "proj_~1": 4, "proj_~b": 5, "proj_~15": 6, "proj_~1f": 7, "proj_~29": 8 }, "d": [] },
+          "items": {
+            "o": 4220908577,
+            "s": {
+              "thread_~e": { "o": 3207217730, "s": { "item_~46": 1, "item_~47": 2 }, "d": [] },
+              "thread_~a": { "o": 1734621022, "s": { "item_~40": 9, "item_~41": 10 }, "d": [] }
+            },
+            "d": []
+          },
+          "collections": {
+            "o": 319622567,
+            "s": {
+              "projects": [[4, 5, 6, 7, 8], null, "11110", null],
+              "items:thread_~a": [[9, 10], [2], "10100", 1],
+              "items:thread_~e": [[1, 2], [2], "10000", 1],
+              "open:proj_~15": [[12, 13, 14], null, "11000", null]
+            },
+            "d": []
+          }
+        },
+        "vn": {
+          "home": null,
+          "presses": null,
+          "cards": ["task_~3", "task_~5", "task_~7", "task_~9", "task_none"],
+          "b0": "proj_~1",
+          "b1": "proj_~b",
+          "b2": "proj_~15",
+          "b3": "proj_~1f",
+          "b4": "proj_~29",
+          "t0": "thread_~2",
+          "t1": "thread_~4",
+          "t2": "thread_~6",
+          "t3": "thread_~8",
+          "t4": "thread_~a",
+          "t5": "thread_~c",
+          "t6": "thread_~e",
+          "t7": "thread_~10",
+          "t8": "thread_~12",
+          "t9": "thread_~14",
+          "t10": "thread_~16",
+          "t11": "thread_~18",
+          "t12": "thread_~1a",
+          "t13": "thread_~1c",
+          "t14": "thread_~1e",
+          "t15": "thread_~20",
+          "t16": "thread_~22",
+          "t17": "thread_~24",
+          "t18": "thread_~26",
+          "t19": "thread_~28",
+          "t20": "thread_~2a",
+          "t21": "thread_~2c",
+          "t22": "thread_~2e",
+          "t23": "thread_~30",
+          "t24": "thread_~32"
+        },
+        "v": {
+          "home": { "cards": [12, 13, 14], "calls": [], "held": "00110" },
+          "presses": [],
+          "cards": [null, null, null, null, null],
+          "b0": { "own": null, "open": [], "settled": [], "total": 2, "oh": "00000", "sh": "00000" },
+          "b1": { "own": null, "open": [], "settled": [], "total": 1, "oh": "00000", "sh": "00000" },
+          "b2": { "own": null, "open": [12, 13, 14], "settled": [], "total": 1, "oh": "11000", "sh": "00000" },
+          "b3": { "own": null, "open": [], "settled": [], "total": 2, "oh": "00000", "sh": "00000" },
+          "b4": { "own": null, "open": [], "settled": [], "total": 1, "oh": "00000", "sh": "00000" },
+          "t0": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t1": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t2": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t3": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t4": { "items": [15, 16], "held": "10100", "version": 1, "byId": 1 },
+          "t5": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t6": { "items": [17, 18], "held": "10000", "version": 1, "byId": 1 },
+          "t7": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t8": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t9": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t10": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t11": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t12": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t13": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t14": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t15": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t16": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t17": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t18": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t19": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t20": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t21": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t22": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t23": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t24": { "items": [], "held": "00000", "version": null, "byId": 0 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "projects": ["newest", null, 1],
+              "items:thread_~a": [["since", 107, 1], ["older", [2]], 1],
+              "items:thread_~e": [null, ["older", [2]], 1],
+              "open:proj_~15": [null, null, 1]
+            },
+            "d": []
+          },
+          "checks": [],
+          "nextWait": null,
+          "holding": ["projects", "items:thread_~a", "items:thread_~e", "open:proj_~15"],
+          "kept": [],
+          "positions": 0,
+          "cursor": 108,
+          "keptGone": 0,
+          "unkept": true,
+          "watched": ["thread_~a", "thread_~e"]
+        }
+      }
+    },
+    {
+      "calls": [
+        ["release", ["items:thread_~a"], null],
+        ["projections", [{ "card": 0, "item": 1, "project": 1 }], 0],
+        [
+          "heard",
+          [
+            [
+              [109, "proj_~b", 22, "~6d", "card", "task_~13", "proj_~b", "thread_~14", [19, 20], null],
+              [110, "proj_~15", 23, "~6e", "card", "task_~17", "proj_~15", "thread_~18", [21, 22], null]
+            ],
+            60
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 170452631, "s": { "task_~17": 21, "task_~13": 19 }, "d": [] },
+          "collections": { "o": 319622567, "s": { "open:proj_~15": [[21, 13, 14], null, "11000", null] }, "d": [] }
+        },
+        "v": {
+          "home": { "cards": [19, 21, 13, 14], "calls": [], "held": "00110" },
+          "b2": { "own": null, "open": [21, 13, 14], "settled": [], "total": 1, "oh": "11000", "sh": "00000" }
+        },
+        "q": {
+          "held": { "s": { "items:thread_~a": [["since", 107, 1], ["older", [2]], 0] }, "d": [] },
+          "holding": ["projects", "items:thread_~e", "open:proj_~15"],
+          "kept": ["items:thread_~a"],
+          "positions": 23,
+          "cursor": 110
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              {
+                "_tag": "SnapshotRequired",
+                "log": "proj_~b",
+                "why": "moved",
+                "position": { "log": "proj_~b", "sequence": 22, "checkpoint": "~6d" }
+              }
+            ],
+            71
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": { "collections": { "o": 319622567, "s": { "items:thread_~e": [[1, 2], [2], "10100", 1] }, "d": [] } },
+        "v": { "t6": { "items": [17, 18], "held": "10100", "version": 1, "byId": 1 } },
+        "q": { "held": { "s": { "items:thread_~e": ["newest", null, 1] }, "d": [] } }
+      }
+    },
+    {
+      "calls": [
+        ["mark", [], 5],
+        [
+          "read",
+          [
+            [{ "k": "projects" }, { "k": "items:thread_~a", "limit": 2 }, { "k": "open:proj_~15" }, { "k": "items:thread_~e", "limit": 2 }],
+            {
+              "cursor": 111,
+              "positions": 24,
+              "collections": [
+                { "_tag": "Range", "members": [4, 20, 22, 25, 8], "from": null, "version": null, "log": null },
+                { "_tag": "Range", "members": [9, 10], "from": [2], "version": 1, "log": "proj_~1" },
+                { "_tag": "Range", "members": [21, 13, 14], "from": null, "version": null, "log": "proj_~15" },
+                { "_tag": "Range", "members": [1, 2], "from": [2], "version": 1, "log": "proj_~b" }
+              ]
+            },
+            80,
+            5
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "projects": { "o": 2422614130, "s": { "proj_~1": 4, "proj_~b": 20, "proj_~15": 22, "proj_~1f": 25, "proj_~29": 8 }, "d": [] },
+          "items": { "o": 4220908577, "s": { "thread_~e": { "o": 3207217730, "s": { "item_~46": 1, "item_~47": 2 }, "d": [] } }, "d": [] },
+          "collections": {
+            "o": 319622567,
+            "s": {
+              "projects": [[4, 20, 22, 25, 8], null, "11000", null],
+              "items:thread_~a": [[9, 10], [2], "10000", 1],
+              "items:thread_~e": [[1, 2], [2], "10000", 1]
+            },
+            "d": []
+          }
+        },
+        "v": {
+          "home": { "cards": [19, 21, 13, 14], "calls": [], "held": "00000" },
+          "b0": { "own": null, "open": [], "settled": [], "total": 2, "oh": "00000", "sh": "00000" },
+          "b1": { "own": null, "open": [], "settled": [], "total": 1, "oh": "00000", "sh": "00000" },
+          "b2": { "own": null, "open": [21, 13, 14], "settled": [], "total": 1, "oh": "11000", "sh": "00000" },
+          "b3": { "own": null, "open": [], "settled": [], "total": 2, "oh": "00000", "sh": "00000" },
+          "b4": { "own": null, "open": [], "settled": [], "total": 1, "oh": "00000", "sh": "00000" },
+          "t4": { "items": [15, 16], "held": "10000", "version": 1, "byId": 1 },
+          "t6": { "items": [17, 18], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "projects": [null, null, 1],
+              "items:thread_~e": [null, ["older", [2]], 1],
+              "items:thread_~a": [null, ["older", [2]], 0]
+            },
+            "d": []
+          }
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [["release", ["open:proj_~15"], null]],
+      "obs": {
+        "q": {
+          "held": { "s": { "open:proj_~15": [null, null, 0] }, "d": [] },
+          "holding": ["projects", "items:thread_~e"],
+          "kept": ["items:thread_~a", "open:proj_~15"]
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["mark", [], 6],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~e", "limit": 2, "before": [2] }],
+            {
+              "cursor": 112,
+              "positions": 26,
+              "collections": [{ "_tag": "Range", "members": [27], "from": null, "version": 1, "log": "proj_~b" }]
+            },
+            106,
+            6
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "items": { "o": 4220908577, "s": { "thread_~e": { "o": 1922139443, "s": { "item_~45": 27 }, "d": [] } }, "d": [] },
+          "collections": { "o": 319622567, "s": { "items:thread_~e": [[27, 1, 2], null, "11000", 1] }, "d": [] }
+        },
+        "v": { "t6": { "items": [28, 17, 18], "held": "11000", "version": 1, "byId": 1 } },
+        "q": { "held": { "s": { "items:thread_~e": [null, null, 1] }, "d": [] } }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              [111, "proj_~1f", 23, "~6f", "card", "task_~21", "proj_~1f", "thread_~22", [29, 25], null],
+              [112, "proj_~1", 23, "~70", "user_input", "item_~85", "proj_~1", "thread_~2", null, null],
+              [113, "proj_~b", 23, "~71", "user_input", "item_~45", "proj_~b", "thread_~e", [30], null]
+            ],
+            141
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 855369502, "s": { "task_~21": 29 }, "d": [] },
+          "items": { "o": 4220908577, "s": { "thread_~e": { "o": 1922139443, "s": { "item_~45": 30 }, "d": [] } }, "d": [] },
+          "collections": { "o": 319622567, "s": { "items:thread_~e": [[1, 2], null, "11000", 1] }, "d": [] }
+        },
+        "v": {
+          "home": { "cards": [19, 21, 13, 14], "calls": [], "held": "00000" },
+          "t6": { "items": [17, 18], "held": "11000", "version": 1, "byId": 1 }
+        },
+        "q": { "positions": 31, "cursor": 113 }
+      }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["hold", ["items:thread_~4"], 1],
+        ["watching", [["thread_~4", "thread_~a", "thread_~e"]], null],
+        ["projections", [{ "card": 0, "item": 1, "project": 1 }], 0]
+      ],
+      "obs": {
+        "snap": { "collections": { "o": 3359897602, "s": { "items:thread_~4": [[], false, "00000", null] }, "d": [] } },
+        "v": { "t1": { "items": [], "held": "00000", "version": null, "byId": 0 } },
+        "q": {
+          "held": { "s": { "items:thread_~4": ["newest", null, 1] }, "d": [] },
+          "holding": ["projects", "items:thread_~e", "items:thread_~4"],
+          "watched": ["thread_~4", "thread_~a", "thread_~e"]
+        }
+      }
+    },
+    {
+      "calls": [["release", ["items:thread_~4"], null]],
+      "obs": {
+        "q": {
+          "held": { "s": { "items:thread_~4": ["newest", null, 0] }, "d": [] },
+          "holding": ["projects", "items:thread_~e"],
+          "kept": ["items:thread_~a", "open:proj_~15", "items:thread_~4"]
+        }
+      }
+    },
+    { "calls": [["mark", [], 7]], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["hold", ["items:thread_~28"], 1],
+        ["watching", [["thread_~4", "thread_~a", "thread_~e", "thread_~28"]], null],
+        ["projections", [{ "card": 0, "item": 1, "project": 1 }], 0],
+        ["heard", [[[114, "proj_~1f", 24, "~72", "user_input", "item_~86", "proj_~1f", "thread_~28", null, null]], 240], 0],
+        ["mark", [], 8]
+      ],
+      "obs": {
+        "snap": { "collections": { "o": 3395001025, "s": { "items:thread_~28": [[], false, "00000", null] }, "d": [] } },
+        "v": { "t19": { "items": [], "held": "00000", "version": null, "byId": 0 } },
+        "q": {
+          "held": { "s": { "items:thread_~28": ["newest", null, 1] }, "d": [] },
+          "holding": ["projects", "items:thread_~e", "items:thread_~28"],
+          "positions": 32,
+          "cursor": 114,
+          "watched": ["thread_~4", "thread_~a", "thread_~e", "thread_~28"]
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["hold", ["projects"], 0],
+        ["hold", ["items:thread_none"], 1],
+        ["watching", [["thread_~4", "thread_~a", "thread_~e", "thread_~28", "thread_none"]], null],
+        ["hold", ["open:proj_none"], 1],
+        ["hold", ["open:proj_~1"], 1],
+        ["hold", ["settled:proj_~1"], 1],
+        ["hold", ["open:proj_~b"], 1],
+        ["hold", ["settled:proj_~b"], 1],
+        ["hold", ["open:proj_~15"], 0],
+        ["hold", ["settled:proj_~15"], 1],
+        ["hold", ["open:proj_~1f"], 1],
+        ["hold", ["settled:proj_~1f"], 1],
+        ["hold", ["open:proj_~29"], 1],
+        ["hold", ["settled:proj_~29"], 1],
+        ["hold", ["items:thread_~2"], 1],
+        ["watching", [["thread_~2", "thread_~4", "thread_~a", "thread_~e", "thread_~28", "thread_none"]], null],
+        ["hold", ["items:thread_~4"], 0],
+        ["hold", ["items:thread_~6"], 1],
+        ["watching", [["thread_~2", "thread_~4", "thread_~6", "thread_~a", "thread_~e", "thread_~28", "thread_none"]], null],
+        ["hold", ["items:thread_~8"], 1],
+        ["watching", [["thread_~2", "thread_~4", "thread_~6", "thread_~8", "thread_~a", "thread_~e", "thread_~28", "thread_none"]], null],
+        ["hold", ["items:thread_~a"], 0],
+        ["hold", ["items:thread_~c"], 1],
+        [
+          "watching",
+          [["thread_~2", "thread_~4", "thread_~6", "thread_~8", "thread_~a", "thread_~c", "thread_~e", "thread_~28", "thread_none"]],
+          null
+        ],
+        ["hold", ["items:thread_~e"], 0],
+        ["hold", ["items:thread_~10"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~12"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~14"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~16"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~18"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~1a"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~1c"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~1e"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~20"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~22"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~24"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~26"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~28"], 0],
+        ["hold", ["items:thread_~2a"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~2c"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_~2c",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~2e"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_~2c",
+              "thread_~2e",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~30"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_~2c",
+              "thread_~2e",
+              "thread_~30",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["hold", ["items:thread_~32"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_~2c",
+              "thread_~2e",
+              "thread_~30",
+              "thread_~32",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["projections", [{ "card": 0, "item": 1, "project": 1 }], 0]
+      ],
+      "obs": {
+        "snap": {
+          "collections": {
+            "o": 2480460339,
+            "s": {
+              "items:thread_none": [[], false, "00000", null],
+              "open:proj_none": [[], false, "00000", null],
+              "open:proj_~1": [[], false, "00000", null],
+              "settled:proj_~1": [[], false, "00000", null],
+              "open:proj_~b": [[], false, "00000", null],
+              "settled:proj_~b": [[], false, "00000", null],
+              "settled:proj_~15": [[], false, "00000", null],
+              "open:proj_~1f": [[], false, "00000", null],
+              "settled:proj_~1f": [[], false, "00000", null],
+              "open:proj_~29": [[], false, "00000", null],
+              "settled:proj_~29": [[], false, "00000", null],
+              "items:thread_~2": [[], false, "00000", null],
+              "items:thread_~6": [[], false, "00000", null],
+              "items:thread_~8": [[], false, "00000", null],
+              "items:thread_~c": [[], false, "00000", null],
+              "items:thread_~10": [[], false, "00000", null],
+              "items:thread_~12": [[], false, "00000", null],
+              "items:thread_~14": [[], false, "00000", null],
+              "items:thread_~16": [[], false, "00000", null],
+              "items:thread_~18": [[], false, "00000", null],
+              "items:thread_~1a": [[], false, "00000", null],
+              "items:thread_~1c": [[], false, "00000", null],
+              "items:thread_~1e": [[], false, "00000", null],
+              "items:thread_~20": [[], false, "00000", null],
+              "items:thread_~22": [[], false, "00000", null],
+              "items:thread_~24": [[], false, "00000", null],
+              "items:thread_~26": [[], false, "00000", null],
+              "items:thread_~2a": [[], false, "00000", null],
+              "items:thread_~2c": [[], false, "00000", null],
+              "items:thread_~2e": [[], false, "00000", null],
+              "items:thread_~30": [[], false, "00000", null],
+              "items:thread_~32": [[], false, "00000", null]
+            },
+            "d": []
+          }
+        },
+        "v": {
+          "home": { "cards": [19, 21, 13, 14], "calls": [], "held": "00000" },
+          "b0": { "own": null, "open": [], "settled": [], "total": 2, "oh": "00000", "sh": "00000" },
+          "b1": { "own": null, "open": [], "settled": [], "total": 1, "oh": "00000", "sh": "00000" },
+          "b2": { "own": null, "open": [21, 13, 14], "settled": [], "total": 1, "oh": "11000", "sh": "00000" },
+          "b3": { "own": null, "open": [], "settled": [], "total": 2, "oh": "00000", "sh": "00000" },
+          "b4": { "own": null, "open": [], "settled": [], "total": 1, "oh": "00000", "sh": "00000" },
+          "t0": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t2": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t3": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t5": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t7": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t8": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t9": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t10": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t11": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t12": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t13": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t14": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t15": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t16": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t17": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t18": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t20": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t21": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t22": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t23": { "items": [], "held": "00000", "version": null, "byId": 0 },
+          "t24": { "items": [], "held": "00000", "version": null, "byId": 0 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "projects": [null, null, 2],
+              "items:thread_~a": [null, ["older", [2]], 1],
+              "items:thread_~e": [null, null, 2],
+              "open:proj_~15": [null, null, 1],
+              "items:thread_~4": ["newest", null, 1],
+              "items:thread_~28": ["newest", null, 2],
+              "items:thread_none": ["newest", null, 1],
+              "open:proj_none": ["newest", null, 1],
+              "open:proj_~1": ["newest", null, 1],
+              "settled:proj_~1": ["newest", null, 1],
+              "open:proj_~b": ["newest", null, 1],
+              "settled:proj_~b": ["newest", null, 1],
+              "settled:proj_~15": ["newest", null, 1],
+              "open:proj_~1f": ["newest", null, 1],
+              "settled:proj_~1f": ["newest", null, 1],
+              "open:proj_~29": ["newest", null, 1],
+              "settled:proj_~29": ["newest", null, 1],
+              "items:thread_~2": ["newest", null, 1],
+              "items:thread_~6": ["newest", null, 1],
+              "items:thread_~8": ["newest", null, 1],
+              "items:thread_~c": ["newest", null, 1],
+              "items:thread_~10": ["newest", null, 1],
+              "items:thread_~12": ["newest", null, 1],
+              "items:thread_~14": ["newest", null, 1],
+              "items:thread_~16": ["newest", null, 1],
+              "items:thread_~18": ["newest", null, 1],
+              "items:thread_~1a": ["newest", null, 1],
+              "items:thread_~1c": ["newest", null, 1],
+              "items:thread_~1e": ["newest", null, 1],
+              "items:thread_~20": ["newest", null, 1],
+              "items:thread_~22": ["newest", null, 1],
+              "items:thread_~24": ["newest", null, 1],
+              "items:thread_~26": ["newest", null, 1],
+              "items:thread_~2a": ["newest", null, 1],
+              "items:thread_~2c": ["newest", null, 1],
+              "items:thread_~2e": ["newest", null, 1],
+              "items:thread_~30": ["newest", null, 1],
+              "items:thread_~32": ["newest", null, 1]
+            },
+            "d": []
+          },
+          "holding": [
+            "projects",
+            "items:thread_~a",
+            "items:thread_~e",
+            "open:proj_~15",
+            "items:thread_~4",
+            "items:thread_~28",
+            "items:thread_none",
+            "open:proj_none",
+            "open:proj_~1",
+            "settled:proj_~1",
+            "open:proj_~b",
+            "settled:proj_~b",
+            "settled:proj_~15",
+            "open:proj_~1f",
+            "settled:proj_~1f",
+            "open:proj_~29",
+            "settled:proj_~29",
+            "items:thread_~2",
+            "items:thread_~6",
+            "items:thread_~8",
+            "items:thread_~c",
+            "items:thread_~10",
+            "items:thread_~12",
+            "items:thread_~14",
+            "items:thread_~16",
+            "items:thread_~18",
+            "items:thread_~1a",
+            "items:thread_~1c",
+            "items:thread_~1e",
+            "items:thread_~20",
+            "items:thread_~22",
+            "items:thread_~24",
+            "items:thread_~26",
+            "items:thread_~2a",
+            "items:thread_~2c",
+            "items:thread_~2e",
+            "items:thread_~30",
+            "items:thread_~32"
+          ],
+          "kept": [],
+          "watched": [
+            "thread_~2",
+            "thread_~4",
+            "thread_~6",
+            "thread_~8",
+            "thread_~a",
+            "thread_~c",
+            "thread_~e",
+            "thread_~10",
+            "thread_~12",
+            "thread_~14",
+            "thread_~16",
+            "thread_~18",
+            "thread_~1a",
+            "thread_~1c",
+            "thread_~1e",
+            "thread_~20",
+            "thread_~22",
+            "thread_~24",
+            "thread_~26",
+            "thread_~28",
+            "thread_~2a",
+            "thread_~2c",
+            "thread_~2e",
+            "thread_~30",
+            "thread_~32",
+            "thread_none"
+          ]
+        }
+      }
+    },
+    { "calls": [["mark", [], 9]], "obs": {} },
+    {
+      "calls": [["hold", ["settled:proj_~b"], 0]],
+      "obs": { "q": { "held": { "s": { "settled:proj_~b": ["newest", null, 2] }, "d": [] } } }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [["heard", [[[115, "proj_~15", 24, "~73", "thread_item", "item_~59", "proj_~15", "thread_~1a", [33], null]], 1721], 0]],
+      "obs": { "q": { "positions": 34, "cursor": 115, "keptGone": 1 } }
+    },
+    { "calls": [], "obs": { "vn": { "t25": "thread_~88" }, "v": { "t25": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        [
+          "read",
+          [
+            [
+              { "k": "items:thread_none", "limit": 2 },
+              { "k": "open:proj_none" },
+              { "k": "open:proj_~1" },
+              { "k": "settled:proj_~1", "limit": 1 },
+              { "k": "open:proj_~b" },
+              { "k": "settled:proj_~b", "limit": 1 },
+              { "k": "settled:proj_~15", "limit": 1 },
+              { "k": "open:proj_~1f" },
+              { "k": "settled:proj_~1f", "limit": 1 },
+              { "k": "open:proj_~29" },
+              { "k": "settled:proj_~29", "limit": 1 },
+              { "k": "items:thread_~2", "limit": 2 },
+              { "k": "items:thread_~6", "limit": 2 },
+              { "k": "items:thread_~8", "limit": 2 },
+              { "k": "items:thread_~c", "limit": 2 },
+              { "k": "items:thread_~10", "limit": 2 },
+              { "k": "items:thread_~12", "limit": 2 },
+              { "k": "items:thread_~14", "limit": 2 },
+              { "k": "items:thread_~16", "limit": 2 },
+              { "k": "items:thread_~18", "limit": 2 },
+              { "k": "items:thread_~1a", "limit": 2 },
+              { "k": "items:thread_~1c", "limit": 2 },
+              { "k": "items:thread_~1e", "limit": 2 },
+              { "k": "items:thread_~20", "limit": 2 },
+              { "k": "items:thread_~22", "limit": 2 },
+              { "k": "items:thread_~24", "limit": 2 },
+              { "k": "items:thread_~26", "limit": 2 },
+              { "k": "items:thread_~2a", "limit": 2 },
+              { "k": "items:thread_~2c", "limit": 2 },
+              { "k": "items:thread_~2e", "limit": 2 },
+              { "k": "items:thread_~30", "limit": 2 },
+              { "k": "items:thread_~32", "limit": 2 }
+            ],
+            {
+              "cursor": 114,
+              "positions": 32,
+              "collections": [
+                { "_tag": "NotFound" },
+                { "_tag": "NotFound" },
+                { "_tag": "Range", "members": [35, 36], "from": null, "version": null, "log": "proj_~1" },
+                { "_tag": "Range", "members": [37], "from": ["2026-01-01T00:02:06.000Z", "task_~9"], "version": null, "log": "proj_~1" },
+                { "_tag": "Range", "members": [38, 39, 19], "from": null, "version": null, "log": "proj_~b" },
+                { "_tag": "Range", "members": [40], "from": null, "version": null, "log": "proj_~b" },
+                { "_tag": "Range", "members": [41], "from": null, "version": null, "log": "proj_~15" },
+                { "_tag": "Range", "members": [42, 43], "from": null, "version": null, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [44], "from": ["2026-01-01T00:02:10.000Z", "task_~27"], "version": null, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [45, 46, 47], "from": null, "version": null, "log": "proj_~29" },
+                { "_tag": "Range", "members": [48], "from": null, "version": null, "log": "proj_~29" },
+                { "_tag": "Range", "members": [49, 50], "from": [3], "version": 1, "log": "proj_~1" },
+                { "_tag": "Range", "members": [51, 52], "from": [2], "version": 1, "log": "proj_~1" },
+                { "_tag": "Range", "members": [53, 54], "from": [2], "version": 1, "log": "proj_~1" },
+                { "_tag": "Range", "members": [55, 56], "from": [2], "version": 1, "log": "proj_~b" },
+                { "_tag": "Range", "members": [57, 58], "from": [2], "version": 1, "log": "proj_~b" },
+                { "_tag": "Range", "members": [59, 60], "from": [2], "version": 1, "log": "proj_~b" },
+                { "_tag": "Range", "members": [61, 62], "from": [2], "version": 1, "log": "proj_~b" },
+                { "_tag": "Range", "members": [63, 64], "from": [2], "version": 1, "log": "proj_~15" },
+                { "_tag": "Range", "members": [65, 66], "from": [2], "version": 1, "log": "proj_~15" },
+                { "_tag": "Range", "members": [67, 68], "from": [2], "version": 1, "log": "proj_~15" },
+                { "_tag": "Range", "members": [69, 70], "from": [2], "version": 1, "log": "proj_~15" },
+                { "_tag": "Range", "members": [71, 72], "from": [2], "version": 1, "log": "proj_~15" },
+                { "_tag": "Range", "members": [73, 74], "from": [2], "version": 1, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [75, 76], "from": [2], "version": 1, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [77, 78], "from": [2], "version": 1, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [79, 80], "from": [2], "version": 1, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [81, 82], "from": [2], "version": 1, "log": "proj_~29" },
+                { "_tag": "Range", "members": [83, 84], "from": [2], "version": 1, "log": "proj_~29" },
+                { "_tag": "Range", "members": [85, 86], "from": [2], "version": 1, "log": "proj_~29" },
+                { "_tag": "Range", "members": [87, 88], "from": [2], "version": 1, "log": "proj_~29" },
+                { "_tag": "Range", "members": [89, 90], "from": [2], "version": 1, "log": "proj_~29" }
+              ]
+            },
+            1773,
+            9
+          ],
+          1
+        ],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~4", "limit": 2 }],
+            {
+              "cursor": 114,
+              "positions": 32,
+              "collections": [{ "_tag": "Range", "members": [91, 92], "from": [2], "version": 1, "log": "proj_~1" }]
+            },
+            1773,
+            7
+          ],
+          1
+        ],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~28", "limit": 2 }],
+            {
+              "cursor": 114,
+              "positions": 32,
+              "collections": [{ "_tag": "Range", "members": [93, 94], "from": [3], "version": 1, "log": "proj_~1f" }]
+            },
+            1773,
+            8
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": {
+            "o": 2363068478,
+            "s": {
+              "task_~5": 35,
+              "task_~7": 36,
+              "task_~9": 37,
+              "task_~d": 38,
+              "task_~f": 39,
+              "task_~11": 40,
+              "task_~19": 41,
+              "task_~23": 42,
+              "task_~25": 43,
+              "task_~27": 44,
+              "task_~2b": 45,
+              "task_~2d": 46,
+              "task_~31": 47,
+              "task_~2f": 48
+            },
+            "d": []
+          },
+          "items": {
+            "o": 2926395181,
+            "s": {
+              "thread_~2": { "o": 541274318, "s": { "item_~35": 49, "item_~85": 50 }, "d": [] },
+              "thread_~6": { "o": 2623633660, "s": { "item_~3a": 51, "item_~3b": 52 }, "d": [] },
+              "thread_~8": { "o": 2166882322, "s": { "item_~3d": 53, "item_~3e": 54 }, "d": [] },
+              "thread_~c": { "o": 201642544, "s": { "item_~43": 55, "item_~44": 56 }, "d": [] },
+              "thread_~10": { "o": 4110059009, "s": { "item_~49": 57, "item_~4a": 58 }, "d": [] },
+              "thread_~12": { "o": 3349479376, "s": { "item_~4c": 59, "item_~4d": 60 }, "d": [] },
+              "thread_~14": { "o": 1738438442, "s": { "item_~4f": 61, "item_~50": 62 }, "d": [] },
+              "thread_~16": { "o": 2455740782, "s": { "item_~52": 63, "item_~53": 64 }, "d": [] },
+              "thread_~18": { "o": 1712401156, "s": { "item_~55": 65, "item_~56": 66 }, "d": [] },
+              "thread_~1a": { "o": 3298959758, "s": { "item_~58": 67 }, "d": [] },
+              "thread_~1c": { "o": 3117377454, "s": { "item_~5b": 69, "item_~5c": 70 }, "d": [] },
+              "thread_~1e": { "o": 1795579492, "s": { "item_~5e": 71, "item_~5f": 72 }, "d": [] },
+              "thread_~20": { "o": 1798013360, "s": { "item_~61": 73, "item_~62": 74 }, "d": [] },
+              "thread_~22": { "o": 2743525618, "s": { "item_~64": 75, "item_~65": 76 }, "d": [] },
+              "thread_~24": { "o": 3142300608, "s": { "item_~67": 77, "item_~68": 78 }, "d": [] },
+              "thread_~26": { "o": 2795585776, "s": { "item_~6a": 79, "item_~6b": 80 }, "d": [] },
+              "thread_~2a": { "o": 2251120546, "s": { "item_~70": 81, "item_~71": 82 }, "d": [] },
+              "thread_~2c": { "o": 1721684584, "s": { "item_~73": 83, "item_~74": 84 }, "d": [] },
+              "thread_~2e": { "o": 3842177882, "s": { "item_~76": 85, "item_~77": 86 }, "d": [] },
+              "thread_~30": { "o": 2838377565, "s": { "item_~79": 87, "item_~7a": 88 }, "d": [] },
+              "thread_~32": { "o": 3383751048, "s": { "item_~7c": 89, "item_~7d": 90 }, "d": [] },
+              "thread_~4": { "o": 3564886656, "s": { "item_~37": 91, "item_~38": 92 }, "d": [] },
+              "thread_~28": { "o": 3419037638, "s": { "item_~6e": 93, "item_~86": 94 }, "d": [] }
+            },
+            "d": []
+          },
+          "collections": {
+            "o": 2480460339,
+            "s": {
+              "items:thread_~4": [[91, 92], [2], "10000", 1],
+              "items:thread_~28": [[93, 94], [3], "10000", 1],
+              "items:thread_none": [[], false, "00001", null],
+              "open:proj_none": [[], false, "00001", null],
+              "open:proj_~1": [[35, 36], null, "11000", null],
+              "settled:proj_~1": [[37], ["2026-01-01T00:02:06.000Z", "task_~9"], "10000", null],
+              "open:proj_~b": [[38, 39, 19], null, "11000", null],
+              "settled:proj_~b": [[40], null, "11000", null],
+              "settled:proj_~15": [[41], null, "11000", null],
+              "open:proj_~1f": [[42, 43], null, "11000", null],
+              "settled:proj_~1f": [[44], ["2026-01-01T00:02:10.000Z", "task_~27"], "10000", null],
+              "open:proj_~29": [[45, 46, 47], null, "11000", null],
+              "settled:proj_~29": [[48], null, "11000", null],
+              "items:thread_~2": [[49, 50], [3], "10000", 1],
+              "items:thread_~6": [[51, 52], [2], "10000", 1],
+              "items:thread_~8": [[53, 54], [2], "10000", 1],
+              "items:thread_~c": [[55, 56], [2], "10000", 1],
+              "items:thread_~10": [[57, 58], [2], "10000", 1],
+              "items:thread_~12": [[59, 60], [2], "10000", 1],
+              "items:thread_~14": [[61, 62], [2], "10000", 1],
+              "items:thread_~16": [[63, 64], [2], "10000", 1],
+              "items:thread_~18": [[65, 66], [2], "10000", 1],
+              "items:thread_~1a": [[67], [2], "10000", 1],
+              "items:thread_~1c": [[69, 70], [2], "10000", 1],
+              "items:thread_~1e": [[71, 72], [2], "10000", 1],
+              "items:thread_~20": [[73, 74], [2], "10000", 1],
+              "items:thread_~22": [[75, 76], [2], "10000", 1],
+              "items:thread_~24": [[77, 78], [2], "10000", 1],
+              "items:thread_~26": [[79, 80], [2], "10000", 1],
+              "items:thread_~2a": [[81, 82], [2], "10000", 1],
+              "items:thread_~2c": [[83, 84], [2], "10000", 1],
+              "items:thread_~2e": [[85, 86], [2], "10000", 1],
+              "items:thread_~30": [[87, 88], [2], "10000", 1],
+              "items:thread_~32": [[89, 90], [2], "10000", 1]
+            },
+            "d": []
+          }
+        },
+        "v": {
+          "home": { "cards": [35, 36, 38, 39, 19, 21, 13, 14, 42, 43, 45, 46, 47], "calls": [], "held": "11000" },
+          "cards": [null, 35, 36, 37, null],
+          "b0": { "own": null, "open": [35, 36], "settled": [37], "total": 2, "oh": "11000", "sh": "10000" },
+          "b1": { "own": null, "open": [38, 39, 19], "settled": [40], "total": 1, "oh": "11000", "sh": "11000" },
+          "b2": { "own": null, "open": [21, 13, 14], "settled": [41], "total": 1, "oh": "11000", "sh": "11000" },
+          "b3": { "own": null, "open": [42, 43], "settled": [44], "total": 2, "oh": "11000", "sh": "10000" },
+          "b4": { "own": null, "open": [45, 46, 47], "settled": [48], "total": 1, "oh": "11000", "sh": "11000" },
+          "t0": { "items": [95, 96], "held": "10000", "version": 1, "byId": 1 },
+          "t1": { "items": [97, 98], "held": "10000", "version": 1, "byId": 1 },
+          "t2": { "items": [99, 100], "held": "10000", "version": 1, "byId": 1 },
+          "t3": { "items": [101, 102], "held": "10000", "version": 1, "byId": 1 },
+          "t5": { "items": [103, 104], "held": "10000", "version": 1, "byId": 1 },
+          "t7": { "items": [105, 106], "held": "10000", "version": 1, "byId": 1 },
+          "t8": { "items": [107, 108], "held": "10000", "version": 1, "byId": 1 },
+          "t9": { "items": [109, 110], "held": "10000", "version": 1, "byId": 1 },
+          "t10": { "items": [111, 112], "held": "10000", "version": 1, "byId": 1 },
+          "t11": { "items": [113, 114], "held": "10000", "version": 1, "byId": 1 },
+          "t12": { "items": [115], "held": "10000", "version": 1, "byId": 1 },
+          "t13": { "items": [116, 117], "held": "10000", "version": 1, "byId": 1 },
+          "t14": { "items": [118, 119], "held": "10000", "version": 1, "byId": 1 },
+          "t15": { "items": [120, 121], "held": "10000", "version": 1, "byId": 1 },
+          "t16": { "items": [122, 123], "held": "10000", "version": 1, "byId": 1 },
+          "t17": { "items": [124, 125], "held": "10000", "version": 1, "byId": 1 },
+          "t18": { "items": [126, 127], "held": "10000", "version": 1, "byId": 1 },
+          "t19": { "items": [128, 129], "held": "10000", "version": 1, "byId": 1 },
+          "t20": { "items": [130, 131], "held": "10000", "version": 1, "byId": 1 },
+          "t21": { "items": [132, 133], "held": "10000", "version": 1, "byId": 1 },
+          "t22": { "items": [134, 135], "held": "10000", "version": 1, "byId": 1 },
+          "t23": { "items": [136, 137], "held": "10000", "version": 1, "byId": 1 },
+          "t24": { "items": [138, 139], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "items:thread_~4": [null, ["older", [2]], 1],
+              "items:thread_~28": [null, ["older", [3]], 2],
+              "items:thread_none": [null, null, 1],
+              "open:proj_none": [null, null, 1],
+              "open:proj_~1": [null, null, 1],
+              "settled:proj_~1": [null, ["older", ["2026-01-01T00:02:06.000Z", "task_~9"]], 1],
+              "open:proj_~b": [null, null, 1],
+              "settled:proj_~b": [null, null, 2],
+              "settled:proj_~15": [null, null, 1],
+              "open:proj_~1f": [null, null, 1],
+              "settled:proj_~1f": [null, ["older", ["2026-01-01T00:02:10.000Z", "task_~27"]], 1],
+              "open:proj_~29": [null, null, 1],
+              "settled:proj_~29": [null, null, 1],
+              "items:thread_~2": [null, ["older", [3]], 1],
+              "items:thread_~6": [null, ["older", [2]], 1],
+              "items:thread_~8": [null, ["older", [2]], 1],
+              "items:thread_~c": [null, ["older", [2]], 1],
+              "items:thread_~10": [null, ["older", [2]], 1],
+              "items:thread_~12": [null, ["older", [2]], 1],
+              "items:thread_~14": [null, ["older", [2]], 1],
+              "items:thread_~16": [null, ["older", [2]], 1],
+              "items:thread_~18": [null, ["older", [2]], 1],
+              "items:thread_~1a": [null, ["older", [2]], 1],
+              "items:thread_~1c": [null, ["older", [2]], 1],
+              "items:thread_~1e": [null, ["older", [2]], 1],
+              "items:thread_~20": [null, ["older", [2]], 1],
+              "items:thread_~22": [null, ["older", [2]], 1],
+              "items:thread_~24": [null, ["older", [2]], 1],
+              "items:thread_~26": [null, ["older", [2]], 1],
+              "items:thread_~2a": [null, ["older", [2]], 1],
+              "items:thread_~2c": [null, ["older", [2]], 1],
+              "items:thread_~2e": [null, ["older", [2]], 1],
+              "items:thread_~30": [null, ["older", [2]], 1],
+              "items:thread_~32": [null, ["older", [2]], 1]
+            },
+            "d": []
+          },
+          "keptGone": 0
+        }
+      }
+    },
+    {
+      "calls": [
+        ["mark", [], 10],
+        [
+          "read",
+          [
+            [
+              { "k": "items:thread_~4", "limit": 2 },
+              { "k": "items:thread_~28", "limit": 2 }
+            ],
+            {
+              "cursor": 117,
+              "positions": 140,
+              "collections": [
+                { "_tag": "Range", "members": [91, 92], "from": [2], "version": 1, "log": "proj_~1" },
+                { "_tag": "Range", "members": [93, 94], "from": [3], "version": 1, "log": "proj_~1f" }
+              ]
+            },
+            1793,
+            10
+          ],
+          0
+        ],
+        [
+          "keep",
+          [],
+          {
+            "w": true,
+            "p": 34,
+            "c": 115,
+            "j": { "card": 0, "item": 1, "project": 1 },
+            "o": [
+              [9, 111],
+              [10, 111],
+              [21, 111],
+              [13, 111],
+              [14, 111],
+              [19, 114],
+              [4, 111],
+              [20, 111],
+              [22, 111],
+              [25, 111],
+              [8, 111],
+              [1, 111],
+              [2, 111],
+              [30, 113],
+              [29, 111],
+              [35, 114],
+              [36, 114],
+              [37, 114],
+              [38, 114],
+              [39, 114],
+              [40, 114],
+              [41, 114],
+              [42, 114],
+              [43, 114],
+              [44, 114],
+              [45, 114],
+              [46, 114],
+              [47, 114],
+              [48, 114],
+              [49, 114],
+              [50, 114],
+              [51, 114],
+              [52, 114],
+              [53, 114],
+              [54, 114],
+              [55, 114],
+              [56, 114],
+              [57, 114],
+              [58, 114],
+              [59, 114],
+              [60, 114],
+              [61, 114],
+              [62, 114],
+              [63, 114],
+              [64, 114],
+              [65, 114],
+              [66, 114],
+              [67, 114],
+              [69, 114],
+              [70, 114],
+              [71, 114],
+              [72, 114],
+              [73, 114],
+              [74, 114],
+              [75, 114],
+              [76, 114],
+              [77, 114],
+              [78, 114],
+              [79, 114],
+              [80, 114],
+              [81, 114],
+              [82, 114],
+              [83, 114],
+              [84, 114],
+              [85, 114],
+              [86, 114],
+              [87, 114],
+              [88, 114],
+              [89, 114],
+              [90, 114],
+              [91, 117],
+              [92, 117],
+              [93, 117],
+              [94, 117]
+            ],
+            "og": [],
+            "cl": [
+              ["projects", null, null, null, 111, null],
+              ["items:thread_~a", [2], 1, "proj_~1", 111, null],
+              ["items:thread_~e", null, 1, "proj_~b", 111, null],
+              ["open:proj_~15", null, null, "proj_~15", 111, null],
+              ["items:thread_~4", [2], 1, "proj_~1", 117, null],
+              ["items:thread_~28", [3], 1, "proj_~1f", 117, null],
+              ["open:proj_~1", null, null, "proj_~1", 114, null],
+              ["settled:proj_~1", ["2026-01-01T00:02:06.000Z", "task_~9"], null, "proj_~1", 114, null],
+              ["open:proj_~b", null, null, "proj_~b", 114, null],
+              ["settled:proj_~b", null, null, "proj_~b", 114, null],
+              ["settled:proj_~15", null, null, "proj_~15", 114, null],
+              ["open:proj_~1f", null, null, "proj_~1f", 114, null],
+              ["settled:proj_~1f", ["2026-01-01T00:02:10.000Z", "task_~27"], null, "proj_~1f", 114, null],
+              ["open:proj_~29", null, null, "proj_~29", 114, null],
+              ["settled:proj_~29", null, null, "proj_~29", 114, null],
+              ["items:thread_~2", [3], 1, "proj_~1", 114, null],
+              ["items:thread_~6", [2], 1, "proj_~1", 114, null],
+              ["items:thread_~8", [2], 1, "proj_~1", 114, null],
+              ["items:thread_~c", [2], 1, "proj_~b", 114, null],
+              ["items:thread_~10", [2], 1, "proj_~b", 114, null],
+              ["items:thread_~12", [2], 1, "proj_~b", 114, null],
+              ["items:thread_~14", [2], 1, "proj_~b", 114, null],
+              ["items:thread_~16", [2], 1, "proj_~15", 114, null],
+              ["items:thread_~18", [2], 1, "proj_~15", 114, null],
+              ["items:thread_~1a", [2], 1, "proj_~15", 114, null],
+              ["items:thread_~1c", [2], 1, "proj_~15", 114, null],
+              ["items:thread_~1e", [2], 1, "proj_~15", 114, null],
+              ["items:thread_~20", [2], 1, "proj_~1f", 114, null],
+              ["items:thread_~22", [2], 1, "proj_~1f", 114, null],
+              ["items:thread_~24", [2], 1, "proj_~1f", 114, null],
+              ["items:thread_~26", [2], 1, "proj_~1f", 114, null],
+              ["items:thread_~2a", [2], 1, "proj_~29", 114, null],
+              ["items:thread_~2c", [2], 1, "proj_~29", 114, null],
+              ["items:thread_~2e", [2], 1, "proj_~29", 114, null],
+              ["items:thread_~30", [2], 1, "proj_~29", 114, null],
+              ["items:thread_~32", [2], 1, "proj_~29", 114, null]
+            ],
+            "cg": []
+          }
+        ]
+      ],
+      "obs": { "q": { "unkept": false } }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["press", [{ "c": "cmd_~1", "e": [{ "k": "card", "id": "task_~7", "rename": "pressed 1" }] }, 3169], 1],
+        ["answered", ["cmd_~1", 3169], 0]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 2363068478, "s": { "task_~7": 141 }, "d": [] },
+          "collections": { "o": 2480460339, "s": { "open:proj_~1": [[35, 141], null, "11000", null] }, "d": [] },
+          "presses": ["cmd_~1"]
+        },
+        "v": {
+          "home": { "cards": [35, 141, 38, 39, 19, 21, 13, 14, 42, 43, 45, 46, 47], "calls": [], "held": "11000" },
+          "presses": ["cmd_~1"],
+          "cards": [null, 35, 141, 37, null],
+          "b0": { "own": null, "open": [35, 141], "settled": [37], "total": 2, "oh": "11000", "sh": "10000" }
+        },
+        "q": { "nextWait": 8169, "unkept": true }
+      }
+    },
+    {
+      "calls": [["release", ["items:thread_~e"], null]],
+      "obs": { "q": { "held": { "s": { "items:thread_~e": [null, null, 1] }, "d": [] } } }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        [
+          "keep",
+          [],
+          { "w": false, "p": 34, "c": 115, "j": { "card": 0, "item": 1, "project": 1 }, "o": [[36, 114]], "og": [], "cl": [], "cg": [] }
+        ]
+      ],
+      "obs": { "q": { "unkept": false } }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": { "vn": { "t26": "thread_~8d" }, "v": { "t26": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": { "vn": { "t27": "thread_~8f" }, "v": { "t27": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    {
+      "calls": [["hold", ["items:thread_~c"], 0]],
+      "obs": { "q": { "held": { "s": { "items:thread_~c": [null, ["older", [2]], 2] }, "d": [] } } }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [["hold", ["settled:proj_~29"], 0]], "obs": { "q": { "held": { "s": { "settled:proj_~29": [null, null, 2] }, "d": [] } } } },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": { "vn": { "t28": "thread_~93" }, "v": { "t28": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": { "vn": { "t29": "thread_~95" }, "v": { "t29": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": { "vn": { "t30": "thread_~97" }, "v": { "t30": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["mark", [], 11],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~4", "limit": 2, "before": [2] }],
+            {
+              "cursor": 135,
+              "positions": 142,
+              "collections": [{ "_tag": "Range", "members": [143], "from": null, "version": 1, "log": "proj_~1" }]
+            },
+            7363,
+            11
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "items": { "o": 2926395181, "s": { "thread_~4": { "o": 807196651, "s": { "item_~36": 143 }, "d": [] } }, "d": [] },
+          "collections": { "o": 2480460339, "s": { "items:thread_~4": [[143, 91, 92], null, "11000", 1] }, "d": [] }
+        },
+        "v": { "t1": { "items": [144, 97, 98], "held": "11000", "version": 1, "byId": 1 } },
+        "q": { "held": { "s": { "items:thread_~4": [null, null, 1] }, "d": [] }, "unkept": true }
+      }
+    },
+    {
+      "calls": [["hold", ["items:thread_~20"], 0]],
+      "obs": { "q": { "held": { "s": { "items:thread_~20": [null, ["older", [2]], 2] }, "d": [] } } }
+    },
+    { "calls": [], "obs": { "vn": { "t31": "thread_~9b" }, "v": { "t31": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["tick", [8169], 1],
+        ["mark", [], 12],
+        [
+          "read",
+          [
+            [{ "k": "open:proj_~1" }],
+            {
+              "cursor": 136,
+              "positions": 145,
+              "collections": [{ "_tag": "Range", "members": [35, 146, 147], "from": null, "version": null, "log": "proj_~1" }]
+            },
+            8189,
+            12
+          ],
+          1
+        ],
+        ["projections", [{ "card": 1, "item": 1, "project": 1 }], 1],
+        [
+          "heard",
+          [
+            [
+              [116, "proj_~29", 22, "~74", "card", "task_~87", "proj_~29", "thread_~88", [148], null],
+              [117, "proj_~15", 25, "~75", "project", "proj_~15", "proj_~15", null, [149], null],
+              [118, "proj_~29", 23, "~76", "user_input", "item_~89", "proj_~29", "thread_~2e", [150], null],
+              [119, "proj_~1", 24, "~77", "card", "task_~7", "proj_~1", "thread_~8", [146], "cmd_~1"],
+              [120, "proj_~1", 25, "~78", "card", "task_~3", "proj_~1", "thread_~4", [151], null],
+              [121, "proj_~15", 26, "~79", "thread", "thread_~16", "proj_~15", "thread_~16", [152], null],
+              [122, "proj_~1f", 25, "~7a", "user_input", "item_~8a", "proj_~1f", "thread_~20", [153], null],
+              [123, "proj_~b", 24, "~7b", "user_input", "item_~8b", "proj_~b", "thread_~e", [154], null],
+              [124, "proj_~b", 25, "~7c", "card", "task_~8c", "proj_~b", "thread_~8d", [155], null],
+              [125, "proj_~b", 26, "~7d", "card", "task_~8e", "proj_~b", "thread_~8f", [156], null],
+              [126, "proj_~b", 27, "~7e", "card", "task_~f", "proj_~b", "thread_~10", [157], null],
+              [127, "proj_~15", 27, "~7f", "user_input", "item_~90", "proj_~15", "thread_~1c", [158], null],
+              [128, "proj_~1f", 26, "~80", "provider_session", "session_~91", "proj_~1f", "thread_~28", null, null],
+              [129, "proj_~29", 24, "~81", "card", "task_~92", "proj_~29", "thread_~93", [], null],
+              [130, "proj_~29", 25, "~82", "card", "task_~94", "proj_~29", "thread_~95", [159], null],
+              [131, "proj_~1f", 27, "~83", "card", "task_~96", "proj_~1f", "thread_~97", [160, 161], null],
+              [132, "proj_~29", 26, "~84", "card", "task_~92", "proj_~29", "thread_~93", [162, 163], null],
+              [133, "proj_~b", 28, "~85", "card", "task_~11", "proj_~b", "thread_~12", [164, 165], null],
+              [134, "proj_~1", 26, "~86", "user_input", "item_~99", "proj_~1", "thread_~2", [166], null],
+              [135, "proj_~1f", 28, "~87", "user_input", "item_~6b", "proj_~1f", "thread_~26", [167], null],
+              [136, "proj_~1", 27, "~88", "card", "task_~9a", "proj_~1", "thread_~9b", [147, 168], null]
+            ],
+            8343
+          ],
+          1
+        ],
+        ["mark", [], 13],
+        [
+          "read",
+          [
+            [
+              { "k": "open:proj_~15" },
+              { "k": "open:proj_~1" },
+              { "k": "settled:proj_~1", "limit": 1 },
+              { "k": "open:proj_~b" },
+              { "k": "settled:proj_~b", "limit": 1 },
+              { "k": "settled:proj_~15", "limit": 1 },
+              { "k": "open:proj_~1f" },
+              { "k": "settled:proj_~1f", "limit": 1 },
+              { "k": "open:proj_~29" },
+              { "k": "settled:proj_~29", "limit": 1 },
+              { "k": "projects" },
+              { "k": "items:thread_~28", "since": { "cursor": 127, "version": 1 } },
+              { "k": "items:thread_~16", "since": { "cursor": 120, "version": 1 } },
+              { "k": "items:thread_~20", "since": { "cursor": 127, "version": 1 } }
+            ],
+            {
+              "cursor": 136,
+              "positions": 145,
+              "collections": [
+                { "_tag": "Range", "members": [21, 13, 14], "from": null, "version": null, "log": "proj_~15" },
+                { "_tag": "Range", "members": [35, 146, 147], "from": null, "version": null, "log": "proj_~1" },
+                { "_tag": "Range", "members": [37], "from": ["2026-01-01T00:02:06.000Z", "task_~9"], "version": null, "log": "proj_~1" },
+                { "_tag": "Range", "members": [38, 157, 19, 155, 156], "from": null, "version": null, "log": "proj_~b" },
+                { "_tag": "Range", "members": [], "from": null, "version": null, "log": "proj_~b" },
+                { "_tag": "Range", "members": [41], "from": null, "version": null, "log": "proj_~15" },
+                { "_tag": "Range", "members": [42, 43, 160], "from": null, "version": null, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [44], "from": ["2026-01-01T00:02:10.000Z", "task_~27"], "version": null, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [45, 46, 47, 148, 159], "from": null, "version": null, "log": "proj_~29" },
+                { "_tag": "Range", "members": [162], "from": ["2026-01-01T00:02:31.000Z", "task_~92"], "version": null, "log": "proj_~29" },
+                { "_tag": "Range", "members": [168, 165, 149, 161, 163], "from": null, "version": null, "log": null },
+                { "_tag": "Changes", "members": [], "version": 1, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [169, 63], "from": null, "version": 2, "log": "proj_~15", "restarted": "version" },
+                { "_tag": "Changes", "members": [], "version": 1, "log": "proj_~1f" }
+              ]
+            },
+            8363,
+            13
+          ],
+          1
+        ],
+        [
+          "keep",
+          [],
+          {
+            "w": false,
+            "p": 145,
+            "c": 136,
+            "j": { "card": 1, "item": 1, "project": 1 },
+            "o": [
+              [143, 135],
+              [146, 136],
+              [147, 136],
+              [21, 136],
+              [13, 136],
+              [14, 136],
+              [19, 136],
+              [35, 136],
+              [37, 136],
+              [38, 136],
+              [157, 136],
+              [41, 136],
+              [42, 136],
+              [43, 136],
+              [44, 136],
+              [45, 136],
+              [46, 136],
+              [47, 136],
+              [148, 136],
+              [149, 136],
+              [150, 118],
+              [151, 120],
+              [153, 122],
+              [154, 123],
+              [155, 136],
+              [156, 136],
+              [158, 127],
+              [159, 136],
+              [160, 136],
+              [162, 136],
+              [163, 136],
+              [165, 136],
+              [166, 134],
+              [167, 135],
+              [169, 136]
+            ],
+            "og": ["card:task_~21", "card:task_~11", "card:task_~2f", "item:item_~53"],
+            "cl": [
+              ["items:thread_~4", null, 1, "proj_~1", 117, null],
+              ["open:proj_~1", null, null, "proj_~1", 136, null],
+              ["open:proj_~15", null, null, "proj_~15", 136, null],
+              ["settled:proj_~1", ["2026-01-01T00:02:06.000Z", "task_~9"], null, "proj_~1", 136, null],
+              ["open:proj_~b", null, null, "proj_~b", 136, null],
+              ["settled:proj_~b", null, null, "proj_~b", 136, null],
+              ["settled:proj_~15", null, null, "proj_~15", 136, null],
+              ["open:proj_~1f", null, null, "proj_~1f", 136, null],
+              ["settled:proj_~1f", ["2026-01-01T00:02:10.000Z", "task_~27"], null, "proj_~1f", 136, null],
+              ["open:proj_~29", null, null, "proj_~29", 136, null],
+              ["settled:proj_~29", ["2026-01-01T00:02:31.000Z", "task_~92"], null, "proj_~29", 136, null],
+              ["items:thread_~16", null, 2, "proj_~15", 136, null],
+              ["projects", null, null, null, 136, null],
+              ["items:thread_~28", [3], 1, "proj_~1f", 136, null],
+              ["items:thread_~20", [2], 1, "proj_~1f", 136, null]
+            ],
+            "cg": []
+          }
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": {
+            "o": 1940425640,
+            "s": {
+              "task_~87": 148,
+              "task_~7": 146,
+              "task_~3": 151,
+              "task_~8c": 155,
+              "task_~8e": 156,
+              "task_~f": 157,
+              "task_~94": 159,
+              "task_~96": 160,
+              "task_~92": 162,
+              "task_~9a": 147,
+              "task_~17": 21,
+              "task_~1b": 13,
+              "task_~1d": 14,
+              "task_~5": 35,
+              "task_~9": 37,
+              "task_~d": 38,
+              "task_~13": 19,
+              "task_~19": 41,
+              "task_~23": 42,
+              "task_~25": 43,
+              "task_~27": 44,
+              "task_~2b": 45,
+              "task_~2d": 46,
+              "task_~31": 47
+            },
+            "d": ["task_~21", "task_~11", "task_~2f"]
+          },
+          "projects": { "o": 2422614130, "s": { "proj_~b": 165, "proj_~15": 149, "proj_~29": 163 }, "d": [] },
+          "items": {
+            "o": 2926395181,
+            "s": {
+              "thread_~e": { "o": 2145757131, "s": { "item_~8b": 154 }, "d": [] },
+              "thread_~2": { "o": 2804721738, "s": { "item_~99": 166 }, "d": [] },
+              "thread_~16": { "o": 2422185544, "s": { "item_~51": 169 }, "d": ["item_~53"] },
+              "thread_~1c": { "o": 4037129253, "s": { "item_~90": 158 }, "d": [] },
+              "thread_~20": { "o": 2315756769, "s": { "item_~8a": 153 }, "d": [] },
+              "thread_~26": { "o": 2795585776, "s": { "item_~6b": 167 }, "d": [] },
+              "thread_~2e": { "o": 3916891523, "s": { "item_~89": 150 }, "d": [] }
+            },
+            "d": []
+          },
+          "collections": {
+            "o": 2480460339,
+            "s": {
+              "projects": [[4, 165, 149, 25, 163], null, "11000", null],
+              "items:thread_~e": [[1, 2, 154], null, "11000", 1],
+              "open:proj_~15": [[21, 13, 14], null, "11000", null],
+              "items:thread_~28": [[93, 94], [3], "10000", 1],
+              "open:proj_~1": [[35, 146, 147], null, "11000", null],
+              "settled:proj_~1": [[37], ["2026-01-01T00:02:06.000Z", "task_~9"], "10000", null],
+              "open:proj_~b": [[38, 157, 19, 155, 156], null, "11000", null],
+              "settled:proj_~b": [[], null, "11000", null],
+              "settled:proj_~15": [[41], null, "11000", null],
+              "open:proj_~1f": [[42, 43, 160], null, "11000", null],
+              "settled:proj_~1f": [[44], ["2026-01-01T00:02:10.000Z", "task_~27"], "10000", null],
+              "open:proj_~29": [[45, 46, 47, 148, 159], null, "11000", null],
+              "settled:proj_~29": [[162], ["2026-01-01T00:02:31.000Z", "task_~92"], "10000", null],
+              "items:thread_~2": [[49, 50, 166], [3], "10000", 1],
+              "items:thread_~16": [[169, 63], null, "11000", 2],
+              "items:thread_~1c": [[69, 70, 158], [2], "10000", 1],
+              "items:thread_~20": [[73, 74, 153], [2], "10000", 1],
+              "items:thread_~26": [[79], [2], "10000", 1],
+              "items:thread_~2e": [[85, 86, 150], [2], "10000", 1]
+            },
+            "d": []
+          },
+          "presses": []
+        },
+        "v": {
+          "home": {
+            "cards": [35, 146, 38, 157, 19, 21, 13, 14, 42, 43, 45, 46, 47, 148, 155, 156, 159, 160, 147],
+            "calls": [],
+            "held": "11000"
+          },
+          "presses": [],
+          "cards": [151, 35, 146, 37, null],
+          "b0": { "own": null, "open": [35, 146, 147], "settled": [37], "total": 2, "oh": "11000", "sh": "10000" },
+          "b1": { "own": null, "open": [38, 157, 19, 155, 156], "settled": [], "total": 0, "oh": "11000", "sh": "11000" },
+          "b2": { "own": null, "open": [21, 13, 14], "settled": [41], "total": 1, "oh": "11000", "sh": "11000" },
+          "b3": { "own": null, "open": [42, 43, 160], "settled": [44], "total": 2, "oh": "11000", "sh": "10000" },
+          "b4": { "own": null, "open": [45, 46, 47, 148, 159], "settled": [162], "total": 2, "oh": "11000", "sh": "10000" },
+          "t0": { "items": [95, 96, 170], "held": "10000", "version": 1, "byId": 1 },
+          "t6": { "items": [17, 18, 171], "held": "11000", "version": 1, "byId": 1 },
+          "t10": { "items": [172, 111], "held": "11000", "version": 2, "byId": 1 },
+          "t13": { "items": [116, 117, 173], "held": "10000", "version": 1, "byId": 1 },
+          "t15": { "items": [120, 121, 174], "held": "10000", "version": 1, "byId": 1 },
+          "t18": { "items": [126], "held": "10000", "version": 1, "byId": 1 },
+          "t19": { "items": [128, 129], "held": "10000", "version": 1, "byId": 1 },
+          "t22": { "items": [134, 135, 175], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "settled:proj_~29": [null, ["older", ["2026-01-01T00:02:31.000Z", "task_~92"]], 2],
+              "items:thread_~16": [null, null, 1]
+            },
+            "d": []
+          },
+          "nextWait": null,
+          "positions": 145,
+          "cursor": 136,
+          "unkept": false
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["hold", ["items:thread_~8d"], 1],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~10",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_~2c",
+              "thread_~2e",
+              "thread_~30",
+              "thread_~32",
+              "thread_~8d",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["projections", [{ "card": 1, "item": 1, "project": 1 }], 0]
+      ],
+      "obs": {
+        "snap": { "collections": { "o": 456554758, "s": { "items:thread_~8d": [[], false, "00000", null] }, "d": [] } },
+        "v": { "t26": { "items": [], "held": "00000", "version": null, "byId": 0 } },
+        "q": {
+          "held": { "s": { "items:thread_~8d": ["newest", null, 1] }, "d": [] },
+          "holding": [
+            "projects",
+            "items:thread_~a",
+            "items:thread_~e",
+            "open:proj_~15",
+            "items:thread_~4",
+            "items:thread_~28",
+            "items:thread_none",
+            "open:proj_none",
+            "open:proj_~1",
+            "settled:proj_~1",
+            "open:proj_~b",
+            "settled:proj_~b",
+            "settled:proj_~15",
+            "open:proj_~1f",
+            "settled:proj_~1f",
+            "open:proj_~29",
+            "settled:proj_~29",
+            "items:thread_~2",
+            "items:thread_~6",
+            "items:thread_~8",
+            "items:thread_~c",
+            "items:thread_~10",
+            "items:thread_~12",
+            "items:thread_~14",
+            "items:thread_~16",
+            "items:thread_~18",
+            "items:thread_~1a",
+            "items:thread_~1c",
+            "items:thread_~1e",
+            "items:thread_~20",
+            "items:thread_~22",
+            "items:thread_~24",
+            "items:thread_~26",
+            "items:thread_~2a",
+            "items:thread_~2c",
+            "items:thread_~2e",
+            "items:thread_~30",
+            "items:thread_~32",
+            "items:thread_~8d"
+          ],
+          "watched": [
+            "thread_~2",
+            "thread_~4",
+            "thread_~6",
+            "thread_~8",
+            "thread_~a",
+            "thread_~c",
+            "thread_~e",
+            "thread_~10",
+            "thread_~12",
+            "thread_~14",
+            "thread_~16",
+            "thread_~18",
+            "thread_~1a",
+            "thread_~1c",
+            "thread_~1e",
+            "thread_~20",
+            "thread_~22",
+            "thread_~24",
+            "thread_~26",
+            "thread_~28",
+            "thread_~2a",
+            "thread_~2c",
+            "thread_~2e",
+            "thread_~30",
+            "thread_~32",
+            "thread_~8d",
+            "thread_none"
+          ]
+        }
+      }
+    },
+    {
+      "calls": [
+        ["hold", ["items:thread_~28"], 0],
+        ["mark", [], 14],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~8d", "limit": 2 }],
+            {
+              "cursor": 136,
+              "positions": 145,
+              "collections": [{ "_tag": "Range", "members": [], "from": null, "version": 1, "log": "proj_~b" }]
+            },
+            12510,
+            14
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": { "collections": { "o": 456554758, "s": { "items:thread_~8d": [[], null, "11000", 1] }, "d": [] } },
+        "v": { "t26": { "items": [], "held": "11000", "version": 1, "byId": 0 } },
+        "q": {
+          "held": { "s": { "items:thread_~28": [null, ["older", [3]], 3], "items:thread_~8d": [null, null, 1] }, "d": [] },
+          "unkept": true
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["press", [{ "c": "cmd_~2", "e": [{ "k": "card", "id": "task_~8e", "rename": "pressed 2" }] }, 12537], 1],
+        ["answered", ["cmd_~2", 12537], 0]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 1940425640, "s": { "task_~8e": 176 }, "d": [] },
+          "collections": { "o": 456554758, "s": { "open:proj_~b": [[38, 157, 19, 155, 176], null, "11000", null] }, "d": [] },
+          "presses": ["cmd_~2"]
+        },
+        "v": {
+          "home": {
+            "cards": [35, 146, 38, 157, 19, 21, 13, 14, 42, 43, 45, 46, 47, 148, 155, 176, 159, 160, 147],
+            "calls": [],
+            "held": "11000"
+          },
+          "presses": ["cmd_~2"],
+          "b1": { "own": null, "open": [38, 157, 19, 155, 176], "settled": [], "total": 0, "oh": "11000", "sh": "11000" }
+        },
+        "q": { "nextWait": 17537 }
+      }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["mark", [], 15],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~2c", "limit": 2, "before": [2] }],
+            {
+              "cursor": 141,
+              "positions": 177,
+              "collections": [{ "_tag": "Range", "members": [178], "from": null, "version": 1, "log": "proj_~29" }]
+            },
+            12602,
+            15
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "items": { "o": 2926395181, "s": { "thread_~2c": { "o": 1938515803, "s": { "item_~72": 178 }, "d": [] } }, "d": [] },
+          "collections": { "o": 456554758, "s": { "items:thread_~2c": [[178, 83, 84], null, "11000", 1] }, "d": [] }
+        },
+        "v": { "t21": { "items": [179, 132, 133], "held": "11000", "version": 1, "byId": 1 } },
+        "q": { "held": { "s": { "items:thread_~2c": [null, null, 1] }, "d": [] } }
+      }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": { "vn": { "t32": "thread_~a1" }, "v": { "t32": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              [137, "proj_~b", 29, "~89", "card", "task_~8e", "proj_~b", "thread_~8f", [180], "cmd_~2"],
+              [138, "proj_~1", 28, "~8a", "card", "task_~9", "proj_~1", "thread_~a", [181], null],
+              [139, "proj_~1", 29, "~8b", "user_input", "item_~9c", "proj_~1", "thread_~8", [182], null],
+              [140, "proj_~1", 30, "~8c", "card", "task_~9a", "proj_~1", "thread_~9b", [183, 184], null],
+              [141, "proj_~15", 28, "~8d", "user_input", "item_~9e", "proj_~15", "thread_~1c", [185], null],
+              [142, "proj_~15", 29, "~8e", "thread_item", "item_~5e", "proj_~15", "thread_~1e", [186], null],
+              [143, "proj_~1f", 29, "~8f", "user_input", "item_~9f", "proj_~1f", "thread_~20", [187], null],
+              [144, "proj_~b", 30, "~90", "card", "task_~a0", "proj_~b", "thread_~a1", [188, 189], null]
+            ],
+            12646
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 992128741, "s": { "task_~8e": 180, "task_~9a": 183, "task_~9": 181, "task_~a0": 188 }, "d": [] },
+          "items": {
+            "o": 2926395181,
+            "s": {
+              "thread_~8": { "o": 2067582352, "s": { "item_~9c": 182 }, "d": [] },
+              "thread_~1c": { "o": 3378584089, "s": { "item_~9e": 185 }, "d": [] },
+              "thread_~1e": { "o": 1856084524, "s": {}, "d": ["item_~5e"] },
+              "thread_~20": { "o": 4159917316, "s": { "item_~9f": 187 }, "d": [] }
+            },
+            "d": []
+          },
+          "collections": {
+            "o": 456554758,
+            "s": {
+              "open:proj_~1": [[35, 146, 181], null, "11000", null],
+              "settled:proj_~1": [[183], ["2026-01-01T00:02:06.000Z", "task_~9"], "10000", null],
+              "open:proj_~b": [[38, 157, 19, 155, 180, 188], null, "11000", null],
+              "items:thread_~8": [[53, 54, 182], [2], "10000", 1],
+              "items:thread_~1c": [[69, 70, 158, 185], [2], "10000", 1],
+              "items:thread_~1e": [[72], [2], "10000", 1],
+              "items:thread_~20": [[73, 74, 153, 187], [2], "10000", 1]
+            },
+            "d": []
+          },
+          "presses": []
+        },
+        "v": {
+          "home": {
+            "cards": [35, 146, 181, 38, 157, 19, 21, 13, 14, 42, 43, 45, 46, 47, 148, 155, 180, 159, 160, 188],
+            "calls": [],
+            "held": "11000"
+          },
+          "presses": [],
+          "cards": [151, 35, 146, 181, null],
+          "b0": { "own": null, "open": [35, 146, 181], "settled": [183], "total": 2, "oh": "11000", "sh": "10000" },
+          "b1": { "own": null, "open": [38, 157, 19, 155, 180, 188], "settled": [], "total": 0, "oh": "11000", "sh": "11000" },
+          "t3": { "items": [101, 102, 190], "held": "10000", "version": 1, "byId": 1 },
+          "t13": { "items": [116, 117, 173, 191], "held": "10000", "version": 1, "byId": 1 },
+          "t14": { "items": [119], "held": "10000", "version": 1, "byId": 1 },
+          "t15": { "items": [120, 121, 174, 192], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": { "nextWait": null, "positions": 193, "cursor": 144 }
+      }
+    },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        [
+          "keep",
+          [],
+          {
+            "w": false,
+            "p": 193,
+            "c": 144,
+            "j": { "card": 1, "item": 1, "project": 1 },
+            "o": [
+              [180, 137],
+              [178, 141],
+              [181, 138],
+              [182, 139],
+              [183, 140],
+              [185, 141],
+              [187, 143],
+              [188, 144]
+            ],
+            "og": ["item:item_~5e"],
+            "cl": [
+              ["items:thread_~8d", null, 1, "proj_~b", 136, null],
+              ["items:thread_~2c", null, 1, "proj_~29", 114, null]
+            ],
+            "cg": []
+          }
+        ]
+      ],
+      "obs": { "q": { "unkept": false } }
+    },
+    {
+      "calls": [],
+      "obs": {
+        "vn": { "b5": "proj_~a2", "t33": "thread_~a3" },
+        "v": {
+          "b5": { "own": null, "open": [], "settled": [], "total": null, "oh": "00000", "sh": "00000" },
+          "t33": { "items": [], "held": "00000", "version": null, "byId": 0 }
+        }
+      }
+    },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              [145, "proj_~1f", 30, "~91", "card", "task_~96", "proj_~1f", "thread_~97", null, null],
+              [146, "proj_~a2", 1, "~92", "project", "proj_~a2", "proj_~a2", null, [194], null]
+            ],
+            16945
+          ],
+          1
+        ],
+        ["mark", [], 16],
+        [
+          "read",
+          [
+            [
+              { "k": "projects" },
+              { "k": "open:proj_~1f" },
+              { "k": "settled:proj_~1f", "limit": 1 },
+              { "k": "items:thread_~20", "since": { "cursor": 144, "version": 1 } }
+            ],
+            {
+              "cursor": 146,
+              "positions": 195,
+              "collections": [
+                { "_tag": "Range", "members": [184, 189, 149, 196, 163, 194], "from": null, "version": null, "log": null },
+                { "_tag": "Range", "members": [42, 43, 197], "from": null, "version": null, "log": "proj_~1f" },
+                { "_tag": "Range", "members": [44], "from": ["2026-01-01T00:02:10.000Z", "task_~27"], "version": null, "log": "proj_~1f" },
+                { "_tag": "Changes", "members": [], "version": 1, "log": "proj_~1f" }
+              ]
+            },
+            16965,
+            16
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "projects": { "o": 3710073343, "s": { "proj_~a2": 194 }, "d": [] },
+          "collections": {
+            "o": 456554758,
+            "s": {
+              "projects": [[4, 165, 149, 25, 163, 194], null, "11000", null],
+              "open:proj_~1f": [[42, 43, 160], null, "11000", null],
+              "settled:proj_~1f": [[44], ["2026-01-01T00:02:10.000Z", "task_~27"], "10000", null],
+              "items:thread_~20": [[73, 74, 153, 187], [2], "10000", 1]
+            },
+            "d": []
+          }
+        },
+        "v": {
+          "home": {
+            "cards": [35, 146, 181, 38, 157, 19, 21, 13, 14, 42, 43, 45, 46, 47, 148, 155, 180, 159, 160, 188],
+            "calls": [],
+            "held": "00000"
+          },
+          "b3": { "own": null, "open": [42, 43, 160], "settled": [44], "total": 2, "oh": "11000", "sh": "10000" },
+          "b5": { "own": null, "open": [], "settled": [], "total": 0, "oh": "00000", "sh": "00000" },
+          "t15": { "items": [120, 121, 174, 192], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": { "positions": 195, "cursor": 146, "unkept": true }
+      }
+    },
+    { "calls": [], "obs": { "vn": { "t34": "thread_~a5" }, "v": { "t34": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": { "vn": { "t35": "thread_~a7" }, "v": { "t35": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": { "vn": { "t36": "thread_~a9" }, "v": { "t36": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["press", [{ "c": "cmd_~3", "e": [{ "k": "card", "id": "task_~2d", "hide": true }] }, 17089], 1],
+        ["answered", ["cmd_~3", 17089], 0]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 1645368147, "s": {}, "d": ["task_~2d"] },
+          "collections": { "o": 456554758, "s": { "open:proj_~29": [[45, 47, 148, 159], null, "11000", null] }, "d": [] },
+          "presses": ["cmd_~3"]
+        },
+        "v": {
+          "home": {
+            "cards": [35, 146, 181, 38, 157, 19, 21, 13, 14, 42, 43, 45, 47, 148, 155, 180, 159, 160, 188],
+            "calls": [],
+            "held": "00000"
+          },
+          "presses": ["cmd_~3"],
+          "b4": { "own": null, "open": [45, 47, 148, 159], "settled": [162], "total": 2, "oh": "11000", "sh": "10000" }
+        },
+        "q": { "nextWait": 22089 }
+      }
+    },
+    {
+      "calls": [["release", ["items:thread_~10"], null]],
+      "obs": {
+        "q": {
+          "held": { "s": { "items:thread_~10": [null, ["older", [2]], 0] }, "d": [] },
+          "holding": [
+            "projects",
+            "items:thread_~a",
+            "items:thread_~e",
+            "open:proj_~15",
+            "items:thread_~4",
+            "items:thread_~28",
+            "items:thread_none",
+            "open:proj_none",
+            "open:proj_~1",
+            "settled:proj_~1",
+            "open:proj_~b",
+            "settled:proj_~b",
+            "settled:proj_~15",
+            "open:proj_~1f",
+            "settled:proj_~1f",
+            "open:proj_~29",
+            "settled:proj_~29",
+            "items:thread_~2",
+            "items:thread_~6",
+            "items:thread_~8",
+            "items:thread_~c",
+            "items:thread_~12",
+            "items:thread_~14",
+            "items:thread_~16",
+            "items:thread_~18",
+            "items:thread_~1a",
+            "items:thread_~1c",
+            "items:thread_~1e",
+            "items:thread_~20",
+            "items:thread_~22",
+            "items:thread_~24",
+            "items:thread_~26",
+            "items:thread_~2a",
+            "items:thread_~2c",
+            "items:thread_~2e",
+            "items:thread_~30",
+            "items:thread_~32",
+            "items:thread_~8d"
+          ],
+          "kept": ["items:thread_~10"]
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              [147, "proj_~a2", 2, "~93", "card", "task_~a4", "proj_~a2", "thread_~a5", [198, 199], null],
+              [148, "proj_~1f", 31, "~94", "card", "task_~a6", "proj_~1f", "thread_~a7", [200, 201], null],
+              [149, "proj_~15", 30, "~95", "card", "task_~a8", "proj_~15", "thread_~a9", [202], null],
+              [150, "proj_~b", 31, "~96", "card", "task_~8e", "proj_~b", "thread_~8f", [203, 204], null],
+              [151, "proj_~29", 27, "~97", "user_input", "item_~aa", "proj_~29", "thread_~2c", [205], null],
+              [152, "proj_~15", 31, "~98", "card", "task_~1d", "proj_~15", "thread_~1e", [206, 207], null],
+              [153, "proj_~b", 32, "~99", "user_input", "item_~ac", "proj_~b", "thread_~e", [208], null],
+              [154, "proj_~29", 28, "~9a", "card", "task_~2d", "proj_~29", "thread_~2e", [209, 210], "cmd_~3"],
+              [155, "proj_~29", 29, "~9b", "provider_session", "session_~ad", "proj_~29", "thread_~2e", null, null],
+              [156, "proj_~29", 30, "~9c", "user_input", "item_~ae", "proj_~29", "thread_~30", [211], null]
+            ],
+            17155
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 2352732667, "s": { "task_~1d": 206, "task_~a4": 198, "task_~a6": 200, "task_~a8": 202 }, "d": ["task_~8e"] },
+          "projects": { "o": 3710073343, "s": { "proj_~15": 207 }, "d": [] },
+          "items": {
+            "o": 2926395181,
+            "s": {
+              "thread_~e": { "o": 191155265, "s": { "item_~ac": 208 }, "d": [] },
+              "thread_~2c": { "o": 778954347, "s": { "item_~aa": 205 }, "d": [] },
+              "thread_~30": { "o": 1049908073, "s": { "item_~ae": 211 }, "d": [] }
+            },
+            "d": []
+          },
+          "collections": {
+            "o": 456554758,
+            "s": {
+              "projects": [[4, 165, 207, 25, 163, 194], null, "11100", null],
+              "items:thread_~e": [[1, 2, 154, 208], null, "11000", 1],
+              "open:proj_~15": [[21, 13, 202], null, "11000", null],
+              "open:proj_~b": [[38, 157, 19, 155, 188], null, "11000", null],
+              "settled:proj_~15": [[41, 206], null, "11000", null],
+              "open:proj_~1f": [[42, 43, 160, 200], null, "11000", null],
+              "items:thread_~2a": [[81, 82], [2], "10100", 1],
+              "items:thread_~2c": [[178, 83, 84, 205], null, "11000", 1],
+              "items:thread_~2e": [[85, 86, 150], [2], "10100", 1],
+              "items:thread_~30": [[87, 88, 211], [2], "10000", 1]
+            },
+            "d": []
+          },
+          "presses": []
+        },
+        "v": {
+          "home": {
+            "cards": [35, 146, 181, 38, 157, 19, 21, 13, 42, 43, 45, 47, 148, 155, 159, 160, 188, 198, 200, 202],
+            "calls": [],
+            "held": "00100"
+          },
+          "presses": [],
+          "b1": { "own": null, "open": [38, 157, 19, 155, 188], "settled": [], "total": 0, "oh": "11000", "sh": "11000" },
+          "b2": { "own": null, "open": [21, 13, 202], "settled": [206, 41], "total": 2, "oh": "11000", "sh": "11000" },
+          "b3": { "own": null, "open": [42, 43, 160, 200], "settled": [44], "total": 2, "oh": "11000", "sh": "10000" },
+          "t6": { "items": [17, 18, 171, 212], "held": "11000", "version": 1, "byId": 1 },
+          "t20": { "items": [130, 131], "held": "10100", "version": 1, "byId": 1 },
+          "t21": { "items": [179, 132, 133, 213], "held": "11000", "version": 1, "byId": 1 },
+          "t22": { "items": [134, 135, 175], "held": "10100", "version": 1, "byId": 1 },
+          "t23": { "items": [136, 137, 214], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "projects": ["newest", null, 2],
+              "items:thread_~2a": [["since", 154, 1], ["older", [2]], 1],
+              "items:thread_~2e": [["since", 154, 1], ["older", [2]], 1]
+            },
+            "d": []
+          },
+          "nextWait": null,
+          "positions": 215,
+          "cursor": 156
+        }
+      }
+    },
+    { "calls": [], "obs": {} },
+    { "calls": [["mark", [], 17]], "obs": {} },
+    { "calls": [], "obs": {} },
+    { "calls": [], "obs": {} },
+    {
+      "calls": [
+        ["press", [{ "c": "cmd_~4", "e": [{ "k": "card", "id": "task_~7", "rename": "pressed 4" }] }, 17249], 1],
+        ["answered", ["cmd_~4", 17249], 0]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 2352732667, "s": { "task_~7": 216 }, "d": [] },
+          "collections": { "o": 456554758, "s": { "open:proj_~1": [[35, 216, 181], null, "11000", null] }, "d": [] },
+          "presses": ["cmd_~4"]
+        },
+        "v": {
+          "home": {
+            "cards": [35, 216, 181, 38, 157, 19, 21, 13, 42, 43, 45, 47, 148, 155, 159, 160, 188, 198, 200, 202],
+            "calls": [],
+            "held": "00100"
+          },
+          "presses": ["cmd_~4"],
+          "cards": [151, 35, 216, 181, null],
+          "b0": { "own": null, "open": [35, 216, 181], "settled": [183], "total": 2, "oh": "11000", "sh": "10000" }
+        },
+        "q": { "nextWait": 22249 }
+      }
+    },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              [157, "proj_~1", 31, "~9d", "provider_session", "session_~af", "proj_~1", "thread_~9b", null, null],
+              [158, "proj_~1f", 32, "~9e", "user_input", "item_~b0", "proj_~1f", "thread_~97", null, null],
+              [159, "proj_~1", 32, "~9f", "card", "task_~7", "proj_~1", "thread_~8", [217, 218], "cmd_~4"]
+            ],
+            17264
+          ],
+          1
+        ],
+        ["mark", [], 18]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 2352732667, "s": { "task_~7": 217 }, "d": [] },
+          "collections": {
+            "o": 456554758,
+            "s": { "open:proj_~1": [[35, 217, 181], null, "11000", null], "items:thread_~2": [[49, 50, 166], [3], "10100", 1] },
+            "d": []
+          },
+          "presses": []
+        },
+        "v": {
+          "home": {
+            "cards": [35, 217, 181, 38, 157, 19, 21, 13, 42, 43, 45, 47, 148, 155, 159, 160, 188, 198, 200, 202],
+            "calls": [],
+            "held": "00100"
+          },
+          "presses": [],
+          "cards": [151, 35, 217, 181, null],
+          "b0": { "own": null, "open": [35, 217, 181], "settled": [183], "total": 2, "oh": "11000", "sh": "10000" },
+          "t0": { "items": [95, 96, 170], "held": "10100", "version": 1, "byId": 1 }
+        },
+        "q": {
+          "held": { "s": { "items:thread_~2": [["since", 156, 1], ["older", [3]], 1] }, "d": [] },
+          "nextWait": null,
+          "positions": 219,
+          "cursor": 159
+        }
+      }
+    },
+    { "calls": [], "obs": { "vn": { "t37": "thread_~b2" }, "v": { "t37": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    { "calls": [], "obs": { "vn": { "t38": "thread_~b4" }, "v": { "t38": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    {
+      "calls": [
+        [
+          "read",
+          [
+            [
+              { "k": "projects" },
+              { "k": "items:thread_~2a", "since": { "cursor": 154, "version": 1 } },
+              { "k": "items:thread_~2e", "since": { "cursor": 154, "version": 1 } }
+            ],
+            {
+              "cursor": 157,
+              "positions": 220,
+              "collections": [
+                { "_tag": "Range", "members": [184, 204, 207, 201, 210, 199], "from": null, "version": null, "log": null },
+                { "_tag": "Changes", "members": [], "version": 1, "log": "proj_~29" },
+                { "_tag": "Changes", "members": [], "version": 1, "log": "proj_~29" }
+              ]
+            },
+            17342,
+            17
+          ],
+          1
+        ],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~2", "since": { "cursor": 156, "version": 1 } }],
+            { "cursor": 159, "positions": 219, "collections": [{ "_tag": "Changes", "members": [], "version": 1, "log": "proj_~1" }] },
+            17342,
+            18
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "collections": {
+            "o": 456554758,
+            "s": {
+              "projects": [[4, 165, 207, 25, 163, 194], null, "11000", null],
+              "items:thread_~2": [[49, 50, 166], [3], "10000", 1],
+              "items:thread_~2a": [[81, 82], [2], "10000", 1],
+              "items:thread_~2e": [[85, 86, 150], [2], "10000", 1]
+            },
+            "d": []
+          }
+        },
+        "v": {
+          "home": {
+            "cards": [35, 217, 181, 38, 157, 19, 21, 13, 42, 43, 45, 47, 148, 155, 159, 160, 188, 198, 200, 202],
+            "calls": [],
+            "held": "00000"
+          },
+          "t0": { "items": [95, 96, 170], "held": "10000", "version": 1, "byId": 1 },
+          "t20": { "items": [130, 131], "held": "10000", "version": 1, "byId": 1 },
+          "t22": { "items": [134, 135, 175], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": {
+          "held": {
+            "s": {
+              "projects": [null, null, 2],
+              "items:thread_~2": [null, ["older", [3]], 1],
+              "items:thread_~2a": [null, ["older", [2]], 1],
+              "items:thread_~2e": [null, ["older", [2]], 1]
+            },
+            "d": []
+          }
+        }
+      }
+    },
+    {
+      "calls": [
+        [
+          "heard",
+          [
+            [
+              [160, "proj_~1", 33, "~a0", "card", "task_~b1", "proj_~1", "thread_~b2", [221, 222], null],
+              [161, "proj_~15", 32, "~a1", "card", "task_~b3", "proj_~15", "thread_~b4", [223, 224], null]
+            ],
+            17358
+          ],
+          1
+        ],
+        ["mark", [], 19],
+        [
+          "read",
+          [
+            [{ "k": "items:thread_~2", "since": { "cursor": 156, "version": 1 } }],
+            { "cursor": 161, "positions": 225, "collections": [{ "_tag": "Changes", "members": [], "version": 1, "log": "proj_~1" }] },
+            17362,
+            19
+          ],
+          0
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 2384930541, "s": { "task_~b1": 221, "task_~b3": 223 }, "d": [] },
+          "collections": {
+            "o": 456554758,
+            "s": { "open:proj_~15": [[21, 13, 202, 223], null, "11000", null], "open:proj_~1": [[35, 217, 181, 221], null, "11000", null] },
+            "d": []
+          }
+        },
+        "v": {
+          "home": {
+            "cards": [35, 217, 181, 38, 157, 19, 21, 13, 42, 43, 45, 47, 148, 155, 159, 160, 188, 198, 200, 202, 221, 223],
+            "calls": [],
+            "held": "00000"
+          },
+          "b0": { "own": null, "open": [35, 217, 181, 221], "settled": [183], "total": 2, "oh": "11000", "sh": "10000" },
+          "b2": { "own": null, "open": [21, 13, 202, 223], "settled": [206, 41], "total": 2, "oh": "11000", "sh": "11000" }
+        },
+        "q": { "positions": 225, "cursor": 161 }
+      }
+    },
+    { "calls": [], "obs": { "vn": { "t39": "thread_~b6" }, "v": { "t39": { "items": [], "held": "00000", "version": null, "byId": 0 } } } },
+    {
+      "calls": [
+        ["heard", [[[162, "proj_~b", 33, "~a2", "card", "task_~b5", "proj_~b", "thread_~b6", null, null]], 17391], 1],
+        ["mark", [], 20],
+        [
+          "read",
+          [
+            [
+              { "k": "projects" },
+              { "k": "open:proj_~b" },
+              { "k": "settled:proj_~b", "limit": 1 },
+              { "k": "items:thread_~c", "since": { "cursor": 161, "version": 1 } }
+            ],
+            {
+              "cursor": 162,
+              "positions": 226,
+              "collections": [
+                { "_tag": "Range", "members": [222, 227, 224, 201, 210, 199], "from": null, "version": null, "log": null },
+                { "_tag": "Range", "members": [38, 157, 19, 155, 188, 228], "from": null, "version": null, "log": "proj_~b" },
+                { "_tag": "Range", "members": [], "from": null, "version": null, "log": "proj_~b" },
+                { "_tag": "Changes", "members": [], "version": 1, "log": "proj_~b" }
+              ]
+            },
+            17411,
+            20
+          ],
+          1
+        ]
+      ],
+      "obs": {
+        "snap": {
+          "cards": { "o": 3970484484, "s": { "task_~b5": 228 }, "d": [] },
+          "collections": {
+            "o": 456554758,
+            "s": {
+              "projects": [[4, 165, 207, 25, 163, 194], null, "11000", null],
+              "open:proj_~b": [[38, 157, 19, 155, 188, 228], null, "11000", null],
+              "settled:proj_~b": [[], null, "11000", null],
+              "items:thread_~c": [[55, 56], [2], "10000", 1]
+            },
+            "d": []
+          }
+        },
+        "v": {
+          "home": {
+            "cards": [35, 217, 181, 38, 157, 19, 21, 13, 42, 43, 45, 47, 148, 155, 159, 160, 188, 198, 200, 202, 221, 223, 228],
+            "calls": [],
+            "held": "00000"
+          },
+          "b1": { "own": null, "open": [38, 157, 19, 155, 188, 228], "settled": [], "total": 0, "oh": "11000", "sh": "11000" },
+          "t5": { "items": [103, 104], "held": "10000", "version": 1, "byId": 1 }
+        },
+        "q": { "positions": 226, "cursor": 162 }
+      }
+    },
+    {
+      "calls": [
+        [
+          "keep",
+          [],
+          {
+            "w": false,
+            "p": 226,
+            "c": 162,
+            "j": { "card": 1, "item": 1, "project": 1 },
+            "o": [
+              [194, 162],
+              [198, 147],
+              [200, 148],
+              [202, 149],
+              [205, 151],
+              [206, 152],
+              [207, 162],
+              [208, 153],
+              [211, 156],
+              [217, 159],
+              [221, 160],
+              [223, 161],
+              [228, 162]
+            ],
+            "og": ["card:task_~2d", "card:task_~8e"],
+            "cl": [
+              ["projects", null, null, null, 162, null],
+              ["open:proj_~1f", null, null, "proj_~1f", 146, null],
+              ["settled:proj_~1f", ["2026-01-01T00:02:10.000Z", "task_~27"], null, "proj_~1f", 146, null],
+              ["items:thread_~20", [2], 1, "proj_~1f", 146, null],
+              ["items:thread_~2e", [2], 1, "proj_~29", 157, null],
+              ["items:thread_~2a", [2], 1, "proj_~29", 157, null],
+              ["items:thread_~2", [3], 1, "proj_~1", 161, null],
+              ["open:proj_~b", null, null, "proj_~b", 162, null],
+              ["settled:proj_~b", null, null, "proj_~b", 162, null],
+              ["items:thread_~c", [2], 1, "proj_~b", 162, null]
+            ],
+            "cg": []
+          }
+        ],
+        [
+          "watching",
+          [
+            [
+              "thread_~2",
+              "thread_~4",
+              "thread_~6",
+              "thread_~8",
+              "thread_~a",
+              "thread_~c",
+              "thread_~e",
+              "thread_~12",
+              "thread_~14",
+              "thread_~16",
+              "thread_~18",
+              "thread_~1a",
+              "thread_~1c",
+              "thread_~1e",
+              "thread_~20",
+              "thread_~22",
+              "thread_~24",
+              "thread_~26",
+              "thread_~28",
+              "thread_~2a",
+              "thread_~2c",
+              "thread_~2e",
+              "thread_~30",
+              "thread_~32",
+              "thread_~8d",
+              "thread_none"
+            ]
+          ],
+          null
+        ],
+        ["projections", [{ "card": 1, "item": 1, "project": 1 }], 0]
+      ],
+      "obs": {
+        "q": {
+          "unkept": false,
+          "watched": [
+            "thread_~2",
+            "thread_~4",
+            "thread_~6",
+            "thread_~8",
+            "thread_~a",
+            "thread_~c",
+            "thread_~e",
+            "thread_~12",
+            "thread_~14",
+            "thread_~16",
+            "thread_~18",
+            "thread_~1a",
+            "thread_~1c",
+            "thread_~1e",
+            "thread_~20",
+            "thread_~22",
+            "thread_~24",
+            "thread_~26",
+            "thread_~28",
+            "thread_~2a",
+            "thread_~2c",
+            "thread_~2e",
+            "thread_~30",
+            "thread_~32",
+            "thread_~8d",
+            "thread_none"
+          ]
+        }
+      }
+    }
+  ]
+}

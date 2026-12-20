@@ -1,0 +1,65 @@
+name: native
+
+# The native app (apps/native; docs/plans/native.md). What it generates from the TypeScript sources is current (the
+# kit's tokens, the words, the contract and the client store's vectors), its scripts pass the workspace's checks, and
+# the crates with no GPUI in them are formatted, linted and tested, so a token, a word, a call or a store rule can't
+# change on one side only. The GPUI crates and the conformance suite get jobs of their own as the kit is ported.
+on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/native/**'
+      - 'packages/ui/src/**/*.css'
+      - 'packages/ui/src/lib/motion/**'
+      - 'packages/ui/tests/tokens.test.ts'
+      - 'packages/words/src/**'
+      - 'packages/contracts/api.schema.json'
+      - 'packages/client-store/src/**'
+      - 'package.json'
+      - 'bun.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/native.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Native, generated and checked
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: bun run check
+        working-directory: apps/native
+      - run: bun run tokens:check
+        working-directory: apps/native
+      - run: bun run words:check
+        working-directory: apps/native
+      - run: bun run contract:check
+        working-directory: apps/native
+      - run: bun run store-vectors --check
+        working-directory: apps/native
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+        working-directory: apps/native
+      - run: cargo clippy --locked -p althar-tokens -p althar-words -p althar-contract -p althar-store -p althar-shell --all-targets -- -D warnings
+        working-directory: apps/native
+      # The shell's end-to-end test starts the runtime from a desktop build, which this job doesn't make: it is ignored here.
+      - run: cargo test --locked -p althar-tokens -p althar-words -p althar-contract -p althar-store -p althar-shell
+        working-directory: apps/native
