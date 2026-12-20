@@ -1,0 +1,43 @@
+//! What goes round and round for as long as it is shown (an arc round a mark, the light's drift), as a CSS animation
+//! with `infinite` does: each from where it was first drawn, on the app's clock, and still with less motion.
+//!
+//! The web's capture leaves an infinite animation at its start (conformance/README.md, "The values"), so a case shows
+//! where it settles; the gallery holds every loop at its start the same way while it captures ([`hold`]), and a loop
+//! held asks for no frames, so the window can settle.
+
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+use gpui_kit::{App, ElementId, Window};
+
+static HELD: AtomicBool = AtomicBool::new(false);
+
+/// Holds every loop at its start from now on, or lets them go again.
+pub fn hold(held: bool) {
+    HELD.store(held, Ordering::Relaxed);
+}
+
+/// Whether loops are held at their start.
+pub fn held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
+/// How long the loop `id` has run: since it was first drawn, on the app's clock (so a test's clock moves it); zero
+/// while loops are held, or with less motion. While it runs, it asks for the next frame.
+pub fn running(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Duration {
+    if held() || cx.reduce_motion() {
+        return Duration::ZERO;
+    }
+    let now: Instant = cx.background_executor().now();
+    let first = window.use_keyed_state((id.into(), "loop"), cx, |_, _| now);
+    window.request_animation_frame();
+    now.saturating_duration_since(*first.read(cx))
+}
+
+/// How far through its round the loop `id` is, from 0 to 1, a round taking `round`.
+pub fn phase(id: impl Into<ElementId>, round: Duration, window: &mut Window, cx: &mut App) -> f32 {
+    let ran = running(id, window, cx);
+    (ran.as_secs_f64() / round.as_secs_f64()).fract() as f32
+}

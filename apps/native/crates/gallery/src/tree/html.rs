@@ -1,0 +1,1039 @@
+//! HTML elements, drawn as Chromium draws them in the kit's preview: the browser's own sheet for the tag (as its
+//! `html.css` gives it, with base.css's reset of controls under `.ch-root`), the classes registered for it, then its
+//! inline style; its role and name as Chromium's accessibility tree has them.
+//!
+//! GPUI lays out boxes as blocks, flex and grid, and has no inline formatting context: a block's run of text and
+//! inline elements is one text of several looks where it can be (a paragraph's bold word, its code), and otherwise a
+//! wrapping row of its pieces, a word's text beside a chip. A grid whose tracks GPUI's grid can't say (`1fr 640px`)
+//! is a column of rows, each a row of cells sized as its tracks.
+
+use std::rc::Rc;
+
+use althar_kit::{observe::Observe as _, slot::Slotted};
+use gpui_kit::{
+    AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
+    ParentElement, Refineable as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled, StyledText, TextRun, TextStyle, Window, div, point, px, relative, scaled,
+};
+
+use super::{
+    Props, Scope,
+    css::{Align, Css, Display, Len, Reading, Track},
+    props::Node,
+    registry::{Class, registry},
+};
+use crate::data::{Element, Value};
+
+/// The tags the gallery draws; anything else is a story it can't draw yet.
+pub const TAGS: &[&str] = &[
+    "Fragment",
+    "div",
+    "span",
+    "p",
+    "ul",
+    "ol",
+    "li",
+    "code",
+    "kbd",
+    "pre",
+    "b",
+    "strong",
+    "em",
+    "i",
+    "small",
+    "a",
+    "button",
+    "section",
+    "article",
+    "header",
+    "footer",
+    "nav",
+    "main",
+    "aside",
+    "figure",
+    "figcaption",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "output",
+    "label",
+    "br",
+    "hr",
+    "svg",
+    "g",
+    "rect",
+    "text",
+    "iframe",
+    "input",
+    "textarea",
+    "form",
+    "fieldset",
+    "mark",
+    "s",
+    "u",
+    "abbr",
+    "time",
+];
+
+/// The browser's own sheet for a tag (Chromium's `html.css`), with base.css's reset of controls in `.ch-root`.
+fn sheet(tag: &str, props: &Value) -> &'static str {
+    match tag {
+        "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "aside"
+        | "figcaption" | "form" => "display: block",
+        "p" => "display: block; margin: 1em 0",
+        "ul" | "ol" => "display: block; margin: 1em 0; padding-left: 40px",
+        "li" => "display: list-item",
+        "figure" => "display: block; margin: 1em 40px",
+        "fieldset" => {
+            "display: block; margin: 0 2px; padding: 0.35em 0.75em 0.625em; border: 2px solid #767676"
+        }
+        "h1" => "display: block; font-size: 2em; margin: 0.67em 0; font-weight: 700",
+        "h2" => "display: block; font-size: 1.5em; margin: 0.83em 0; font-weight: 700",
+        "h3" => "display: block; font-size: 1.17em; margin: 1em 0; font-weight: 700",
+        "h4" => "display: block; margin: 1.33em 0; font-weight: 700",
+        "h5" => "display: block; font-size: 0.83em; margin: 1.67em 0; font-weight: 700",
+        "h6" => "display: block; font-size: 0.67em; margin: 2.33em 0; font-weight: 700",
+        "b" | "strong" => "font-weight: 700",
+        "em" | "i" => "font-style: italic",
+        "small" => "font-size: 0.83em",
+        "code" | "kbd" => "font-family: monospace",
+        "pre" => "display: block; font-family: monospace; white-space: pre; margin: 1em 0",
+        "mark" => "background: #ffff00; color: #000000",
+        "u" => "text-decoration: underline",
+        "a" if props.get("href").is_some() => "color: #0000ee; text-decoration: underline",
+        // base.css: `font: inherit; color: inherit; background: none; border: none; margin: 0; padding: 0`.
+        "button" => "display: inline-block",
+        "input" => "display: inline-block; width: 153px",
+        "textarea" => "display: inline-block; width: 181px; height: 32px",
+        "iframe" => "display: inline-block; width: 300px; height: 150px; border: 2px solid #767676",
+        "svg" => "display: inline-block",
+        "hr" => "display: block; margin: 0.5em 0; border: 1px solid #c0c0c0",
+        _ => "",
+    }
+}
+
+/// The element's CSS: the browser's, its classes', its style's; and the classes registered as functions, to put on
+/// its div; and the classes it names that nothing registered.
+pub struct Read {
+    pub css: Css,
+    pub styles: Vec<fn(Div, &Props) -> Div>,
+    pub unregistered: Vec<Rc<str>>,
+}
+
+/// Reads an element's CSS at `at`.
+pub fn read(element: &Element, at: &Scope) -> Read {
+    let props = &element.props;
+    let drawing = at.drawing();
+    let style = props.get("style");
+    // Its own custom properties are read by its own declarations too.
+    let own: Vec<(Rc<str>, Rc<str>)> = style
+        .and_then(Value::entries)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|(key, _)| key.starts_with("--"))
+                .filter_map(|(key, value)| match value {
+                    Value::String(text) => Some((key.clone(), text.clone())),
+                    Value::Number(number) => Some((key.clone(), number.to_string().into())),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let var = |name: &str| {
+        own.iter()
+            .rev()
+            .find(|(own, _)| &**own == name)
+            .map(|(_, value)| value.clone())
+            .or_else(|| at.var(name))
+    };
+    let reading = Reading {
+        theme: drawing.appearance.tokens(),
+        var: &var,
+        viewport: (
+            f32::from(drawing.frame.viewport.width),
+            f32::from(drawing.frame.viewport.height),
+        ),
+    };
+    let mut read = Read {
+        css: Css::default(),
+        styles: Vec::new(),
+        unregistered: Vec::new(),
+    };
+    read.css.read_text(sheet(&element.name, props), &reading);
+    for class in classes(props) {
+        match registry().class_of(class) {
+            Some(Class::Css(css)) => read.css.read_text(css, &reading),
+            Some(Class::Style(style)) => read.styles.push(style),
+            None => read.unregistered.push(class.into()),
+        }
+    }
+    if let Some(style) = style {
+        read.css.read_style(style, &reading);
+    }
+    read
+}
+
+/// The classes an element's `className` names (`src/…/Icon.stories.module.css#cell`).
+pub fn classes(props: &Value) -> impl Iterator<Item = &str> {
+    props
+        .get("className")
+        .and_then(Value::str)
+        .unwrap_or_default()
+        .split_whitespace()
+}
+
+/// Draws an HTML element at `at`, with what a part puts on it where it is the part's `asChild` child.
+pub fn draw(
+    element: &Element,
+    at: &Scope,
+    slotted: Option<Slotted>,
+    window: &mut Window,
+) -> AnyElement {
+    let tag = &*element.name;
+    let Read { css, styles, .. } = read(element, at);
+    let parent_font = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
+    let em = css.font_px(parent_font);
+    let display = css.display.unwrap_or(Display::Inline);
+    if display == Display::None || element.props.get("hidden").and_then(Value::bool) == Some(true) {
+        return div().hidden().into_any_element();
+    }
+
+    // What it passes down that GPUI's text style doesn't.
+    let mut inner = at.clone();
+    for (name, value) in &css.vars {
+        inner = inner.with_var(name.clone(), value.clone());
+    }
+    if let Some(case) = css.case {
+        inner = inner.with_case(case);
+    }
+    if let Some(entries) = element.props.entries() {
+        for (key, value) in entries.iter() {
+            if key.starts_with("data-")
+                && let Some(text) = value.str()
+            {
+                inner = inner.with_attr(key.clone(), text.into());
+            }
+        }
+    }
+    if let Some(listed) = css.list_style {
+        inner = inner.with_attr(
+            "list-style".into(),
+            if listed { "disc" } else { "none" }.into(),
+        );
+    }
+
+    let mut part = css.apply_box(div(), em);
+    let props = Props::new(&element.props, at.clone());
+    for style in &styles {
+        part = style(part, &props);
+    }
+    let nodes = match tag {
+        "svg" | "iframe" | "input" | "textarea" | "br" | "hr" => Vec::new(),
+        _ => Props::new(&element.props, inner.clone()).nodes("children"),
+    };
+
+    part = match tag {
+        "svg" => svg(part, element, &inner),
+        "br" => return div().w_full().into_any_element(),
+        _ => match display {
+            Display::Flex | Display::InlineFlex => flex(part, &css, nodes, em),
+            Display::Grid | Display::InlineGrid => grid(part, &css, nodes, em),
+            _ => block(part, &css, nodes, &inner, em, window),
+        },
+    };
+    if tag == "li" && inner.attr("list-style").as_deref() != Some("none") {
+        // `::marker`, outside the box: a disc and a space, ending where the item's text starts.
+        part = part.relative().child(
+            div()
+                .absolute()
+                .top_0()
+                .right(relative(1.))
+                .whitespace_nowrap()
+                .child("•\u{a0}"),
+        );
+    }
+
+    let part = accessible(part, tag, element, &inner, slotted);
+    match (css.zoom, css.scale) {
+        (Some(zoom), _) => zoomed(part, &css, zoom, em),
+        (None, Some(scale)) => scaled(part, scale).into_any_element(),
+        (None, None) => part,
+    }
+}
+
+/// `zoom`: the element laid out at its own size and drawn, and laid out among its siblings, at the zoomed one. Where
+/// its size is its own (width and height in px), a box of the zoomed size holds it; otherwise only how it is drawn is
+/// zoomed.
+fn zoomed(part: AnyElement, css: &Css, zoom: f32, em: f32) -> AnyElement {
+    let (Some(width), Some(height)) = (
+        css.width.and_then(|width| width.px(em)),
+        css.height.and_then(|height| height.px(em)),
+    ) else {
+        return scaled(part, zoom).origin(point(0., 0.)).into_any_element();
+    };
+    let mut room = div().relative().w(px(width * zoom)).h(px(height * zoom));
+    let style = room.style();
+    style.flex_grow = css.grow;
+    style.flex_shrink = css.shrink.or(Some(1.));
+    room.child(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(scaled(part, zoom).origin(point(0., 0.))),
+    )
+    .into_any_element()
+}
+
+/// Whether focus can go to an element of a story: a control (`button`, a link, a field) or anything with a `tabIndex`.
+pub fn focusable(element: &Element) -> bool {
+    let props = &element.props;
+    props.get("tabIndex").is_some()
+        || match &*element.name {
+            "button" | "input" | "textarea" | "select" => {
+                props.get("disabled").and_then(Value::bool) != Some(true)
+            }
+            "a" => props.get("href").is_some(),
+            _ => false,
+        }
+}
+
+/// Its role and name, as Chromium's accessibility tree gives them, its `onClick`, and what a part puts on it; recorded
+/// for the gallery.
+fn accessible(
+    part: Div,
+    tag: &str,
+    element: &Element,
+    at: &Scope,
+    slotted: Option<Slotted>,
+) -> AnyElement {
+    let props = &element.props;
+    let on_click = Props::new(props, at.clone()).handler("onClick");
+    // What it is or does beyond its role: it can't be left without an id of its own.
+    let interactive = slotted.is_some() || on_click.is_some();
+    let finish = |part: Stateful<Div>| {
+        let part = match on_click {
+            Some(on_click) => part.on_click(on_click.listener()),
+            None => part,
+        };
+        match slotted {
+            Some(slotted) => slotted.apply(part).observe().into_any_element(),
+            None => part.observe().into_any_element(),
+        }
+    };
+    if props
+        .get("aria-hidden")
+        .and_then(|hidden| hidden.str().map(|text| text == "true").or(hidden.bool()))
+        == Some(true)
+    {
+        return match interactive {
+            true => finish(part.id(at.id())),
+            false => part.into_any_element(),
+        };
+    }
+    let label = props.get("aria-label").and_then(Value::str);
+    let words = || {
+        let mut words = String::new();
+        if let Some(children) = props.get("children") {
+            words_of(children, &mut words);
+        }
+        collapse(&words).trim().to_owned()
+    };
+    let explicit = props.get("role").and_then(Value::str).and_then(role_of);
+    let (role, name, level) = match (explicit, tag) {
+        (Some(role), _) => (role, label.map(str::to_owned), None),
+        (None, "ul" | "ol") => (Role::List, label.map(str::to_owned), None),
+        (None, "li") => (Role::ListItem, label.map(str::to_owned), None),
+        (None, "button") => (
+            Role::Button,
+            Some(label.map_or_else(words, str::to_owned)),
+            None,
+        ),
+        (None, "a") if props.get("href").is_some() => (
+            Role::Link,
+            Some(label.map_or_else(words, str::to_owned)),
+            None,
+        ),
+        (None, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => (
+            Role::Heading,
+            Some(label.map_or_else(words, str::to_owned)),
+            tag[1..].parse::<usize>().ok(),
+        ),
+        (None, "section") if label.is_some() => (Role::Region, label.map(str::to_owned), None),
+        (None, "nav") => (Role::Navigation, label.map(str::to_owned), None),
+        (None, "article") => (Role::Article, label.map(str::to_owned), None),
+        (None, "main") => (Role::Main, label.map(str::to_owned), None),
+        (None, "figure") => (
+            Role::Figure,
+            label.map(str::to_owned).or_else(|| figcaption(props)),
+            None,
+        ),
+        (None, "output") => (Role::Status, label.map(str::to_owned), None),
+        (None, "input") => (Role::TextInput, label.map(str::to_owned), None),
+        (None, "textarea") => (Role::MultilineTextInput, label.map(str::to_owned), None),
+        (None, "svg") if label.is_some() => (Role::Image, label.map(str::to_owned), None),
+        _ if interactive => return finish(part.id(at.id())),
+        _ => return part.into_any_element(),
+    };
+    let mut part = part.id(at.id()).role(role);
+    if let Some(name) = name.filter(|name| !name.is_empty()) {
+        part = part.aria_label(name);
+    }
+    if let Some(level) = level {
+        part = part.aria_level(level);
+    }
+    if let Some(description) = props.get("aria-description").and_then(Value::str) {
+        part = part.aria_description(description.to_owned());
+    }
+    finish(part)
+}
+
+/// A figure's name: its caption's words.
+fn figcaption(props: &Value) -> Option<String> {
+    let mut words = String::new();
+    let mut find = |value: &Value| {
+        let mut stack = vec![value];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Array(items) => stack.extend(items.iter().rev()),
+                Value::Element(element) if &*element.name == "figcaption" => {
+                    if let Some(children) = element.props.get("children") {
+                        words_of(children, &mut words);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+    };
+    find(props.get("children")?);
+    let words = collapse(&words).trim().to_owned();
+    (!words.is_empty()).then_some(words)
+}
+
+/// The words of a tree, as a name is computed from content.
+fn words_of(value: &Value, words: &mut String) {
+    match value {
+        Value::String(text) => words.push_str(text),
+        Value::Number(number) => words.push_str(&super::props::number_text(*number)),
+        Value::Array(items) => items.iter().for_each(|item| words_of(item, words)),
+        Value::Element(element) => {
+            if let Some(children) = element.props.get("children") {
+                words_of(children, words);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// An ARIA role, as AccessKit's.
+pub fn role_of(role: &str) -> Option<Role> {
+    Some(match role {
+        "alert" => Role::Alert,
+        "alertdialog" => Role::AlertDialog,
+        "article" => Role::Article,
+        "banner" => Role::Banner,
+        "button" => Role::Button,
+        "checkbox" => Role::CheckBox,
+        "columnheader" => Role::ColumnHeader,
+        "combobox" => Role::ComboBox,
+        "complementary" => Role::Complementary,
+        "contentinfo" => Role::ContentInfo,
+        "dialog" => Role::Dialog,
+        "figure" => Role::Figure,
+        "form" => Role::Form,
+        "grid" => Role::Grid,
+        "gridcell" => Role::GridCell,
+        "group" => Role::Group,
+        "heading" => Role::Heading,
+        "img" | "image" => Role::Image,
+        "link" => Role::Link,
+        "list" => Role::List,
+        "listbox" => Role::ListBox,
+        "listitem" => Role::ListItem,
+        "log" => Role::Log,
+        "main" => Role::Main,
+        "menu" => Role::Menu,
+        "menubar" => Role::MenuBar,
+        "menuitem" => Role::MenuItem,
+        "menuitemcheckbox" => Role::MenuItemCheckBox,
+        "menuitemradio" => Role::MenuItemRadio,
+        "meter" => Role::Meter,
+        "navigation" => Role::Navigation,
+        "note" => Role::Note,
+        "option" => Role::ListBoxOption,
+        "progressbar" => Role::ProgressIndicator,
+        "radio" => Role::RadioButton,
+        "radiogroup" => Role::RadioGroup,
+        "region" => Role::Region,
+        "row" => Role::Row,
+        "rowheader" => Role::RowHeader,
+        "search" => Role::Search,
+        "separator" => Role::Splitter,
+        "slider" => Role::Slider,
+        "status" => Role::Status,
+        "switch" => Role::Switch,
+        "tab" => Role::Tab,
+        "table" => Role::Table,
+        "tablist" => Role::TabList,
+        "tabpanel" => Role::TabPanel,
+        "textbox" => Role::TextInput,
+        "timer" => Role::Timer,
+        "toolbar" => Role::Toolbar,
+        "tooltip" => Role::Tooltip,
+        "tree" => Role::Tree,
+        "treeitem" => Role::TreeItem,
+        _ => return None,
+    })
+}
+
+/// Runs of white space as one space, as `white-space: normal` draws them.
+pub fn collapse(text: &str) -> String {
+    let mut collapsed = String::with_capacity(text.len());
+    let mut space = false;
+    for letter in text.chars() {
+        if letter.is_whitespace() && letter != '\u{a0}' {
+            space = true;
+        } else {
+            if space {
+                collapsed.push(' ');
+                space = false;
+            }
+            collapsed.push(letter);
+        }
+    }
+    if space {
+        collapsed.push(' ');
+    }
+    collapsed
+}
+
+fn align_of(align: Align) -> gpui_kit::AlignItems {
+    match align {
+        Align::Start => gpui_kit::AlignItems::FlexStart,
+        Align::End => gpui_kit::AlignItems::FlexEnd,
+        Align::Center => gpui_kit::AlignItems::Center,
+        Align::Baseline => gpui_kit::AlignItems::Baseline,
+        _ => gpui_kit::AlignItems::Stretch,
+    }
+}
+
+fn justify_of(align: Align) -> gpui_kit::JustifyContent {
+    match align {
+        Align::End => gpui_kit::JustifyContent::FlexEnd,
+        Align::Center => gpui_kit::JustifyContent::Center,
+        Align::SpaceBetween => gpui_kit::JustifyContent::SpaceBetween,
+        Align::SpaceAround => gpui_kit::JustifyContent::SpaceAround,
+        Align::SpaceEvenly => gpui_kit::JustifyContent::SpaceEvenly,
+        _ => gpui_kit::JustifyContent::FlexStart,
+    }
+}
+
+fn gap(part: &mut Div, row: Option<Len>, column: Option<Len>, em: f32) {
+    let style = part.style();
+    if let Some(row) = row {
+        style.gap.height = Some(definite(row, em));
+    }
+    if let Some(column) = column {
+        style.gap.width = Some(definite(column, em));
+    }
+}
+
+fn definite(len: Len, em: f32) -> DefiniteLength {
+    match len {
+        Len::Percent(share) => relative(share),
+        len => px(len.px(em).unwrap_or(0.)).into(),
+    }
+}
+
+/// Whether a node is only white space, which a flex or grid container drops.
+fn blank(node: &Node) -> bool {
+    node.text().is_some_and(|text| text.trim().is_empty())
+}
+
+/// `display: flex`: GPUI's own, each node an item.
+fn flex(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
+    part = part.flex();
+    let style = part.style();
+    style.flex_direction = Some(css.flex_direction.unwrap_or(FlexDirection::Row));
+    if css.flex_wrap == Some(true) {
+        style.flex_wrap = Some(gpui_kit::FlexWrap::Wrap);
+    }
+    if let Some(align) = css.align_items {
+        style.align_items = Some(align_of(align));
+    }
+    if let Some(justify) = css.justify_content {
+        style.justify_content = Some(justify_of(justify));
+    }
+    if let Some(align) = css.align_content {
+        style.align_content = Some(match align {
+            Align::Start => gpui_kit::AlignContent::FlexStart,
+            Align::End => gpui_kit::AlignContent::FlexEnd,
+            Align::Center => gpui_kit::AlignContent::Center,
+            Align::SpaceBetween => gpui_kit::AlignContent::SpaceBetween,
+            _ => gpui_kit::AlignContent::Stretch,
+        });
+    }
+    gap(&mut part, css.row_gap, css.column_gap, em);
+    // Words are an anonymous item, whose spaces at its ends go as at a line's ends.
+    part.children(
+        nodes
+            .into_iter()
+            .filter(|node| !blank(node))
+            .map(|node| match node.text() {
+                Some(text) if text.trim() != &*text => {
+                    SharedString::from(text.trim().to_owned()).into_any_element()
+                }
+                _ => node.into_any_element(),
+            }),
+    )
+}
+
+/// `display: grid`: a column of rows, each a row of cells as wide as its tracks say (one `auto` track where it says
+/// none), each node in a cell placed as `justify-items` and `align-items` say.
+fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
+    let tracks = css.columns.clone().unwrap_or_else(|| {
+        vec![Track::Fr {
+            share: 1.,
+            min_zero: false,
+        }]
+    });
+    let nodes: Vec<Node> = nodes.into_iter().filter(|node| !blank(node)).collect();
+    let across = css.justify_items.unwrap_or(Align::Stretch);
+    let down = css.align_items.unwrap_or(Align::Stretch);
+    // Rows share what room the grid has beyond them, as `align-content: normal` stretches auto rows.
+    let rows_grow = matches!(css.align_content, None | Some(Align::Stretch));
+    part = part.flex().flex_col();
+    if let Some(justify) = css.align_content {
+        part.style().justify_content = Some(justify_of(justify));
+    }
+    gap(&mut part, css.row_gap, None, em);
+    let mut nodes = nodes.into_iter().peekable();
+    while nodes.peek().is_some() {
+        let mut row = div().flex().flex_row().w_full();
+        if rows_grow {
+            row = row.flex_grow(1.);
+        }
+        if let Some(justify) = css.justify_content {
+            row.style().justify_content = Some(justify_of(justify));
+        }
+        gap(&mut row, None, css.column_gap, em);
+        for track in &tracks {
+            let cell = match nodes.next() {
+                Some(node) => cell(node.into_any_element(), across, down),
+                None => div(),
+            };
+            row = row.child(sized(cell, *track, em));
+        }
+        part = part.child(row);
+    }
+    part
+}
+
+/// A grid cell holding `child`, placed across and down in it.
+fn cell(child: AnyElement, across: Align, down: Align) -> Div {
+    match (across, down) {
+        // A one-track grid stretches its item both ways.
+        (Align::Stretch, Align::Stretch) => div().grid().grid_cols(1).child(child),
+        (Align::Stretch, down) => div()
+            .flex()
+            .flex_col()
+            .justify_content_of(down)
+            .child(child),
+        (across, Align::Stretch) => div()
+            .flex()
+            .flex_row()
+            .justify_content_of(across)
+            .child(child),
+        (across, down) => {
+            let mut cell = div().flex().flex_col().justify_content_of(down);
+            cell.style().align_items = Some(align_of(across));
+            cell.child(child)
+        }
+    }
+}
+
+trait JustifyOf {
+    fn justify_content_of(self, align: Align) -> Self;
+}
+
+impl JustifyOf for Div {
+    fn justify_content_of(mut self, align: Align) -> Self {
+        self.style().justify_content = Some(justify_of(align));
+        self
+    }
+}
+
+/// A cell sized as its track.
+fn sized(cell: Div, track: Track, em: f32) -> Div {
+    match track {
+        Track::Fr { share, min_zero } => {
+            let mut cell = cell.flex_basis(px(0.));
+            let style = cell.style();
+            style.flex_grow = Some(share);
+            style.flex_shrink = Some(1.);
+            if min_zero {
+                cell = cell.min_w(px(0.));
+            }
+            cell
+        }
+        Track::Fixed(len) => match len {
+            Len::Percent(share) => cell.w(relative(share)).flex_none(),
+            len => cell.w(px(len.px(em).unwrap_or(0.))).flex_none(),
+        },
+        Track::UpTo(most) => cell
+            .flex_1()
+            .flex_basis(px(0.))
+            .min_w(px(0.))
+            .max_w(px(most)),
+        Track::Content => cell.flex_none(),
+    }
+}
+
+/// How a node sits among its siblings in a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Level {
+    /// Words, or an inline element of words alone: part of a run of text.
+    Text,
+    /// A box that sits in a line: an inline block or flex, a component among words.
+    Inline,
+    Block,
+}
+
+/// How `node` sits in a block whose other nodes are `nodes`: a component is inline among words or in an inline
+/// element, and a block otherwise.
+fn level(node: &Node, among_words: bool, at: &Scope) -> Level {
+    match node.value() {
+        Some(Value::String(_) | Value::Number(_)) => Level::Text,
+        Some(Value::Element(element)) if element.is_html() => {
+            if &*element.name == "br" {
+                return Level::Text;
+            }
+            let read = read(element, at);
+            let display = read.css.display.unwrap_or(Display::Inline);
+            if display == Display::Inline
+                && !read.css.boxed()
+                && read.styles.is_empty()
+                && !(&*element.name == "a" && element.props.get("href").is_some())
+                && words_only(element, at)
+            {
+                Level::Text
+            } else if display.inline() {
+                Level::Inline
+            } else {
+                Level::Block
+            }
+        }
+        Some(Value::Element(element)) if is_inline(element) => Level::Inline,
+        // A component whose root the web lays out as a block is one, even among words.
+        Some(Value::Element(element)) if element.display.is_some() => Level::Block,
+        _ if among_words => Level::Inline,
+        _ => Level::Block,
+    }
+}
+
+/// Whether an element is a kit component whose root is inline-level on the web (`inline-flex`, `inline-block`, an
+/// inline `svg`), so it lies in a line as wide as it is: as the export found its root's display, or, where it
+/// couldn't follow it, as its area registered it (`Registry::inline`).
+pub fn is_inline(element: &Element) -> bool {
+    match &element.display {
+        Some(display) => display.starts_with("inline"),
+        None => element
+            .module()
+            .is_some_and(|module| registry().is_inline(module, &element.name)),
+    }
+}
+
+/// Whether an inline element holds only words and inline elements of words.
+fn words_only(element: &Element, at: &Scope) -> bool {
+    Props::new(&element.props, at.clone())
+        .nodes("children")
+        .iter()
+        .all(|node| level(node, true, at) == Level::Text)
+}
+
+/// A block: its nodes as blocks, with each run of words and inline boxes among them as a line.
+fn block(part: Div, css: &Css, nodes: Vec<Node>, at: &Scope, em: f32, window: &mut Window) -> Div {
+    if nodes.is_empty() {
+        return part;
+    }
+    let inline_element = css.display.unwrap_or(Display::Inline).inline();
+    let among_words = inline_element
+        || nodes
+            .iter()
+            .any(|node| node.text().is_some_and(|text| !text.trim().is_empty()));
+    let levels: Vec<Level> = nodes
+        .iter()
+        .map(|node| level(node, among_words, at))
+        .collect();
+    // The style its words are set in: what it inherits, and its own.
+    let mut own = window.text_style();
+    let probe = &mut css.apply_text(div(), em);
+    own.refine(probe.text_style());
+    let size = em;
+
+    if levels.iter().all(|level| *level == Level::Text) {
+        // One text of several looks.
+        if let Some(text) = text_of(&nodes, &own, size) {
+            return part.child(text);
+        }
+        return part
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .children(nodes);
+    }
+    if levels.iter().all(|level| *level != Level::Block) {
+        return line(part, nodes, &levels, &own, size);
+    }
+    // Blocks, and runs of inline content between them as lines of their own.
+    let mut run: Vec<Node> = Vec::new();
+    let mut run_levels: Vec<Level> = Vec::new();
+    let mut children: Vec<AnyElement> = Vec::new();
+    let flush =
+        |run: &mut Vec<Node>, run_levels: &mut Vec<Level>, children: &mut Vec<AnyElement>| {
+            if run.iter().all(blank) {
+                run.clear();
+                run_levels.clear();
+                return;
+            }
+            let nodes = std::mem::take(run);
+            let levels = std::mem::take(run_levels);
+            children.push(line(div(), nodes, &levels, &own, size).into_any_element());
+        };
+    for (node, level) in nodes.into_iter().zip(levels) {
+        if level == Level::Block {
+            flush(&mut run, &mut run_levels, &mut children);
+            children.push(node.into_any_element());
+        } else {
+            run.push(node);
+            run_levels.push(level);
+        }
+    }
+    flush(&mut run, &mut run_levels, &mut children);
+    part.children(children)
+}
+
+/// A line of words and inline boxes: each run of words one text, beside the boxes, wrapping as a row.
+fn line(part: Div, nodes: Vec<Node>, levels: &[Level], own: &TextStyle, size: f32) -> Div {
+    let mut items: Vec<AnyElement> = Vec::new();
+    let mut words: Vec<Node> = Vec::new();
+    let put_words = |words: &mut Vec<Node>, items: &mut Vec<AnyElement>| {
+        if words.is_empty() {
+            return;
+        }
+        let run = std::mem::take(words);
+        // Spaces at a run's ends are the gap to the box beside it: kept, where GPUI would hang them.
+        match text_of_keeping_ends(&run, own, size) {
+            Some(text) => items.push(text),
+            None => items.extend(run.into_iter().map(IntoElement::into_any_element)),
+        }
+    };
+    for (node, level) in nodes.into_iter().zip(levels) {
+        if *level == Level::Text {
+            words.push(node);
+        } else {
+            put_words(&mut words, &mut items);
+            items.push(node.into_any_element());
+        }
+    }
+    put_words(&mut words, &mut items);
+    // Line boxes stack from the block's top, however tall it is (`min-height`).
+    part.flex()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .content_start()
+        .children(items)
+}
+
+/// Words and inline elements of words as one text, each piece in its own look; `None` where a piece's size differs
+/// from the rest, which one text can't draw.
+fn text_of(nodes: &[Node], own: &TextStyle, size: f32) -> Option<AnyElement> {
+    let mut pieces = Vec::new();
+    pieces_of(nodes, own, size, &mut pieces)?;
+    // A block's first and last spaces aren't drawn.
+    if let Some((first, _)) = pieces.first_mut() {
+        *first = first.trim_start().to_owned();
+    }
+    if let Some((last, _)) = pieces.last_mut() {
+        *last = last.trim_end().to_owned();
+    }
+    styled(pieces)
+}
+
+fn text_of_keeping_ends(nodes: &[Node], own: &TextStyle, size: f32) -> Option<AnyElement> {
+    let mut pieces = Vec::new();
+    pieces_of(nodes, own, size, &mut pieces)?;
+    for (text, _) in pieces.iter_mut() {
+        if text.starts_with(' ') {
+            text.replace_range(..1, "\u{a0}");
+        }
+        if text.ends_with(' ') {
+            let end = text.len() - 1;
+            text.replace_range(end.., "\u{a0}");
+        }
+    }
+    styled(pieces)
+}
+
+fn styled(pieces: Vec<(String, TextStyle)>) -> Option<AnyElement> {
+    let pieces: Vec<(String, TextStyle)> = pieces
+        .into_iter()
+        .filter(|(text, _)| !text.is_empty())
+        .collect();
+    if pieces.is_empty() {
+        return Some(div().into_any_element());
+    }
+    let text: String = pieces.iter().map(|(text, _)| text.as_str()).collect();
+    let runs: Vec<TextRun> = pieces
+        .iter()
+        .map(|(text, style)| style.to_run(text.len()))
+        .collect();
+    Some(
+        StyledText::new(SharedString::from(text))
+            .with_runs(runs)
+            .into_any_element(),
+    )
+}
+
+/// The pieces of a run of words, each with its look.
+fn pieces_of(
+    nodes: &[Node],
+    style: &TextStyle,
+    size: f32,
+    pieces: &mut Vec<(String, TextStyle)>,
+) -> Option<()> {
+    for node in nodes {
+        if let Some(text) = node.text() {
+            let text = collapse(&text);
+            let text = match node.scope().case() {
+                Some(case) => case.of(&text).to_string(),
+                None => text,
+            };
+            pieces.push((text, style.clone()));
+            continue;
+        }
+        let element = node.element()?;
+        if &*element.name == "br" {
+            pieces.push(("\n".into(), style.clone()));
+            continue;
+        }
+        let read = read(element, node.scope());
+        let own_size = read.css.font_px(size);
+        if (own_size - size).abs() > 0.01 {
+            return None;
+        }
+        let mut own = style.clone();
+        let probe = &mut read.css.apply_text(div(), own_size);
+        own.refine(probe.text_style());
+        let mut inner = node.scope().clone();
+        if let Some(case) = read.css.case {
+            inner = inner.with_case(case);
+        }
+        let children = Props::new(&element.props, inner).nodes("children");
+        pieces_of(&children, &own, size, pieces)?;
+    }
+    Some(())
+}
+
+/// An `svg`: its box, from its `width` and `height` (or its `viewBox`), with its `rect`s and `text`s drawn where
+/// they are; what else it draws isn't.
+fn svg(part: Div, element: &Element, at: &Scope) -> Div {
+    let props = &element.props;
+    let number = |value: Option<&Value>| match value? {
+        Value::Number(number) => Some(*number as f32),
+        Value::String(text) => text.trim_end_matches("px").parse().ok(),
+        _ => None,
+    };
+    let view: Vec<f32> = props
+        .get("viewBox")
+        .and_then(Value::str)
+        .map(|view| {
+            view.split_whitespace()
+                .filter_map(|part| part.parse().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let width = number(props.get("width"))
+        .or(view.get(2).copied())
+        .unwrap_or(300.);
+    let height = number(props.get("height"))
+        .or(view.get(3).copied())
+        .unwrap_or(150.);
+    let mut part = part.relative().w(px(width)).h(px(height)).flex_none();
+    let mut stack: Vec<Value> = props.get("children").cloned().into_iter().collect();
+    let mut shapes = Vec::new();
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Array(items) => stack.extend(items.iter().rev().cloned()),
+            Value::Element(shape) => match &*shape.name {
+                "g" | "Fragment" => stack.extend(shape.props.get("children").cloned()),
+                "rect" | "text" => shapes.push(shape),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    let colour = |value: Option<&Value>| {
+        let text = value?.str()?;
+        let mut css = Css::default();
+        let var = |_: &str| None;
+        css.declare(
+            "color",
+            text,
+            &Reading {
+                theme: at.drawing().appearance.tokens(),
+                var: &var,
+                viewport: (0., 0.),
+            },
+        );
+        css.colour
+    };
+    for shape in shapes {
+        let props = &shape.props;
+        let x = number(props.get("x")).unwrap_or(0.);
+        let y = number(props.get("y")).unwrap_or(0.);
+        if &*shape.name == "rect" {
+            let mut rect = div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(number(props.get("width")).unwrap_or(0.)))
+                .h(px(number(props.get("height")).unwrap_or(0.)))
+                .rounded(px(number(props.get("rx")).unwrap_or(0.)));
+            if let Some(fill) = colour(props.get("fill")) {
+                rect = rect.bg(fill);
+            }
+            part = part.child(rect);
+        } else {
+            let size = number(props.get("fontSize")).unwrap_or(16.);
+            let mut words = String::new();
+            if let Some(children) = props.get("children") {
+                words_of(children, &mut words);
+            }
+            // `y` is the baseline: the line box's top is about an ascent above it.
+            let mut text = div()
+                .absolute()
+                .left(px(x))
+                .top(px(y - size * 0.97))
+                .text_size(px(size))
+                .whitespace_nowrap()
+                .line_height(px(size * 1.21))
+                .child(words);
+            if let Some(fill) = colour(props.get("fill")) {
+                text = text.text_color(fill);
+            }
+            if let Some(weight) = number(props.get("fontWeight")) {
+                text = text.font_weight(gpui_kit::FontWeight(weight));
+            }
+            part = part.child(text);
+        }
+    }
+    part
+}

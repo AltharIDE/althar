@@ -1,12 +1,40 @@
-//! What grows and what is pressed: an overlay popping open from `--scale-pop` and shutting back into it, and a part
-//! pressed to `--scale-press` like a button, each on GPUI's scale at paint time ([`scaled`]), timed and eased by the
-//! tokens. A scaled part lays out at its own size and is drawn, and hit, scaled about its origin, as under CSS's
-//! `transform: scale()`.
+//! The kit's motion (`packages/ui/src/lib/motion`, DESIGN.md "Motion"): what enters, goes, moves elsewhere or is
+//! pressed, timed and eased by the tokens, and only ever by transform and opacity, each with its reduced-motion form.
 //!
-//! With less motion ([`App::reduce_motion`]) both scales are 1, as base.css sets them: nothing grows or shrinks, a
-//! press shows at once, and an overlay only fades, over the same `--enter` and `--exit`.
+//! - Here: the timings the web's script motion uses ([`ENTER`], [`EXIT`], [`MOVE`], [`SLIDE`], `motion.ts`'s `MOTION`)
+//!   and its scales ([`scale_pop`], [`scale_press`]); an overlay popping open from `--scale-pop` and shutting back into
+//!   it ([`Pop`]), and a part pressed to `--scale-press` like a button ([`pressed`]), each on GPUI's scale at paint
+//!   time ([`scaled`]). A scaled part lays out at its own size and is drawn, and hit, scaled about its origin, as under
+//!   CSS's `transform: scale()`.
+//! - [`moved`]: a part drawn moved and scaled from where it is laid out, CSS's `translate` and `scale`, which the rest
+//!   stand on.
+//! - [`arrivals`]: what lands in a thread rises into its place; [`list_motion`]: lists that move as a whole (FLIP on a
+//!   reorder, a card travelling between lanes, what comes and goes); [`size_motion`]: a box gliding between the sizes
+//!   of what it holds; [`edge_morph`]: what floats on the composer's edge changing shape in place.
+//! - [`leave_behind`]: what goes as its consumer takes it away, left as a still copy for as long as it takes to go,
+//!   and the afterimage of what closed.
+//! - [`pace`]: text an agent is still writing, shown at an even pace; [`typed_title`]: a title an agent renames,
+//!   backspaced and typed in; [`beat`]: a drawing's loop of moments, played while it's on screen.
+//! - [`reorder`]: dragging an item of a list to another place in it.
+//!
+//! With less motion ([`App::reduce_motion`], which gpui-base reads from the system as the web reads
+//! `prefers-reduced-motion`) the scales are 1, as base.css sets them: nothing grows, shrinks or travels, a press shows
+//! at once, and what comes and goes only fades.
 
-use std::time::Instant;
+pub mod arrivals;
+pub mod beat;
+pub mod edge_morph;
+pub mod leave_behind;
+pub mod list_motion;
+mod moved;
+pub mod pace;
+pub mod reorder;
+pub mod size_motion;
+pub mod typed_title;
+
+pub use moved::{Moved, Transform, moved};
+
+use std::time::{Duration, Instant};
 
 use althar_tokens as tokens;
 use gpui_kit::{
@@ -15,6 +43,87 @@ use gpui_kit::{
 };
 
 pub use gpui_kit::{Scaled, scaled};
+
+/// A motion as the web's script runs one (`motion.ts`' `Timing`): how long, and on what curve.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timing {
+    pub duration: Duration,
+    pub easing: tokens::Easing,
+}
+
+/// `linear`, as a Web Animation's easing names it.
+pub const LINEAR: tokens::Easing = tokens::Easing::Linear(&[
+    tokens::LinearPoint::new(0., 0.),
+    tokens::LinearPoint::new(1., 1.),
+]);
+
+/// Arrives or answers: an overlay, a new row (`--enter`, `--ease-out`).
+pub const ENTER: Timing = Timing {
+    duration: tokens::ENTER,
+    easing: tokens::EASE_OUT,
+};
+
+/// Goes, quicker than it came (`--exit`, `--ease-out`).
+pub const EXIT: Timing = Timing {
+    duration: tokens::EXIT,
+    easing: tokens::EASE_OUT,
+};
+
+/// On screen, going elsewhere: a reorder, a card changing lanes (`--move`, `--ease-move`); a spring that passes its
+/// place by half a percent, run on its sampled `linear()` as the compositor runs it.
+pub const MOVE: Timing = Timing {
+    duration: tokens::MOVE,
+    easing: tokens::EASE_MOVE,
+};
+
+/// A selection moving between choices (`--slide`, `--ease-slide`): a quicker spring.
+pub const SLIDE: Timing = Timing {
+    duration: tokens::SLIDE,
+    easing: tokens::EASE_SLIDE,
+};
+
+/// What fades in or out in place of a motion, with less motion: `--exit`'s time, on a straight line.
+pub const FADE: Timing = Timing {
+    duration: tokens::EXIT,
+    easing: LINEAR,
+};
+
+impl Timing {
+    /// How far along it is `elapsed` after it started: its curve at that share of its time, 0 before it starts and 1
+    /// (its end, a spring's settled place) from its end on, as a Web Animation fills neither way.
+    pub fn progress(&self, elapsed: Duration) -> f32 {
+        if elapsed >= self.duration {
+            return 1.;
+        }
+        self.easing
+            .sample(elapsed.as_secs_f32() / self.duration.as_secs_f32())
+    }
+
+    /// Whether it has finished `elapsed` after it started.
+    pub fn done(&self, elapsed: Duration) -> bool {
+        elapsed >= self.duration
+    }
+
+    /// The same curve over `delay` more, its start held: a Web Animation's `delay` with `fill: backwards`.
+    pub fn after(&self, delay: Duration, elapsed: Duration) -> f32 {
+        self.progress(elapsed.saturating_sub(delay))
+    }
+}
+
+/// From `from` to `to`, `progress` of the way; past either end where a spring's curve passes them.
+pub fn mix(from: f32, to: f32, progress: f32) -> f32 {
+    from + (to - from) * progress
+}
+
+/// The kit's clock, as a motion reads it: the executor's, which the gallery and the tests step.
+pub fn now(cx: &App) -> Instant {
+    cx.background_executor().now()
+}
+
+/// Whether the person asked for less motion: the kit reads it as it draws, so a change shows at the next frame.
+pub fn reduced_motion(cx: &App) -> bool {
+    cx.reduce_motion()
+}
 
 /// `--scale-pop`: what an overlay grows from, and shuts back into.
 pub fn scale_pop(cx: &App) -> f32 {

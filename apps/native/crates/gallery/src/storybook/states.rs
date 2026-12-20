@@ -1,162 +1,247 @@
 //! `packages/ui/src/storybook/States.tsx` and its module: a row of one component in each of its states, labelled.
 //!
-//! The web grid forces hover, focus and pressed on the cells named so, with storybook-addon-pseudo-states; the kit's
-//! parts can't be told to show a state yet, so `force` is kept but not applied, and no story here uses it.
+//! A cell named hover, focus or pressed (or given `force`) forces that state on the parts the story's
+//! `parameters.pseudo` picks in it (`[data-force='hover'] > :first-child:is(button, a)`), as storybook-addon-pseudo-
+//! states does on the web: its node is made inside a forcer of those rules (`althar_kit::forced`), so the part shows
+//! the state with the same code as when the pointer is on it. A story that names no `pseudo` forces nothing, as on
+//! the web.
+
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
-    ActiveTheme,
     fonts::Family,
+    forced,
     text::{Case, Line, Tracking, Type, Typed},
     theme::colour,
 };
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, BoxShadow, IntoElement, ParentElement, Pixels, Styled, div, point,
+    AnyElement, App, Bounds, BoxShadow, Element, ElementId, GlobalElementId, InspectorElementId,
+    IntoElement, LayoutId, ParentElement, Pixels, Styled, Window, div, point,
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::stories::Frame;
-
-/// A state a cell forces on its component, as the web grid does with pseudo-states.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Forced {
-    Hover,
-    Focus,
-    Pressed,
-}
-
-pub struct StateCell {
-    /// The cell's label. A cell named hover, focus or pressed forces that state.
-    state: &'static str,
-    node: AnyElement,
-    /// Force a pointer or focus state on a cell with another name: "checked, hover".
-    #[allow(dead_code)]
-    force: Option<Forced>,
-    /// Stage the component on an ink surface, for tones meant for one.
-    dark: bool,
-}
-
-impl StateCell {
-    pub fn new(state: &'static str, node: impl IntoElement) -> StateCell {
-        StateCell {
-            state,
-            node: node.into_any_element(),
-            force: None,
-            dark: false,
-        }
-    }
-
-    #[allow(dead_code)]
-    pub fn force(mut self, force: Forced) -> StateCell {
-        self.force = Some(force);
-        self
-    }
-
-    #[allow(dead_code)]
-    pub fn dark(mut self) -> StateCell {
-        self.dark = true;
-        self
-    }
-}
-
-/// How wide a cell is: compact for a control, wide for a row of them, thread for a part that reads at the thread's
-/// width.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatesSize {
-    Compact,
-    Wide,
-    Thread,
-}
+use crate::{
+    data::Value,
+    tree::{CellForcer, Props},
+};
 
 /// `.compact`, `.wide`, `.thread`: `gap: 10px`.
 const GAP: f32 = 10.;
 /// `.label`: `font: 500 10.5px/1 var(--mono)`, `letter-spacing: 0.06em`.
 const LABEL: Type = Type::new(500., 10.5, Line::Times(1.), Family::Mono);
 const LABEL_TRACKING: Tracking = Tracking::Em(0.06);
+/// The states a cell forces by its name.
+const FORCED: &[&str] = &["hover", "focus", "pressed"];
 
-pub struct States {
-    cells: Vec<StateCell>,
-    size: StatesSize,
+/// How wide a cell is: compact for a control, wide for a row of them, thread for a part that reads at the thread's
+/// width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Size {
+    Compact,
+    Wide,
+    Thread,
 }
 
-impl States {
-    pub fn new(cells: Vec<StateCell>) -> States {
-        States {
-            cells,
-            size: StatesSize::Compact,
+/// The grid's columns, as `repeat(auto-fill, minmax(<least>, 1fr))` makes them in a grid this wide: as many as fit
+/// at their least, sharing the width.
+fn columns(size: Size, width: f32) -> u16 {
+    let least = match size {
+        Size::Compact => 150.,
+        Size::Wide => 320.,
+        // `minmax(min(100%, 660px), 1fr)`
+        Size::Thread => width.min(660.),
+    };
+    (((width + GAP) / (least + GAP)).floor() as u16).max(1)
+}
+
+/// `<States cells={…} size={…} />`.
+pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let theme = props.theme();
+    let size = match props.str("size") {
+        Some("wide") => Size::Wide,
+        Some("thread") => Size::Thread,
+        _ => Size::Compact,
+    };
+    // How wide the grid was laid out last frame; the frame's width until then.
+    let measured = window
+        .use_keyed_state((props.id(), "width"), cx, |_, _| Rc::new(Cell::new(None)))
+        .read(cx)
+        .clone();
+    let width = measured.get().unwrap_or(props.frame().width);
+    let thread = size == Size::Thread;
+    let measure = props
+        .var("--measure")
+        .and_then(|measure| props.css_px(&measure))
+        .unwrap_or(tokens::MEASURE);
+    let drawing = props.scope().drawing().clone();
+    let grid = div()
+        .grid()
+        .grid_cols(columns(size, f32::from(width)))
+        .gap(px(GAP))
+        // `.thread { align-items: start }`; the others stretch a row's cells to its tallest.
+        .when(thread, |grid| grid.items_start())
+        .children(props.list("cells").into_iter().map(|cell| {
+            let state = cell.str("state").unwrap_or_default();
+            let force = cell
+                .str("force")
+                .or_else(|| FORCED.contains(&state).then_some(state));
+            let mut stage = div().min_h(px(30.));
+            stage = if thread {
+                // `.thread .stage`: a block at the thread's measure, less a turn's gutter.
+                stage.block().max_w(px(measure - 56.))
+            } else {
+                stage.flex().items_center().gap(px(8.))
+            };
+            if cell.bool("dark") {
+                stage = stage.m(px(-4.)).p(px(4.)).rounded(px(8.)).bg(rgb(0x1d1c21));
+            }
+            // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't style its
+            // child, so the child sits in a box that can.
+            let node = div()
+                .flex()
+                .flex_col()
+                .min_w(px(0.))
+                // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
+                // stage's row inside it.
+                .when(grows(cell.raw("node")), |node| node.flex_1().flex_row())
+                .children(cell.node("node"));
+            let rules = force
+                .map(|force| drawing.pseudo.for_cell(Some(force)))
+                .unwrap_or_default();
+            let node = match rules.is_empty() {
+                true => node.into_any_element(),
+                false => forced::scope(
+                    Rc::new(CellForcer::new(
+                        cell.scope().path().as_ref().into(),
+                        rules,
+                        drawing.counts.clone(),
+                    )),
+                    node,
+                )
+                .into_any_element(),
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .p(px(12.))
+                .rounded(px(tokens::R_LG))
+                .bg(colour(theme.n_2))
+                .shadow(vec![BoxShadow {
+                    color: colour(theme.line),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(1.),
+                    inset: true,
+                }])
+                .child(
+                    div()
+                        .type_style(LABEL)
+                        .tracking(LABEL_TRACKING)
+                        .text_color(colour(theme.t_3))
+                        // `text-transform: uppercase`
+                        .child(Case::Upper.of(state)),
+                )
+                .child(stage.child(node))
+        }));
+    Width {
+        inner: grid.into_any_element(),
+        measured,
+        used: width,
+    }
+    .into_any_element()
+}
+
+/// The grid, keeping the width it was laid out at for the next frame's columns, and asking for that frame when it
+/// differs from the width it was drawn for.
+struct Width {
+    inner: AnyElement,
+    measured: Rc<Cell<Option<Pixels>>>,
+    used: Pixels,
+}
+
+impl Element for Width {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.inner.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.measured.set(Some(bounds.size.width));
+        if (bounds.size.width - self.used).abs() > px(0.5) {
+            window.request_animation_frame();
         }
+        self.inner.prepaint(window, cx);
     }
 
-    #[allow(dead_code)]
-    pub fn size(mut self, size: StatesSize) -> States {
-        self.size = size;
-        self
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner.paint(window, cx);
     }
+}
 
-    /// The grid's columns, as `repeat(auto-fill, minmax(<least>, 1fr))` makes them in a frame this wide: as many as
-    /// fit at their least, sharing the width.
-    fn columns(&self, width: Pixels) -> u16 {
-        let width = f32::from(width);
-        let least = match self.size {
-            StatesSize::Compact => 150.,
-            StatesSize::Wide => 320.,
-            // `minmax(min(100%, 660px), 1fr)`
-            StatesSize::Thread => width.min(660.),
-        };
-        (((width + GAP) / (least + GAP)).floor() as u16).max(1)
+/// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.
+fn grows(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    let flex = element
+        .props
+        .get("style")
+        .and_then(|style| style.get("flex"));
+    match flex {
+        Some(Value::Number(number)) => *number > 0.,
+        Some(Value::String(text)) => text
+            .split_whitespace()
+            .next()
+            .and_then(|grow| grow.parse::<f64>().ok())
+            .is_some_and(|grow| grow > 0.),
+        _ => false,
     }
+}
 
-    pub fn render(self, frame: &Frame, cx: &App) -> AnyElement {
-        let theme = cx.theme().tokens;
-        let columns = self.columns(frame.width);
-        let thread = self.size == StatesSize::Thread;
-        div()
-            .grid()
-            .grid_cols(columns)
-            .gap(px(GAP))
-            // `.thread { align-items: start }`; the others stretch a row's cells to its tallest.
-            .when(thread, |grid| grid.items_start())
-            .children(self.cells.into_iter().map(|cell| {
-                let mut stage = div().min_h(px(30.));
-                stage = if thread {
-                    // `.thread .stage`: a block at the thread's measure, less a turn's gutter.
-                    stage.block().max_w(px(tokens::MEASURE - 56.))
-                } else {
-                    stage.flex().items_center().gap(px(8.))
-                };
-                if cell.dark {
-                    stage = stage.m(px(-4.)).p(px(4.)).rounded(px(8.)).bg(rgb(0x1d1c21));
-                }
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .p(px(12.))
-                    .rounded(px(tokens::R_LG))
-                    .bg(colour(theme.n_2))
-                    .shadow(vec![BoxShadow {
-                        color: colour(theme.line),
-                        offset: point(px(0.), px(0.)),
-                        blur_radius: px(0.),
-                        spread_radius: px(1.),
-                        inset: true,
-                    }])
-                    .child(
-                        div()
-                            .type_style(LABEL)
-                            .tracking(LABEL_TRACKING)
-                            .text_color(colour(theme.t_3))
-                            // `text-transform: uppercase`
-                            .child(Case::Upper.of(cell.state)),
-                    )
-                    .child(
-                        // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't
-                        // style its child, so the child sits in a box that can.
-                        stage.child(div().flex().flex_col().min_w(px(0.)).child(cell.node)),
-                    )
-            }))
-            .into_any_element()
+#[cfg(test)]
+mod tests {
+    use super::{Size, columns};
+
+    #[test]
+    fn fits_as_many_columns_as_auto_fill_does() {
+        assert_eq!(columns(Size::Compact, 868.), 5);
+        assert_eq!(columns(Size::Wide, 868.), 2);
+        assert_eq!(columns(Size::Thread, 868.), 1);
+        assert_eq!(columns(Size::Compact, 100.), 1);
     }
 }

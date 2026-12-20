@@ -1,0 +1,11 @@
+{
+  "name": "@althar/ui",
+  "version": "0.0.0",
+  "private": true,
+  "count": 42,
+  "ratio": -1.5e-3,
+  "nothing": null,
+  "flags": [true, false, "x\u00e9\n"],
+  "nested": { "a": { "b": [1, 2, { "c": "d" }] } },
+  "emoji": "😀 café"
+}

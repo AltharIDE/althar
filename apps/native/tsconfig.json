@@ -16,5 +16,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts", "conformance"]
+  "include": ["scripts", "conformance", "crates/*/scripts"]
 }

@@ -3,10 +3,17 @@
 //! the lines of text; once in its headless app, which renders the frame's pixels offscreen (wgpu, lavapipe on a
 //! machine with no GPU). Both run on a clock the gallery steps, so animations are stepped to their end.
 
-use std::{cell::Cell, path::Path, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+    rc::Rc,
+    sync::Arc,
+    time::Duration,
+};
 
-use althar_kit::{Appearance, Theme, observe};
-use anyhow::{Context as _, Result, bail};
+use althar_kit::{Appearance, Theme, clock, observe};
+use anyhow::{Context as _, Result, anyhow, bail};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, TestAppContext,
     TestDispatcher, VisualTestContext, Window, px, size,
@@ -15,8 +22,10 @@ use gpui_kit::{
 use crate::{
     Options,
     case::{self, Case, Rect, Size},
-    frame::StoryView,
-    stories::{self, Story},
+    data::{Data, Story},
+    frame::{StoryView, frame_width},
+    stories,
+    tree::Frame,
 };
 
 /// How long a case may take to settle, and the frames it is stepped in: a 60 Hz display's.
@@ -24,17 +33,23 @@ const SETTLE_WITHIN: Duration = Duration::from_secs(2);
 const FRAME: Duration = Duration::from_millis(16);
 
 pub fn run(options: Options) -> Result<()> {
-    let selected: Vec<&'static Story> = stories::all()
-        .filter(|story| {
-            options
-                .stories
-                .iter()
-                .any(|pattern| stories::matches(pattern, story.id))
-        })
-        .collect();
+    let data = Data::new();
+    let selected = stories::select(&data, &options.stories)?;
     if selected.is_empty() {
         bail!("no story matches {}", options.stories.join(", "));
     }
+    // Dates and relative times read as they did when the stories were made: at the export's instant, in UTC.
+    if let Some(story) = selected.first() {
+        let now = &data.area(&story.area)?.now;
+        let now: jiff::Timestamp = now
+            .parse()
+            .with_context(|| format!("the export's now, {now}"))?;
+        clock::fix(now, jiff::tz::TimeZone::UTC);
+    }
+    // As the web's capture draws: on a Mac, as Storybook is anywhere without the preload, with every loop (a running
+    // project's arc, the light's drift) held at its start.
+    althar_kit::foundations::device::pretend(althar_kit::foundations::device::Platform::Mac);
+    althar_kit::foundations::loops::hold(true);
 
     let text_system = gpui_kit::platform::current_platform(true).text_system();
     let mut pixels = HeadlessAppContext::with_platform(
@@ -46,23 +61,75 @@ pub fn run(options: Options) -> Result<()> {
     pixels.update(althar_kit::init);
     let tree = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
 
+    let (mut captured, mut skipped, mut failed) = (0, 0, 0);
     for story in selected {
+        let lacks = stories::lacks(&data, &story);
+        if !lacks.is_empty() {
+            let lacks: Vec<String> = lacks.iter().map(ToString::to_string).collect();
+            println!(
+                "{}: skipped, not ported: it lacks {}",
+                story.id,
+                lacks.join("; ")
+            );
+            skipped += 1;
+            continue;
+        }
         for &theme in &options.themes {
             for &scale in &options.scales {
                 let key = format!("{}/{}@{}", story.id, theme.name(), scale);
                 let dir = options.out.join(&key);
-                capture(story, theme, scale, &options, &mut pixels, &tree, &dir)
-                    .with_context(|| key.clone())?;
-                println!("{key}");
+                // A story that fails to draw (a builder that can't read its props) is a case of its own that failed,
+                // as the web side writes one, and the rest go on.
+                let drawn = catch_unwind(AssertUnwindSafe(|| {
+                    capture(
+                        &data,
+                        &story,
+                        theme,
+                        scale,
+                        &options,
+                        &mut pixels,
+                        &tree,
+                        &dir,
+                    )
+                }))
+                .unwrap_or_else(|panic| {
+                    Err(anyhow!(
+                        "{}",
+                        panic
+                            .downcast_ref::<String>()
+                            .map(String::as_str)
+                            .or_else(|| panic.downcast_ref::<&str>().copied())
+                            .unwrap_or("the drawing panicked")
+                    ))
+                });
+                match drawn {
+                    Ok(()) => {
+                        println!("{key}");
+                        captured += 1;
+                    }
+                    Err(error) => {
+                        std::fs::create_dir_all(&dir)?;
+                        let _ = std::fs::remove_file(dir.join("case.json"));
+                        let _ = std::fs::remove_file(dir.join("shot.png"));
+                        std::fs::write(dir.join("error.txt"), format!("{error:#}\n"))?;
+                        println!("{key}: failed: {error:#}");
+                        failed += 1;
+                    }
+                }
             }
         }
     }
     tree.quit();
+    println!(
+        "capture: {captured} cases captured, {failed} failed; {skipped} stories skipped, not ported"
+    );
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture(
-    story: &'static Story,
+    data: &Data,
+    story: &Story,
     theme: Appearance,
     scale: f32,
     options: &Options,
@@ -71,15 +138,24 @@ fn capture(
     dir: &Path,
 ) -> Result<()> {
     let viewport = size(px(options.viewport.0), px(options.viewport.1));
+    // A story that sets the theme itself shows it whichever the toolbar asks for, as Storybook's story globals win.
+    let shown = if story.dark { Appearance::Dark } else { theme };
+    let frame = Frame {
+        width: frame_width(story.layout, viewport.width),
+        viewport,
+    };
+    let drawing = || -> Result<_> { Ok(Rc::new(stories::drawing(data, story, frame, shown)?)) };
 
     // The tree, the boxes and the text.
-    tree.update(|cx| Theme::set(theme, cx));
+    tree.update(|cx| Theme::set(shown, cx));
     let root = Rc::new(Cell::new(None));
     let window: AnyWindowHandle = tree
         .clone()
         .open_window(viewport, {
             let root = root.clone();
-            move |_, _| StoryView::new(story, root)
+            let drawing = drawing()?;
+            let layout = story.layout;
+            move |_, _| StoryView::new(drawing, layout, root)
         })
         .into();
     let mut screen_reader = VisualTestContext::from_window(window, tree);
@@ -101,15 +177,17 @@ fn capture(
     tree.clone()
         .update_window(window, |_, window, _| window.remove_window())?;
     tree.run_until_parked();
-    let root = root.get().context("the story's root was laid out")?;
+    // A story that draws nothing has an empty root, as on the web.
+    let root = root.get().unwrap_or_default();
     let a11y =
         a11y.context("GPUI built no accessibility tree: the screen reader didn't connect")?;
 
     // The pixels.
-    pixels.update(|cx| Theme::set(theme, cx));
+    pixels.update(|cx| Theme::set(shown, cx));
+    let drawn = drawing()?;
     let window: AnyWindowHandle = pixels
         .open_window(viewport, |_, cx| {
-            cx.new(|_| StoryView::new(story, Rc::new(Cell::new(None))))
+            cx.new(|_| StoryView::new(drawn, story.layout, Rc::new(Cell::new(None))))
         })?
         .into();
     pixels.simulate_window_scale_factor_change(window, scale);
@@ -126,7 +204,7 @@ fn capture(
     pixels.run_until_parked();
 
     let case = Case {
-        story: story.id,
+        story: &story.id,
         theme: theme.name(),
         scale,
         viewport: Size {

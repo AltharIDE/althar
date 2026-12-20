@@ -1,0 +1,29 @@
+# The workflow.
+name: check
+on:
+  push:
+    branches: [main, 'release/*']
+  pull_request: {}
+env:
+  CARGO_TERM_COLOR: always
+  COUNT: 3
+  RATIO: 1.5
+  EMPTY: ~
+  ENABLED: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run "the tests"
+        run: |
+          cargo test -p althar-kit
+          echo done
+      - &anchor
+        name: folded
+        run: >
+          one
+          two
+      - *anchor
+---
+key: !!str 123

@@ -49,7 +49,8 @@ plays/<area>.json           the plays of that area's stories, as scripts, e.g. p
   "component": {                        // the meta's component, or null when the file names none
     "name": "Button",                   // its export
     "module": "src/primitives/Button/Button.tsx",       // the module that defines it
-    "entry": "@althar/ui/primitives"    // the kit's entry that exports it, or null
+    "entry": "@althar/ui/primitives",   // the kit's entry that exports it, or null
+    "display": "inline-flex"            // its root's display, given the story's args (Elements)
   },
   "args": { "busy": true, "children": "Starting", "onClick": { "$fn": "onClick", "mock": true }, "variant": "default" },
   "defaults": { "size": "medium", "type": "button" },
@@ -103,7 +104,7 @@ plays/<area>.json           the plays of that area's stories, as scripts, e.g. p
 A React element is written as the component it makes and its props:
 
 ```jsonc
-{ "$element": "Kbd", "module": "src/primitives/Kbd/Kbd.tsx", "props": { "children": "↵", "onFill": true } }
+{ "$element": "Kbd", "module": "src/primitives/Kbd/Kbd.tsx", "display": "inline-flex", "props": { "children": "↵", "onFill": true } }
 { "$element": "div", "props": { "style": { "display": "grid", "gap": 16 }, "children": [ /* … */ ] } }
 { "$element": "MovingBoard", "local": true, "props": {}, "renders": { /* what it returns */ } }
 ```
@@ -111,7 +112,15 @@ A React element is written as the component it makes and its props:
 - With **`module`**, a component a module of the kit exports, by that export:
   the one a port renders. `src/storybook/States.tsx` (`States`) and
   `src/storybook/ThreadFrame.tsx` are the Storybook frames the gallery has its
-  own of.
+  own of. **`display`** is the `display` its root has on the web, so the
+  gallery lays it out as Chromium does among what's around it (an inline-level
+  one lies in a line, as wide as it is): its first render, followed through the
+  components it makes (a provider's children, a Radix trigger's `asChild`
+  child) to the first HTML element, whose inline style, CSS-module classes (a
+  rule of the class alone, outside any at-rule) or tag give it; `contents`
+  where it renders nothing of its own but what a portal floats, and absent
+  where it couldn't be followed (a part that must be inside its parent's
+  context, as a menu's item).
 - With neither `module` nor `local`, an HTML or SVG element (`div`, `span`,
   `rect`), or one of React's own: `Fragment`.
 - With **`local`**, a component no module of the kit exports: the story's own

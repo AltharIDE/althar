@@ -1,0 +1,5 @@
+//! The kit's screens, `packages/ui/src/screens`: whole screens made from the parts. It stands on every area, as on
+//! the web.
+//!
+//! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
+//! says how one is ported and shown to match.

@@ -1,0 +1,556 @@
+//! `primitives/Dialog`: a short modal question over the window (Radix's `Dialog`): a title, a line or two on what
+//! happens, what it needs, and its buttons, the one that does it last.
+//!
+//! The web mounts it to open it and unmounts it to close it, a still picture of it fading as it goes. A GPUI part
+//! can't be drawn once its consumer stops drawing it, so the place that shows it keeps drawing it with
+//! [`Dialog::open`] false once it closes, as the kit's motion asks of what leaves a copy behind
+//! (`motion::leave_behind`): it then draws a still copy, which answers nothing, fading for `--exit`, and then nothing.
+//! One that closes as another opens in its place goes at once.
+//!
+//! Open, focus goes to its first control (or the dialog itself), Tab goes round inside it, and nothing outside it can
+//! be reached. Escape takes its step back where it has one, else closes it, unless the consumer took it; a press on
+//! the scrim closes it, unless it is holding. Closing gives focus back to what had it as it opened, where that is still
+//! drawn, else to `return_focus`. With `on_submit` it is a form: Enter in a field submits it ([`submit_form`]).
+
+use std::rc::Rc;
+
+use althar_tokens as tokens;
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, WeakFocusHandle, Window, div, point, prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+use crate::primitives::handlers::Then;
+use crate::{
+    ActiveTheme,
+    control::{focus_handle, shadows},
+    motion::{Pop, Transform, leave_behind::modal_exit, scaled},
+    observe::Observe,
+    primitives::{
+        back_button::BackButton,
+        overlay::{
+            EscapeKey, Layer, WithOverlay, after_frame, current_layer, focus_first, loop_tab,
+        },
+        provide::{Provide, provided},
+    },
+    text::{Line, Typed},
+    theme::colour,
+};
+
+/// What the consumer does with Escape first.
+type OnEscapeKey = Rc<dyn Fn(&mut EscapeKey, &mut Window, &mut App)>;
+/// Where focus goes as it closes, when what opened it is gone.
+type GivesFocusTo = Rc<dyn Fn(&mut Window, &mut App) -> Option<FocusHandle>>;
+
+/// What a story's JSON gives a dialog, beside its children, actions and handlers.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DialogProps {
+    pub title: SharedString,
+    /// What happens, under the title; the dialog's description.
+    pub description: Option<SharedString>,
+    /// Something in it is under way: a press outside doesn't close it. Escape still does, or steps back.
+    pub holding: bool,
+    pub width: f32,
+    /// A form longer than a question: it sits higher, and may take more of the window.
+    pub tall: bool,
+}
+
+impl Default for DialogProps {
+    fn default() -> DialogProps {
+        DialogProps {
+            title: SharedString::default(),
+            description: None,
+            holding: false,
+            width: 420.,
+            tall: false,
+        }
+    }
+}
+
+type Handler = Then;
+
+/// A modal question: `Dialog::new("abandon", title, on_close).description(…).actions(…)`.
+#[derive(IntoElement)]
+pub struct Dialog {
+    id: ElementId,
+    props: DialogProps,
+    open: bool,
+    children: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
+    on_close: Handler,
+    on_back: Option<Handler>,
+    on_escape_key_down: Option<OnEscapeKey>,
+    on_submit: Option<Handler>,
+    return_focus: Option<GivesFocusTo>,
+    back: Option<SharedString>,
+    style: StyleRefinement,
+}
+
+impl Dialog {
+    /// `on_close`: Escape, a press outside, or the person's Cancel.
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Dialog {
+        Dialog {
+            id: id.into(),
+            props: DialogProps {
+                title: title.into(),
+                ..DialogProps::default()
+            },
+            open: true,
+            children: Vec::new(),
+            actions: Vec::new(),
+            on_close: Rc::new(on_close),
+            on_back: None,
+            on_escape_key_down: None,
+            on_submit: None,
+            return_focus: None,
+            back: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn props(mut self, props: DialogProps) -> Dialog {
+        self.props = props;
+        self
+    }
+
+    /// Whether it is open: drawn with `false` once it closes, it leaves its still copy fading.
+    pub fn open(mut self, open: bool) -> Dialog {
+        self.open = open;
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> Dialog {
+        self.props.description = Some(description.into());
+        self
+    }
+
+    /// Its buttons, the one that does it last.
+    pub fn actions(mut self, actions: impl IntoIterator<Item = AnyElement>) -> Dialog {
+        self.actions.extend(actions);
+        self
+    }
+
+    /// A step back, for a dialog that steps through pages of its own: a round chevron before its title, and what
+    /// Escape does instead of closing it.
+    pub fn on_back(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Dialog {
+        self.on_back = Some(Rc::new(on));
+        self
+    }
+
+    /// Escape, before it closes the dialog or takes its step back: prevent its default to take it.
+    pub fn on_escape_key_down(
+        mut self,
+        on: impl Fn(&mut EscapeKey, &mut Window, &mut App) + 'static,
+    ) -> Dialog {
+        self.on_escape_key_down = Some(Rc::new(on));
+        self
+    }
+
+    pub fn holding(mut self, holding: bool) -> Dialog {
+        self.props.holding = holding;
+        self
+    }
+
+    /// Makes it a form, submitted by Enter in a field.
+    pub fn on_submit(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Dialog {
+        self.on_submit = Some(Rc::new(on));
+        self
+    }
+
+    /// Where focus goes as it closes when what had it as it opened is gone by then.
+    pub fn return_focus(
+        mut self,
+        to: impl Fn(&mut Window, &mut App) -> Option<FocusHandle> + 'static,
+    ) -> Dialog {
+        self.return_focus = Some(Rc::new(to));
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Dialog {
+        self.props.width = width;
+        self
+    }
+
+    pub fn tall(mut self, tall: bool) -> Dialog {
+        self.props.tall = tall;
+        self
+    }
+
+    /// The way back's name, in place of the kit's.
+    pub fn back_label(mut self, back: impl Into<SharedString>) -> Dialog {
+        self.back = Some(back.into());
+        self
+    }
+}
+
+impl ParentElement for Dialog {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl Styled for Dialog {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// The form a part is in: what submits it.
+pub struct Form {
+    submit: Handler,
+}
+
+impl Form {
+    /// A form whose fields submit it by `submit`, as Enter in one does.
+    pub fn new(submit: Then) -> Form {
+        Form { submit }
+    }
+}
+
+/// Submits the form the part being drawn is in, if it is in one: a field calls it as Enter goes down in it, as an
+/// `<input>` submits its form. Read it as the field renders.
+pub fn submit_form() -> Option<Then> {
+    provided::<Form>().map(|form| form.submit.clone())
+}
+
+/// What the dialog keeps across frames.
+#[derive(Default)]
+struct DialogKept {
+    layer: Option<Layer>,
+    /// What had focus as it opened.
+    opener: Option<WeakFocusHandle>,
+}
+
+impl RenderOnce for Dialog {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let props = self.props;
+        let open = self.open;
+        let kept = window.use_keyed_state((id.clone(), "dialog"), cx, |_, _| DialogKept::default());
+        let content = focus_handle(&(id.clone(), "content").into(), window, cx);
+
+        // Escape: what the consumer takes, then the step back, then closing.
+        let on_escape = {
+            let (on, back, close) = (
+                self.on_escape_key_down.clone(),
+                self.on_back.clone(),
+                self.on_close.clone(),
+            );
+            Rc::new(
+                move |key: &mut EscapeKey, window: &mut Window, cx: &mut App| {
+                    if key.owned() {
+                        return true;
+                    }
+                    if let Some(on) = &on {
+                        on(key, window, cx);
+                    }
+                    if key.default_prevented() {
+                        return true;
+                    }
+                    match &back {
+                        Some(back) => back(window, cx),
+                        None => close(window, cx),
+                    }
+                    true
+                },
+            )
+        };
+        let layer = kept.read(cx).layer.clone();
+        match (open, layer) {
+            (true, None) => {
+                let layer = Layer::open(current_layer(), on_escape, window, cx);
+                let opener = window.focused(cx).map(|focus| focus.downgrade());
+                kept.update(cx, |kept, _| {
+                    kept.layer = Some(layer);
+                    kept.opener = opener;
+                });
+                let content = content.clone();
+                after_frame(window, cx, move |window, cx| {
+                    focus_first(&content, window, cx)
+                });
+            }
+            (true, Some(layer)) => layer.on_escape(on_escape, cx),
+            (false, Some(_)) => {
+                let opener = kept.update(cx, |kept, _| {
+                    kept.layer = None;
+                    kept.opener.take()
+                });
+                let return_focus = self.return_focus.clone();
+                after_frame(window, cx, move |window, cx| {
+                    match opener.and_then(|opener| opener.upgrade()) {
+                        Some(opener) => opener.focus(window, cx),
+                        None => {
+                            if let Some(to) = return_focus.and_then(|to| to(window, cx)) {
+                                to.focus(window, cx);
+                            }
+                        }
+                    }
+                });
+            }
+            (false, None) => {}
+        }
+        let layer = kept.read(cx).layer.clone();
+        if let Some(layer) = &layer {
+            let (holding, close) = (props.holding, self.on_close.clone());
+            layer.on_outside(Rc::new(move |_, window, cx| {
+                if !holding {
+                    close(window, cx);
+                }
+            }));
+            let close = self.on_close.clone();
+            layer.on_close(Rc::new(move |window, cx| close(window, cx)), cx);
+        }
+
+        let pop = Pop::sample((id.clone(), "pop"), open, window, cx);
+        let leaving = modal_exit(
+            id.clone(),
+            open.then_some(()),
+            true,
+            Transform {
+                scale: pop.scale,
+                opacity: pop.opacity,
+                ..Transform::NONE
+            },
+            pop.opacity,
+            |reduced| Transform {
+                scale: if reduced { 1. } else { tokens::SCALE_POP },
+                opacity: 0.,
+                ..Transform::NONE
+            },
+            window,
+            cx,
+        );
+        let Some(leaving) = leaving else {
+            return WithOverlay::new(div(), None, tokens::Z_DIALOG);
+        };
+        let live = leaving.box_.live;
+        let (scale, opacity, scrim) = match live {
+            true => (pop.scale, pop.opacity, pop.opacity),
+            false => (
+                leaving.box_.transform.scale,
+                leaving.box_.transform.opacity,
+                leaving.scrim,
+            ),
+        };
+
+        let theme = cx.theme().tokens;
+        let viewport = window.viewport_size();
+        let words = &words().kit.primitives.dialog;
+        let heading = div()
+            .id((id.clone(), "title"))
+            .when(live, |heading| {
+                heading
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(props.title.clone())
+            })
+            .text_size(px(15.))
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .line_height(Line::Times(1.35))
+            .text_color(colour(theme.t_1))
+            .child(props.title.clone())
+            .observe();
+        let head = match self.on_back.clone() {
+            None => heading.into_any_element(),
+            Some(back) => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .mt(px(-4.))
+                .ml(px(-6.))
+                .child(
+                    BackButton::new(
+                        (id.clone(), "back"),
+                        self.back.clone().unwrap_or(words.back.into()),
+                    )
+                    .when(live, |button| {
+                        button.on_click(move |_, window, cx| back(window, cx))
+                    }),
+                )
+                .child(heading)
+                .into_any_element(),
+        };
+        let body = (!self.children.is_empty()).then(|| {
+            div()
+                .mt(px(16.))
+                .text_size(px(13.))
+                .line_height(Line::Times(1.55))
+                .text_color(colour(theme.t_2))
+                .children(self.children)
+        });
+        let actions = (!self.actions.is_empty()).then(|| {
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .mt(px(20.))
+                .when(props.tall, |actions| {
+                    actions
+                        .pt(px(12.))
+                        .pb(px(18.))
+                        .mb(px(-18.))
+                        .bg(colour(theme.paper))
+                })
+                .children(self.actions)
+        });
+        let width = px(props.width).min(viewport.width - px(32.));
+        let max_height = viewport.height * if props.tall { 0.86 } else { 0.7 };
+        let mut dialog = div()
+            .id((id.clone(), "content"))
+            .when(live, |dialog| {
+                dialog
+                    .role(Role::Dialog)
+                    .aria_label(props.title.clone())
+                    .when_some(props.description.clone(), |dialog, description| {
+                        dialog.aria_description(description)
+                    })
+                    .track_focus(&content)
+                    .on_key_down({
+                        let content = content.clone();
+                        let submit = self.on_submit.clone();
+                        move |event: &KeyDownEvent, window, cx| {
+                            let key = &event.keystroke;
+                            if key.key == "tab"
+                                && !key.modifiers.control
+                                && !key.modifiers.alt
+                                && !key.modifiers.platform
+                            {
+                                loop_tab(&content, key.modifiers.shift, window, cx);
+                                cx.stop_propagation();
+                            } else if key.key == "enter"
+                                && !key.modifiers.modified()
+                                && !window.default_prevented()
+                                && let Some(submit) = &submit
+                                && window
+                                    .context_stack()
+                                    .iter()
+                                    .any(|context| context.contains("Input"))
+                            {
+                                submit(window, cx);
+                                cx.stop_propagation();
+                            }
+                        }
+                    })
+            })
+            .root_type(cx.theme())
+            .flex()
+            .flex_col()
+            .w(width)
+            .max_h(max_height)
+            .overflow_y_scroll()
+            .pt(px(20.))
+            .px(px(22.))
+            .pb(px(18.))
+            .bg(colour(theme.paper))
+            .border_1()
+            .border_color(colour(theme.line_2))
+            .rounded(px(14.))
+            .shadow(shadows(theme.lift_dialog))
+            .opacity(opacity)
+            .child(head)
+            .when_some(props.description.clone(), |dialog, description| {
+                dialog.child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(px(13.))
+                        .line_height(Line::Times(1.55))
+                        .text_color(colour(theme.t_2))
+                        .child(description),
+                )
+            })
+            .children(body)
+            .children(actions);
+        dialog.style().refine(&self.style);
+        let dialog = match live {
+            // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, which GPUI can't.
+            true => dialog.observe().into_any_element(),
+            false => dialog.into_any_element(),
+        };
+        let dialog = match self.on_submit.clone().filter(|_| live) {
+            Some(submit) => Provide::new(Rc::new(Form { submit }), dialog).into_any_element(),
+            None => dialog,
+        };
+        let top = viewport.height * if props.tall { 0.07 } else { 0.18 };
+        let bounds_of = layer.clone();
+        let overlay = div()
+            .id((id.clone(), "overlay"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(viewport.width)
+            .h(viewport.height)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(colour(theme.scrim))
+                    .opacity(scrim),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(top)
+                    .left_0()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        scaled(
+                            Measure {
+                                child: dialog,
+                                layer: bounds_of,
+                            },
+                            scale,
+                        )
+                        .origin(point(0.5, 0.5)),
+                    ),
+            )
+            // The page under it takes no pointer; a copy going takes none either.
+            .occlude();
+        WithOverlay::new(div(), Some(overlay.into_any_element()), tokens::Z_DIALOG)
+    }
+}
+
+/// The dialog's box, kept as its layer's, where a press is inside it.
+#[derive(IntoElement)]
+struct Measure {
+    child: AnyElement,
+    layer: Option<Layer>,
+}
+
+impl RenderOnce for Measure {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let layer = self.layer;
+        div().relative().child(self.child).child(
+            gpui_kit::canvas(
+                {
+                    let layer = layer.clone();
+                    move |bounds, window, _| {
+                        if let Some(layer) = &layer {
+                            layer.set_bounds(window.paint_scale().map_bounds(bounds));
+                        }
+                    }
+                },
+                move |_, _, window, _| {
+                    if let Some(layer) = &layer {
+                        layer.listen(window);
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
+}

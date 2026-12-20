@@ -1,52 +1,98 @@
 //! Storybook's frame, as the kit's preview sets it up (`packages/ui/.storybook/preview.tsx`): the page background
-//! (`--n-2`) over the whole viewport, the story laid out as its `layout` says, inside the decorator's `.ch-root`, whose
-//! type everything inherits.
+//! (the `page` background global, `--n-2`) over the whole viewport, the story laid out as its `layout` says, inside the
+//! preview's decorator's `.ch-root`, whose type everything inherits; the story's decorators around it, and what is
+//! forced across the whole story (`parameters.pseudo` with no `[data-force]`) put around it all.
 
 use std::{cell::Cell, rc::Rc};
 
-use althar_kit::{ActiveTheme, text::Typed, theme::colour};
+use althar_kit::{ActiveTheme, forced, text::Typed, theme::colour};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div, px,
+    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
-use crate::stories::{Frame, Layout, Story};
+use crate::{
+    data::Layout,
+    tree::{CellForcer, Drawing, Node, Scope, html},
+};
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
-const PADDING: f32 = 16.;
+pub const PADDING: f32 = 16.;
+
+/// How wide the frame lets a story laid out so be, in a viewport this wide.
+pub fn frame_width(layout: Layout, viewport: Pixels) -> Pixels {
+    match layout {
+        Layout::Padded | Layout::Centered => viewport - px(PADDING) * 2.,
+        Layout::Fullscreen => viewport,
+    }
+}
 
 /// The window's one view: a story in its frame.
 pub struct StoryView {
-    story: &'static Story,
-    /// Where the story's root (the decorator's `.ch-root`) was laid out, in the last frame.
+    drawing: Rc<Drawing>,
+    layout: Layout,
+    /// Where the story's top-level elements were laid out, together, in the last frame.
     root: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl StoryView {
-    pub fn new(story: &'static Story, root: Rc<Cell<Option<Bounds<Pixels>>>>) -> StoryView {
-        StoryView { story, root }
+    pub fn new(
+        drawing: Rc<Drawing>,
+        layout: Layout,
+        root: Rc<Cell<Option<Bounds<Pixels>>>>,
+    ) -> StoryView {
+        StoryView {
+            drawing,
+            layout,
+            root,
+        }
     }
 }
 
 impl Render for StoryView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        let viewport = window.viewport_size();
-        let padding = match self.story.layout {
+        let padding = match self.layout {
             Layout::Padded | Layout::Centered => px(PADDING),
             Layout::Fullscreen => px(0.),
         };
-        let frame = Frame {
-            width: viewport.width - padding * 2.,
-        };
-        let story = (self.story.render)(&frame, window, cx);
+        // A frame forces states afresh, knowing how many parts the one before made.
+        self.drawing.counts.borrow_mut().next_frame();
+        self.root.set(None);
+        let scope = Scope::root(self.drawing.clone());
+        let story = Node::story(&scope);
+        // Inline-level components alone in it lie in a line, as wide as they are.
+        let inline = !story.is_empty()
+            && story
+                .iter()
+                .all(|node| node.element().is_some_and(html::is_inline));
+        let story = story.into_iter().map(|node| Measured {
+            inner: node.into_any_element(),
+            union: self.root.clone(),
+        });
         // The decorator: `<div className="ch-root"><Story /></div>`.
-        let ch_root = Measured {
-            inner: div().root_type(&theme).child(story).into_any_element(),
-            bounds: self.root.clone(),
+        let ch_root = div()
+            .root_type(&theme)
+            .when(inline, |root| {
+                root.flex().flex_row().flex_wrap().items_center()
+            })
+            .children(story);
+        let rules = self.drawing.pseudo.for_cell(None);
+        let ch_root: AnyElement = match rules.is_empty() {
+            true => ch_root.into_any_element(),
+            false => forced::scope(
+                Rc::new(CellForcer::new(
+                    "story".into(),
+                    rules,
+                    self.drawing.counts.clone(),
+                )),
+                ch_root,
+            )
+            .into_any_element(),
         };
         let page = div().size_full().bg(colour(theme.tokens.n_2));
-        match self.story.layout {
+        match self.layout {
             Layout::Padded => page.p(padding).child(ch_root),
             // `.sb-main-centered`: a flex column filling the frame, `#storybook-root` in its middle by `margin: auto`.
             Layout::Centered => page
@@ -59,10 +105,11 @@ impl Render for StoryView {
     }
 }
 
-/// An element that keeps where it was laid out, for `case.json`'s `root`.
+/// One of the story's top-level elements, adding where it was laid out to the story's root (`case.json`'s `root`:
+/// the union of their border boxes).
 struct Measured {
     inner: AnyElement,
-    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    union: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl Element for Measured {
@@ -96,7 +143,10 @@ impl Element for Measured {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.bounds.set(Some(bounds));
+        self.union.set(Some(match self.union.get() {
+            Some(union) => union.union(&bounds),
+            None => bounds,
+        }));
         self.inner.prepaint(window, cx);
     }
 

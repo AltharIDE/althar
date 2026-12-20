@@ -10,13 +10,34 @@ license.workspace = true
 # area as packages/ui's (docs/plans/native.md, "The kit").
 [dependencies]
 althar-tokens = { path = "../tokens" }
+althar-words = { path = "../words" }
 gpui-kit.workspace = true
+# The light's grain, a picture made pixel by pixel (`foundations::light`), as GPUI takes one.
+image = { version = "=0.25.10", default-features = false }
+# The clock relative times are read by (`clock`).
+jiff.workspace = true
+serde.workspace = true
+# Code coloured as Shiki colours it (`code`): vscode-textmate's tokenizer on a Rust Oniguruma, run over Shiki's own
+# grammars (assets/syntax), with no grammars or themes of its own.
+irosashi = { version = "=0.4.0", default-features = false }
+# A QR code, by Nayuki's encoder, as the web kit vendors it (`qrcodegen`).
+qrcodegen = "=1.8.0"
+# A link from outside read as a browser's URL reads it (`dom::safe_href`).
+url = "=2.5.9"
 
 # Its tests draw in GPUI's test app.
 [dev-dependencies]
+serde_json.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
 
 [features]
 # What the conformance gallery reads of a frame: each part's accessibility node, and GPUI's record of the lines of text
 # it painted.
 test-support = ["gpui-kit/test-support"]
+# A module still being written, behind its porter's own switch, so the kit everyone else builds keeps compiling:
+# `#[cfg(feature = "wip-overlays")] mod select;`, built with `--features althar-kit/wip-overlays`, and the switch
+# taken off the module once it compiles. Nothing is ever left behind one.
+wip-foundations = []
+wip-lib = []
+wip-overlays = []
+wip-controls = []

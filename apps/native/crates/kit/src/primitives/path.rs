@@ -1,0 +1,196 @@
+//! `primitives/Path`: a path, shortened where its room is narrow by whole folders from its start, never by part of a
+//! name: "…/tests/coordinatorTools.test.ts".
+
+use std::{cell::Cell, ops::Range, rc::Rc};
+
+use gpui_kit::{
+    App, ElementId, HighlightStyle, Hsla, IntoElement, ParentElement, Refineable, RenderOnce,
+    SharedString, StyleRefinement, Styled, StyledText, Window, canvas, div, px,
+};
+
+use crate::code::short_path::{ellipsis_of, folders_to_drop, parts_of};
+
+/// A path, shortened where its room is narrow by whole folders from its start, never by part of a name:
+/// "…/tests/coordinatorTools.test.ts". It measures its folders in the type it inherits, so it holds for any font, and
+/// its room as it was laid out, so it holds as the room is resized. Give it the room by where you put it (a flex item
+/// with the rest fixed, a column); it asks for what the whole path needs. Where even its end doesn't fit, the end of
+/// the name gives way to "…", as the last thing to.
+///
+/// The web keeps the folders that gave way in the page, out of sight, so a screen reader and a copy have the whole
+/// path: a part that names itself by a path gives the whole path as its name ([`Path::whole`]). Its `title`, the
+/// whole path on hover, has no counterpart in GPUI's divs; a part that wants it puts a tooltip on itself.
+#[derive(IntoElement)]
+pub struct Path {
+    id: ElementId,
+    path: SharedString,
+    /// The folders in front's ink, where it isn't the line's.
+    dir: Option<Hsla>,
+    /// The end's ink, where it isn't the line's.
+    name: Option<Hsla>,
+    /// What the consumer sets on the root, as a `className` does.
+    style: StyleRefinement,
+}
+
+impl Path {
+    /// Folders and a file, "packages/runtime/src/Coordinator.ts"; or a folder, with its slash or not. Windows paths
+    /// too.
+    pub fn new(id: impl Into<ElementId>, path: impl Into<SharedString>) -> Path {
+        Path {
+            id: id.into(),
+            path: path.into(),
+            dir: None,
+            name: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// The folders in front, in this ink (`dirClassName`).
+    pub fn dir_color(mut self, ink: Hsla) -> Path {
+        self.dir = Some(ink);
+        self
+    }
+
+    /// What the path ends with, in this ink (`nameClassName`).
+    pub fn name_color(mut self, ink: Hsla) -> Path {
+        self.name = Some(ink);
+        self
+    }
+
+    /// The whole path, as a part that holds it names itself.
+    pub fn whole(&self) -> &SharedString {
+        &self.path
+    }
+}
+
+impl Styled for Path {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// What a path shows in a room: its "…/" where folders gave way, the folders that fit, then its end.
+pub fn visible_path(path: &str, dropped: usize) -> String {
+    let parts = parts_of(path);
+    let out = dropped.min(parts.folders.len());
+    let mut shown = String::new();
+    if out > 0 {
+        shown.push_str(&ellipsis_of(&parts.folders));
+    }
+    for folder in &parts.folders[out..] {
+        shown.push_str(folder);
+    }
+    shown.push_str(&parts.end);
+    shown
+}
+
+impl RenderOnce for Path {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let parts = parts_of(&self.path);
+        let mark = ellipsis_of(&parts.folders);
+        // Each piece as the type it inherits draws it.
+        let style = window.text_style();
+        let size = style.font_size.to_pixels(window.rem_size());
+        let width = |text: &str| -> f32 {
+            if text.is_empty() {
+                return 0.;
+            }
+            let text = SharedString::from(text.to_owned());
+            let run = style.to_run(text.len());
+            f32::from(
+                window
+                    .text_system()
+                    .layout_line(text, size, &[run], None)
+                    .width,
+            )
+        };
+        let folders: Vec<f32> = parts.folders.iter().map(|folder| width(folder)).collect();
+        let end = width(&parts.end);
+        let ellipsis = width(&mark);
+        let whole = end + folders.iter().sum::<f32>();
+
+        // The room as it was last laid out: shortened again on the next frame where it changed, as an observer of its
+        // size would.
+        let room = window
+            .use_keyed_state((self.id.clone(), "room"), cx, |_, _| {
+                Rc::new(Cell::new(None::<f32>))
+            })
+            .read(cx)
+            .clone();
+        let dropped = match room.get() {
+            Some(room) if !parts.folders.is_empty() => {
+                folders_to_drop(&folders, end, ellipsis, room)
+            }
+            _ => 0,
+        };
+        let out = dropped.min(parts.folders.len());
+
+        // The words shown, with the folders' and the end's inks where they're given.
+        let mut text = String::new();
+        let mut front: Range<usize> = 0..0;
+        if out > 0 {
+            text.push_str(&mark);
+        }
+        for folder in &parts.folders[out..] {
+            text.push_str(folder);
+        }
+        front.end = text.len();
+        text.push_str(&parts.end);
+        let mut highlights = Vec::new();
+        if let Some(dir) = self.dir.filter(|_| !front.is_empty()) {
+            highlights.push((front.clone(), HighlightStyle::color(dir)));
+        }
+        if let Some(name) = self.name {
+            highlights.push((front.end..text.len(), HighlightStyle::color(name)));
+        }
+        let words = StyledText::new(SharedString::from(text)).with_highlights(highlights);
+
+        let mut path = div()
+            .relative()
+            .min_w(px(0.))
+            .overflow_hidden()
+            .whitespace_nowrap();
+        path.style().refine(&self.style);
+        path.child(
+            canvas(
+                move |bounds, window, _| {
+                    let now = f32::from(bounds.size.width);
+                    if room.replace(Some(now)) != Some(now) {
+                        window.refresh();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+        .child(
+            div()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(words),
+        )
+        // Whole, after it and not seen: the room the path asks for stays the same as it shortens.
+        .child(div().h(px(0.)).w(px(whole)).max_w_full())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_path as shown;
+
+    #[test]
+    fn it_shows_the_folders_that_fit_after_its_mark() {
+        let path = "packages/runtime/tests/coordinatorTools.test.ts";
+        assert_eq!(shown(path, 0), path);
+        assert_eq!(shown(path, 2), "…/tests/coordinatorTools.test.ts");
+        assert_eq!(shown(path, 9), "…/coordinatorTools.test.ts");
+        assert_eq!(
+            shown("C:\\Users\\alice\\project\\packages\\ui", 4),
+            "…\\packages\\ui"
+        );
+        assert_eq!(shown("packages/runtime/src", 1), "…/runtime/src");
+    }
+}

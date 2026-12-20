@@ -1,0 +1,1726 @@
+//! `primitives/Menu`: a menu a button opens, a short list of commands or of choices, one of which may be current (Radix's
+//! `DropdownMenu`, not modal).
+//!
+//! What opens it opens it as the pointer presses it, and with Enter, Space or the down arrow. Opened from the keyboard,
+//! its first item is highlighted; opened by the pointer, the menu itself has focus until the pointer or the arrows
+//! highlight an item. Highlighting an item is focusing it, as Radix does: the pointer moving over one highlights it,
+//! leaving it gives focus back to the menu. The arrows go round the items (the disabled passed over), Home and Page Up
+//! go to the first, End and Page Down to the last, and typing goes to the item whose words start so, as Radix's
+//! typeahead does (a second later it starts again). Enter, Space or a press picks the highlighted item, which shuts the
+//! menu unless it keeps it open; Escape or a press outside shuts it, and focus goes back to what opened it, unless it has
+//! been put somewhere since. An item says whether it was picked with ⌘, Ctrl or Shift held ([`MenuPick`]).
+//!
+//! What an item does, its description, shows under its label, or at the menu's foot while it is highlighted
+//! ([`Descriptions::Foot`]); either way it is the item's accessible description. A setting can sit in it too, changed in
+//! place: a few choices side by side ([`MenuSegments`]), or a switch ([`MenuSwitchItem`]).
+
+use std::{cell::RefCell, rc::Rc, time::Duration};
+
+use althar_tokens as tokens;
+use gpui_kit::{
+    AnyElement, App, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, Modifiers, MouseButton, ParentElement, Refineable, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
+    div, point, prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+use crate::primitives::handlers::{Asks, On};
+use crate::{
+    ActiveTheme,
+    aria::{Aria, AriaExt as _, HasPopup},
+    control::{Pointer, eased_number_over, edge, focus_handle, shadows},
+    fonts::Family,
+    forced::{self, Kind},
+    foundations::{Icon, IconName},
+    motion::Pop,
+    observe::Observe,
+    primitives::{
+        Kbd,
+        overlay::{
+            Align, Anchored, Change, Changer, EscapeKey, Kept, MakeOpener, OnOpenChange, Opener,
+            Opening, Outside, Placement, Placing, Trigger, WithOverlay, after_frame, follow,
+            opener,
+        },
+        provide::{Provide, provided},
+    },
+    text::{Case, Line, Tracking, Type, Typed},
+    theme::colour,
+};
+
+/// How long typed letters add up to one search before it starts again.
+const TYPEAHEAD: Duration = Duration::from_secs(1);
+
+/// Where items' descriptions show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Descriptions {
+    /// Under each label.
+    #[default]
+    Under,
+    /// At the menu's foot, for the item highlighted, so every row is one line.
+    Foot,
+}
+
+/// What a story's JSON gives a menu, beside its trigger, children and handlers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MenuProps {
+    /// What the menu is for; read when it opens.
+    pub label: SharedString,
+    /// A quiet line of explanation at the foot: not an item, so the arrows pass over it, and the menu's description.
+    pub note: Option<SharedString>,
+    pub descriptions: Descriptions,
+    pub placement: Placement,
+    pub align: Align,
+    pub width: Option<f32>,
+    pub open: Option<bool>,
+    pub default_open: bool,
+}
+
+/// How an item was picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct MenuPick {
+    /// With ⌘, Ctrl or Shift held, as a link is opened apart: in a window of its own.
+    pub apart: bool,
+}
+
+fn held_apart(modifiers: &Modifiers) -> bool {
+    modifiers.platform || modifiers.control || modifiers.shift
+}
+
+/// A menu `trigger` opens: `Menu::new("effort", Button::new(…), "Effort").child(MenuItem::new(…))`.
+#[derive(IntoElement)]
+pub struct Menu {
+    id: ElementId,
+    trigger: MakeOpener,
+    props: MenuProps,
+    children: Vec<AnyElement>,
+    on_open_change: Option<OnOpenChange>,
+    return_focus: Option<Asks>,
+    style: StyleRefinement,
+}
+
+impl Menu {
+    pub fn new(
+        id: impl Into<ElementId>,
+        trigger: impl Opener,
+        label: impl Into<SharedString>,
+    ) -> Menu {
+        Menu {
+            id: id.into(),
+            trigger: opener(trigger),
+            props: MenuProps {
+                label: label.into(),
+                ..MenuProps::default()
+            },
+            children: Vec::new(),
+            on_open_change: None,
+            return_focus: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn props(mut self, props: MenuProps) -> Menu {
+        self.props = props;
+        self
+    }
+
+    pub fn note(mut self, note: impl Into<SharedString>) -> Menu {
+        self.props.note = Some(note.into());
+        self
+    }
+
+    pub fn descriptions(mut self, descriptions: Descriptions) -> Menu {
+        self.props.descriptions = descriptions;
+        self
+    }
+
+    pub fn placement(mut self, placement: Placement) -> Menu {
+        self.props.placement = placement;
+        self
+    }
+
+    pub fn align(mut self, align: Align) -> Menu {
+        self.props.align = align;
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Menu {
+        self.props.width = Some(width);
+        self
+    }
+
+    pub fn open(mut self, open: bool) -> Menu {
+        self.props.open = Some(open);
+        self
+    }
+
+    pub fn default_open(mut self, open: bool) -> Menu {
+        self.props.default_open = open;
+        self
+    }
+
+    pub fn on_open_change(mut self, on: impl Fn(bool, &mut Window, &mut App) + 'static) -> Menu {
+        self.on_open_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Whether shutting gives focus back to what opened it: not where what was picked took it on, such as a field.
+    pub fn return_focus(mut self, return_focus: impl Fn(&App) -> bool + 'static) -> Menu {
+        self.return_focus = Some(Rc::new(return_focus));
+        self
+    }
+}
+
+impl ParentElement for Menu {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl Styled for Menu {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// An item as the menu goes round them: its focus, its words for typing to, and whether it can be highlighted.
+struct Entry {
+    focus: FocusHandle,
+    text: SharedString,
+    disabled: bool,
+    description: Option<SharedString>,
+}
+
+/// What the menu keeps across frames beyond what every overlay does.
+#[derive(Default)]
+struct MenuKept {
+    /// The letters typed so far, and the timer that forgets them.
+    search: String,
+    forget: Option<Task<()>>,
+    /// What had focus as it shut, for focus to go back to what opened it only if nothing has moved it since.
+    restore: Option<Option<FocusHandle>>,
+}
+
+/// What a menu gives the parts inside it as it draws them.
+struct MenuCx {
+    id: ElementId,
+    changer: Changer,
+    kept: Entity<MenuKept>,
+    content: FocusHandle,
+    foot: bool,
+    /// Going: it takes no pointer, so leaving an item as it goes moves no focus.
+    closing: bool,
+    entries: RefCell<Vec<Entry>>,
+}
+
+impl MenuCx {
+    /// Takes the next item's place: its index, its id and its focus.
+    fn enter(
+        &self,
+        text: SharedString,
+        disabled: bool,
+        description: Option<SharedString>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (ElementId, FocusHandle) {
+        let index = self.entries.borrow().len();
+        let id: ElementId = (self.id.clone(), format!("item-{index}")).into();
+        let focus = focus_handle(&id, window, cx);
+        self.entries.borrow_mut().push(Entry {
+            focus: focus.clone(),
+            text,
+            disabled,
+            description,
+        });
+        (id, focus)
+    }
+
+    fn enabled(&self) -> Vec<FocusHandle> {
+        self.entries
+            .borrow()
+            .iter()
+            .filter(|entry| !entry.disabled)
+            .map(|entry| entry.focus.clone())
+            .collect()
+    }
+
+    /// Highlights the first item that can be.
+    fn highlight_first(&self, window: &mut Window, cx: &mut App) {
+        if let Some(first) = self.enabled().first() {
+            first.focus(window, cx);
+        }
+    }
+
+    /// The menu's keys, as Radix's content and its roving focus hear them.
+    fn key(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        let key = &event.keystroke;
+        let modified = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
+        if key.key == "tab" {
+            cx.stop_propagation();
+            return;
+        }
+        if !modified
+            && let Some(typed) = key
+                .key_char
+                .as_ref()
+                .filter(|typed| typed.chars().count() == 1)
+        {
+            self.type_ahead(typed, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if modified {
+            return;
+        }
+        let items = self.enabled();
+        if items.is_empty() {
+            return;
+        }
+        let at = items.iter().position(|item| item.is_focused(window));
+        let next = match (at, key.key.as_str()) {
+            // On the menu itself, only the keys that go to the first or the last item.
+            (None, "down" | "pageup" | "home") => Some(0),
+            (None, "up" | "pagedown" | "end") => Some(items.len() - 1),
+            (Some(at), "down") => Some((at + 1) % items.len()),
+            (Some(at), "up") => Some((at + items.len() - 1) % items.len()),
+            (Some(_), "home" | "pageup") => Some(0),
+            (Some(_), "end" | "pagedown") => Some(items.len() - 1),
+            _ => None,
+        };
+        if let Some(next) = next {
+            items[next].focus(window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Radix's typeahead: the letters typed in the last second, and the next item whose words start so.
+    fn type_ahead(&self, typed: &str, window: &mut Window, cx: &mut App) {
+        let search = format!("{}{typed}", self.kept.read(cx).search);
+        let (texts, focuses): (Vec<SharedString>, Vec<FocusHandle>) = self
+            .entries
+            .borrow()
+            .iter()
+            .filter(|entry| !entry.disabled)
+            .map(|entry| (entry.text.clone(), entry.focus.clone()))
+            .unzip();
+        let current = focuses.iter().position(|focus| focus.is_focused(window));
+        let next = next_match(&texts, &search, current);
+        let kept = self.kept.clone();
+        let forget = window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(TYPEAHEAD).await;
+            cx.update(|_, cx| kept.update(cx, |kept, _| kept.search.clear()))
+                .ok();
+        });
+        self.kept.update(cx, |kept, _| {
+            kept.search = search;
+            kept.forget = Some(forget);
+        });
+        if let Some(next) = next {
+            focuses[next].focus(window, cx);
+        }
+    }
+
+    /// Whether letters typed are being added up, so Space is one of them rather than a pick.
+    fn typing_ahead(&self, cx: &App) -> bool {
+        !self.kept.read(cx).search.is_empty()
+    }
+
+    /// An item picked: what it does, then the menu shuts, unless the item keeps it open.
+    fn pick(&self, keep_open: bool, window: &mut Window, cx: &mut App) {
+        if !keep_open {
+            self.changer.change(false, window, cx);
+        }
+    }
+}
+
+/// Radix's `getNextMatch`: the next of `texts` after the current one that starts with `search`, ignoring case; a
+/// letter typed again and again steps through the items it starts.
+pub fn next_match(texts: &[SharedString], search: &str, current: Option<usize>) -> Option<usize> {
+    let mut chars = search.chars();
+    let first = chars.next()?;
+    let repeated = search.chars().count() > 1 && chars.all(|char| char == first);
+    let search = match repeated {
+        true => first.to_string(),
+        false => search.to_string(),
+    }
+    .to_lowercase();
+    let start = current.unwrap_or(0);
+    let wrapped = (0..texts.len()).map(|step| (start + step) % texts.len());
+    let exclude_current = search.chars().count() == 1;
+    let found = wrapped
+        .filter(|index| !(exclude_current && Some(*index) == current))
+        .find(|index| texts[*index].to_lowercase().starts_with(&search));
+    found.filter(|found| Some(*found) != current)
+}
+
+impl RenderOnce for Menu {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id.clone();
+        let props = self.props;
+        let kept = Kept::of(&id, props.default_open, window, cx);
+        let menu_kept =
+            window.use_keyed_state((id.clone(), "menu"), cx, |_, _| MenuKept::default());
+        let changer = Changer::new(&kept, props.open, self.on_open_change.clone());
+        let shown = changer.shown(cx);
+        let trigger_focus = focus_handle(&(id.clone(), "trigger").into(), window, cx);
+        let content = focus_handle(&(id.clone(), "content").into(), window, cx);
+
+        let on_escape = {
+            let changer = changer.clone();
+            Rc::new(
+                move |_: &mut EscapeKey, window: &mut Window, cx: &mut App| {
+                    changer.change(false, window, cx);
+                    true
+                },
+            )
+        };
+        let change = follow(&kept, shown, on_escape, window, cx);
+        let menu = Rc::new(MenuCx {
+            id: id.clone(),
+            changer: changer.clone(),
+            kept: menu_kept.clone(),
+            content: content.clone(),
+            foot: props.descriptions == Descriptions::Foot,
+            closing: !shown,
+            entries: RefCell::new(Vec::new()),
+        });
+        match change {
+            Change::Opened => {
+                menu_kept.update(cx, |kept, _| kept.restore = None);
+                // The menu takes focus as it opens; opened from the keyboard, its first item.
+                let by_keyboard = window.last_input_was_keyboard();
+                let menu = menu.clone();
+                after_frame(window, cx, move |window, cx| {
+                    menu.content.focus(window, cx);
+                    if by_keyboard {
+                        menu.highlight_first(window, cx);
+                    }
+                });
+            }
+            Change::Shut => {
+                // A press outside keeps focus where it went; otherwise it is given back once the menu has gone.
+                let restore = (!kept.read(cx).interacted_outside).then(|| window.focused(cx));
+                menu_kept.update(cx, |kept, _| {
+                    kept.restore = restore;
+                    kept.search.clear();
+                });
+            }
+            Change::Same => {}
+        }
+
+        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        if !pop.shown
+            && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
+        {
+            // Gone: focus goes back to its button, unless it was put somewhere since, as into another menu.
+            let now = window.focused(cx);
+            let since = now.is_some() && now != was;
+            let wanted = self.return_focus.as_ref().is_none_or(|wanted| wanted(cx));
+            if !since && wanted && kept.read(cx).trigger_tracks {
+                let trigger = trigger_focus.clone();
+                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+            }
+        }
+
+        let layer = kept.read(cx).layer.clone();
+        if let Some(layer) = &layer {
+            let (outside_changer, anchor) = (changer.clone(), kept.read(cx).anchor.clone());
+            layer.on_outside(Rc::new(move |at, window, cx| {
+                let mut outside = Outside::new(at);
+                // Its button opens and shuts it: pressed as the menu goes, it opens it again.
+                if anchor.get().is_some_and(|anchor| anchor.contains(&at)) {
+                    outside.prevent_default();
+                }
+                if !outside.default_prevented() {
+                    outside_changer
+                        .kept
+                        .update(cx, |kept, _| kept.interacted_outside = true);
+                    outside_changer.change(false, window, cx);
+                }
+            }));
+            let changer = changer.clone();
+            layer.on_close(
+                Rc::new(move |window, cx| changer.change(false, window, cx)),
+                cx,
+            );
+        }
+
+        let (anchor, placed, hovered, pressed) = {
+            let kept = kept.read(cx);
+            (
+                kept.anchor.clone(),
+                kept.placed.clone(),
+                kept.hovered.clone(),
+                kept.pressed.clone(),
+            )
+        };
+        let (trigger, tracks) = (self.trigger)(Opening {
+            popup: Some(HasPopup::Menu),
+            expanded: Some(shown),
+            description: None,
+            focus: trigger_focus.clone(),
+        });
+        kept.update(cx, |kept, _| kept.trigger_tracks = tracks);
+        let trigger = Trigger::new(trigger, anchor.clone())
+            .kept(hovered, pressed)
+            .on_press({
+                let changer = changer.clone();
+                move |event, window, cx| {
+                    if !event.modifiers.control {
+                        let next = !changer.shown(cx);
+                        changer.change(next, window, cx);
+                    }
+                }
+            })
+            .on_key_down({
+                let changer = changer.clone();
+                move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.modifiers.modified() {
+                        return;
+                    }
+                    match key.key.as_str() {
+                        "enter" | "space" => {
+                            let next = !changer.shown(cx);
+                            changer.change(next, window, cx);
+                        }
+                        "down" => changer.change(true, window, cx),
+                        _ => return,
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+
+        let panel = pop.shown.then(|| {
+            let theme = cx.theme().tokens;
+            let viewport = window.viewport_size();
+            let available = placed.get().map(|placed| placed.available);
+            let max_width =
+                (viewport.width - px(16.)).min(available.map_or(viewport.width, |a| a.width));
+            let mut content_div = div()
+                .id((id.clone(), "content"))
+                .role(Role::Menu)
+                .aria_label(props.label.clone())
+                .when_some(props.note.clone(), |menu, note| menu.aria_description(note))
+                .track_focus(&content)
+                .root_type(cx.theme())
+                .flex()
+                .flex_col()
+                .min_w(px(200.))
+                .max_w(max_width)
+                .when_some(available, |menu, available| menu.max_h(available.height))
+                .overflow_y_scroll()
+                .p(px(5.))
+                .bg(colour(theme.paper))
+                .border_1()
+                .border_color(colour(theme.line_2))
+                .rounded(px(tokens::R_LG))
+                .shadow(shadows(theme.lift_pop))
+                .opacity(pop.opacity)
+                .when_some(props.width, |menu, width| menu.w(px(width)))
+                .on_key_down({
+                    let menu = menu.clone();
+                    move |event: &KeyDownEvent, window, cx| menu.key(event, window, cx)
+                })
+                .children(self.children)
+                .when(menu.foot, |content| content.child(Said))
+                .when_some(props.note.clone(), |content, note| {
+                    content.child(
+                        div()
+                            .mt(px(4.))
+                            .mx(px(-5.))
+                            .px(px(13.))
+                            .pt(px(8.))
+                            .pb(px(4.))
+                            .border_t_1()
+                            .border_color(colour(theme.line))
+                            .text_size(px(11.))
+                            .line_height(Line::Times(1.45))
+                            .text_color(colour(theme.t_3))
+                            .child(note),
+                    )
+                });
+            content_div.style().refine(&self.style);
+            Anchored::new(
+                anchor,
+                Placing::new(props.placement, props.align),
+                Provide::new(menu.clone(), content_div.observe()),
+            )
+            .scale(pop.scale)
+            .placed(placed)
+            .layer(layer)
+            .inert(!shown)
+            .into_any_element()
+        });
+
+        WithOverlay::new(trigger, panel, tokens::Z_POPOVER)
+    }
+}
+
+/// The highlighted item's description, at the foot of a menu of one-line rows: drawn after the items, which say it.
+#[derive(IntoElement)]
+struct Said;
+
+impl RenderOnce for Said {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(menu) = provided::<MenuCx>() else {
+            return div().into_any_element();
+        };
+        let said = menu
+            .entries
+            .borrow()
+            .iter()
+            .find(|entry| entry.focus.is_focused(window))
+            .and_then(|entry| entry.description.clone());
+        let theme = cx.theme().tokens;
+        match said {
+            None => div().into_any_element(),
+            Some(said) => div()
+                .mt(px(4.))
+                .mx(px(-5.))
+                .px(px(13.))
+                .pt(px(7.))
+                .pb(px(5.))
+                .border_t_1()
+                .border_color(colour(theme.line))
+                .text_size(px(11.))
+                .line_height(Line::Times(1.45))
+                .text_color(colour(theme.t_3))
+                .child(said)
+                .into_any_element(),
+        }
+    }
+}
+
+// ---- Items ----
+
+/// What every kind of item has.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ItemProps {
+    /// Quieter text after the label: a count, a short note.
+    pub hint: Option<SharedString>,
+    /// A second line under the label, or at the menu's foot: read as the item's description.
+    pub description: Option<SharedString>,
+    pub kbd: Option<SharedString>,
+    pub disabled: bool,
+    /// Picking it leaves the menu open, for choices you may change twice.
+    pub keep_open: bool,
+}
+
+/// An item's tone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MenuTone {
+    #[default]
+    Default,
+    /// It ends or throws away something.
+    Danger,
+}
+
+/// What kind of item a row is, and what picking it does.
+enum ItemKind {
+    Command {
+        on_select: Option<On<MenuPick>>,
+    },
+    Radio {
+        value: SharedString,
+    },
+    Checkbox {
+        checked: bool,
+        on_checked_change: Option<On<bool>>,
+    },
+}
+
+/// The look of a row, worked out once for every kind.
+struct Row {
+    label: AnyElement,
+    label_text: SharedString,
+    props: ItemProps,
+    lead: Option<AnyElement>,
+    tone: MenuTone,
+    quiet: bool,
+    kind: ItemKind,
+}
+
+/// The described words a screen reader hears after the name: the description, then the hint.
+fn described(props: &ItemProps) -> Option<SharedString> {
+    let parts: Vec<&str> = [props.description.as_deref(), props.hint.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(" ").into())
+}
+
+/// A command in a menu: `MenuItem::new("Copy link").on_select(|pick, window, cx| …)`.
+#[derive(IntoElement)]
+pub struct MenuItem {
+    label: SharedString,
+    props: ItemProps,
+    icon: Option<IconName>,
+    lead: Option<AnyElement>,
+    tone: MenuTone,
+    quiet: bool,
+    on_select: Option<On<MenuPick>>,
+}
+
+impl MenuItem {
+    pub fn new(label: impl Into<SharedString>) -> MenuItem {
+        MenuItem {
+            label: label.into(),
+            props: ItemProps::default(),
+            icon: None,
+            lead: None,
+            tone: MenuTone::Default,
+            quiet: false,
+            on_select: None,
+        }
+    }
+
+    pub fn props(mut self, props: ItemProps) -> MenuItem {
+        self.props = props;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> MenuItem {
+        self.props.hint = Some(hint.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> MenuItem {
+        self.props.description = Some(description.into());
+        self
+    }
+
+    pub fn kbd(mut self, kbd: impl Into<SharedString>) -> MenuItem {
+        self.props.kbd = Some(kbd.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> MenuItem {
+        self.props.disabled = disabled;
+        self
+    }
+
+    pub fn keep_open(mut self, keep_open: bool) -> MenuItem {
+        self.props.keep_open = keep_open;
+        self
+    }
+
+    pub fn icon(mut self, icon: IconName) -> MenuItem {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// Something before the label in place of an icon, like a project's mark.
+    pub fn lead(mut self, lead: impl IntoElement) -> MenuItem {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    pub fn tone(mut self, tone: MenuTone) -> MenuItem {
+        self.tone = tone;
+        self
+    }
+
+    /// With danger: grey like the items round it until it is highlighted, then red.
+    pub fn quiet(mut self, quiet: bool) -> MenuItem {
+        self.quiet = quiet;
+        self
+    }
+
+    pub fn on_select(mut self, on: impl Fn(MenuPick, &mut Window, &mut App) + 'static) -> MenuItem {
+        self.on_select = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for MenuItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let lead = self.lead.or_else(|| {
+            self.icon
+                .map(|icon| Icon::new(icon).size(13.).into_any_element())
+        });
+        row(
+            Row {
+                label: self.label.clone().into_any_element(),
+                label_text: self.label,
+                props: self.props,
+                lead,
+                tone: self.tone,
+                quiet: self.quiet,
+                kind: ItemKind::Command {
+                    on_select: self.on_select,
+                },
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+/// What a radio group gives its choices.
+struct RadioCx {
+    value: SharedString,
+    on_change: Option<On<SharedString>>,
+}
+
+/// A set of choices where one is current, under a small heading that is also its name.
+#[derive(IntoElement)]
+pub struct MenuRadioGroup {
+    label: SharedString,
+    value: SharedString,
+    on_change: Option<On<SharedString>>,
+    children: Vec<AnyElement>,
+}
+
+impl MenuRadioGroup {
+    pub fn new(label: impl Into<SharedString>, value: impl Into<SharedString>) -> MenuRadioGroup {
+        MenuRadioGroup {
+            label: label.into(),
+            value: value.into(),
+            on_change: None,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn on_change(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> MenuRadioGroup {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+}
+
+impl ParentElement for MenuRadioGroup {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for MenuRadioGroup {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let radio = Rc::new(RadioCx {
+            value: self.value,
+            on_change: self.on_change,
+        });
+        group(
+            self.label,
+            Provide::new(radio, div().flex().flex_col().children(self.children)),
+            cx,
+        )
+    }
+}
+
+/// One choice in a [`MenuRadioGroup`]; the current one carries a check.
+#[derive(IntoElement)]
+pub struct MenuRadioItem {
+    value: SharedString,
+    label: SharedString,
+    props: ItemProps,
+    lead: Option<AnyElement>,
+}
+
+impl MenuRadioItem {
+    pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> MenuRadioItem {
+        MenuRadioItem {
+            value: value.into(),
+            label: label.into(),
+            props: ItemProps::default(),
+            lead: None,
+        }
+    }
+
+    pub fn props(mut self, props: ItemProps) -> MenuRadioItem {
+        self.props = props;
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> MenuRadioItem {
+        self.props.hint = Some(hint.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> MenuRadioItem {
+        self.props.description = Some(description.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> MenuRadioItem {
+        self.props.disabled = disabled;
+        self
+    }
+
+    pub fn keep_open(mut self, keep_open: bool) -> MenuRadioItem {
+        self.props.keep_open = keep_open;
+        self
+    }
+
+    /// Something before the label, like a lab's mark.
+    pub fn lead(mut self, lead: impl IntoElement) -> MenuRadioItem {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for MenuRadioItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        row(
+            Row {
+                label: self.label.clone().into_any_element(),
+                label_text: self.label,
+                props: self.props,
+                lead: self.lead,
+                tone: MenuTone::Default,
+                quiet: false,
+                kind: ItemKind::Radio { value: self.value },
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+/// A choice that is on or off by itself, among others that may be on too; it carries a check while on.
+#[derive(IntoElement)]
+pub struct MenuCheckboxItem {
+    label: SharedString,
+    checked: bool,
+    props: ItemProps,
+    on_checked_change: Option<On<bool>>,
+}
+
+impl MenuCheckboxItem {
+    pub fn new(label: impl Into<SharedString>, checked: bool) -> MenuCheckboxItem {
+        MenuCheckboxItem {
+            label: label.into(),
+            checked,
+            props: ItemProps::default(),
+            on_checked_change: None,
+        }
+    }
+
+    pub fn props(mut self, props: ItemProps) -> MenuCheckboxItem {
+        self.props = props;
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> MenuCheckboxItem {
+        self.props.description = Some(description.into());
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> MenuCheckboxItem {
+        self.props.hint = Some(hint.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> MenuCheckboxItem {
+        self.props.disabled = disabled;
+        self
+    }
+
+    pub fn keep_open(mut self, keep_open: bool) -> MenuCheckboxItem {
+        self.props.keep_open = keep_open;
+        self
+    }
+
+    pub fn on_checked_change(
+        mut self,
+        on: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> MenuCheckboxItem {
+        self.on_checked_change = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for MenuCheckboxItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        row(
+            Row {
+                label: self.label.clone().into_any_element(),
+                label_text: self.label,
+                props: self.props,
+                lead: None,
+                tone: MenuTone::Default,
+                quiet: false,
+                kind: ItemKind::Checkbox {
+                    checked: self.checked,
+                    on_checked_change: self.on_checked_change,
+                },
+            },
+            window,
+            cx,
+        )
+    }
+}
+
+/// What picking a row does, by its kind, with the pick it was.
+fn picked(
+    kind: &ItemKind,
+    radio: Option<&RadioCx>,
+    pick: MenuPick,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match kind {
+        ItemKind::Command { on_select } => {
+            if let Some(on) = on_select {
+                on(pick, window, cx);
+            }
+        }
+        ItemKind::Radio { value } => {
+            if let Some(on) = radio.and_then(|radio| radio.on_change.clone()) {
+                on(value.clone(), window, cx);
+            }
+        }
+        ItemKind::Checkbox {
+            checked,
+            on_checked_change,
+        } => {
+            if let Some(on) = on_checked_change {
+                on(!checked, window, cx);
+            }
+        }
+    }
+}
+
+/// Draws a row of any kind: `.item` and its parts.
+fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
+    let Some(menu) = provided::<MenuCx>() else {
+        return row.label;
+    };
+    let radio = provided::<RadioCx>();
+    let theme = cx.theme().tokens;
+    let props = row.props.clone();
+    let foot = menu.foot;
+    let tall = props.description.is_some() && !foot;
+    let (id, focus) = menu.enter(
+        row.label_text.clone(),
+        props.disabled,
+        props.description.clone(),
+        window,
+        cx,
+    );
+    let checked = match &row.kind {
+        ItemKind::Radio { value } => {
+            Some(radio.as_ref().is_some_and(|radio| radio.value == *value))
+        }
+        ItemKind::Checkbox { checked, .. } => Some(*checked),
+        ItemKind::Command { .. } => None,
+    };
+    let forced = forced::take(Kind::new("div").role(match checked {
+        None => "menuitem",
+        Some(_) if matches!(row.kind, ItemKind::Radio { .. }) => "menuitemradio",
+        Some(_) => "menuitemcheckbox",
+    }));
+    let pointer = Pointer::read(&id, &focus, forced, window, cx);
+    let highlighted = focus.is_focused(window) || forced.focus;
+    let disabled = props.disabled;
+    let ink = match (disabled, row.tone, row.quiet, highlighted) {
+        (true, _, _, _) => theme.t_4,
+        (false, MenuTone::Danger, false, _) | (false, MenuTone::Danger, true, true) => theme.danger,
+        (false, MenuTone::Danger, true, false) => theme.t_2,
+        (false, MenuTone::Default, _, _) => theme.t_1,
+    };
+    let background = match (pointer.held && !disabled, highlighted || pointer.hovered) {
+        (true, _) => Some(theme.pressed_paper),
+        (false, true) => Some(theme.hover_paper),
+        (false, false) => None,
+    };
+    let lead_ink = match (disabled, row.tone) {
+        (true, _) => theme.t_4,
+        (false, MenuTone::Danger) if !row.quiet || highlighted => theme.danger,
+        _ => theme.t_3,
+    };
+
+    let kind = Rc::new(row.kind);
+    let keep_open = props.keep_open;
+    let label = div()
+        .flex_1()
+        .min_w(px(0.))
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .child(row.label);
+    let parts = match (props.description.clone(), tall) {
+        (Some(description), true) => div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(label.flex_none())
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .line_height(Line::Times(1.4))
+                    .text_color(colour(theme.t_3))
+                    .child(description),
+            )
+            .into_any_element(),
+        _ => label.into_any_element(),
+    };
+
+    let mut item = div()
+        .id(id.clone())
+        .role(match &*kind {
+            ItemKind::Command { .. } => Role::MenuItem,
+            ItemKind::Radio { .. } => Role::MenuItemRadio,
+            ItemKind::Checkbox { .. } => Role::MenuItemCheckBox,
+        })
+        .aria_label(row.label_text.clone())
+        .when_some(described(&props), |item, described| {
+            item.aria_description(described)
+        })
+        .when_some(checked, |item, checked| {
+            item.aria_toggled(match checked {
+                true => accesskit::Toggled::True,
+                false => accesskit::Toggled::False,
+            })
+        })
+        .track_focus(&focus)
+        .relative()
+        .flex()
+        .gap(px(8.))
+        .px(px(9.))
+        .rounded(px(6.))
+        .text_size(px(12.5))
+        .text_color(colour(ink))
+        .when(checked == Some(true), |item| {
+            item.font_weight(gpui_kit::FontWeight(550.))
+        })
+        .map(|item| match tall {
+            true => item.min_h(px(30.)).py(px(7.)).items_start(),
+            false => item.h(px(30.)).items_center(),
+        })
+        .when_some(background, |item, background| item.bg(colour(background)))
+        .when(pointer.focus_visible && highlighted, |item| {
+            item.shadow(vec![edge(1.5, colour(theme.signal))])
+        })
+        .when_some(row.lead, |item, lead| {
+            item.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .when(tall, |lead| lead.mt(px(2.)))
+                    .text_color(colour(lead_ink))
+                    .child(lead),
+            )
+        })
+        .child(parts)
+        .when_some(props.hint.clone(), |item, hint| {
+            item.child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.))
+                    .font_weight(gpui_kit::FontWeight::NORMAL)
+                    .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
+                    .child(hint),
+            )
+        })
+        .when_some(props.kbd.clone(), |item, kbd| item.child(Kbd::new(kbd)))
+        .when(checked.is_some(), |item| {
+            item.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .w(px(12.))
+                    .when(tall, |check| check.mt(px(2.)))
+                    .text_color(colour(if disabled { theme.t_4 } else { theme.t_1 }))
+                    .when(checked == Some(true), |check| {
+                        check.child(Icon::new(IconName::Check).size(12.))
+                    }),
+            )
+        });
+    if !menu.closing {
+        item = Pointer::track(&id, item, window, cx);
+        let (moving, leaving) = (menu.clone(), menu.clone());
+        let focus_move = focus.clone();
+        item = item
+            // The pointer moving over an item highlights it; over a disabled one, the menu itself.
+            .on_mouse_move(move |_, window, cx| match disabled {
+                false if !focus_move.is_focused(window) => focus_move.focus(window, cx),
+                true if !moving.content.is_focused(window) => moving.content.focus(window, cx),
+                _ => {}
+            })
+            .on_hover({
+                let focus = focus.clone();
+                move |hovered, window, cx| {
+                    if !*hovered && focus.is_focused(window) {
+                        leaving.content.focus(window, cx);
+                    }
+                }
+            });
+        if !disabled {
+            let (menu_up, kind_up, radio_up) = (menu.clone(), kind.clone(), radio.clone());
+            let (menu_key, kind_key, radio_key) = (menu.clone(), kind.clone(), radio.clone());
+            item = item
+                .on_mouse_up(MouseButton::Left, move |event, window, cx| {
+                    let pick = MenuPick {
+                        apart: held_apart(&event.modifiers),
+                    };
+                    picked(&kind_up, radio_up.as_deref(), pick, window, cx);
+                    menu_up.pick(keep_open, window, cx);
+                    cx.stop_propagation();
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    let space = key.key == "space";
+                    if !(key.key == "enter" || space) || (space && menu_key.typing_ahead(cx)) {
+                        return;
+                    }
+                    let pick = MenuPick {
+                        apart: held_apart(&key.modifiers),
+                    };
+                    picked(&kind_key, radio_key.as_deref(), pick, window, cx);
+                    menu_key.pick(keep_open, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                });
+        }
+    }
+    item.aria(Aria {
+        disabled,
+        ..Aria::default()
+    })
+    .observe()
+    .into_any_element()
+}
+
+/// The small heading over a group: `font: 500 10.5px/1 var(--mono)`, spaced and in capitals.
+fn heading(label: &SharedString, cx: &App) -> impl IntoElement {
+    let theme = cx.theme().tokens;
+    div()
+        .px(px(9.))
+        .pt(px(7.))
+        .pb(px(6.))
+        .type_style(Type::new(500., 10.5, Line::Times(1.), Family::Mono))
+        .tracking(Tracking::Em(0.06))
+        .text_color(colour(theme.t_3))
+        .child(Case::Upper.of(label))
+}
+
+/// A group of items under its heading, named by it.
+fn group(label: SharedString, children: impl IntoElement, cx: &App) -> AnyElement {
+    let id: ElementId = (ElementId::from("menu-group"), label.clone()).into();
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(label.clone())
+        .flex()
+        .flex_col()
+        .child(heading(&label, cx))
+        .child(children)
+        .observe()
+        .into_any_element()
+}
+
+/// Items that belong together, under a small heading.
+#[derive(IntoElement)]
+pub struct MenuGroup {
+    label: SharedString,
+    children: Vec<AnyElement>,
+}
+
+impl MenuGroup {
+    pub fn new(label: impl Into<SharedString>) -> MenuGroup {
+        MenuGroup {
+            label: label.into(),
+            children: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for MenuGroup {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for MenuGroup {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        group(
+            self.label,
+            div().flex().flex_col().children(self.children),
+            cx,
+        )
+    }
+}
+
+/// A hairline between items, out to the menu's edges.
+#[derive(IntoElement, Default)]
+pub struct MenuSeparator;
+
+impl MenuSeparator {
+    pub fn new() -> MenuSeparator {
+        MenuSeparator
+    }
+}
+
+impl RenderOnce for MenuSeparator {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .h(px(1.))
+            .my(px(4.))
+            .mx(px(-5.))
+            .flex_none()
+            .bg(colour(cx.theme().tokens.line))
+    }
+}
+
+// ---- Settings changed in place ----
+
+/// One of a setting's choices.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuSegment {
+    pub value: SharedString,
+    pub label: SharedString,
+    /// What choosing it means: said as the menu says its items' descriptions.
+    #[serde(default)]
+    pub description: Option<SharedString>,
+}
+
+/// A setting's few choices side by side, as Segmented draws them, changed in place: each is a menu item the arrows
+/// reach as any other, and choosing one keeps the menu open.
+#[derive(IntoElement)]
+pub struct MenuSegments {
+    label: SharedString,
+    value: SharedString,
+    options: Vec<MenuSegment>,
+    on_change: Option<On<SharedString>>,
+}
+
+impl MenuSegments {
+    pub fn new(
+        label: impl Into<SharedString>,
+        value: impl Into<SharedString>,
+        options: Vec<MenuSegment>,
+    ) -> MenuSegments {
+        MenuSegments {
+            label: label.into(),
+            value: value.into(),
+            options,
+            on_change: None,
+        }
+    }
+
+    pub fn on_change(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> MenuSegments {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for MenuSegments {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme().tokens;
+        let Some(menu) = provided::<MenuCx>() else {
+            return div().into_any_element();
+        };
+        let group_id: ElementId = (menu.id.clone(), format!("segments-{}", self.label)).into();
+        let options = self.options.into_iter().map(|option| {
+            let (id, focus) = menu.enter(
+                option.label.clone(),
+                false,
+                option.description.clone(),
+                window,
+                cx,
+            );
+            let checked = option.value == self.value;
+            let forced = forced::take(Kind::new("div").role("menuitemradio"));
+            let pointer = Pointer::read(&id, &focus, forced, window, cx);
+            let highlighted = focus.is_focused(window) || forced.focus;
+            let mut segment = div()
+                .id(id.clone())
+                .role(Role::MenuItemRadio)
+                .aria_label(option.label.clone())
+                .when_some(option.description.clone(), |segment, description| {
+                    segment.aria_description(description)
+                })
+                .aria_toggled(match checked {
+                    true => accesskit::Toggled::True,
+                    false => accesskit::Toggled::False,
+                })
+                .track_focus(&focus)
+                .flex()
+                .flex_1()
+                .min_w(px(0.))
+                .items_center()
+                .justify_center()
+                .h(px(24.))
+                .px(px(9.))
+                .rounded(px(6.))
+                .text_size(px(11.5))
+                .whitespace_nowrap()
+                .map(
+                    |segment| match (checked, highlighted || pointer.hovered, pointer.held) {
+                        (true, _, _) => segment
+                            .bg(colour(theme.segment_on))
+                            .text_color(colour(theme.t_1))
+                            .font_weight(gpui_kit::FontWeight(550.))
+                            .shadow({
+                                let mut lift = shadows(theme.lift);
+                                if pointer.focus_visible && highlighted {
+                                    lift.push(edge(1.5, colour(theme.signal)));
+                                }
+                                lift
+                            }),
+                        (false, _, true) | (false, true, _) => segment
+                            .bg(colour(theme.pressed_paper))
+                            .text_color(colour(theme.t_1))
+                            .when(pointer.focus_visible && highlighted, |segment| {
+                                segment.shadow(vec![edge(1.5, colour(theme.signal))])
+                            }),
+                        (false, false, false) => segment.text_color(colour(theme.t_3)),
+                    },
+                )
+                .child(option.label.clone());
+            if !menu.closing {
+                segment = Pointer::track(&id, segment, window, cx);
+                let (on_up, on_key) = (self.on_change.clone(), self.on_change.clone());
+                let (value_up, value_key) = (option.value.clone(), option.value.clone());
+                let focus_move = focus.clone();
+                segment = segment
+                    .on_mouse_move(move |_, window, cx| {
+                        if !focus_move.is_focused(window) {
+                            focus_move.focus(window, cx);
+                        }
+                    })
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                        if let Some(on) = &on_up {
+                            on(value_up.clone(), window, cx);
+                        }
+                        cx.stop_propagation();
+                    })
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            if let Some(on) = &on_key {
+                                on(value_key.clone(), window, cx);
+                            }
+                            cx.stop_propagation();
+                        }
+                    });
+            }
+            segment.observe().into_any_element()
+        });
+        let options: Vec<AnyElement> = options.collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(9.))
+            .pt(px(6.))
+            .pb(px(7.))
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .text_color(colour(theme.t_1))
+                    .child(self.label.clone()),
+            )
+            .child(
+                div()
+                    .id(group_id)
+                    .role(Role::Group)
+                    .aria_label(self.label)
+                    .relative()
+                    .flex()
+                    .gap(px(2.))
+                    .p(px(2.))
+                    .rounded(px(8.))
+                    .bg(colour(theme.segment_track))
+                    .children(options)
+                    .observe(),
+            )
+            .into_any_element()
+    }
+}
+
+/// A setting that is on or off, taking effect at once, drawn as a switch at the row's end; the menu stays open.
+#[derive(IntoElement)]
+pub struct MenuSwitchItem {
+    label: SharedString,
+    checked: bool,
+    note: Option<SharedString>,
+    description: Option<SharedString>,
+    held: bool,
+    disabled: bool,
+    on_checked_change: Option<On<bool>>,
+    on_held: Option<On<MenuPick>>,
+}
+
+impl MenuSwitchItem {
+    pub fn new(label: impl Into<SharedString>, checked: bool) -> MenuSwitchItem {
+        MenuSwitchItem {
+            label: label.into(),
+            checked,
+            note: None,
+            description: None,
+            held: false,
+            disabled: false,
+            on_checked_change: None,
+            on_held: None,
+        }
+    }
+
+    /// A line under the label that always shows, such as what holds it on.
+    pub fn note(mut self, note: impl Into<SharedString>) -> MenuSwitchItem {
+        self.note = Some(note.into());
+        self
+    }
+
+    pub fn description(mut self, description: impl Into<SharedString>) -> MenuSwitchItem {
+        self.description = Some(description.into());
+        self
+    }
+
+    /// Held on by something above it, as a project's rule holds a task's.
+    pub fn held(mut self, held: bool) -> MenuSwitchItem {
+        self.held = held;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> MenuSwitchItem {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn on_checked_change(
+        mut self,
+        on: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> MenuSwitchItem {
+        self.on_checked_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Where it is held, what holds it opens instead, and the menu shuts.
+    pub fn on_held(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> MenuSwitchItem {
+        self.on_held = Some(Rc::new(move |_, window, cx| on(window, cx)));
+        self
+    }
+}
+
+impl RenderOnce for MenuSwitchItem {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Some(menu) = provided::<MenuCx>() else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme().tokens;
+        let on = self.checked || self.held;
+        let opens = self.held && self.on_held.is_some();
+        let disabled = self.disabled || (self.held && !opens);
+        let foot = menu.foot;
+        let tall = self.note.is_some() || (self.description.is_some() && !foot);
+        let props = ItemProps {
+            hint: self.note.clone(),
+            description: self.description.clone(),
+            kbd: None,
+            disabled,
+            keep_open: !opens,
+        };
+        let (id, focus) = menu.enter(
+            self.label.clone(),
+            disabled,
+            self.description.clone(),
+            window,
+            cx,
+        );
+        let forced = forced::take(Kind::new("div").role("menuitemcheckbox"));
+        let pointer = Pointer::read(&id, &focus, forced, window, cx);
+        let highlighted = focus.is_focused(window) || forced.focus;
+        let knob = eased_number_over(
+            (id.clone(), "knob"),
+            if on { 12. } else { 0. },
+            tokens::SLIDE,
+            tokens::EASE_SLIDE,
+            window,
+            cx,
+        );
+        let track = div()
+            .relative()
+            .flex_none()
+            .w(px(30.))
+            .h(px(18.))
+            .rounded(px(99.))
+            .when(tall, |track| track.mt(px(1.)))
+            .bg(colour(if on { theme.ink_fill } else { theme.line_2 }))
+            .when(self.held, |track| track.opacity(0.45))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(2. + knob))
+                    .size(px(14.))
+                    .rounded(px(99.))
+                    .bg(colour(if on { theme.on_ink } else { theme.knob_off }))
+                    .shadow(vec![gpui_kit::BoxShadow {
+                        color: Hsla::from(gpui_kit::Rgba {
+                            r: 20. / 255.,
+                            g: 20. / 255.,
+                            b: 28. / 255.,
+                            a: 0.22,
+                        }),
+                        offset: point(px(0.), px(1.)),
+                        blur_radius: px(1.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }]),
+            );
+        let text = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(self.label.clone()),
+            )
+            .when_some(self.note.clone(), |text, note| {
+                text.child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(Line::Times(1.4))
+                        .text_color(colour(theme.t_3))
+                        .child(note),
+                )
+            })
+            .when_some(
+                self.description.clone().filter(|_| !foot),
+                |text, description| {
+                    text.child(
+                        div()
+                            .text_size(px(11.5))
+                            .line_height(Line::Times(1.4))
+                            .text_color(colour(theme.t_3))
+                            .child(description),
+                    )
+                },
+            );
+        let background = match (pointer.held && !disabled, highlighted || pointer.hovered) {
+            (true, _) => Some(theme.pressed_paper),
+            (false, true) => Some(theme.hover_paper),
+            (false, false) => None,
+        };
+        let mut item = div()
+            .id(id.clone())
+            .role(if opens {
+                Role::MenuItem
+            } else {
+                Role::MenuItemCheckBox
+            })
+            .aria_label(self.label.clone())
+            .when_some(described(&props), |item, described| {
+                item.aria_description(described)
+            })
+            .when(!opens, |item| {
+                item.aria_toggled(match on {
+                    true => accesskit::Toggled::True,
+                    false => accesskit::Toggled::False,
+                })
+            })
+            .track_focus(&focus)
+            .flex()
+            .gap(px(12.))
+            .px(px(9.))
+            .rounded(px(6.))
+            .text_size(px(12.5))
+            .text_color(colour(if disabled { theme.t_4 } else { theme.t_1 }))
+            .map(|item| match tall {
+                true => item.min_h(px(30.)).py(px(7.)).items_start(),
+                false => item.h(px(30.)).items_center(),
+            })
+            .when_some(background, |item, background| item.bg(colour(background)))
+            .when(pointer.focus_visible && highlighted, |item| {
+                item.shadow(vec![edge(1.5, colour(theme.signal))])
+            })
+            .child(text)
+            .child(track);
+        if !menu.closing {
+            item = Pointer::track(&id, item, window, cx);
+            let focus_move = focus.clone();
+            let moving = menu.clone();
+            item = item.on_mouse_move(move |_, window, cx| match disabled {
+                false if !focus_move.is_focused(window) => focus_move.focus(window, cx),
+                true if !moving.content.is_focused(window) => moving.content.focus(window, cx),
+                _ => {}
+            });
+            if !disabled {
+                let kind = Rc::new(match self.on_held.clone().filter(|_| opens) {
+                    Some(on_held) => ItemKind::Command {
+                        on_select: Some(on_held),
+                    },
+                    None => ItemKind::Checkbox {
+                        checked: on,
+                        on_checked_change: self.on_checked_change.clone(),
+                    },
+                });
+                let keep_open = !opens;
+                let (menu_up, kind_up) = (menu.clone(), kind.clone());
+                let (menu_key, kind_key) = (menu.clone(), kind);
+                item = item
+                    .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                        picked(&kind_up, None, MenuPick::default(), window, cx);
+                        menu_up.pick(keep_open, window, cx);
+                        cx.stop_propagation();
+                    })
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        let space = key.key == "space";
+                        if !(key.key == "enter" || space) || (space && menu_key.typing_ahead(cx)) {
+                            return;
+                        }
+                        picked(&kind_key, None, MenuPick::default(), window, cx);
+                        menu_key.pick(keep_open, window, cx);
+                        cx.stop_propagation();
+                    });
+            }
+        }
+        item.aria(Aria {
+            disabled: self.disabled,
+            ..Aria::default()
+        })
+        .observe()
+        .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::SharedString;
+
+    use super::next_match;
+
+    fn texts(words: &[&str]) -> Vec<SharedString> {
+        words
+            .iter()
+            .map(|word| SharedString::from(word.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn typing_goes_to_the_next_item_that_starts_so() {
+        let items = texts(&["Low", "Medium", "High", "Highest", "Max"]);
+        assert_eq!(next_match(&items, "h", None), Some(2));
+        // A letter again steps on to the next it starts.
+        assert_eq!(next_match(&items, "hh", Some(2)), Some(3));
+        assert_eq!(next_match(&items, "hhh", Some(3)), Some(2));
+        // Letters that run on keep to the item they still match.
+        assert_eq!(next_match(&items, "hig", Some(2)), None);
+        assert_eq!(next_match(&items, "highe", Some(2)), Some(3));
+        assert_eq!(next_match(&items, "M", Some(0)), Some(1));
+        assert_eq!(next_match(&items, "m", Some(1)), Some(4));
+        assert_eq!(next_match(&items, "z", Some(1)), None);
+    }
+}

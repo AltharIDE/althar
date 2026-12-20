@@ -1,0 +1,130 @@
+//! What a part gives the parts inside it, as a React context does: a menu its items, a radio group its choices, a
+//! disclosure its trigger and fold. GPUI makes a part's children as it lays it out, so [`Provide`] puts its value where
+//! they find it ([`provided`]) while its child is laid out, prepainted and painted; a part reads it once, as it renders.
+
+use std::{any::Any, cell::RefCell, rc::Rc};
+
+use gpui_kit::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+    LayoutId, Pixels, Window,
+};
+
+thread_local! {
+    /// What is given to the parts being made, the innermost last.
+    static PROVIDED: RefCell<Vec<Rc<dyn Any>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The innermost `T` given to the part being made, if any.
+pub fn provided<T: 'static>() -> Option<Rc<T>> {
+    PROVIDED.with(|provided| {
+        provided
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|value| value.clone().downcast::<T>().ok())
+    })
+}
+
+/// Runs `f` with `value` given to what it makes, however it ends.
+pub fn providing<R>(value: Rc<dyn Any>, f: impl FnOnce() -> R) -> R {
+    struct Off;
+    impl Drop for Off {
+        fn drop(&mut self) {
+            PROVIDED.with(|provided| provided.borrow_mut().pop());
+        }
+    }
+    PROVIDED.with(|provided| provided.borrow_mut().push(value));
+    let _off = Off;
+    f()
+}
+
+/// `child`, laid out as it is, with `value` given to every part made inside it.
+pub struct Provide {
+    value: Rc<dyn Any>,
+    child: AnyElement,
+}
+
+impl Provide {
+    pub fn new<T: 'static>(value: Rc<T>, child: impl IntoElement) -> Provide {
+        Provide {
+            value,
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl Element for Provide {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let child = &mut self.child;
+        (
+            providing(self.value.clone(), || child.request_layout(window, cx)),
+            (),
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        providing(self.value.clone(), || child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        providing(self.value.clone(), || child.paint(window, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::{provided, providing};
+
+    #[test]
+    fn the_innermost_of_a_kind_is_found() {
+        assert!(provided::<u32>().is_none());
+        providing(Rc::new(1u32), || {
+            providing(Rc::new("words"), || {
+                providing(Rc::new(2u32), || {
+                    assert_eq!(*provided::<u32>().unwrap(), 2);
+                    assert_eq!(*provided::<&str>().unwrap(), "words");
+                });
+                assert_eq!(*provided::<u32>().unwrap(), 1);
+            });
+        });
+        assert!(provided::<u32>().is_none());
+    }
+}

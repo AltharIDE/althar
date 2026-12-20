@@ -6,16 +6,31 @@
 //! - [`theme`]: the tokens of the scheme the window shows, as GPUI colours (`styles/tokens.css`, `dark.css`).
 //! - [`fonts`] and [`text`]: the web kit's own font files, and the type every part inherits (`styles/base.css`), set by
 //!   GPUI's own text.
-//! - [`motion`]: an overlay popping open and a part pressed, scaled as they're painted (`--scale-pop`,
-//!   `--scale-press`).
+//! - [`motion`]: the web kit's motion (`lib/motion`): an overlay popping open and a part pressed, scaled as they're
+//!   painted (`--scale-pop`, `--scale-press`), lists that move as a whole, what arrives, goes, resizes or changes shape,
+//!   and text written at a pace, each with its reduced-motion form.
 //! - [`primitives`]: general parts (`packages/ui/src/primitives`).
+//! - [`code`], [`files`], [`qrcodegen`] and [`dom`]: the web kit's helpers (`packages/ui/src/lib`): code coloured as
+//!   Shiki colours it and read as the web reads it, what a file shows as, a QR code, and the DOM helpers that mean
+//!   something to a GPUI window.
 //!
 //! Call [`init`] once, before the first window opens.
 
+pub mod aria;
+pub mod clock;
+pub mod code;
+pub mod control;
+pub mod dom;
+pub mod files;
 pub mod fonts;
+pub mod forced;
+pub mod foundations;
 pub mod motion;
 pub mod observe;
 pub mod primitives;
+pub mod qrcodegen;
+pub mod seal;
+pub mod slot;
 pub mod text;
 pub mod theme;
 

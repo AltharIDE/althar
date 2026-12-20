@@ -15,7 +15,8 @@
  * CSS module read as its class names and an asset imported by URL as its path. Storybook's own CSF tools read each
  * file for its stories' ids, names and order, as its indexer does, and the module's exports give their values. A
  * render or a decorator is called once, outside React, with hooks that answer with their first values, and what it
- * returns is written as the elements it makes: a component a module of the kit exports by that export, and one none
+ * returns is written as the elements it makes: a component a module of the kit exports by that export, with the display
+ * its root has (followed through its first render to the first HTML element and that element's CSS), and one none
  * does, the story's own, with what it renders too.
  *
  * What isn't JSON is written as a placeholder that says what it is, and an object of the demo world as a reference to
@@ -380,6 +381,176 @@ const describe = (type: unknown): { readonly name: string; readonly module?: str
   return { name: 'Unknown' }
 }
 
+/* ---- How a component of the kit sits where it's put ------------------------------------------------------------- */
+
+/** Chromium's `display` for an element of each tag, where it isn't `inline`. */
+const TAG_DISPLAYS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(['button', 'input', 'select', 'textarea', 'meter', 'progress'].map((tag) => [tag, 'inline-block'])),
+  ...Object.fromEntries(
+    [
+      'div',
+      'p',
+      'ul',
+      'ol',
+      'section',
+      'article',
+      'nav',
+      'header',
+      'footer',
+      'main',
+      'aside',
+      'figure',
+      'figcaption',
+      'form',
+      'fieldset',
+      'h1',
+      'h2',
+      'h3',
+      'h4',
+      'h5',
+      'h6',
+      'pre',
+      'blockquote',
+      'dl',
+      'dt',
+      'dd',
+      'hr',
+      'details',
+      'summary',
+      'dialog',
+      'menu',
+      'address',
+      'search',
+    ].map((tag) => [tag, 'block']),
+  ),
+  li: 'list-item',
+  table: 'table',
+}
+
+/** Each CSS module's classes that set `display`, by the class's name: as a rule of the class alone sets it, last wins. */
+const moduleDisplays = new Map<string, ReadonlyMap<string, string>>()
+const displaysOf = (file: string): ReadonlyMap<string, string> => {
+  const known = moduleDisplays.get(file)
+  if (known) return known
+  const displays = new Map<string, string>()
+  moduleDisplays.set(file, displays)
+  let css = ''
+  try {
+    css = readFileSync(join(kit, file), 'utf8')
+  } catch {
+    return displays
+  }
+  // Comments, then every at-rule's block (a query's rules hold only where it matches): what's left is the plain rules.
+  css = css.replace(/\/\*[\s\S]*?\*\//g, '')
+  for (let at = css.search(/@[\w-]+[^{;]*\{/); at !== -1; at = css.search(/@[\w-]+[^{;]*\{/)) {
+    let depth = 0
+    let end = css.indexOf('{', at)
+    for (; end < css.length; end++) {
+      if (css[end] === '{') depth++
+      else if (css[end] === '}' && --depth === 0) break
+    }
+    css = css.slice(0, at) + css.slice(end + 1)
+  }
+  for (const [, selectors = '', body = ''] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const names = selectors
+      .split(',')
+      .map((selector) => /^\s*\.([\w-]+)\s*$/.exec(selector)?.[1])
+      .filter((name): name is string => name !== undefined)
+    if (names.length === 0) continue
+    // `composes: other`: the class has the other's rules first; `from` another file isn't followed here.
+    const composed = /composes:\s*([\w\s-]+?)\s*(?:;|$)/.exec(body)?.[1]
+    const display = [...body.matchAll(/(?:^|;)\s*display:\s*([\w-]+)/g)].at(-1)?.[1]
+    for (const name of names) {
+      const own =
+        display ??
+        composed
+          ?.split(/\s+/)
+          .map((other) => displays.get(other))
+          .findLast(Boolean)
+      if (own) displays.set(name, own)
+    }
+  }
+  return displays
+}
+
+/** An HTML element's `display`: its inline style's, else its classes' (the last that sets one), else its tag's. */
+const hostDisplay = (tag: string, props: Readonly<Record<string, unknown>>): string => {
+  const style = props.style as { display?: unknown } | undefined
+  if (typeof style?.display === 'string') return style.display
+  let display: string | undefined
+  for (const name of typeof props.className === 'string' ? props.className.split(/\s+/) : []) {
+    const [file, className] = name.split('#')
+    const own = file && className ? displaysOf(file).get(className) : undefined
+    if (own) display = own
+  }
+  return display ?? TAG_DISPLAYS[tag] ?? 'inline'
+}
+
+/**
+ * The `display` a component's root has on the web, where the gallery lays it out among what is around it (an
+ * inline-level root lies in a line, as wide as it is; a block's fills its block): it is called as its first render
+ * calls it, through the components it makes (a Radix trigger's `asChild` child, a provider's children), to the first
+ * HTML element it renders. `contents` where it renders nothing of its own (only what floats in a portal), and
+ * undefined where it couldn't be followed.
+ */
+const displayOf = (element: Element, depth = 0): string | undefined => {
+  // Radix nests a trigger some twenty components deep.
+  if (depth > 64) return undefined
+  const { type, props } = element
+  if (typeof type === 'string') return hostDisplay(type, props)
+  const first = (made: unknown): string | undefined => {
+    if (made === null || made === undefined || typeof made === 'boolean') return 'contents'
+    if (typeof made === 'string' || typeof made === 'number') return 'inline'
+    if (Array.isArray(made)) {
+      for (const one of made) {
+        const display = first(one)
+        if (display !== 'contents') return display
+      }
+      return 'contents'
+    }
+    if (typeof made !== 'object') return undefined
+    if ((made as { $$typeof?: symbol }).$$typeof === symbol('portal')) return 'contents'
+    return isElement(made) ? displayOf(made, depth + 1) : undefined
+  }
+  if (typeof type === 'symbol') return first(props.children)
+  const exotic = type as { $$typeof?: symbol; type?: unknown; render?: (props: object, ref: unknown) => unknown; _context?: Context }
+  let call: (() => unknown) | undefined
+  if (typeof type === 'function') {
+    if ((type as { prototype?: { isReactComponent?: object } }).prototype?.isReactComponent) return undefined
+    call = () => (type as (props: object) => unknown)(props)
+  } else if (exotic.$$typeof === symbol('memo')) {
+    return displayOf({ ...element, type: exotic.type }, depth + 1)
+  } else if (exotic.$$typeof === symbol('forward_ref') && exotic.render) {
+    const render = exotic.render
+    call = () => render(props, (props as { ref?: unknown }).ref ?? null)
+  } else if (exotic.$$typeof === symbol('context')) {
+    // A provider: what's inside it reads its value, as it would rendered.
+    const context = type as { _currentValue: unknown }
+    const outer = context._currentValue
+    context._currentValue = props.value
+    try {
+      return first(props.children)
+    } finally {
+      context._currentValue = outer
+    }
+  } else if (exotic.$$typeof === symbol('consumer')) {
+    const children = props.children
+    return typeof children === 'function' ? first((children as (value: unknown) => unknown)(exotic._context?._currentValue)) : undefined
+  }
+  if (!call) return undefined
+  // Rendered aside: what a story is written as doesn't change because its components were followed.
+  const [idsBefore, chanceBefore] = [ids, chance]
+  const rendered = firstRender(call)
+  ;[ids, chance] = [idsBefore, chanceBefore]
+  return 'made' in rendered ? first(rendered.made) : undefined
+}
+
+/** `{ display }` where it was found, for a component's element or a story's component. */
+const displayed = (element: Element): { display?: string } => {
+  const display = displayOf(element)
+  return display === undefined ? {} : { display }
+}
+
 const writeElement = (element: Element, path: string, scope: Scope, ancestors: Set<object>): Json => {
   const props: Record<string, Json> = {}
   for (const [key, value] of sortedEntries(element.props))
@@ -388,6 +559,7 @@ const writeElement = (element: Element, path: string, scope: Scope, ancestors: S
   const { name, module, call } = describe(element.type)
   const written: Record<string, Json> = { $element: name }
   if (module) written.module = module
+  if (module) Object.assign(written, displayed(element))
   if (call) written.local = true
   written.props = props
   if (call && scope.depth < DEPTH) {
@@ -704,6 +876,7 @@ for (const file of storyFiles) {
             name: origin.name,
             module: origin.module ?? null,
             entry: entries.get(component) ?? null,
+            ...displayed({ $$typeof: symbol('transitional.element'), type: component, props: args }),
           }
         : null,
       args: writtenArgs,

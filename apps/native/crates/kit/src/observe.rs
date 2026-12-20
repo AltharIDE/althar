@@ -14,6 +14,12 @@
 #[cfg(feature = "test-support")]
 pub use recording::*;
 
+/// Without the gallery reading, an overlay's layer is nothing to record.
+#[cfg(not(feature = "test-support"))]
+pub fn in_layer<R>(f: impl FnOnce() -> R) -> R {
+    f()
+}
+
 use gpui_kit::base::TestSupportExt;
 
 /// What `.observe()` makes of an element: itself, unless the gallery is reading.
@@ -65,6 +71,8 @@ mod recording {
         pub bounds: Bounds<Pixels>,
         /// Whether any of it shows inside the window and its clip.
         pub visible: bool,
+        /// The overlay it is in, numbered 1, 2, … in the order they are drawn; 0 for the page.
+        pub layer: usize,
     }
 
     #[derive(Default)]
@@ -74,6 +82,19 @@ mod recording {
 
     thread_local! {
         static FRAMES: RefCell<HashMap<u64, Frame>> = RefCell::new(HashMap::new());
+        /// The overlay being laid out now, and how many the frame has drawn so far.
+        static LAYER: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    }
+
+    /// `f`, as an overlay (a popover, a menu, a dialog) lays out what it holds: each part recorded in it is in a layer
+    /// of its own, as the web's overlays are in theirs.
+    pub fn in_layer<R>(f: impl FnOnce() -> R) -> R {
+        let (outer, drawn) = LAYER.get();
+        LAYER.set((drawn + 1, drawn + 1));
+        let result = f();
+        let (_, drawn) = LAYER.get();
+        LAYER.set((outer, drawn));
+        result
     }
 
     fn key(window: &Window) -> u64 {
@@ -82,6 +103,7 @@ mod recording {
 
     /// Forgets what the window drew before: call it before the frame to read.
     pub fn begin_frame(window: &Window) {
+        LAYER.set((0, 0));
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 
@@ -174,8 +196,11 @@ mod recording {
                             id: node_id(id),
                             path,
                             node,
-                            bounds,
+                            // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping
+                            // open) has its box scaled, as a browser's box is under `transform: scale()`.
+                            bounds: window.paint_scale().map_bounds(bounds),
                             visible: false,
+                            layer: LAYER.get().0,
                         });
                         Some(frame.nodes.len() - 1)
                     })

@@ -1,0 +1,10 @@
+// A config with comments.
+{
+  /* the compiler's options */
+  "compilerOptions": {
+    "target": "ES2024", // the newest
+    "strict": true,
+    "paths": { "@/*": ["./src/*"] },
+  },
+  "include": ["src", "tests",],
+}

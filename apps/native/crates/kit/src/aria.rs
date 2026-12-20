@@ -1,0 +1,162 @@
+//! The ARIA states a part says that GPUI's divs can't: `aria-disabled`, `aria-busy`, `aria-live`, `aria-haspopup`,
+//! `aria-current` and the rest a screen reader reads from the web kit's elements. [`AriaExt::aria`] wraps a part's root
+//! without adding a layout node, a hitbox or a node of its own, and only writes these on the node GPUI builds for it,
+//! as gpui-base's `a11y_disabled` writes disabled. It can be called anywhere in the part's chain, which goes on as it
+//! was; `.observe()` comes after it, to record what it wrote.
+
+use gpui_kit::{
+    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
+    InteractiveElement, Interactivity, LayoutId, ParentElement, Pixels, Role,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit,
+};
+
+pub use gpui_kit::accesskit::{AriaCurrent, HasPopup, Live};
+
+/// What a part says of itself beyond its role, name and the states GPUI's divs set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Aria {
+    /// `aria-disabled` (or a native control's `disabled`): it's there, but nothing it does can be done.
+    pub disabled: bool,
+    /// `aria-busy`.
+    pub busy: bool,
+    pub required: bool,
+    pub read_only: bool,
+    /// `aria-invalid`.
+    pub invalid: bool,
+    /// `aria-modal`.
+    pub modal: bool,
+    /// `aria-live`, or what a role implies (a status is polite, an alert assertive).
+    pub live: Option<Live>,
+    pub has_popup: Option<HasPopup>,
+    pub current: Option<AriaCurrent>,
+}
+
+/// A part's root with what it says of itself written on its node: see [`AriaExt::aria`].
+pub struct WithAria<E> {
+    inner: E,
+    aria: Aria,
+}
+
+pub trait AriaExt: Sized {
+    /// Writes `aria` on the node GPUI builds for this part.
+    fn aria(self, aria: Aria) -> WithAria<Self> {
+        WithAria { inner: self, aria }
+    }
+}
+
+impl<E: Element + InteractiveElement> AriaExt for E {}
+
+impl<E: InteractiveElement> InteractiveElement for WithAria<E> {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.inner.interactivity()
+    }
+}
+
+// The part goes on being built as it was, wherever in its chain `aria` is called.
+impl<E: StatefulInteractiveElement> StatefulInteractiveElement for WithAria<E> {}
+
+impl<E: Styled> Styled for WithAria<E> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.inner.style()
+    }
+}
+
+impl<E: ParentElement> ParentElement for WithAria<E> {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.inner.extend(elements);
+    }
+}
+
+impl<E: Element> Element for WithAria<E> {
+    type RequestLayoutState = E::RequestLayoutState;
+    type PrepaintState = E::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        self.inner.id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.inner.source_location()
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.inner.request_layout(id, inspector, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.inner
+            .prepaint(id, inspector, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner
+            .paint(id, inspector, bounds, layout, prepaint, window, cx)
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.inner.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        self.inner.write_a11y_info(node);
+        let aria = &self.aria;
+        if aria.disabled {
+            node.set_disabled();
+        }
+        if aria.busy {
+            node.set_busy();
+        }
+        if aria.required {
+            node.set_required();
+        }
+        if aria.read_only {
+            node.set_read_only();
+        }
+        if aria.invalid {
+            node.set_invalid(accesskit::Invalid::True);
+        }
+        if aria.modal {
+            node.set_modal();
+        }
+        if let Some(live) = aria.live {
+            node.set_live(live);
+        }
+        if let Some(popup) = aria.has_popup {
+            node.set_has_popup(popup);
+        }
+        if let Some(current) = aria.current {
+            node.set_aria_current(current);
+        }
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut gpui_kit::A11ySubtreeBuilder,
+    ) {
+        self.inner.a11y_synthetic_children(prepaint, builder);
+    }
+}

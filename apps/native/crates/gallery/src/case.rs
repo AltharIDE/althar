@@ -21,8 +21,8 @@ use serde_json::Value;
 use crate::roles;
 
 #[derive(Serialize)]
-pub struct Case {
-    pub story: &'static str,
+pub struct Case<'a> {
+    pub story: &'a str,
     pub theme: &'static str,
     pub scale: f32,
     pub viewport: Size,
@@ -167,7 +167,8 @@ fn node_of(
 ) -> Node {
     let mut states = Vec::new();
     match aria["toggled"].as_str() {
-        Some("True") if role == "ToggleButton" => states.push("pressed"),
+        // AccessKit has no toggle button: a button toggled is `aria-pressed`, as a browser says it.
+        Some("True") if role == "ToggleButton" || role == "Button" => states.push("pressed"),
         Some("True") => states.push("checked"),
         Some("Mixed") => states.push("mixed"),
         _ => {}
@@ -229,11 +230,18 @@ fn node_of(
         _ => {}
     }
 
-    let value = aria["value"].as_str().map(collapse).or_else(|| {
-        aria["numeric_value"]
-            .as_f64()
-            .map(|number| number.to_string())
-    });
+    // A field of several lines keeps its lines, as Chromium gives its value.
+    let value = aria["value"]
+        .as_str()
+        .map(|value| match role == "MultilineTextInput" {
+            true => value.to_owned(),
+            false => collapse(value),
+        })
+        .or_else(|| {
+            aria["numeric_value"]
+                .as_f64()
+                .map(|number| number.to_string())
+        });
     Node {
         role: aria_role,
         name,
@@ -244,8 +252,8 @@ fn node_of(
         props,
         bounds: Rect::of(recorded.bounds, root),
         depth,
-        // Overlays come with the components that open them.
-        layer: 0,
+        // The overlay it is in, as the kit's overlays record theirs (`observe::in_layer`).
+        layer: recorded.layer,
     }
 }
 
