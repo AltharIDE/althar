@@ -253,7 +253,7 @@ const features = holdFeatureFlags({
   },
 })
 
-/* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention/attention.ts). */
+/* What the runtime says needs the person, outside the window, and this computer kept awake while work runs (attention/attention.ts). */
 const attention = startAttention({
   preferences,
   workspaceOf: (id) => workspaceKeyOf(id),
@@ -262,6 +262,8 @@ const attention = startAttention({
   workspaceName: (workspaceId) => windows.workspaceName(workspaceId),
   working: (now) => updates.working(now),
   waiting: (count) => edge.waiting(count),
+  flatpak: process.platform === 'linux' && process.env.FLATPAK_ID !== undefined,
+  logs,
   mine: (contents) => windows.mine(contents),
 })
 
