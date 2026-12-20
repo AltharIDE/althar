@@ -560,6 +560,8 @@ pub struct Tooltip {
     id: ElementId,
     trigger: MakeOpener,
     label: SharedString,
+    /// What it shows in place of its label, where the label is more than words: its words are still `label`.
+    content: Option<AnyElement>,
     kbd: Option<SharedString>,
     placement: Placement,
     align: Align,
@@ -579,6 +581,7 @@ impl Tooltip {
             id: id.into(),
             trigger: opener(trigger),
             label: label.into(),
+            content: None,
             kbd: None,
             placement: Placement::Above,
             align: Align::Start,
@@ -592,6 +595,13 @@ impl Tooltip {
     /// What it names has this focus handle of its own.
     pub fn focus(mut self, focus: &FocusHandle) -> Tooltip {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// What it shows in place of its label, where the web's `label` is more than a string (a name and a line under
+    /// it): what it is read as is still the label given to `new`.
+    pub fn content(mut self, content: impl IntoElement) -> Tooltip {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -656,15 +666,20 @@ impl Tipped for IconButton {
 
 impl RenderOnce for Tooltip {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Read as Chromium reads the card's text: the keycap, a box of its own, apart from the label.
         let words: SharedString = match &self.kbd {
-            Some(kbd) => format!("{}{kbd}", self.label).into(),
+            Some(kbd) => format!("{} {kbd}", self.label).into(),
             None => self.label.clone(),
+        };
+        let label = match self.content {
+            Some(content) => content,
+            None => self.label.into_any_element(),
         };
         let card = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(self.label)
+            .child(label)
             .when_some(self.kbd, |card, kbd| card.child(Kbd::new(kbd)));
         let trigger = self.trigger;
         let mut tip = HoverCard {

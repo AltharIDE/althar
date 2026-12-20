@@ -108,6 +108,7 @@ pub use overlay::{
 pub use panel::Panel;
 pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
+pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};

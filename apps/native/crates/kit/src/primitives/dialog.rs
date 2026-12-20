@@ -87,6 +87,8 @@ pub struct Dialog {
     on_submit: Option<Handler>,
     return_focus: Option<GivesFocusTo>,
     back: Option<SharedString>,
+    /// The description as drawn, where it is more than words (a name in code among them).
+    described: Option<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -112,6 +114,7 @@ impl Dialog {
             on_submit: None,
             return_focus: None,
             back: None,
+            described: None,
             style: StyleRefinement::default(),
         }
     }
@@ -129,6 +132,18 @@ impl Dialog {
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Dialog {
         self.props.description = Some(description.into());
+        self
+    }
+
+    /// A description that is more than words, as the web's `description` may be a node (`<Code>` among words):
+    /// `words` is what it says to a screen reader, and `drawn` what it shows.
+    pub fn description_drawn(
+        mut self,
+        words: impl Into<SharedString>,
+        drawn: impl IntoElement,
+    ) -> Dialog {
+        self.props.description = Some(words.into());
+        self.described = Some(drawn.into_any_element());
         self
     }
 
@@ -457,13 +472,17 @@ impl RenderOnce for Dialog {
             .opacity(opacity)
             .child(head)
             .when_some(props.description.clone(), |dialog, description| {
+                let drawn = match self.described {
+                    Some(drawn) => drawn,
+                    None => description.into_any_element(),
+                };
                 dialog.child(
                     div()
                         .mt(px(8.))
                         .text_size(px(13.))
                         .line_height(Line::Times(1.55))
                         .text_color(colour(theme.t_2))
-                        .child(description),
+                        .child(drawn),
                 )
             })
             .children(body)

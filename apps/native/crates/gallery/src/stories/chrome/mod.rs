@@ -3,9 +3,7 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
-#[cfg(feature = "chrome-wip-bar")]
 pub mod chrome_button;
-#[cfg(feature = "chrome-wip-bar")]
 pub mod window_buttons;
 #[cfg(feature = "chrome-wip-bar")]
 pub mod back_crumb;
@@ -31,9 +29,7 @@ pub mod task_parts;
 pub mod load_meter;
 #[cfg(feature = "chrome-wip-meters")]
 pub mod plan_gauge;
-#[cfg(feature = "chrome-wip-project")]
 pub mod run_place;
-#[cfg(feature = "chrome-wip-project")]
 pub mod pane_layout;
 #[cfg(feature = "chrome-wip-project")]
 pub mod project_tabs;
@@ -61,19 +57,14 @@ pub mod terminal_view;
 pub mod status_line;
 #[cfg(feature = "chrome-wip-finder")]
 pub mod reach_line;
-#[cfg(feature = "chrome-wip-finder")]
 pub mod offline;
-#[cfg(feature = "chrome-wip-finder")]
 pub mod sign_in_ends;
-#[cfg(feature = "chrome-wip-finder")]
 pub mod update_ready;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
-    #[cfg(feature = "chrome-wip-bar")]
     chrome_button::register(registry);
-    #[cfg(feature = "chrome-wip-bar")]
     window_buttons::register(registry);
     #[cfg(feature = "chrome-wip-bar")]
     back_crumb::register(registry);
@@ -99,9 +90,7 @@ pub fn register(registry: &mut Registry) {
     load_meter::register(registry);
     #[cfg(feature = "chrome-wip-meters")]
     plan_gauge::register(registry);
-    #[cfg(feature = "chrome-wip-project")]
     run_place::register(registry);
-    #[cfg(feature = "chrome-wip-project")]
     pane_layout::register(registry);
     #[cfg(feature = "chrome-wip-project")]
     project_tabs::register(registry);
@@ -129,11 +118,8 @@ pub fn register(registry: &mut Registry) {
     status_line::register(registry);
     #[cfg(feature = "chrome-wip-finder")]
     reach_line::register(registry);
-    #[cfg(feature = "chrome-wip-finder")]
     offline::register(registry);
-    #[cfg(feature = "chrome-wip-finder")]
     sign_in_ends::register(registry);
-    #[cfg(feature = "chrome-wip-finder")]
     update_ready::register(registry);
     let _ = registry;
 }

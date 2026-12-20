@@ -2,15 +2,15 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, baseline_in_line, div,
-    prelude::FluentBuilder as _, px,
+    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
+    IntoElement, ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window, baseline_in_line, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
-    aria::{Aria, AriaExt},
+    aria::{Aria, AriaExt, HasPopup},
     control::{FOCUS_OFFSET, eased, eased_number, focus_ring},
     forced::{self, Forced, Kind},
     observe::Observe,
@@ -48,6 +48,18 @@ pub struct LinkButton {
     on_click: Option<ClickHandler>,
     focus: Option<FocusHandle>,
     forced: Forced,
+    /// What follows its words inside it, not underlined: a glyph, as a link's `children` after its text.
+    trailing: Vec<AnyElement>,
+    /// Its words' and its line's colours at rest, where the consumer's `className` sets them: hovered or pressed it
+    /// still darkens, as the kit's `:hover` rule outranks a class.
+    rest: Option<(Hsla, Hsla)>,
+    /// `text-underline-offset`, where the consumer's `className` sets it.
+    underline_offset: Option<f32>,
+    /// `aria-haspopup` and `aria-expanded`: for a link that opens an overlay (Radix's trigger `asChild`).
+    has_popup: Option<HasPopup>,
+    expanded: Option<bool>,
+    /// Its accessible description: what a `title` on it says, which Chromium reads as one.
+    description: Option<SharedString>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -62,6 +74,12 @@ impl LinkButton {
             on_click: None,
             focus: None,
             forced: forced::take(Kind::new("button")),
+            trailing: Vec::new(),
+            rest: None,
+            underline_offset: None,
+            has_popup: None,
+            expanded: None,
+            description: None,
             style: StyleRefinement::default(),
         }
     }
@@ -87,6 +105,43 @@ impl LinkButton {
 
     pub fn disabled(mut self, disabled: bool) -> LinkButton {
         self.props.disabled = disabled;
+        self
+    }
+
+    /// What follows its words inside it, as more of its `children`: a glyph, which the underline under the words
+    /// leaves out, as a text decoration does. The consumer lays the two out (`.flex().gap(…)`, as its `className`).
+    pub fn trailing(mut self, child: impl IntoElement) -> LinkButton {
+        self.trailing.push(child.into_any_element());
+        self
+    }
+
+    /// Its words' colour and its line's at rest, as a consumer's class sets `color` and `text-decoration-color`.
+    pub fn rest(mut self, ink: Hsla, line: Hsla) -> LinkButton {
+        self.rest = Some((ink, line));
+        self
+    }
+
+    /// `text-underline-offset`: how far below the baseline its line is.
+    pub fn underline_offset(mut self, offset: f32) -> LinkButton {
+        self.underline_offset = Some(offset);
+        self
+    }
+
+    /// `aria-haspopup`: it opens an overlay.
+    pub fn has_popup(mut self, popup: HasPopup) -> LinkButton {
+        self.has_popup = Some(popup);
+        self
+    }
+
+    /// `aria-expanded`: whether what it opens is open.
+    pub fn expanded(mut self, expanded: bool) -> LinkButton {
+        self.expanded = Some(expanded);
+        self
+    }
+
+    /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
+    pub fn description(mut self, description: impl Into<SharedString>) -> LinkButton {
+        self.description = Some(description.into());
         self
     }
 
@@ -118,6 +173,8 @@ impl RenderOnce for LinkButton {
             disabled,
             on_click: self.on_click,
             focus: self.focus,
+            expanded: self.expanded,
+            description: self.description,
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
         .build(window, cx);
@@ -126,16 +183,19 @@ impl RenderOnce for LinkButton {
         let active = pointer.held && !disabled;
         // `:hover` and `:active` both draw it in the first ink, its line in its words' colour while hovered;
         // disabled, in the faintest, its line gone.
+        let (rest_ink, rest_line) = self
+            .rest
+            .unwrap_or((colour(theme.t_3), colour(theme.line_2)));
         let ink = match (disabled, hovered || active) {
-            (true, _) => theme.t_4,
-            (false, true) => theme.t_1,
-            (false, false) => theme.t_3,
+            (true, _) => colour(theme.t_4),
+            (false, true) => colour(theme.t_1),
+            (false, false) => rest_ink,
         };
-        let ink = eased((id.clone(), "color"), colour(ink), window, cx);
+        let ink = eased((id.clone(), "color"), ink, window, cx);
         let line = match (disabled, hovered) {
             (true, _) => colour(tokens::Rgba::TRANSPARENT),
             (false, true) => ink,
-            (false, false) => colour(theme.line_2),
+            (false, false) => rest_line,
         };
         let line = eased((id.clone(), "line"), line, window, cx);
         let thickness = if active { 2. } else { 1. };
@@ -153,7 +213,12 @@ impl RenderOnce for LinkButton {
         let style = window.text_style();
         let rem = window.rem_size();
         let font_id = window.text_system().resolve_font(&style.font());
-        let size = px(SIZE);
+        // Its own size, or the one the consumer's `className` gives it, which the line is set under.
+        let size = match self.style.text.font_size {
+            Some(AbsoluteLength::Pixels(size)) => size,
+            Some(AbsoluteLength::Rems(rems)) => rems.to_pixels(rem),
+            None => px(SIZE),
+        };
         let line_height = style.line_height.to_pixels(size.into(), rem);
         let baseline = baseline_in_line(
             line_height,
@@ -170,23 +235,35 @@ impl RenderOnce for LinkButton {
                 link.group_hover(row, |style| style.opacity(1.))
             });
         link.style().refine(&self.style);
-        link.child(self.label)
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(baseline + px(UNDERLINE_OFFSET))
-                    .h(px(thickness))
-                    .bg(line),
-            )
-            .when(pointer.focus_visible, |link| {
-                link.child(focus_ring(0., FOCUS_OFFSET, cx))
-            })
-            .aria(Aria {
-                disabled,
-                ..Aria::default()
-            })
-            .observe()
+        let underline = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(baseline + px(self.underline_offset.unwrap_or(UNDERLINE_OFFSET)))
+            .h(px(thickness))
+            .bg(line);
+        let link = match self.trailing.is_empty() {
+            true => link.child(self.label).child(underline),
+            // The words and their line together, what follows them after.
+            false => link
+                .child(
+                    div()
+                        .relative()
+                        .min_w(px(0.))
+                        .overflow_hidden()
+                        .child(self.label)
+                        .child(underline),
+                )
+                .children(self.trailing),
+        };
+        link.when(pointer.focus_visible, |link| {
+            link.child(focus_ring(0., FOCUS_OFFSET, cx))
+        })
+        .aria(Aria {
+            disabled,
+            has_popup: self.has_popup,
+            ..Aria::default()
+        })
+        .observe()
     }
 }

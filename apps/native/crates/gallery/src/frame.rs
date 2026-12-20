@@ -95,11 +95,17 @@ impl Render for StoryView {
         match self.layout {
             Layout::Padded => page.p(padding).child(ch_root),
             // `.sb-main-centered`: a flex column filling the frame, `#storybook-root` in its middle by `margin: auto`.
-            Layout::Centered => page
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().p(padding).child(ch_root)),
+            // Auto margins, not centring: a story taller or wider than the frame starts at its top and left, as
+            // Chromium gives an auto margin no room where there is none.
+            Layout::Centered => {
+                let mut root = div().p(padding).child(ch_root);
+                let margin = &mut root.style().margin;
+                margin.top = Some(gpui_kit::Length::Auto);
+                margin.bottom = Some(gpui_kit::Length::Auto);
+                margin.left = Some(gpui_kit::Length::Auto);
+                margin.right = Some(gpui_kit::Length::Auto);
+                page.flex().items_center().child(root)
+            }
             Layout::Fullscreen => page.child(ch_root),
         }
     }
