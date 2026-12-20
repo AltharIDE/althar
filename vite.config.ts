@@ -175,6 +175,8 @@ export default defineConfig({
       'bun.lock',
       // The old access rules' answers, written once on a single line; laid out, they would be several times the size.
       'packages/access/core/tests/vectors.json',
+      // What the TypeScript answers, for the runtime's crates to answer the same (@althar/testing/vectors): one case a line.
+      'apps/runtime/crates/*/tests/vectors/**',
       // What the native app's generators write and check as written (apps/native/scripts): laid out again, each `--check`
       // would call it stale.
       'apps/native/crates/store/tests/vectors/**',
