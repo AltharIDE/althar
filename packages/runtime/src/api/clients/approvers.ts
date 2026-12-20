@@ -97,6 +97,8 @@ export interface Enrolling {
   readonly platform: ApproverPlatform
   readonly attestation: ReadonlyArray<string>
   readonly signature: string
+  /** What the phone says unlocks its key: kept for an iPhone's, where nothing attests it. */
+  readonly unlock?: 'biometric' | 'passcode'
 }
 
 /** An approver that may approve now: confirmed, not revoked, and its device still paired. Its key, and its row's revision. */
@@ -155,6 +157,8 @@ export class Approvers extends Context.Service<
             expiresAt: at + APPROVER_ENROLLMENT_LIFETIME,
           }
           enrollments.set(enrollment.enrollmentId, { enrollment, by: by.deviceId })
+          // The phone answers in moments: what the verifier reads from the network is read again meanwhile, where it is old.
+          yield* verifier.freshen
           return enrollment
         }).pipe(Effect.catchTag('SqlError', () => Effect.fail(unreadable())))
 
@@ -187,7 +191,8 @@ export class Approvers extends Context.Service<
               platform: input.platform,
               attestation: input.attestation,
               publicKey: input.publicKey,
-              challenge: { nonce: enrollment.nonce, message },
+              nonce: enrollment.nonce,
+              ...(input.unlock === undefined ? {} : { unlock: input.unlock }),
             })
             .pipe(
               Effect.mapError((failure) => (failure.why === 'unavailable' ? refused('attestation_unavailable') : refused('attestation'))),

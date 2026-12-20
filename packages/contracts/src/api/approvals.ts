@@ -124,7 +124,7 @@ export const ApproverEnrollment = Schema.Struct({
   enrollmentId: ApproverEnrollmentId,
   workspaceId: WorkspaceId,
   deviceId: ClientDeviceId,
-  /** 32 random bytes, unpadded base64url: Android's attestation challenge, and in what the new key signs. */
+  /** 32 random bytes, unpadded base64url: Android's attestation challenge, in what iOS's App Attest attests over, and in what the new key signs. */
   nonce: Schema.String,
   expiresAt: Instant,
 })
@@ -165,8 +165,19 @@ export const Approver = Schema.Struct({
 })
 export type Approver = typeof Approver.Type
 
-/** Everything an attestation may be, in the phone's own encoding, unpadded base64url: a certificate chain, an App Attest object. */
+/**
+ * A phone's attestation of its approval key, each part unpadded base64url. Android: the key's certificate chain as the
+ * Keystore gives it, leaf first, each DER, its challenge the enrollment's nonce's bytes. iPhone: its App Attest key's id
+ * and then App Attest's attestation object (`appAttestation`), made over SHA-256 of the approval key's
+ * SubjectPublicKeyInfo (DER) and then the enrollment's nonce's bytes.
+ */
 const Attestation = Schema.Array(base64url(65_536)).check(Schema.isMinLength(1), Schema.isMaxLength(10))
+
+/** What an iPhone sends as its attestation: its App Attest key's id, which Apple gives in base64, said in base64url, then the object. */
+export const appAttestation = (keyId: string, object: string): ReadonlyArray<string> => [
+  keyId.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+  object,
+]
 
 /**
  * Approving from a phone (ADR-119): a paired device enrolls an approval key the owner confirms, asks for a challenge for
@@ -191,6 +202,8 @@ export const ApprovalsApi = RpcGroup.make(
       platform: ApproverPlatform,
       attestation: Attestation,
       signature: ApprovalSignature,
+      /** What unlocks the key, as the phone says: an iPhone's is kept as it says, since nothing attests it; Android's attestation says its own. */
+      unlock: Schema.optionalKey(Schema.Literals(['biometric', 'passcode'])),
     },
     Approver,
     { socket: true },
