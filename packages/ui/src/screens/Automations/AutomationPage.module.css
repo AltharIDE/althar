@@ -3,6 +3,7 @@
 .view {
   height: 100%;
   overflow: auto;
+  container: page / inline-size;
 }
 
 .column {
@@ -71,6 +72,35 @@
 
 .nameField {
   width: min(100%, 420px);
+}
+
+/* A new one's name: a field the size of the title it becomes, its words where the title's will be. */
+.naming {
+  width: min(100%, 560px);
+  height: 40px;
+  margin-left: -10px;
+  padding: 0 10px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.naming:not([aria-invalid='true']) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.naming:not([aria-invalid='true']):hover {
+  box-shadow: inset 0 0 0 1px var(--field-edge-hover);
+}
+
+.naming:not([aria-invalid='true']):focus {
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+
+.naming::placeholder {
+  font-weight: 500;
 }
 
 .rename {
@@ -154,6 +184,11 @@
 
 /* ——— Sections ——— */
 
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .section {
   margin-top: 40px;
 }
@@ -220,6 +255,11 @@
   align-items: center;
   min-width: 0;
   font-size: 12.5px;
+}
+
+.select {
+  width: 300px;
+  max-width: 100%;
 }
 
 .plain {
@@ -293,6 +333,47 @@ button.run:focus-visible {
   .limit {
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
+  }
+}
+
+/*
+ * Wide, its limits take a column of their own beside what it does and its runs, rather than rows the page's width with
+ * their controls far from their words. In it, each control is under its words, the width of the column; a switch stays
+ * beside them.
+ */
+@container page (min-width: 1100px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-rows: auto 1fr;
+    column-gap: 40px;
+    align-items: start;
+  }
+
+  .split .does {
+    grid-area: 1 / 1;
+  }
+
+  .split .runs {
+    grid-area: 2 / 1;
+  }
+
+  .split .limits {
+    grid-area: 1 / 2 / span 2;
+  }
+
+  .split .limit {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px 16px;
+  }
+
+  .split .limitSwitch {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 16px;
+  }
+
+  .split .select {
+    width: 100%;
   }
 }
 

@@ -468,6 +468,8 @@ export class Reviews extends Context.Service<
       readonly request?: string
       /** The automation's occurrence it is the run of, named in the transaction that makes it. */
       readonly occurrence?: string
+      /** The head an earlier review of it saw: this one reviews what was pushed after it. */
+      readonly since?: string
       /** Its lead waits for the task's plan, which the person can hold or change, to start it (`lead`); else it starts at once. */
       readonly planned?: boolean
       /**
@@ -717,6 +719,7 @@ export class Reviews extends Context.Service<
               base: pull.target,
               baseCommit,
               ...(pull.state === 'merged' ? { merged: true } : {}),
+              ...(input.since === undefined ? {} : { since: input.since }),
               additions: pull.additions,
               deletions: pull.deletions,
               changedFiles: pull.changedFiles,
