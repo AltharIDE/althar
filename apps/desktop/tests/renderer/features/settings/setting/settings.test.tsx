@@ -788,6 +788,31 @@ describe('the Settings tab', () => {
     expect(await sections().findByRole('button', { name: 'Code hosts and trackers, needs you' })).toBeTruthy()
   })
 
+  it('says where the system won’t keep this computer awake, in the note’s place while it is on, as main says it changes', async () => {
+    let tell = (_refused: boolean) => undefined as void
+    const host = fakeHost({
+      awake: {
+        refused: vi.fn(async () => true),
+        onRefused: (listener) => {
+          tell = listener
+          return () => undefined
+        },
+      },
+    })
+    withServices(<Settings at="this-mac" />, fakeClient().client, host)
+    const page = screen.getByRole('main')
+    const awake = await within(page).findByRole('switch', { name: 'Keep this Mac awake while work runs' })
+    const note = () => document.getElementById(awake.getAttribute('aria-describedby') ?? '')?.textContent
+    await waitFor(() => expect(note()).toBe('Can’t keep this Mac awake here.'))
+    act(() => tell(false))
+    await waitFor(() => expect(note()).toBe('The display can still sleep.'))
+    act(() => tell(true))
+    await waitFor(() => expect(note()).toBe('Can’t keep this Mac awake here.'))
+    // Turned off, there is nothing it fails to do.
+    await userEvent.click(awake)
+    await waitFor(() => expect(note()).toBe('The display can still sleep.'))
+  })
+
   it('keeps the Mac awake, on battery too, takes another number of agents at once and says why, and shows the load in the bar', async () => {
     const host = fakeHost({ preferences: vi.fn(async () => ({ ...DEFAULT_PREFERENCES, keepAwake: false })) })
     const { client } = fakeClient()

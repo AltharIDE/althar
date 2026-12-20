@@ -391,11 +391,353 @@ describe('finished tasks’ folders', () => {
       yield* (yield* FolderCleanup).sweep
       assert.isFalse(existsSync(dirname(shell.worktree)))
       assert.isFalse(existsSync(dirname(old.worktree)))
-      // Something else in it is someone's: the folder stays, with all in it, though its worktree went.
-      assert.isFalse(existsSync(kept.worktree))
+      // Something else in it is someone's, never committed: it holds the task's folder, its worktree with it, as listed.
+      assert.isTrue(existsSync(kept.worktree))
       assert.isTrue(existsSync(join(dirname(kept.worktree), 'notes.md')))
       assert.isTrue(existsSync(join(dirname(kept.worktree), '.claude', 'settings.local.json')))
+      assert.deepStrictEqual(
+        (yield* measured).folders.map((folder) => [folder.taskId, folder.held]),
+        [[kept.taskId, { why: 'uncommitted', count: 1 }]],
+      )
     }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('removes a finished task’s own folder left with only the empty placeholders an agent’s sandbox puts at the names it guards', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sandboxed = yield* finished('done', 0, 'Ran sandboxed')
+      const real = yield* finished('done', 0, 'Made a repository there')
+      // As Codex's and Claude Code's sandboxes leave them in the folder their agent started in: empty folders, empty files.
+      const placeholders = (folder: string) => {
+        for (const name of ['.agents', '.aws', '.codex', join('.git', 'info', '.claude-sandbox-noreplace')])
+          mkdirSync(join(folder, name), { recursive: true })
+        writeFileSync(join(folder, '.git', 'config.worktree'), '')
+      }
+      placeholders(dirname(sandboxed.worktree))
+      placeholders(dirname(real.worktree))
+      // A repository an agent made there holds something.
+      writeFileSync(join(dirname(real.worktree), '.git', 'HEAD'), 'ref: refs/heads/main\n')
+      // An empty file or folder at a name no sandbox guards is someone's: kept, and counted, its worktree gone already or not.
+      const marked = yield* finished('done', 0, 'Left a marker')
+      placeholders(dirname(marked.worktree))
+      writeFileSync(join(dirname(marked.worktree), 'KEEP'), '')
+      const old = yield* finished('done', 0, 'Left a folder from before')
+      git(old.root, 'worktree', 'remove', '--force', old.worktree)
+      yield* sql`UPDATE folders SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${old.folderId}`
+      placeholders(dirname(old.worktree))
+      mkdirSync(join(dirname(old.worktree), 'out'))
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(dirname(sandboxed.worktree)))
+      assert.isTrue(existsSync(join(dirname(real.worktree), '.git', 'HEAD')))
+      assert.isTrue(existsSync(join(dirname(marked.worktree), 'KEEP')))
+      assert.isTrue(existsSync(join(dirname(old.worktree), 'out')))
+      assert.deepStrictEqual(
+        (yield* measured).folders.map((folder) => [folder.taskId, folder.held]),
+        [
+          [old.taskId, { why: 'uncommitted', count: 1 }],
+          [marked.taskId, { why: 'uncommitted', count: 1 }],
+          // Its repository's files, empty ones too, and the folder it holds empty.
+          [real.taskId, { why: 'uncommitted', count: 3 }],
+        ],
+      )
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('takes placeholders only as their folder goes, under its lock: with Only when I clean up, not until Clean up', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 30)
+      const folder = dirname(task.worktree)
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      yield* sql`UPDATE folders SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${task.folderId}`
+      mkdirSync(join(folder, '.git'), { recursive: true })
+      writeFileSync(join(folder, '.git', 'config.worktree'), '')
+      yield* sql`INSERT INTO settings (key, value, updated_at) VALUES ('folder_wait', 'never', ${new Date().toISOString()})`
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(join(folder, '.git', 'config.worktree')))
+      assert.deepStrictEqual(
+        (yield* measured).folders.map((one) => [one.taskId, one.held]),
+        [[task.taskId, null]],
+      )
+      yield* cleanup.cleanUp(yield* person)
+      assert.isFalse(existsSync(folder))
+      // Gone already as a worktree, it says nothing more of it.
+      assert.deepStrictEqual(yield* folderLines(task.threadId), [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('holds a task’s folder for what its agents wrote beside its worktree, counted and measured, and by hand removes it all', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 3)
+      const folder = dirname(task.worktree)
+      writeFileSync(join(folder, 'review-2026-11-07.md'), '# Review\n')
+      mkdirSync(join(folder, 'ci', 'main'), { recursive: true })
+      writeFileSync(join(folder, 'ci', 'fs.json'), Buffer.alloc(2 * 1024 ** 2, 1))
+      writeFileSync(join(folder, 'ci', 'main', 'layer.tar'), 'tar')
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      // Nothing goes by itself, and nothing says it went.
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual(yield* folderLines(task.threadId), [])
+      const [listed] = (yield* measured).folders
+      assert.deepStrictEqual(listed?.held, { why: 'uncommitted', count: 3 })
+      // What it frees counts what was written beside the worktree.
+      assert.isAbove(listed?.bytes ?? 0, 2 * 1024 ** 2)
+      yield* cleanup.cleanUp(yield* person)
+      assert.isTrue(existsSync(task.worktree))
+      yield* cleanup.remove(task.taskId, { why: 'uncommitted', count: 3 }, yield* person)
+      assert.isFalse(existsSync(folder))
+      assert.strictEqual((yield* stateOf(task.folderId))?.state, 'cleaned')
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), task.head)
+      assert.match((yield* folderLines(task.threadId))[0]?.title ?? '', /^You removed its folder · 2 MB$/)
+      assert.deepStrictEqual((yield* cleanup.list).folders, [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('lists a folder left from before with what its agents wrote in it, its worktree gone, and removes it by hand', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 30)
+      const folder = dirname(task.worktree)
+      // As an Althar from before left it: its worktree removed and marked so, and an export its agent wrote stayed.
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      yield* sql`UPDATE folders SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${task.folderId}`
+      mkdirSync(join(folder, 'export'))
+      writeFileSync(join(folder, 'export', 'miku.md'), 'Miku\n')
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(join(folder, 'export', 'miku.md')))
+      const [listed] = (yield* measured).folders
+      assert.deepStrictEqual([listed?.taskId, listed?.held], [task.taskId, { why: 'uncommitted', count: 1 }])
+      // Changed since the person was told: refused, and nothing goes.
+      writeFileSync(join(folder, 'export', 'rin.md'), 'Rin\n')
+      assert.deepInclude(yield* Effect.flip(cleanup.remove(task.taskId, { why: 'uncommitted', count: 1 }, yield* person)), {
+        _tag: 'ChangedSinceSeen',
+      })
+      assert.isTrue(existsSync(folder))
+      yield* cleanup.remove(task.taskId, { why: 'uncommitted', count: 2 }, yield* person)
+      assert.isFalse(existsSync(folder))
+      assert.match((yield* folderLines(task.threadId))[0]?.title ?? '', /^You removed its folder/)
+      assert.deepStrictEqual((yield* cleanup.list).folders, [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  for (const [what, place, removed] of [
+    ['another tool’s', 'tool', false],
+    ['one of its own not ready', 'preparing', false],
+    ['one of its own not ready, its project removed with it at work', 'preparing', true],
+    ['another task’s, deeper in', 'nested', false],
+    ['one of its own whose repository isn’t on this computer', 'unplaced', false],
+    ['another task’s, in what agents’ tools keep there', 'toolState', false],
+  ] as const)
+    it.live(`never counts or erases a task’s folder that holds ${what}, though its own worktree goes, by itself or by hand`, () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* finished('done', 3)
+        const other = place === 'nested' || place === 'toolState' ? yield* finished('abandoned', 0, 'Someone else') : task
+        const folder = dirname(task.worktree)
+        const theirs =
+          place === 'nested'
+            ? join(folder, 'deep', 'theirs')
+            : place === 'toolState'
+              ? join(folder, '.claude', 'theirs')
+              : join(folder, 'theirs')
+        mkdirSync(theirs, { recursive: true })
+        writeFileSync(join(theirs, 'work.ts'), 'theirs\n')
+        // Beside it, only what tools keep, where it is in their state: else a note of the task's own.
+        const mine = place === 'toolState' ? join(folder, '.claude', 'settings.local.json') : join(folder, 'notes.md')
+        writeFileSync(mine, 'mine\n')
+        // A repository of its project with no place on this computer: its worktree here is no one cleanup asks.
+        const unplaced = `repo_${'c'.repeat(32)}`
+        if (place === 'unplaced')
+          yield* sql`INSERT INTO repository_bindings (id, project_id, slug, role, display_name, created_at)
+            SELECT ${unplaced}, project_id, 'unplaced', role, 'unplaced', created_at FROM repository_bindings
+            WHERE id = (SELECT binding_id FROM folders WHERE id = ${task.folderId})`
+        yield* sql`INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at, made_by)
+          SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, ${place === 'unplaced' ? unplaced : sql`binding_id`}, device_id, access,
+            ${theirs}, base_ref, 'theirs',
+            ${place === 'preparing' ? 'preparing' : 'ready'}, created_at,
+            ${place === 'tool' ? sql`(SELECT word FROM vocab_other_tool ORDER BY word LIMIT 1)` : null}
+          FROM folders WHERE id = ${other.folderId}`
+        if (removed) {
+          yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${task.taskId}`
+          yield* (yield* Projects).remove(task.projectId)
+        }
+        const cleanup = yield* FolderCleanup
+        // Nothing in the folder is counted as the task's own: its worktree alone is asked, and goes by hand as the person was told.
+        const listed = (yield* measured).folders.find((one) => one.taskId === task.taskId)
+        assert.isNull(listed?.held)
+        yield* cleanup.remove(task.taskId, null, yield* person)
+        assert.isFalse(existsSync(task.worktree))
+        yield* cleanup.sweep
+        yield* cleanup.cleanUp(yield* person)
+        assert.isTrue(existsSync(join(theirs, 'work.ts')))
+        assert.isTrue(existsSync(mine))
+        assert.isUndefined((yield* cleanup.list).folders.find((one) => one.taskId === task.taskId))
+      }).pipe(Effect.provide(withCleanup())),
+    )
+
+  it.live('holds a review copy git can’t read, its agents’ access to it read-only, and takes it only by hand', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('abandoned', 3)
+      yield* sql`UPDATE folders SET access = 'read' WHERE id = ${task.folderId}`
+      // As one whose objects were on a disk no longer mounted: its copy borrowed them from a store that is gone, and git
+      // can't say what is in it.
+      const store = realpathSync(mkdtempSync(join(tmpdir(), 'althar-store-')))
+      git(store, 'init', '-q')
+      commit(store, 'read.md', 'read\n')
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      git(task.root, 'clone', '-q', '--shared', store, task.worktree)
+      removeTreeSync(store)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
+      yield* cleanup.remove(task.taskId, { why: 'unreadable', count: null }, yield* person)
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('holds back a removed project’s finished folders from the sweep, but lists them, and Clean up takes them', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 30)
+      yield* (yield* Projects).remove(task.projectId)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual(
+        (yield* measured).folders.map((folder) => [folder.taskId, folder.held]),
+        [[task.taskId, null]],
+      )
+      const freed = yield* cleanup.cleanUp(yield* person)
+      assert.strictEqual(freed.failed, 0)
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.folderId}`), task.head)
+      assert.match((yield* folderLines(task.threadId))[0]?.title ?? '', /^Folder removed when you cleaned up/)
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live(
+    'lists the folders of a removed project’s tasks it left at work as abandoned, held for their changes, and Clean up takes the rest',
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const projects = yield* Projects
+        const idle = yield* finished('done', 30, 'Left at work')
+        const changed = yield* finished('done', 30, 'Left with a draft')
+        for (const task of [idle, changed]) {
+          yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${task.taskId}`
+          yield* projects.remove(task.projectId)
+        }
+        writeFileSync(join(changed.worktree, 'draft.ts'), 'draft\n')
+        const cleanup = yield* FolderCleanup
+        yield* cleanup.sweep
+        assert.isTrue(existsSync(idle.worktree))
+        const listed = (yield* measured).folders
+        const row = (taskId: string) => listed.find((folder) => folder.taskId === taskId)
+        assert.strictEqual(listed.length, 2)
+        assert.deepStrictEqual([row(idle.taskId)?.kind, row(idle.taskId)?.held], ['abandoned', null])
+        assert.deepStrictEqual([row(changed.taskId)?.kind, row(changed.taskId)?.held], ['abandoned', { why: 'uncommitted', count: 1 }])
+        yield* cleanup.cleanUp(yield* person)
+        // Its branch and last commit stay: it comes back from there, as any task's folder that went.
+        assert.isFalse(existsSync(idle.worktree))
+        assert.strictEqual(git(idle.root, 'rev-parse', `${KEPT}${idle.folderId}`), idle.head)
+        assert.isTrue(existsSync(join(changed.worktree, 'draft.ts')))
+        yield* cleanup.remove(changed.taskId, { why: 'uncommitted', count: 1 }, yield* person)
+        assert.isFalse(existsSync(changed.worktree))
+        // Its repository no longer lists the worktrees.
+        assert.notInclude(git(changed.root, 'worktree', 'list'), changed.worktree)
+      }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('leaves a folder whose project is removed between choosing it and removing it, and Clean up takes it', () => {
+    // What happens between choosing the folders and removing them, as the disk is read before they go.
+    let between: Effect.Effect<void> = Effect.void
+    const disk = () =>
+      Effect.suspend(() => {
+        const now = between
+        between = Effect.void
+        return Effect.as(now, ROOMY_DISK)
+      })
+    return Effect.gen(function* () {
+      const task = yield* finished('done', 30)
+      const projects = yield* Projects
+      between = projects.remove(task.projectId).pipe(Effect.asVoid, Effect.orDie)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual(yield* folderLines(task.threadId), [])
+      yield* cleanup.cleanUp(yield* person)
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk })))))
+  })
+
+  it.live('never erases a worktree that holds another task’s folder, by itself, on Clean up or by hand', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 30)
+      // Another task still at work, whose folder is inside this one's worktree.
+      const other = yield* finished('abandoned', 0, 'Someone else')
+      yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${other.taskId}`
+      const theirs = join(task.worktree, 'deep', 'theirs')
+      mkdirSync(theirs, { recursive: true })
+      writeFileSync(join(theirs, 'work.ts'), 'theirs\n')
+      // Ignored where it is, so git says nothing of it: only the record says it is another's.
+      writeFileSync(join(task.root, '.git', 'info', 'exclude'), 'deep/\n')
+      yield* sql`INSERT INTO folders (id, project_id, task_id, binding_id, device_id, access, path, base_ref, branch, state, created_at)
+        SELECT ${`ws_${'b'.repeat(32)}`}, project_id, task_id, binding_id, device_id, access, ${theirs}, base_ref, 'theirs', 'ready',
+          created_at FROM folders WHERE id = ${other.folderId}`
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      yield* cleanup.cleanUp(yield* person)
+      yield* cleanup.remove(task.taskId, null, yield* person)
+      assert.isTrue(existsSync(join(theirs, 'work.ts')))
+      assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live.skipIf(windows || process.getuid?.() === 0)(
+    'holds a task’s folder it can’t read, though git reads its worktree in it, and Clean up leaves it',
+    () =>
+      Effect.gen(function* () {
+        const task = yield* finished('done', 30)
+        const folder = dirname(task.worktree)
+        writeFileSync(join(folder, 'notes.md'), 'mine\n')
+        // Searchable, not readable: its worktree is reached by name, what is beside it can't be listed.
+        chmodSync(folder, 0o311)
+        yield* Effect.gen(function* () {
+          const cleanup = yield* FolderCleanup
+          yield* cleanup.sweep
+          yield* cleanup.cleanUp(yield* person)
+          assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
+          assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unreadable', count: null })
+        }).pipe(Effect.ensuring(Effect.sync(() => chmodSync(folder, 0o755))))
+        assert.isTrue(existsSync(join(folder, 'notes.md')))
+      }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('makes room from a folder left with only what tools keep, its worktree gone, when the disk runs low', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* finished('done', 2)
+      const folder = dirname(task.worktree)
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      yield* sql`UPDATE folders SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${task.folderId}`
+      mkdirSync(join(folder, '.claude'))
+      writeFileSync(join(folder, '.claude', 'settings.local.json'), '{}\n')
+      yield* keepFor('week')
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(folder))
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(runtime(':memory:', {}, { disk: () => Effect.succeed({ total: 1000, free: 50, used: 950 }) })),
+        ),
+      ),
+    ),
   )
 
   it.live('makes room when the disk runs low, the oldest finished folder first, whatever its wait, until there is enough', () => {

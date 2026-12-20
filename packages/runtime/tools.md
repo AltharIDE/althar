@@ -1022,6 +1022,32 @@ Changes one of the project's automations, by its id or its name, as the person a
           "type": "integer",
           "minimum": 0,
           "maximum": 59
+        },
+        "on": {
+          "type": "string",
+          "enum": [
+            "pullRequestOpened",
+            "reviewRequested",
+            "pullRequestPushed",
+            "checksFailed",
+            "pullRequestConflicted",
+            "pullRequestApproved",
+            "changesRequested",
+            "pullRequestCommented",
+            "mentioned",
+            "pullRequestMerged",
+            "pullRequestClosed",
+            "branchPushed",
+            "branchChecksFailed",
+            "issueOpened",
+            "issueAssigned",
+            "issueLabeled"
+          ],
+          "description": "Instead of a time, an event, looked for every few minutes, each run on one thing it happened to after it was turned on. Pull requests (anyone’s but those Althar’s tasks opened, while open): pullRequestOpened (ready for review, by anyone but you), reviewRequested (your review asked), pullRequestPushed, checksFailed, pullRequestConflicted, pullRequestApproved, changesRequested, pullRequestCommented, mentioned (you, in a comment), pullRequestMerged, pullRequestClosed (unmerged). The default branch: branchPushed, branchChecksFailed. Issues on the project’s trackers: issueOpened, issueAssigned (to you), issueLabeled (give label). Reviews only follow a pull request’s event."
+        },
+        "label": {
+          "type": "string",
+          "description": "For on: issueLabeled, the label, as the tracker names it."
         }
       }
     },
@@ -1074,6 +1100,10 @@ Changes one of the project's automations, by its id or its name, as the person a
     "review_requested": {
       "type": "boolean",
       "description": "For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request."
+    },
+    "new_pushes": {
+      "type": "boolean",
+      "description": "For ends_in: reviews, review a pull request again once new commits are pushed to it and its last review is over, each review told what the last one saw. False reviews each once."
     },
     "minutes": {
       "type": "integer",
@@ -3706,7 +3736,7 @@ Links this task’s pull request to the issue it came from, at once, where its t
 
 ### list_automations
 
-The project's automations on this computer: work Althar starts by itself on a schedule. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.
+The project's automations on this computer: work Althar starts by itself on a schedule, or on an event. Each with its id, when it runs, what each run does, where it stands (on with its next time, paused, paused itself and why, or waiting for the person to turn it on), and how its last run went.
 
 ```json
 {
@@ -4654,7 +4684,7 @@ The project: its repositories, how many tasks it has, its rules, and its notes.
 
 ### propose_automation
 
-Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person's own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (one review of each pull request opened by anyone but the person and not reviewed yet, its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.
+Proposes an automation, when the person asks for work that should start by itself on a schedule ("every weekday at 9, review the new pull requests", "every Friday write release notes from what merged") or on an event ("review each pull request as it opens", "when checks fail on a pull request, fix them", "when an issue is labelled bug, look into it"). It runs on this computer while Althar is open, each run an ordinary task, starting after the person's own work. Give it a name of a few words; the prompt each run is asked, as the person said it, with what a lead needs; when (days and a time where the computer is, or every hour at a minute, never more often; or on an event, a run for each thing it happens to after it is turned on); the lead, as list_models writes it; and what each run ends in: nothing outside this computer (a report), a draft pull request, one ready for review, or reviews (on a schedule or pullRequestOpened, one review of each pull request opened by anyone but the person and not reviewed yet; on another pull request’s event, one of the pull request it happened to; its lead only reading, its review waiting for the person until they let it post). Nothing runs until the person turns it on from its card. Its task allows everything but pushing to the default branch.
 
 ```json
 {
@@ -4671,7 +4701,7 @@ Proposes an automation, when the person asks for work that should start by itsel
     },
     "when": {
       "type": "object",
-      "description": "Days and a time, or every hour at a minute past.",
+      "description": "Days and a time, every hour at a minute past, or an event.",
       "properties": {
         "days": {
           "type": "array",
@@ -4698,6 +4728,32 @@ Proposes an automation, when the person asks for work that should start by itsel
           "minimum": 0,
           "maximum": 59,
           "description": "Instead of days and a time: every hour, at these minutes past."
+        },
+        "on": {
+          "type": "string",
+          "enum": [
+            "pullRequestOpened",
+            "reviewRequested",
+            "pullRequestPushed",
+            "checksFailed",
+            "pullRequestConflicted",
+            "pullRequestApproved",
+            "changesRequested",
+            "pullRequestCommented",
+            "mentioned",
+            "pullRequestMerged",
+            "pullRequestClosed",
+            "branchPushed",
+            "branchChecksFailed",
+            "issueOpened",
+            "issueAssigned",
+            "issueLabeled"
+          ],
+          "description": "Instead of a time, an event, looked for every few minutes, each run on one thing it happened to after it was turned on. Pull requests (anyone’s but those Althar’s tasks opened, while open): pullRequestOpened (ready for review, by anyone but you), reviewRequested (your review asked), pullRequestPushed, checksFailed, pullRequestConflicted, pullRequestApproved, changesRequested, pullRequestCommented, mentioned (you, in a comment), pullRequestMerged, pullRequestClosed (unmerged). The default branch: branchPushed, branchChecksFailed. Issues on the project’s trackers: issueOpened, issueAssigned (to you), issueLabeled (give label). Reviews only follow a pull request’s event."
+        },
+        "label": {
+          "type": "string",
+          "description": "For on: issueLabeled, the label, as the tracker names it."
         }
       }
     },
@@ -4753,6 +4809,10 @@ Proposes an automation, when the person asks for work that should start by itsel
     "review_requested": {
       "type": "boolean",
       "description": "For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request."
+    },
+    "new_pushes": {
+      "type": "boolean",
+      "description": "For ends_in: reviews, review a pull request again once new commits are pushed to it and its last review is over, each review told what the last one saw. False reviews each once."
     },
     "minutes": {
       "type": "integer",

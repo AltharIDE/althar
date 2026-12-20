@@ -127,6 +127,14 @@
   color: var(--t-1);
 }
 
+.startersHead {
+  margin: 0 0 12px 2px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--t-2);
+}
+
 .starters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -224,28 +232,7 @@
   color: var(--t-2);
 }
 
-/* ——— Groups of cards ——— */
-
-.group + .group {
-  margin-top: 32px;
-}
-
-.groupHead {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 0 0 12px 2px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--t-2);
-}
-
-.groupCount {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--t-3);
-}
+/* ——— The cards ——— */
 
 .cards {
   display: grid;

@@ -34,6 +34,7 @@ const electron = vi.hoisted(() => ({
   opened: [] as Array<string>,
   /* The window in front, if any: on this computer's workspace. */
   focused: null as { webContents: { id: number } } | null,
+  blocked: [] as Array<string>,
 }))
 vi.mock('electron', () => {
   const window = {
@@ -68,13 +69,16 @@ vi.mock('electron', () => {
       }
     },
     powerMonitor: { isOnBatteryPower: () => false, on: () => undefined },
-    powerSaveBlocker: { start: () => 1, stop: () => undefined },
+    powerSaveBlocker: { start: (type: string) => electron.blocked.push(type), stop: () => undefined },
   }
 })
 
 const PLATFORM = process.platform
 /** As if Althar ran on `platform`. */
 const on = (platform: NodeJS.Platform) => Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+/* The session's bus, which a test of the Flatpak's hold says is missing. */
+const bus = vi.hoisted(() => ({ connect: vi.fn() }))
+vi.mock(import('../../../src/main/system/sessionBus'), async (actual) => ({ ...(await actual()), connectSessionBus: bus.connect }))
 
 afterEach(() => {
   electron.shown.length = 0
@@ -85,9 +89,13 @@ afterEach(() => {
   electron.opened.length = 0
   electron.focused = null
   on(PLATFORM)
+  electron.blocked.length = 0
+  bus.connect.mockReset()
 })
 
-const attention = ({ mine = true, sound = null as string | null } = {}) =>
+const logs = () => ({ info: vi.fn(), warn: vi.fn() })
+
+const attention = ({ mine = true, sound = null as string | null, flatpak = false, log = logs() } = {}) =>
   startAttention({
     preferences: { now: () => ({ ...DEFAULT_PREFERENCES, notifyCalls: true, badge: true, sound }) },
     workspaceOf: () => 'local',
@@ -96,6 +104,8 @@ const attention = ({ mine = true, sound = null as string | null } = {}) =>
     workspaceName: (workspaceId) => (workspaceId === 'home_1' ? 'studio' : undefined),
     working: vi.fn(),
     waiting: vi.fn(),
+    flatpak,
+    logs: log,
     mine: () => mine,
   })
 
@@ -147,6 +157,29 @@ describe('what needs the person, outside the window', () => {
     expect(heard.waiting()).toBe(5)
     heard.workspaceGone('home_1')
     expect(electron.badge.at(-1)).toBe(2)
+  })
+})
+
+describe('keeping this computer awake while work runs', () => {
+  it('holds by the system’s app-suspension blocker outside a Flatpak, and never asks the session bus', () => {
+    const heard = attention()
+    heard.wants({ ...DEFAULT_PREFERENCES, keepAwake: true })
+    heard.heard({ _tag: 'Working', working: true })
+    expect(electron.blocked).toEqual(['prevent-app-suspension'])
+    expect(bus.connect).not.toHaveBeenCalled()
+    expect(ask('althar:awake-refused')).toBe(false)
+  })
+
+  it('in a Flatpak holds through the Inhibit portal; where it can’t, tells every window and the log, and answers so', async () => {
+    bus.connect.mockRejectedValue(new Error('No session bus to connect to'))
+    const log = logs()
+    const heard = attention({ flatpak: true, log })
+    heard.wants({ ...DEFAULT_PREFERENCES, keepAwake: true })
+    heard.heard({ _tag: 'Working', working: true })
+    expect(electron.blocked).toEqual([])
+    await vi.waitFor(() => expect(electron.told).toEqual([{ channel: 'althar:awake-refused', args: [true] }]))
+    expect(log.warn).toHaveBeenCalledExactlyOnceWith('This computer can’t be kept awake', { why: 'No session bus to connect to' })
+    expect(ask('althar:awake-refused')).toBe(true)
   })
 })
 

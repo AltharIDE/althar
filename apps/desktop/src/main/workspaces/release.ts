@@ -51,8 +51,14 @@ export interface HostRelease {
 }
 
 export class ReleaseProblem extends Error {
-  constructor(readonly code: 'NoRelease' | 'ReleaseRejected') {
-    super(code === 'NoRelease' ? words.main.app.release.none : words.main.app.release.rejected)
+  constructor(readonly code: 'NoRelease' | 'ReleaseRejected' | 'NeedsNewerApp') {
+    super(
+      code === 'NoRelease'
+        ? words.main.app.release.none
+        : code === 'NeedsNewerApp'
+          ? words.main.app.release.needsNewerApp
+          : words.main.app.release.rejected,
+    )
   }
 }
 const rejected = () => new ReleaseProblem('ReleaseRejected')
@@ -183,9 +189,14 @@ export interface ReleaseSource {
   readonly now?: () => number
 }
 
-/** The newest host release for this architecture, authenticated; NoRelease where none is published or pinned. */
-export const findRelease = (arch: string, source: ReleaseSource, signal: AbortSignal): Promise<HostRelease> =>
-  findProduct('host', arch, source, signal)
+/**
+ * The newest host release for this architecture, authenticated; NoRelease where none is published or pinned. Given
+ * `apiVersion`, as setting a workspace up is, the newest that serves that API: a release this app can't speak to is passed
+ * over for an older one that it can, and where only newer ones are published, NeedsNewerApp. A release of your own
+ * (`manifest`) is taken as it is. An update asks without it, so the window can say an update needs a newer app.
+ */
+export const findRelease = (arch: string, source: ReleaseSource, signal: AbortSignal, apiVersion?: number): Promise<HostRelease> =>
+  findProduct('host', arch, source, signal, apiVersion)
 
 /**
  * The newest release a worker installs, for this architecture, authenticated: the worker's own, published beside the
@@ -195,7 +206,13 @@ export const findRelease = (arch: string, source: ReleaseSource, signal: AbortSi
 export const findWorkerRelease = (arch: string, source: ReleaseSource, signal: AbortSignal): Promise<HostRelease> =>
   findProduct('worker', arch, source, signal)
 
-const findProduct = async (product: 'host' | 'worker', arch: string, source: ReleaseSource, signal: AbortSignal): Promise<HostRelease> => {
+const findProduct = async (
+  product: 'host' | 'worker',
+  arch: string,
+  source: ReleaseSource,
+  signal: AbortSignal,
+  apiVersion?: number,
+): Promise<HostRelease> => {
   if (source.keys.length === 0) throw new ReleaseProblem('NoRelease')
   const fetcher = source.fetch ?? fetch
   const now = source.now?.() ?? Date.now()
@@ -211,6 +228,7 @@ const findProduct = async (product: 'host' | 'worker', arch: string, source: Rel
   const listed: unknown = JSON.parse(
     new TextDecoder().decode(await read(fetcher, `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100`, 4_194_304, signal)),
   )
+  let newer = false
   for (const release of Array.isArray(listed) ? listed : []) {
     if (typeof release !== 'object' || release === null) continue
     const { draft, prerelease, tag_name: tag, assets } = release as Record<string, unknown>
@@ -225,9 +243,11 @@ const findProduct = async (product: 'host' | 'worker', arch: string, source: Rel
     const at = own ?? named(`althar-host-linux-${arch}.json`)
     if (typeof at !== 'string') continue
     const bytes = await read(fetcher, at, MAX_MANIFEST_BYTES, signal)
-    return authenticateRelease(bytes, source.keys, arch, now, typeof own === 'string' ? 'worker' : 'host')
+    const found = authenticateRelease(bytes, source.keys, arch, now, typeof own === 'string' ? 'worker' : 'host')
+    if (apiVersion === undefined || found.apiVersion === apiVersion) return found
+    newer ||= found.apiVersion > apiVersion
   }
-  throw new ReleaseProblem('NoRelease')
+  throw new ReleaseProblem(newer ? 'NeedsNewerApp' : 'NoRelease')
 }
 
 const versionOf = (tag: string) => /^host-v(\d{1,9}\.\d{1,9}\.\d{1,9})$/.exec(tag)?.[1]

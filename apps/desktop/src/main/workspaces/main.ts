@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
-import { ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
+import { API_VERSION, ClientIdentity, NewServer, PermissionApproval, RelayNames, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { locale, words } from '@althar/words'
 import { Effect, Option, Schema } from 'effect'
@@ -41,6 +41,7 @@ import { findRelease, findWorkerRelease, HOST_RELEASE_KEYS, newestHostVersion, w
 import { canSetUp, workspaceSetups, nativeSetupSystem, runProgram } from './setup'
 import { setupTarget, workspaceStore, savedWorkspace } from './store'
 import { workspaceUpdates } from './update'
+import { workspaceOwners } from './owner'
 import { startWorkerSetups } from './workerMain'
 import type { WorkerLog } from './workerSetup'
 import { lookAtWsl } from './wsl/distros'
@@ -216,10 +217,20 @@ export const startWorkspaceConnections = ({
     glances,
     usage,
   })
+  // By the ssh the window's connection runs (connection/bridge.ts): the Flatpak's way out, or a build's own tools.
+  const tools = sshTools()
+  const ssh = sshProgram(tools === undefined || tools === '' ? undefined : join(tools, 'ssh'))
+  // The person's window made the owner of each workspace it sets up or updates over SSH, by that same ssh.
+  const owners = workspaceOwners({
+    credentials,
+    run: (args, options) => runProgram(ssh, args, options),
+    name: hostname().slice(0, 120) || words.main.app.workspaceConnections.computerName,
+    log,
+  })
   // A workspace being set up over SSH: one for the whole app, told to every window as it goes.
   const source = releaseSource()
-  const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal), source.tools)
-  const setups = workspaceSetups({ ...system, keep: keepers.keep, letGo: keepers.release }, (setup) => {
+  const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal, API_VERSION), source.tools)
+  const setups = workspaceSetups({ ...system, keep: keepers.keep, letGo: keepers.release, claim: owners.claim }, (setup) => {
     for (const window of BrowserWindow.getAllWindows())
       if (!window.isDestroyed() && mine(window.webContents)) tell(window.webContents, 'althar:workspace-setup', setup)
   })
@@ -405,17 +416,16 @@ export const startWorkspaceConnections = ({
     if (!SETUP_ACTIONS.includes(action as SetupAction)) throw new Error(words.main.app.workspaceConnections.chooseSetupAction)
     void setups.act(action as SetupAction).catch(() => undefined)
   })
-  // A window's workspace, over SSH, updated by its own updater; the window reconnects once it answers.
+  // A window's workspace, over SSH, updated by its own updater; the window reconnects once it answers, as the person.
   const quitting = new AbortController()
-  // By the ssh the window's connection runs (connection/bridge.ts): the Flatpak's way out, or a build's own tools.
-  const tools = sshTools()
   const updates = workspaceUpdates({
     run: runProgram,
-    program: sshProgram(tools === undefined || tools === '' ? undefined : join(tools, 'ssh')),
+    program: ssh,
     ...(process.platform === 'win32' ? { wsl: wslProgram() } : {}),
     latest: (arch, signal) => findRelease(arch, source, signal),
     signal: quitting.signal,
     log,
+    claim: (workspace, signal) => owners.claim(workspace.ssh, workspace.workspaceId, signal),
   })
   /** The window's workspace, where its window updates it: over SSH, or in a WSL distro. */
   const updatable = (event: IpcMainInvokeEvent) => {
@@ -485,6 +495,8 @@ export const startWorkspaceConnections = ({
       let handed = false
       try {
         const key = workspace.https === undefined ? undefined : await credentials.load(workspace.id)
+        // Over SSH, as the person where the workspace took this window as its owner; else, or where its key can't be opened, as the SSH account's socket.
+        const owner = workspace.ssh === undefined ? undefined : await credentials.owner(workspace.workspaceId).catch(() => undefined)
         if (window.isDestroyed() || !controller.isCurrent(id, generation)) {
           port1.close()
           port2.close()
@@ -498,7 +510,7 @@ export const startWorkspaceConnections = ({
           port1,
           {
             connected: (identity) => {
-              if (!window.isDestroyed() && controller.connected(id, generation, identity)) {
+              if (!window.isDestroyed() && controller.connected(id, generation, identity, owner?.deviceId)) {
                 handed = true
                 handPort(window.webContents, port2)
                 // Its distro runs while Althar is open, so its tasks go on with no window on it.
@@ -516,6 +528,7 @@ export const startWorkspaceConnections = ({
             },
           },
           key,
+          owner,
         )
         connections.set(id, connection)
       } catch {
@@ -536,6 +549,11 @@ export const startWorkspaceConnections = ({
       throw new Error(words.main.app.workspaceConnections.reconnectForPreview)
     const { workspace } = current
     const key = workspace.https === undefined ? undefined : await credentials.load(workspace.id)
+    // As the window's own connection is: the person's, where it is the workspace's owner.
+    const asOwner =
+      workspace.ssh === undefined || identity.role !== 'paired_device'
+        ? undefined
+        : await credentials.owner(workspace.workspaceId).catch(() => undefined)
     signal.throwIfAborted()
     if (controller.state(owner).identity !== identity) throw new Error(words.main.app.workspaceConnections.workspaceChanged)
     const { port1, port2 } = new MessageChannelMain()
@@ -562,6 +580,7 @@ export const startWorkspaceConnections = ({
             },
           },
           key,
+          asOwner,
         )
         signal.addEventListener(
           'abort',
