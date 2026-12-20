@@ -18,7 +18,6 @@ pub mod agent_catalog;
 pub mod computers;
 #[cfg(feature = "wip-connect-card")]
 pub mod connect_card;
-#[cfg(feature = "wip-control-center")]
 pub mod control_center;
 #[cfg(feature = "wip-other-tools")]
 pub mod other_tools;
