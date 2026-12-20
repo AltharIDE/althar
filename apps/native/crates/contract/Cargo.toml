@@ -1,0 +1,26 @@
+# The contract between the native app and Althar's runtime (packages/contracts): the wire's types, generated from
+# api.schema.json by apps/native/scripts/contract.ts, and the transport its calls go over.
+[package]
+name = "althar-contract"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Futures alone, so the client runs on whatever executor its app has: GPUI's, or a thread of its own.
+async-io = "=2.7.0"
+async-net = "=2.0.0"
+base64 = "=0.22.1"
+futures-channel = "=0.3.34"
+futures-lite.workspace = true
+serde.workspace = true
+# With unbounded depth, as the workspace lists it: the wire's own limit (64 values deep) is checked as it's read.
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[dev-dependencies]
+tempfile = "=3.27.0"

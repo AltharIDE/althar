@@ -1,0 +1,86 @@
+//! Althar's runtime, hosted by the app as Electron's main hosts it today (docs/plans/native/main.md, 1): started on the
+//! Node the app ships, with the environment main gives it, its stdout and stderr kept in runtime.log, started again
+//! after a crash (at most three times a minute), and asked to stop as the app quits, then killed if it hasn't after
+//! 20 seconds.
+//!
+//! The two speak over one socket pair, the runtime's end on its fd 3, and nothing else: every frame on it says whose it
+//! is ([`frames`]). Connection 0 carries what main and the runtime say over the utility process's parent port
+//! ([`ToRuntime`], [`FromRuntime`]); each other is a window's connection to the API, opened with `open-window` and its
+//! number, and served as a window ([`Runtime::connect_window`]). A window's connection has no socket or pipe with a
+//! name that an agent, running as the same person, could find, take first or reach, and no secret to read: only the
+//! app holds the pipe, and Node makes the runtime's end close on exec as it starts, so its children never have it. (The
+//! command line's private socket gives only the weaker `socket` role, which a window can't work with.)
+//!
+//! In the app, each window's connection is a stream of its own ([`Runtime::connect`]), carrying frames as a workspace's
+//! socket does, so the API's client reads it as any other: the shell passes each frame between it and the pipe
+//! unread.
+//!
+//! Unix only, for now. On Windows the runtime's end has to reach Node as a C runtime descriptor (`STARTUPINFO`'s
+//! `lpReserved2`, as libuv passes fd 3 and up), which `std::process` can't give, so the shell will start it with
+//! `CreateProcessW` itself, that handle alone inheritable; and a window's stream in the app needs a duplex of its own
+//! in place of a socket pair.
+
+mod control;
+pub mod frames;
+#[cfg(unix)]
+mod host;
+mod launch;
+mod log;
+mod restarts;
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+pub use control::{Answer, FromRuntime, Hidden, Sealed, ToRuntime};
+#[cfg(unix)]
+pub use host::{Runtime, Stopped};
+pub use launch::{find_bundle, find_node};
+pub use restarts::{AfterExit, RESTARTS_PER_MINUTE};
+
+/// What the runtime is started with: where Electron's main says today, in the same variables.
+#[derive(Clone, Debug)]
+pub struct RuntimeOptions {
+    /// The Node it runs on; else `ALTHAR_NODE`, else `node` on the PATH ([`find_node`]).
+    pub node: Option<PathBuf>,
+    /// Its bundle, `runtime.js`; else found ([`find_bundle`]).
+    pub bundle: Option<PathBuf>,
+    /// The profile: the store, its secrets, everything Althar keeps.
+    pub profile: PathBuf,
+    /// Where new tasks' folders go by default, and the folder the person chose instead, if they did.
+    pub worktrees: PathBuf,
+    pub chosen_worktrees: Option<PathBuf>,
+    /// The logs' folder, where runtime.log is kept.
+    pub logs: PathBuf,
+    /// Where V8's compiled code is kept between launches.
+    pub compile_cache: PathBuf,
+    pub app_version: String,
+    /// The language the app chose, for what the runtime says to the person.
+    pub locale: String,
+    /// Whether the person's Althar account is on, as its feature flag says.
+    pub accounts: bool,
+    /// More of the environment, after the rest: the end-to-end tests' fakes, say.
+    pub env: Vec<(OsString, OsString)>,
+}
+
+/// Who a connection is: a window, or the app's own (`internal`), as main's own client is, for what needs the person.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Window,
+    Internal,
+}
+
+/// What happens to the runtime, for the app to hear.
+#[derive(Debug)]
+pub enum RuntimeEvent {
+    /// A runtime started: a new one after each exit, so each window connects again.
+    Started { launch: u32, pid: u32 },
+    /// It said something.
+    Said(FromRuntime),
+    /// It exited, with its code where it gave one, and what follows.
+    Exited {
+        launch: u32,
+        code: Option<i32>,
+        next: AfterExit,
+    },
+}
