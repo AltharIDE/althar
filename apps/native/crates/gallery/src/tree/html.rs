@@ -205,6 +205,7 @@ pub fn draw(
     window: &mut Window,
 ) -> AnyElement {
     let tag = &*element.name;
+    althar_kit::css::value::drawn_at(window.scale_factor());
     let Read { css, styles, .. } = read(element, at);
     let parent_font = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
     let em = css.font_px(parent_font);
@@ -998,7 +999,7 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         }
         let children = Props::new(&element.props, inner.clone()).nodes("children");
         if link {
-            // Its role and name, as Chromium's tree has them, on the box the line gives it (`Span::host`).
+            // Its role and name, as Chromium's tree has them, over its box on its first line.
             span = span.host(accessible(div().size_full(), "a", element, &inner, None));
         }
         inline = flow(inline.open(span), children, own_size).close();

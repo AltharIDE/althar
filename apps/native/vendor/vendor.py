@@ -66,6 +66,30 @@ CRATES = [
         [],
         [],
     ),
+    # The platforms' own layers, which a patch to `Font` and to windows reaches: CoreText's text system is
+    # `gpui_platform_apple`'s (shared with iOS), a Mac's windows `gpui_platform_macos`'s, DirectWrite and Windows'
+    # windows `gpui_platform_windows`'s.
+    (
+        "gpui_platform_apple",
+        "0.3.0",
+        "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52",
+        [],
+        [],
+    ),
+    (
+        "gpui_platform_macos",
+        "0.3.0",
+        "c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd",
+        [],
+        [],
+    ),
+    (
+        "gpui_platform_windows",
+        "0.3.0",
+        "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700",
+        [],
+        [],
+    ),
 ]
 
 # What crates.io adds to a published crate, and upstream's own tooling, which nothing here reads.

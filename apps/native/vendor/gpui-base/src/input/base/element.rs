@@ -62,6 +62,7 @@ fn diagnostic_highlight_style(
             color: Some(color),
             thickness: px(1.),
             wavy: true,
+            offset: None,
         }),
         strikethrough: deprecated.then_some(StrikethroughStyle {
             thickness: px(1.),
@@ -4335,6 +4336,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 thickness: px(1.),
                 color: Some(text_color),
                 wavy: false,
+                offset: None,
             }),
             strikethrough: None,
         };
@@ -6361,6 +6363,7 @@ mod tests {
                                 color: Some(gpui::red()),
                                 thickness: px(1.),
                                 wavy: false,
+                                offset: None,
                             }),
                             ..Default::default()
                         },
@@ -10415,6 +10418,7 @@ mod tests {
             thickness: px(1.),
             color: Some(gpui::black()),
             wavy: false,
+            offset: None,
         };
 
         let runs = [0..4, 4..10]
@@ -10443,6 +10447,7 @@ mod tests {
             thickness: px(1.),
             color: Some(gpui::black()),
             wavy: false,
+            offset: None,
         };
 
         let runs = split_run_for_ime_underline(
@@ -10470,6 +10475,7 @@ mod tests {
             thickness: px(1.),
             color: Some(gpui::black()),
             wavy: false,
+            offset: None,
         };
         let text = Rope::from("abcdef");
         let mask_len = MASK_CHAR.len_utf8();

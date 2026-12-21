@@ -1,0 +1,113 @@
+//! Text zoom (Cmd/Ctrl + 0, +, −), as Electron's View menu zooms the page (its `resetZoom`, `zoomIn` and `zoomOut`
+//! roles): through Chromium's preset steps, from 25% to 500%, the same for every window of Althar's, as Chromium keeps
+//! one zoom for every page of the same origin.
+//!
+//! Chromium's zoom makes a CSS pixel bigger, so the page lays out in fewer of them: here the window is laid out at its
+//! size divided by the zoom and painted scaled by it from its top left (GPUI's paint scale, which maps the pointer
+//! back), which is the same picture, text shaped at the size it is drawn.
+//!
+//! Not as Electron's: Chromium remembers a zoom for the origin in the profile, so Electron's window may open zoomed as
+//! it was left; here each launch starts at 100%.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use althar_window::views::Frame;
+use gpui_kit::{
+    Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div, point, scaled,
+};
+
+/// Chromium's preset zoom factors (`kPresetZoomFactors`), the steps zooming in and out goes through.
+pub const STEPS: [f32; 17] = [
+    0.25,
+    1.0 / 3.0,
+    0.5,
+    2.0 / 3.0,
+    0.75,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.25,
+    1.5,
+    1.75,
+    2.0,
+    2.5,
+    3.0,
+    4.0,
+    5.0,
+];
+
+/// A change of zoom, as the menu asks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zoom {
+    Reset,
+    In,
+    Out,
+}
+
+/// The zoom after `change` from `now`: the next step up or down, staying at the ends, or 100%.
+pub fn zoomed(now: f32, change: Zoom) -> f32 {
+    const CLOSE: f32 = 0.001;
+    match change {
+        Zoom::Reset => 1.0,
+        Zoom::In => STEPS
+            .iter()
+            .copied()
+            .find(|step| *step > now + CLOSE)
+            .unwrap_or(STEPS[STEPS.len() - 1]),
+        Zoom::Out => STEPS
+            .iter()
+            .rev()
+            .copied()
+            .find(|step| *step < now - CLOSE)
+            .unwrap_or(STEPS[0]),
+    }
+}
+
+/// The OS window's root: its frame, laid out at the window's size divided by the zoom and painted scaled by it.
+pub struct Zoomed {
+    pub frame: Entity<Frame>,
+    zoom: Rc<Cell<f32>>,
+}
+
+impl Zoomed {
+    pub fn new(frame: Entity<Frame>, zoom: Rc<Cell<f32>>) -> Zoomed {
+        Zoomed { frame, zoom }
+    }
+}
+
+impl Render for Zoomed {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Zoomed>) -> impl IntoElement {
+        let zoom = self.zoom.get();
+        if (zoom - 1.0).abs() < f32::EPSILON {
+            return div().size_full().child(self.frame.clone());
+        }
+        let size = window.viewport_size();
+        div().size_full().child(
+            div()
+                .w(size.width / zoom)
+                .h(size.height / zoom)
+                .child(scaled(self.frame.clone(), zoom).origin(point(0.0, 0.0))),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zooms_through_chromiums_steps_and_stays_at_their_ends() {
+        assert_eq!(zoomed(1.0, Zoom::In), 1.1);
+        assert_eq!(zoomed(1.1, Zoom::In), 1.25);
+        assert_eq!(zoomed(1.0, Zoom::Out), 0.9);
+        assert_eq!(zoomed(0.9, Zoom::Out), 0.8);
+        assert_eq!(zoomed(5.0, Zoom::In), 5.0);
+        assert_eq!(zoomed(0.25, Zoom::Out), 0.25);
+        assert_eq!(zoomed(2.5, Zoom::Reset), 1.0);
+        // A zoom between steps goes to the next one either way.
+        assert_eq!(zoomed(1.2, Zoom::In), 1.25);
+        assert_eq!(zoomed(1.2, Zoom::Out), 1.1);
+    }
+}

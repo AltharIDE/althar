@@ -36,6 +36,7 @@ pub struct ElementSnapshot {
     focused: Option<bool>,
     focus_action: bool,
     disabled: Option<bool>,
+    read_only: Option<bool>,
     label: Option<SharedString>,
     description: Option<SharedString>,
     placeholder: Option<SharedString>,
@@ -67,6 +68,7 @@ impl fmt::Debug for ElementSnapshot {
             .field("focused", focused)
             .field("focus_action", &self.focus_action)
             .field("disabled", &self.disabled)
+            .field("read_only", &self.read_only)
             .field("label", &self.label)
             .field("description", &self.description)
             .field("placeholder", &self.placeholder)
@@ -132,6 +134,10 @@ impl ElementSnapshot {
     /// Absence is not evidence that a control accepts input.
     pub fn disabled(&self) -> Option<bool> {
         self.disabled
+    }
+    /// Whether the element's value can be read but not changed; `None` where it doesn't say so.
+    pub fn read_only(&self) -> Option<bool> {
+        self.read_only
     }
     /// The accessibility label; it can intentionally differ from visible text.
     pub fn label(&self) -> Option<&str> {
@@ -239,6 +245,7 @@ impl Registration {
             focused: semantics.focused,
             focus_action: semantics.focus_action,
             disabled: semantics.disabled,
+            read_only: semantics.read_only,
             label: semantics.label.clone(),
             description: semantics.description.clone(),
             placeholder: semantics.placeholder.clone(),
@@ -532,6 +539,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
                 .map(|focus| focus.contains_focused(window, cx)),
             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
             disabled: node.is_disabled().then_some(true),
+            read_only: node.is_read_only().then_some(true),
             label: node.label().map(|label| label.to_owned().into()),
             description: node.description().map(|text| text.to_owned().into()),
             placeholder: node.placeholder().map(|text| text.to_owned().into()),
