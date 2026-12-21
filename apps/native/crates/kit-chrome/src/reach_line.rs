@@ -1,25 +1,22 @@
 //! `chrome/ReachLine`: what a task's lead can reach, as one sentence under the task's header: Reads ninemate's branch
 //! · runs nothing of it · no network · posts nothing until you do. Each phrase opens what it means, in a sentence or
-//! two. The words are the consumer's, since they say what this task can reach.
+//! two. The words are the consumer's, since they say what this task can reach. Drawn from `ReachLine.module.css`.
 
 use althar_kit::{
     ActiveTheme,
-    fonts::Family,
+    css::{Module, el},
     foundations::{Icon, IconName},
     primitives::{InitialFocus, LinkButton, OpenWith, Opening, Popover},
-    text::{Line, Type, Typed as _},
     theme::colour,
 };
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, div, px,
+    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement,
+    Styled, Window,
 };
 use serde::Deserialize;
 
-/// `.reach { font-size: 12.5px }`, which each phrase inherits.
-const SIZE: f32 = 12.5;
-/// `.phrase { text-underline-offset: 4px }`.
-const UNDERLINE_OFFSET: f32 = 4.;
+static STYLES: Module = Module::new("chrome/ReachLine/ReachLine.module.css");
+
 /// The popover's `width={320}`.
 const WIDTH: f32 = 320.;
 
@@ -84,29 +81,23 @@ impl Styled for ReachLine {
 
 impl RenderOnce for ReachLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let mut line = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x(px(6.))
-            .gap_y(px(2.))
-            .text_size(px(SIZE))
-            .text_color(colour(theme.t_2));
-        line.style().refine(&self.style);
-        let mut line = line.child(
-            Icon::new(IconName::Lock)
-                .size(12.)
-                .flex_none()
-                .mr(px(2.))
-                .text_color(colour(theme.t_3)),
+        // `<p className={s.reach}>`: the lock, then each phrase after a dot.
+        let mut line = el(&STYLES, "reach").tag("p").refine(&self.style).child(
+            el(&STYLES, "lock")
+                .tag("svg")
+                .styling(Icon::new(IconName::Lock).size(12.)),
         );
         for (index, phrase) in self.props.phrases.into_iter().enumerate() {
             if index > 0 {
-                line = line.child(div().text_color(colour(theme.t_4)).child("·"));
+                line = line.child(
+                    el(&STYLES, "dot")
+                        .tag("span")
+                        .attr("aria-hidden", "true")
+                        .text("·"),
+                );
             }
             let open = self.props.default_open.as_ref() == Some(&phrase.id);
-            line = line.child(self::phrase(
+            line = line.element(self::phrase(
                 (self.id.clone(), phrase.id.clone()),
                 phrase,
                 open,
@@ -119,22 +110,20 @@ impl RenderOnce for ReachLine {
 
 /// A phrase of the sentence, which opens what it means.
 fn phrase(id: (ElementId, SharedString), phrase: ReachPhrase, open: bool, cx: &App) -> Popover {
-    let theme = cx.theme().tokens;
     let id: ElementId = ElementId::from(id);
     let link = {
         let (id, words) = ((id.clone(), "phrase"), phrase.words.clone());
-        // Its own size and ink, underlined as something that opens; open, in the first ink, its line in its words'.
-        let (rest, line, open_ink) = (colour(theme.t_2), colour(theme.line_3), colour(theme.t_1));
+        // `.phrase[data-state='open']`, the state Radix's trigger says: in the first ink, its line in its words'.
+        let open_ink = colour(cx.theme().tokens.t_1);
         OpenWith(Box::new(move |opening: Opening| {
             let shown = opening.expanded == Some(true);
+            // `<LinkButton className={s.phrase}>`: its own size and ink, underlined as something that opens.
             let mut link = LinkButton::new(id, words)
-                .text_size(px(SIZE))
-                .underline_offset(UNDERLINE_OFFSET)
-                .rest(
-                    if shown { open_ink } else { rest },
-                    if shown { open_ink } else { line },
-                )
+                .class(&STYLES, "phrase")
                 .track_focus(&opening.focus);
+            if shown {
+                link = link.rest(open_ink, open_ink);
+            }
             if let Some(popup) = opening.popup {
                 link = link.has_popup(popup);
             }
@@ -149,22 +138,10 @@ fn phrase(id: (ElementId, SharedString), phrase: ReachPhrase, open: bool, cx: &A
         .initial_focus(InitialFocus::Panel)
         .default_open(open)
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .type_style(Type::new(600., 13., Line::Times(1.45), Family::Sans))
-                        .text_color(colour(theme.t_1))
-                        .child(phrase.words),
-                )
-                .child(
-                    div()
-                        .type_style(Type::new(400., SIZE, Line::Times(1.5), Family::Sans))
-                        .text_color(colour(theme.t_2))
-                        .child(phrase.means),
-                ),
+            el(&STYLES, "pop")
+                .tag("div")
+                .child(el(&STYLES, "title").tag("p").text(phrase.words))
+                .child(el(&STYLES, "means").tag("p").text(phrase.means)),
         )
 }
 
