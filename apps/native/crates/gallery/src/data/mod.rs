@@ -226,6 +226,32 @@ impl Default for Data {
     }
 }
 
+/// A fixture file as `bun run stories` wrote it (`home/chrome`), read where the gallery runs and kept: the fixtures
+/// are generated and never kept in the repository (`data/.gitignore`), so the gallery builds without them, as CI
+/// builds it, and a story that reads one says which is missing.
+pub fn fixture_json(name: &str) -> Rc<serde_json::Value> {
+    thread_local! {
+        static FILES: RefCell<HashMap<String, Rc<serde_json::Value>>> = RefCell::default();
+    }
+    FILES.with(|files| {
+        files
+            .borrow_mut()
+            .entry(name.to_owned())
+            .or_insert_with(|| {
+                let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/data/fixtures"))
+                    .join(format!("{name}.json"));
+                let text = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+                    panic!("{}: {error} (`bun run stories` writes it)", path.display())
+                });
+                Rc::new(
+                    serde_json::from_str(&text)
+                        .unwrap_or_else(|error| panic!("{}: {error}", path.display())),
+                )
+            })
+            .clone()
+    })
+}
+
 fn read(path: &Path) -> Result<Value> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
