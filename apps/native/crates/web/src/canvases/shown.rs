@@ -34,12 +34,21 @@ pub struct Canvases {
 impl Canvases {
     /// `root` is the artifact store; `tokens` the stylesheet a canvas reads Althar's tokens from.
     pub fn new(web: Web, root: PathBuf, tokens: String) -> Self {
-        Self { web, root, opened: Arc::default(), tokens: Arc::new(tokens), listening: Arc::default() }
+        Self {
+            web,
+            root,
+            opened: Arc::default(),
+            tokens: Arc::new(tokens),
+            listening: Arc::default(),
+        }
     }
 
     /// The ports of Althar's own listeners, as the runtime says them.
     pub fn set_listening(&self, ports: Vec<u16>) {
-        *self.listening.lock().unwrap_or_else(|poison| poison.into_inner()) = ports;
+        *self
+            .listening
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = ports;
     }
 
     /// Opens a version of a canvas; `hear` gets its frames and lines, its requests already answered.
@@ -54,9 +63,21 @@ impl Canvases {
         self.opened
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .insert((canvas_host(&target.canvas_id).to_owned(), target.version), target.manifest.clone());
-        let (web, root, opened, tokens) = (self.web.clone(), self.root.clone(), self.opened.clone(), self.tokens.clone());
-        let listening = self.listening.lock().unwrap_or_else(|poison| poison.into_inner()).clone();
+            .insert(
+                (canvas_host(&target.canvas_id).to_owned(), target.version),
+                target.manifest.clone(),
+            );
+        let (web, root, opened, tokens) = (
+            self.web.clone(),
+            self.root.clone(),
+            self.opened.clone(),
+            self.tokens.clone(),
+        );
+        let listening = self
+            .listening
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
         self.web.open(
             Opening {
                 url: load_address(target),
@@ -71,7 +92,11 @@ impl Canvases {
             move |event| {
                 if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
                     let opened = |host: &str, version: u32| {
-                        opened.lock().ok()?.get(&(host.to_owned(), version)).cloned()
+                        opened
+                            .lock()
+                            .ok()?
+                            .get(&(host.to_owned(), version))
+                            .cloned()
                     };
                     let answer = serve_canvas(&root, &opened, &|| tokens.to_string(), "GET", url);
                     web.send(ToHelper::Respond {

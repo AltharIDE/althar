@@ -565,6 +565,7 @@ dependencies = [
  "base64 0.22.1",
  "cef",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
