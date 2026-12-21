@@ -15,6 +15,10 @@ althar-client = { path = "../client" }
 althar-contract = { path = "../contract" }
 # The kit's parts the views draw on.
 althar-kit = { path = "../kit", optional = true }
+# The areas of the kit the screens draw on: the board's cards and lanes, the window's chrome and its finder, Home's parts.
+althar-kit-board = { path = "../kit-board", optional = true }
+althar-kit-chrome = { path = "../kit-chrome", optional = true }
+althar-kit-home = { path = "../kit-home", optional = true }
 althar-store = { path = "../store" }
 althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
@@ -43,7 +47,15 @@ default = ["views"]
 # The views, on GPUI: the window as it draws. Everything else (navigation, the data layer's window side, the shared view
 # models) builds and is tested without it: `cargo test -p althar-window --no-default-features`, which also checks that
 # no view model reaches for GPUI.
-views = ["dep:gpui-kit", "dep:async-channel", "dep:althar-tokens", "dep:althar-kit"]
+views = [
+    "dep:gpui-kit",
+    "dep:async-channel",
+    "dep:althar-tokens",
+    "dep:althar-kit",
+    "dep:althar-kit-board",
+    "dep:althar-kit-chrome",
+    "dep:althar-kit-home",
+]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
 # release.
 test-hooks = ["views", "gpui-kit/driver"]

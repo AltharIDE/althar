@@ -9,7 +9,51 @@ use althar_contract::{
     ThreadSnapshot, calls,
 };
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::cache::{Read, ReadKey};
+
+/// The projects, as they are listed (`['projects']`).
+pub fn projects() -> Read<althar_contract::ProjectList> {
+    Read::call::<calls::ListProjects>(ReadKey::new("projects"), ())
+}
+
+/// Where the home reads what the loop did from, for a window (`homeSince`): while the home is open, from where its
+/// first read started, so nothing goes while the person looks; none once they leave, when it is read from then.
+/// Clones are the same.
+#[derive(Clone, Default)]
+pub struct HomeSince(Rc<RefCell<Option<String>>>);
+
+impl HomeSince {
+    pub fn get(&self) -> Option<String> {
+        self.0.borrow().clone()
+    }
+
+    /// From `since`, where it reads from nowhere yet.
+    pub fn or(&self, since: &str) {
+        self.0.borrow_mut().get_or_insert_with(|| since.to_owned());
+    }
+
+    pub fn clear(&self) {
+        *self.0.borrow_mut() = None;
+    }
+}
+
+/// The home (`['home']`): every project, and what the loop did since the person last left, from where `since` says.
+pub fn home(since: &HomeSince) -> Read<althar_contract::HomeSnapshot> {
+    let since = since.clone();
+    Read::new(ReadKey::new("home"), move |calls, lane| {
+        calls.call_in::<calls::GetHome>(
+            althar_contract::GetHomePayload {
+                since: since.get(),
+                cached: Some(true),
+                ..Default::default()
+            },
+            lane,
+        )
+    })
+}
 
 /// Althar's settings, as Settings shows them.
 pub fn settings() -> Read<AppSettings> {
