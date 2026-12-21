@@ -106,3 +106,44 @@ impl RenderOnce for Heading {
         heading.child(self.text).observe()
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{IntoElement, accesskit};
+
+    use super::{Heading, HeadingLevel};
+    use crate::primitives::harness::{app, nodes, open};
+
+    const LEVELS: [HeadingLevel; 6] = [
+        HeadingLevel::H1,
+        HeadingLevel::H2,
+        HeadingLevel::H3,
+        HeadingLevel::H4,
+        HeadingLevel::H5,
+        HeadingLevel::H6,
+    ];
+
+    /// It is a heading at the rank it is given, named by its words.
+    #[test]
+    fn is_a_heading_at_the_rank_it_is_given() {
+        for level in LEVELS {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                Heading::new("title", level, "Checkout retries").into_any_element()
+            });
+            let heading = nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == accesskit::Role::Heading)
+                .expect("a heading");
+            assert_eq!(heading.node.level(), Some(level.rank()));
+            assert_eq!(heading.node.label(), Some("Checkout retries"));
+        }
+    }
+
+    /// One rank down for inner headings, stopping at 6.
+    #[test]
+    fn steps_one_rank_down_stopping_at_six() {
+        let below: Vec<usize> = LEVELS.iter().map(|level| level.below().rank()).collect();
+        assert_eq!(below, [2, 3, 4, 5, 6, 6]);
+    }
+}

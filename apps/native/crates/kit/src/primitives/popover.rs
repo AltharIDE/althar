@@ -350,6 +350,17 @@ impl RenderOnce for Popover {
         let hover = props.hover;
         let (hover_open, hover_close) = self.delays;
         let part = self.part;
+        // Whether the pointer is on the panel: where one move takes it there from the button, the panel hears it
+        // come before the button hears it go, and that going shuts nothing.
+        let on_panel = window
+            .use_keyed_state((id.clone(), "on-panel"), cx, |_, _| {
+                Rc::new(Cell::new(false))
+            })
+            .read(cx)
+            .clone();
+        if !shown {
+            on_panel.set(false);
+        }
         let trigger = Trigger::new(trigger, anchor.clone())
             .kept(hovered, pressed)
             .on_click({
@@ -398,7 +409,7 @@ impl RenderOnce for Popover {
                 }
             })
             .when(hover, |trigger| {
-                let changer = changer.clone();
+                let (changer, on_panel) = (changer.clone(), on_panel.clone());
                 trigger.on_hover(move |entered, window, cx| match entered {
                     true => {
                         changer.cancel(cx);
@@ -406,6 +417,7 @@ impl RenderOnce for Popover {
                             changer.later(true, hover_open, true, window, cx);
                         }
                     }
+                    false if on_panel.get() => {}
                     false => leave(&changer, hover_close, window, cx),
                 })
             });
@@ -446,10 +458,13 @@ impl RenderOnce for Popover {
                     cx,
                 )
                 .when(hover, |panel| {
-                    let changer = changer.clone();
-                    panel.on_hover(move |entered, window, cx| match *entered {
-                        true => changer.cancel(cx),
-                        false => leave(&changer, hover_close, window, cx),
+                    let (changer, on_panel) = (changer.clone(), on_panel.clone());
+                    panel.on_hover(move |entered, window, cx| {
+                        on_panel.set(*entered);
+                        match *entered {
+                            true => changer.cancel(cx),
+                            false => leave(&changer, hover_close, window, cx),
+                        }
                     })
                 })
                 .children(self.children);
@@ -521,5 +536,275 @@ impl RenderOnce for PopoverClose {
                 }
             })
             .into_any_element()
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        IntoElement, Modifiers, ParentElement, Pixels, Point, VisualTestContext, accesskit,
+    };
+
+    use super::{HOVER_CLOSE, HOVER_OPEN, Popover};
+    use crate::primitives::{
+        Button,
+        harness::{after, app, click, nodes, open},
+    };
+
+    /// As long again as a panel takes to come and go, so what a timer started has been drawn.
+    const SETTLE: Duration = Duration::from_millis(300);
+    const LABEL: &str = "What the lead is listening to";
+
+    /// What a test changes of the popover its page draws.
+    #[derive(Clone, Copy, Default)]
+    struct Given {
+        hover: bool,
+        open: Option<bool>,
+        delays: Option<(Duration, Duration)>,
+    }
+
+    /// The page: a popover that opens on pointing, its button "Listening", a button in its panel; what it says of
+    /// opening and shutting is kept.
+    fn page(
+        app: &mut gpui_kit::TestAppContext,
+        given: Given,
+    ) -> (&mut VisualTestContext, Rc<RefCell<Vec<bool>>>) {
+        let said: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let heard = said.clone();
+        let cx = open(app, move |_, _| {
+            let heard = heard.clone();
+            let mut popover = Popover::new("listening", Button::new("trigger", "Listening"), LABEL)
+                .hover(given.hover)
+                .on_open_change(move |open, _, _| heard.borrow_mut().push(open))
+                .child(Button::new("stop", "Stop listening"));
+            if let Some(open) = given.open {
+                popover = popover.open(open);
+            }
+            if let Some((open, close)) = given.delays {
+                popover = popover.hover_delays(open, close);
+            }
+            popover.into_any_element()
+        });
+        (cx, said)
+    }
+
+    fn trigger(cx: &mut VisualTestContext) -> Point<Pixels> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| {
+                node.node.role() == accesskit::Role::Button
+                    && node.node.label() == Some("Listening")
+            })
+            .expect("its button")
+            .bounds
+            .center()
+    }
+
+    fn panel(cx: &mut VisualTestContext) -> Option<Point<Pixels>> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| {
+                node.node.role() == accesskit::Role::Dialog && node.node.label() == Some(LABEL)
+            })
+            .map(|node| node.bounds.center())
+    }
+
+    fn point_at(at: Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        after(Duration::ZERO, cx);
+    }
+
+    /// Off everything: the window's far corner.
+    fn leave(cx: &mut VisualTestContext) {
+        point_at(gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.)), cx);
+    }
+
+    /// It opens once the pointer rests on its button, and closes once it has gone.
+    #[test]
+    fn opens_once_the_pointer_rests_and_closes_once_it_has_gone() {
+        let mut app = app();
+        let (cx, said) = page(
+            &mut app,
+            Given {
+                hover: true,
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN - Duration::from_millis(20), cx);
+        assert!(panel(cx).is_none());
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+        assert_eq!(said.borrow().last(), Some(&true));
+        leave(cx);
+        after(HOVER_CLOSE - Duration::from_millis(20), cx);
+        assert!(panel(cx).is_some());
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_none());
+        assert_eq!(said.borrow().last(), Some(&false));
+    }
+
+    /// It doesn't open where the pointer passes over its button without resting.
+    #[test]
+    fn a_pointer_passing_over_opens_nothing() {
+        let mut app = app();
+        let (cx, said) = page(
+            &mut app,
+            Given {
+                hover: true,
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN / 2, cx);
+        leave(cx);
+        after(HOVER_OPEN + HOVER_CLOSE, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_none());
+        assert!(said.borrow().is_empty());
+    }
+
+    /// It stays while the pointer goes from its button onto the panel, and closes once it leaves that too.
+    #[test]
+    fn stays_while_the_pointer_is_on_its_panel() {
+        let mut app = app();
+        let (cx, _) = page(
+            &mut app,
+            Given {
+                hover: true,
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN, cx);
+        after(SETTLE, cx);
+        let on_panel = panel(cx).expect("its panel");
+        point_at(on_panel, cx);
+        after(HOVER_CLOSE * 2, cx);
+        assert!(panel(cx).is_some());
+        leave(cx);
+        after(HOVER_CLOSE, cx);
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_none());
+    }
+
+    /// It stays once its button is pressed while it shows from pointing, though the pointer then goes; pressed again,
+    /// it closes as any popover.
+    #[test]
+    fn a_press_keeps_what_pointing_opened() {
+        let mut app = app();
+        let (cx, _) = page(
+            &mut app,
+            Given {
+                hover: true,
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN, cx);
+        after(SETTLE, cx);
+        click(at, cx);
+        assert!(panel(cx).is_some());
+        leave(cx);
+        after(HOVER_CLOSE * 2, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+        click(at, cx);
+        after(SETTLE, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_none());
+    }
+
+    /// It stays where it was opened by a press, though the pointer then goes; pointing at it again starts nothing.
+    #[test]
+    fn stays_where_a_press_opened_it() {
+        let mut app = app();
+        let (cx, _) = page(
+            &mut app,
+            Given {
+                hover: true,
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        click(at, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+        leave(cx);
+        after(HOVER_CLOSE * 2, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+        point_at(at, cx);
+        after(HOVER_OPEN * 2, cx);
+        assert!(panel(cx).is_some());
+    }
+
+    /// It opens only on a press without being asked to open on pointing.
+    #[test]
+    fn opens_only_on_a_press_unless_asked() {
+        let mut app = app();
+        let (cx, _) = page(&mut app, Given::default());
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN * 2, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_none());
+        click(at, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+        leave(cx);
+        after(HOVER_CLOSE * 2, cx);
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
+    }
+
+    /// Where its owner keeps whether it is open, pointing asks and shows nothing until the owner says.
+    #[test]
+    fn asks_its_owner_who_keeps_whether_it_is_open() {
+        let mut app = app();
+        let (cx, said) = page(
+            &mut app,
+            Given {
+                hover: true,
+                open: Some(false),
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        after(HOVER_OPEN, cx);
+        after(SETTLE, cx);
+        assert_eq!(*said.borrow(), [true]);
+        assert!(panel(cx).is_none());
+    }
+
+    /// A consumer's own delays are the ones it waits: the work status's preview opens after 180 ms.
+    #[test]
+    fn waits_the_delays_it_is_given() {
+        let mut app = app();
+        let delays = (Duration::from_millis(400), Duration::from_millis(60));
+        let (cx, _) = page(
+            &mut app,
+            Given {
+                hover: true,
+                delays: Some(delays),
+                ..Given::default()
+            },
+        );
+        let at = trigger(cx);
+        point_at(at, cx);
+        // Past the kit's own delay, and not yet its own.
+        after(HOVER_OPEN + Duration::from_millis(100), cx);
+        assert!(panel(cx).is_none());
+        after(SETTLE, cx);
+        assert!(panel(cx).is_some());
     }
 }
