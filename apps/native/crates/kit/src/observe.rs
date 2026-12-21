@@ -159,6 +159,17 @@ pub fn pseudo_part(
     name: &'static str,
     background: Option<gpui_kit::Hsla>,
 ) -> gpui_kit::AnyElement {
+    styled_part(element, name, background, None)
+}
+
+/// An element the kit's CSS engine draws with no role of its own, named for the motion capture as the web names
+/// it, by its class, with the colours it is painted in (eased). Itself, unless the gallery is reading.
+pub fn styled_part(
+    element: gpui_kit::AnyElement,
+    name: &'static str,
+    background: Option<gpui_kit::Hsla>,
+    color: Option<gpui_kit::Hsla>,
+) -> gpui_kit::AnyElement {
     #[cfg(feature = "test-support")]
     {
         use gpui_kit::IntoElement as _;
@@ -168,6 +179,7 @@ pub fn pseudo_part(
             looping: None,
             said: Some(Said {
                 background,
+                color,
                 ..Default::default()
             }),
             dom: None,
@@ -176,7 +188,7 @@ pub fn pseudo_part(
     }
     #[cfg(not(feature = "test-support"))]
     {
-        let _ = (name, background);
+        let _ = (name, background, color);
         element
     }
 }

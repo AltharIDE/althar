@@ -1477,6 +1477,9 @@ impl Build {
             held,
         };
         let followed = part.followed.take();
+        // Whether it is a node of the tree (it says so, or it is finished as a part with a role makes itself).
+        let observed =
+            part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_));
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
@@ -1526,6 +1529,26 @@ impl Build {
             }
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
+        };
+        // An element with no role of its own is sampled by its class, with its colours, as the web's motion capture
+        // samples any element whose colours a transition of its own moves.
+        // Only what eases its own colours: one that inherits them moving isn't said to move, as on the web.
+        let eases_colours = css.extra.transitions.as_deref().is_some_and(|transitions| {
+            transitions.iter().any(|spec| {
+                matches!(
+                    &*spec.property,
+                    "all" | "background" | "background-color" | "color"
+                )
+            })
+        });
+        let element = match (observed || !eases_colours, dom.classes.first()) {
+            (false, Some(class)) => crate::observe::styled_part(
+                element,
+                crate::observe::intern(class.to_string()),
+                look.background,
+                look.colour,
+            ),
+            _ => element,
         };
         let element = crate::observe::dom_element(element, dom);
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
