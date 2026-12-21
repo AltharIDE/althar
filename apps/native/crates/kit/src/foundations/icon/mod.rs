@@ -93,7 +93,7 @@ pub fn stroke(size: f32) -> f64 {
 
 /// A drawing at a size, as the web's `<svg width height stroke-width>` has it. Each is made once and kept, as a set of
 /// drawings at a few sizes is small.
-pub(crate) fn drawing(file: &'static str, size: f32) -> SharedString {
+pub fn drawing(file: &'static str, size: f32) -> SharedString {
     static MADE: LazyLock<Mutex<HashMap<(&'static str, u32), SharedString>>> =
         LazyLock::new(Mutex::default);
     let mut made = MADE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());

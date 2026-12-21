@@ -2,8 +2,8 @@
 //! to see the other projects that wait on you first, and to find any other by name. Each says what it is, whether
 //! anything runs in it, and when it was last touched.
 //!
-//! Drawn from `ProjectSwitcher.module.css`, in the kit's [`Popover`]. Where the web turns its caret by `rotate(180deg)`,
-//! which the engine doesn't draw, the open caret is the up chevron.
+//! Drawn from `ProjectSwitcher.module.css`, in the kit's [`Popover`]. Its caret's turn, a `rotate(180deg)` the engine
+//! doesn't draw, is [`Turning`]'s.
 
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaCurrent, AriaExt as _, HasPopup},
     css::{El, Module, el},
-    forced::{self, Kind},
+    forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
@@ -31,6 +31,8 @@ use gpui_kit::{
     px,
 };
 use serde::Deserialize;
+
+use crate::turning::Turning;
 
 type Pick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type Save = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -99,6 +101,8 @@ pub struct ProjectSwitcher {
     on_pick: Option<OnPick>,
     on_rename: Option<OnRename>,
     on_new: Option<OnNew>,
+    /// Its button's states as a `States` cell forces them, taken as it is made.
+    forced: Forced,
     style: StyleRefinement,
 }
 
@@ -110,6 +114,7 @@ impl ProjectSwitcher {
             on_pick: None,
             on_rename: None,
             on_new: None,
+            forced: forced::take(Kind::new("button")),
             style: StyleRefinement::default(),
         }
     }
@@ -148,6 +153,7 @@ impl Styled for ProjectSwitcher {
 struct Trigger {
     id: ElementId,
     name: SharedString,
+    forced: Forced,
 }
 
 impl Opener for Trigger {
@@ -156,6 +162,7 @@ impl Opener for Trigger {
             TriggerButton {
                 id: self.id,
                 name: self.name,
+                forced: self.forced,
                 focus: opening.focus,
                 expanded: opening.expanded == Some(true),
             }
@@ -169,6 +176,7 @@ impl Opener for Trigger {
 struct TriggerButton {
     id: ElementId,
     name: SharedString,
+    forced: Forced,
     focus: FocusHandle,
     expanded: bool,
 }
@@ -178,18 +186,10 @@ impl RenderOnce for TriggerButton {
         let (root, pointer) = Pressable {
             focus: Some(self.focus),
             expanded: Some(self.expanded),
-            ..Pressable::new(
-                self.id.clone(),
-                self.name.clone(),
-                forced::take(Kind::new("button")),
-            )
+            ..Pressable::new(self.id.clone(), self.name.clone(), self.forced)
         }
         .build(window, cx);
-        let caret = if self.expanded {
-            IconName::ChevronU
-        } else {
-            IconName::ChevronD
-        };
+        let (caret, expanded) = (self.id.clone(), self.expanded);
         el(&STYLES, "trigger")
             .tag("button")
             .id(self.id)
@@ -208,10 +208,19 @@ impl RenderOnce for TriggerButton {
                 .into_any_element()
             })
             .child(el(&STYLES, "triggerName").tag("span").text(self.name))
+            // `.trigger[aria-expanded='true'] .caret { transform: rotate(180deg) }`: the caret turns over.
             .child(
-                el(&STYLES, "caret")
-                    .tag("svg")
-                    .styling(Icon::new(caret).size(11.)),
+                el(&STYLES, "caret").tag("svg").styling(
+                    Turning::new(
+                        (caret, "caret"),
+                        IconName::ChevronD,
+                        IconName::ChevronU,
+                        180.,
+                        11.,
+                    )
+                    .named("caret")
+                    .turned(expanded),
+                ),
             )
     }
 }
@@ -401,6 +410,7 @@ impl RenderOnce for ProjectSwitcher {
             Trigger {
                 id: (id.clone(), "trigger").into(),
                 name: current.name.clone(),
+                forced: self.forced,
             },
             t.label,
         )

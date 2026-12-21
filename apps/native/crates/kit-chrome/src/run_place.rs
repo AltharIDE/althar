@@ -913,7 +913,12 @@ impl RenderOnce for Places {
                     .child(
                         el(&STYLES, "hostWords")
                             .tag("span")
-                            .child(el(&STYLES, "hostName").tag("span").text(host.clone()))
+                            .child(
+                                el(&STYLES, "hostName")
+                                    .tag("span")
+                                    .attr("title", host.clone())
+                                    .text(host.clone()),
+                            )
                             .child(el(&STYLES, "hostWhat").tag("span").text(t.needs_connection)),
                     )
                     .when_some(on, |band, on| {

@@ -1030,6 +1030,12 @@ impl Default for Toward {
     }
 }
 
+/// `<span aria-live="polite">`: where the web's CopyButton says it copied, after its button. Empty until then, it is
+/// still the line's last item, a gap from the button before it.
+fn copied_said() -> El {
+    El::new().tag("span").attr("aria-live", "polite")
+}
+
 /// A text that shortens in its middle, keeping its start and its last `keep` characters.
 fn middle(text: &SharedString, keep: usize, class: &'static str) -> El {
     let chars: Vec<char> = text.chars().collect();
@@ -1199,6 +1205,7 @@ impl RenderOnce for WorktreeBody {
                             }),
                     ),
                 );
+                flow = flow.child(copied_said());
             }
             where_ = where_.child(flow);
         }
@@ -1225,7 +1232,8 @@ impl RenderOnce for WorktreeBody {
                                     ..CopyText::default()
                                 }),
                         ),
-                    ),
+                    )
+                    .child(copied_said()),
             };
             where_ = where_.child(flow);
         }

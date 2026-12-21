@@ -10,6 +10,8 @@ pub mod chrome_button;
 pub mod finder;
 pub mod link_refused;
 pub mod load_meter;
+#[cfg(feature = "composer")]
+pub mod move_task;
 pub mod offline;
 pub mod pane_layout;
 pub mod plan_gauge;
@@ -71,5 +73,7 @@ pub fn register(registry: &mut Registry) {
     offline::register(registry);
     sign_in_ends::register(registry);
     update_ready::register(registry);
+    #[cfg(feature = "composer")]
+    move_task::register(registry);
     let _ = registry;
 }
