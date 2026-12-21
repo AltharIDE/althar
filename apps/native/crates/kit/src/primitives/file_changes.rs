@@ -33,13 +33,16 @@ pub struct ChangedFile {
 type OpenHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 /// The files a change touched, each a row: its path, its delta and a bar for its size.
+/// The window's own words for a file's button, given its path.
+type OpenWords = Rc<dyn Fn(&str) -> String>;
+
 #[derive(IntoElement)]
 pub struct FileChanges {
     id: ElementId,
     files: Vec<ChangedFile>,
     most: Option<u32>,
     on_open: Option<OpenHandler>,
-    open_words: Option<Rc<dyn Fn(&str) -> String>>,
+    open_words: Option<OpenWords>,
     style: StyleRefinement,
 }
 

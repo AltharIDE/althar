@@ -6,11 +6,13 @@
 //! says how one is ported and shown to match.
 
 mod change_set;
+mod change_track;
 pub(crate) mod merge_needs;
 mod no_outputs;
 mod usage;
 
 pub use change_set::*;
+pub use change_track::*;
 pub use merge_needs::*;
 pub use no_outputs::*;
 pub use usage::*;
