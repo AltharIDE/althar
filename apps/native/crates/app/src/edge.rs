@@ -14,8 +14,8 @@
 //!   pointer through where it draws nothing (Electron's `panel` type, `screen-saver` level, `setIgnoreMouseEvents`
 //!   with the pointer watched every 80 ms); GPUI's Mac windows have no such level or pass-through, which takes a patch
 //!   of its platform layer. Until then a Mac shows the mark in its menu bar, as one without a notch does.
-//! - **The panel's shade is the system's appearance** (GPUI's), where Electron reads the desktop's own panel scheme on
-//!   Linux (colorScheme.ts, not ported): on a desktop whose panel is dark under a light theme, the mark is drawn dark.
+//!
+//! The mark is drawn for the panel's shade as Electron draws it (`dark_panel` below), following the desktop's switch.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -23,6 +23,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_shell::edge::{Rect, SheetInput, Size, find_tray, gdbus, sheet_bounds, tray_items};
+use althar_shell::windows::portal::follow_scheme;
+use althar_shell::windows::scheme::{Scheme, dark_panel};
 use althar_window::views::style::{self, EDGE, GAP};
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -55,6 +57,8 @@ pub struct Edge {
     does: Rc<dyn EdgeDoes>,
     /// Whether the mark is in the tray, for what reads it off the window's thread (quitting).
     in_tray: Arc<AtomicBool>,
+    /// The desktop's colour scheme, as its Settings portal says it (Linux): none until it says.
+    scheme: Cell<Option<Scheme>>,
 }
 
 /// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
@@ -83,7 +87,20 @@ impl Edge {
             heard,
             does,
             in_tray,
+            scheme: Cell::new(None),
         });
+        // The panel's shade follows the desktop's scheme, and the mark is drawn again as it switches.
+        let (switched, switches) = async_channel::unbounded();
+        follow_scheme(move |scheme| {
+            let _ = switched.send_blocking(scheme);
+        });
+        let follows = edge.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(scheme) = switches.recv().await {
+                cx.update(|cx| follows.scheme_now(scheme, cx));
+            }
+        })
+        .detach();
         let (found, finding) = async_channel::bounded(1);
         let asked = std::thread::Builder::new()
             .name("althar-tray".into())
@@ -147,12 +164,35 @@ impl Edge {
         self.sheet.borrow().is_some()
     }
 
-    fn shown(&self, cx: &App) -> Shown {
-        let platform = althar_shell::attention::notify::platform();
-        let dark = matches!(
+    /// The desktop's scheme said: the mark is drawn for the panel's shade.
+    fn scheme_now(self: &Rc<Edge>, scheme: Option<Scheme>, cx: &mut App) {
+        self.scheme.set(scheme);
+        let shown = self.shown(cx);
+        if let Some(mark) = self.mark.borrow_mut().as_mut() {
+            mark.show(shown);
+        }
+    }
+
+    /// Whether the panel the mark sits on is dark, as Electron's main reads it: on Linux the desktop's scheme (most
+    /// panels are dark, so it is dark unless the scheme says light); Windows' taskbar follows the system's theme
+    /// (`SystemUsesLightTheme`), not the apps'; a Mac's mark is a template the menu bar colours itself.
+    fn dark_panel(&self, cx: &App) -> bool {
+        if cfg!(target_os = "linux") {
+            return dark_panel(self.scheme.get());
+        }
+        #[cfg(windows)]
+        if let Some(light) = althar_shell::windows::portal::taskbar_light() {
+            return !light;
+        }
+        matches!(
             cx.window_appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
-        );
+        )
+    }
+
+    fn shown(&self, cx: &App) -> Shown {
+        let platform = althar_shell::attention::notify::platform();
+        let dark = self.dark_panel(cx);
         let waiting = self.waiting.get();
         Shown {
             picture: tray::picture(platform, dark, waiting > 0).1,

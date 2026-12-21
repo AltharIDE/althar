@@ -11,6 +11,7 @@ pub mod external;
 pub mod forward;
 pub mod menu;
 pub mod places;
+pub mod portal;
 pub mod scheme;
 
 /// A window's size as it opens, in points.
