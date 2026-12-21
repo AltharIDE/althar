@@ -6,5 +6,7 @@
 //! says how one is ported and shown to match.
 
 mod no_outputs;
+mod usage;
 
 pub use no_outputs::*;
+pub use usage::*;
