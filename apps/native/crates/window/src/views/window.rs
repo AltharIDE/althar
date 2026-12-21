@@ -975,7 +975,11 @@ impl Render for WindowView {
         if let Some(opening) = self.opening(&workspace) {
             return root.child(opening);
         }
-        let standing = self.workspaces.standing(&workspace);
+        // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
+        let standing = self
+            .workspaces
+            .standing(&workspace)
+            .filter(|_| self.workspaces_menu.is_none());
         let reconnecting = standing == Some(Standing::Reconnecting);
         // A workspace elsewhere that dropped: its screens stay as they were, saying why, with Reconnect.
         let disconnected = match standing {
