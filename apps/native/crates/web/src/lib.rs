@@ -52,10 +52,13 @@
 //!   `(Plugin)` and `(Alerts)` beside it, each a copy of the one program (`althar-web-helper/macos/bundles.sh` lays
 //!   them out, and [`process::Launch::beside_this`] finds the first). The framework CEF's CDN serves is signed ad hoc
 //!   by its linker, with no team. CI ran the live tests three ways: the plain program, the bundles signed ad hoc, and
-//!   the bundles signed ad hoc with the hardened runtime and two entitlements (`macos/helper.entitlements`: library
-//!   validation off, since Althar didn't sign the framework, and JIT). What CI can't show: a Developer ID signature
-//!   and notarization, what Gatekeeper makes of a framework the app downloaded, and the helper started from inside
-//!   Althar's own bundle (the packaging isn't written).
+//!   the bundles signed ad hoc with the hardened runtime and two entitlements (`macos/helper.entitlements`: JIT, and
+//!   library validation off, since Althar didn't sign the framework). With the hardened runtime and no entitlement
+//!   no page drew: V8 couldn't reserve the memory its code goes in. The framework loaded all the same, both
+//!   signatures being ad hoc, so whether a helper signed with Althar's Developer ID loads it without the other
+//!   entitlement CI can't show; nor notarization, what Gatekeeper makes of a framework the app downloaded, or the
+//!   helper started from Althar's real bundle (the packaging isn't written). On macOS CEF makes a key from the Mac's
+//!   own key code and AppKit's characters, which the helper fills in ([`mac_keys`]).
 
 pub mod addresses;
 pub mod agent;

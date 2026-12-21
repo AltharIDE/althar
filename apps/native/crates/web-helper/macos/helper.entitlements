@@ -2,10 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <!-- CEF's framework is downloaded, signed by its builders and not by Althar: the hardened runtime loads it only
-       where library validation is off. -->
+  <!-- CEF's framework is downloaded, signed ad hoc by its linker and not by Althar: library validation compares
+       who signed a library with who signed the program. CI signs ad hoc, where it loads either way. -->
   <key>com.apple.security.cs.disable-library-validation</key><true/>
-  <!-- V8 writes the code it runs. -->
+  <!-- V8 writes the code it runs: without this no page draws under the hardened runtime, as CI showed. -->
   <key>com.apple.security.cs.allow-jit</key><true/>
 </dict>
 </plist>
