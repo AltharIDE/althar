@@ -528,7 +528,8 @@ impl RenderOnce for SetupRepositories {
                                 facts.child(
                                     el(&STYLES, "mono landing")
                                         .tag("span")
-                                        .id(sub(&id, format!("landing-{}-{landing}", one.id)))
+                                        .on(div()
+                                            .id(sub(&id, format!("landing-{}-{landing}", one.id))))
                                         .finish(|host| host.part("mono").into_any_element())
                                         .element(Icon::new(IconName::Folder).size(11.))
                                         .text(landing),
@@ -606,11 +607,18 @@ impl RenderOnce for SetupRepositories {
                                         .child(
                                             El::new()
                                                 .tag("svg")
-                                                .id(sub(&id, format!("act-{}-{on}", one.id)))
-                                                .finish(|host| {
-                                                    host.part("repoAct svg").into_any_element()
+                                                .on(div()
+                                                    .id(sub(&id, format!("act-{}-{on}", one.id))))
+                                                // The tick comes in as its row is chosen (`@keyframes chosen`):
+                                                // the part the capture follows. Its turn (`rotate(-20deg)`) isn't
+                                                // drawn, and takes its growing with it: it fades in alone.
+                                                .finish(move |host| match on {
+                                                    true => {
+                                                        host.part("repoAct svg").into_any_element()
+                                                    }
+                                                    false => host.into_any_element(),
                                                 })
-                                                .styling(
+                                                .element(
                                                     Icon::new(if on {
                                                         IconName::Check
                                                     } else if one.here.is_none() {
