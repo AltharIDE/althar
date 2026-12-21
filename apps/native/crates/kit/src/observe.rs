@@ -46,6 +46,20 @@ pub struct Said {
     /// It goes round for as long as it's shown, as an animation that runs for ever does: the part named after it
     /// ([`ObservePart::part`]) loops ([`Looped`]).
     pub looped: Option<Looped>,
+    /// It is a modal dialog, which hides the page under it from assistive technology, as Radix's does with
+    /// `aria-hidden` on everything outside it: the nodes in the layers under its own are not in the tree.
+    pub modal: bool,
+}
+
+#[cfg(feature = "test-support")]
+/// The overlay layer of the lowest modal dialog among `nodes` ([`Said::modal`]): what is in a layer under it is
+/// hidden from the tree, as the web hides the page under a modal dialog.
+pub fn modal_layer<'a>(nodes: impl IntoIterator<Item = &'a recording::Node>) -> Option<usize> {
+    nodes
+        .into_iter()
+        .filter(|node| node.said.as_ref().is_some_and(|said| said.modal))
+        .map(|node| node.layer)
+        .min()
 }
 
 /// Says what the part observed next is ([`Said`]).
