@@ -4,29 +4,29 @@ use std::rc::Rc;
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, canvas,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, canvas, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
-    control::{FOCUS_OFFSET, LINEAR, eased, eased_number, eased_number_over, focus_ring},
+    control::{LINEAR, eased_number_over},
+    css::{Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion::{press_scale, scaled},
     observe::Observe,
     primitives::{
         Align, Placement, Spinner, SpinnerSize, SpinnerTone,
-        button::DISABLED_OPACITY,
         pressable::{ClickHandler, Pressable},
         ring,
     },
     slot::{Slottable, Slotted},
     theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/IconButton/IconButton.module.css");
 
 /// What wraps the button to say what it is: its tooltip, given the button and its props.
 type Wrap = Box<dyn FnOnce(AnyElement, &IconButtonProps) -> AnyElement>;
@@ -285,35 +285,6 @@ impl Styled for IconButton {
     }
 }
 
-/// Its background and glyph's colour, where the pointer has it.
-fn look(tone: IconButtonTone, hovered: bool, active: bool, cx: &App) -> (Hsla, Hsla) {
-    let theme = cx.theme().tokens;
-    let none = colour(tokens::Rgba::TRANSPARENT);
-    match tone {
-        IconButtonTone::Default => match (active, hovered) {
-            (true, _) => (colour(theme.pressed_paper), colour(theme.t_1)),
-            (false, true) => (colour(theme.sunk), colour(theme.t_1)),
-            (false, false) => (none, colour(theme.t_3)),
-        },
-        IconButtonTone::Fill => (
-            colour(match (active, hovered) {
-                (true, _) => theme.ink_pressed,
-                (false, true) => theme.ink_hover,
-                (false, false) => theme.ink_fill,
-            }),
-            colour(theme.on_ink),
-        ),
-        IconButtonTone::Danger => (
-            colour(if hovered {
-                theme.danger_hover
-            } else {
-                theme.danger_dim
-            }),
-            colour(theme.danger),
-        ),
-    }
-}
-
 /// Put in a slot, as Radix's trigger props itself onto it: what the part says goes on its own root, and the part's
 /// handlers are heard after its own.
 impl Slottable for IconButton {
@@ -343,81 +314,44 @@ impl RenderOnce for IconButton {
             ..Pressable::new(id.clone(), props.label.clone(), self.forced)
         }
         .build(window, cx);
-        // `:hover:not(:disabled)`, `:active:not(:disabled)`, and drawn pressed while `aria-pressed` or
-        // `aria-expanded` says so.
-        let hovered = pointer.hovered && !disabled;
-        let held = pointer.held && !disabled;
-        let shown_pressed = held
-            || (props.tone == IconButtonTone::Default
-                && (props.pressed == Some(true) || props.expanded == Some(true)));
-        let (background, ink) = look(props.tone, hovered, shown_pressed, cx);
-        let background = eased((id.clone(), "background"), background, window, cx);
-        let ink = eased((id.clone(), "color"), ink, window, cx);
-        let opacity = eased_number(
-            (id.clone(), "opacity"),
-            if disabled { DISABLED_OPACITY } else { 1. },
-            window,
-            cx,
-        );
-        // `:active:not(:disabled, [aria-disabled='true'])`: busy, it still gives.
-        let scale = press_scale(id.clone(), held, window, cx);
-        let side = if small { 24. } else { 28. };
-        let radius = match (props.tone, small) {
-            (IconButtonTone::Fill, _) => 8.,
-            (_, true) => 6.,
-            (_, false) => 7.,
-        };
 
-        let mut button = root
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(side))
-            .rounded(px(radius))
-            .bg(background)
-            .text_color(ink)
-            .opacity(opacity);
-        button.style().refine(&self.style);
-
-        // How far its work has come: a hairline ring in cobalt, round the glyph, its fill eased over `--fast`
-        // linearly as `stroke-dashoffset` is.
+        // How far its work has come: a hairline ring in cobalt, round the glyph. The module draws the `svg`'s box;
+        // the arcs are drawn here, their fill eased over `--fast` linearly as `stroke-dashoffset` is, from the top
+        // as the `rotate(-90deg)` starts them.
         let ring = props.progress.map(|progress| {
             let done = progress.clamp(0., 1.);
             let done =
                 eased_number_over((id.clone(), "ring"), done, tokens::FAST, LINEAR, window, cx);
             let theme = cx.theme().tokens;
             let (track, live) = (colour(theme.track), colour(theme.live));
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let unit = f32::from(bounds.size.width) / RING_BOX;
-                    let centre = bounds.center();
-                    ring::arc(
-                        centre,
-                        RING * unit,
-                        RING_STROKE * unit,
-                        1.,
-                        false,
-                        track,
-                        window,
-                    );
-                    ring::arc(
-                        centre,
-                        RING * unit,
-                        RING_STROKE * unit,
-                        done,
-                        true,
-                        live,
-                        window,
-                    );
-                },
+            el(&STYLES, "ring").tag("svg").element(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let unit = f32::from(bounds.size.width) / RING_BOX;
+                        let centre = bounds.center();
+                        ring::arc(
+                            centre,
+                            RING * unit,
+                            RING_STROKE * unit,
+                            1.,
+                            false,
+                            track,
+                            window,
+                        );
+                        ring::arc(
+                            centre,
+                            RING * unit,
+                            RING_STROKE * unit,
+                            done,
+                            true,
+                            live,
+                            window,
+                        );
+                    },
+                )
+                .size_full(),
             )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
         });
         let glyph = if props.busy {
             Spinner::new((id.clone(), "spinner"))
@@ -432,19 +366,43 @@ impl RenderOnce for IconButton {
                 .size(if small { 11. } else { 14. })
                 .into_any_element()
         };
-        let button = button
+
+        let button = el(&STYLES, "button")
+            .tag("button")
+            .class(&STYLES, if small { "small" } else { "medium" })
+            .class(
+                &STYLES,
+                match props.tone {
+                    IconButtonTone::Default => "default",
+                    IconButtonTone::Fill => "fill",
+                    IconButtonTone::Danger => "danger",
+                },
+            )
+            .when(props.busy, |button| button.attr("aria-busy", "true"))
+            .when_some(props.pressed, |button, on| {
+                button.attr("aria-pressed", if on { "true" } else { "false" })
+            })
+            .when_some(props.expanded, |button, on| {
+                button.attr("aria-expanded", if on { "true" } else { "false" })
+            })
+            .id(id.clone())
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(root)
+            .finish(move |button| {
+                button
+                    .aria(Aria {
+                        disabled,
+                        has_popup,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .refine(&self.style)
             .children(ring)
-            .child(glyph)
-            .when(pointer.focus_visible, |button| {
-                button.child(focus_ring(radius, FOCUS_OFFSET, cx))
-            })
-            .aria(Aria {
-                disabled,
-                has_popup,
-                ..Aria::default()
-            })
-            .observe();
-        let button = scaled(button, scale).into_any_element();
+            .element(glyph)
+            .into_any_element();
         match (props.tooltip.placement(), self.tooltip) {
             (Some(_), Some(wrap)) => wrap(button, &props),
             _ => button,

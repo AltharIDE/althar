@@ -57,6 +57,8 @@ const runtime = (options: HostOptions, secrets: Layer.Layer<Secrets>, dependenci
     loopbackSignIn: false,
     // What agents and the MCP servers they start say on stderr, in the workspace's journal, as the desktop keeps agents.log.
     agentStderr: journalStderr(),
+    // Phones' approval keys, checked to Google's and Apple's roots, App Store builds alone; Google's revocation list read where the workspace reaches it.
+    approvals: { fetch: runtimeDependencies.fetch ?? ((input, init) => globalThis.fetch(input, init)) },
     ...(maintenanceToken === undefined ? {} : { databaseMaintenanceToken: maintenanceToken }),
     ...runtimeDependencies,
   })

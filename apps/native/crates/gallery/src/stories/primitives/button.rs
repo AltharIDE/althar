@@ -14,6 +14,12 @@ pub fn register(registry: &mut Registry) {
 fn button(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     let mut button =
         Button::new(props.id(), props.text("children")).props(props.de::<ButtonProps>());
+    // What its words run on into: an element among its children (`Effort: High <Icon …/>`).
+    for node in props.nodes("children") {
+        if node.element().is_some() {
+            button = button.inline(node);
+        }
+    }
     if let Some(on_click) = props.handler("onClick") {
         button = button.on_click(on_click.listener());
     }

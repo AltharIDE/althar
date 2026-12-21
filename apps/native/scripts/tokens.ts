@@ -76,7 +76,7 @@ const parseCss = (css: string, file: string): Item[] => {
       start = line
       blank = newlines >= 2
     }
-    const declare = () => {
+    const endDeclaration = () => {
       const body = text.trim()
       text = ''
       if (body === '') return
@@ -138,12 +138,12 @@ const parseCss = (css: string, file: string): Item[] => {
       }
       if (depth === 0 && c === '}') {
         if (!inside) stop('a } with no {')
-        declare()
+        endDeclaration()
         return items
       }
       if (depth === 0 && c === ';') {
         if (!inside) stop('a statement outside any rule')
-        declare()
+        endDeclaration()
         continue
       }
       if (text.trim() === '' && !/\s/.test(c)) begin()

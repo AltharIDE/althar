@@ -13,10 +13,17 @@ use std::{
 use gpui_kit::{App, ElementId, Window};
 
 static HELD: AtomicBool = AtomicBool::new(false);
+static SAMPLED: AtomicBool = AtomicBool::new(false);
 
 /// Holds every loop at its start from now on, or lets them go again.
 pub fn hold(held: bool) {
     HELD.store(held, Ordering::Relaxed);
+}
+
+/// Lets loops run without asking for frames, or ask again: while the gallery samples motion, which draws a frame
+/// every 1/60 s itself and settles once all but the loops are still, as the web's motion capture does.
+pub fn sample(sampled: bool) {
+    SAMPLED.store(sampled, Ordering::Relaxed);
 }
 
 /// Whether loops are held at their start.
@@ -32,7 +39,9 @@ pub fn running(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> D
     }
     let now: Instant = cx.background_executor().now();
     let first = window.use_keyed_state((id.into(), "loop"), cx, |_, _| now);
-    window.request_animation_frame();
+    if !SAMPLED.load(Ordering::Relaxed) {
+        window.request_animation_frame();
+    }
     now.saturating_duration_since(*first.read(cx))
 }
 

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { channelsOver } from '../../../src/runtime/parent/channels'
 import type { Hearing, ParentClient } from '../../../src/runtime/parent/parent'
-import { pipeHere, pipeParent } from '../../../src/runtime/parent/pipeParent'
+import { pipeHere, pipeOn, pipeParent } from '../../../src/runtime/parent/pipeParent'
 
 /*
  * The native app as the runtime's parent: one pipe between them, carrying the control channel and every window's
@@ -235,12 +235,26 @@ describe('a window’s connection over the pipe', () => {
 })
 
 describe('what says the native app started the runtime', () => {
-  /** A socket's descriptor, as the app's end of the pipe would be: a listening one is a socket as much. */
+  /**
+   * A descriptor of the kind the app hands the runtime. On Unix a socket's: a listening one is a socket as much. Node
+   * gives a socket no descriptor on Windows, where the app hands a pipe: there, the client's end of a named pipe this
+   * test serves, opened as a file is.
+   */
   const socketFd = async () => {
     const server = createServer()
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    opened.push(() => server.close())
-    return (server as unknown as { readonly _handle: { readonly fd: number } })._handle.fd
+    if (process.platform !== 'win32') {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      opened.push(() => server.close())
+      return (server as unknown as { readonly _handle: { readonly fd: number } })._handle.fd
+    }
+    const name = `\\\\.\\pipe\\althar-pipe-${process.pid}-${Math.random().toString(36).slice(2)}`
+    await new Promise<void>((resolve) => server.listen(name, resolve))
+    const fd = openSync(name, 'r+')
+    opened.push(() => {
+      closeSync(fd)
+      server.close()
+    })
+    return fd
   }
 
   it('is the app saying so, read once and taken out of the environment, and a socket on the descriptor', async () => {
@@ -258,11 +272,24 @@ describe('what says the native app started the runtime', () => {
     expect(() => pipeHere({ ALTHAR_PARENT: 'electron' }, fd)).toThrow()
   })
 
-  it('refuses a descriptor that isn’t a socket, as a file left open on fd 3 would be', () => {
+  it('refuses a descriptor that isn’t a socket, as a file left open on fd 3 would be, where it can tell', () => {
     const dir = mkdtempSync(join(tmpdir(), 'althar-pipe-'))
     const file = openSync(join(dir, 'not-a-pipe'), 'w')
     try {
-      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file)).toThrow(/isn't on fd/)
+      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file, 'linux')).toThrow(/isn't on fd/)
+      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file, 'darwin')).toThrow(/isn't on fd/)
+    } finally {
+      closeSync(file)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('leaves a descriptor’s kind on Windows to the socket opened on it, which refuses a file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-pipe-'))
+    const file = openSync(join(dir, 'not-a-pipe'), 'w')
+    try {
+      expect(pipeHere({ ALTHAR_PARENT: 'pipe' }, file, 'win32')).toBe(file)
+      expect(() => pipeOn(file)).toThrow()
     } finally {
       closeSync(file)
       rmSync(dir, { recursive: true })

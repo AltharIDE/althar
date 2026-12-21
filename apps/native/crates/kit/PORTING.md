@@ -71,16 +71,30 @@ el(&STYLES, "notice")                                   // <div className={s.not
 - **The engine does the rest**: the cascade (specificity, order, `!important`, a consumer's class over the part's
   own), `var()` and custom properties, the tokens by theme, `@media` (reduced motion, `hover: none`, the viewport),
   `@container` (a container is measured as it is drawn; its queries hold from the next frame), `::before` and
-  `::after` with `content`, `display: contents`, flex and grid (`grid-template-columns` with `repeat()`, `minmax()`,
-  `fr`; placement by line), inline content (words, `<b>`-like spans and inline boxes in one run of
-  `althar_kit::text::inline`), `transition` (colours, shadows, opacity, `transform`, `translate`, `scale`) and
-  `animation` with its `@keyframes`, on the kit's clock, stilled by reduced motion as base.css stills them, and the
-  focus ring (`outline`). Styles are kept by what applied, so a frame that changes nothing resolves nothing anew.
-- **What it doesn't draw**, said in `css/el.rs`'s doc: a transition of a size (`width`, `margin`), `@starting-style`,
-  a `transform` that rotates or moves by a share of the element, `z-index`, `pointer-events`, a border of more than
-  one colour. `Css::unread` names every declaration the reader couldn't read: a test of your component's classes
-  should find it empty (`css/resolve.rs`'s tests show how). Where a part needs one of these, write that part in Rust
-  beside its `El` (the knob's slide, a spinner's arc) and say so in its doc.
+  `::after` with `content`, `display: contents`, flex (`align-items: baseline` too) and grid (`grid-template-columns`
+  with `repeat()`, `minmax()`, `fr`; placement by line, by `grid-area` and by `grid-template-areas`' names, and the
+  `grid-template` shorthand), block margins collapsing (Taffy's block layout), inline content (words, `<b>`-like
+  spans and inline boxes in one run of `althar_kit::text::inline`, with `text-wrap: balance` and `pretty` broken as
+  Chromium's `ScoreLineBreaker` breaks them, `text-overflow: ellipsis` and `-webkit-line-clamp` cut as its
+  `LineTruncator` cuts them, across spans and boxes, and spaces kept by `pre` and `pre-wrap` at a paragraph's end
+  taking their room), a link among words (an inline element on a host with a role: a span of their lines, its host
+  a node of its own over its box on its first line), any other inline element that carries a role (an inline box in
+  its line), `translate` and `transform: translate()` by a share of the element's own size and by fractions of a
+  pixel, `calc()` of a percentage and px in an inset of what is placed absolutely and in a move, a list item's
+  `::marker` (a disc, a circle or a square drawn as Chromium's shapes, sized from the item's font, or its number, on
+  the item's first line; neither is a line of text a capture reads, as the web's reads none), `<img>` at its natural
+  size and ratio (vendor patch 0011), `transition` (colours, shadows, opacity, `transform`, `translate`, `scale`, a
+  `width` or `height` between lengths) and `animation` with its `@keyframes`, on the kit's clock, stilled by reduced
+  motion as base.css stills them, and the focus ring (`outline`). Styles are kept by what applied, so a frame that
+  changes nothing resolves nothing anew.
+- **What it doesn't draw**, said in `css/el.rs`'s doc: a transition of a margin or of a size to or from `auto`,
+  `@starting-style`, a `transform` that rotates, `z-index`, `pointer-events`, a border of more than one colour, and
+  `calc()` of a percentage and px in a size, a margin or a padding (GPUI's lengths are one or the other, and Taffy's
+  calc isn't reached from GPUI: it isn't read, so what was declared before it stands, and `unread` names it); a link
+  that wraps is reached by the pointer on its first line only. `Css::unread` names every declaration the reader
+  couldn't read: a test of your component's classes should find it empty (`css/resolve.rs`'s tests show how). Where a
+  part needs one of these, write that part in Rust beside its `El` (the knob's slide, a spinner's arc) and say so in
+  its doc.
 - **Held to Chromium.** `crates/kit/tests/css.rs` resolves every element of a few stories and holds what it gets to
   what Chromium computed for it (`bun run css:golden` writes `tests/css/golden.json` from the built Storybook). Add
   your component's all-states story to `CASES` in `scripts/cssGolden.ts` when it leans on something new.

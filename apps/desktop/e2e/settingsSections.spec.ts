@@ -2,11 +2,13 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { seedClaude, seedCodex, seedHealth, seedOpenCode, seedSkill } from './agentHome'
-import { launch, openFirstProject, projectSettings, sizeWindow, still, backToWork, withFeatures } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { backToWork, openFirstProject, projectSettings } from './driver/flows'
+import { withFeatures } from './support'
 
 /*
  * Every section of Althar's Settings and of a project's, as a person finds them with their agents set up: tiles of MCP
@@ -70,9 +72,9 @@ const PROJECT = [
   ['Notes', 'notes'],
 ] as const
 
-const shoot = async (page: Page, name: string) => {
-  await still(page)
-  await page.screenshot({ path: `test-results/sections/${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = async (window: Win, name: string) => {
+  await window.still()
+  await window.screenshot({ path: `test-results/sections/${name}.png`, animations: 'disabled' })
 }
 
 test('draws each section of Althar’s Settings and of a project’s, light and dark, with the agents set up', async () => {
@@ -110,70 +112,71 @@ test('draws each section of Althar’s Settings and of a project’s, light and 
 
   // Accounts on, so Your account is drawn too (main/preferences/featureFlags.ts).
   withFeatures(home, { accounts: true })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const { window } = app
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     for (const scheme of ['light', 'dark'] as const) {
-      await page.emulateMedia({ colorScheme: scheme })
-      await page.keyboard.press('ControlOrMeta+Shift+Comma')
-      const nav = page.getByRole('navigation', { name: 'Settings' })
+      await window.emulate({ colorScheme: scheme })
+      await window.keyboard.press('ControlOrMeta+Shift+Comma')
+      const nav = window.getByRole('navigation', { name: 'Settings' })
       // The person's Althar account: the card on top of the side, nobody signed in yet, opening the way in.
-      await page.getByRole('button', { name: /^Sign in to Althar/ }).click()
-      await expect(page.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible()
-      await expect(page.getByRole('main').getByRole('heading', { name: 'Sign in to Althar' })).toBeVisible()
-      await shoot(page, `althar-00-account-${scheme}`)
+      await window.getByRole('button', { name: /^Sign in to Althar/ }).click()
+      await expect(window.getByRole('heading', { name: 'Your account', level: 1 })).toBeVisible()
+      await expect(window.getByRole('main').getByRole('heading', { name: 'Sign in to Althar' })).toBeVisible()
+      await shoot(window, `althar-00-account-${scheme}`)
       for (const [title, id] of GROUPS) {
         await nav.getByRole('button', { name: new RegExp(`^${title}`) }).click()
-        await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
+        await expect(window.getByRole('heading', { name: title, level: 1 })).toBeVisible()
         if (id === 'mcp-servers') {
-          await expect(page.getByRole('main').getByText('Failed to start').first()).toBeVisible()
-          await expect(page.getByRole('main').getByRole('button', { name: /^site-browser/ })).toBeVisible()
+          await expect(window.getByRole('main').getByText('Failed to start').first()).toBeVisible()
+          await expect(window.getByRole('main').getByRole('button', { name: /^site-browser/ })).toBeVisible()
         }
-        if (id === 'skills') await expect(page.getByRole('main').getByRole('button', { name: /^impeccable/ })).toBeVisible()
-        await shoot(page, `althar-${String(GROUPS.findIndex(([, one]) => one === id) + 1).padStart(2, '0')}-${id}-${scheme}`)
+        if (id === 'skills') await expect(window.getByRole('main').getByRole('button', { name: /^impeccable/ })).toBeVisible()
+        await shoot(window, `althar-${String(GROUPS.findIndex(([, one]) => one === id) + 1).padStart(2, '0')}-${id}-${scheme}`)
       }
       // A server opened: each agent's own file, and its tools counted by Althar's own check.
       await nav.getByRole('button', { name: /^MCP servers/ }).click()
-      await page
+      await window
         .getByRole('main')
         .getByRole('button', { name: /^github/ })
         .click()
-      await expect(page.getByRole('main').getByText(/\d+ tools/)).toBeVisible()
-      await shoot(page, `althar-02-mcp-opened-${scheme}`)
-      await page.getByRole('main').getByRole('button', { name: 'MCP servers' }).click()
+      await expect(window.getByRole('main').getByText(/\d+ tools/)).toBeVisible()
+      await shoot(window, `althar-02-mcp-opened-${scheme}`)
+      await window.getByRole('main').getByRole('button', { name: 'MCP servers' }).click()
       // A skill opened.
       await nav.getByRole('button', { name: /^Skills/ }).click()
-      await page
+      await window
         .getByRole('main')
         .getByRole('button', { name: /^impeccable/ })
         .click()
-      await shoot(page, `althar-03-skill-opened-${scheme}`)
-      await page.getByRole('main').getByRole('button', { name: 'Skills' }).click()
+      await shoot(window, `althar-03-skill-opened-${scheme}`)
+      await window.getByRole('main').getByRole('button', { name: 'Skills' }).click()
 
       // The project's own: back to its tab, then its settings.
-      await page
+      await window
         .getByRole('navigation', { name: 'Projects' })
         .getByRole('button', { name: /^kestrel/ })
         .click()
       for (const [title, id] of PROJECT) {
-        await projectSettings(page, title)
-        await expect(page.getByRole('heading', { name: title, level: 2 })).toBeVisible()
-        await shoot(page, `project-${String(PROJECT.findIndex(([, one]) => one === id) + 1).padStart(2, '0')}-${id}-${scheme}`)
+        await projectSettings(window, title)
+        await expect(window.getByRole('heading', { name: title, level: 2 })).toBeVisible()
+        await shoot(window, `project-${String(PROJECT.findIndex(([, one]) => one === id) + 1).padStart(2, '0')}-${id}-${scheme}`)
       }
-      await backToWork(page)
+      await backToWork(window)
     }
 
     // The servers again at a narrow window, nothing running past its edge.
-    await page.emulateMedia({ colorScheme: 'light' })
-    await sizeWindow(electronApp, page, 800, 700)
-    await page.keyboard.press('ControlOrMeta+Shift+Comma')
-    await page
+    await window.emulate({ colorScheme: 'light' })
+    await window.setSize(800, 700)
+    await window.keyboard.press('ControlOrMeta+Shift+Comma')
+    await window
       .getByRole('navigation', { name: 'Settings' })
       .getByRole('button', { name: /^MCP servers/ })
       .click()
-    await expect(page.getByRole('main').getByRole('button', { name: /^github/ })).toBeVisible()
-    await shoot(page, 'althar-02-mcp-servers-800')
+    await expect(window.getByRole('main').getByRole('button', { name: /^github/ })).toBeVisible()
+    await shoot(window, 'althar-02-mcp-servers-800')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

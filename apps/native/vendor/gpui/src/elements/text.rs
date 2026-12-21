@@ -590,6 +590,8 @@ enum TextPaintPass {
 
 struct TextLayoutInner {
     len: usize,
+    /// Whether its one line was cut short with the affix, and so starts at the line's start.
+    cut_alone: bool,
     lines: SmallVec<[WrappedLine; 1]>,
     line_height: Pixels,
     wrap_width: Option<Pixels>,
@@ -719,6 +721,19 @@ impl TextMeasure {
             && wrap_width == text_layout.wrap_width
             && truncate_width == text_layout.truncate_width
         {
+            // Measured as before, it has the same first baseline, which this measure reports
+            // as the first did: a line cut with "…" is measured again at the width it was cut at.
+            if let Some(first) = text_layout.lines.first() {
+                let layout = &first.layout.unwrapped_layout;
+                let scale_factor = self.scale_factor;
+                window.report_first_baseline(
+                    crate::baseline_in_line(
+                        text_layout.line_height * scale_factor,
+                        layout.ascent * scale_factor,
+                        layout.descent * scale_factor,
+                    ) / scale_factor,
+                );
+            }
             return size;
         }
 
@@ -788,6 +803,9 @@ impl TextMeasure {
         } else {
             (text.clone(), Cow::Borrowed(runs.as_slice()))
         };
+        // A line too long for its box and cut short with the affix starts where the line does,
+        // as CSS sets a line that overflows, whatever its alignment.
+        let cut_alone = text_style.line_clamp.is_none() && matches!(runs, Cow::Owned(_));
         let len = text.len();
 
         // Text that fails to shape is measured as empty.
@@ -861,6 +879,7 @@ impl TextMeasure {
             element_state.0.borrow_mut().replace(TextLayoutInner {
                 lines,
                 len,
+                cut_alone,
                 line_height,
                 wrap_width,
                 truncate_width,
@@ -876,6 +895,7 @@ impl TextLayoutInner {
     fn clone_measurement(&self) -> Self {
         Self {
             len: self.len,
+            cut_alone: self.cut_alone,
             lines: self
                 .lines
                 .iter()
@@ -982,7 +1002,10 @@ impl TextLayout {
 
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;
-        let text_style = window.text_style();
+        let mut text_style = window.text_style();
+        if element_state.cut_alone {
+            text_style.text_align = crate::TextAlign::Left;
+        }
         for line in &element_state.lines {
             if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
                 line.paint_background(

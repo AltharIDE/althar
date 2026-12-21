@@ -10,6 +10,7 @@ import { RevisionConflict, RowNotFound } from './errors'
  */
 export const revisionedTables = [
   'client_devices',
+  'approvers',
   'errands',
   'followed_pulls',
   'projects',

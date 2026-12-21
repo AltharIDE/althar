@@ -137,7 +137,7 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
                     name,
                     aria,
                     &record.node,
-                    focus == Some(key.as_str()),
+                    focus == Some(key.as_str()) || (focus.is_none() && record.focused),
                     record,
                     root,
                     depth,

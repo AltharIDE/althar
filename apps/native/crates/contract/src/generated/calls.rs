@@ -147,6 +147,14 @@ impl StreamCall for AttachTerminal {
     type Chunk = super::TerminalChunk;
 }
 
+/// `BeginApproval`. A call; a socket may make it.
+pub struct BeginApproval;
+impl Call for BeginApproval {
+    const RULES: CallRules = CallRules { tag: "BeginApproval", kind: CallKind::Call, socket: true, admin: false, here: false, lane: Lane::Immediate };
+    type Payload = super::BeginApprovalPayload;
+    type Success = super::ApprovalChallenge;
+}
+
 /// `BringIn`. A command; a socket may not make it.
 pub struct BringIn;
 impl Call for BringIn {
@@ -355,6 +363,14 @@ impl Call for CompactContext {
     type Success = ();
 }
 
+/// `ConfirmApprover`. A command; a socket may make it; only the person's own clients may.
+pub struct ConfirmApprover;
+impl Call for ConfirmApprover {
+    const RULES: CallRules = CallRules { tag: "ConfirmApprover", kind: CallKind::Command, socket: true, admin: true, here: false, lane: Lane::Immediate };
+    type Payload = super::ConfirmApproverPayload;
+    type Success = super::Approver;
+}
+
 /// `ConfirmCloudIdentity`. A command; a socket may not make it; only a window on the workspace's own computer may.
 pub struct ConfirmCloudIdentity;
 impl Call for ConfirmCloudIdentity {
@@ -385,6 +401,14 @@ impl Call for CountTableRows {
     const RULES: CallRules = CallRules { tag: "CountTableRows", kind: CallKind::Call, socket: true, admin: false, here: false, lane: Lane::Immediate };
     type Payload = super::CountTableRowsPayload;
     type Success = super::CountTableRowsSuccess;
+}
+
+/// `CreateApproverEnrollment`. A call; a socket may make it; only the person's own clients may.
+pub struct CreateApproverEnrollment;
+impl Call for CreateApproverEnrollment {
+    const RULES: CallRules = CallRules { tag: "CreateApproverEnrollment", kind: CallKind::Call, socket: true, admin: true, here: false, lane: Lane::Immediate };
+    type Payload = super::CreateApproverEnrollmentPayload;
+    type Success = super::ApproverEnrollment;
 }
 
 /// `CreateBranch`. A command; a socket may make it.
@@ -545,6 +569,14 @@ impl Call for EndCloudPlace {
     const RULES: CallRules = CallRules { tag: "EndCloudPlace", kind: CallKind::Command, socket: false, admin: false, here: true, lane: Lane::Immediate };
     type Payload = super::EndCloudPlacePayload;
     type Success = ();
+}
+
+/// `EnrollApprover`. A command; a socket may make it.
+pub struct EnrollApprover;
+impl Call for EnrollApprover {
+    const RULES: CallRules = CallRules { tag: "EnrollApprover", kind: CallKind::Command, socket: true, admin: false, here: false, lane: Lane::Immediate };
+    type Payload = super::EnrollApproverPayload;
+    type Success = super::Approver;
 }
 
 /// `FileIssueDraft`. A command; a socket may not make it.
@@ -833,6 +865,22 @@ impl Call for GetOlderSettled {
     const RULES: CallRules = CallRules { tag: "GetOlderSettled", kind: CallKind::Call, socket: true, admin: false, here: false, lane: Lane::Immediate };
     type Payload = super::GetOlderSettledPayload;
     type Success = super::GetOlderSettledSuccess;
+}
+
+/// `GetOwnApprover`. A call; a socket may make it.
+pub struct GetOwnApprover;
+impl Call for GetOwnApprover {
+    const RULES: CallRules = CallRules { tag: "GetOwnApprover", kind: CallKind::Call, socket: true, admin: false, here: false, lane: Lane::Immediate };
+    type Payload = NoPayload;
+    type Success = super::GetOwnApproverSuccess;
+}
+
+/// `GetOwnApproverEnrollment`. A call; a socket may make it.
+pub struct GetOwnApproverEnrollment;
+impl Call for GetOwnApproverEnrollment {
+    const RULES: CallRules = CallRules { tag: "GetOwnApproverEnrollment", kind: CallKind::Call, socket: true, admin: false, here: false, lane: Lane::Immediate };
+    type Payload = NoPayload;
+    type Success = super::GetOwnApproverEnrollmentSuccess;
 }
 
 /// `GetPairingStatus`. A call; a socket may make it; only the person's own clients may.
@@ -1193,6 +1241,14 @@ impl Call for ListAgentCommands {
     const RULES: CallRules = CallRules { tag: "ListAgentCommands", kind: CallKind::Call, socket: true, admin: false, here: false, lane: Lane::Immediate };
     type Payload = super::ListAgentCommandsPayload;
     type Success = super::AgentCommands;
+}
+
+/// `ListApprovers`. A call; a socket may make it; only the person's own clients may.
+pub struct ListApprovers;
+impl Call for ListApprovers {
+    const RULES: CallRules = CallRules { tag: "ListApprovers", kind: CallKind::Call, socket: true, admin: true, here: false, lane: Lane::Immediate };
+    type Payload = NoPayload;
+    type Success = super::ListApproversSuccess;
 }
 
 /// `ListArtifactsDrawing`. A call; a socket may make it.
@@ -1971,6 +2027,14 @@ impl Call for ResumeTask {
     type Success = ();
 }
 
+/// `RevokeApprover`. A command; a socket may make it; only the person's own clients may.
+pub struct RevokeApprover;
+impl Call for RevokeApprover {
+    const RULES: CallRules = CallRules { tag: "RevokeApprover", kind: CallKind::Command, socket: true, admin: true, here: false, lane: Lane::Immediate };
+    type Payload = super::RevokeApproverPayload;
+    type Success = ();
+}
+
 /// `RevokeClientDevice`. A command; a socket may not make it.
 pub struct RevokeClientDevice;
 impl Call for RevokeClientDevice {
@@ -1984,6 +2048,14 @@ pub struct RevokeConnectionDevice;
 impl Call for RevokeConnectionDevice {
     const RULES: CallRules = CallRules { tag: "RevokeConnectionDevice", kind: CallKind::Command, socket: true, admin: true, here: false, lane: Lane::Immediate };
     type Payload = super::RevokeConnectionDevicePayload;
+    type Success = ();
+}
+
+/// `RevokeOwnApprover`. A command; a socket may make it.
+pub struct RevokeOwnApprover;
+impl Call for RevokeOwnApprover {
+    const RULES: CallRules = CallRules { tag: "RevokeOwnApprover", kind: CallKind::Command, socket: true, admin: false, here: false, lane: Lane::Immediate };
+    type Payload = super::RevokeOwnApproverPayload;
     type Success = ();
 }
 
@@ -2828,7 +2900,7 @@ impl Call for WriteTerminal {
 }
 
 /// Every call's rules, in the order of their names.
-pub static CALLS: [CallRules; 352] = [
+pub static CALLS: [CallRules; 361] = [
     <AbandonTask as Call>::RULES,
     <AddAccount as Call>::RULES,
     <AddParentRemote as Call>::RULES,
@@ -2846,6 +2918,7 @@ pub static CALLS: [CallRules; 352] = [
     <ApproveSkill as Call>::RULES,
     <AttachPullRequest as Call>::RULES,
     <AttachTerminal as StreamCall>::RULES,
+    <BeginApproval as Call>::RULES,
     <BringIn as Call>::RULES,
     <CancelAccountSignIn as Call>::RULES,
     <CancelCloudDeletion as Call>::RULES,
@@ -2872,10 +2945,12 @@ pub static CALLS: [CallRules; 352] = [
     <ClosePullRequest as Call>::RULES,
     <CloseTerminal as Call>::RULES,
     <CompactContext as Call>::RULES,
+    <ConfirmApprover as Call>::RULES,
     <ConfirmCloudIdentity as Call>::RULES,
     <ConnectCli as Call>::RULES,
     <ConnectToken as Call>::RULES,
     <CountTableRows as Call>::RULES,
+    <CreateApproverEnrollment as Call>::RULES,
     <CreateBranch as Call>::RULES,
     <CreatePairingCode as Call>::RULES,
     <CreateTask as Call>::RULES,
@@ -2896,6 +2971,7 @@ pub static CALLS: [CallRules; 352] = [
     <EditPreset as Call>::RULES,
     <EditProjectNote as Call>::RULES,
     <EndCloudPlace as Call>::RULES,
+    <EnrollApprover as Call>::RULES,
     <FileIssueDraft as Call>::RULES,
     <FindAccounts as Call>::RULES,
     <FindCode as Call>::RULES,
@@ -2932,6 +3008,8 @@ pub static CALLS: [CallRules; 352] = [
     <GetModelRooms as Call>::RULES,
     <GetModels as Call>::RULES,
     <GetOlderSettled as Call>::RULES,
+    <GetOwnApprover as Call>::RULES,
+    <GetOwnApproverEnrollment as Call>::RULES,
     <GetPairingStatus as Call>::RULES,
     <GetPhoneAccess as Call>::RULES,
     <GetPins as Call>::RULES,
@@ -2977,6 +3055,7 @@ pub static CALLS: [CallRules; 352] = [
     <LeftHome as Call>::RULES,
     <LineOldestFirst as Call>::RULES,
     <ListAgentCommands as Call>::RULES,
+    <ListApprovers as Call>::RULES,
     <ListArtifactsDrawing as Call>::RULES,
     <ListCanvases as Call>::RULES,
     <ListClientDevices as Call>::RULES,
@@ -3074,8 +3153,10 @@ pub static CALLS: [CallRules; 352] = [
     <ResizeTerminal as Call>::RULES,
     <ResolveConflictsNow as Call>::RULES,
     <ResumeTask as Call>::RULES,
+    <RevokeApprover as Call>::RULES,
     <RevokeClientDevice as Call>::RULES,
     <RevokeConnectionDevice as Call>::RULES,
+    <RevokeOwnApprover as Call>::RULES,
     <RollBackSkill as Call>::RULES,
     <RouteShip as Call>::RULES,
     <RunAutomationNow as Call>::RULES,

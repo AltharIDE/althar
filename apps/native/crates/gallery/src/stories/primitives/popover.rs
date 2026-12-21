@@ -23,6 +23,12 @@ pub(super) fn opener(props: &Props, key: &str) -> OpenWith {
     {
         let mut button =
             Button::new(props.id(), props.text("children")).props(props.de::<ButtonProps>());
+        // What its words run on into: an element among its children (`Effort: High <Icon …/>`).
+        for child in props.nodes("children") {
+            if child.element().is_some() {
+                button = button.inline(child);
+            }
+        }
         if let Some(on_click) = props.handler("onClick") {
             button = button.on_click(on_click.listener());
         }

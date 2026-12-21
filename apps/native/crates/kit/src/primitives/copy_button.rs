@@ -5,17 +5,18 @@ use std::{rc::Rc, time::Duration};
 use althar_words::{types::CopyButtonText, words};
 use gpui_kit::{
     AnyElement, App, ClipboardItem, ElementId, Entity, IntoElement, RenderOnce, SharedString,
-    Styled, Window,
+    Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
+    css::Module,
     foundations::IconName,
     primitives::{ActionButton, ActionTone},
     slot::{Slottable, Slotted},
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/CopyButton/CopyButton.module.css");
 
 /// How long it says it copied (or couldn't) before it offers to copy again.
 pub const SAID_FOR: Duration = Duration::from_millis(1400);
@@ -206,13 +207,6 @@ impl RenderOnce for CopyButton {
             Copied::Failed => (failed, IconName::Problem),
         };
         let show = !self.props.ghost || now != Copied::Idle;
-        let theme = cx.theme().tokens;
-        // `.done { color: var(--t-1) }`, `.failed { color: var(--danger) }`.
-        let rest_ink = match now {
-            Copied::Idle => None,
-            Copied::Done => Some(colour(theme.t_1)),
-            Copied::Failed => Some(colour(theme.danger)),
-        };
         let button = match show {
             true => ActionButton::new(id.clone(), said),
             false => ActionButton::icon_only(id.clone(), icon, copy.clone()),
@@ -225,9 +219,12 @@ impl RenderOnce for CopyButton {
                 CopyTone::Default => ActionTone::Default,
                 CopyTone::OnDark => ActionTone::OnDark,
             })
-            .rest_ink(rest_ink)
-            // `.copy { flex: none }`.
-            .flex_none()
+            // `.copy`, and `.done` or `.failed` once it has said so.
+            .class(&STYLES, "copy")
+            .when(now == Copied::Done, |button| button.class(&STYLES, "done"))
+            .when(now == Copied::Failed, |button| {
+                button.class(&STYLES, "failed")
+            })
             .on_click(move |_, window, cx| {
                 let wrote = match &write {
                     Some(write) => write(&value, cx),

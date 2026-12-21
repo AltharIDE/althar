@@ -199,6 +199,8 @@ interface Target {
   /** The nearest element with this role that holds `of`, or is it (`of.closest('li')`). */
   readonly closest?: string
   readonly of?: Target
+  /** The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew. */
+  readonly selector?: string
   /** Where it is looked for: the story's root when left out, the whole document (what floats over it), or in an element. */
   readonly in?: 'document' | Target
   /** Every match (getAll…); with `index`, the one at that place, from the end when negative. */
@@ -1488,6 +1490,27 @@ const objectOf = (node: TS.ObjectLiteralExpression, env: Env, run: Run, out: Ste
   return { k: 'object', props, ...(base ? { base } : {}) }
 }
 
+/**
+ * `querySelector(All)` of a selector the play says outright, on the story's root, the document or an element: the
+ * element (or elements) it matches, which the gallery finds among the elements the kit's CSS engine drew, by their
+ * tags, module classes and attributes (crates/gallery/src/plays/selectors.rs). One selector may find none.
+ */
+const bySelector = (
+  method: 'querySelector' | 'querySelectorAll',
+  args: readonly TS.Expression[],
+  scope: 'story' | 'document' | Target,
+  env: Env,
+  run: Run,
+  out: Step[],
+): V => {
+  const selector = args[0] ? evaluate(args[0], env, run, out) : undefined
+  if (selector?.k !== 'static' || typeof selector.v !== 'string')
+    return unported(`a walk of the DOM by CSS (${method}) of a selector worked out from the page`)
+  const target = withScope({ selector: selector.v }, scope)
+  if (method === 'querySelectorAll') return { k: 'els', t: { ...target, all: true } }
+  return { k: 'el', t: target, maybe: true }
+}
+
 /** What an expression is, its steps (a press inside it, a helper it calls) appended to `out`. */
 const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
   const at = unwrap(node)
@@ -1749,8 +1772,8 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       if (inner?.k === 'active') return { k: 'prop', t: owner.t, prop: 'focusWithin' }
       return unported('whether an element holds another')
     }
-    if (method === 'matches' || method === 'querySelector' || method === 'querySelectorAll')
-      return unported(`a walk of the DOM by CSS (${method})`)
+    if (method === 'querySelector' || method === 'querySelectorAll') return bySelector(method, args, owner.t, env, run, out)
+    if (method === 'matches') return unported(`a walk of the DOM by CSS (${method})`)
     if (method === 'getBoundingClientRect') return { k: 'rect', t: owner.t }
     if (method === 'getClientRects') return unported(`a measurement of each line (${method})`)
     return unported(`an element's ${method}`)
@@ -1782,9 +1805,11 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
     if (method === 'forEach') return unported('a step for each of a list the page has')
     return unported(`a list's ${method}`)
   }
+  if ((owner.k === 'root' || owner.k === 'body' || owner.k === 'document') && (method === 'querySelector' || method === 'querySelectorAll'))
+    return bySelector(method, args, owner.k === 'root' ? 'story' : 'document', env, run, out)
   if (
     (owner.k === 'root' || owner.k === 'body' || owner.k === 'document') &&
-    (method === 'querySelector' || method === 'querySelectorAll' || method === 'getElementById' || method === 'getElementsByTagName')
+    (method === 'getElementById' || method === 'getElementsByTagName')
   )
     return unported(`a walk of the DOM by CSS (${method})`)
   if (owner.k === 'static' && owner.v === Math && MEASURE_OPS.has(method)) {

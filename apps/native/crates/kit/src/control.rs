@@ -9,7 +9,24 @@
 //! - [`shadows`] and [`edge`]: a `box-shadow` from the tokens, and the inset hairline (`inset 0 0 0 1px`) most
 //!   controls are drawn with.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
+
+static UNFELT: AtomicBool = AtomicBool::new(false);
+
+/// Presses from now on as Testing Library's user-event makes them, or as a person makes them again: its events reach
+/// the parts' handlers, but no part shows the pointer over it or holding it down (`:hover`, `:active`), as no browser
+/// does for events a script made. The gallery's motion capture plays a story so, as the web's does.
+pub fn unfelt_pointer(on: bool) {
+    UNFELT.store(on, Ordering::Relaxed);
+}
+
+/// Whether the pointer's presses aren't shown ([`unfelt_pointer`]).
+pub fn unfelt() -> bool {
+    UNFELT.load(Ordering::Relaxed)
+}
 
 use althar_tokens as tokens;
 use gpui_kit::{
@@ -50,7 +67,10 @@ impl Pointer {
         window: &mut Window,
         cx: &mut App,
     ) -> Pointer {
-        let state = *held(id, window, cx).read(cx);
+        let state = match unfelt() {
+            true => Held::default(),
+            false => *held(id, window, cx).read(cx),
+        };
         Pointer {
             hovered: state.hovered || forced.hover,
             held: state.held || forced.pressed,

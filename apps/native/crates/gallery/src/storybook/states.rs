@@ -94,7 +94,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 stage.flex().items_center().gap(px(8.))
             };
             if cell.bool("dark") {
-                stage = stage.m(px(-4.)).p(px(4.)).rounded(px(8.)).bg(rgb(0x1d1c21));
+                // `.dark`'s padding is inside the stage's 30px (`box-sizing: border-box`); GPUI's `min_h` is the
+                // content's, so the content's least is what the padding leaves.
+                stage = stage
+                    .min_h(px(30. - 8.))
+                    .m(px(-4.))
+                    .p(px(4.))
+                    .rounded(px(8.))
+                    .bg(rgb(0x1d1c21));
             }
             // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't style its
             // child, so each child sits in a box that can; a fragment's nodes are each the stage's child, set apart

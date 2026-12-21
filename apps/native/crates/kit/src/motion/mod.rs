@@ -202,22 +202,46 @@ struct Opening {
     since: Option<Instant>,
 }
 
+/// The frame a Popper overlay is drawn unseen in while it is placed, at 60 frames a second.
+const PLACING: std::time::Duration = std::time::Duration::from_micros(16_667);
+
 impl Pop {
     /// Where the overlay `id` is now, open or shutting as `open` says. Call it as the overlay renders.
     pub fn sample(id: impl Into<ElementId>, open: bool, window: &mut Window, cx: &mut App) -> Pop {
+        Pop::sampled(id.into(), open, false, window, cx)
+    }
+
+    /// As [`Pop::sample`], for an overlay placed against what opens it (Radix's Popper: a popover, a menu, a tooltip,
+    /// a select): opened after it was first drawn, it is drawn unseen for a frame while it is placed, and its entry
+    /// starts at the frame after, as the web's does once floating-ui has measured it.
+    pub fn sample_placed(
+        id: impl Into<ElementId>,
+        open: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Pop {
+        Pop::sampled(id.into(), open, true, window, cx)
+    }
+
+    fn sampled(id: ElementId, open: bool, placed: bool, window: &mut Window, cx: &mut App) -> Pop {
         let now = cx.background_executor().now();
-        let opening = window.use_keyed_state((id.into(), "pop"), cx, |_, _| Opening {
+        let opening = window.use_keyed_state((id, "pop"), cx, |_, _| Opening {
             open,
             since: open.then_some(now),
         });
         let since = match opening.read(cx) {
             Opening { open: was, since } if *was == open => *since,
             _ => {
+                // Placed in the frame it opens in, it enters from the next one.
+                let since = match placed && open && !cx.reduce_motion() {
+                    true => now + PLACING,
+                    false => now,
+                };
                 opening.update(cx, |opening, _| {
                     opening.open = open;
-                    opening.since = Some(now);
+                    opening.since = Some(since);
                 });
-                Some(now)
+                Some(since)
             }
         };
         let Some(since) = since else {

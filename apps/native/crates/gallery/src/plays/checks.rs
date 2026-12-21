@@ -150,6 +150,35 @@ impl<H: Host> Driver<'_, H> {
                 }
             }
             Assert::Attribute { name, value } => {
+                // An element found by a selector has its attributes as the CSS engine drew it with.
+                if let Element::Dom(at) = self.one(&target()?)? {
+                    let page = self.page()?;
+                    let has = targets::dom_index(page, &at).and_then(|index| {
+                        let element = &page.dom[index];
+                        match name.as_str() {
+                            "class" => Some(
+                                element
+                                    .classes
+                                    .iter()
+                                    .map(|class| class.as_ref())
+                                    .collect::<Vec<_>>()
+                                    .join(" "),
+                            ),
+                            _ => element
+                                .attrs
+                                .iter()
+                                .find(|(attr, _)| attr.as_ref() == name)
+                                .map(|(_, value)| value.to_string()),
+                        }
+                    });
+                    return match value {
+                        None => holds(has.is_some(), &format!("it has no {name}")),
+                        Some(value) => holds(
+                            has.as_deref().is_some_and(|has| value.matches(has)),
+                            &format!("its {name} is {}", has.as_deref().unwrap_or("not set")),
+                        ),
+                    };
+                }
                 let node = self.node_of(&target()?)?;
                 if !Node::publishes(name) {
                     return fails(format!("native publishes no {name} attribute"));
@@ -300,6 +329,9 @@ impl<H: Host> Driver<'_, H> {
             },
             Element::Text(_) => fails("words alone have no states: no part of the tree holds them"),
             Element::Root | Element::Body => fails("the page itself has no states"),
+            Element::Dom(_) => fails(
+                "an element found by a selector has no node of the tree: only its attributes are read",
+            ),
         }
     }
 
@@ -380,15 +412,42 @@ impl<H: Host> Driver<'_, H> {
                 side_of(bounds, side)
             }
             Measure::Element { kind, side, of } => {
-                let bounds = self.bounds_of(of)?;
+                let element = self.one(of)?;
+                let page = self.page()?;
+                let Some(bounds) = targets::bounds(page, &element) else {
+                    return fails("it isn't there");
+                };
                 match (kind.as_str(), side.as_str()) {
                     // An element's offset and client sizes are whole pixels of its box; native draws no scrollbar
-                    // into it, nor says how far its content runs (its scroll size).
+                    // into it.
                     ("offset" | "client", "width") => {
                         Ok(f32::from(bounds.size.width).round() as f64)
                     }
                     ("offset" | "client", "height") => {
                         Ok(f32::from(bounds.size.height).round() as f64)
+                    }
+                    // How far what it holds runs, from its own top left: its box, or past it where what it holds
+                    // runs on (a scroller's content, laid out whole and moved by its scroll).
+                    ("scroll", "width" | "height") => {
+                        let runs = targets::extent(page, &element).unwrap_or(bounds);
+                        let size = match side.as_str() {
+                            "width" => runs.right().max(bounds.right()) - bounds.left(),
+                            _ => runs.bottom().max(bounds.bottom()) - bounds.top(),
+                        };
+                        Ok(f32::from(size).round() as f64)
+                    }
+                    // How far the play scrolled it; a part it didn't scroll is at its start.
+                    ("scroll", "top" | "left") => {
+                        let scrolled = match &element {
+                            Element::Node(id) => self.scrolled.get(id).copied(),
+                            _ => None,
+                        }
+                        .unwrap_or_default();
+                        Ok(f64::from(if side == "top" {
+                            scrolled.0
+                        } else {
+                            scrolled.1
+                        }))
                     }
                     _ => fails(format!("native publishes no {kind} {side} of a part")),
                 }
@@ -480,6 +539,10 @@ fn visible(page: &Page, element: &Element) -> bool {
         }
         Element::Text(at) => targets::block(page, at).is_some_and(|block| block.opacity > 0.),
         Element::Root | Element::Body => true,
+        Element::Dom(at) => targets::dom_index(page, at).is_some_and(|index| {
+            let element = &page.dom[index];
+            element.visible && !element.bounds.is_empty()
+        }),
     }
 }
 

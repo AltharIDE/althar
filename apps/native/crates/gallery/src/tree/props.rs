@@ -176,6 +176,39 @@ impl<'a> Props<'a> {
         self.at.id()
     }
 
+    /// A prop a story's own component keeps in `useState` and sets through the handler `setter`, where its first
+    /// render passes that state's setter (which the export writes as `nothing`): kept from frame to frame from what
+    /// the first render gave, and set by what the component gives the setter, as React's state is. `None` where the
+    /// handler isn't such a setter, so the prop is the story's as it is.
+    pub fn held_as<T: DeserializeOwned + 'static>(
+        &self,
+        key: &str,
+        setter: &str,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> Option<gpui_kit::Entity<Option<T>>> {
+        if &*self.function(setter)?.name != "nothing" {
+            return None;
+        }
+        let first: Option<T> = self.get(key);
+        Some(window.use_keyed_state(
+            (self.id(), SharedString::from(format!("held {key}"))),
+            cx,
+            |_, _| first,
+        ))
+    }
+
+    /// [`Props::held_as`] for a string.
+    pub fn held(
+        &self,
+        key: &str,
+        setter: &str,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> Option<gpui_kit::Entity<Option<SharedString>>> {
+        self.held_as(key, setter, window, cx)
+    }
+
     /// What the story is drawn into.
     pub fn frame(&self) -> Frame {
         self.at.drawing().frame
@@ -211,6 +244,40 @@ impl<'a> Props<'a> {
                 ),
             },
         )
+    }
+
+    /// A component given its `style`, as a React component spreads it on its root: the box of it (its width, its
+    /// limits, how it grows), over the component's own (`<NeedList style={{ maxWidth: 760 }}>`).
+    pub fn placed<S: Styled>(&self, component: S) -> S {
+        use super::css::ReadStyle as _;
+        let Some(style) = self.raw("style") else {
+            return component;
+        };
+        let drawing = self.at.drawing();
+        let var = |name: &str| self.at.var(name);
+        let mut css = althar_kit::css::Css::default();
+        css.read_style(
+            style,
+            &super::Reading {
+                theme: drawing.appearance.tokens(),
+                var: &var,
+                viewport: (
+                    f32::from(drawing.frame.viewport.width),
+                    f32::from(drawing.frame.viewport.height),
+                ),
+            },
+        );
+        let item = althar_kit::css::Css {
+            grow: css.grow,
+            shrink: css.shrink,
+            basis: css.basis,
+            align_self: css.align_self,
+            width: css.width,
+            min_width: css.min_width,
+            max_width: css.max_width,
+            ..althar_kit::css::Css::default()
+        };
+        item.apply_box(component, 13.)
     }
 
     /// An attribute an element above set for what it holds (`data-term`).

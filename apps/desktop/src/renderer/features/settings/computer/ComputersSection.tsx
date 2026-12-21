@@ -64,8 +64,8 @@ import { device } from '../../../shared/words/device'
  * connection may; its agents sign in from here over the SSH address it was
  * set up at. A workspace that takes workers only by its operator's certificates
  * gets the commands that add one by hand.
- * Under them, the phones paired with the workspace, each with Remove, and Pair a
- * phone…, the Computers menu's own dialog; in a window that may not pair one,
+ * Under them, the phones paired with the workspace, each with Remove and, where this
+ * window may let it, whether it approves, and Pair a phone…, the Computers menu's own dialog; in a window that may not pair one,
  * where that's done instead. Add a worker…, from that menu, opens its dialog
  * here.
  */
@@ -120,7 +120,8 @@ export function ComputersSection({
   }, [addWorker])
   const [pairing, setPairing] = useState(false)
   const here = useWindowWorkspace()
-  const phones = usePairedPhones(here.canPair)
+  const phones = usePairedPhones(here.canPair, true)
+  const { approvals } = phones
   const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
   const allProjects = (projects.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))
@@ -300,11 +301,16 @@ export function ComputersSection({
         ) : (
           <PhoneList
             workspace={here.name}
-            phones={phones.devices.map((device) => phoneOf(device, now, phones.fresh))}
+            phones={phones.devices.map((device) => {
+              const approval = approvals.of(device.deviceId)
+              return { ...phoneOf(device, now, phones.fresh), ...(approval === undefined ? {} : { approval }) }
+            })}
             onRemove={phones.remove}
+            {...(approvals.actions === undefined ? {} : { approvals: approvals.actions })}
           />
         )}
         {phones.problem !== null && <Problem className={s.failed}>{phones.problem}</Problem>}
+        {approvals.problem !== null && <Problem className={s.failed}>{approvals.problem}</Problem>}
       </SettingGroup>
       {pairing && <PhonesDialog workspace={here.name} onClose={() => setPairing(false)} />}
       {removing.failed !== null && <Problem className={s.failed}>{removing.failed}</Problem>}

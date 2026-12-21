@@ -1,0 +1,1376 @@
+//! `chrome/ProjectTabs`: the top of the window and its one bar: a tab for the home, then one for each project the
+//! person keeps open, so going from one project to another is one press; at the other end, what the screen under it
+//! puts there. Each project's tab carries its mark, with the running arc while work runs there, and a violet dot after
+//! its name while anything there waits on you; the home's has the dot while anything waits in any project. How many is
+//! read out, not shown (the tab's name). Each tab is as wide as its name, giving way together down to its mark; past
+//! that the tabs scroll, fading at the side where more are, with a menu of them all. The × shows on the tab pointed at,
+//! where its dot was. The + opens one of the other projects, or a new project in a tab of its own; with no other
+//! project to open, it opens the new one at once. Althar's settings and own news have tabs beside the home's, pages
+//! (ADR-100) after the projects'. On macOS the system draws the traffic lights over the bar's start, so it keeps their
+//! space; where the system draws none, the same dots (or the desktop's buttons) are the window's own.
+//!
+//! Drawn from `ProjectTabs.module.css`. Not yet native: a tab dragged along the bar to change the order, which
+//! `althar_kit::motion::reorder::Reorder` holds the arithmetic of (so `on_reorder` is taken but nothing yet calls it),
+//! `ListMotion`'s grow and fade of a tab opened or closed, the × turning out of the dot (the glyph's rotation isn't
+//! drawn: the dot and the × only cross-fade), and a wheel that turns up and down moving the tabs across. The fading of
+//! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
+
+use std::rc::Rc;
+
+use althar_kit::{
+    aria::{Aria, AriaCurrent, AriaExt as _},
+    css::{El, Module, el},
+    forced::{self, Kind},
+    foundations::{Icon, IconName, Logo, ProjectInk, ProjectMark},
+    observe::Observe as _,
+    primitives::{
+        Align, ClickHandler, IconButton, IconButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator,
+        Placement, Pressable, Tipped as _, Tooltip,
+    },
+    slot::Slotted,
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window, canvas, div, point, px,
+};
+use serde::Deserialize;
+
+use crate::{
+    OnPress,
+    chrome_button::ChromeButton,
+    title_bar::Lights,
+    window_buttons::{Side, WindowButtons, WindowControls, dot_controls},
+};
+
+static STYLES: Module = Module::new("chrome/ProjectTabs/ProjectTabs.module.css");
+static ICON_BUTTON: Module = Module::new("primitives/IconButton/IconButton.module.css");
+
+/// A project as its tab shows it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectTab {
+    pub id: SharedString,
+    pub name: SharedString,
+    /// What its mark is drawn from: what stays when it is renamed, such as its id.
+    pub seed: SharedString,
+    pub ink: ProjectInk,
+    /// Work runs there.
+    #[serde(default)]
+    pub running: bool,
+    /// Calls waiting on you there.
+    #[serde(default)]
+    pub yours: u32,
+    /// It stays where it is, at the end, and nothing is dropped after it: a project still being made.
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+/// A web page in a tab of its own, after the projects' (ADR-100), as a story gives it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageTab {
+    /// Whose page it is: the task or project it came from.
+    pub id: SharedString,
+    /// Its page's title, or its address where it has none.
+    pub title: SharedString,
+    /// It has the window: no other tab does.
+    #[serde(default)]
+    pub current: bool,
+}
+
+/// Althar's own tab: what's new in an update, and what's coming next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AltharTab {
+    /// It has the window: no other tab does.
+    pub current: bool,
+    /// An update the person hasn't looked at yet: a quiet dot, not the violet of what waits on them.
+    pub news: bool,
+}
+
+/// Althar's settings, while they have a tab of their own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsTab {
+    /// It has the window: no other tab does.
+    pub current: bool,
+}
+
+/// What a story's JSON gives the bar, beside its handlers and the slots.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectTabsProps {
+    pub home: bool,
+    pub tabs: Vec<ProjectTab>,
+    /// The tab that has the window: a project's id, or none for the home.
+    pub current: Option<SharedString>,
+    /// Calls waiting on you across every project, on the home's tab.
+    pub yours: u32,
+    /// The projects without a tab, which the + offers.
+    pub others: Vec<ProjectTab>,
+    pub settings: Option<SettingsTab>,
+    pub althar: Option<AltharTab>,
+    pub pages: Vec<PageTab>,
+    pub lights: Lights,
+    /// With `lights: Drawn`: which buttons, whose manner, at which end.
+    pub controls: Option<WindowControls>,
+    pub maximized: bool,
+}
+
+impl Default for ProjectTabsProps {
+    fn default() -> ProjectTabsProps {
+        ProjectTabsProps {
+            home: true,
+            tabs: Vec::new(),
+            current: None,
+            yours: 0,
+            others: Vec::new(),
+            settings: None,
+            althar: None,
+            pages: Vec::new(),
+            lights: Lights::Space,
+            controls: None,
+            maximized: false,
+        }
+    }
+}
+
+/// A tab pressed: a project's id, or none for the home.
+pub type OnTab = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
+/// A project's tab, by its id.
+pub type OnProject = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+/// `id` goes before `before`, or to the end where that is none.
+pub type OnReorder = Rc<dyn Fn(SharedString, Option<SharedString>, &mut Window, &mut App)>;
+
+/// Where the tabs scroll to, when more are open than fit: more before, more after; and what was last kept in sight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct More {
+    before: bool,
+    after: bool,
+    list: Option<gpui_kit::Bounds<Pixels>>,
+    last: Option<gpui_kit::Bounds<Pixels>>,
+    first: Option<gpui_kit::Bounds<Pixels>>,
+    current: Option<gpui_kit::Bounds<Pixels>>,
+    /// What was last kept in sight: the current tab's key and how many tabs there were.
+    seen: Option<(u64, usize)>,
+}
+
+/// The bar: `ProjectTabs::new("tabs", props).on_select(…)`.
+#[derive(IntoElement)]
+pub struct ProjectTabs {
+    id: gpui_kit::ElementId,
+    props: ProjectTabsProps,
+    on_select: Option<OnTab>,
+    on_preview: Option<OnTab>,
+    on_close: Option<OnProject>,
+    on_reorder: Option<OnReorder>,
+    on_close_home: Option<OnPress>,
+    on_open_home: Option<OnPress>,
+    on_open: Option<OnProject>,
+    on_new_project: Option<OnPress>,
+    on_select_settings: Option<OnPress>,
+    on_close_settings: Option<OnPress>,
+    on_select_althar: Option<OnPress>,
+    on_close_althar: Option<OnPress>,
+    on_select_page: Option<OnProject>,
+    on_close_page: Option<OnProject>,
+    on_close_window: Option<ClickHandler>,
+    on_minimize: Option<ClickHandler>,
+    on_toggle_maximize: Option<ClickHandler>,
+    start: Option<AnyElement>,
+    end: Vec<AnyElement>,
+    style: StyleRefinement,
+}
+
+impl ProjectTabs {
+    pub fn new(id: impl Into<gpui_kit::ElementId>, props: ProjectTabsProps) -> ProjectTabs {
+        ProjectTabs {
+            id: id.into(),
+            props,
+            on_select: None,
+            on_preview: None,
+            on_close: None,
+            on_reorder: None,
+            on_close_home: None,
+            on_open_home: None,
+            on_open: None,
+            on_new_project: None,
+            on_select_settings: None,
+            on_close_settings: None,
+            on_select_althar: None,
+            on_close_althar: None,
+            on_select_page: None,
+            on_close_page: None,
+            on_close_window: None,
+            on_minimize: None,
+            on_toggle_maximize: None,
+            start: None,
+            end: Vec::new(),
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// A tab was pressed: a project's id, or none for the home.
+    pub fn on_select(
+        mut self,
+        on: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_select = Some(Rc::new(on));
+        self
+    }
+
+    /// A tab was pointed at or reached by keyboard, before it is pressed: what it shows can be read ahead.
+    pub fn on_preview(
+        mut self,
+        on: impl Fn(Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_preview = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_close(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_close = Some(Rc::new(on));
+        self
+    }
+
+    /// A project's tab was moved: `id` goes before `before`, or to the end where that is none.
+    pub fn on_reorder(
+        mut self,
+        on: impl Fn(SharedString, Option<SharedString>, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_reorder = Some(Rc::new(on));
+        self
+    }
+
+    /// With it, the home's tab has its ×.
+    pub fn on_close_home(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ProjectTabs {
+        self.on_close_home = Some(Rc::new(on));
+        self
+    }
+
+    /// With the home dismissed (`home: false`), its mark reopens it.
+    pub fn on_open_home(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ProjectTabs {
+        self.on_open_home = Some(Rc::new(on));
+        self
+    }
+
+    /// Gives one of the others a tab. Without it, the + offers none of them.
+    pub fn on_open(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_open = Some(Rc::new(on));
+        self
+    }
+
+    /// Starts a new project, in a tab of its own. Without it or any others to open, there is no +.
+    pub fn on_new_project(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ProjectTabs {
+        self.on_new_project = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_select_settings(
+        mut self,
+        on: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_select_settings = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_close_settings(
+        mut self,
+        on: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_close_settings = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_select_althar(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ProjectTabs {
+        self.on_select_althar = Some(Rc::new(on));
+        self
+    }
+
+    /// With it, Althar's tab has its ×.
+    pub fn on_close_althar(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> ProjectTabs {
+        self.on_close_althar = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_select_page(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_select_page = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_close_page(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_close_page = Some(Rc::new(on));
+        self
+    }
+
+    /// The window's own buttons, where the system draws none (`lights: Drawn`).
+    pub fn on_close_window(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_close_window = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_minimize(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_minimize = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_toggle_maximize(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ProjectTabs {
+        self.on_toggle_maximize = Some(Rc::new(on));
+        self
+    }
+
+    /// Before the tabs, after the window's buttons: what they belong to, such as the home the window is on.
+    pub fn start(mut self, start: impl IntoElement) -> ProjectTabs {
+        self.start = Some(start.into_any_element());
+        self
+    }
+
+    /// At the far end, one after another: what the screen under the tabs puts in the bar.
+    pub fn end(mut self, end: impl IntoElement) -> ProjectTabs {
+        self.end.push(end.into_any_element());
+        self
+    }
+}
+
+impl Styled for ProjectTabs {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// What a tab's button is named: its words, then what is said after them.
+fn named(name: &str, after: &[String]) -> SharedString {
+    let t = words().kit.chrome.project_tabs;
+    let mut said = name.to_owned();
+    for more in after {
+        said.push(' ');
+        said.push_str(&t.after(more));
+    }
+    said.into()
+}
+
+fn yours_said(n: u32) -> String {
+    words().kit.chrome.project_tabs.yours(f64::from(n))
+}
+
+/// Something waits on you: a violet dot beside a tab's name (its words are the tab's name).
+fn dot(n: u32) -> Option<El> {
+    (n > 0).then(|| el(&STYLES, "yours").tag("span").attr("aria-hidden", "true"))
+}
+
+/// What a tab's button does where it is pressed or pointed at.
+struct Select {
+    id: gpui_kit::ElementId,
+    name: SharedString,
+    current: bool,
+    on_click: Option<ClickHandler>,
+    on_preview: Option<OnPress>,
+}
+
+/// `<button className={s.select}>`: its content is the caller's.
+fn select(select: Select, window: &mut Window, cx: &mut App) -> El {
+    let forced = forced::take(Kind::new("button"));
+    let mut slot = Slotted::default();
+    if let Some(preview) = select.on_preview.clone() {
+        slot.on_hover = Some(Rc::new(move |hovered: &bool, window, cx| {
+            if *hovered {
+                preview(window, cx);
+            }
+        }));
+    }
+    let focus = althar_kit::control::focus_handle(&select.id, window, cx);
+    // `onFocus`: reached by keyboard, before it is pressed.
+    if let Some(preview) = &select.on_preview {
+        let was = window.use_keyed_state((select.id.clone(), "was-focused"), cx, |_, _| false);
+        let now = focus.is_focused(window);
+        if now != *was.read(cx) {
+            was.update(cx, |was, _| *was = now);
+            if now {
+                preview(window, cx);
+            }
+        }
+    }
+    let (root, pointer) = Pressable {
+        on_click: select.on_click,
+        slot,
+        focus: Some(focus),
+        ..Pressable::new(select.id.clone(), select.name, forced)
+    }
+    .build(window, cx);
+    let current = select.current;
+    let mut button = el(&STYLES, "select")
+        .tag("button")
+        .id(select.id)
+        .pointer(pointer)
+        .on(root)
+        .finish(move |host| {
+            host.aria(Aria {
+                current: current.then_some(AriaCurrent::Page),
+                ..Aria::default()
+            })
+            .observe()
+            .into_any_element()
+        });
+    if current {
+        button = button.attr("aria-current", "page");
+    }
+    button
+}
+
+/// `<IconButton icon="close" size="small" className={s.close}>`: the tab's ×.
+fn close_button(
+    id: gpui_kit::ElementId,
+    label: SharedString,
+    on_click: Option<OnPress>,
+    window: &mut Window,
+    cx: &mut App,
+) -> El {
+    let mut button =
+        IconButton::new(id.clone(), IconName::Close, label).size(IconButtonSize::Small);
+    if let Some(on_click) = on_click {
+        // Over the tab's own button, which it doesn't also press.
+        button = button.on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx)
+        });
+    }
+    let button = button.tipped((id.clone(), "tip"), window, cx);
+    // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's.
+    let _ = &ICON_BUTTON;
+    el(&STYLES, "close").tag("button").styling(button)
+}
+
+fn once(on: &Option<OnPress>) -> Option<OnPress> {
+    on.clone()
+}
+
+impl RenderOnce for ProjectTabs {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = words().kit.chrome.project_tabs;
+        let id = self.id.clone();
+        let props = self.props;
+        let on_settings = props.settings.is_some_and(|settings| settings.current);
+        // While the settings' tab, Althar's, or a page's, has the window, neither the home's nor a project's does.
+        let elsewhere = on_settings
+            || props.althar.is_some_and(|althar| althar.current)
+            || props.pages.iter().any(|page| page.current);
+        let current: Option<SharedString> = if elsewhere {
+            None
+        } else {
+            props.current.clone()
+        };
+        let home_current = !elsewhere && props.current.is_none();
+        let offered: Vec<ProjectTab> = if self.on_open.is_some() {
+            props.others.clone()
+        } else {
+            Vec::new()
+        };
+
+        let state = window.use_keyed_state((id.clone(), "more"), cx, |_, _| More::default());
+        let more = *state.read(cx);
+
+        let select_tab = self.on_select.clone();
+        let preview_tab = self.on_preview.clone();
+        let press = |tab: Option<SharedString>| -> Option<ClickHandler> {
+            let on = select_tab.clone()?;
+            Some(Rc::new(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    on(tab.clone(), window, cx)
+                },
+            ))
+        };
+        let preview = |tab: Option<SharedString>| -> Option<OnPress> {
+            let on = preview_tab.clone()?;
+            Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+                on(tab.clone(), window, cx)
+            }))
+        };
+        let press_on = |on: &Option<OnPress>| -> Option<ClickHandler> {
+            let on = once(on)?;
+            Some(Rc::new(
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| on(window, cx),
+            ))
+        };
+
+        // The window's own buttons, at one end.
+        let controls = props.controls.clone().unwrap_or_else(dot_controls);
+        let drawn = props.lights == Lights::Drawn;
+        let buttons = |side: Side| -> Option<WindowButtons> {
+            let names = match side {
+                Side::Start => &controls.start,
+                Side::End => &controls.end,
+            };
+            if !drawn || names.is_empty() {
+                return None;
+            }
+            let mut buttons = WindowButtons::new((
+                id.clone(),
+                SharedString::from(match side {
+                    Side::Start => "buttons-start",
+                    Side::End => "buttons-end",
+                }),
+            ))
+            .look(controls.look)
+            .tone(controls.tone)
+            .buttons(names.clone())
+            .side(side)
+            .bar_pad(12., 12.)
+            .maximized(props.maximized);
+            if let Some(on) = self.on_close_window.clone() {
+                buttons = buttons.on_close(move |event, window, cx| on(event, window, cx));
+            }
+            if let Some(on) = self.on_minimize.clone() {
+                buttons = buttons.on_minimize(move |event, window, cx| on(event, window, cx));
+            }
+            if let Some(on) = self.on_toggle_maximize.clone() {
+                buttons =
+                    buttons.on_toggle_maximize(move |event, window, cx| on(event, window, cx));
+            }
+            Some(buttons)
+        };
+        let window_end = buttons(Side::End);
+
+        let mut strip = el(&STYLES, "strip")
+            .tag("header")
+            .id(id.clone())
+            .on(div().id(id.clone()).role(Role::Banner))
+            .observed()
+            .attr("data-drag", "")
+            .refine(&self.style);
+        if drawn {
+            if let Some(start) = buttons(Side::Start) {
+                strip = strip.element(start);
+            }
+        } else if props.lights != Lights::None {
+            strip = strip.child(
+                el(&STYLES, "lights")
+                    .tag("span")
+                    .attr("aria-hidden", "true")
+                    .child(El::new().tag("i"))
+                    .child(El::new().tag("i"))
+                    .child(El::new().tag("i")),
+            );
+        }
+        if let Some(start) = self.start {
+            strip = strip.child(el(&STYLES, "start").element(start));
+        }
+
+        // `nav li:nth-child(3)` counts among the siblings of the projects' list, so its tabs are asked first.
+        let tab_forces: Vec<forced::Forced> = props
+            .tabs
+            .iter()
+            .map(|_| forced::take(Kind::new("li")))
+            .collect();
+        // The pinned tabs: the home's, the settings' and Althar's.
+        let tab_id = |what: &str| -> gpui_kit::ElementId {
+            (id.clone(), SharedString::from(what.to_owned())).into()
+        };
+        let mut pinned = el(&STYLES, "pinned")
+            .tag("ul")
+            .id(tab_id("pinned"))
+            .on(div().id(tab_id("pinned")).role(Role::List))
+            .observed();
+        if props.home {
+            let li_id = tab_id("home");
+            let name = named(
+                t.home,
+                &if props.yours > 0 {
+                    vec![yours_said(props.yours)]
+                } else {
+                    Vec::new()
+                },
+            );
+            let mut button = select(
+                Select {
+                    id: tab_id("home-select"),
+                    name,
+                    current: home_current,
+                    on_click: press(None),
+                    on_preview: preview(None),
+                },
+                window,
+                cx,
+            )
+            .child(
+                el(&STYLES, "logo")
+                    .tag("svg")
+                    .styling(Logo::new().size(15.)),
+            )
+            .child(el(&STYLES, "name").tag("span").text(t.home));
+            if let Some(yours) = dot(props.yours) {
+                button = button.child(yours);
+            }
+            let mut li = el(&STYLES, "tab home")
+                .tag("li")
+                .id(li_id.clone())
+                .on(div().id(li_id).role(Role::ListItem))
+                .observed()
+                .child(button);
+            if home_current {
+                li = li.class(&STYLES, "current");
+            }
+            if let Some(on) = self.on_close_home.clone() {
+                li = li.child(close_button(
+                    tab_id("home-close"),
+                    t.close(t.home).into(),
+                    Some(on),
+                    window,
+                    cx,
+                ));
+            }
+            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
+        }
+        if let Some(settings) = props.settings {
+            let mut button = select(
+                Select {
+                    id: tab_id("settings-select"),
+                    name: t.settings.into(),
+                    current: settings.current,
+                    on_click: press_on(&self.on_select_settings),
+                    on_preview: None,
+                },
+                window,
+                cx,
+            )
+            .child(
+                el(&STYLES, "logo")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Gear).size(15.)),
+            )
+            .child(el(&STYLES, "name").tag("span").text(t.settings));
+            button = button.attr("data-tab", "settings");
+            let mut li = el(&STYLES, "tab project")
+                .tag("li")
+                .id(tab_id("settings"))
+                .on(div().id(tab_id("settings")).role(Role::ListItem))
+                .observed()
+                .child(button);
+            if settings.current {
+                li = li.class(&STYLES, "current");
+            }
+            li = li.child(close_button(
+                tab_id("settings-close"),
+                t.close_settings.into(),
+                self.on_close_settings.clone(),
+                window,
+                cx,
+            ));
+            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
+        }
+        if let Some(althar) = props.althar {
+            let name = if althar.news {
+                t.althar_news(t.althar, t.news).into()
+            } else {
+                SharedString::from(t.althar)
+            };
+            let mut button = select(
+                Select {
+                    id: tab_id("althar-select"),
+                    name,
+                    current: althar.current,
+                    on_click: press_on(&self.on_select_althar),
+                    on_preview: None,
+                },
+                window,
+                cx,
+            )
+            .child(
+                el(&STYLES, "logo")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::News).size(15.)),
+            )
+            .child(el(&STYLES, "name").tag("span").text(t.althar));
+            if althar.news {
+                button = button.child(
+                    el(&STYLES, "yours news")
+                        .tag("span")
+                        .attr("aria-hidden", "true"),
+                );
+            }
+            let mut li = el(&STYLES, "tab project")
+                .tag("li")
+                .id(tab_id("althar"))
+                .on(div().id(tab_id("althar")).role(Role::ListItem))
+                .observed()
+                .child(button);
+            if althar.current {
+                li = li.class(&STYLES, "current");
+            }
+            if self.on_close_althar.is_some() {
+                li = li.child(close_button(
+                    tab_id("althar-close"),
+                    t.close_althar.into(),
+                    self.on_close_althar.clone(),
+                    window,
+                    cx,
+                ));
+            }
+            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
+        }
+
+        // The projects' tabs, which scroll where more are open than fit.
+        let scroll = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new());
+        let scroll = scroll.read(cx).clone();
+        let mut tabs = el(&STYLES, "tabs").tag("ul").style("overflow-x", "scroll");
+        if more.before {
+            tabs = tabs.class(&STYLES, "moreBefore");
+        }
+        if more.after {
+            tabs = tabs.class(&STYLES, "moreAfter");
+        }
+        let count = props.tabs.len();
+        let kept = Kept {
+            scroll: scroll.clone(),
+            key: (
+                {
+                    use std::hash::{Hash as _, Hasher as _};
+                    let mut hasher = std::hash::DefaultHasher::new();
+                    current.hash(&mut hasher);
+                    hasher.finish()
+                },
+                count,
+            ),
+        };
+        for (at, tab) in props.tabs.iter().enumerate() {
+            let is_current = current.as_ref() == Some(&tab.id);
+            let mut after = Vec::new();
+            if tab.running {
+                after.push(t.running.to_owned());
+            }
+            if tab.yours > 0 {
+                after.push(yours_said(tab.yours));
+            }
+            let mut button = select(
+                Select {
+                    id: tab_id(&format!("select-{}", tab.id)),
+                    name: named(&tab.name, &after),
+                    current: is_current,
+                    on_click: press(Some(tab.id.clone())),
+                    on_preview: preview(Some(tab.id.clone())),
+                },
+                window,
+                cx,
+            )
+            .child(
+                el(&STYLES, "mark").tag("svg").styling(
+                    ProjectMark::new(tab.seed.clone(), tab.ink)
+                        .size(15.)
+                        .running(tab.running),
+                ),
+            )
+            .child(el(&STYLES, "name").tag("span").text(tab.name.clone()));
+            if let Some(yours) = dot(tab.yours) {
+                button = button.child(yours);
+            }
+            let mut li = el(&STYLES, "tab project")
+                .tag("li")
+                .id(tab_id(&format!("tab-{}", tab.id)))
+                .on(div()
+                    .id(tab_id(&format!("tab-{}", tab.id)))
+                    .role(Role::ListItem))
+                .observed()
+                .attr("data-move", tab.id.clone())
+                .child(button);
+            if is_current {
+                li = li.class(&STYLES, "current");
+            }
+            let close = self.on_close.clone().map(|on| {
+                let tab_id = tab.id.clone();
+                Rc::new(move |window: &mut Window, cx: &mut App| on(tab_id.clone(), window, cx))
+                    as OnPress
+            });
+            li = li.child(close_button(
+                tab_id(&format!("close-{}", tab.id)),
+                t.close(&tab.name).into(),
+                close,
+                window,
+                cx,
+            ));
+            if is_current {
+                li = li.element(measure(state.clone(), Edge::Current, &kept));
+            }
+            if at + 1 == count {
+                li = li.element(measure(state.clone(), Edge::Last, &kept));
+            }
+            if at == 0 {
+                li = li.element(measure(state.clone(), Edge::First, &kept));
+            }
+            tabs = tabs.child(forced_hover(li, tab_forces[at]));
+        }
+        tabs = tabs.element(measure(state.clone(), Edge::List, &kept));
+        let tabs = tabs.observed().on(div()
+            .id(tab_id("list"))
+            .role(Role::List)
+            .overflow_x_scroll()
+            .track_scroll(&scroll));
+
+        let mut nav = el(&STYLES, "nav")
+            .tag("nav")
+            .id(id.clone())
+            .on(div()
+                .id((id.clone(), "nav"))
+                .role(Role::Navigation)
+                .aria_label(t.label))
+            .observed()
+            .child(pinned)
+            .child(tabs);
+
+        if !props.pages.is_empty() {
+            let mut pages = el(&STYLES, "pinned pages")
+                .tag("ul")
+                .id(tab_id("pages"))
+                .on(div()
+                    .id(tab_id("pages"))
+                    .role(Role::List)
+                    .aria_label(t.pages))
+                .observed()
+                .attr("aria-label", t.pages);
+            for page in &props.pages {
+                let select_page = self.on_select_page.clone().map(|on| {
+                    let page_id = page.id.clone();
+                    Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        on(page_id.clone(), window, cx)
+                    }) as ClickHandler
+                });
+                let close_page = self.on_close_page.clone().map(|on| {
+                    let page_id = page.id.clone();
+                    Rc::new(move |window: &mut Window, cx: &mut App| {
+                        on(page_id.clone(), window, cx)
+                    }) as OnPress
+                });
+                let button = select(
+                    Select {
+                        id: tab_id(&format!("page-select-{}", page.id)),
+                        name: page.title.clone(),
+                        current: page.current,
+                        on_click: select_page,
+                        on_preview: None,
+                    },
+                    window,
+                    cx,
+                )
+                .child(
+                    el(&STYLES, "logo")
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Globe).size(15.)),
+                )
+                .child(el(&STYLES, "name").tag("span").text(page.title.clone()));
+                let mut li = el(&STYLES, "tab project")
+                    .tag("li")
+                    .id(tab_id(&format!("page-{}", page.id)))
+                    .on(div()
+                        .id(tab_id(&format!("page-{}", page.id)))
+                        .role(Role::ListItem))
+                    .observed()
+                    .child(button);
+                if page.current {
+                    li = li.class(&STYLES, "current");
+                }
+                li = li.child(close_button(
+                    tab_id(&format!("page-close-{}", page.id)),
+                    t.close(&page.title).into(),
+                    close_page,
+                    window,
+                    cx,
+                ));
+                pages = pages.child(forced_hover(li, forced::take(Kind::new("li"))));
+            }
+            nav = nav.child(pages);
+        }
+
+        // More tabs than fit: a menu of every one.
+        if more.before || more.after {
+            let mut menu = Menu::new(
+                tab_id("all"),
+                Trigger(
+                    ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
+                ),
+                t.all,
+            )
+            .align(Align::End)
+            .width(260.);
+            for tab in &props.tabs {
+                let on = self.on_select.clone();
+                let target = tab.id.clone();
+                menu = menu.child(
+                    MenuItem::new(tab.name.clone())
+                        .lead(
+                            ProjectMark::new(tab.seed.clone(), tab.ink)
+                                .size(15.)
+                                .running(tab.running),
+                        )
+                        .on_select(move |_, window, cx| {
+                            if let Some(on) = &on {
+                                on(Some(target.clone()), window, cx);
+                            }
+                        }),
+                );
+            }
+            nav = nav.element(menu);
+        }
+
+        // Home dismissed: its mark comes back to reopen it, with the dot while anything waits in any project.
+        if let (false, Some(reopen)) = (props.home, self.on_open_home.clone()) {
+            {
+                let button_id = tab_id("reopen-home");
+                let forced = forced::take(Kind::new("button"));
+                let (root, pointer) = Pressable {
+                    on_click: Some(Rc::new(
+                        move |_: &ClickEvent, window: &mut Window, cx: &mut App| reopen(window, cx),
+                    )),
+                    ..Pressable::new(
+                        button_id.clone(),
+                        named(
+                            t.home,
+                            &if props.yours > 0 {
+                                vec![yours_said(props.yours)]
+                            } else {
+                                Vec::new()
+                            },
+                        ),
+                        forced,
+                    )
+                }
+                .build(window, cx);
+                let mut button = el(&STYLES, "reopenHome")
+                    .tag("button")
+                    .id(button_id.clone())
+                    .pointer(pointer)
+                    .on(root)
+                    .finish(|host| host.observe().into_any_element())
+                    .child(
+                        el(&STYLES, "logo")
+                            .tag("svg")
+                            .styling(Logo::new().size(15.)),
+                    );
+                if let Some(yours) = dot(props.yours) {
+                    button = button.child(yours);
+                }
+                nav = nav.element(
+                    Tooltip::new((id.clone(), "reopen-tip"), ElOpener(button), t.home)
+                        .placement(Placement::Below),
+                );
+            }
+        }
+
+        // The + : with no other project to open, it starts a new one at once.
+        if offered.is_empty() {
+            if let Some(new) = self.on_new_project.clone() {
+                nav = nav.element(
+                    ChromeButton::new(tab_id("new"), IconName::Plus, t.new_project)
+                        .kbd(althar_kit::foundations::keys::mod_key("N"))
+                        .compact(true)
+                        .on_click(move |_, window, cx| new(window, cx)),
+                );
+            }
+        } else {
+            let mut menu = Menu::new(
+                tab_id("open"),
+                Trigger(
+                    ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
+                ),
+                t.open,
+            )
+            .align(Align::Start)
+            .width(260.);
+            let mut group = MenuGroup::new(t.others);
+            for other in &offered {
+                let on = self.on_open.clone();
+                let target = other.id.clone();
+                group = group.child(
+                    MenuItem::new(other.name.clone())
+                        .lead(
+                            ProjectMark::new(other.seed.clone(), other.ink)
+                                .size(15.)
+                                .running(other.running),
+                        )
+                        .on_select(move |_, window, cx| {
+                            if let Some(on) = &on {
+                                on(target.clone(), window, cx);
+                            }
+                        }),
+                );
+            }
+            menu = menu.child(group);
+            if let Some(new) = self.on_new_project.clone() {
+                menu = menu.child(MenuSeparator::new()).child(
+                    MenuItem::new(t.new_project)
+                        .icon(IconName::Plus)
+                        .kbd(althar_kit::foundations::keys::mod_key("N"))
+                        .on_select(move |_, window, cx| new(window, cx)),
+                );
+            }
+            nav = nav.element(menu);
+        }
+        strip = strip.child(nav);
+
+        if !self.end.is_empty() {
+            strip = strip.child(
+                self.end
+                    .into_iter()
+                    .fold(el(&STYLES, "end"), |end, child| end.element(child)),
+            );
+        }
+        if let Some(end) = window_end {
+            strip = strip.element(end);
+        }
+
+        // Where more tabs are, the edge fades: the bar's own colour over it, as the web's mask lets it through.
+        strip
+    }
+}
+
+/// Which box a [`measure`] reads.
+#[derive(Clone, Copy)]
+enum Edge {
+    List,
+    First,
+    Last,
+    Current,
+}
+
+/// What keeps the tab with the window in sight: the list's scroll, and what it was last kept for.
+#[derive(Clone)]
+struct Kept {
+    scroll: ScrollHandle,
+    key: (u64, usize),
+}
+
+/// An absolutely placed, empty box over its parent that says where the parent is drawn, so the bar knows whether more
+/// tabs are open than fit (`laidOutEnd`), and keeps the tab with the window in sight, clear of the fading edge, by where
+/// it is laid out, as the web's effect sets `scrollLeft` when the tab or the number of tabs changes.
+fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
+    let kept = kept.clone();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let before = *state.read(cx);
+            let mut now = before;
+            match edge {
+                Edge::List => now.list = Some(bounds),
+                Edge::First => now.first = Some(bounds),
+                Edge::Last => now.last = Some(bounds),
+                Edge::Current => now.current = Some(bounds),
+            }
+            if let (Some(list), Some(first), Some(last)) = (now.list, now.first, now.last) {
+                // The list's padding (`padding-inline: 3px`) is where its first tab starts; its scroll is how far
+                // that has moved.
+                let pad = 3.;
+                let left: f32 = first.left().into();
+                let scrolled = f32::from(list.left()) + pad - left;
+                let end = f32::from(last.right()) - left + pad;
+                let width: f32 = list.size.width.into();
+                now.after = f32::from(last.right()) > f32::from(list.right()) + 1.;
+                now.before = scrolled > 1.;
+                let (tab, tab_width) = now.current.map_or((None, 0.), |tab| {
+                    (
+                        Some(f32::from(tab.left()) - left + pad),
+                        f32::from(tab.size.width),
+                    )
+                });
+                if let (Some(tab), true) = (tab, now.seen != Some(kept.key)) {
+                    let clear = 32.;
+                    let from = (tab - clear).max(0.);
+                    let to = (end - width).min(tab + tab_width + clear - width);
+                    let mut x = scrolled;
+                    if x > from {
+                        x = from;
+                    } else if x < to {
+                        x = to;
+                    }
+                    now.seen = Some(kept.key);
+                    if (x - scrolled).abs() > 0.01 {
+                        kept.scroll.set_offset(point(px(-x), px(0.)));
+                    }
+                }
+                if now.current.is_none() {
+                    now.seen = Some(kept.key);
+                }
+            }
+            if now != before {
+                state.update(cx, |state, _| *state = now);
+                window.refresh();
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// An `El` as what a tooltip opens from.
+struct ElOpener(El);
+
+impl althar_kit::primitives::Opener for ElOpener {
+    fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
+        let _ = opening;
+        (self.0.into_any_element(), true)
+    }
+}
+
+/// A menu's trigger, which says what it opened as the web's `aria-expanded` does.
+pub(crate) struct Trigger(pub(crate) ChromeButton);
+
+impl althar_kit::primitives::Opener for Trigger {
+    fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
+        let button = match opening.expanded {
+            Some(expanded) => self.0.expanded(expanded),
+            None => self.0,
+        };
+        button.opening(opening)
+    }
+}
+
+/// A tab as a `States` cell forces it: `.tab:hover`'s rules are what the pointer over it draws.
+fn forced_hover(tab: El, forced: forced::Forced) -> El {
+    if forced.hover {
+        tab.pointer(althar_kit::control::Pointer {
+            hovered: true,
+            ..Default::default()
+        })
+    } else {
+        tab
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use althar_kit::foundations::ProjectInk;
+    use gpui_kit::Role;
+
+    use super::*;
+    use crate::offline::harness;
+
+    fn tab(id: &str, name: &str, running: bool, yours: u32) -> ProjectTab {
+        ProjectTab {
+            id: id.to_owned().into(),
+            name: name.to_owned().into(),
+            seed: id.to_owned().into(),
+            ink: ProjectInk::Teal,
+            running,
+            yours,
+            fixed: false,
+        }
+    }
+
+    fn open() -> Vec<ProjectTab> {
+        vec![
+            tab("kestrel", "Kestrel", true, 0),
+            tab("halyard", "Halyard", true, 0),
+        ]
+    }
+
+    fn props(current: Option<&str>) -> ProjectTabsProps {
+        ProjectTabsProps {
+            tabs: open(),
+            current: current.map(|id| id.to_owned().into()),
+            lights: Lights::Drawn,
+            ..ProjectTabsProps::default()
+        }
+    }
+
+    /// Draws the window's own buttons where the system draws none, and hands each press on.
+    #[test]
+    fn draws_the_windows_own_buttons_and_hands_each_press_on() {
+        let pressed = Rc::new(Cell::new((0, 0, 0)));
+        let mut app = harness::app();
+        let seen = pressed.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let (close, minimize, maximize) = (seen.clone(), seen.clone(), seen.clone());
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .on_select(|_, _, _| {})
+                .on_close(|_, _, _| {})
+                .on_close_window(move |_, _, _| {
+                    let at = close.get();
+                    close.set((at.0 + 1, at.1, at.2));
+                })
+                .on_minimize(move |_, _, _| {
+                    let at = minimize.get();
+                    minimize.set((at.0, at.1 + 1, at.2));
+                })
+                .on_toggle_maximize(move |_, _, _| {
+                    let at = maximize.get();
+                    maximize.set((at.0, at.1, at.2 + 1));
+                })
+                .into_any_element()
+        });
+        for name in [
+            "Close the window",
+            "Minimize the window",
+            "Maximize the window",
+        ] {
+            let button = harness::node(cx, Role::Button, name);
+            harness::click(harness::middle(&button), cx);
+        }
+        assert_eq!(pressed.get(), (1, 1, 1));
+    }
+
+    /// Keeps only the system's place where macOS draws the lights: no button before the tabs.
+    #[test]
+    fn keeps_only_the_systems_place_where_macos_draws_the_lights() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let mut shown = props(Some("kestrel"));
+            shown.lights = Lights::Space;
+            ProjectTabs::new("tabs", shown).into_any_element()
+        });
+        let names: Vec<String> = harness::nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.ends_with("the window")),
+            "{names:?}"
+        );
+    }
+
+    /// What the tabs belong to is before them, after the window's buttons.
+    #[test]
+    fn puts_what_the_tabs_belong_to_before_them() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .start(
+                    div()
+                        .id("studio")
+                        .role(Role::Button)
+                        .aria_label("studio")
+                        .child("studio")
+                        .observe(),
+                )
+                .into_any_element()
+        });
+        let studio = harness::node(cx, Role::Button, "studio");
+        let home = harness::node(cx, Role::Button, "Home");
+        let lights = harness::node(cx, Role::Button, "Close the window");
+        assert!(lights.bounds.origin.x < studio.bounds.origin.x);
+        assert!(studio.bounds.origin.x < home.bounds.origin.x);
+    }
+
+    /// A tab is named by its words, and then what is said after them; the one with the window says so.
+    #[test]
+    fn names_a_tab_by_its_words_and_what_waits_there() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let mut shown = props(Some("kestrel"));
+            shown.tabs[1].yours = 2;
+            shown.yours = 2;
+            ProjectTabs::new("tabs", shown).into_any_element()
+        });
+        let names: Vec<String> = harness::nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert!(
+            names.contains(&"Home , 2 calls wait on you".to_owned()),
+            "{names:?}"
+        );
+        assert!(names.contains(&"Kestrel , work running".to_owned()));
+        assert!(names.contains(&"Halyard , work running , 2 calls wait on you".to_owned()));
+        assert!(names.contains(&"Close Kestrel".to_owned()));
+    }
+
+    /// The settings' tab is beside the home's and has the window alone while it does; pressing it and its × are handed on.
+    #[test]
+    fn settings_tab_has_the_window_alone_and_hands_on_its_press_and_close() {
+        let log = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let mut app = harness::app();
+        let seen = log.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let (select, close) = (seen.clone(), seen.clone());
+            let mut shown = props(Some("kestrel"));
+            shown.settings = Some(SettingsTab { current: false });
+            ProjectTabs::new("tabs", shown)
+                .on_select_settings(move |_, _| select.borrow_mut().push("select"))
+                .on_close_settings(move |_, _| close.borrow_mut().push("close"))
+                .into_any_element()
+        });
+        let settings = harness::node(cx, Role::Button, "Settings");
+        harness::click(harness::middle(&settings), cx);
+        let close = harness::node(cx, Role::Button, "Close Settings");
+        harness::click(harness::middle(&close), cx);
+        assert_eq!(*log.borrow(), vec!["select", "close"]);
+    }
+
+    /// A tab pointed at is told before it is pressed, so what it shows can be read ahead; the home's with no id.
+    #[test]
+    fn says_a_tab_is_pointed_at_before_it_is_pressed() {
+        let log = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+        let pressed = Rc::new(Cell::new(0));
+        let mut app = harness::app();
+        let (seen, presses) = (log.clone(), pressed.clone());
+        let cx = harness::open(&mut app, move |_, _| {
+            let (seen, presses) = (seen.clone(), presses.clone());
+            ProjectTabs::new("tabs", props(None))
+                .on_preview(move |tab, _, _| seen.borrow_mut().push(tab.map(|id| id.to_string())))
+                .on_select(move |_, _, _| presses.set(presses.get() + 1))
+                .into_any_element()
+        });
+        let kestrel = harness::node(cx, Role::Button, "Kestrel , work running");
+        cx.simulate_mouse_move(
+            harness::middle(&kestrel),
+            None,
+            gpui_kit::Modifiers::default(),
+        );
+        let home = harness::node(cx, Role::Button, "Home");
+        cx.simulate_mouse_move(harness::middle(&home), None, gpui_kit::Modifiers::default());
+        assert_eq!(
+            *log.borrow(),
+            vec![Some("kestrel".to_owned()), None],
+            "pointed at, in order"
+        );
+        assert_eq!(pressed.get(), 0);
+    }
+
+    /// The tab with the window says so; pressing a tab hands its id on.
+    #[test]
+    fn marks_the_tab_with_the_window_and_hands_a_press_on() {
+        let log = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+        let mut app = harness::app();
+        let seen = log.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let seen = seen.clone();
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .on_select(move |tab, _, _| seen.borrow_mut().push(tab.map(|id| id.to_string())))
+                .into_any_element()
+        });
+        let current = harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter(|node| node.node.aria_current().is_some())
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect::<Vec<_>>();
+        assert_eq!(current, vec!["Kestrel , work running".to_owned()]);
+        let halyard = harness::node(cx, Role::Button, "Halyard , work running");
+        harness::click(harness::middle(&halyard), cx);
+        assert_eq!(*log.borrow(), vec![Some("halyard".to_owned())]);
+    }
+}
