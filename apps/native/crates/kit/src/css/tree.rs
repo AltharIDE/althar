@@ -35,6 +35,8 @@ pub struct Node {
     pub has_text: bool,
     /// Its size, where it is a container whose size is known (`container-type`), and its `container-name`.
     pub container: Option<(Option<SharedString>, (f32, f32))>,
+    /// Whether its height is a container's too (`container-type: size`): what `cqh` is a share of.
+    pub container_block: bool,
     /// The states a selector asked of it: those that matter to how it, or something under it, looks.
     pub asked: Cell<u16>,
     /// The modules whose classes it or an element above it has: those whose rules can reach it.

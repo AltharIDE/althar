@@ -65,6 +65,9 @@ pub struct Scene {
     pub surfaces: Vec<PaintSurface>,
     pub native_views: Vec<PaintNativeView>,
     animations: Vec<SpriteAnimation>,
+    /// Quarter turns about a point, in device pixels, that each primitive inserted now is
+    /// drawn through ([`crate::Window::with_paint_turn`]).
+    pub(crate) turn: Option<TransformationMatrix>,
 }
 
 #[expect(missing_docs)]
@@ -84,6 +87,7 @@ impl Scene {
         self.surfaces.clear();
         self.native_views.clear();
         self.animations.clear();
+        self.turn = None;
     }
 
     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
@@ -223,6 +227,10 @@ impl Scene {
 
     /// Returns whether the primitive was kept, rather than clipped away.
     fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
+        let primitive = match &self.turn {
+            Some(turn) => primitive.turned(turn),
+            None => primitive,
+        };
         let clipped_bounds = primitive.clipped_bounds();
         if clipped_bounds.is_empty() {
             return false;
@@ -284,6 +292,13 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
+        // What is replayed was kept as it was drawn: already turned, where it was.
+        let turn = self.turn.take();
+        self.replay_operations(range, prev_scene);
+        self.turn = turn;
+    }
+
+    fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => {
@@ -544,6 +559,85 @@ impl Primitive {
         self.transformation()
             .transform_bounds(*self.bounds())
             .intersect(&self.content_mask().bounds)
+    }
+
+    /// The primitive as `turn`, quarter turns about a point, draws it: a box where the turn
+    /// puts it, its corners and borders turned with it, and its clip; a glyph or an SVG turned
+    /// by the renderer; an underline as the bar it becomes. An emoji and an image keep their
+    /// own way up in their turned box, and a path, a surface and a native view aren't turned.
+    fn turned(self, turn: &TransformationMatrix) -> Primitive {
+        let quarters = turn.quarter_turns();
+        let bounds = |bounds: Bounds<ScaledPixels>| turn.transform_bounds(bounds);
+        let mask = |mask: ContentMask<ScaledPixels>| ContentMask {
+            bounds: turn.transform_bounds(mask.bounds),
+        };
+        let corners = |mut corners: Corners<ScaledPixels>| {
+            for _ in 0..quarters {
+                corners = Corners {
+                    top_left: corners.bottom_left,
+                    top_right: corners.top_left,
+                    bottom_right: corners.top_right,
+                    bottom_left: corners.bottom_right,
+                };
+            }
+            corners
+        };
+        match self {
+            Primitive::Quad(mut quad) => {
+                quad.bounds = bounds(quad.bounds);
+                quad.content_mask = mask(quad.content_mask);
+                quad.corner_radii = corners(quad.corner_radii);
+                for _ in 0..quarters {
+                    quad.border_widths = Edges {
+                        top: quad.border_widths.left,
+                        right: quad.border_widths.top,
+                        bottom: quad.border_widths.right,
+                        left: quad.border_widths.bottom,
+                    };
+                }
+                quad.background = quad.background.turned(quarters);
+                Primitive::Quad(quad)
+            }
+            Primitive::Shadow(mut shadow) => {
+                shadow.bounds = bounds(shadow.bounds);
+                shadow.shape_bounds = bounds(shadow.shape_bounds);
+                shadow.content_mask = mask(shadow.content_mask);
+                shadow.corner_radii = corners(shadow.corner_radii);
+                shadow.shape_corner_radii = corners(shadow.shape_corner_radii);
+                Primitive::Shadow(shadow)
+            }
+            Primitive::Underline(underline) => {
+                // A wavy one's box is three strokes tall: the bar is its middle one.
+                let mut bar = underline.bounds;
+                if underline.wavy.as_bool() {
+                    bar.origin.y = bar.origin.y + underline.thickness;
+                    bar.size.height = underline.thickness;
+                }
+                Primitive::Quad(Quad {
+                    bounds: bounds(bar),
+                    content_mask: mask(underline.content_mask),
+                    background: underline.color.into(),
+                    ..Quad::default()
+                })
+            }
+            Primitive::MonochromeSprite(mut sprite) => {
+                sprite.transformation = turn.compose(sprite.transformation);
+                sprite.content_mask = mask(sprite.content_mask);
+                Primitive::MonochromeSprite(sprite)
+            }
+            Primitive::SubpixelSprite(mut sprite) => {
+                sprite.transformation = turn.compose(sprite.transformation);
+                sprite.content_mask = mask(sprite.content_mask);
+                Primitive::SubpixelSprite(sprite)
+            }
+            Primitive::PolychromeSprite(mut sprite) => {
+                sprite.bounds = bounds(sprite.bounds);
+                sprite.content_mask = mask(sprite.content_mask);
+                sprite.corner_radii = corners(sprite.corner_radii);
+                Primitive::PolychromeSprite(sprite)
+            }
+            other => other,
+        }
     }
 
     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
@@ -1013,6 +1107,25 @@ impl TransformationMatrix {
                     + self.rotation_scale[1][0] * other.translation[0]
                     + self.rotation_scale[1][1] * other.translation[1],
             ],
+        }
+    }
+
+    /// A quarter turn clockwise about `pivot`: what is at `(x, y)` goes to
+    /// `(pivot.x + pivot.y - y, pivot.y - pivot.x + x)`, so what read rightwards reads downwards.
+    pub(crate) fn quarter_turn(pivot: Point<ScaledPixels>) -> Self {
+        Self {
+            rotation_scale: [[0.0, -1.0], [1.0, 0.0]],
+            translation: [pivot.x.0 + pivot.y.0, pivot.y.0 - pivot.x.0],
+        }
+    }
+
+    /// How many quarter turns clockwise a matrix made of [`Self::quarter_turn`]s turns by.
+    pub(crate) fn quarter_turns(&self) -> usize {
+        match self.rotation_scale {
+            [[xx, _], _] if xx > 0.5 => 0,
+            [_, [yx, _]] if yx > 0.5 => 1,
+            [[xx, _], _] if xx < -0.5 => 2,
+            _ => 3,
         }
     }
 

@@ -786,6 +786,18 @@ pub struct Background {
     pad: u32,
 }
 
+impl Background {
+    /// The background of a box turned `quarters` quarter turns clockwise: a gradient's line
+    /// turns with it.
+    pub(crate) fn turned(mut self, quarters: usize) -> Self {
+        if self.tag == BackgroundTag::LinearGradient {
+            self.gradient_angle_or_pattern_height =
+                (self.gradient_angle_or_pattern_height + 90. * quarters as f32).rem_euclid(360.);
+        }
+        self
+    }
+}
+
 impl std::fmt::Debug for Background {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self.tag {
