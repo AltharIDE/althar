@@ -476,6 +476,17 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     inline.into_any_element()
 }
 
+/// A part's own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
+fn own_text(kids: &[Kid]) -> SharedString {
+    let mut text = String::new();
+    for kid in kids {
+        if let Kid::Text(words) = kid {
+            text.push_str(words);
+        }
+    }
+    text.into()
+}
+
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
 fn collapsed(text: &SharedString) -> SharedString {
@@ -885,6 +896,9 @@ struct Build {
     /// Each part's `::before` and `::after`, where they have `content`.
     pseudos: Vec<[Option<Rc<Css>>; 2]>,
     media: Media,
+    /// The spans set in the runs of the parts being emitted, as the web's elements they stand for: each part takes
+    /// those from where it started.
+    spans: Vec<crate::observe::DomSpan>,
 }
 
 impl Build {
@@ -907,6 +921,7 @@ impl Build {
             styles: Vec::new(),
             pseudos: Vec::new(),
             media,
+            spans: Vec::new(),
         };
         let root = build.plant(el, spot, None);
         build.resolve_all(window, cx);
@@ -1261,7 +1276,32 @@ impl Build {
 
     /// The part `at`, a span, as pieces of its block's run.
     fn span(&mut self, at: usize, inherited: Type, pieces: &mut Vec<Piece>) {
+        self.span_in(at, inherited, pieces, None);
+    }
+
+    fn span_in(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        pieces: &mut Vec<Piece>,
+        parent: Option<usize>,
+    ) {
         let css = self.styles[at].clone();
+        let this = self.spans.len();
+        self.spans.push({
+            let node = self.tree.node(self.parts[at].node);
+            crate::observe::DomSpan {
+                tag: node.tag.clone(),
+                classes: node
+                    .classes
+                    .iter()
+                    .map(|(_, class)| SharedString::from(*class))
+                    .collect(),
+                attrs: node.attrs.clone(),
+                text: own_text(&self.parts[at].kids),
+                parent,
+            }
+        });
         let own = inherited.under(&css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if let Some(align) = css.vertical_align {
@@ -1277,7 +1317,7 @@ impl Build {
         for kid in std::mem::take(&mut self.parts[at].kids) {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
-                Kid::Part(kid) => self.span(kid, own, pieces),
+                Kid::Part(kid) => self.span_in(kid, own, pieces, Some(this)),
                 Kid::Any { .. } => {}
             }
         }
@@ -1373,6 +1413,9 @@ impl Build {
         };
         let eased = [ease_pseudo(&before, "before"), ease_pseudo(&after, "after")];
         let kids = std::mem::take(&mut self.parts[at].kids);
+        // Its own words, as Testing Library's `getNodeText` reads them, and where its spans start.
+        let text = own_text(&kids);
+        let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
@@ -1627,6 +1670,8 @@ impl Build {
                     .map(|(_, class)| SharedString::from(*class))
                     .collect(),
                 attrs: node.attrs.clone(),
+                text,
+                spans: self.spans.split_off(spans_from),
             }
         };
         let element = match (host, followed, part.key()) {

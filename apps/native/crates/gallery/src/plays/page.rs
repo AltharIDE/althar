@@ -160,7 +160,7 @@ impl Page {
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
             root,
             viewport,
-            dom: published.dom.clone(),
+            dom: with_spans(&published.dom),
         };
         page.lines = published
             .lines
@@ -244,6 +244,9 @@ impl Page {
         let Some(element) = self.dom.get(at) else {
             return String::new();
         };
+        if self.is_span(at) {
+            return element.text.to_string();
+        }
         self.blocks
             .iter()
             .filter(|block| {
@@ -251,6 +254,13 @@ impl Page {
             })
             .map(|block| block.text.as_str())
             .collect()
+    }
+
+    /// Whether an element of the CSS engine's is a span set in another's line of text ([`with_spans`]).
+    pub fn is_span(&self, at: usize) -> bool {
+        self.dom
+            .get(at)
+            .is_some_and(|element| element.attrs.iter().any(|(name, _)| name == SPAN))
     }
 
     /// Whether the CSS engine's element `outer` holds `inner`, or is it.
@@ -462,4 +472,51 @@ impl Node {
                     | "value"
             )
     }
+}
+
+/// The attribute a span's record carries, which no element of the web's has: what marks it a span.
+const SPAN: &str = "\u{0}span";
+
+/// The CSS engine's elements with the spans set in their lines of text ([`observe::DomSpan`]) as elements of their
+/// own, each after the element it is in and in the order it was set, as the web's document has them: in the same box,
+/// lines and layer as that element, and its words all that it holds.
+pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
+    let mut moved = Vec::with_capacity(dom.len());
+    let mut out: Vec<observe::Dom> = Vec::with_capacity(dom.len());
+    for element in dom {
+        let at = out.len();
+        moved.push(at);
+        let mut own = element.clone();
+        own.parent = element.parent.map(|parent| moved[parent]);
+        own.spans = Vec::new();
+        out.push(own);
+        for (index, span) in element.spans.iter().enumerate() {
+            // What it holds: its own words, then those of the spans in it.
+            let mut words = span.text.to_string();
+            for (at, inner) in element.spans.iter().enumerate().skip(index + 1) {
+                let mut above = element.spans[at].parent;
+                while let Some(parent) = above.filter(|parent| *parent != index) {
+                    above = element.spans[parent].parent;
+                }
+                if above == Some(index) {
+                    words.push_str(&inner.text);
+                }
+            }
+            let mut attrs = span.attrs.clone();
+            attrs.push((SPAN.into(), "".into()));
+            out.push(observe::Dom {
+                tag: span.tag.clone(),
+                classes: span.classes.clone(),
+                attrs,
+                bounds: element.bounds,
+                parent: Some(span.parent.map_or(at, |parent| at + 1 + parent)),
+                layer: element.layer,
+                lines: element.lines.clone(),
+                visible: element.visible,
+                text: words.into(),
+                spans: Vec::new(),
+            });
+        }
+    }
+    out
 }

@@ -356,7 +356,60 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
         Within::Nothing => false,
     };
     let mut found = Vec::new();
-    for block in page.blocks.iter().filter(|block| inside(block)) {
+    // An element of the CSS engine's is found by its own words, as Testing Library finds an element: neither by the
+    // words of what it holds, nor by its `::before` and `::after`.
+    let held = |element: &althar_kit::observe::Dom| match *within {
+        Within::All => true,
+        Within::Layer(layer) => element.layer == layer,
+        Within::Node(outer) => page.node(outer).is_some_and(|node| {
+            element.layer == node.layer
+                && element.lines.start >= node.lines.start
+                && element.lines.end <= node.lines.end
+                && !element.lines.is_empty()
+        }),
+        // Found among an element's own, by what holds it: below.
+        Within::Dom(_) | Within::Nothing => false,
+    };
+    let mut owned = vec![false; page.dom.len()];
+    for (at, element) in page.dom.iter().enumerate() {
+        let own = super::script::collapse(&element.text);
+        if own.is_empty() {
+            continue;
+        }
+        owned[at] = true;
+        let inside = match *within {
+            Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
+            _ => held(element),
+        };
+        if inside && text.matches(&own) {
+            found.push(Element::Dom(dom_at(page, at)));
+        }
+    }
+    // A block of words set by an element of the engine's with words of its own is that element's: found by it.
+    let engines = |block: &Block| {
+        page.dom
+            .iter()
+            .enumerate()
+            .filter(|(at, element)| {
+                !page.is_span(*at)
+                    && element.layer == block.layer
+                    && element.lines.start <= block.lines.start
+                    && block.lines.end <= element.lines.end
+            })
+            // The innermost: of those holding the same lines, the last, which is inside the others.
+            .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
+            .is_some_and(|(at, element)| {
+                owned[at]
+                    && block
+                        .text
+                        .contains(super::script::collapse(&element.text).trim())
+            })
+    };
+    for block in page
+        .blocks
+        .iter()
+        .filter(|block| inside(block) && !engines(block))
+    {
         if says(block, &block.text, text) {
             found.push(at(page, block, &block.text));
         } else if block.lines.len() > 1 {
@@ -597,6 +650,8 @@ mod tests {
             layer: 0,
             lines: 0..0,
             visible: true,
+            text: SharedString::default(),
+            spans: Vec::new(),
         }
     }
 
@@ -620,6 +675,41 @@ mod tests {
                 nth: 0
             })))
         );
+    }
+
+    /// `getByText` finds an element by its own words, as Testing Library does: a span set in a sentence (`<p>Fixed in
+    /// <code>6c3783c</code></p>`) by its words, and neither the sentence by the span's words nor by all of them.
+    #[test]
+    fn an_element_is_found_by_its_own_words() {
+        let mut page = Page::default();
+        let mut sentence = element("p", Bounds::default(), None);
+        sentence.text = "Fixed in ".into();
+        sentence.spans = vec![althar_kit::observe::DomSpan {
+            tag: "code".into(),
+            text: "6c3783c".into(),
+            ..Default::default()
+        }];
+        page.dom = crate::plays::page::with_spans(&[sentence]);
+        let find = |words: &str| {
+            let target =
+                crate::plays::script::Target::read(&serde_json::json!({ "text": words })).unwrap();
+            super::find(&page, &super::Refs::default(), &target, true).unwrap()
+        };
+        assert_eq!(
+            find("6c3783c"),
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "code.".into(),
+                nth: 0
+            })))
+        );
+        assert_eq!(
+            find("Fixed in"),
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "p.".into(),
+                nth: 0
+            })))
+        );
+        assert_eq!(find("Fixed in 6c3783c"), super::Found::One(None));
     }
 
     /// A scroller 100 wide holding a row 250 wide, laid out whole: what it holds runs 250 from its left.
