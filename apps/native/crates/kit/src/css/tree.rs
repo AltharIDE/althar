@@ -175,7 +175,14 @@ impl<'a> Element<'a> for At<'a> {
     }
 
     fn attr(self, name: &str) -> Option<&'a str> {
-        self.own().attr(name).map(|value| value.as_ref())
+        let own = self.own();
+        match own.attr(name) {
+            Some(value) => Some(value.as_ref()),
+            // An element given a class has the attribute, as `[class]` and `:not([class])` read it; its classes are
+            // its module's, under names of their own, so only that it is there is read.
+            None if name == "class" && !own.classes.is_empty() => Some(""),
+            None => None,
+        }
     }
 
     fn state(self, state: State) -> bool {

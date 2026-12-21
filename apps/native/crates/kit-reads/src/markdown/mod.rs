@@ -186,6 +186,7 @@ impl RenderOnce for Markdown {
             base: props.heading_level.unwrap_or(3),
             text: &text,
             made: 0,
+            nested: false,
         };
         let mut root = el(&STYLES, "md")
             .attr("data-thread-preview", "")

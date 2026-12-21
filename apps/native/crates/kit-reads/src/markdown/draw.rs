@@ -77,6 +77,9 @@ pub struct Drawing<'a> {
     pub text: &'a MarkdownText,
     /// How many elements that need an id it has made, for the next one's.
     pub made: usize,
+    /// Drawing inside a quote or a loose list's item, where a paragraph keeps the browser's own margins: the module
+    /// sets those only of the text's own blocks.
+    pub nested: bool,
 }
 
 impl Drawing<'_> {
@@ -111,7 +114,15 @@ impl Drawing<'_> {
                     .observed();
                 self.inline(el, &heading.children)
             }
-            Node::Paragraph(paragraph) => self.inline(El::new().tag("p"), &paragraph.children),
+            Node::Paragraph(paragraph) => {
+                let p = El::new().tag("p");
+                let p = if self.nested {
+                    p.style("margin", "1em 0")
+                } else {
+                    p
+                };
+                self.inline(p, &paragraph.children)
+            }
             Node::List(list) => {
                 let loose = list.spread
                     || list
@@ -149,7 +160,12 @@ impl Drawing<'_> {
                             Node::Paragraph(paragraph) if !loose => {
                                 li.child(self.inline(El::new().tag("span"), &paragraph.children))
                             }
-                            child => self.block(child).add_to(li),
+                            child => {
+                                let nested = std::mem::replace(&mut self.nested, true);
+                                let li = self.block(child).add_to(li);
+                                self.nested = nested;
+                                li
+                            }
                         };
                     }
                     out = out.child(li);
@@ -171,15 +187,19 @@ impl Drawing<'_> {
                         .on(div().id(id).role(Role::Note).aria_label(name.clone()))
                         .observed()
                         .child(el(&STYLES, "alertName").tag("p").text(name));
+                    let nested = std::mem::replace(&mut self.nested, false);
                     for child in &rest {
                         alert = self.block(child).add_to(alert);
                     }
+                    self.nested = nested;
                     return Drawn::El(alert);
                 }
                 let mut out = El::new().tag("blockquote");
+                let nested = std::mem::replace(&mut self.nested, true);
                 for child in &quote.children {
                     out = self.block(child).add_to(out);
                 }
+                self.nested = nested;
                 out
             }
             Node::Table(table) => {
@@ -238,6 +258,7 @@ impl Drawing<'_> {
                         base,
                         text: &text,
                         made,
+                        nested: false,
                     }
                     .inline(el, &children)
                 })
@@ -262,7 +283,9 @@ impl Drawing<'_> {
             .child(
                 el(&STYLES, "copy")
                     .tag("span")
-                    .element(CopyButton::new(id, text.to_owned()).ghost(true)),
+                    .element(CopyButton::new(id, text.to_owned()).ghost(true))
+                    // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
+                    .child(El::new().tag("span").attr("aria-live", "polite")),
             )
     }
 
