@@ -1,0 +1,878 @@
+//! A web page in a GPUI window (docs/plans/native.md, Webviews): the helper paints it into shared memory, and this
+//! view paints its newest frame as an image, the size it is given, and passes the person's mouse, wheel, keys and
+//! focus back to it as lines ([`althar_web::protocol`]). Menus, focus and shortcuts stay the window's: a key goes to
+//! the page only while the page has the window's focus, so the app's own shortcuts behave the same over a page as
+//! anywhere else.
+//!
+//! The first time a page opens there is no CEF: the view shows the download's progress ([`althar_web::install`])
+//! and opens the page once CEF is there.
+//!
+//! Each frame is a new image in GPUI's atlas, the previous one dropped as the next is drawn: GPUI has no image it
+//! updates in place (the gate's note, docs/research/native-gates.md), the one patch to GPUI worth making early.
+
+mod keys;
+
+use std::sync::Arc;
+
+use althar_tokens::{Rgba as TokenRgba, Theme};
+use althar_web::install::{Installer, State};
+use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
+use althar_web::web::{Opening, PageEvent, Web};
+use althar_words::words;
+use gpui_kit::{
+    App, Bounds, Context, Corners, CursorStyle, ElementInputHandler, EntityInputHandler,
+    FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
+    Pixels, Point, Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
+    px,
+};
+
+/// How the page stands, as its bar shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Standing {
+    /// CEF is being fetched, the first time a page opens.
+    Installing(State),
+    /// Waiting for its size, or the helper.
+    Opening,
+    Open,
+    /// It closed, or the helper went.
+    Gone,
+}
+
+/// A page, drawn.
+pub struct PageView {
+    web: Web,
+    url: String,
+    title: String,
+    loading: bool,
+    profile: Option<String>,
+    page: Option<PageId>,
+    /// Whether the page is this view's, closed as it goes; an agent's page it only shows is not.
+    owns: bool,
+    /// What an input method is composing, not yet committed.
+    marked: Option<String>,
+    /// Where the composition is on the page, in points, as the page says it.
+    caret: Option<Bounds<Pixels>>,
+    /// The pointer the page asks for over itself.
+    cursor: CursorStyle,
+    /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
+    dialog: Option<(String, String, String)>,
+    standing: Standing,
+    frame: Option<Arc<RenderImage>>,
+    /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
+    stale: Vec<Arc<RenderImage>>,
+    /// Where the page area is in the window, and its scale, as last laid out.
+    bounds: Option<(Bounds<Pixels>, f32)>,
+    focus: FocusHandle,
+    frames: u64,
+    _hearing: Task<()>,
+    tell: async_channel::Sender<Heard>,
+}
+
+/// What the view hears from off its thread.
+enum Heard {
+    Page(PageEvent),
+    Install(State),
+}
+
+fn colour(token: TokenRgba) -> Hsla {
+    Rgba {
+        r: token.r,
+        g: token.g,
+        b: token.b,
+        a: token.a,
+    }
+    .into()
+}
+
+impl PageView {
+    /// A page at `url`, for `profile`'s owner (a task's or a project's id), drawn as soon as it is laid out.
+    /// `installer` fetches CEF where it isn't there yet.
+    pub fn new(
+        web: Web,
+        url: String,
+        profile: Option<String>,
+        installer: Option<Installer>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (tell, heard) = async_channel::unbounded::<Heard>();
+        let hearing = Self::hearing(heard, cx);
+        let standing = if web.has_cef() {
+            Standing::Opening
+        } else {
+            Standing::Installing(State::Absent)
+        };
+        if let (false, Some(installer)) = (web.has_cef(), installer) {
+            let tell = tell.clone();
+            web.install(installer, move |state| {
+                let _ = tell.send_blocking(Heard::Install(state));
+            });
+        }
+        Self {
+            web,
+            url,
+            title: String::new(),
+            loading: false,
+            profile,
+            page: None,
+            owns: true,
+            marked: None,
+            caret: None,
+            cursor: CursorStyle::Arrow,
+            dialog: None,
+            standing,
+            frame: None,
+            stale: Vec::new(),
+            bounds: None,
+            focus: cx.focus_handle(),
+            frames: 0,
+            _hearing: hearing,
+            tell,
+        }
+    }
+
+    /// Shows a page someone else holds (an agent's, `althar_web::beside`), from what it says: laid out at the size this
+    /// view is given, and left open as the view goes.
+    pub fn watching(
+        web: Web,
+        page: PageId,
+        events: std::sync::mpsc::Receiver<PageEvent>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (tell, heard) = async_channel::unbounded::<Heard>();
+        let hearing = Self::hearing(heard, cx);
+        let forward = tell.clone();
+        std::thread::spawn(move || {
+            for event in events {
+                if forward.send_blocking(Heard::Page(event)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            web,
+            url: String::new(),
+            title: String::new(),
+            loading: false,
+            profile: None,
+            page: Some(page),
+            owns: false,
+            marked: None,
+            caret: None,
+            cursor: CursorStyle::Arrow,
+            dialog: None,
+            standing: Standing::Open,
+            frame: None,
+            stale: Vec::new(),
+            bounds: None,
+            focus: cx.focus_handle(),
+            frames: 0,
+            _hearing: hearing,
+            tell,
+        }
+    }
+
+    /// Hears what comes from off the view's thread, the newest frame of each batch alone.
+    fn hearing(heard: async_channel::Receiver<Heard>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            while let Ok(first) = heard.recv().await {
+                // Only the newest frame matters: those queued behind it are passed over.
+                let mut batch = vec![first];
+                while let Ok(more) = heard.try_recv() {
+                    batch.push(more);
+                }
+                let newest_frame = batch
+                    .iter()
+                    .rposition(|heard| matches!(heard, Heard::Page(PageEvent::Frame { .. })));
+                let kept: Vec<Heard> = batch
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(at, heard)| {
+                        !matches!(heard, Heard::Page(PageEvent::Frame { .. }))
+                            || Some(*at) == newest_frame
+                    })
+                    .map(|(_, heard)| heard)
+                    .collect();
+                if this
+                    .update(cx, |this, cx| {
+                        kept.into_iter().for_each(|heard| this.heard(heard, cx))
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+    }
+
+    pub fn page(&self) -> Option<PageId> {
+        self.page
+    }
+
+    pub fn standing(&self) -> &Standing {
+        &self.standing
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The dialog the page shows: its kind and words.
+    pub fn dialog(&self) -> Option<(&str, &str)> {
+        self.dialog
+            .as_ref()
+            .map(|(kind, message, _)| (kind.as_str(), message.as_str()))
+    }
+
+    /// Answers the dialog the page shows: OK, with a prompt's own answer, or Cancel.
+    pub fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
+        if let (Some((_, _, default)), Some(page)) = (self.dialog.take(), self.page) {
+            self.web.send(ToHelper::Answer {
+                page,
+                accept,
+                text: accept.then_some(default),
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// How many frames it has drawn.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Goes to another address.
+    pub fn navigate(&mut self, url: String) {
+        if let Some(page) = self.page {
+            self.web.send(ToHelper::Navigate {
+                page,
+                url: url.clone(),
+            });
+        }
+        self.url = url;
+    }
+
+    fn heard(&mut self, heard: Heard, cx: &mut Context<Self>) {
+        match heard {
+            Heard::Install(state) => {
+                if matches!(self.standing, Standing::Installing(_)) {
+                    self.standing = match state {
+                        State::Ready { .. } => Standing::Opening,
+                        other => Standing::Installing(other),
+                    };
+                    cx.notify();
+                }
+            }
+            Heard::Page(PageEvent::Frame {
+                width,
+                height,
+                pixels,
+            }) => {
+                let pixels = Arc::try_unwrap(pixels).unwrap_or_else(|shared| (*shared).clone());
+                // BGRA, as GPUI's atlas holds images: no swizzle.
+                if let Some(buffer) = image::RgbaImage::from_raw(width, height, pixels) {
+                    let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+                        buffer
+                    )]));
+                    if let Some(old) = self.frame.replace(image) {
+                        self.stale.push(old);
+                    }
+                    self.frames += 1;
+                    self.standing = Standing::Open;
+                    cx.notify();
+                }
+            }
+            Heard::Page(PageEvent::Said(said)) => {
+                match said {
+                    FromHelper::Address { url, loading, .. } => {
+                        self.url = url;
+                        self.loading = loading;
+                    }
+                    FromHelper::Title { title, .. } => self.title = title,
+                    FromHelper::Dialog {
+                        kind,
+                        message,
+                        default,
+                        ..
+                    } => self.dialog = Some((kind, message, default)),
+                    FromHelper::DialogClosed { .. } => self.dialog = None,
+                    // The system's own picker, as the page asked; what the person chose goes back to it.
+                    FromHelper::Choose {
+                        page,
+                        mode,
+                        suggested,
+                        ..
+                    } => {
+                        let chosen = if mode == "save" {
+                            let suggested = std::path::Path::new(&suggested);
+                            let folder = suggested
+                                .parent()
+                                .filter(|folder| folder.is_dir())
+                                .map(std::path::Path::to_path_buf);
+                            let folder = folder
+                                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+                                .unwrap_or_default();
+                            let name = suggested
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned());
+                            let asked = cx.prompt_for_new_path(&folder, name.as_deref());
+                            cx.spawn(async move |_, _| {
+                                asked
+                                    .await
+                                    .ok()
+                                    .and_then(Result::ok)
+                                    .flatten()
+                                    .into_iter()
+                                    .collect::<Vec<_>>()
+                            })
+                        } else {
+                            let asked = cx.prompt_for_paths(PathPromptOptions {
+                                files: mode != "folder",
+                                directories: mode == "folder",
+                                multiple: mode == "openMultiple",
+                                prompt: None,
+                            });
+                            cx.spawn(async move |_, _| {
+                                asked
+                                    .await
+                                    .ok()
+                                    .and_then(Result::ok)
+                                    .flatten()
+                                    .unwrap_or_default()
+                            })
+                        };
+                        let web = self.web.clone();
+                        cx.spawn(async move |_, _| {
+                            let paths = chosen
+                                .await
+                                .into_iter()
+                                .map(|path| path.to_string_lossy().into_owned())
+                                .collect();
+                            web.send(ToHelper::Chosen { page, paths });
+                        })
+                        .detach();
+                        return;
+                    }
+                    FromHelper::Cursor { cursor, .. } => {
+                        self.cursor = match cursor.as_str() {
+                            "pointer" => CursorStyle::PointingHand,
+                            "text" => CursorStyle::IBeam,
+                            "crosshair" => CursorStyle::Crosshair,
+                            _ => CursorStyle::Arrow,
+                        };
+                    }
+                    // A sign-in, or a canvas's link to the web: the person's own browser opens it.
+                    FromHelper::Outside { url, .. } | FromHelper::Popup { url, .. }
+                        if url.starts_with("https://") || url.starts_with("http://") =>
+                    {
+                        cx.open_url(&url);
+                        return;
+                    }
+                    FromHelper::Caret {
+                        x,
+                        y,
+                        width,
+                        height,
+                        ..
+                    } => {
+                        self.caret = Some(Bounds::new(
+                            gpui_kit::point(px(x as f32), px(y as f32)),
+                            gpui_kit::size(px(width as f32), px(height as f32)),
+                        ));
+                        return;
+                    }
+                    FromHelper::Closed { .. } => {
+                        self.page = None;
+                        self.standing = Standing::Gone;
+                    }
+                    _ => return,
+                }
+                cx.notify();
+            }
+            Heard::Page(PageEvent::Gone) => {
+                self.page = None;
+                self.standing = Standing::Gone;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Laid out at `bounds`: opens the page at that size the first time, and tells it a new size after.
+    fn laid_out(&mut self, bounds: Bounds<Pixels>, scale: f32) {
+        let width = f32::from(bounds.size.width).round().max(1.0) as u32;
+        let height = f32::from(bounds.size.height).round().max(1.0) as u32;
+        let before = self.bounds.replace((bounds, scale));
+        match self.page {
+            Some(page) => {
+                let changed = before
+                    .map(|(old, old_scale)| old.size != bounds.size || old_scale != scale)
+                    .unwrap_or(true);
+                if changed {
+                    self.web.resize(page, width, height, scale);
+                }
+            }
+            None if self.standing == Standing::Opening && self.web.has_cef() => {
+                let tell = self.tell.clone();
+                let opening = Opening {
+                    url: self.url.clone(),
+                    width,
+                    height,
+                    scale,
+                    purpose: Purpose::Beside,
+                    profile: self.profile.clone(),
+                    listening: Vec::new(),
+                    allowed: Vec::new(),
+                };
+                match self.web.open(opening, move |event| {
+                    let _ = tell.send_blocking(Heard::Page(event));
+                }) {
+                    Ok(page) => self.page = Some(page),
+                    Err(_) => self.standing = Standing::Gone,
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Where a point of the window is in the page, in points.
+    fn inside(&self, at: Point<Pixels>) -> (f32, f32) {
+        let origin = self
+            .bounds
+            .map(|(bounds, _)| bounds.origin)
+            .unwrap_or_default();
+        (f32::from(at.x - origin.x), f32::from(at.y - origin.y))
+    }
+
+    fn mouse(
+        &self,
+        kind: MouseKind,
+        at: Point<Pixels>,
+        button: Option<MouseButton>,
+        clicks: usize,
+        modifiers: u32,
+    ) {
+        let Some(page) = self.page else { return };
+        let (x, y) = self.inside(at);
+        let button = button.and_then(|button| match button {
+            MouseButton::Left => Some(Button::Left),
+            MouseButton::Middle => Some(Button::Middle),
+            MouseButton::Right => Some(Button::Right),
+            _ => None,
+        });
+        self.web.send(ToHelper::Mouse {
+            page,
+            kind,
+            x,
+            y,
+            button,
+            clicks: clicks as u32,
+            modifiers,
+        });
+    }
+
+    fn key(&self, kind: KeyKind, event_key: &str, typed: Option<&str>, modifiers: u32) {
+        let Some(page) = self.page else { return };
+        let key_code = keys::windows_code(event_key);
+        let character = typed.and_then(|typed| {
+            let mut chars = typed.chars();
+            let first = chars.next()?;
+            chars.next().is_none().then_some(first)
+        });
+        self.web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code,
+            native: 0,
+            character,
+            modifiers,
+        });
+        if kind == KeyKind::Down
+            && let Some(character) = character.or_else(|| keys::typed_by(event_key))
+        {
+            self.web.send(ToHelper::Key {
+                page,
+                kind: KeyKind::Char,
+                key_code,
+                native: 0,
+                character: Some(character),
+                modifiers,
+            });
+        }
+    }
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// The system's input method, as GPUI hands it over: a composition shown in the page as it is made, and what is
+/// committed typed into it. Typing without an input method comes through the keys (`on_key_down`).
+impl EntityInputHandler for PageView {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let marked = self.marked.as_ref()?;
+        let units: Vec<u16> = marked.encode_utf16().collect();
+        let range = range.start.min(units.len())..range.end.min(units.len());
+        *adjusted = Some(range.clone());
+        String::from_utf16(&units[range]).ok()
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let end = self.marked.as_deref().map(utf16_len).unwrap_or(0);
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.marked.as_deref().map(|marked| 0..utf16_len(marked))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        // The composition is kept as it stands: committed.
+        if let (Some(marked), Some(page)) = (self.marked.take(), self.page) {
+            self.web.send(ToHelper::Text { page, text: marked });
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.marked = None;
+        if let Some(page) = self.page {
+            self.web.send(ToHelper::Text {
+                page,
+                text: text.to_owned(),
+            });
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        selected: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page else { return };
+        let length = utf16_len(text);
+        let selected = selected.unwrap_or(length..length);
+        self.marked = (!text.is_empty()).then(|| text.to_owned());
+        self.web.send(ToHelper::Compose {
+            page,
+            text: text.to_owned(),
+            from: selected.start as u32,
+            to: selected.end as u32,
+        });
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        element: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let caret = self.caret?;
+        Some(Bounds::new(element.origin + caret.origin, caret.size))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
+impl Focusable for PageView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Drop for PageView {
+    fn drop(&mut self) {
+        if let (Some(page), true) = (self.page, self.owns) {
+            self.web.close(page);
+        }
+    }
+}
+
+impl Render for PageView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::light();
+        // The frames drawn before the newest leave the atlas now that it is drawn in their place.
+        for old in self.stale.drain(..) {
+            cx.drop_image(old, Some(window));
+        }
+        // A dialog the page shows, over it, until the person or an agent answers it.
+        let dialog = self.dialog.as_ref().map(|(kind, message, _)| {
+            let words = &words().kit.browser.page_dialog;
+            let button =
+                |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {
+                    div()
+                        .id(id)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .px(px(12.))
+                        .py(px(4.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(colour(theme.line_2))
+                        .bg(colour(if accept { theme.ink_fill } else { theme.paper }))
+                        .text_color(colour(if accept { theme.on_ink } else { theme.t_1 }))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.answer(accept, cx)))
+                        .test_support()
+                };
+            let cancel =
+                (kind != "alert").then(|| button("page-dialog-cancel", words.cancel, false, cx));
+            div()
+                .id("page-dialog")
+                .role(Role::AlertDialog)
+                .aria_label(SharedString::from(words.label(kind)))
+                .absolute()
+                .top(px(16.))
+                .left(px(16.))
+                .right(px(16.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .bg(colour(theme.paper))
+                .border_1()
+                .border_color(colour(theme.line_2))
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .text_size(px(13.))
+                .text_color(colour(theme.t_1))
+                .child(SharedString::from(message.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.))
+                        .children(cancel)
+                        .child(button("page-dialog-ok", words.ok, true, cx)),
+                )
+        });
+        let entity = cx.entity().downgrade();
+        let input = cx.entity();
+        let focus = self.focus.clone();
+        let frame = self.frame.clone();
+        let progress = match &self.standing {
+            Standing::Installing(state) => state.fraction(),
+            _ => None,
+        };
+        let bar_label = if self.title.is_empty() {
+            self.url.clone()
+        } else {
+            format!("{} — {}", self.title, self.url)
+        };
+        let surface = canvas(
+            move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                if let Some(entity) = entity.upgrade() {
+                    entity.update(cx, |this, _| this.laid_out(bounds, scale));
+                }
+            },
+            move |bounds, (), window, cx| {
+                if let Some(frame) = frame {
+                    let _ = window.paint_image(bounds, bounds, Corners::default(), frame, 0, false);
+                }
+                // An input method's composition and commits come to the page while it has the window's focus.
+                window.handle_input(&focus, ElementInputHandler::new(bounds, input), cx);
+            },
+        )
+        .size_full();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour(theme.n_1))
+            .child(
+                div()
+                    .id("page-bar")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .h(px(32.))
+                    .border_b_1()
+                    .border_color(colour(theme.line))
+                    .text_size(px(12.))
+                    .text_color(colour(theme.t_2))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(SharedString::from(bar_label)),
+                    )
+                    .children(progress.map(|fraction| {
+                        div()
+                            .w(px(120.))
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(colour(theme.n_3))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded(px(2.))
+                                    .w(px(120. * fraction))
+                                    .bg(colour(theme.t_2)),
+                            )
+                    })),
+            )
+            .child(
+                div()
+                    .id("page")
+                    .flex_1()
+                    .relative()
+                    .overflow_hidden()
+                    .bg(gpui_kit::white())
+                    .track_focus(&self.focus)
+                    .cursor(self.cursor)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            if let Some(page) = this.page {
+                                this.web.send(ToHelper::Focus {
+                                    page,
+                                    focused: true,
+                                });
+                            }
+                            this.mouse(
+                                MouseKind::Down,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            this.mouse(
+                                MouseKind::Down,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, _, _| {
+                            this.mouse(
+                                MouseKind::Up,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseUpEvent, _, _| {
+                            this.mouse(
+                                MouseKind::Up,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                        this.mouse(
+                            MouseKind::Move,
+                            event.position,
+                            None,
+                            0,
+                            keys::flags(&event.modifiers),
+                        );
+                    }))
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, _| {
+                        let Some(page) = this.page else { return };
+                        let (dx, dy) = match event.delta {
+                            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                            // A line is about 40 points, as Chromium scrolls one.
+                            ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
+                        };
+                        let (x, y) = this.inside(event.position);
+                        // Chromium hit-tests a wheel where the pointer last moved: a wheel with no move before it
+                        // (a trackpad flick as the window comes forward, or a driver) would scroll nothing.
+                        this.mouse(
+                            MouseKind::Move,
+                            event.position,
+                            None,
+                            0,
+                            keys::flags(&event.modifiers),
+                        );
+                        this.web.send(ToHelper::Wheel {
+                            page,
+                            x,
+                            y,
+                            dx,
+                            dy,
+                            modifiers: keys::flags(&event.modifiers),
+                        });
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        let stroke = &event.keystroke;
+                        this.key(
+                            KeyKind::Down,
+                            &stroke.key,
+                            stroke.key_char.as_deref(),
+                            keys::flags(&stroke.modifiers),
+                        );
+                        cx.stop_propagation();
+                    }))
+                    .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                        let stroke = &event.keystroke;
+                        this.key(
+                            KeyKind::Up,
+                            &stroke.key,
+                            None,
+                            keys::flags(&stroke.modifiers),
+                        );
+                    }))
+                    .child(surface)
+                    .children(dialog),
+            )
+    }
+}

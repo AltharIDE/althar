@@ -1,0 +1,182 @@
+//! The app's menu and its shortcuts (althar_shell::windows::menu, as Electron's main sets them): a Mac's menu bar, which
+//! GPUI draws there; elsewhere no bar, as Electron hides it, only the shortcuts, bound for every window.
+//!
+//! Each item is an action of its own, handled for the whole app ([`install`]); the window in front is the one it acts on.
+//! The edit roles are the kit's text field's own actions (copy, paste…), which a Mac's Edit menu sends to the field with
+//! the focus and which the field binds its keys for everywhere, so they are not bound again here.
+//!
+//! Not as Electron's yet, said rather than approximated:
+//! - Reload and the developer tools, kept for a build from source, have no page to act on in a native window.
+//! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`), and Report a Problem… the report
+//!   dialog; neither is drawn by the native window yet, so each brings the window forward and goes no further.
+
+use althar_shell::windows::menu::{Does, Item, MenuFor, app_menu, keystroke, shortcuts};
+use gpui_kit::component::input;
+
+use crate::zoom::Zoom;
+use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
+
+actions!(
+    althar,
+    [
+        About,
+        CheckForUpdates,
+        HideApp,
+        HideOthers,
+        ShowAll,
+        Quit,
+        Workspaces,
+        CloseWindow,
+        ResetZoom,
+        ZoomIn,
+        ZoomOut,
+        ToggleFullScreen,
+        Reload,
+        ToggleDevTools,
+        Minimize,
+        ZoomWindow,
+        BringAllToFront,
+        Report,
+    ]
+);
+
+/// What the app does for the items that need more than the window in front: the shell's own.
+pub trait MenuDoes: 'static {
+    fn quit(&self, cx: &mut App);
+    fn check_for_updates(&self, cx: &mut App);
+    /// Brings Althar's window forward, opened where none is.
+    fn bring_forward(&self, cx: &mut App);
+    /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
+    /// display, makes none active).
+    fn in_front(&self, cx: &App) -> Option<gpui_kit::AnyWindowHandle>;
+    /// Zooms every window of Althar's (zoom.rs).
+    fn zoom(&self, change: Zoom, cx: &mut App);
+}
+
+/// The item's action, by what it does; none for the edit roles, which are the text field's.
+fn action(does: Does) -> Option<Box<dyn gpui_kit::Action>> {
+    Some(match does {
+        Does::About => Box::new(About),
+        Does::CheckForUpdates => Box::new(CheckForUpdates),
+        Does::Hide => Box::new(HideApp),
+        Does::HideOthers => Box::new(HideOthers),
+        Does::Unhide => Box::new(ShowAll),
+        Does::Quit => Box::new(Quit),
+        Does::Workspaces => Box::new(Workspaces),
+        Does::Close => Box::new(CloseWindow),
+        Does::ResetZoom => Box::new(ResetZoom),
+        Does::ZoomIn => Box::new(ZoomIn),
+        Does::ZoomOut => Box::new(ZoomOut),
+        Does::ToggleFullScreen => Box::new(ToggleFullScreen),
+        Does::Reload => Box::new(Reload),
+        Does::ToggleDevTools => Box::new(ToggleDevTools),
+        Does::Minimize => Box::new(Minimize),
+        Does::Zoom => Box::new(ZoomWindow),
+        Does::Front => Box::new(BringAllToFront),
+        Does::Report => Box::new(Report),
+        Does::Services
+        | Does::Undo
+        | Does::Redo
+        | Does::Cut
+        | Does::Copy
+        | Does::Paste
+        | Does::SelectAll => return None,
+    })
+}
+
+/// A Mac's menu item for one of the shell's.
+fn menu_item(item: &Item) -> MenuItem {
+    match item {
+        Item::Separator => MenuItem::separator(),
+        Item::Services => MenuItem::os_submenu("Services", SystemMenuType::Services),
+        Item::Command { label, does, .. } => match does {
+            Does::Undo => MenuItem::os_action(label.clone(), input::Undo, OsAction::Undo),
+            Does::Redo => MenuItem::os_action(label.clone(), input::Redo, OsAction::Redo),
+            Does::Cut => MenuItem::os_action(label.clone(), input::Cut, OsAction::Cut),
+            Does::Copy => MenuItem::os_action(label.clone(), input::Copy, OsAction::Copy),
+            Does::Paste => MenuItem::os_action(label.clone(), input::Paste, OsAction::Paste),
+            Does::SelectAll => {
+                MenuItem::os_action(label.clone(), input::SelectAll, OsAction::SelectAll)
+            }
+            does => match action(*does) {
+                Some(action) => MenuItem::Action {
+                    name: label.clone().into(),
+                    action,
+                    os_action: None,
+                    checked: false,
+                    disabled: false,
+                },
+                None => MenuItem::separator(),
+            },
+        },
+    }
+}
+
+/// Sets the app's menu and binds its shortcuts, each item's action handled by `does` or the window in front; `dev`, a
+/// build from source, keeps reload and the developer tools.
+pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
+    let platform = althar_shell::attention::notify::platform();
+    let mac = platform == "darwin";
+    let menus = app_menu(MenuFor {
+        platform,
+        name: "Althar",
+        dev,
+        updates,
+        workspaces: true,
+    });
+    if mac {
+        cx.set_menus(menus.iter().map(|menu| Menu {
+            name: menu.label.clone().into(),
+            items: menu.items.iter().map(menu_item).collect(),
+            disabled: false,
+        }));
+    }
+    let bindings = shortcuts(&menus)
+        .into_iter()
+        .filter_map(|(accelerator, does)| {
+            let keys = keystroke(accelerator, mac)?;
+            KeyBinding::load(&keys, action(does)?, None, false, None, cx).ok()
+        })
+        .collect::<Vec<_>>();
+    cx.bind_keys(bindings);
+
+    let on = does.clone();
+    cx.on_action(move |_: &Quit, cx| on.quit(cx));
+    let on = does.clone();
+    cx.on_action(move |_: &CheckForUpdates, cx| on.check_for_updates(cx));
+    let on = does.clone();
+    cx.on_action(move |_: &Workspaces, cx| on.bring_forward(cx));
+    let on = does.clone();
+    cx.on_action(move |_: &Report, cx| on.bring_forward(cx));
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &About, _| {});
+    cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
+    let on = does.clone();
+    cx.on_action(move |_: &CloseWindow, cx| in_front(&*on, cx, |window| window.remove_window()));
+    let on = does.clone();
+    cx.on_action(move |_: &ToggleFullScreen, cx| {
+        in_front(&*on, cx, |window| window.toggle_fullscreen())
+    });
+    let on = does.clone();
+    cx.on_action(move |_: &Minimize, cx| in_front(&*on, cx, |window| window.minimize_window()));
+    let on = does.clone();
+    cx.on_action(move |_: &ZoomWindow, cx| in_front(&*on, cx, |window| window.zoom_window()));
+    let on = does.clone();
+    cx.on_action(move |_: &ResetZoom, cx| on.zoom(Zoom::Reset, cx));
+    let on = does.clone();
+    cx.on_action(move |_: &ZoomIn, cx| on.zoom(Zoom::In, cx));
+    let on = does;
+    cx.on_action(move |_: &ZoomOut, cx| on.zoom(Zoom::Out, cx));
+    // Nothing yet: see the module's doc.
+    cx.on_action(|_: &Reload, _| {});
+    cx.on_action(|_: &ToggleDevTools, _| {});
+}
+
+/// Does `what` to the window in front, where one of Althar's is.
+fn in_front(does: &dyn MenuDoes, cx: &mut App, what: impl FnOnce(&mut gpui_kit::Window)) {
+    if let Some(window) = does.in_front(cx) {
+        let _ = window.update(cx, |_, window, _| what(window));
+    }
+}

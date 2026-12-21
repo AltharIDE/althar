@@ -144,6 +144,7 @@ impl<'a> Props<'a> {
 
     /// How many times the story's function `name` has been called: what a story's own state follows, where its
     /// builder holds that state (`Heard`'s Arrive, which sets what Behind heard).
+    #[cfg(feature = "composer")]
     pub fn called(&self, name: &str) -> usize {
         self.at.drawing().calls.of(name).len()
     }
@@ -254,7 +255,13 @@ impl<'a> Props<'a> {
 
     /// A component given its `style`, as a React component spreads it on its root: the box of it (its width, its
     /// limits, how it grows), over the component's own (`<NeedList style={{ maxWidth: 760 }}>`).
-    #[cfg(any(feature = "board", feature = "home"))]
+    #[cfg(any(
+        feature = "board",
+        feature = "browser",
+        feature = "files",
+        feature = "home",
+        feature = "outputs"
+    ))]
     pub fn placed<S: Styled>(&self, component: S) -> S {
         use super::css::ReadStyle as _;
         let Some(style) = self.raw("style") else {
