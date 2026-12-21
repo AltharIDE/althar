@@ -137,7 +137,7 @@ pub enum Action {
         ms: Option<u64>,
         frames: Option<u32>,
     },
-    ClearCalls(String),
+    ClearCalls(Spy),
 }
 
 #[derive(Clone, Debug)]
@@ -211,11 +211,30 @@ pub enum Assert {
     },
 }
 
-/// A `called` step: a mock handler of the story's, by the arg it is (`question.onAnswer`).
+/// A mock handler of the story's: by the arg it is (`question.onAnswer`, `needs.1.onOpen`, `run.props.onRun`), or,
+/// `local`, one a runner can't surely read by that: the stories file's own, whose calls are those of the prop the
+/// story hands it on as (`prop`) where it says one, or one of several functions the args have under one key.
 #[derive(Clone, Debug)]
-pub struct Called {
+pub struct Spy {
     pub path: String,
     pub local: bool,
+    pub prop: Option<String>,
+}
+
+impl Spy {
+    fn read(value: &Value, key: &str) -> Result<Spy> {
+        Ok(Spy {
+            path: text_at(value, key)?,
+            local: value.get("local").and_then(Value::as_bool) == Some(true),
+            prop: value.get("prop").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+}
+
+/// A `called` step: a check of a mock handler's calls.
+#[derive(Clone, Debug)]
+pub struct Called {
+    pub spy: Spy,
     pub not: bool,
     pub with: Option<Vec<Value>>,
     pub last: bool,
@@ -451,10 +470,9 @@ fn step(value: &Value) -> Result<Step> {
         Kind::Do(action(value)?)
     } else if value.get("assert").is_some() {
         Kind::Assert(check(value)?)
-    } else if let Some(path) = value.get("called").and_then(Value::as_str) {
+    } else if value.get("called").is_some() {
         Kind::Called(Called {
-            path: path.to_owned(),
-            local: flag("local"),
+            spy: Spy::read(value, "called")?,
             not: flag("not"),
             with: value.get("with").and_then(Value::as_array).cloned(),
             last: flag("last"),
@@ -616,7 +634,7 @@ fn action(value: &Value) -> Result<Action> {
                 .and_then(Value::as_u64)
                 .map(|frames| frames as u32),
         },
-        "clearCalls" => Action::ClearCalls(text_at(value, "spy")?),
+        "clearCalls" => Action::ClearCalls(Spy::read(value, "spy")?),
         other => bail!("an action the driver doesn't know: {other}"),
     })
 }
@@ -840,7 +858,7 @@ impl Target {
 mod tests {
     use serde_json::json;
 
-    use super::{Assert, By, Kind, Scope, Script, Text};
+    use super::{Action, Assert, By, Kind, Scope, Script, Text};
 
     #[test]
     fn reads_a_script_of_every_kind_of_step() {
@@ -879,6 +897,40 @@ mod tests {
         ));
         assert!(matches!(script.steps[4].kind, Kind::WaitFor { .. }));
         assert!(matches!(script.steps[7].kind, Kind::Unported { .. }));
+    }
+
+    #[test]
+    fn reads_how_a_mock_is_reached() {
+        let script = Script::read(&json!({ "steps": [
+            { "do": "clearCalls", "spy": "opened", "local": true, "prop": "onOpen" },
+            { "called": "opened", "local": true, "prop": "onOpen", "with": ["t414"] },
+            { "called": "needs.1.onOpen", "local": true, "times": 1 },
+            { "called": "run.props.onRun", "times": 0 }
+        ] }))
+        .unwrap();
+        let Kind::Do(Action::ClearCalls(spy)) = &script.steps[0].kind else {
+            panic!("a mock's calls forgotten");
+        };
+        assert!(spy.local && spy.prop.as_deref() == Some("onOpen"));
+        let spies: Vec<_> = script.steps[1..]
+            .iter()
+            .map(|step| match &step.kind {
+                Kind::Called(called) => (
+                    called.spy.path.as_str(),
+                    called.spy.local,
+                    called.spy.prop.as_deref(),
+                ),
+                _ => panic!("a called step"),
+            })
+            .collect();
+        assert_eq!(
+            spies,
+            [
+                ("opened", true, Some("onOpen")),
+                ("needs.1.onOpen", true, None),
+                ("run.props.onRun", false, None)
+            ]
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ use gpui_kit::{Bounds, Modifiers, Pixels, point, px};
 
 use super::{
     Failed, Played,
+    checks::Told,
     host::{Host, Op, Recording},
     page::Page,
     script::{Kind, Script, Step, Target},
@@ -204,11 +205,27 @@ impl<'a, H: Host> Driver<'a, H> {
                     return Err(said_with(Stop::Play(why)));
                 }
             }
-            Kind::Called(called) => match self.holds(patient, |driver| driver.called(called))? {
-                Some(why) => return Err(said_with(Stop::Play(why))),
-                None if called.local => self.played.unread += 1,
-                None => self.played.calls += 1,
-            },
+            Kind::Called(called) => {
+                let mut read = false;
+                let why = self.holds(patient, |driver| {
+                    Ok(match driver.called(called)? {
+                        Told::Fails(why) => Some(why),
+                        Told::Holds => {
+                            read = true;
+                            None
+                        }
+                        Told::Unread => {
+                            read = false;
+                            None
+                        }
+                    })
+                })?;
+                match why {
+                    Some(why) => return Err(said_with(Stop::Play(why))),
+                    None if read => self.played.calls += 1,
+                    None => self.played.unread += 1,
+                }
+            }
             Kind::WaitFor { steps, timeout } => {
                 let until = self.elapsed + *timeout;
                 loop {

@@ -458,10 +458,13 @@ const install = (story: string) => {
     }
   }
 
-  /** Whether a mock handler was called as a `called` step says: null where it was, else why not; undefined for one the page can't reach. */
+  /**
+   * Whether a mock handler was called as a `called` step says: null where it was, else why not; undefined for one the
+   * page can't reach (`local`, the stories file's own: one the args have, among others of its key, it reaches by its path).
+   */
   const called = (step: Step): string | null | undefined => {
-    if (step.local) return undefined
     const mock = spyAt(String(step.called))
+    if (step.local && typeof mock !== 'function') return undefined
     if (typeof mock !== 'function') return `the story has no mock ${String(step.called)}`
     try {
       const matchers = step.not ? t.expect(mock).not : t.expect(mock)

@@ -152,6 +152,7 @@ const { toId, storyNameFromExport } = (await import(fromKit('storybook/internal/
 interface Annotations {
   readonly args?: Readonly<Record<string, unknown>>
   readonly play?: unknown
+  readonly render?: unknown
 }
 const preview = ((await import(join(kit, '.storybook/preview.tsx'))) as { default: Annotations }).default
 const React: unknown = await import(fromKit('react'))
@@ -251,8 +252,11 @@ type V =
   | { readonly k: 'prop'; readonly t: Target; readonly prop: 'attribute' | 'hasAttribute'; readonly attribute: string }
   /** The text of each of several elements: `items.map((item) => item.textContent)`. */
   | { readonly k: 'texts'; readonly t: Target }
-  /** A mock handler (`fn()`), by the arg it is (its path in the args), or by its own name where it isn't one. */
-  | { readonly k: 'spy'; readonly name: string; readonly local?: boolean }
+  /**
+   * A mock handler (`fn()`), by the arg it is (its path in the args), or by its own name where it isn't one (`local`),
+   * and then by the prop the story hands it to a component as, where it hands it to one alone (`prop`).
+   */
+  | { readonly k: 'spy'; readonly name: string; readonly local?: boolean; readonly prop?: string }
   /** How many elements a query finds, as a number: `items.length`. */
   | { readonly k: 'count'; readonly t: Target }
   /** An object the play makes, its members worked out when read: a story a function makes, a context passed on. */
@@ -318,6 +322,12 @@ interface StoryPlay {
   readonly args: Readonly<Record<string, unknown>>
   /** Each mock handler among the args, by the arg it is. */
   readonly spies: ReadonlyMap<unknown, string>
+  /** The mocks among them that share their key with another function of the args: a log kept by key can't tell them apart. */
+  readonly shared: ReadonlySet<unknown>
+  /** Whether the story has a render of its own, so its meta's draws nothing. */
+  readonly ownRender: boolean
+  /** Whether its args are on the page: its component is drawn from them, or its render takes them. */
+  readonly drawsArgs: boolean
 }
 
 /** The modules whose names a play uses to drive and check: none of them is a value the translator works out. */
@@ -1095,7 +1105,7 @@ const assertion = (
   }
   // A mock handler's calls: by the arg it is, or, `local`, by its own name where the story makes it for itself.
   const spy = subject.k === 'spy' ? subject.name : undefined
-  const local = subject.k === 'spy' && subject.local ? { local: true } : {}
+  const local = subject.k === 'spy' && subject.local ? { local: true, ...(subject.prop === undefined ? {} : { prop: subject.prop }) } : {}
   if (spy !== undefined) {
     switch (matcher) {
       case 'toHaveBeenCalled':
@@ -1413,11 +1423,131 @@ const resolveName = (name: string, env: Env, run: Run): V => {
   return unported(`${name}, which the module doesn't have`)
 }
 
-/** A mock handler, by the arg it is, else by the name the play reads it by. */
+/** Whether an expression of the stories file is this mock itself, by a name the module has for it. */
+const isTheMock = (node: TS.Expression, mock: unknown, file: StoriesFile): boolean => {
+  const at = unwrap(node)
+  if (!ts.isIdentifier(at) || !(file.declarations.has(at.text) || file.imports.has(at.text))) return false
+  try {
+    return (file.module[EVALUATE] as (code: string) => unknown)(at.text) === mock
+  } catch {
+    return false
+  }
+}
+
+/** Whether a function, as written, calls the mock with just what it is given, whenever it is called: `(id) => { opened(id); close() }`. */
+const handsOn = (node: TS.Expression, mock: unknown, file: StoriesFile): boolean => {
+  const at = unwrap(node)
+  if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) return false
+  const given: string[] = []
+  for (const parameter of at.parameters) {
+    if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) return false
+    given.push(parameter.name.text)
+  }
+  const callsIt = (expression: TS.Expression): boolean => {
+    let call = unwrap(expression)
+    if (ts.isVoidExpression(call) || ts.isAwaitExpression(call)) call = unwrap(call.expression)
+    if (!ts.isCallExpression(call) || !isTheMock(call.expression, mock, file) || call.arguments.length !== given.length) return false
+    return call.arguments.every((argument, index) => {
+      const passed = unwrap(argument)
+      return ts.isIdentifier(passed) && passed.text === given[index]
+    })
+  }
+  if (!ts.isBlock(at.body)) return callsIt(at.body)
+  // Up to the call, nothing that could leave before it: only what is declared and done.
+  for (const statement of at.body.statements) {
+    if (ts.isExpressionStatement(statement) && callsIt(statement.expression)) return true
+    if (!ts.isExpressionStatement(statement) && !ts.isVariableStatement(statement)) return false
+  }
+  return false
+}
+
+/**
+ * Whether a node of a stories file is one the story's drawing doesn't read: a `play`, the `args` where they aren't on
+ * the page, and the meta's `render` under a story with its own.
+ */
+const notDrawn = (node: TS.Node, story: StoryPlay) =>
+  (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node) || ts.isShorthandPropertyAssignment(node)) &&
+  (node.name.getText() === 'play' ||
+    (!story.drawsArgs && node.name.getText() === 'args') ||
+    (story.ownRender && node.name.getText() === 'render' && node.parent === story.file.meta))
+
+/** What a story's drawing reads of its stories file: the story as written, its meta, and whatever of the file they name. */
+const drawnBy = (story: StoryPlay): TS.Node[] => {
+  const file = story.file
+  const seen = new Set<TS.Node>()
+  const walk = (node: TS.Node) => {
+    if (notDrawn(node, story)) return
+    const parent = node.parent as TS.Node | undefined
+    const tag = parent && (ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent)) && parent.tagName === node
+    if (ts.isIdentifier(node) && (tag || !nameOnly(node))) {
+      const declared = file.declarations.get(node.text)
+      if (declared && !seen.has(declared)) {
+        seen.add(declared)
+        walk(declared)
+      }
+    }
+    ts.forEachChild(node, walk)
+  }
+  const own = file.declarations.get(story.exportName)
+  if (own) {
+    seen.add(own)
+    walk(own)
+  }
+  if (file.meta) {
+    seen.add(file.meta)
+    walk(file.meta)
+  }
+  return [...seen]
+}
+
+/**
+ * The prop a story hands a mock of its own to a component as (`onStart={started}`), or as a function that calls it with
+ * just what it is given, where that is the one function the story hands anything under that name: a runner that draws
+ * the story from its render, as the gallery does, reads the mock's calls as that prop's.
+ */
+const handedAs = (mock: unknown, story: StoryPlay): string | undefined => {
+  const file = story.file
+  const as = new Set<string>()
+  const others = new Set<string>()
+  const walk = (node: TS.Node) => {
+    if (notDrawn(node, story)) return
+    const name =
+      ts.isJsxAttribute(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) ? node.name.getText() : undefined
+    const value = ts.isJsxAttribute(node)
+      ? node.initializer && ts.isJsxExpression(node.initializer)
+        ? node.initializer.expression
+        : undefined
+      : ts.isPropertyAssignment(node)
+        ? node.initializer
+        : ts.isShorthandPropertyAssignment(node)
+          ? node.name
+          : undefined
+    // A component of the file's that hands on what it was given under the same name (`onStart={onStart}`) hands on
+    // the same function, whichever it was.
+    const passedOn = value && ts.isIdentifier(unwrap(value)) && unwrap(value).getText() === name && !file.declarations.has(name!)
+    if (name !== undefined && value && !passedOn) (isTheMock(value, mock, file) || handsOn(value, mock, file) ? as : others).add(name)
+    ts.forEachChild(node, walk)
+  }
+  for (const node of drawnBy(story)) walk(node)
+  const [prop, ...more] = [...as]
+  if (prop === undefined || more.length > 0 || others.has(prop)) return undefined
+  // What the args hold that their source doesn't spell (a spread, a fixture's): by their values.
+  const inArgs = (value: unknown, depth: number): boolean =>
+    depth <= 4 &&
+    value !== null &&
+    typeof value === 'object' &&
+    Object.entries(value).some(([key, item]) => (key === prop && typeof item === 'function') || inArgs(item, depth + 1))
+  if (story.drawsArgs && inArgs(story.args, 0)) return undefined
+  return prop
+}
+
+/** A mock handler, by the arg it is, else by the name the play reads it by, and the prop the story hands it on as. */
 const spyOf = (mock: unknown, run: Run, name: string | undefined): V => {
   const arg = run.story.spies.get(mock)
-  if (arg !== undefined) return { k: 'spy', name: arg }
-  return name === undefined ? unported('a mock with no name of its own') : { k: 'spy', name, local: true }
+  if (arg !== undefined) return run.story.shared.has(mock) ? { k: 'spy', name: arg, local: true } : { k: 'spy', name: arg }
+  if (name === undefined) return unported('a mock with no name of its own')
+  const prop = handedAs(mock, run.story)
+  return { k: 'spy', name, local: true, ...(prop === undefined ? {} : { prop }) }
 }
 
 /** What `value.name` is. */
@@ -1740,7 +1870,11 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
   if (owner.k === 'scope') return query(method, owner.in, args, env, run, out)
   if (owner.k === 'spy') {
     if (method === 'mockClear' || method === 'mockReset') {
-      out.push({ do: 'clearCalls', spy: owner.name })
+      out.push({
+        do: 'clearCalls',
+        spy: owner.name,
+        ...(owner.local ? { local: true, ...(owner.prop === undefined ? {} : { prop: owner.prop }) } : {}),
+      })
       return { k: 'static', v: undefined }
     }
     return unported(`a mock's ${method}`)
@@ -2139,20 +2273,35 @@ interface Written {
 }
 const plays = new Map<string, Written>()
 
-/** Each mock handler among a story's args, by its path there (`onOpen`, `question.onAnswer`). */
+/**
+ * Each mock handler among a story's args, by its path there (`onOpen`, `question.onAnswer`, `needs.1.onOpen`,
+ * `run.props.onRun`), and those of them that share their key with another function of the args, which the stories
+ * data names alike (`$fn`, by its key).
+ */
 const spiesIn = (args: Readonly<Record<string, unknown>>) => {
   const spies = new Map<unknown, string>()
-  const walk = (value: unknown, path: string, depth: number) => {
-    if (isMock(value)) {
-      if (!spies.has(value)) spies.set(value, path)
+  const named = new Map<string, Set<unknown>>()
+  const walk = (value: unknown, path: string, key: string, depth: number, listed: boolean) => {
+    if (typeof value === 'function') {
+      const under = named.get(key) ?? new Set()
+      named.set(key, under.add(value))
+      // One straight in a list has no key of its own to be read by.
+      if (isMock(value) && !spies.has(value) && !/^\d+$/.test(key)) spies.set(value, path)
       return
     }
-    if (depth > 3 || value === null || typeof value !== 'object' || Array.isArray(value)) return
+    if (depth > 3 || value === null || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      // A list's items are one level, with the list: `needs.1.onOpen` is as deep as `question.onAnswer`.
+      if (!listed) value.forEach((item, index) => walk(item, `${path}.${index}`, String(index), depth, true))
+      return
+    }
     if (Object.getPrototypeOf(value) !== Object.prototype) return
-    for (const [key, item] of Object.entries(value)) walk(item, path === '' ? key : `${path}.${key}`, depth + 1)
+    for (const [name, item] of Object.entries(value)) walk(item, path === '' ? name : `${path}.${name}`, name, depth + 1, false)
   }
-  walk(args, '', 0)
-  return spies
+  walk(args, '', '', 0, false)
+  const shared = new Set<unknown>()
+  for (const [mock, path] of spies) if ((named.get(path.split('.').at(-1)!)?.size ?? 0) > 1) shared.add(mock)
+  return { spies, shared }
 }
 const unread: string[] = []
 
@@ -2197,7 +2346,11 @@ for (const file of storyFiles) {
     const runtimePlay = story.play ?? meta.play
     if (typeof runtimePlay !== 'function') continue
     const args = { ...preview.args, ...meta.args, ...story.args }
-    const storyPlay: StoryPlay = { id, exportName: input.exportName, file: stories, args, spies: spiesIn(args) }
+    const render = story.render ?? meta.render
+    // A render that takes nothing draws nothing of the args.
+    const drawsArgs = typeof render !== 'function' || render.length > 0
+    const ownRender = typeof story.render === 'function'
+    const storyPlay: StoryPlay = { id, exportName: input.exportName, file: stories, args, ...spiesIn(args), ownRender, drawsArgs }
     const run: Run = { story: storyPlay, refs: new Map(), depth: 0 }
     let steps: Step[]
     try {
