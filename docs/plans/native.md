@@ -507,3 +507,15 @@ Proposed on 20 December 2026. Wave 0 has started: the native workspace
 window ships on the Node runtime as it is; its branches (`claude/runtime-r0-*`)
 are kept. The kit's styles are being compiled from its CSS modules, so each
 area's components are ported onto one engine, not hand-written boxes.
+
+**Stretch, kept by the owner on 21 December:** resolve the kit's styles when
+the app is built rather than while it runs. The generator would write Rust in
+place of `compiled.txt`: a constant per class of each module, so a misspelt
+class fails to compile; each declaration parsed once; the tokens worked out
+per theme; selectors compiled into checks filed by class. Only what changes
+on screen stays at runtime: states such as hover, focus and pressed, `:has()`
+and `:first-child`, `@container` and `@media`, the custom properties a
+component sets, and inheritance. Components keep calling `el(&STYLES,
+"class")`, and the runtime engine stays as the reference: a test holds the
+generated styles to it on every story. Measure the engine's cost first, to
+know what it buys.
