@@ -95,13 +95,12 @@ impl RenderOnce for Document {
         // engine draws a childless item of a row as none: the live region holds a zero-width space.
         let mut actions = el(&STYLES, "actions")
             .tag("span")
-            .child(
-                El::new().element(CopyButton::new(child("copy"), props.body.clone()).text(
-                    CopyText {
-                        copy: Some(t.copy.copy.into()),
-                        ..CopyText::default()
-                    },
-                )),
+            // the buttons themselves the row's items, as on the web: what a story forces on its last button finds it
+            .element(
+                CopyButton::new(child("copy"), props.body.clone()).text(CopyText {
+                    copy: Some(t.copy.copy.into()),
+                    ..CopyText::default()
+                }),
             )
             .child(
                 El::new()
@@ -115,12 +114,10 @@ impl RenderOnce for Document {
                 body: props.body.clone(),
                 ..DocRef::default()
             };
-            actions = actions.child(
-                El::new().element(
-                    ActionButton::new(child("side-panel"), t.side_panel)
-                        .icon(IconName::External)
-                        .on_click(move |_, window, cx| open_doc(doc.clone(), window, cx)),
-                ),
+            actions = actions.element(
+                ActionButton::new(child("side-panel"), t.side_panel)
+                    .icon(IconName::External)
+                    .on_click(move |_, window, cx| open_doc(doc.clone(), window, cx)),
             );
         }
         let head = el(&STYLES, "head")
