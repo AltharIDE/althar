@@ -2,8 +2,7 @@
 //! its source. One that doesn't read as a table is its source alone, under why.
 //!
 //! Not yet as the web's: the head measures itself (`container-type`) so the row count gives way whole where the
-//! panel is narrow; the SidePanel's head is the kit's, outside the engine's tree, so the count stays. The next rows
-//! read as the person nears the end (`onMore` on the table's scroll) wait on the Table's scroll being told.
+//! panel is narrow; the SidePanel's head is the kit's, outside the engine's tree, so the count stays.
 
 use std::{rc::Rc, sync::Arc};
 
@@ -23,7 +22,7 @@ use althar_kit_reads::{
 use althar_words::{types::TablePanelText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, SharedString, Styled as _, Window, div, px,
+    RenderOnce, ScrollHandle, SharedString, Styled as _, Window, div, px,
 };
 use serde::Deserialize;
 
@@ -87,6 +86,7 @@ pub struct TablePanel {
     on_close: Then,
     on_open: Option<Then>,
     on_way: Option<OnWay>,
+    on_more: Option<Then>,
     text: TablePanelText,
 }
 
@@ -102,6 +102,7 @@ impl TablePanel {
             on_close: Rc::new(on_close),
             on_open: None,
             on_way: None,
+            on_more: None,
             text: words().kit.thread.table_panel,
         }
     }
@@ -112,6 +113,12 @@ impl TablePanel {
         self
     }
 
+    /// Reads the next rows: called as the rows read near their end, as long as there are more (`more`).
+    pub fn on_more(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> TablePanel {
+        self.on_more = Some(Rc::new(on));
+        self
+    }
+
     pub fn on_way_change(
         mut self,
         on: impl Fn(TableWay, &mut Window, &mut App) + 'static,
@@ -119,6 +126,24 @@ impl TablePanel {
         self.on_way = Some(Rc::new(on));
         self
     }
+}
+
+/// Whether the rows read are near their end: within a screen of it, as the web's `near` measures its box.
+fn near(scroll_height: f32, scroll_top: f32, client_height: f32) -> bool {
+    scroll_height - scroll_top - client_height < client_height
+}
+
+/// Whether to read on: there are more rows, and the table's box, once laid out, is scrolled near the end of those
+/// read. The web asks as the box scrolls and as its rows change; here as it is drawn, which a scroll and new rows
+/// both bring about.
+fn reads_on(more: bool, scroll: &ScrollHandle) -> bool {
+    let client = f32::from(scroll.bounds().size.height);
+    more && client > 0.
+        && near(
+            f32::from(scroll.max_offset().y) + client,
+            -f32::from(scroll.offset().y),
+            client,
+        )
 }
 
 /// Its name: the last part of its path.
@@ -139,6 +164,7 @@ impl RenderOnce for TablePanel {
             on_close,
             on_open,
             on_way,
+            on_more,
             text: t,
         } = self;
         let child =
@@ -164,6 +190,22 @@ impl RenderOnce for TablePanel {
             })
         };
         let name: SharedString = name_of(&props.path).to_owned().into();
+        // The table's box, followed as it scrolls. It is measured as it is drawn, so the first frame asks for one
+        // more to read it by; each call waits for the frame after, as the web's effect runs after its render.
+        let scroll = window
+            .use_keyed_state(child("scroll"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        if let Some(more) = on_more
+            .clone()
+            .filter(|_| props.more && way == TableWay::Table)
+        {
+            if f32::from(scroll.bounds().size.height) == 0. {
+                window.request_animation_frame();
+            } else if reads_on(props.more, &scroll) {
+                window.on_next_frame(move |window, cx| more(window, cx));
+            }
+        }
         let shown = props.table.as_ref().filter(|table| !table.head.is_empty());
         let whole = match &props.source {
             Some(Some(source)) if !source.cut => Some(source.text.clone()),
@@ -202,6 +244,13 @@ impl RenderOnce for TablePanel {
         }
         if let (TableWay::Source, Some(whole)) = (way, whole) {
             actions.push(CopyButton::new(child("copy"), whole).into_any_element());
+            // the web's CopyButton says what came of it in a live region after its button: an item of the row
+            actions.push(
+                El::new()
+                    .tag("span")
+                    .attr("aria-live", "polite")
+                    .into_any_element(),
+            );
         }
         if let Some(open) = on_open {
             actions.push(
@@ -258,7 +307,7 @@ impl RenderOnce for TablePanel {
                         .flex_col()
                         .p(px(0.))
                         .overflow_hidden()
-                        .child(rows(&child("table"), shown, &name));
+                        .child(rows(&child("table"), shown, &name, &scroll));
                     if let Some(total) = shown
                         .total
                         .filter(|total| !props.more && shown.rows.len() < *total)
@@ -289,6 +338,9 @@ impl RenderOnce for TablePanel {
         div()
             .id(child("keys"))
             .size_full()
+            // as the panel it stands around lets itself be (`.panel`): no taller or wider than its room
+            .min_w(px(0.))
+            .min_h(px(0.))
             .on_key_down(move |event, window, cx| {
                 let keys = &event.keystroke;
                 if !toggling
@@ -332,7 +384,12 @@ fn reading(id: &ElementId) -> El {
 
 /// The table, scrolled both ways in the panel's body: its columns laid out by its first rows, so they keep their
 /// widths as the rest come.
-fn rows(id: &ElementId, table: &TableRef, label: &SharedString) -> AnyElement {
+fn rows(
+    id: &ElementId,
+    table: &TableRef,
+    label: &SharedString,
+    scroll: &ScrollHandle,
+) -> AnyElement {
     let head: Vec<String> = table.head.iter().map(ToString::to_string).collect();
     let first: Vec<Vec<String>> = table
         .rows
@@ -358,6 +415,7 @@ fn rows(id: &ElementId, table: &TableRef, label: &SharedString) -> AnyElement {
         ..TableProps::default()
     })
     .label(label.clone())
+    .track_scroll(scroll)
     .flex_1()
     .min_h(px(0.))
     .into_any_element()
@@ -366,6 +424,22 @@ fn rows(id: &ElementId, table: &TableRef, label: &SharedString) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reads more rows as the person scrolls within a screen of the end of those read, and not before.
+    #[test]
+    fn reads_more_rows_within_a_screen_of_the_end_of_those_read_and_not_before() {
+        assert!(!near(4000., 1000., 500.));
+        assert!(near(4000., 3100., 500.));
+    }
+
+    /// Reads no more where there are none, nor before its box is laid out.
+    #[test]
+    fn reads_no_more_where_there_are_none() {
+        let scroll = ScrollHandle::new();
+        assert!(near(500., 0., 500.));
+        assert!(!reads_on(false, &scroll));
+        assert!(!reads_on(true, &scroll));
+    }
 
     #[test]
     fn its_name_is_the_last_part_of_its_path() {
@@ -387,5 +461,160 @@ mod tests {
         assert_eq!(props.source, Some(None));
         let props: TablePanelProps = serde_json::from_str(r#"{ "path": "a.csv" }"#).unwrap();
         assert_eq!(props.source, None);
+    }
+
+    /// The web's cases, pressed and typed as a person does, in GPUI's test window.
+    mod window {
+        use gpui_kit::{Role, accesskit};
+
+        use super::*;
+        use crate::harness::{all, app, find, key, node, nodes, open, press, says};
+
+        fn table() -> TableRef {
+            TableRef {
+                head: vec!["day".into(), "refunds".into()],
+                rows: vec![vec!["2026-11-02".into(), "14".into()]],
+                total: Some(1),
+            }
+        }
+
+        fn source() -> CodeRead {
+            CodeRead {
+                text: "day,refunds\n2026-11-02,14\n".into(),
+                from: 1,
+                total: 2,
+                cut: false,
+            }
+        }
+
+        /// A panel of `props`, in a room 700 by 500.
+        fn shown(props: TablePanelProps) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+            move |_, _| {
+                div()
+                    .w(px(700.))
+                    .h(px(500.))
+                    .child(TablePanel::new("panel", props.clone(), |_, _| {}).on_open(|_, _| {}))
+                    .into_any_element()
+            }
+        }
+
+        fn props(path: &str) -> TablePanelProps {
+            serde_json::from_str(&format!(r#"{{ "path": "{path}" }}"#)).unwrap()
+        }
+
+        /// By `m` it shows the other way, from anywhere in it that isn't a field; a modifier's `m` is another key.
+        #[test]
+        fn switches_between_the_table_and_its_source_by_m_but_not_as_the_person_types_nor_with_a_modifier()
+         {
+            let t = words().kit.thread.table_panel;
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(table()),
+                    source: Some(Some(source())),
+                    ..props("r.csv")
+                }),
+            );
+            // focus goes into the panel, as the web's test puts it on this button
+            press(Role::Button, t.open, cx);
+            key(&format!("cmd-{}", t.show_key), cx);
+            assert!(find(Role::ColumnHeader, "day", cx).is_some());
+            key(t.show_key, cx);
+            assert!(
+                nodes(cx)
+                    .iter()
+                    .all(|node| node.node.role() != Role::ColumnHeader)
+            );
+            assert_eq!(
+                node(Role::RadioButton, t.source, cx).node.toggled(),
+                Some(accesskit::Toggled::True)
+            );
+            press(Role::RadioButton, t.table, cx);
+            assert!(find(Role::ColumnHeader, "day", cx).is_some());
+        }
+
+        /// What is wrong stands over the source, with no way to switch; a source that can't be read isn't said.
+        #[test]
+        fn shows_the_source_alone_under_what_is_wrong_where_it_doesnt_read_as_a_table_and_no_source_where_it_cant_be_read()
+         {
+            let t = words().kit.thread.table_panel;
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    error: Some("This file doesn’t read as a table.".into()),
+                    source: Some(Some(source())),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says("This file doesn’t read as a table.", cx));
+            assert!(says("2026-11-02,14", cx));
+            assert!(
+                nodes(cx)
+                    .iter()
+                    .all(|node| node.node.role() != Role::RadioGroup)
+            );
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    error: Some("This file isn’t in the task’s worktree.".into()),
+                    source: Some(None),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says("This file isn’t in the task’s worktree.", cx));
+            assert!(!says("2026-11-02,14", cx));
+            assert!(!says(t.unsourced, cx));
+        }
+
+        /// A table whose source can't be read says so in its place, with nothing to copy.
+        #[test]
+        fn says_its_source_cant_be_shown_where_it_reads_as_a_table_but_not_as_written() {
+            let t = words().kit.thread.table_panel;
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(table()),
+                    source: Some(None),
+                    default_way: Some(TableWay::Source),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says(t.unsourced, cx));
+            let copy = words().kit.primitives.copy_button.copy;
+            assert!(all(Role::Button, copy, cx).is_empty());
+        }
+
+        /// While more rows may come it says nothing of those held; once none do, how many of all show.
+        #[test]
+        fn says_how_many_of_all_the_rows_show_once_it_holds_no_more_of_them() {
+            let t = words().kit.thread.table_panel;
+            let held = t.held(1., 12_480.);
+            let all_rows = TableRef {
+                total: Some(12_480),
+                ..table()
+            };
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(all_rows.clone()),
+                    more: true,
+                    ..props("r.csv")
+                }),
+            );
+            assert!(!says(&held, cx));
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(all_rows),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says(&held, cx));
+            assert!(says(&t.rows(12_480.), cx));
+        }
     }
 }

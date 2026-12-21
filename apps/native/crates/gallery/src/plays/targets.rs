@@ -633,9 +633,9 @@ fn says(block: &Block, words: &str, text: &Text) -> bool {
     if text.matches(words) {
         return true;
     }
+    // Words it starts: a block that is "…" alone (a line cut to nothing) starts every word, and says none.
     if let (Text::Exact(want), Some(kept)) = (text, words.strip_suffix('…'))
         && block.cut
-        // Cut to the "…" alone, they say nothing of what they were.
         && !kept.trim_end().is_empty()
         && want.starts_with(kept.trim_end())
         && want.len() > kept.trim_end().len()
@@ -837,8 +837,33 @@ mod tests {
     use althar_kit::observe::Dom;
     use gpui_kit::{Bounds, SharedString, point, px, size};
 
-    use super::{DomAt, Element, extent};
-    use crate::plays::page::Page;
+    use super::{DomAt, Element, extent, says};
+    use crate::plays::{
+        page::{Block, Page},
+        script::Text,
+    };
+
+    fn cut(text: &str) -> Block {
+        Block {
+            text: text.to_owned(),
+            lines: 0..1,
+            bounds: Bounds::default(),
+            opacity: 1.,
+            node: None,
+            layer: 0,
+            cut: true,
+        }
+    }
+
+    /// A block cut with "…" says the words it starts; one cut to nothing but its "…" (hidden words in a line that
+    /// cuts what doesn't fit) says none, where it would start any.
+    #[test]
+    fn a_block_cut_to_nothing_says_no_words() {
+        let want = Text::Exact("Checks running".into());
+        assert!(says(&cut("Checks ru…"), "Checks ru…", &want));
+        assert!(!says(&cut("…"), "…", &want));
+        assert!(!says(&cut(" …"), " …", &want));
+    }
 
     fn element(tag: &str, bounds: Bounds<gpui_kit::Pixels>, parent: Option<usize>) -> Dom {
         Dom {

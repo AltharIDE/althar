@@ -23,6 +23,7 @@ use crate::{
     fonts::Family,
     foundations::{Icon, IconName},
     motion::{Moved, Timing, mix, now, reduced_motion},
+    observe::ObservePart as _,
     primitives::{LinkButton, overlay::after_frame, retheme::Retheme},
     text::Typed,
     theme::colour,
@@ -418,8 +419,9 @@ impl RenderOnce for AskAnswered {
                 line.child(focus_ring(tokens::R_LG, FOCUS_OFFSET, cx))
             });
         line.style().refine(&self.style);
+        // `.answered`, as the web's motion capture names what settles
         Moved::new(
-            line.into_any_element(),
+            line.part("answered").into_any_element(),
             point(px(0.), px(mix(-4., 0., progress))),
             1.,
         )

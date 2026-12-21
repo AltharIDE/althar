@@ -53,7 +53,9 @@ mod worked_for;
 mod you;
 
 pub mod artifact_drawing;
+pub mod artifact_head;
 pub mod artifact_picture;
+pub mod canvas;
 pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
@@ -62,12 +64,16 @@ pub mod file_artifact;
 pub mod gallery;
 pub mod merge_line;
 pub mod permission;
+pub mod permission_answers;
 pub mod push_request;
 pub mod question;
+pub mod review;
+pub mod review_draft;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
 pub mod run_card;
+pub mod save_to_repo;
 pub mod small_change;
 pub mod table_panel;
 
@@ -131,4 +137,10 @@ pub fn register(registry: &mut Registry) {
     permission::register(registry);
     artifact_drawing::register(registry);
     artifact_picture::register(registry);
+    canvas::register(registry);
+    permission_answers::register(registry);
+    artifact_head::register(registry);
+    save_to_repo::register(registry);
+    review::register(registry);
+    review_draft::register(registry);
 }

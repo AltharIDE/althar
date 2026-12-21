@@ -261,7 +261,8 @@ impl<'a> Props<'a> {
         feature = "files",
         feature = "home",
         feature = "outputs",
-        feature = "setup"
+        feature = "setup",
+        feature = "thread"
     ))]
     pub fn placed<S: Styled>(&self, component: S) -> S {
         use super::css::ReadStyle as _;

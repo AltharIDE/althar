@@ -2,26 +2,80 @@
 //! became of it ("Review · GPT-5.2 · 3 findings · 2 fixed, 1 declined"). It opens to the findings and what the
 //! reviewer said. While the review runs, the line says so.
 //!
-//! The chevron turns as the line opens on the web (`rotate(90deg)` over `--fold`); the engine draws no turn, so it is
-//! the chevron pointing down once open, at once.
+//! The chevron turns as the line opens on the web (`rotate(90deg)` over `--fold`); the engine draws no turn, so its
+//! quarter turn is drawn here ([`Chevron`]), as Fold's caret draws its half turn.
 
 use std::sync::Arc;
 
 use althar_kit::{
+    control::eased_number_over,
     css::{El, Module, el},
-    foundations::{Icon, IconName, vocabulary::Verdict},
+    foundations::{Icon, IconName, icon::drawing, vocabulary::Verdict},
+    observe::{Looped, ObservePart as _},
     primitives::{
         Disclosure, DisclosureTrigger, Fold, Model, ModelInfo, OpenWith, Spinner, SpinnerSize,
     },
 };
+use althar_tokens as tokens;
 use althar_words::{types::ReviewLineText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Transformation, Window, div, px, radians, svg,
 };
 use serde::Deserialize;
 
 static STYLES: Module = Module::new("thread/ReviewLine/ReviewLine.module.css");
+
+/// The chevron's size, as the line gives its `Icon`.
+const CHEVRON: f32 = 11.;
+
+/// The line's chevron, `turned` of its quarter turn (`.review[data-state='open'] .chevron`'s `rotate(90deg)`, over
+/// `--fold`), in the style its class gives it. At rest it is the icon as drawn, pointing right or down; while it
+/// turns, the same drawing turned about its middle, named for the motion capture with how far.
+#[derive(IntoElement)]
+struct Chevron {
+    turned: f32,
+    style: StyleRefinement,
+}
+
+impl Styled for Chevron {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Chevron {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        if self.turned <= 0. || self.turned >= 1. {
+            let mut chevron = Icon::new(if self.turned >= 1. {
+                IconName::ChevronD
+            } else {
+                IconName::Chevron
+            })
+            .size(CHEVRON);
+            chevron.style().refine(&self.style);
+            return chevron.into_element().part("chevron").into_any_element();
+        }
+        let mut chevron = svg()
+            .flex_none()
+            .size(px(CHEVRON))
+            .data(drawing(IconName::Chevron.file(), CHEVRON).as_bytes())
+            .with_transformation(Transformation::rotate(radians(
+                std::f32::consts::FRAC_PI_2 * self.turned,
+            )));
+        chevron.style().refine(&self.style);
+        chevron
+            .looping_part(
+                "chevron",
+                Looped {
+                    rotate: Some(90. * self.turned),
+                    ..Looped::default()
+                },
+            )
+            .into_any_element()
+    }
+}
 
 /// What a story's JSON gives a review's line beside what it opens to.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -99,21 +153,27 @@ impl RenderOnce for ReviewLine {
         let open = window.use_keyed_state(child("open"), cx, |_, _| props.default_open);
         let is_open = opens && *open.read(cx);
         let said = found(&props, &t);
-        let line = |row: El| {
+        // how far the chevron is turned once it rests: a quarter turn when open
+        let rest = if is_open { 1. } else { 0. };
+        let line = |row: El, window: &mut Window, cx: &mut App| {
             let mark = el(&STYLES, "mark").tag("span");
             let mark = if props.live {
                 mark.element(Spinner::new(child("spinner")).size(SpinnerSize::Small))
             } else if opens {
-                mark.child(
-                    el(&STYLES, "chevron").tag("svg").styling(
-                        Icon::new(if is_open {
-                            IconName::ChevronD
-                        } else {
-                            IconName::Chevron
-                        })
-                        .size(11.),
-                    ),
-                )
+                mark.child(el(&STYLES, "chevron").tag("svg").styling(Chevron {
+                    turned: match cx.reduce_motion() {
+                        true => rest,
+                        false => eased_number_over(
+                            child("turn"),
+                            rest,
+                            tokens::FOLD,
+                            tokens::EASE_FOLD,
+                            window,
+                            cx,
+                        ),
+                    },
+                    style: StyleRefinement::default(),
+                }))
             } else {
                 mark
             };
@@ -147,11 +207,11 @@ impl RenderOnce for ReviewLine {
             if props.live {
                 row = row.attr("aria-busy", "true");
             }
-            return review.child(line(row));
+            return review.child(line(row, window, cx));
         }
         review = review.attr("data-state", if is_open { "open" } else { "closed" });
         // a button is as wide as what it holds, as a browser lays one out
-        let row = line(el(&STYLES, "row").tag("button"));
+        let row = line(el(&STYLES, "row").tag("button"), window, cx);
         // Its name, as a browser makes it of what it holds: the model's "·" a flex item of its own, the others' in
         // their words' lines.
         let mut name = format!("{} · {}", t.review, props.model.name);
