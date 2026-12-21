@@ -4,14 +4,15 @@
 
 use std::rc::Rc;
 
+use althar_kit::css::Module;
 use althar_kit::primitives::{Button, ButtonVariant, Dialog, Problem};
 use althar_words::words;
-use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
-};
+use gpui_kit::{App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window};
 use serde::Deserialize;
 
-use crate::sheet::{Then, bulleted};
+use crate::sheet::{self, Then, bulleted};
+
+static STYLES: Module = Module::new("chrome/RemoveProject/RemoveProject.module.css");
 
 /// `width={460}`.
 const WIDTH: f32 = 460.;
@@ -61,7 +62,7 @@ impl RemoveProject {
 }
 
 impl RenderOnce for RemoveProject {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &words().kit.chrome.remove_project;
         let id = self.id;
         let props = self.props;
@@ -92,36 +93,27 @@ impl RenderOnce for RemoveProject {
                     }
                 })
         };
-        let mut items = Vec::new();
+        let mut items: Vec<SharedString> = Vec::new();
         if props.working > 0 {
-            items.push(
-                div()
-                    .child(t.working(props.working.into()))
-                    .into_any_element(),
-            );
+            items.push(t.working(props.working.into()).into());
         }
         items.push(
-            div()
-                .child(match props.worktrees {
-                    None => t.kept_folders,
-                    Some(_) => t.kept,
-                })
-                .into_any_element(),
+            match props.worktrees {
+                None => t.kept_folders,
+                Some(_) => t.kept,
+            }
+            .into(),
         );
         Dialog::new(id.clone(), t.title(&props.project), close_with)
             .width(WIDTH)
             .actions([cancel.into_any_element(), remove.into_any_element()])
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.))
-                    .child(bulleted((id.clone(), "list"), items, false, cx))
-                    .children(
-                        props
-                            .error
-                            .map(|error| Problem::new((id.clone(), "error"), error)),
-                    ),
-            )
+            .child({
+                let body =
+                    sheet::body(&STYLES).child(bulleted(&STYLES, (id.clone(), "list"), items));
+                match props.error {
+                    Some(error) => body.element(Problem::new((id.clone(), "error"), error)),
+                    None => body,
+                }
+            })
     }
 }
