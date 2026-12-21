@@ -194,6 +194,7 @@ fn main() {
             quit_state,
             app_quit,
             quit_testing,
+            waiting_ask: RefCell::new(None),
             saved: state::open(&window_folder).saved,
             edge: RefCell::new(None),
             links,
@@ -301,6 +302,8 @@ struct Shell {
     quit_state: Quitting,
     app_quit: Arc<AppQuit>,
     quit_testing: QuitTesting,
+    /// Quit's question, waiting for the window it is asked in to open.
+    waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
     saved: Saved,
@@ -400,42 +403,12 @@ impl Shell {
         match told {
             QuitTold::Ask(asked, answered) => {
                 self.forward(cx);
-                let (title, detail, answers) = quitting::question(&asked);
-                // Cancel is the prompt's cancel, which Escape takes, as the kit's dialog closes on it.
-                let labels = answers
-                    .iter()
-                    .map(|(label, answer)| match answer {
-                        QuitAnswer::Cancel => gpui_kit::PromptButton::cancel(label.clone()),
-                        _ => gpui_kit::PromptButton::new(label.clone()),
-                    })
-                    .collect::<Vec<_>>();
                 let window = self.window.borrow().as_ref().map(|(window, _)| *window);
-                let prompt = window.and_then(|window| {
-                    window
-                        .update(cx, |_, window, cx| {
-                            window.prompt(
-                                gpui_kit::PromptLevel::Warning,
-                                &title,
-                                Some(&detail),
-                                &labels,
-                                cx,
-                            )
-                        })
-                        .ok()
-                });
-                let Some(prompt) = prompt else {
-                    answered(QuitAnswer::Cancel);
-                    return;
-                };
-                cx.spawn(async move |_: &mut AsyncApp| {
-                    let answer = prompt
-                        .await
-                        .ok()
-                        .and_then(|index| answers.get(index).map(|(_, answer)| *answer))
-                        .unwrap_or(QuitAnswer::Cancel);
-                    answered(answer);
-                })
-                .detach();
+                match window {
+                    Some(window) => ask_quit_in(window, &asked, answered, cx),
+                    // The window comes forward opened anew: the question waits for it.
+                    None => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
+                }
             }
             QuitTold::BringForward => self.forward(cx),
             QuitTold::CloseWindows => {
@@ -509,6 +482,11 @@ impl Shell {
                     .app_quit
                     .windows
                     .store(1, std::sync::atomic::Ordering::SeqCst);
+                // Quit's question, if it waited for this window, is asked in it now.
+                let waiting = shell.waiting_ask.borrow_mut().take();
+                if let Some((asked, answered)) = waiting {
+                    cx.update(|cx| ask_quit_in(window, &asked, answered, cx));
+                }
                 // Links held until there was a window go to it now.
                 let held = shell.links.borrow_mut().windows_open();
                 cx.update(|cx| {
@@ -707,6 +685,52 @@ impl Shell {
 /// else the first of the system's languages there are words for (`althar_shell::preferences::language`). A build with
 /// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
 /// pseudo-locale, so one asked for is the system's.
+/// Quit's question and where its answer goes.
+type WaitingAsk = (
+    althar_shell::quit::QuitQuestion,
+    Box<dyn FnOnce(QuitAnswer) + Send>,
+);
+
+/// Asks Quit's question in `window`, its answer to `answered` once; a window that can't ask is a Cancel.
+fn ask_quit_in(
+    window: AnyWindowHandle,
+    asked: &althar_shell::quit::QuitQuestion,
+    answered: Box<dyn FnOnce(QuitAnswer) + Send>,
+    cx: &mut App,
+) {
+    let (title, detail, answers) = quitting::question(asked);
+    // Cancel is the prompt's cancel, which Escape takes, as the kit's dialog closes on it.
+    let labels = answers
+        .iter()
+        .map(|(label, answer)| match answer {
+            QuitAnswer::Cancel => gpui_kit::PromptButton::cancel(label.clone()),
+            _ => gpui_kit::PromptButton::new(label.clone()),
+        })
+        .collect::<Vec<_>>();
+    let prompt = window.update(cx, |_, window, cx| {
+        window.prompt(
+            gpui_kit::PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &labels,
+            cx,
+        )
+    });
+    let Ok(prompt) = prompt else {
+        answered(QuitAnswer::Cancel);
+        return;
+    };
+    cx.spawn(async move |_: &mut AsyncApp| {
+        let answer = prompt
+            .await
+            .ok()
+            .and_then(|index| answers.get(index).map(|(_, answer)| *answer))
+            .unwrap_or(QuitAnswer::Cancel);
+        answered(answer);
+    })
+    .detach();
+}
+
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";
 

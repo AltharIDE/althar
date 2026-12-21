@@ -378,9 +378,11 @@ impl Render for Sheet {
                 },
             )
             .child(div().h(px(1.0)).mx(px(EDGE)).bg(style::colour(theme.line)))
-            .child(
-                row("quit", said.quit.to_owned())
-                    .on_click(cx.listener(move |_, _, _, cx| quit.does.quit(cx))),
-            )
+            .child(row("quit", said.quit.to_owned()).on_click(cx.listener(
+                move |_, _, window, cx| {
+                    window.remove_window();
+                    quit.does.quit(cx);
+                },
+            )))
     }
 }
