@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! A task's card while the coordinator drafts it (`tests/renderer/features/project/draftingCards.test.tsx`): what drafting
 //! is at (`phaseOf`), and a card read as being drafted. The cases that run `useDraftingCards` or draw `DraftingCard` are
 //! the view model's and the view's.

@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! Clearing the coordinator's chat from the project's conversation (`tests/renderer/features/project/clearChat.test.tsx`):
 //! only the rules of `useClearChat` that those cases show through the screen are here, each as the part of its case that
 //! asks what the hook answers: what /clear asks, and whether the line where the view was cleared is drawn. The cases that

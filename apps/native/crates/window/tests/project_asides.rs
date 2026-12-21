@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! Asides (docs/decisions/tasks.md, "Asides"; `tests/renderer/features/project/asides.test.ts`): the pills' asides, those
 //! left a week apart, and what a new one is titled and opens with. The cases that run the hooks (`useAsideMoves`,
 //! `useAsides`: `moves on asides`, `an aside's first words`) are the view model's.

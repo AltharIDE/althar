@@ -151,11 +151,12 @@ fn moved_to(to: Moved, at: &str, card: &Shown) -> Option<Shown> {
     .map(Arc::new)
 }
 
-/// A moment as JavaScript's `toISOString` says it.
-fn iso(ms: u64) -> String {
-    Timestamp::from_millisecond(ms as i64)
-        .map(|at| at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-        .unwrap_or_default()
+/// Now, as JavaScript's `toISOString` says it: the time of day, which the scope's clock, counting from when the app
+/// started, doesn't keep.
+fn now_iso() -> String {
+    Timestamp::now()
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
 }
 
 /// Whether the store still holds a press, by its command.
@@ -386,7 +387,7 @@ impl WorkActions {
         let edits = match to {
             None => Vec::new(),
             Some(to) => {
-                let at = iso(self.0.scope.now());
+                let at = now_iso();
                 vec![Edit::new(ObjectKind::Card, task_id.clone(), move |card| {
                     card.and_then(|card| moved_to(to, &at, card))
                 })]

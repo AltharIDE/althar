@@ -1,6 +1,6 @@
 //! The window's views: the window, which keeps the screens and moves between them (`window`), and each screen, which
 //! reads its model from the store as it moves and draws it. Home and a project's board are their features' own, on
-//! the kit (`features::home::view`, `features::board::screen`); the rest are on plain GPUI elements, the tokens'
+//! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
 //! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
 
 pub mod frame;
@@ -20,12 +20,9 @@ use gpui_kit::{
 
 use crate::navigation::Place;
 
-#[cfg(not(feature = "wip-project"))]
 pub use crate::features::board::screen::BoardScreen;
-// A project's place shows its whole screen, the board in it, while the project's switch is on.
 pub use crate::features::home::view::HomeScreen;
-#[cfg(feature = "wip-project")]
-pub use crate::features::project::screen::ProjectScreen as BoardScreen;
+pub use crate::features::project::screen::ProjectScreen;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;

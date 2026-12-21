@@ -18,6 +18,7 @@ althar-kit = { path = "../kit", optional = true }
 # The areas of the kit the screens draw on: the board's cards and lanes, the window's chrome and its finder, Home's parts.
 althar-kit-board = { path = "../kit-board", optional = true }
 althar-kit-chrome = { path = "../kit-chrome", optional = true }
+althar-kit-composer = { path = "../kit-composer", optional = true }
 althar-kit-home = { path = "../kit-home", optional = true }
 althar-store = { path = "../store" }
 althar-tokens = { path = "../tokens", optional = true }
@@ -54,6 +55,7 @@ views = [
     "dep:althar-kit",
     "dep:althar-kit-board",
     "dep:althar-kit-chrome",
+    "dep:althar-kit-composer",
     "dep:althar-kit-home",
 ]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
@@ -63,7 +65,6 @@ test-hooks = ["views", "gpui-kit/driver"]
 # `#[cfg(feature = "wip-thread")] pub mod thread;`, built with `--features wip-thread`, and the switch taken off the
 # module once it compiles, passes clippy and its tests. Nothing is ever left behind one (PORTING.md).
 wip-finder = []
-wip-project = []
 
 [dev-dependencies]
 # A workspace's calls answered as the test says.

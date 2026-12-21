@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! Where a held plan runs (ADR-103): what its card offers while it counts down or is held, and what keeps it from starting
 //! where it is set to run.
 

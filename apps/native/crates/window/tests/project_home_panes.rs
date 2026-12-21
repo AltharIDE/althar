@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! A project's home, its conversation and board shown and hidden by their toggles: one always shows; from another view, a
 //! toggle goes home with its pane showing.
 

@@ -1267,7 +1267,7 @@ impl Inner {
             core.prefer = None;
         }
         // The task chosen is read ahead as it stays chosen: Enter opens it on what the window holds.
-        let ahead = core.acting.is_none().then(|| ()).and_then(|()| {
+        let ahead = core.acting.is_none().then_some(()).and_then(|()| {
             let at = found?;
             let key = &listing.items[at].key;
             match core
@@ -1804,9 +1804,12 @@ impl Core {
     }
 }
 
+/// A section: its key, its label, and its rows with what choosing each does.
+type Group = (String, Option<String>, Vec<(Item, Row)>);
+
 /// What it lists, row by row, with what choosing each does.
 struct Listing {
-    sections: Vec<(String, Option<String>, Vec<(Item, Row)>)>,
+    sections: Vec<Group>,
     items: Vec<Item>,
 }
 
@@ -1998,7 +2001,7 @@ impl Inner {
         let ranked = self.ranked(core);
         let query = Self::query(core);
         let entries: &[Entry] = &core.entries;
-        let mut sections: Vec<(String, Option<String>, Vec<(Item, Row)>)> = Vec::new();
+        let mut sections: Vec<Group> = Vec::new();
         let enter = || End::Key(enter_key());
 
         if let Some(acting) = &core.acting {

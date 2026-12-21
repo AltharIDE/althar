@@ -115,10 +115,11 @@ impl BoardScreen {
         self.model.board().is_some() || self.model.error().is_some()
     }
 
+    /// The time of day, as the person's clock has it: the scope's clock counts from when the app started.
     fn now(&self) -> String {
-        Timestamp::from_millisecond(self.scope.now() as i64)
-            .map(|at| at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-            .unwrap_or_default()
+        Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string()
     }
 
     fn task(&self, task_id: &str) -> Option<BoardTask> {

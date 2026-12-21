@@ -173,7 +173,9 @@ const SEARCH_FRESH: u64 = 30_000;
 /// What the workspace finds for a query (`['searchDocuments', input]`, `catalogKey` and the input): its first answer, from
 /// where an older workspace's pages are told apart (`search_documents_legacy`). The query is sent as given: its text cut to
 /// what the workspace takes is the caller's.
-pub fn search_documents(input: &althar_contract::FinderQuery) -> Read<althar_contract::SearchDocuments> {
+pub fn search_documents(
+    input: &althar_contract::FinderQuery,
+) -> Read<althar_contract::SearchDocuments> {
     let key = serde_json::to_string(input).unwrap_or_default();
     Read::call::<calls::GetSearchDocuments>(
         ReadKey::new("searchDocuments").and(&key),
