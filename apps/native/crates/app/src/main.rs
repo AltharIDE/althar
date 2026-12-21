@@ -309,6 +309,7 @@ impl Shell {
         let Some(owner) = self.elsewhere.owner_of(&shown) else {
             return;
         };
+        self.report_projects(cx);
         let host = Rc::new(elsewhere::AppWorkspaces {
             elsewhere: self.elsewhere.clone(),
             owner,
@@ -322,6 +323,44 @@ impl Shell {
         let shell = self.clone();
         let view = cx.new(|_| ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx)));
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
+    }
+
+    /// What each window held reads on its workspace, told as Manage workspaces opens, so it draws each workspace by
+    /// its projects (`WorkspaceReport`: the renderer told it as they changed). What waits on the person in each isn't
+    /// counted here yet.
+    fn report_projects(&self, cx: &App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let frame = frame.read(cx);
+        for id in frame.ids() {
+            let (Some(owner), Some(window)) = (self.elsewhere.owner_of(&id), frame.window(&id))
+            else {
+                continue;
+            };
+            let Some(projects) = window.read(cx).projects_of(&id, cx) else {
+                continue;
+            };
+            let told: Vec<serde_json::Value> = projects
+                .iter()
+                .map(|project| {
+                    serde_json::json!({
+                        "id": project.id,
+                        "name": project.name,
+                        "ink": project.ink,
+                        "working": project.working.0.max(0.0) as u64,
+                        "yours": 0,
+                    })
+                })
+                .collect();
+            if let Err(why) = self
+                .elsewhere
+                .controller()
+                .report(owner, &serde_json::json!(told))
+            {
+                eprintln!("a window's projects weren't told: {why}");
+            }
+        }
     }
 
     /// The window on show in the OS window.

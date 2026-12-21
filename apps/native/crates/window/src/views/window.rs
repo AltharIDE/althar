@@ -413,25 +413,32 @@ impl WindowView {
         );
     }
 
+    /// A workspace's projects, once its store has read them whole.
+    pub fn projects_of(&self, workspace: &str, cx: &App) -> Option<Vec<ProjectSummary>> {
+        let (live, _) = self.lives.get(workspace)?;
+        let snapshot = live.read(cx).workspace().synced().snapshot();
+        let listed = snapshot.collections.get(&CollectionKey::Projects.name())?;
+        if !(listed.read && listed.whole) {
+            return None;
+        }
+        Some(
+            listed
+                .members
+                .iter()
+                .filter_map(|member| snapshot.projects.get(member.id()))
+                .filter_map(|project| {
+                    serde_json::from_value(project.field("project")?.clone()).ok()
+                })
+                .collect(),
+        )
+    }
+
     /// Once this computer's projects are read: the tabs a window opens with where it kept none (the busy projects, else
     /// the one worked in last), and those of projects removed since forgotten.
     fn seed_tabs(&mut self, cx: &App) {
-        let Some((live, _)) = self.lives.get(HERE) else {
+        let Some(projects) = self.projects_of(HERE, cx) else {
             return;
         };
-        let snapshot = live.read(cx).workspace().synced().snapshot();
-        let Some(listed) = snapshot.collections.get(&CollectionKey::Projects.name()) else {
-            return;
-        };
-        if !(listed.read && listed.whole) {
-            return;
-        }
-        let projects: Vec<ProjectSummary> = listed
-            .members
-            .iter()
-            .filter_map(|member| snapshot.projects.get(member.id()))
-            .filter_map(|project| serde_json::from_value(project.field("project")?.clone()).ok())
-            .collect();
         let known: BTreeSet<String> = projects.iter().map(|project| project.id.clone()).collect();
         let before = self.tabs.kept();
         self.tabs.seed(tabs::first_open(&projects), &known);

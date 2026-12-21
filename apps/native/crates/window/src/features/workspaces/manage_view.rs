@@ -11,10 +11,10 @@ use althar_client::elsewhere::model::WorkspaceProjects;
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, Dialog, IconButton, IconButtonSize, LiveDot, Menu, MenuItem,
-    MenuTone, Problem,
+    Button, ButtonSize, ButtonVariant, Dialog, IconButton, IconButtonSize, LinkButton, LiveDot,
+    Menu, MenuItem, MenuTone, Problem,
 };
-use althar_words::words;
+use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, InteractiveElement, IntoElement, ParentElement, Render, Role,
@@ -67,7 +67,18 @@ fn shelf(
         });
     };
     if projects.list.is_empty() {
-        return el(&STYLES, "empty").tag("p").text(text.new_project);
+        // "No projects yet. New project", the link where the sentence puts it.
+        let welcome = open.clone();
+        let link = LinkButton::new(format!("new-{key}"), text.new_project)
+            .on_click(move |_, _, _| welcome(None));
+        let mut empty = el(&STYLES, "empty").tag("p");
+        for part in text.no_projects(link) {
+            empty = match part {
+                Part::Words(said) => empty.text(said.into_owned()),
+                Part::Item(link) => empty.inline(link),
+            };
+        }
+        return empty;
     }
     let alive = live && projects.live;
     let mut shelf = el(&STYLES, "shelf")
