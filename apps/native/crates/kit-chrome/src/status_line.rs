@@ -8,7 +8,8 @@
 //! Also here: [`RunMark`] and [`RunWords`] (a run's mark and how it stands, in words) and [`StatusDrawer`], the drawer
 //! the line raises, with its top edge to drag it taller or shorter.
 //!
-//! The web's `title` of an item (its name, for a long one cut short) is not drawn: GPUI has no tooltip of the page's.
+//! The web's `title` of an item (its name, for a long one cut short) is said on its button, where a play finds it,
+//! and not shown: GPUI has no tooltip of the page's.
 
 use std::rc::Rc;
 
@@ -402,6 +403,7 @@ impl RenderOnce for Item {
             .id((id.clone(), "press"))
             .pointer(pointer)
             .attr("aria-pressed", self.chosen.to_string())
+            .attr("title", name.clone())
             .on(root.on_key_down(on_key))
             .finish(|button| button.aria(Aria::default()).observe().into_any_element());
         press = match &item {

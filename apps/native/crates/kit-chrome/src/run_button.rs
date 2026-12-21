@@ -8,7 +8,8 @@
 //! something to run and the whole list sit at its foot. With nothing known to run, it offers the ways to say what runs.
 //!
 //! The web shows a line's whole command, a status's whole words and an action's name on hover (`title`); GPUI has no
-//! native tooltip of that kind, and none of them is a node of the accessibility tree. A line is a CSS grid on the web
+//! native tooltip of that kind, and none of them is a node of the accessibility tree: the command's and the status's
+//! are said on their elements, where a play finds them, and not shown. A line is a CSS grid on the web
 //! (`16px auto minmax(0, 1fr) auto auto`, the reason a fetch failed spanning the second row): each line is its own
 //! grid, so it is laid out here as the row of flex items it comes to, the reason under it. The `text` prop the web
 //! takes to change its words is not taken: the words are `althar_words`' own. Its counts and times ask for tabular
@@ -565,6 +566,7 @@ impl RenderOnce for RunButton {
             Some(
                 el(&STYLES, "status bad")
                     .tag("span")
+                    .attr("title", t.failed(status.failed as f64))
                     .child(
                         El::new()
                             .tag("svg")
@@ -577,6 +579,7 @@ impl RenderOnce for RunButton {
             Some(
                 el(&STYLES, "status")
                     .tag("span")
+                    .attr("title", t.live(status.live as f64))
                     .element(LiveDot::new((id.clone(), "live")))
                     .child(count(status.live))
                     .element(VisuallyHidden::new(t.live(status.live as f64)))
@@ -589,6 +592,7 @@ impl RenderOnce for RunButton {
             Some(
                 el(&STYLES, "status")
                     .tag("span")
+                    .attr("title", t.coming)
                     .element(Spinner::new((id.clone(), "coming")).size(SpinnerSize::Small))
                     .element(VisuallyHidden::new(t.coming)),
             )
@@ -1027,7 +1031,12 @@ impl RenderOnce for Line {
                     .tag("span")
                     .when_some(parts.glyph, |glyph, element| glyph.element(element)),
             )
-            .child(el(&STYLES, "name").tag("span").text(name.clone()))
+            .child(
+                el(&STYLES, "name")
+                    .tag("span")
+                    .attr("title", target.command.clone())
+                    .text(name.clone()),
+            )
             .child(el(&STYLES, "state").tag("span").children(parts.state))
             .child(
                 el(&STYLES, "since")
