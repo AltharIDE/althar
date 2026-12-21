@@ -35,6 +35,40 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.13.0',
+    date: '2026-12-21',
+    title: 'Automations on events',
+    changes: [
+      { kind: 'new', text: 'Start automations on pull request, default branch and issue events.' },
+      { kind: 'new', text: 'Preview PDFs, Office documents, notebooks and media beside the conversation or in Changes.' },
+      { kind: 'new', text: 'Use a WSL 2 distro as an Althar workspace on Windows.' },
+      { kind: 'new', text: 'Type `/` in the composer to pick an agent skill or command.' },
+      { kind: 'new', text: 'Restart a stopped preview from its link or with Run again.' },
+      {
+        kind: 'improved',
+        text: 'API v2 requires desktop 0.13 and host 0.5.0 together. Accept the host update in the workspace window’s Settings.',
+      },
+      {
+        kind: 'improved',
+        text: 'Update to an API v2-compatible phone build. Manage approval access in Settings › Computers for phones that support it.',
+      },
+      { kind: 'improved', text: 'Workers recover runs after a restart and run your MCP servers and task folder teardown.' },
+      { kind: 'improved', text: 'Althar uses less memory and shows swap and worker load.' },
+      { kind: 'improved', text: 'A desktop that sets up or updates a workspace over SSH can answer requests, ship, push and merge there.' },
+      { kind: 'improved', text: 'Send now steers a running Claude Code turn.' },
+      { kind: 'improved', text: 'Home opens faster, with a centered composer and ideas to ask, and Settings has a consistent layout.' },
+      { kind: 'improved', text: 'System messages collapse, and tasks can switch to branches Althar hasn’t fetched yet.' },
+      { kind: 'improved', text: 'Merge all of a task’s pull requests together, and call off a merge waiting for checks.' },
+      { kind: 'improved', text: 'Reviewers see what you’ve asked for since the task started.' },
+      { kind: 'improved', text: 'Settings shows access to notifications and the microphone.' },
+      { kind: 'improved', text: 'Claude Code’s adapter is 0.118.1 and Codex’s is 2.16.1.' },
+      { kind: 'fixed', text: 'Tasks with no commits finish without getting stuck at publishing.' },
+      { kind: 'fixed', text: 'Local tasks in Up next show which task they’re waiting for.' },
+      { kind: 'fixed', text: 'Artifacts waits for loading before showing an empty state.' },
+      { kind: 'fixed', text: 'Keep awake works in the Flatpak.' },
+    ],
+  },
+  {
     version: '0.12.0',
     date: '2026-12-14',
     title: 'Polish and fixes',
@@ -1099,9 +1133,8 @@ export const ROADMAP: readonly Planned[] = [
   },
   {
     stage: 'next',
-    title: 'Event-based automations',
-    detail:
-      'Automations that start when something happens, not only at a time of day: main going red, a check that keeps failing, a new security alert.',
+    title: 'More automation triggers',
+    detail: 'Start an automation when a check keeps failing or a new security alert comes in.',
   },
   {
     stage: 'next',

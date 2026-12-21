@@ -1434,7 +1434,41 @@ function Steady() {
   )
 }
 
+/* ---- 0.13.0: an automation runs when a pull request opens ---- */
+
+const PULL_REQUEST_OPENS: Timeline = { beats: [0, 1700, 3600, 5700], loop: 9200, rest: 3 }
+const AUTOMATION_RUN = ['Watching', 'Pull request opened', 'Running', 'Done'] as const
+
+function EventAutomations() {
+  const ref = useRef<HTMLDivElement>(null)
+  const beat = useBeat(ref, PULL_REQUEST_OPENS)
+
+  return (
+    <Frame label="The review automation watches for new pull requests, starts a run when one opens, and finishes the review" w={48} n={29}>
+      <div ref={ref} className={p.win}>
+        <Bar>
+          <Tab name="Tally" ink="#2f6f7a" on />
+        </Bar>
+        <div className={p.stList} data-out={false}>
+          <div className={p.stTask}>
+            <b>Review new pull requests</b>
+            <span>When a pull request opens</span>
+          </div>
+          <div className={p.stTask}>
+            <b>Latest run</b>
+            <span key={beat} className={p.stLine} data-mark={beat === 3 ? 'ok' : 'live'}>
+              <i />
+              {AUTOMATION_RUN[beat]}
+            </span>
+          </div>
+        </div>
+      </div>
+    </Frame>
+  )
+}
+
 const PICTURES: Record<Picture, () => ReactNode> = {
+  eventAutomations: EventAutomations,
   steady: Steady,
   design: Design,
   home: Home,

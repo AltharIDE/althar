@@ -11,6 +11,7 @@ export { PUBLISHED } from '../../content/published'
 
 /** The pictures the highlights are shown with (LogPictures.tsx). */
 export type Picture =
+  | 'eventAutomations'
   | 'steady'
   | 'design'
   | 'home'
@@ -42,6 +43,14 @@ export interface Highlight {
  * opens the page, so its entry shows the rest and keeps the lead's lines.
  */
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
+  '0.13.0': [
+    {
+      title: 'A pull request opens. A review starts.',
+      why: 'Review a pull request when it opens, investigate a failing default branch, or triage a new issue when it arrives.',
+      picture: 'eventAutomations',
+      covers: [0],
+    },
+  ],
   // A quieter release: its headline is the polish, and it stands for no one line.
   '0.12.0': [
     {
