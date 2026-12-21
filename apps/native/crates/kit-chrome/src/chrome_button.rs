@@ -10,25 +10,20 @@ use std::rc::Rc;
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{FOCUS_OFFSET, eased, focus_ring},
+    css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion::{press_scale, scaled},
     observe::Observe,
     primitives::{ClickHandler, Opener, Opening, Placement, Pressable, Tooltip},
-    text::{Line, Type, Typed},
     theme::colour,
 };
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontFeatures, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
-/// `.count`'s type: `font-size: 10.5px; font-weight: 600; line-height: 16px`.
-const COUNT_TYPE: Type = Type::new(600., 10.5, Line::Px(16.), althar_kit::fonts::Family::Sans);
+static STYLES: Module = Module::new("chrome/ChromeButton/ChromeButton.module.css");
 
 /// What a story's JSON gives a chrome button, beside its handler.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -268,7 +263,6 @@ impl ChromeButton {
         let expanded_state = props
             .expanded
             .or_else(|| opening.as_ref().and_then(|opening| opening.expanded));
-        let expanded = expanded_state == Some(true);
         let description = props.mark.clone().or_else(|| {
             opening
                 .as_ref()
@@ -283,120 +277,51 @@ impl ChromeButton {
             ..Pressable::new(id.clone(), name, self.forced)
         }
         .build(window, cx);
-        let theme = cx.theme().tokens;
-        let hovered = pointer.hovered && !disabled;
-        let held = pointer.held && !disabled;
-        // `.button:hover` washes it in `--line` and inks it; `:active` and `[aria-expanded='true']` in `--line-2`.
-        let wash = match (held || expanded, hovered) {
-            (true, _) => colour(theme.line_2),
-            (false, true) => colour(theme.line),
-            (false, false) => colour(tokens::Rgba::TRANSPARENT),
-        };
-        let ink = colour(if hovered || expanded {
-            theme.t_1
-        } else {
-            theme.t_2
-        });
-        let wash = eased((id.clone(), "background"), wash, window, cx);
-        let ink = eased((id.clone(), "color"), ink, window, cx);
-        // `:active:not(:disabled, [aria-disabled='true'])`: it gives under the pointer, a little, and comes back.
-        let scale = press_scale(id.clone(), held, window, cx);
-        // `.button svg`: quieter than the words, and a step up while what it opened is open.
-        let glyph_ink = colour(if expanded { theme.t_2 } else { theme.t_3 });
-
-        let mut button = root
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .h(px(26.))
-            .px(px(9.))
-            .rounded(px(tokens::R))
-            .text_size(px(12.))
-            .whitespace_nowrap()
-            .bg(wash)
-            .text_color(ink)
-            .when(props.compact, |button| {
-                button.w(px(26.)).px(px(0.)).justify_center()
-            });
-        button.style().refine(&self.style);
         let count = props.count.filter(|count| *count > 0);
-        let button = button
+        // `<button className={cx(s.button, compact && s.compact, mark && s.marked)} aria-expanded>`: the module draws
+        // its washes, its ink, the press, the focus ring and the mark's dot (`.marked::after`).
+        el(&STYLES, "button")
+            .tag("button")
+            .when(props.compact, |button| button.class(&STYLES, "compact"))
+            .when(props.mark.is_some(), |button| {
+                button.class(&STYLES, "marked")
+            })
+            .when_some(expanded_state, |button, on| {
+                button.attr("aria-expanded", if on { "true" } else { "false" })
+            })
+            .id(id)
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(root)
+            .refine(&self.style)
             .child(
-                div()
-                    .flex_none()
-                    .text_color(glyph_ink)
-                    .child(Icon::new(props.icon).size(13.)),
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(props.icon).size(13.)),
             )
             .when(!props.compact, |button| {
-                button.child(div().child(props.label.clone()))
+                button.child(El::new().tag("span").text(props.label.clone()))
             })
-            .when_some(count, |button, count| button.child(count_pill(count, cx)))
-            .when(props.mark.is_some(), |button| button.child(mark_dot(cx)))
-            .when(pointer.focus_visible, |button| {
-                button.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
+            .when_some(count, |button, count| {
+                button.child(
+                    el(&STYLES, "count")
+                        .tag("span")
+                        .attr("aria-hidden", "true")
+                        .text(count.to_string()),
+                )
             })
-            .aria(Aria {
-                disabled,
-                has_popup: opening.as_ref().and_then(|opening| opening.popup),
-                ..Aria::default()
+            .finish(move |button| {
+                button
+                    .aria(Aria {
+                        disabled,
+                        has_popup: opening.as_ref().and_then(|opening| opening.popup),
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
             })
-            .observe();
-        scaled(button, scale).into_any_element()
+            .into_any_element()
     }
-}
-
-/// `.count`: the count of what waits, ink on ink, a number and no colour to depend on; for the eye alone.
-fn count_pill(count: u32, cx: &App) -> AnyElement {
-    let theme = cx.theme().tokens;
-    let mut pill = div()
-        .flex_none()
-        .min_w(px(16.))
-        .h(px(16.))
-        .px(px(4.))
-        .rounded(px(8.))
-        .bg(colour(theme.t_1))
-        .text_color(colour(theme.paper))
-        .type_style(COUNT_TYPE)
-        .text_center();
-    pill.text_style().font_features = Some(tabular_numbers());
-    pill.child(count.to_string()).into_any_element()
-}
-
-/// `font-variant-numeric: tabular-nums`, over the root's features.
-pub(crate) fn tabular_numbers() -> FontFeatures {
-    let mut features: Vec<(String, u32)> = althar_kit::fonts::root_features().0.as_ref().clone();
-    features.push(("tnum".into(), 1));
-    FontFeatures(std::sync::Arc::new(features))
-}
-
-/// `.marked::after`: a dot at its corner, cut out of the bar it sits on (`box-shadow: 0 0 0 1.5px`): the cutout drawn
-/// as a disc of its own under the dot, since GPUI rounds a spread shadow with the dot's own corners, not its grown ones.
-fn mark_dot(cx: &App) -> AnyElement {
-    let theme = cx.theme().tokens;
-    div()
-        .absolute()
-        .top(px(4.))
-        .right(px(4.))
-        .size(px(5.))
-        .child(
-            div()
-                .absolute()
-                .top(px(-1.5))
-                .left(px(-1.5))
-                .size(px(8.))
-                .rounded_full()
-                .bg(colour(theme.dot_cutout())),
-        )
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .rounded_full()
-                .bg(colour(theme.t_2)),
-        )
-        .into_any_element()
 }
 
 /// What the bar group's tests draw in, as the kit's own (`althar_kit::primitives::harness`, which is the kit's

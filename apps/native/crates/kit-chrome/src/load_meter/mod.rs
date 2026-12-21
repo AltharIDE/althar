@@ -13,31 +13,21 @@ pub mod load;
 pub mod load_peek;
 pub mod peek_rows;
 
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    App, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    base::{Interpolate, Transition, transition},
-    div,
-    prelude::FluentBuilder as _,
-    px,
+    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use althar_kit::{
-    ActiveTheme,
     aria::{Aria, AriaExt},
-    control::{FOCUS_OFFSET, Pointer, eased, focus_ring},
-    fonts::Family,
+    css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::device::device,
-    motion::{press_scale, scaled},
     observe::Observe,
-    primitives::{Align, InitialFocus, OpenWith, Opening, Placement, Popover},
-    text::{Line, Tracking, Type, Typed},
-    theme::colour,
+    primitives::{Align, InitialFocus, OpenWith, Opening, Placement, Popover, Pressable},
 };
 
 pub use load::{
@@ -47,68 +37,9 @@ pub use load::{
 pub use load_peek::{LoadPeek, LoadPeekProps, OnId, OnPress, level, standing_of};
 pub use peek_rows::{Agents, Figure, LoadReadings, SplitBar, Trace, tabular};
 
-/// A colour as CSS eases one: in sRGB, premultiplied by its alpha.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Premultiplied([f32; 4]);
-
-impl From<Hsla> for Premultiplied {
-    fn from(colour: Hsla) -> Premultiplied {
-        let gpui_kit::Rgba { r, g, b, a } = colour.to_rgb();
-        Premultiplied([r * a, g * a, b * a, a])
-    }
-}
-
-impl From<Premultiplied> for Hsla {
-    fn from(Premultiplied([r, g, b, a]): Premultiplied) -> Hsla {
-        if a == 0. {
-            return gpui_kit::transparent_black();
-        }
-        gpui_kit::Rgba {
-            r: r / a,
-            g: g / a,
-            b: b / a,
-            a,
-        }
-        .into()
-    }
-}
-
-impl Interpolate for Premultiplied {
-    fn interpolate(&self, target: &Premultiplied, progress: f32) -> Premultiplied {
-        let mut mixed = self.0;
-        for (channel, to) in mixed.iter_mut().zip(target.0) {
-            *channel += (to - *channel) * progress;
-        }
-        Premultiplied(mixed)
-    }
-}
-
-/// `target`, eased to over `duration` on `easing` after `delay`, as `transition: background <duration> <easing>
-/// <delay>` eases a colour; at once the first time, and always with less motion.
-pub fn eased_after(
-    id: impl Into<ElementId>,
-    target: Hsla,
-    duration: Duration,
-    easing: tokens::Easing,
-    delay: Duration,
-    window: &mut Window,
-    cx: &mut App,
-) -> Hsla {
-    let policy = Transition::new(duration)
-        .delay(delay)
-        .ease(move |progress| easing.sample(progress));
-    transition(
-        (id.into(), "eased-after"),
-        Premultiplied::from(target),
-        policy,
-        window,
-        cx,
-    )
-    .into()
-}
-
-/// `.name`: `font: 500 9.5px/1 var(--font-label)`, spaced 0.06em.
-const NAME: Type = Type::new(500., 9.5, Line::Times(1.), Family::Mono);
+static STYLES: Module = Module::new("chrome/LoadMeter/LoadMeter.module.css");
+/// `LoadPeek.module.css`, which the peek and its readings (`LoadReadings`) are drawn from.
+static PEEK: Module = Module::new("chrome/LoadMeter/LoadPeek.module.css");
 
 /// How many of a meter's steps are lit, and whose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,8 +73,6 @@ pub struct Gauge {
     lit: u32,
     ours: u32,
     full: bool,
-    /// On a pressed or open button's darker fill: its name a step darker, its unlit steps a shade deeper.
-    deep: bool,
 }
 
 impl Gauge {
@@ -160,71 +89,45 @@ impl Gauge {
             lit,
             ours,
             full,
-            deep: false,
         }
     }
 
-    /// On the button's darker fill, while it is pressed or open.
-    pub fn deep(mut self, deep: bool) -> Gauge {
-        self.deep = deep;
-        self
+    /// `<Gauge>`'s tree: its name, and five steps lit as `lit` and `ours` say. The steps ease their `background` as
+    /// the module says (`.steps i`, each 35ms after the one before, deeper on a pressed or open `.button`), which the
+    /// engine does for an element with an id; the pointer's and `aria-expanded`'s part is the button's, which this
+    /// stands under.
+    fn tree(self) -> El {
+        let steps = steps_of(self.lit, self.ours)
+            .into_iter()
+            .enumerate()
+            .map(|(i, step)| {
+                let tick = El::new()
+                    .tag("i")
+                    .id((self.id.clone(), SharedString::from(i.to_string())));
+                match step {
+                    Some(Lit::Ours) => tick.attr("data-lit", "ours"),
+                    Some(Lit::Rest) => tick.attr("data-lit", "rest"),
+                    None => tick,
+                }
+            });
+        // `flex: none` on each part: a meter in a bar never gives up its width, as it was made before the module's.
+        el(&STYLES, "gauge")
+            .tag("span")
+            .style("flex-shrink", "0")
+            .when(self.full, |gauge| gauge.class(&STYLES, "full"))
+            .child(el(&STYLES, "name").tag("span").text(self.name))
+            .child(
+                el(&STYLES, "steps")
+                    .tag("span")
+                    .attr("aria-hidden", "true")
+                    .children(steps),
+            )
     }
 }
 
 impl RenderOnce for Gauge {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let steps = steps_of(self.lit, self.ours);
-        let mut row = div().flex().gap(px(2.));
-        for (i, step) in steps.into_iter().enumerate() {
-            let (target, policy) = match step {
-                Some(Lit::Ours) => (theme.live, None),
-                Some(Lit::Rest) if self.full => (theme.ink_fill, None),
-                Some(Lit::Rest) => (theme.t_3, None),
-                // `.button:active .steps i:not([data-lit])`: all at once with the press, over `--fast`.
-                None if self.deep => (theme.n_5, Some((tokens::FAST, tokens::EASE))),
-                None => (theme.track, None),
-            };
-            let (duration, easing, delay) = match policy {
-                Some((duration, easing)) => (duration, easing, Duration::ZERO),
-                // `.steps i { transition: background var(--enter) var(--ease-out) }`, 35ms after the one before.
-                None => (
-                    tokens::ENTER,
-                    tokens::EASE_OUT,
-                    Duration::from_millis(35 * i as u64),
-                ),
-            };
-            let background = eased_after(
-                (self.id.clone(), SharedString::from(i.to_string())),
-                colour(target),
-                duration,
-                easing,
-                delay,
-                window,
-                cx,
-            );
-            row = row.child(
-                div()
-                    .flex_none()
-                    .w(px(4.))
-                    .h(px(9.))
-                    .rounded(px(1.))
-                    .bg(background),
-            );
-        }
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(5.))
-            .child(
-                div()
-                    .type_style(NAME)
-                    .tracking(Tracking::Em(0.06))
-                    .text_color(colour(if self.deep { theme.t_2 } else { theme.t_3 }))
-                    .child(self.name),
-            )
-            .child(row)
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        self.tree()
     }
 }
 
@@ -258,52 +161,34 @@ impl MeterButton {
 }
 
 impl RenderOnce for MeterButton {
+    /// `<button className={s.button}>`: the fill, the press's give and the ring are the module's, from the pointer
+    /// and `aria-expanded` it follows.
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let id = self.id;
-        let focus = self.opening.focus.clone();
-        let pointer = Pointer::read(&id, &focus, self.forced, window, cx);
-        let open = self.opening.expanded.unwrap_or(false);
-        let deep = pointer.held || open;
-        let target = if deep {
-            colour(theme.line_2)
-        } else if pointer.hovered {
-            colour(theme.line)
-        } else {
-            colour(tokens::Rgba::TRANSPARENT)
-        };
-        let background = eased((id.clone(), "background"), target, window, cx);
-        let scale = press_scale(id.clone(), pointer.held, window, cx);
-        let mut root = div()
-            .id(id.clone())
-            .role(Role::Button)
-            .aria_label(self.label)
-            .cursor_pointer()
-            .track_focus(&focus)
-            .when_some(self.opening.expanded, |root, expanded| {
-                root.aria_expanded(expanded)
+        let (root, pointer) = Pressable {
+            focus: Some(self.opening.focus.clone()),
+            expanded: self.opening.expanded,
+            ..Pressable::new(self.id.clone(), self.label, self.forced)
+        }
+        .build(window, cx);
+        let has_popup = self.opening.popup;
+        let mut button = el(&STYLES, "button")
+            .tag("button")
+            .style("flex-shrink", "0")
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .finish(move |host| {
+                host.aria(Aria {
+                    has_popup,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
             });
-        root = Pointer::track(&id, root, window, cx);
-        let button = root
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .h(px(26.))
-            .px(px(7.))
-            .rounded(px(tokens::R))
-            .bg(background)
-            .children(self.gauges.into_iter().map(|gauge| gauge.deep(deep)))
-            .when(pointer.focus_visible, |button| {
-                button.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
-            })
-            .aria(Aria {
-                has_popup: self.opening.popup,
-                ..Aria::default()
-            })
-            .observe();
-        scaled(button, scale)
+        if let Some(expanded) = self.opening.expanded {
+            button = button.attr("aria-expanded", if expanded { "true" } else { "false" });
+        }
+        button.children(self.gauges.into_iter().map(Gauge::tree))
     }
 }
 
@@ -569,9 +454,11 @@ impl RenderOnce for LoadMeter {
             .open(shown)
             .on_open_change(move |open, window, cx| set(open, window, cx))
             .child(peek);
-        let mut meter = div().flex().flex_none().items_center().child(popover);
-        meter.style().refine(&self.style);
-        meter
+        el(&STYLES, "meter")
+            .tag("span")
+            .style("flex-shrink", "0")
+            .refine(&self.style)
+            .element(popover)
     }
 }
 

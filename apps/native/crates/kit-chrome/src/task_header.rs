@@ -430,9 +430,11 @@ impl RenderOnce for TaskHeader {
                         state: step.state,
                     })
                     .collect();
-                chip = chip.child(
-                    el(&STYLES, "track")
-                        .styling(StepTrack::new((id.clone(), "track"), items).status(status)),
+                // `<StepTrack className={s.track}>`: the class on the track's own root, whose `i` it sizes.
+                chip = chip.element(
+                    StepTrack::new((id.clone(), "track"), items)
+                        .status(status)
+                        .class(&STYLES, "track"),
                 );
             }
             if let Some(beside) = beside {
@@ -540,8 +542,16 @@ fn plan_words(steps: &[TaskHeaderStep], props: &TaskHeaderProps) -> SharedString
     if let Some(why) = &props.why {
         words.push(why.to_string());
     }
+    // Each of a step's parts is a box of its own in the card's grid, which Chromium reads a space apart; the step it
+    // is on says how long it has taken.
     for step in steps {
-        words.push(format!("{}{}", step.label, step.who));
+        words.push(step.label.to_string());
+        words.push(step.who.to_string());
+        if step.state == TrackStep::Now
+            && let Some(took) = &props.took
+        {
+            words.push(took.to_string());
+        }
     }
     if let Some(elapsed) = &props.elapsed
         && Some(elapsed) != props.took.as_ref()
