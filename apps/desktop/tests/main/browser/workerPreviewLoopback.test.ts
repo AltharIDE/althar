@@ -106,7 +106,8 @@ describe('the private worker preview origin', () => {
   })
 
   it('queues a dev server’s module burst on two sockets, reuses them on reload and releases both on close', async () => {
-    const upstream = createServer((req, res) => res.end(req.url))
+    const modules = new Map<string, string>()
+    const upstream = createServer((req, res) => res.end(modules.get(req.url ?? '')))
     const stop = new AbortController()
     const opened: Array<ReturnType<typeof createConnection>> = []
     try {
@@ -122,7 +123,9 @@ describe('the private worker preview origin', () => {
       const headers = { [PREVIEW_HEADER]: preview.secret }
       for (const load of [1, 2]) {
         const paths = Array.from({ length: 10 }, (_, i) => '/src/module' + i + '.tsx?t=' + load)
-        expect(await Promise.all(paths.map(async (path) => (await fetch(preview.origin + path, { headers })).text()))).toEqual(paths)
+        const bodies = paths.map((_, i) => `export default "${load}-${i}"`)
+        paths.forEach((path, i) => modules.set(path, bodies[i]!))
+        expect(await Promise.all(paths.map(async (path) => (await fetch(preview.origin + path, { headers })).text()))).toEqual(bodies)
         expect(opened).toHaveLength(2)
       }
       stop.abort()

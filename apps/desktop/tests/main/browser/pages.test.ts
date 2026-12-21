@@ -234,6 +234,9 @@ describe('a page as windows come and go', () => {
 })
 
 describe('a run on a worker', () => {
+  // A partition keeps the first page manager's listeners for the life of the process.
+  // Give each new manager its own partition, including when Vitest repeats a test.
+  let nextOwner = 900
   const RUN = `proc_${'c'.repeat(32)}`
   const ADDRESS = `althar-preview://${RUN}.proj_${'b'.repeat(32)}/settings`
   const TUNNEL = 'http://127.0.0.1:52011'
@@ -253,7 +256,7 @@ describe('a run on a worker', () => {
   it('opens beside, at its tunnel’s address, says which run it shows, and adds the tunnel’s secret only to what goes there', async () => {
     const through = tunnels(async () => `${TUNNEL}/settings`)
     const { pages } = started({ tunnels: through })
-    const id = owner(900)
+    const id = owner(nextOwner++)
     const known = { id: RUN, shown: 'hermes-box:5173', taskId: null, runnableId: null }
     pages.open(id, ADDRESS, known)
     expect(through.reach).toHaveBeenCalledWith(id, ADDRESS, known)
@@ -290,7 +293,7 @@ describe('a run on a worker', () => {
 
   it('offers recovery for a failed script on the current worker page and clears it on reload', async () => {
     const { pages } = started({ tunnels: tunnels(async () => TUNNEL + '/') })
-    const id = owner(902)
+    const id = owner(nextOwner++)
     pages.open(id, ADDRESS)
     await vi.waitFor(() => expect(viewAt(TUNNEL + '/')).toBeDefined())
     const session = electron.sessions.get(`persist:${id.replace('task_', 'task-')}`)!
@@ -324,7 +327,7 @@ describe('a run on a worker', () => {
 
   it('says it didn’t answer where its tunnel can’t be made', async () => {
     const { pages, options } = started({ tunnels: tunnels(async () => Promise.reject(new Error('no workspace'))) })
-    const id = owner(901)
+    const id = owner(nextOwner++)
     pages.open(id, ADDRESS)
     await vi.waitFor(() =>
       expect(options.tell).toHaveBeenCalledWith(expect.objectContaining({ owner: id, line: { kind: 'failed', host: '' } })),

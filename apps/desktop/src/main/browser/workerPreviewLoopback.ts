@@ -107,10 +107,15 @@ const previewAgent = (connect: (signal: AbortSignal) => Promise<Duplex>, signal:
   return agent
 }
 
-/** Only a failure before connecting can fall back to an older workspace’s whole-page read. */
+/** Interpret the workspace's reply here. An HTTP peer's error is never a workspace error to decode. */
 class OpenFailed extends Error {
-  constructor(override readonly cause: unknown) {
-    super('Could not open the preview socket.')
+  readonly unreached: boolean
+  readonly answered: boolean
+  constructor(error: unknown) {
+    super(reasonOf(error))
+    const code = error instanceof ApiError ? error.code : undefined
+    this.unreached = code?._tag === 'LaunchRefused' && code.why === 'preview_unreached'
+    this.answered = answered(error)
   }
 }
 
@@ -158,8 +163,11 @@ export const workerPreviewLoopback = async (
     const controller = new AbortController()
     response.once('close', () => controller.abort())
     const localSignal = AbortSignal.any([signal, controller.signal])
-    const failed = async (error: unknown) => {
-      if (olderWorkspace === undefined || answered(error) || (method !== 'GET' && method !== 'HEAD')) throw error
+    const failed = async (error: OpenFailed) => {
+      if (olderWorkspace === undefined || error.answered || (method !== 'GET' && method !== 'HEAD')) {
+        refuse(response, error.message)
+        return
+      }
       const cached = await olderWorkspace(incoming.url ?? '/', method, localSignal)
       const location = cached.location === null ? null : linkFor(cached.location, origin)
       const away = leaving(cached.status, cached.location ?? undefined, location)
@@ -210,12 +218,11 @@ export const workerPreviewLoopback = async (
       peer.on('error', (error) => {
         clearTimeout(deadline)
         if (localSignal.aborted || response.headersSent) return
-        const code = error instanceof OpenFailed && error.cause instanceof ApiError ? error.cause.code : undefined
-        if (read && !again && (reused || (code?._tag === 'LaunchRefused' && code.why === 'preview_unreached'))) {
+        if (read && !again && (reused || (error instanceof OpenFailed && error.unreached))) {
           send(true)
           return
         }
-        if (error instanceof OpenFailed) void failed(error.cause).catch((cause: unknown) => refuse(response, reasonOf(cause)))
+        if (error instanceof OpenFailed) void failed(error).catch((cause: unknown) => refuse(response, reasonOf(cause)))
         else refuse(response, unavailable())
       })
       peer.once('response', (result) => {
