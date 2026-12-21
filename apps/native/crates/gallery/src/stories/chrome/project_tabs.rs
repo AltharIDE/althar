@@ -84,7 +84,8 @@ fn project_tabs(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(start) = props.node("start") {
         tabs = tabs.start(start);
     }
-    if let Some(end) = props.node("end") {
+    // `end={<>…</>}`: each node is an item of the bar's end, a gap from the next.
+    for end in props.nodes("end") {
         tabs = tabs.end(end);
     }
     tabs.into_any_element()
@@ -212,11 +213,28 @@ fn window_of_stories(props: &Props, window: &mut Window, cx: &mut App) -> AnyEle
             }
         }
     };
+    // `onReorder`: the tab stands before the one named, or last.
+    let reorder = {
+        let kept = kept.clone();
+        move |tab: SharedString, before: Option<SharedString>, window: &mut Window, cx: &mut App| {
+            kept.update(cx, |state, _| {
+                let Some(from) = state.open.iter().position(|one| one.id == tab) else {
+                    return;
+                };
+                let moved = state.open.remove(from);
+                let at = before
+                    .and_then(|before| state.open.iter().position(|one| one.id == before))
+                    .unwrap_or(state.open.len());
+                state.open.insert(at, moved);
+            });
+            window.refresh();
+        }
+    };
     let mut tabs = ProjectTabs::new(id.clone(), bar.clone())
         .on_select(select)
         .on_close(close)
         .on_open(open)
-        .on_reorder(|_, _, _, _| {});
+        .on_reorder(reorder);
     tabs = match props.handler("onNewProject") {
         Some(on) => tabs.on_new_project(move |_, _| on.call(())),
         None => tabs.on_new_project(|_, _| {}),

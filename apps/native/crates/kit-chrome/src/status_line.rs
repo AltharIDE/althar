@@ -8,7 +8,8 @@
 //! Also here: [`RunMark`] and [`RunWords`] (a run's mark and how it stands, in words) and [`StatusDrawer`], the drawer
 //! the line raises, with its top edge to drag it taller or shorter.
 //!
-//! The web's `title` of an item (its name, for a long one cut short) is not drawn: GPUI has no tooltip of the page's.
+//! The web's `title` of an item (its name, for a long one cut short) is said on its button, where a play finds it,
+//! and not shown: GPUI has no tooltip of the page's.
 
 use std::rc::Rc;
 
@@ -18,7 +19,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, LiveDot, Placement,
         Popover, Pressable, Spinner, SpinnerSize,
@@ -120,7 +121,13 @@ impl RunMark {
 }
 
 fn mark_of(id: &ElementId, phase: RunPhase) -> El {
-    let mark = el(&STYLES, "mark").tag("span").attr("aria-hidden", "true");
+    // A part: it fades as the item's close shows, which the motion capture lists as the web's does.
+    let mark = el(&STYLES, "mark")
+        .tag("span")
+        .attr("aria-hidden", "true")
+        .id(id.clone())
+        .on(div().id(id.clone()))
+        .finish(|mark| mark.part("mark").into_any_element());
     match phase {
         RunPhase::Starting => {
             mark.element(Spinner::new((id.clone(), "spinner")).size(SpinnerSize::Small))
@@ -396,17 +403,24 @@ impl RenderOnce for Item {
             .id((id.clone(), "press"))
             .pointer(pointer)
             .attr("aria-pressed", self.chosen.to_string())
+            .attr("title", name.clone())
             .on(root.on_key_down(on_key))
             .finish(|button| button.aria(Aria::default()).observe().into_any_element());
         press = match &item {
             StatusItem::Run { phase, .. } => {
                 press.child(mark_of(&(id.clone(), "mark").into(), *phase))
             }
-            StatusItem::Terminal { .. } => press.child(
-                el(&STYLES, "mark faint")
-                    .tag("svg")
-                    .styling(Icon::new(IconName::Terminal).size(12.)),
-            ),
+            StatusItem::Terminal { .. } => {
+                let mark: ElementId = (id.clone(), "mark").into();
+                press.child(
+                    el(&STYLES, "mark faint")
+                        .tag("svg")
+                        .id(mark.clone())
+                        .on(div().id(mark))
+                        .finish(|mark| mark.part("mark").into_any_element())
+                        .element(Icon::new(IconName::Terminal).size(12.)),
+                )
+            }
         };
         press = press.child(el(&STYLES, "name").tag("span").text(name.clone()));
         press = match &item {

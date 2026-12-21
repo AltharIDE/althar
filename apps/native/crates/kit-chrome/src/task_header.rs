@@ -37,6 +37,7 @@ use serde::Deserialize;
 use crate::{
     OnPress,
     task_waits::{TaskWaits, TaskWaitsPopover, WaitedByTask, WaitsForTask},
+    turning::Turning,
 };
 
 static STYLES: Module = Module::new("chrome/TaskHeader/TaskHeader.module.css");
@@ -231,21 +232,30 @@ struct State {
 
 impl State {
     /// The glyph, the words in a span of their own, and for a button the chevron that turns over while it is open.
-    fn content(self, element: El, chevron: Option<IconName>) -> El {
+    fn content(self, element: El, chevron: Option<bool>) -> El {
         let words = el(&STYLES, "").tag("span");
         let words = match (self.words, self.node) {
             (_, Some(node)) => words.element(node),
             (Some(text), None) => words.text(text),
             (None, None) => words,
         };
+        let chev = self.id.clone();
         element
             .element(TaskGlyph::new((self.id, "glyph"), self.status))
             .child(words)
-            .when_some(chevron, |element, chevron| {
+            // `.opens[aria-expanded='true'] .chev { transform: rotate(180deg) }`: the chevron turns over.
+            .when_some(chevron, |element, expanded| {
                 element.child(
-                    el(&STYLES, "chev")
-                        .tag("svg")
-                        .styling(Icon::new(chevron).size(9.)),
+                    el(&STYLES, "chev").tag("svg").styling(
+                        Turning::new(
+                            (chev, "chev"),
+                            IconName::ChevronD,
+                            IconName::ChevronU,
+                            180.,
+                            9.,
+                        )
+                        .turned(expanded),
+                    ),
                 )
             })
     }
@@ -284,12 +294,6 @@ impl RenderOnce for StateView {
                     ..Pressable::new(id.clone(), name, Default::default())
                 }
                 .build(window, cx);
-                // `.opens[aria-expanded='true'] .chev { transform: rotate(180deg) }`: the chevron the other way up.
-                let chevron = if expanded {
-                    IconName::ChevronU
-                } else {
-                    IconName::ChevronD
-                };
                 let button = el(&STYLES, "state opens")
                     .tag("button")
                     .id(id)
@@ -305,7 +309,7 @@ impl RenderOnce for StateView {
                             .observe()
                             .into_any_element()
                     });
-                state.content_into(button, Some(chevron))
+                state.content_into(button, Some(expanded))
             }
             Said::Span { tabbable } => {
                 let mut slot = Slotted::from(&opening);
@@ -322,7 +326,7 @@ impl RenderOnce for StateView {
 }
 
 impl State {
-    fn content_into(self, element: El, chevron: Option<IconName>) -> El {
+    fn content_into(self, element: El, chevron: Option<bool>) -> El {
         self.content(element, chevron)
     }
 }

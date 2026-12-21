@@ -574,8 +574,33 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             // The innermost: of those holding the same lines, the last, which is inside the others.
             .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
             .is_some_and(|(at, element)| {
-                // Its own words, or one of the lines they are set in, as they are painted: in another case
-                // (`text-transform`), broken over lines wherever they wrap, and cut with "…" where a clamp cuts them.
+                let own = super::script::collapse(&element.text);
+                let own = own.trim();
+                // Cut with "…", the block shows the start of the element's words.
+                let cut = block.cut
+                    && block
+                        .text
+                        .strip_suffix('…')
+                        .is_some_and(|kept| own.starts_with(kept.trim_end()));
+                // With no words of its own, the words are its spans': found by the span that says them.
+                let spans = || {
+                    (0..page.dom.len()).any(|span| {
+                        page.is_span(span)
+                            && owned[span]
+                            && page.dom[span].parent == Some(at)
+                            && block
+                                .text
+                                .contains(super::script::collapse(&page.dom[span].text).trim())
+                    })
+                };
+                // Painted in capitals by a `text-transform`, they are the element's words all the same.
+                let capitals = block.text.contains(&own.to_uppercase());
+                // Or the block is one of the lines its own words are set in.
+                let line = super::script::collapse(&block.text);
+                let line = line.trim();
+                let within = !line.is_empty() && line != "…" && own.contains(line);
+                // Or they are painted otherwise than written: in another case, broken over lines wherever they
+                // wrap, cut with "…" where a clamp cuts them.
                 let letters = |words: &str| -> String {
                     words
                         .chars()
@@ -583,10 +608,14 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                         .flat_map(char::to_lowercase)
                         .collect()
                 };
-                let own = letters(&element.text);
-                let painted = letters(&block.text);
+                let (written, painted) = (letters(own), letters(&block.text));
                 let painted = painted.trim_end_matches('…');
-                owned[at] && (painted.contains(&own) || own.contains(painted))
+                let same = !painted.is_empty()
+                    && (painted.contains(&written) || written.contains(painted));
+                match owned[at] {
+                    true => block.text.contains(own) || cut || capitals || within || same,
+                    false => spans(),
+                }
             })
     };
     for block in page
@@ -621,6 +650,8 @@ fn says(block: &Block, words: &str, text: &Text) -> bool {
     }
     if let (Text::Exact(want), Some(kept)) = (text, words.strip_suffix('…'))
         && block.cut
+        // Cut to the "…" alone, they say nothing of what they were.
+        && !kept.trim_end().is_empty()
         && want.starts_with(kept.trim_end())
         && want.len() > kept.trim_end().len()
     {
@@ -858,6 +889,68 @@ mod tests {
             found,
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "span.".into(),
+                nth: 0
+            })))
+        );
+    }
+
+    /// An element whose words are cut with "…" is found once, by its own words: the cut line painted is its own, not
+    /// a second thing that says the same.
+    #[test]
+    fn an_element_cut_short_is_found_once() {
+        let mut page = Page::default();
+        let mut until = element("span", Bounds::default(), None);
+        until.text = "no reset time".into();
+        until.lines = 0..1;
+        page.dom = vec![until];
+        page.blocks = vec![crate::plays::page::Block {
+            text: "no reset ti…".into(),
+            lines: 0..1,
+            bounds: Bounds::default(),
+            opacity: 1.,
+            node: None,
+            layer: 0,
+            cut: true,
+        }];
+        let target =
+            crate::plays::script::Target::read(&serde_json::json!({ "text": "no reset time" }))
+                .unwrap();
+        let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
+        assert_eq!(
+            found,
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "span.".into(),
+                nth: 0
+            })))
+        );
+    }
+
+    /// Words painted in capitals by a `text-transform` are their element's, found once by the words it holds; and a
+    /// line cut to its "…" alone says nothing a query could find.
+    #[test]
+    fn capitals_are_their_elements_and_a_bare_ellipsis_says_nothing() {
+        let block = |text: &str, lines: std::ops::Range<usize>, cut| crate::plays::page::Block {
+            text: text.into(),
+            lines,
+            bounds: Bounds::default(),
+            opacity: 1.,
+            node: None,
+            layer: 0,
+            cut,
+        };
+        let mut page = Page::default();
+        let mut head = element("div", Bounds::default(), None);
+        head.text = "Then".into();
+        head.lines = 0..1;
+        page.dom = vec![head];
+        page.blocks = vec![block("THEN", 0..1, false), block("…", 1..2, true)];
+        let target =
+            crate::plays::script::Target::read(&serde_json::json!({ "text": "Then" })).unwrap();
+        let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
+        assert_eq!(
+            found,
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "div.".into(),
                 nth: 0
             })))
         );

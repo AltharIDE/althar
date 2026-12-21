@@ -9,20 +9,25 @@
 //! (ADR-100) after the projects'. On macOS the system draws the traffic lights over the bar's start, so it keeps their
 //! space; where the system draws none, the same dots (or the desktop's buttons) are the window's own.
 //!
-//! Drawn from `ProjectTabs.module.css`. Not yet native: a tab dragged along the bar to change the order, which
-//! `althar_kit::motion::reorder::Reorder` holds the arithmetic of (so `on_reorder` is taken but nothing yet calls it),
-//! `ListMotion`'s grow and fade of a tab opened or closed, the × turning out of the dot (the glyph's rotation isn't
-//! drawn: the dot and the × only cross-fade), and a wheel that turns up and down moving the tabs across. The fading of
+//! Drawn from `ProjectTabs.module.css`. A focused tab moves one place either way with ⌥⇧← and ⌥⇧→
+//! (`althar_kit::motion::reorder::Reorder::key`), and a wheel that turns up and down moves the tabs across, as GPUI
+//! scrolls a list that only goes sideways. A tab is dragged along the bar to change the order: `Reorder` holds the drag,
+//! and the window's moves and release follow it. Not yet native: `ListMotion`'s grow and fade of a tab opened or
+//! closed; and the × turning
+//! out of the dot (the glyph's rotation isn't drawn: the dot and the × only cross-fade). While every tab fits the
+//! wheel still moves them the 6 px of the list's `padding-inline`, which the engine lays outside the scroller's box
+//! (reported), so that case of the web's tests isn't held yet. The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
 
 use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
-    css::{El, Module, el},
+    css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, Logo, ProjectInk, ProjectMark},
-    observe::Observe as _,
+    motion::reorder::Reorder,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator,
         Placement, Pressable, Tipped as _, Tooltip,
@@ -45,7 +50,6 @@ use crate::{
 };
 
 static STYLES: Module = Module::new("chrome/ProjectTabs/ProjectTabs.module.css");
-static ICON_BUTTON: Module = Module::new("primitives/IconButton/IconButton.module.css");
 
 /// A project as its tab shows it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -377,8 +381,19 @@ fn yours_said(n: u32) -> String {
 }
 
 /// Something waits on you: a violet dot beside a tab's name (its words are the tab's name).
-fn dot(n: u32) -> Option<El> {
-    (n > 0).then(|| el(&STYLES, "yours").tag("span").attr("aria-hidden", "true"))
+fn dot(n: u32, id: gpui_kit::ElementId) -> Option<El> {
+    (n > 0).then(|| yours("yours", id))
+}
+
+/// `<span className={s.yours} aria-hidden>`: the dot, named as the web's motion capture names it where it turns into
+/// the tab's × (it swells and fades), by its class.
+fn yours(class: &'static str, id: gpui_kit::ElementId) -> El {
+    el(&STYLES, class)
+        .tag("span")
+        .attr("aria-hidden", "true")
+        .id(id.clone())
+        .on(div().id(id))
+        .finish(|dot| dot.part("yours").into_any_element())
 }
 
 /// What a tab's button does where it is pressed or pointed at.
@@ -388,7 +403,15 @@ struct Select {
     current: bool,
     on_click: Option<ClickHandler>,
     on_preview: Option<OnPress>,
+    /// `onKeyDown`, where the tab can be moved by key.
+    on_key: Option<OnKey>,
+    /// `onPointerDown`, where the tab can be dragged: the press that may become a drag.
+    on_down: Option<OnDown>,
 }
+
+type OnDown = Rc<dyn Fn(&gpui_kit::MouseDownEvent, &mut Window, &mut App)>;
+
+type OnKey = Rc<dyn Fn(&gpui_kit::KeyDownEvent, &mut Window, &mut App)>;
 
 /// `<button className={s.select}>`: its content is the caller's.
 fn select(select: Select, window: &mut Window, cx: &mut App) -> El {
@@ -421,6 +444,17 @@ fn select(select: Select, window: &mut Window, cx: &mut App) -> El {
     }
     .build(window, cx);
     let current = select.current;
+    let root = match select.on_key {
+        Some(on_key) => root.on_key_down(move |event, window, cx| on_key(event, window, cx)),
+        None => root,
+    };
+    let root = match select.on_down {
+        Some(on_down) => root
+            .on_mouse_down(gpui_kit::MouseButton::Left, move |event, window, cx| {
+                on_down(event, window, cx)
+            }),
+        None => root,
+    };
     let mut button = el(&STYLES, "select")
         .tag("button")
         .id(select.id)
@@ -457,10 +491,31 @@ fn close_button(
             on_click(window, cx)
         });
     }
-    let button = button.tipped((id.clone(), "tip"), window, cx);
-    // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's.
-    let _ = &ICON_BUTTON;
-    el(&STYLES, "close").tag("button").styling(button)
+    let tip: gpui_kit::ElementId = (id.clone(), "tip").into();
+    // The focus its tooltip gives it, by the same name: `.close:focus-visible` shows the × the keyboard reached,
+    // and `.tab:has(.close:focus-visible)` turns the tab's dot into it.
+    let focus = althar_kit::control::focus_handle(&(tip.clone(), "button").into(), window, cx);
+    let reached = focus.is_focused(window) && window.last_input_was_keyboard();
+    let button = button.tipped(tip, window, cx);
+    // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's: where it
+    // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it. (Its ring
+    // stays the IconButton's own, outside it: `outline-offset: -2px` isn't something `Styled` hands on.)
+    el(&STYLES, "close")
+        .tag("button")
+        .state(State::Focus, reached)
+        .state(State::FocusVisible, reached)
+        .styling(Classed {
+            class: StyleRefinement::default(),
+            part: button,
+            declared: |class, style| {
+                style.position = class.position;
+                style.inset = class.inset.clone();
+                style.margin = class.margin.clone();
+                style.size = class.size.clone();
+                style.opacity = class.opacity;
+            },
+            hold: IntoElement::into_any_element,
+        })
 }
 
 fn once(on: &Option<OnPress>) -> Option<OnPress> {
@@ -507,6 +562,46 @@ impl RenderOnce for ProjectTabs {
             Some(Rc::new(move |window: &mut Window, cx: &mut App| {
                 on(tab.clone(), window, cx)
             }))
+        };
+        // `useReorder`'s `onKeyDown`: ⌥⇧ and an arrow moves the focused tab one place, no further than the first place
+        // and the last, nor past a project still being made, which stays at the end.
+        let reorder = {
+            let ids: Vec<SharedString> = props.tabs.iter().map(|tab| tab.id.clone()).collect();
+            let movable = props
+                .tabs
+                .iter()
+                .position(|tab| tab.fixed)
+                .unwrap_or(ids.len());
+            Reorder::new(ids, movable)
+        };
+        let on_reorder = self.on_reorder.clone();
+        // A drag's state: the tab pressed keeps the focus, so Escape reaches it there and puts it back.
+        let drag = window.use_keyed_state((id.clone(), "reorder"), cx, |_, _| Reorder::default());
+        let moved_by_key = |tab: &SharedString| -> Option<OnKey> {
+            let (on, reorder, tab) = (on_reorder.clone()?, reorder.clone(), tab.clone());
+            let drag = drag.clone();
+            Some(Rc::new(
+                move |event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                    if event.keystroke.key == "escape" && drag.read(cx).dragging().is_some() {
+                        drag.update(cx, |drag, _| drag.release(false, false));
+                        cx.stop_propagation();
+                        window.refresh();
+                        return;
+                    }
+                    let held = event.keystroke.modifiers;
+                    let landing = reorder.key(
+                        &tab,
+                        &event.keystroke.key,
+                        held.alt,
+                        held.shift,
+                        held.control || held.platform,
+                    );
+                    if let Some(landing) = landing {
+                        cx.stop_propagation();
+                        on(landing.id, landing.before, window, cx);
+                    }
+                },
+            ))
         };
         let press_on = |on: &Option<OnPress>| -> Option<ClickHandler> {
             let on = once(on)?;
@@ -610,6 +705,8 @@ impl RenderOnce for ProjectTabs {
                     current: home_current,
                     on_click: press(None),
                     on_preview: preview(None),
+                    on_key: None,
+                    on_down: None,
                 },
                 window,
                 cx,
@@ -620,7 +717,7 @@ impl RenderOnce for ProjectTabs {
                     .styling(Logo::new().size(15.)),
             )
             .child(el(&STYLES, "name").tag("span").text(t.home));
-            if let Some(yours) = dot(props.yours) {
+            if let Some(yours) = dot(props.yours, tab_id("home-yours")) {
                 button = button.child(yours);
             }
             let mut li = el(&STYLES, "tab home")
@@ -651,6 +748,8 @@ impl RenderOnce for ProjectTabs {
                     current: settings.current,
                     on_click: press_on(&self.on_select_settings),
                     on_preview: None,
+                    on_key: None,
+                    on_down: None,
                 },
                 window,
                 cx,
@@ -693,6 +792,8 @@ impl RenderOnce for ProjectTabs {
                     current: althar.current,
                     on_click: press_on(&self.on_select_althar),
                     on_preview: None,
+                    on_key: None,
+                    on_down: None,
                 },
                 window,
                 cx,
@@ -704,11 +805,7 @@ impl RenderOnce for ProjectTabs {
             )
             .child(el(&STYLES, "name").tag("span").text(t.althar));
             if althar.news {
-                button = button.child(
-                    el(&STYLES, "yours news")
-                        .tag("span")
-                        .attr("aria-hidden", "true"),
-                );
+                button = button.child(yours("yours news", tab_id("althar-news")));
             }
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
@@ -754,6 +851,61 @@ impl RenderOnce for ProjectTabs {
                 count,
             ),
         };
+        // A tab dragged along the bar (`useReorder`): the drag's state, and where each tab was last drawn, which a
+        // press measures once. The window hears every move and release, so the pointer isn't captured.
+        let places = window
+            .use_keyed_state((id.clone(), "places"), cx, |_, _| Places::default())
+            .read(cx)
+            .clone();
+        {
+            let ids: Vec<SharedString> = props.tabs.iter().map(|tab| tab.id.clone()).collect();
+            let movable = props
+                .tabs
+                .iter()
+                .position(|tab| tab.fixed)
+                .unwrap_or(ids.len());
+            places.borrow_mut().retain(|id, _| ids.contains(id));
+            drag.update(cx, |drag, _| drag.set_ids(ids, movable));
+        }
+        let sorts = self.on_reorder.is_some();
+        let dragging = drag.read(cx).dragging().cloned();
+        if dragging.is_some() {
+            tabs = tabs.class(&STYLES, "sorting");
+            // Held at an edge, the tabs scroll under it, the tab going with them.
+            {
+                let by = drag.read(cx).edge(scroll.bounds());
+                if by != 0. {
+                    let at = scroll.offset();
+                    let most = f32::from(scroll.max_offset().x);
+                    let to = (-f32::from(at.x) + by).clamp(0., most.max(0.));
+                    scroll.set_offset(point(px(-to), at.y));
+                    drag.update(cx, |drag, _| drag.scrolled(to));
+                    window.request_animation_frame();
+                }
+            }
+        }
+        let taken_up = |tab: &SharedString| -> Option<OnDown> {
+            if !sorts {
+                return None;
+            }
+            let (drag, places, scroll, tab) =
+                (drag.clone(), places.clone(), scroll.clone(), tab.clone());
+            let ids: Vec<SharedString> = props.tabs.iter().map(|tab| tab.id.clone()).collect();
+            Some(Rc::new(
+                move |event: &gpui_kit::MouseDownEvent, _: &mut Window, cx: &mut App| {
+                    let list = scroll.bounds();
+                    let items: Option<Vec<gpui_kit::Bounds<Pixels>>> = {
+                        let places = places.borrow();
+                        ids.iter().map(|id| places.get(id).copied()).collect()
+                    };
+                    let Some(items) = items else { return };
+                    let scrolled = -f32::from(scroll.offset().x);
+                    drag.update(cx, |drag, _| {
+                        drag.press(&tab, event.position.x.into(), &items, list, scrolled)
+                    });
+                },
+            ))
+        };
         for (at, tab) in props.tabs.iter().enumerate() {
             let is_current = current.as_ref() == Some(&tab.id);
             let mut after = Vec::new();
@@ -768,8 +920,20 @@ impl RenderOnce for ProjectTabs {
                     id: tab_id(&format!("select-{}", tab.id)),
                     name: named(&tab.name, &after),
                     current: is_current,
-                    on_click: press(Some(tab.id.clone())),
+                    on_click: press(Some(tab.id.clone())).map(|click| {
+                        // The click that ends a drag isn't a switch.
+                        let drag = drag.clone();
+                        Rc::new(
+                            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                                if !drag.update(cx, |drag, _| drag.swallows_click()) {
+                                    click(event, window, cx)
+                                }
+                            },
+                        ) as ClickHandler
+                    }),
                     on_preview: preview(Some(tab.id.clone())),
+                    on_key: moved_by_key(&tab.id),
+                    on_down: taken_up(&tab.id),
                 },
                 window,
                 cx,
@@ -782,7 +946,7 @@ impl RenderOnce for ProjectTabs {
                 ),
             )
             .child(el(&STYLES, "name").tag("span").text(tab.name.clone()));
-            if let Some(yours) = dot(tab.yours) {
+            if let Some(yours) = dot(tab.yours, tab_id(&format!("yours-{}", tab.id))) {
                 button = button.child(yours);
             }
             let mut li = el(&STYLES, "tab project")
@@ -796,6 +960,23 @@ impl RenderOnce for ProjectTabs {
                 .child(button);
             if is_current {
                 li = li.class(&STYLES, "current");
+            }
+            // `tabShift`: the lifted tab follows the pointer, the others give way.
+            if let Some(dragging) = &dragging {
+                let lifted = dragging.id == tab.id;
+                if lifted {
+                    li = li.class(&STYLES, "lifted");
+                }
+                let by = match lifted {
+                    true => dragging.offset,
+                    false => dragging.shifts.get(&tab.id).copied().unwrap_or(0.),
+                };
+                if by != 0. {
+                    li = li.style("transform", format!("translateX({by}px)"));
+                }
+            }
+            if sorts {
+                li = li.element(placed(places.clone(), tab.id.clone()));
             }
             let close = self.on_close.clone().map(|on| {
                 let tab_id = tab.id.clone();
@@ -821,6 +1002,9 @@ impl RenderOnce for ProjectTabs {
             tabs = tabs.child(forced_hover(li, tab_forces[at]));
         }
         tabs = tabs.element(measure(state.clone(), Edge::List, &kept));
+        if let Some(on_reorder) = self.on_reorder.clone() {
+            tabs = tabs.element(follows(drag.clone(), on_reorder));
+        }
         let tabs = tabs.observed().on(div()
             .id(tab_id("list"))
             .role(Role::List)
@@ -868,6 +1052,8 @@ impl RenderOnce for ProjectTabs {
                         current: page.current,
                         on_click: select_page,
                         on_preview: None,
+                        on_key: None,
+                        on_down: None,
                     },
                     window,
                     cx,
@@ -903,19 +1089,11 @@ impl RenderOnce for ProjectTabs {
 
         // More tabs than fit: a menu of every one.
         if more.before || more.after {
-            let mut menu = Menu::new(
-                tab_id("all"),
-                Trigger(
-                    ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
-                ),
-                t.all,
-            )
-            .align(Align::End)
-            .width(260.);
+            let mut items = Vec::new();
             for tab in &props.tabs {
                 let on = self.on_select.clone();
                 let target = tab.id.clone();
-                menu = menu.child(
+                items.push(
                     MenuItem::new(tab.name.clone())
                         .lead(
                             ProjectMark::new(tab.seed.clone(), tab.ink)
@@ -929,7 +1107,21 @@ impl RenderOnce for ProjectTabs {
                         }),
                 );
             }
-            nav = nav.element(menu);
+            let menu_id = tab_id("all");
+            nav = nav.child(plus(
+                ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
+                move |button| {
+                    items
+                        .into_iter()
+                        .fold(
+                            Menu::new(menu_id, Trigger(button), t.all)
+                                .align(Align::End)
+                                .width(260.),
+                            |menu, item| menu.child(item),
+                        )
+                        .into_any_element()
+                },
+            ));
         }
 
         // Home dismissed: its mark comes back to reopen it, with the dot while anything waits in any project.
@@ -966,7 +1158,7 @@ impl RenderOnce for ProjectTabs {
                             .tag("svg")
                             .styling(Logo::new().size(15.)),
                     );
-                if let Some(yours) = dot(props.yours) {
+                if let Some(yours) = dot(props.yours, tab_id("reopen-yours")) {
                     button = button.child(yours);
                 }
                 nav = nav.element(
@@ -979,23 +1171,15 @@ impl RenderOnce for ProjectTabs {
         // The + : with no other project to open, it starts a new one at once.
         if offered.is_empty() {
             if let Some(new) = self.on_new_project.clone() {
-                nav = nav.element(
+                nav = nav.child(plus(
                     ChromeButton::new(tab_id("new"), IconName::Plus, t.new_project)
                         .kbd(althar_kit::foundations::keys::mod_key("N"))
                         .compact(true)
                         .on_click(move |_, window, cx| new(window, cx)),
-                );
+                    IntoElement::into_any_element,
+                ));
             }
         } else {
-            let mut menu = Menu::new(
-                tab_id("open"),
-                Trigger(
-                    ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
-                ),
-                t.open,
-            )
-            .align(Align::Start)
-            .width(260.);
             let mut group = MenuGroup::new(t.others);
             for other in &offered {
                 let on = self.on_open.clone();
@@ -1014,16 +1198,26 @@ impl RenderOnce for ProjectTabs {
                         }),
                 );
             }
-            menu = menu.child(group);
-            if let Some(new) = self.on_new_project.clone() {
-                menu = menu.child(MenuSeparator::new()).child(
-                    MenuItem::new(t.new_project)
-                        .icon(IconName::Plus)
-                        .kbd(althar_kit::foundations::keys::mod_key("N"))
-                        .on_select(move |_, window, cx| new(window, cx)),
-                );
-            }
-            nav = nav.element(menu);
+            let new_project = self.on_new_project.clone();
+            let menu_id = tab_id("open");
+            nav = nav.child(plus(
+                ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
+                move |button| {
+                    let mut menu = Menu::new(menu_id, Trigger(button), t.open)
+                        .align(Align::Start)
+                        .width(260.)
+                        .child(group);
+                    if let Some(new) = new_project {
+                        menu = menu.child(MenuSeparator::new()).child(
+                            MenuItem::new(t.new_project)
+                                .icon(IconName::Plus)
+                                .kbd(althar_kit::foundations::keys::mod_key("N"))
+                                .on_select(move |_, window, cx| new(window, cx)),
+                        );
+                    }
+                    menu.into_any_element()
+                },
+            ));
         }
         strip = strip.child(nav);
 
@@ -1050,6 +1244,67 @@ enum Edge {
     First,
     Last,
     Current,
+}
+
+/// Where each project's tab was last drawn, by its id.
+type Places =
+    Rc<std::cell::RefCell<std::collections::HashMap<SharedString, gpui_kit::Bounds<Pixels>>>>;
+
+/// An absolutely placed, empty box over a tab that says where it is drawn, for a press to measure the tabs by.
+fn placed(places: Places, id: SharedString) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, _, _| {
+            places.borrow_mut().insert(id.clone(), bounds);
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// What follows a drag once a tab is pressed, heard from the window wherever the pointer is: its moves, and its
+/// release, which gives the new order where the tab moved. (Escape is the pressed tab's own key: it has the focus.)
+fn follows(drag: Entity<Reorder>, on_reorder: OnReorder) -> impl IntoElement {
+    use althar_kit::motion::reorder::{Moved, Release};
+    use gpui_kit::{DispatchPhase, MouseButton, MouseMoveEvent, MouseUpEvent};
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let moves = drag.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let held = event.pressed_button == Some(MouseButton::Left);
+                let moved = moves.update(cx, |drag, _| drag.moved(event.position.x.into(), held));
+                if moved != Moved::Nothing {
+                    window.refresh();
+                }
+            });
+            let (lets_go, on) = (drag.clone(), on_reorder.clone());
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                // Before the click the release ends reaches the tab, which asks whether it ended a drag.
+                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                    return;
+                }
+                let reduced = cx.reduce_motion();
+                match lets_go.update(cx, |drag, _| drag.release(true, reduced)) {
+                    Release::Nothing | Release::Click => return,
+                    Release::Landed(Some(landing)) => on(landing.id, landing.before, window, cx),
+                    // The bar asks for no settling (`settle` is 0): the order is given at once.
+                    Release::Landed(None) | Release::Settling(_) => {}
+                }
+                // The tick after: a drag let go off its tab sent it no click to swallow.
+                let ticked = lets_go.clone();
+                window.on_next_frame(move |_, cx| ticked.update(cx, |drag, _| drag.ticked()));
+                window.refresh();
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// What keeps the tab with the window in sight: the list's scroll, and what it was last kept for.
@@ -1080,10 +1335,14 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                 // that has moved.
                 let pad = 3.;
                 let left: f32 = first.left().into();
-                let scrolled = f32::from(list.left()) + pad - left;
+                // How far the list is scrolled and what of it shows are its scroller's to say: the box measured
+                // inside it goes with what it scrolls.
+                let _ = list;
+                let view = kept.scroll.bounds();
+                let scrolled = -f32::from(kept.scroll.offset().x);
                 let end = f32::from(last.right()) - left + pad;
-                let width: f32 = list.size.width.into();
-                now.after = f32::from(last.right()) > f32::from(list.right()) + 1.;
+                let width: f32 = view.size.width.into();
+                now.after = f32::from(last.right()) > f32::from(view.right()) + 1.;
                 now.before = scrolled > 1.;
                 let (tab, tab_width) = now.current.map_or((None, 0.), |tab| {
                     (
@@ -1091,7 +1350,10 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                         f32::from(tab.size.width),
                     )
                 });
-                if let (Some(tab), true) = (tab, now.seen != Some(kept.key)) {
+                // Once the list itself is drawn, after every tab in it: the tab that has the window now has said
+                // where it is, not the one that had it the frame before.
+                let all_said = matches!(edge, Edge::List);
+                if let (Some(tab), true) = (tab, all_said && now.seen != Some(kept.key)) {
                     let clear = 32.;
                     let from = (tab - clear).max(0.);
                     let to = (end - width).min(tab + tab_width + clear - width);
@@ -1106,7 +1368,7 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                         kept.scroll.set_offset(point(px(-x), px(0.)));
                     }
                 }
-                if now.current.is_none() {
+                if all_said && now.current.is_none() {
                     now.seen = Some(kept.key);
                 }
             }
@@ -1120,6 +1382,54 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// `<ChromeButton className={s.plus} />`, alone or as what a `Menu` opens from: the button keeps its width where the
+/// tabs give way (`.plus`), inside what `hold` makes of it, which is laid out as the button is.
+fn plus(button: ChromeButton, hold: impl FnOnce(ChromeButton) -> AnyElement + 'static) -> El {
+    el(&STYLES, "plus").tag("button").styling(Classed {
+        class: StyleRefinement::default(),
+        part: button,
+        declared: |class, style| {
+            style.flex_basis = class.flex_basis;
+            style.flex_grow = class.flex_grow;
+            style.flex_shrink = class.flex_shrink;
+        },
+        hold,
+    })
+}
+
+/// A button of the kit given one of this module's classes (`className={s.plus}`, `className={s.close}`), drawn
+/// inside what holds it.
+///
+/// The kit's buttons take a class from outside through `Styled` alone, and the box the engine makes of an element
+/// with that one class says everything a `<button>` has (a block with no padding and no wash), which over the
+/// button's own module would undo it: its glyph off its middle, its wash under the pointer gone. So only what the
+/// class declares (`declared`, which names it) is handed on to the button.
+struct Classed<Part, Hold> {
+    /// The class's box, as the engine dresses it.
+    class: StyleRefinement,
+    part: Part,
+    /// Copies what the class declares from its box to the button's style.
+    declared: fn(&StyleRefinement, &mut StyleRefinement),
+    hold: Hold,
+}
+
+impl<Part, Hold> Styled for Classed<Part, Hold> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.class
+    }
+}
+
+impl<Part: Styled + 'static, Hold: FnOnce(Part) -> AnyElement + 'static> IntoElement
+    for Classed<Part, Hold>
+{
+    type Element = AnyElement;
+
+    fn into_element(mut self) -> AnyElement {
+        (self.declared)(&self.class, self.part.style());
+        (self.hold)(self.part)
+    }
 }
 
 /// An `El` as what a tooltip opens from.
@@ -1162,7 +1472,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use althar_kit::foundations::ProjectInk;
-    use gpui_kit::Role;
+    use gpui_kit::{Role, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::offline::harness;
@@ -1193,6 +1503,586 @@ mod tests {
             lights: Lights::Drawn,
             ..ProjectTabsProps::default()
         }
+    }
+
+    fn four() -> Vec<ProjectTab> {
+        vec![
+            tab("kestrel", "Kestrel", false, 0),
+            tab("halyard", "Halyard", false, 0),
+            tab("tessera", "Tessera", false, 0),
+            tab("ferrous", "Ferrous", false, 0),
+        ]
+    }
+
+    type Moves = Rc<RefCell<Vec<(String, Option<String>)>>>;
+
+    /// The bar over `tabs`, a tab's place changing as `on_reorder` says, as a consumer keeps it; what it was told.
+    fn bar(tabs: Vec<ProjectTab>, app: &mut TestAppContext) -> (Moves, &mut VisualTestContext) {
+        let moves: Moves = Rc::new(RefCell::new(Vec::new()));
+        let order = Rc::new(RefCell::new(tabs));
+        let told = moves.clone();
+        let cx = harness::open(app, move |_, _| {
+            let (told, kept) = (told.clone(), order.clone());
+            ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: order.borrow().clone(),
+                    current: Some("kestrel".into()),
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(|_, _, _| {})
+            .on_reorder(move |id, before, window, _| {
+                told.borrow_mut()
+                    .push((id.to_string(), before.as_ref().map(|id| id.to_string())));
+                let mut tabs = kept.borrow_mut();
+                let Some(from) = tabs.iter().position(|tab| tab.id == id) else {
+                    return;
+                };
+                let moved = tabs.remove(from);
+                let to = before
+                    .and_then(|before| tabs.iter().position(|tab| tab.id == before))
+                    .unwrap_or(tabs.len());
+                tabs.insert(to, moved);
+                window.refresh();
+            })
+            .into_any_element()
+        });
+        (moves, cx)
+    }
+
+    /// The projects' tabs by name, in the order they stand.
+    fn order(cx: &mut VisualTestContext) -> Vec<String> {
+        harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .filter(|name| {
+                ["Kestrel", "Halyard", "Tessera", "Ferrous", "Draft"].contains(&name.as_str())
+            })
+            .collect()
+    }
+
+    /// Puts focus on a tab, as the keyboard reaches it, and presses `keys` there.
+    fn key(name: &str, keys: &str, cx: &mut VisualTestContext) {
+        let tab = harness::node(cx, Role::Button, name);
+        harness::click(harness::middle(&tab), cx);
+        harness::keys(keys, cx);
+    }
+
+    /// Moves the focused tab one place either way with ⌥⇧← and ⌥⇧→.
+    #[test]
+    fn moves_the_focused_tab_one_place_either_way_by_key() {
+        let mut app = harness::app();
+        let (moves, cx) = bar(four(), &mut app);
+        let last = |moves: &Moves| moves.borrow().last().cloned();
+        key("Halyard", "alt-shift-right", cx);
+        assert_eq!(
+            last(&moves),
+            Some(("halyard".into(), Some("ferrous".into())))
+        );
+        assert_eq!(order(cx), ["Kestrel", "Tessera", "Halyard", "Ferrous"]);
+        key("Halyard", "alt-shift-right", cx);
+        assert_eq!(last(&moves), Some(("halyard".into(), None)));
+        assert_eq!(order(cx), ["Kestrel", "Tessera", "Ferrous", "Halyard"]);
+        key("Halyard", "alt-shift-left", cx);
+        assert_eq!(
+            last(&moves),
+            Some(("halyard".into(), Some("ferrous".into())))
+        );
+        assert_eq!(order(cx), ["Kestrel", "Tessera", "Halyard", "Ferrous"]);
+    }
+
+    /// Goes no further than the first place and the last, nor past a project still being made.
+    #[test]
+    fn a_key_moves_no_further_than_the_ends_nor_past_one_being_made() {
+        let mut app = harness::app();
+        let mut tabs = four();
+        tabs.push(ProjectTab {
+            fixed: true,
+            ..tab("draft", "Draft", false, 0)
+        });
+        let (moves, cx) = bar(tabs, &mut app);
+        key("Kestrel", "alt-shift-left", cx);
+        key("Ferrous", "alt-shift-right", cx);
+        key("Draft", "alt-shift-left", cx);
+        assert!(moves.borrow().is_empty());
+        assert_eq!(
+            order(cx),
+            ["Kestrel", "Halyard", "Tessera", "Ferrous", "Draft"]
+        );
+    }
+
+    /// Leaves the arrows alone without ⇧, without ⌥, with ⌘ too and with ⌃ too; and other keys alone.
+    #[test]
+    fn other_keys_move_nothing() {
+        let mut app = harness::app();
+        let (moves, cx) = bar(four(), &mut app);
+        for keys in [
+            "alt-right",
+            "shift-right",
+            "cmd-alt-shift-right",
+            "ctrl-alt-shift-right",
+            "alt-shift-down",
+        ] {
+            key("Halyard", keys, cx);
+        }
+        assert!(moves.borrow().is_empty());
+    }
+
+    /// Keeps every tab where it is without a way to reorder them.
+    #[test]
+    fn no_way_to_reorder_keeps_every_tab_where_it_is() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: four(),
+                    current: Some("kestrel".into()),
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(|_, _, _| {})
+            .into_any_element()
+        });
+        key("Halyard", "alt-shift-right", cx);
+        assert_eq!(order(cx), ["Kestrel", "Halyard", "Tessera", "Ferrous"]);
+    }
+
+    type Selects = Rc<RefCell<Vec<Option<String>>>>;
+
+    /// The bar over four tabs and `more`, the order kept as `on_reorder` says where `sorts`; what it was told to move
+    /// and to switch to.
+    fn sorting(
+        more: Vec<ProjectTab>,
+        sorts: bool,
+        app: &mut TestAppContext,
+    ) -> (Moves, Selects, &mut VisualTestContext) {
+        let moves: Moves = Rc::new(RefCell::new(Vec::new()));
+        let selects: Selects = Rc::new(RefCell::new(Vec::new()));
+        let mut tabs = four();
+        tabs.extend(more);
+        let order = Rc::new(RefCell::new(tabs));
+        let (told, picked) = (moves.clone(), selects.clone());
+        let cx = harness::open(app, move |_, _| {
+            let (told, picked, kept) = (told.clone(), picked.clone(), order.clone());
+            let bar = ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: order.borrow().clone(),
+                    current: Some("kestrel".into()),
+                    lights: Lights::None,
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(move |tab, _, _| picked.borrow_mut().push(tab.map(|id| id.to_string())));
+            if !sorts {
+                return bar.into_any_element();
+            }
+            bar.on_reorder(move |id, before, window, _| {
+                told.borrow_mut()
+                    .push((id.to_string(), before.as_ref().map(|id| id.to_string())));
+                let mut tabs = kept.borrow_mut();
+                let Some(from) = tabs.iter().position(|tab| tab.id == id) else {
+                    return;
+                };
+                let moved = tabs.remove(from);
+                let to = before
+                    .and_then(|before| tabs.iter().position(|tab| tab.id == before))
+                    .unwrap_or(tabs.len());
+                tabs.insert(to, moved);
+                window.refresh();
+            })
+            .into_any_element()
+        });
+        (moves, selects, cx)
+    }
+
+    /// Where a tab's button is drawn.
+    fn at(name: &str, cx: &mut VisualTestContext) -> gpui_kit::Bounds<Pixels> {
+        harness::node(cx, Role::Button, name).bounds
+    }
+
+    fn down(x: Pixels, y: Pixels, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_down(point(x, y), gpui_kit::MouseButton::Left, Default::default());
+        harness::frame(cx);
+    }
+
+    /// The pointer moved to `x`, its button `held` or not.
+    fn moved(x: Pixels, y: Pixels, held: bool, cx: &mut VisualTestContext) {
+        let button = held.then_some(gpui_kit::MouseButton::Left);
+        cx.simulate_mouse_move(point(x, y), button, Default::default());
+        harness::frame(cx);
+    }
+
+    fn up(x: Pixels, y: Pixels, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_up(point(x, y), gpui_kit::MouseButton::Left, Default::default());
+        harness::frame(cx);
+    }
+
+    const FOUR: [&str; 4] = ["Kestrel", "Halyard", "Tessera", "Ferrous"];
+
+    /// Lifts the tab with the pointer, the others giving way, and lands it where it is let go.
+    #[test]
+    fn a_dragged_tab_follows_the_pointer_and_lands_where_it_is_let_go() {
+        let mut app = harness::app();
+        let (moves, _, cx) = sorting(Vec::new(), true, &mut app);
+        let (kestrel, halyard, tessera, ferrous) = (
+            at("Kestrel", cx),
+            at("Halyard", cx),
+            at("Tessera", cx),
+            at("Ferrous", cx),
+        );
+        let (x, y) = (kestrel.center().x, kestrel.center().y);
+        // Its leading edge passes the middles of Halyard and Tessera: they give way by a tab, Ferrous stays.
+        let by = tessera.center().x - kestrel.right() + px(4.);
+        let step = halyard.left() - kestrel.left();
+        down(x, y, cx);
+        moved(x + by, y, true, cx);
+        assert_eq!(at("Kestrel", cx).left(), kestrel.left() + by);
+        assert_eq!(at("Halyard", cx).left(), halyard.left() - step);
+        assert_eq!(at("Tessera", cx).left(), tessera.left() - step);
+        assert_eq!(at("Ferrous", cx).left(), ferrous.left());
+        up(x + by, y, cx);
+        assert_eq!(
+            *moves.borrow(),
+            [("kestrel".to_owned(), Some("ferrous".to_owned()))]
+        );
+        assert_eq!(order(cx), ["Halyard", "Tessera", "Kestrel", "Ferrous"]);
+        // Nothing is left moved.
+        assert_eq!(at("Halyard", cx).left(), kestrel.left());
+    }
+
+    /// Moves a tab back towards the start, the ones it passes giving way the other way.
+    #[test]
+    fn a_tab_dragged_back_lands_before_what_it_passed() {
+        let mut app = harness::app();
+        let (moves, _, cx) = sorting(Vec::new(), true, &mut app);
+        let (halyard, ferrous) = (at("Halyard", cx), at("Ferrous", cx));
+        let (x, y) = (ferrous.center().x, ferrous.center().y);
+        let by = halyard.center().x - ferrous.left() - px(4.);
+        down(x, y, cx);
+        moved(x + by, y, true, cx);
+        up(x + by, y, cx);
+        assert_eq!(
+            *moves.borrow(),
+            [("ferrous".to_owned(), Some("halyard".to_owned()))]
+        );
+        assert_eq!(order(cx), ["Kestrel", "Ferrous", "Halyard", "Tessera"]);
+    }
+
+    /// Goes no further than the first place and the last, however far the pointer goes.
+    #[test]
+    fn a_dragged_tab_goes_no_further_than_the_ends() {
+        let mut app = harness::app();
+        let (moves, _, cx) = sorting(Vec::new(), true, &mut app);
+        let (kestrel, tessera, ferrous) = (at("Kestrel", cx), at("Tessera", cx), at("Ferrous", cx));
+        let (x, y) = (tessera.center().x, tessera.center().y);
+        down(x, y, cx);
+        moved(px(-500.), y, true, cx);
+        assert_eq!(at("Tessera", cx).left(), kestrel.left());
+        moved(px(2000.), y, true, cx);
+        // In the last place, and no further.
+        let landed = at("Tessera", cx);
+        assert!(landed.left() > tessera.left() && landed.right() <= ferrous.right());
+        up(px(2000.), y, cx);
+        // To the end: before nothing.
+        assert_eq!(*moves.borrow(), [("tessera".to_owned(), None)]);
+        assert_eq!(order(cx), ["Kestrel", "Halyard", "Ferrous", "Tessera"]);
+    }
+
+    /// Lets go where it was taken from without moving anything.
+    #[test]
+    fn a_tab_let_go_where_it_was_moves_nothing() {
+        let mut app = harness::app();
+        let (moves, _, cx) = sorting(Vec::new(), true, &mut app);
+        let halyard = at("Halyard", cx);
+        let (x, y) = (halyard.center().x, halyard.center().y);
+        down(x, y, cx);
+        moved(x + px(20.), y, true, cx);
+        assert_eq!(at("Halyard", cx).left(), halyard.left() + px(20.));
+        up(x + px(20.), y, cx);
+        assert!(moves.borrow().is_empty());
+        assert_eq!(order(cx), FOUR);
+    }
+
+    /// Takes a press that doesn't move as a click, which switches to the tab.
+    #[test]
+    fn a_press_that_does_not_move_is_a_click() {
+        let mut app = harness::app();
+        let (moves, selects, cx) = sorting(Vec::new(), true, &mut app);
+        let tessera = at("Tessera", cx);
+        let (x, y) = (tessera.center().x, tessera.center().y);
+        down(x, y, cx);
+        // Less than a few pixels: still a press.
+        moved(x + px(2.), y, true, cx);
+        assert_eq!(at("Tessera", cx).left(), tessera.left());
+        up(x + px(2.), y, cx);
+        assert_eq!(*selects.borrow(), [Some("tessera".to_owned())]);
+        assert!(moves.borrow().is_empty());
+    }
+
+    /// Doesn't take the click that ends a drag as a switch, though the next one is.
+    #[test]
+    fn the_click_that_ends_a_drag_is_not_a_switch() {
+        let mut app = harness::app();
+        let (_, selects, cx) = sorting(Vec::new(), true, &mut app);
+        let kestrel = at("Kestrel", cx);
+        let (x, y) = (kestrel.center().x, kestrel.center().y);
+        down(x, y, cx);
+        moved(x + px(20.), y, true, cx);
+        up(x + px(20.), y, cx);
+        assert!(selects.borrow().is_empty());
+        harness::frame(cx);
+        harness::click(point(x, y), cx);
+        assert_eq!(*selects.borrow(), [Some("kestrel".to_owned())]);
+    }
+
+    /// Puts the tab back on Escape, and the release after it moves nothing; another key does nothing to the drag.
+    #[test]
+    fn escape_puts_a_dragged_tab_back() {
+        let mut app = harness::app();
+        let (moves, _, cx) = sorting(Vec::new(), true, &mut app);
+        let (kestrel, tessera) = (at("Kestrel", cx), at("Tessera", cx));
+        let (x, y) = (kestrel.center().x, kestrel.center().y);
+        let by = tessera.center().x - kestrel.right() + px(4.);
+        down(x, y, cx);
+        moved(x + by, y, true, cx);
+        harness::keys("enter", cx);
+        assert_eq!(at("Kestrel", cx).left(), kestrel.left() + by);
+        harness::keys("escape", cx);
+        assert_eq!(at("Kestrel", cx).left(), kestrel.left());
+        up(x + by, y, cx);
+        assert!(moves.borrow().is_empty());
+        assert_eq!(order(cx), FOUR);
+    }
+
+    /// Takes a move with no button down as hover after a missed release, moving nothing.
+    #[test]
+    fn a_move_with_no_button_down_ends_a_missed_press() {
+        let mut app = harness::app();
+        let (moves, _, cx) = sorting(Vec::new(), true, &mut app);
+        let kestrel = at("Kestrel", cx);
+        let (x, y) = (kestrel.center().x, kestrel.center().y);
+        down(x, y, cx);
+        moved(x + px(250.), y, false, cx);
+        moved(x + px(280.), y, false, cx);
+        assert_eq!(at("Kestrel", cx).left(), kestrel.left());
+        up(x + px(280.), y, cx);
+        assert!(moves.borrow().is_empty());
+    }
+
+    /// Keeps every tab where it is without a way to reorder them.
+    #[test]
+    fn nothing_drags_without_a_way_to_reorder() {
+        let mut app = harness::app();
+        let (_, _, cx) = sorting(Vec::new(), false, &mut app);
+        let kestrel = at("Kestrel", cx);
+        let (x, y) = (kestrel.center().x, kestrel.center().y);
+        down(x, y, cx);
+        moved(x + px(250.), y, true, cx);
+        assert_eq!(at("Kestrel", cx).left(), kestrel.left());
+        up(x + px(250.), y, cx);
+        assert_eq!(order(cx), FOUR);
+    }
+
+    /// Keeps a project still being made at the end: it doesn't move, and nothing lands after it.
+    #[test]
+    fn a_project_still_being_made_stays_at_the_end() {
+        let mut app = harness::app();
+        let draft = ProjectTab {
+            fixed: true,
+            ..tab("draft", "Draft", false, 0)
+        };
+        let (moves, _, cx) = sorting(vec![draft], true, &mut app);
+        let (kestrel, tessera, ferrous, draft) = (
+            at("Kestrel", cx),
+            at("Tessera", cx),
+            at("Ferrous", cx),
+            at("Draft", cx),
+        );
+        let y = kestrel.center().y;
+        down(draft.center().x, y, cx);
+        moved(kestrel.center().x, y, true, cx);
+        assert_eq!(at("Draft", cx).left(), draft.left());
+        up(kestrel.center().x, y, cx);
+        // Ferrous, dragged onto the new one, stops at the last place before it: where it is.
+        down(ferrous.center().x, y, cx);
+        moved(draft.center().x, y, true, cx);
+        assert_eq!(at("Ferrous", cx).left(), ferrous.left());
+        assert_eq!(at("Draft", cx).left(), draft.left());
+        up(draft.center().x, y, cx);
+        // Tessera, dragged as far, lands in that last place, before the new one.
+        down(tessera.center().x, y, cx);
+        moved(draft.center().x, y, true, cx);
+        let landed = at("Tessera", cx);
+        assert!(landed.left() > tessera.left() && landed.right() <= ferrous.right());
+        up(draft.center().x, y, cx);
+        assert_eq!(
+            *moves.borrow(),
+            [("tessera".to_owned(), Some("draft".to_owned()))]
+        );
+        assert_eq!(
+            order(cx),
+            ["Kestrel", "Halyard", "Ferrous", "Tessera", "Draft"]
+        );
+    }
+
+    /// The bar in a window `width` wide, with nothing to reorder.
+    fn narrow(
+        tabs: Vec<ProjectTab>,
+        width: f32,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+        narrow_on(tabs, width, Rc::new(RefCell::new("kestrel".to_owned())))
+    }
+
+    /// The same, the tab with the window being whichever `current` names as it is drawn.
+    fn narrow_on(
+        tabs: Vec<ProjectTab>,
+        width: f32,
+        current: Rc<RefCell<String>>,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+        move |_, _| {
+            div()
+                .w(px(width))
+                .child(
+                    ProjectTabs::new(
+                        "tabs",
+                        ProjectTabsProps {
+                            tabs: tabs.clone(),
+                            current: Some(current.borrow().clone().into()),
+                            lights: Lights::None,
+                            ..ProjectTabsProps::default()
+                        },
+                    )
+                    .on_select(|_, _, _| {}),
+                )
+                .into_any_element()
+        }
+    }
+
+    /// Keeps the tab with the window in sight where more are open than fit, and offers every open project in a menu
+    /// once they scroll.
+    #[test]
+    fn keeps_the_tab_with_the_window_in_sight() {
+        let mut app = harness::app();
+        let mut many = four();
+        many.push(tab("ledger", "Ledger", false, 0));
+        many.push(tab("infra", "Infra", false, 0));
+        let current = Rc::new(RefCell::new("kestrel".to_owned()));
+        let cx = harness::open(&mut app, narrow_on(many, 300., current.clone()));
+        harness::frame(cx);
+        let list = |cx: &mut VisualTestContext| {
+            harness::nodes(cx)
+                .into_iter()
+                .rfind(|node| node.node.role() == Role::List)
+                .expect("the projects' tabs are a list")
+                .bounds
+        };
+        let shown = list(cx);
+        assert!(at("Kestrel", cx).left() >= shown.left());
+        assert!(at("Infra", cx).left() >= shown.right());
+        // More than fit: every open project is in a menu.
+        harness::node(cx, Role::Button, "All open projects");
+        *current.borrow_mut() = "infra".to_owned();
+        cx.update(|window, _| window.refresh());
+        harness::frame(cx);
+        harness::frame(cx);
+        harness::frame(cx);
+        let shown = list(cx);
+        let infra = at("Infra", cx);
+        assert!(infra.left() >= shown.left() && infra.right() <= shown.right());
+        *current.borrow_mut() = "kestrel".to_owned();
+        cx.update(|window, _| window.refresh());
+        harness::frame(cx);
+        harness::frame(cx);
+        harness::frame(cx);
+        let shown = list(cx);
+        let kestrel = at("Kestrel", cx);
+        assert!(kestrel.left() >= shown.left() && kestrel.right() <= shown.right());
+    }
+
+    /// Tabs that all fit offer no menu of them.
+    #[test]
+    fn tabs_that_all_fit_offer_no_menu() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, narrow(four(), 900.));
+        harness::frame(cx);
+        assert!(
+            harness::nodes(cx)
+                .iter()
+                .all(|node| node.node.label() != Some("All open projects"))
+        );
+    }
+
+    /// Where a tab starts, across the window.
+    fn left(name: &str, cx: &mut VisualTestContext) -> f32 {
+        harness::node(cx, Role::Button, name).bounds.left().into()
+    }
+
+    /// A wheel turned by `(x, y)` over the tabs.
+    fn wheel(x: f32, y: f32, cx: &mut VisualTestContext) {
+        let list = harness::nodes(cx)
+            .into_iter()
+            .rfind(|node| node.node.role() == Role::List)
+            .expect("the projects' tabs are a list");
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: list.bounds.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(x), px(y))),
+            ..Default::default()
+        });
+        harness::frame(cx);
+    }
+
+    /// Moves them across with a wheel that turns up and down, where more are open than fit.
+    #[test]
+    fn a_wheel_that_turns_up_and_down_moves_the_tabs_across() {
+        let mut app = harness::app();
+        let mut many = four();
+        many.push(tab("ledger", "Ledger", false, 0));
+        many.push(tab("infra", "Infra", false, 0));
+        let cx = harness::open(&mut app, narrow(many, 300.));
+        let before = left("Halyard", cx);
+        // Down: the tabs go 40 px towards the start, as `scrollLeft += deltaY`.
+        wheel(0., -40., cx);
+        assert_eq!(left("Halyard", cx), before - 40.);
+    }
+
+    /// Splits the window's buttons between its ends where the desktop does: one first, the other after what the bar
+    /// holds at its end.
+    #[test]
+    fn splits_the_windows_buttons_between_its_ends_where_the_desktop_does() {
+        use crate::window_buttons::{WindowButtonName, WindowButtonsLook, WindowControls};
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: Vec::new(),
+                    current: None,
+                    lights: Lights::Drawn,
+                    controls: Some(WindowControls {
+                        look: WindowButtonsLook::Kde,
+                        tone: None,
+                        start: vec![WindowButtonName::Close],
+                        end: vec![WindowButtonName::Maximize],
+                    }),
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(|_, _, _| {})
+            .on_close(|_, _, _| {})
+            .end(althar_kit::primitives::Button::new("gear", "Gear"))
+            .into_any_element()
+        });
+        let names: Vec<String> = harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert_eq!(names.first().map(String::as_str), Some("Close the window"));
+        assert_eq!(names[names.len() - 2..], ["Gear", "Maximize the window"]);
     }
 
     /// Draws the window's own buttons where the system draws none, and hands each press on.
