@@ -277,6 +277,14 @@ impl Shell {
             // A workspace elsewhere: Try again and Reconnect connect it again, as the person asks.
             Ask::TryAgain(workspace) => self.elsewhere.reconnect(&workspace),
             Ask::ShowBackup(_) => {}
+            // Back to this computer's window, which a workspace elsewhere took the place of.
+            Ask::GoBack(_) => {
+                if let Some(frame) = self.frame.borrow().clone() {
+                    frame.update(cx, |frame, cx| {
+                        frame.show(HERE, cx);
+                    });
+                }
+            }
         }
     }
 
@@ -340,8 +348,17 @@ impl Shell {
             let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
             let asked = self.clone();
             let home = Place::on(id.clone(), At::Home { chat: None });
+            let elsewhere = self.elsewhere.clone();
             view.update(cx, |view, cx| {
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
+                view.on_elsewhere(move |id| {
+                    elsewhere
+                        .controller()
+                        .list()
+                        .ok()?
+                        .into_iter()
+                        .find(|one| one.id == id)
+                });
                 view.go(home, cx);
             });
             frame.update(cx, |frame, cx| frame.park(id.clone(), view, cx));
