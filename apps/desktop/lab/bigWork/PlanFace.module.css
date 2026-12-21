@@ -1,0 +1,242 @@
+/* C: the run as its plan, in waves, and the branch it lands on. */
+.face {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 920px;
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 20px 28px 56px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.runFigure {
+  font-size: 12px;
+  color: var(--t-3);
+}
+
+.map {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(176px, 1fr)) minmax(240px, 1.25fr);
+  gap: 40px;
+  align-items: start;
+}
+.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.wire {
+  fill: none;
+  stroke: var(--line-3);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 3;
+  transition: opacity var(--fast) var(--ease-out);
+}
+.wireDone {
+  stroke: var(--track-done);
+  stroke-dasharray: none;
+  opacity: 0.55;
+}
+.wireLit {
+  stroke: var(--t-2);
+  opacity: 1;
+}
+.wireDim {
+  opacity: 0.25;
+}
+
+.column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.columnHead {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.columnWhat {
+  font-weight: 400;
+  color: var(--t-3);
+}
+
+.node {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift-card, var(--lift));
+  text-align: left;
+  font-size: 12px;
+  transition: opacity var(--fast) var(--ease-out);
+}
+.node:hover,
+.nodeLit {
+  box-shadow:
+    0 0 0 1px var(--line-3),
+    var(--lift);
+}
+.nodeDim {
+  opacity: 0.5;
+}
+.nodeYou {
+  background: var(--you-lane);
+  box-shadow: 0 0 0 1px var(--signal-line);
+}
+.nodeLanded {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.nodeLanded .nodeName {
+  color: var(--t-3);
+}
+.nodeWaiting {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--line-2);
+  border: 0;
+}
+.nodeHeld {
+  background: repeating-linear-gradient(135deg, var(--paper) 0 6px, var(--n-1) 6px 12px);
+}
+.nodeHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.nodeName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--t-1);
+}
+.nodeShare {
+  flex: none;
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+}
+.nodeLead {
+  display: flex;
+  min-width: 0;
+  padding-left: 20px;
+  color: var(--t-2);
+}
+.nodeLine {
+  padding-left: 20px;
+  color: var(--t-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nodeLineYou {
+  color: var(--signal-ink);
+}
+.nodeReady .nodeLine,
+.nodeLanding .nodeLine {
+  color: var(--ok-ink);
+}
+
+.helpers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--r);
+  box-shadow: 0 0 0 1px var(--line-2);
+  background: var(--n-1);
+}
+.helpersHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 4px;
+  font-size: 12px;
+  color: var(--t-2);
+}
+.helpersHead > svg {
+  color: var(--t-4);
+}
+.helper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 4px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12px;
+}
+.helper:hover {
+  background: var(--hover-faint);
+}
+.helper .nodeName {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.trunk .columnHead {
+  padding-left: 2px;
+}
+.landing {
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+.landed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--t-3);
+}
+.landedHead {
+  color: var(--t-2);
+  margin-bottom: 2px;
+}
+.landedItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.landedMore {
+  padding-left: 22px;
+  color: var(--t-4);
+}

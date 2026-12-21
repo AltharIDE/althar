@@ -1,0 +1,431 @@
+/* What every direction draws a task of the run with. */
+
+.mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  color: var(--t-3);
+}
+.markOk {
+  color: var(--ok);
+}
+.markDone {
+  color: var(--t-4);
+}
+.markYou {
+  color: var(--signal);
+}
+
+.lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.effort {
+  color: var(--t-3);
+}
+
+.where {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--t-2);
+  white-space: nowrap;
+}
+.where > svg {
+  flex: none;
+  color: var(--t-4);
+}
+.whereName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* the peek: a task opened in place */
+.peek {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  font-size: 13px;
+}
+.peekHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.peekTitle {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--t-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.word {
+  flex: none;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.wordYou {
+  color: var(--signal);
+}
+.wordOk {
+  color: var(--ok-ink);
+}
+.peekLine {
+  margin: 0;
+  color: var(--t-2);
+  line-height: 1.45;
+}
+.facts {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.facts dt {
+  color: var(--t-3);
+}
+.facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--t-1);
+}
+.factNote {
+  color: var(--t-3);
+}
+
+.said {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  list-style: none;
+  border-radius: var(--r);
+  background: var(--well);
+  font-size: 12px;
+}
+.said li {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: baseline;
+}
+.who {
+  color: var(--t-3);
+}
+.fromYou .who,
+.fromYou .saidText {
+  color: var(--signal-ink);
+}
+.saidText {
+  color: var(--t-2);
+  line-height: 1.4;
+}
+.saidAgo {
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+}
+.sending {
+  color: var(--t-3);
+}
+.fromAlthar .saidText {
+  color: var(--t-3);
+}
+
+.say {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.say > input {
+  flex: 1;
+  min-width: 0;
+}
+.sayCompact {
+  flex-wrap: wrap;
+}
+
+.asks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r);
+  background: var(--you-lane);
+}
+.question {
+  margin: 0;
+  color: var(--t-1);
+  line-height: 1.45;
+}
+.answers,
+.recover {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.peekFoot {
+  display: flex;
+  gap: 4px;
+  margin: 0 -8px -4px;
+}
+
+/* a plan's week */
+.week {
+  position: relative;
+  flex: none;
+  display: block;
+  width: 96px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--track);
+  overflow: hidden;
+}
+.weekUsed {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 99px;
+  background: var(--track-done);
+}
+.weekRun {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 99px;
+  background: var(--t-2);
+}
+.weekLow .weekRun {
+  background: var(--warm);
+}
+.weekOut .weekUsed,
+.weekOut .weekRun {
+  background: var(--danger);
+}
+
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+  font-size: 12px;
+}
+.usageStack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.plan {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.planName {
+  width: 42px;
+  color: var(--t-2);
+}
+.planFigure {
+  width: 32px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-1);
+}
+.planNote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--t-3);
+}
+.planNoteOut {
+  color: var(--danger);
+}
+
+/* while the week is out */
+.out {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  font-size: 13px;
+}
+.outHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.outMark {
+  color: var(--danger);
+}
+.outTitle {
+  font-weight: 600;
+  color: var(--t-1);
+}
+.outFacts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0 0 0 22px;
+  color: var(--t-2);
+  line-height: 1.45;
+}
+.outFacts b {
+  font-weight: 600;
+  color: var(--t-1);
+}
+.outActs,
+.landingActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 22px;
+}
+.outDone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  color: var(--ok-ink);
+}
+
+/* what lands next */
+.landing {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+.landingHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--t-2);
+}
+.build {
+  margin: -4px 0 0 21px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--t-3);
+}
+.buildFailed {
+  color: var(--danger);
+}
+.pr {
+  flex: none;
+  margin-left: auto;
+  color: var(--t-3);
+}
+.order {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.orderItem {
+  display: grid;
+  grid-template-columns: 16px 14px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+}
+.orderNumber {
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-size: 12px;
+}
+.orderTitle {
+  color: var(--t-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orderNote {
+  color: var(--t-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.landingActs {
+  padding-left: 0;
+}
+.orderCompact {
+  grid-template-columns: 16px 14px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  row-gap: 0;
+  padding: 3px 0;
+}
+.orderCompact .orderNote {
+  grid-column: 3;
+  white-space: normal;
+}
+
+/* how many stand where */
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.stripBar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+}
+.stripPart {
+  border-radius: 99px;
+  background: var(--track);
+}
+.fillYou {
+  background: var(--signal);
+}
+.fillOk {
+  background: var(--ok);
+}
+.fillLive {
+  background: var(--live);
+}
+.fillHeld {
+  background: var(--danger);
+  opacity: 0.6;
+}
+.fillDone {
+  background: var(--track-done);
+}
+.stripWords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: var(--t-2);
+}
+.stripWord {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}

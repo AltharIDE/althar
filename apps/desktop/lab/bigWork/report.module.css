@@ -1,0 +1,48 @@
+/* A task's report to its lead, or its lead's word to it, as a line of the thread. */
+.report {
+  display: grid;
+  grid-template-columns: 14px auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  margin: 2px 0;
+  border-radius: var(--r);
+  background: var(--n-1);
+  box-shadow: 0 0 0 1px var(--line);
+  font-size: 13px;
+}
+.report[data-kind='asks'],
+.report[data-kind='failed'] {
+  background: var(--you-lane);
+}
+.mark {
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  color: var(--t-3);
+}
+.report[data-kind='ready'] .mark {
+  color: var(--ok);
+}
+.head {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.from {
+  font-weight: 600;
+  color: var(--t-1);
+}
+.from:hover {
+  text-decoration: underline;
+}
+.says {
+  color: var(--t-3);
+  font-size: 12px;
+}
+.text {
+  min-width: 0;
+  color: var(--t-2);
+  line-height: 1.45;
+}

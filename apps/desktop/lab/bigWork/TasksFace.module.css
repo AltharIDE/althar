@@ -1,0 +1,185 @@
+/* A: the run's tasks, a face of the lead's task. */
+.face {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 32px 64px;
+}
+
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 32px;
+  align-items: end;
+}
+.headRun {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.count {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.groupHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.groupCount {
+  font-weight: 400;
+  color: var(--t-4);
+  font-variant-numeric: tabular-nums;
+}
+.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -18px;
+  color: inherit;
+  font: inherit;
+}
+.fold > svg {
+  color: var(--t-4);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.item {
+  border-radius: var(--r);
+}
+.itemOpen {
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+  margin: 4px 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: 14px minmax(160px, 1.25fr) 128px 168px minmax(0, 2fr) 40px 28px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--r);
+  text-align: left;
+  font-size: 13px;
+}
+.row:hover {
+  background: var(--hover-faint);
+}
+.itemOpen .row:hover {
+  background: none;
+}
+.title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.titleText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-1);
+}
+.helper {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--chip);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--t-3);
+}
+.whereCell,
+.leadCell {
+  display: flex;
+  min-width: 0;
+  font-size: 12px;
+}
+.line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t-3);
+  font-size: 12px;
+}
+.lineYou {
+  color: var(--signal-ink);
+}
+.share,
+.ago {
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+.ago {
+  color: var(--t-4);
+}
+.open {
+  padding: 4px 16px 16px 36px;
+  max-width: 720px;
+}
+/* the peek's head repeats the row's */
+.open > div > div:first-child {
+  display: none;
+}
+
+.landing {
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--lift);
+}
+
+@container (max-width: 860px) {
+  .row {
+    grid-template-columns: 14px minmax(140px, 1.3fr) 150px minmax(0, 1.6fr) 28px;
+  }
+  .whereCell,
+  .share {
+    display: none;
+  }
+  .head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .page {
+    padding: 20px 20px 48px;
+  }
+}
