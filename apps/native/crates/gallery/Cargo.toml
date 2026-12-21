@@ -55,7 +55,6 @@ chrome-wip-bar = ["chrome", "althar-kit-chrome/wip-bar"]
 chrome-wip-task = ["chrome", "althar-kit-chrome/wip-task"]
 chrome-wip-meters = ["chrome", "althar-kit-chrome/wip-meters"]
 chrome-wip-project = ["chrome", "althar-kit-chrome/wip-project"]
-chrome-wip-sheets = ["chrome", "althar-kit-chrome/wip-sheets"]
 chrome-wip-finder = ["chrome", "althar-kit-chrome/wip-finder"]
 setup = ["dep:althar-kit-setup", "reads"]
 screens = [
