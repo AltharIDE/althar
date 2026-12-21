@@ -7,3 +7,5 @@ pub mod ideas;
 pub mod model;
 pub mod needs;
 pub mod screen;
+#[cfg(feature = "views")]
+pub mod view;

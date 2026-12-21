@@ -5,7 +5,10 @@ pub mod arrived;
 pub mod cards;
 pub mod folds;
 pub mod lanes;
+pub mod model;
 pub mod needs;
 pub mod running_order;
 pub mod started;
+#[cfg(feature = "views")]
+pub mod view;
 pub mod work_actions;

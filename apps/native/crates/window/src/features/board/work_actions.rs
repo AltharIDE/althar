@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-use althar_client::{Failed, Workspace, command_id, refusal_of};
+use althar_client::{Failed, Press, Workspace, command_id, refusal_of};
 use althar_contract::{
     AbandonTaskPayload, AlwaysScope, AnswerPayload, AnswerPayloadDecision, AnswerStuckPayload,
     AnswerStuckPayloadAnswer, ApiError, BoardTask, Disposition, FixAfterMergePayload,
@@ -234,8 +234,8 @@ struct Inner {
 #[derive(Clone)]
 pub struct WorkActions(Rc<Inner>);
 
-/// What a command sends, given its id.
-type Act = Box<dyn FnOnce(String) -> BoxedLocal<Result<(), Failed>>>;
+/// A press as an action makes it, given what it shows: the command's id, and the press under way, shown already.
+type Act = Box<dyn FnOnce(Vec<Edit>) -> (String, BoxedLocal<Result<(), Failed>>)>;
 
 impl WorkActions {
     /// The actions on `workspace`, its merges the window's (`merges`), so a merge pressed anywhere shows here.
@@ -381,7 +381,6 @@ impl WorkActions {
             marks.error = None;
             marks.failed.remove(&task_id);
         });
-        let command = command_id();
         // One that moves its card shows it moved from the press, held over it in the store until what it caused
         // arrives.
         let edits = match to {
@@ -393,13 +392,7 @@ impl WorkActions {
                 })]
             }
         };
-        let sent = self.0.workspace.synced().press(
-            StorePress {
-                command_id: command.clone(),
-                edits,
-            },
-            act(command.clone()),
-        );
+        let (command, sent) = act(edits);
         async move {
             let went: Result<(), Failed> = async {
                 let mut lost = None;
@@ -454,16 +447,15 @@ impl WorkActions {
         .boxed_local()
     }
 
-    /// A command of the workspace's, as a press sends it: nothing of its answer is read.
+    /// A command of the workspace's, as a press sends it (`Workspace::press`): shown first, sent after.
     fn command<C>(&self, payload: impl FnOnce(String) -> C::Payload + 'static) -> Act
     where
         C: althar_contract::Call + 'static,
-        C::Success: 'static,
     {
         let workspace = self.0.workspace.clone();
-        Box::new(move |command_id| {
-            let call = workspace.calls().call::<C>(payload(command_id));
-            async move { call.await.map(|_| ()) }.boxed_local()
+        Box::new(move |edits| {
+            let press = Press::<C>::new(|command_id| payload(command_id.to_owned()), |_| edits);
+            (press.command_id().to_owned(), workspace.press(press))
         })
     }
 
@@ -665,8 +657,12 @@ impl WorkActions {
         let from = self.in_needs(&task.task_id);
         let act: Act = {
             let (this, task_id) = (this.clone(), task_id.clone());
-            Box::new(move |command_id| {
-                async move {
+            Box::new(move |edits| {
+                let command_id = command_id();
+                let workspace = this.0.workspace.clone();
+                let sending = command_id.clone();
+                let send = async move {
+                    let command_id = sending;
                     let calls = this.0.workspace.calls();
                     let send = |thread_id: String, body: String| {
                         calls.call::<calls::Send>(SendPayload {
@@ -764,7 +760,15 @@ impl WorkActions {
                     }
                     Ok(())
                 }
-                .boxed_local()
+                .boxed_local();
+                let sent = workspace.synced().press(
+                    StorePress {
+                        command_id: command_id.clone(),
+                        edits,
+                    },
+                    send,
+                );
+                (command_id, sent)
             })
         };
         let went = self.busy(Mark::Sending, &task_id, act, Action::Other, None);
