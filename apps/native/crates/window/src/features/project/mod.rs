@@ -9,8 +9,11 @@ pub mod drafting_card;
 pub mod first_connections_view;
 pub mod front;
 pub mod hidden_cards;
+pub mod model;
 pub mod rooms;
 pub mod runs_on;
 pub mod search;
 pub mod task_ask_of;
+#[cfg(feature = "views")]
+pub mod view;
 pub mod worker_placement;

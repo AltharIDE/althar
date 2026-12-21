@@ -1,0 +1,137 @@
+//! A project's board as its view model has it (`features/board/useBoard.ts`; the renderer's `board.test.tsx`, its cases
+//! of what the model reads and what the line's presses say).
+
+mod support;
+
+use std::rc::Rc;
+
+use althar_contract::{ErrorCode, ErrorCodeNotFound};
+use althar_store::sync::GATHER;
+use althar_store::testing::ChangeOptions;
+use althar_window::data::merges::Merges;
+use althar_window::features::board::arrived::Arrived;
+use althar_window::features::board::model::BoardModel;
+use althar_window::state::Saved;
+use serde_json::json;
+use support::{Opened, opened};
+
+fn none() -> ChangeOptions {
+    ChangeOptions::default()
+}
+
+fn idle(opened: &Opened) {
+    let mut quiet = 0;
+    for _ in 0..2_000 {
+        opened.runtime.run();
+        let busy = opened.workspace.synced().busy();
+        if busy.gathering {
+            quiet = 0;
+            opened.runtime.adjust(GATHER);
+        } else if !busy.reading && opened.fake.drained() {
+            quiet += 1;
+            if quiet >= 8 {
+                return;
+            }
+        } else {
+            quiet = 0;
+        }
+        opened.runtime.adjust(1);
+    }
+    panic!("the store never settled");
+}
+
+struct View {
+    opened: Opened,
+    model: BoardModel,
+    task: String,
+}
+
+fn view() -> View {
+    let opened = opened();
+    let project = opened.fake.add_project("kestrel", none());
+    let task = opened.fake.add_task(&project, "Add a retry", none());
+    opened.fake.deliver();
+    let model = BoardModel::new(
+        opened.workspace.clone(),
+        &project,
+        Merges::new(&opened.scope),
+        Rc::new(Arrived::new(Saved::in_memory())),
+        &opened.scope,
+    );
+    View {
+        opened,
+        model,
+        task,
+    }
+}
+
+impl View {
+    fn run(&self, went: futures_lite::future::BoxedLocal<bool>) -> Rc<std::cell::Cell<Option<bool>>> {
+        let said = Rc::new(std::cell::Cell::new(None));
+        let to = said.clone();
+        self.opened.scope.detach(async move { to.set(Some(went.await)) });
+        idle(&self.opened);
+        said
+    }
+}
+
+#[test]
+fn shows_nothing_before_its_cards_are_read_then_the_projects_work() {
+    let mut view = view();
+    // Unread is not empty: nothing shows until the board is read.
+    assert!(view.model.board().is_none());
+    view.model.set_shown(true);
+    idle(&view.opened);
+    view.model.refresh();
+    let board = view.model.board().unwrap_or_else(|| panic!("the board, read"));
+    let tasks: Vec<&str> = board.tasks.iter().map(|task| task.task_id.as_str()).collect();
+    assert_eq!(tasks, [view.task.as_str()]);
+    assert!(!view.model.more_settled());
+    assert_eq!(view.model.error(), None);
+    // The same board while the store's is: read once, not made again for each draw.
+    assert!(Rc::ptr_eq(
+        &board,
+        &view.model.board().unwrap_or_else(|| panic!("the board"))
+    ));
+}
+
+#[test]
+fn says_why_a_change_to_the_line_failed_on_the_line_until_the_next_is_pressed() {
+    let mut view = view();
+    view.model.set_shown(true);
+    idle(&view.opened);
+    view.opened
+        .calls
+        .refuse("MoveInLine", ErrorCode::NotFound(ErrorCodeNotFound::default()));
+    let went = view.run(view.model.move_in_line(&view.task, 0));
+    assert_eq!(went.get(), Some(false));
+    assert!(view.model.line_failed().is_some_and(|why| !why.is_empty()));
+    assert_eq!(
+        view.opened.calls.made_of("MoveInLine")[0]["to"],
+        json!(0)
+    );
+    // The next press of the line clears it, from the press.
+    view.opened.calls.accept("LineOldestFirst");
+    let _next = view.model.oldest_first();
+    assert_eq!(view.model.line_failed(), None);
+}
+
+#[test]
+fn starts_a_task_anyway_from_the_press_and_takes_it_back_quietly_where_nothing_of_it_waited() {
+    let mut view = view();
+    view.model.set_shown(true);
+    idle(&view.opened);
+    // Nothing of it waited any more: its press goes back, and nothing is said.
+    view.opened.calls.answer("StartAnyway", |_| Ok(json!(false)));
+    let went = view.run(view.model.start_anyway(&view.task));
+    assert_eq!(went.get(), Some(true));
+    assert_eq!(view.model.line_failed(), None);
+    assert!(view.opened.workspace.synced().snapshot().presses.is_empty());
+    // Refused, it says why on the line.
+    view.opened
+        .calls
+        .refuse("StartAnyway", ErrorCode::NotFound(ErrorCodeNotFound::default()));
+    let went = view.run(view.model.start_anyway(&view.task));
+    assert_eq!(went.get(), Some(false));
+    assert!(view.model.line_failed().is_some());
+}
