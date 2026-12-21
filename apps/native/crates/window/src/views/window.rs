@@ -707,8 +707,10 @@ impl WindowView {
             places.push((project_id.to_owned(), tab.clone()));
         }
         let props = ProjectTabsProps {
-            home: home_on,
-            current: asked.project_id().map(|id| id.to_owned().into()),
+            // The home's tab has the window where no project's does.
+            current: (!home_on)
+                .then(|| asked.project_id().map(|id| id.to_owned().into()))
+                .flatten(),
             tabs,
             ..ProjectTabsProps::default()
         };
