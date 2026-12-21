@@ -2,6 +2,10 @@
 //! runtime serves it, with answers made of the contract's schemas (apps/native/scripts/contractServer.ts). Where Bun
 //! isn't here to run it, these fail, unless ALTHAR_CONTRACT_WITHOUT_BUN says to go without.
 
+// Over the server's Unix socket: not on Windows, where a profile's socket is a named pipe this client doesn't open yet
+// (transport/local.rs).
+#![cfg(unix)]
+
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
