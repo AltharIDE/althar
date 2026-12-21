@@ -158,6 +158,22 @@ mod tests {
         .unwrap();
         assert_eq!(where_of(&found), "src/refund/limit.ts");
     }
+
+    #[test]
+    fn names_a_file_with_its_lines_and_several_by_their_name() {
+        let found: FoundCode = serde_json::from_str(
+            r#"{ "kind": "file", "name": "src/a.ts:22-33", "path": "src/a.ts", "byName": false,
+                 "bytes": 1, "lines": 40, "content": "text", "changed": null, "since": null,
+                 "line": 22, "end": 33 }"#,
+        )
+        .unwrap();
+        assert_eq!(where_of(&found), "src/a.ts:22–33");
+        let several: FoundCode = serde_json::from_str(
+            r#"{ "kind": "several", "name": "model.ts", "paths": ["a/model.ts", "b/model.ts"] }"#,
+        )
+        .unwrap();
+        assert_eq!(where_of(&several), "model.ts");
+    }
 }
 
 /// [`code_ref`] as a part of its own, for a line of words that is drawn without the window at hand.

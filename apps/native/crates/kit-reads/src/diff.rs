@@ -941,4 +941,305 @@ mod tests {
             ]
         );
     }
+
+    fn hunk(text: &str) -> DiffLine {
+        DiffLine::Hunk { text: text.into() }
+    }
+
+    fn rows_of(lines: &[DiffLine], keep: usize) -> Vec<Row> {
+        folded(lines, keep, &BTreeSet::new(), &BTreeSet::new())
+    }
+
+    #[test]
+    fn reads_every_kind_of_line_from_json() {
+        let lines: Vec<DiffLine> = serde_json::from_str(
+            r#"[{ "kind": "hunk", "text": "@@ -1 +1 @@" },
+                { "kind": "context", "old": 1, "new": 1, "text": "c" },
+                { "kind": "removed", "old": 2, "text": "r" }]"#,
+        )
+        .unwrap();
+        assert_eq!(lines[0], hunk("@@ -1 +1 @@"));
+        assert_eq!(lines[1], context(1, 1).with_text("c"));
+        // a removed line without `changed` has none
+        assert_eq!(
+            lines[2],
+            DiffLine::Removed {
+                old: 2,
+                text: "r".into(),
+                changed: Vec::new()
+            }
+        );
+    }
+
+    trait WithText {
+        fn with_text(self, text: &str) -> Self;
+    }
+
+    impl WithText for DiffLine {
+        fn with_text(self, text: &str) -> Self {
+            match self {
+                DiffLine::Context { old, new, .. } => DiffLine::Context {
+                    old,
+                    new,
+                    text: text.into(),
+                },
+                other => other,
+            }
+        }
+    }
+
+    #[test]
+    fn marks_where_lines_are_skipped_with_the_function_git_names_and_drops_a_header_opening_the_file()
+     {
+        let lines = vec![
+            hunk("@@ -1,2 +1,2 @@"),
+            context(1, 1),
+            removed(2),
+            added(2),
+            hunk("@@ -40,3 +40,3 @@ function checkout() {"),
+            context(40, 40),
+        ];
+        assert_eq!(
+            rows_of(&lines, 3),
+            vec![
+                Row::Line { at: 1 },
+                Row::Line { at: 2 },
+                Row::Line { at: 3 },
+                Row::Gap {
+                    at: 4,
+                    place: "function checkout() {".into()
+                },
+                Row::Line { at: 5 },
+            ]
+        );
+    }
+
+    #[test]
+    fn marks_a_gap_before_the_first_hunk_past_the_top_and_reads_an_unparsable_header_as_from_the_top()
+     {
+        let lines = vec![hunk("@@ -12,3 +12,4 @@"), context(12, 12)];
+        assert_eq!(
+            rows_of(&lines, 3),
+            vec![
+                Row::Gap {
+                    at: 0,
+                    place: String::new()
+                },
+                Row::Line { at: 1 }
+            ]
+        );
+        let lines = vec![hunk("Binary files differ"), context(1, 1)];
+        assert_eq!(rows_of(&lines, 3), vec![Row::Line { at: 1 }]);
+    }
+
+    fn whole_file() -> Vec<DiffLine> {
+        let mut lines: Vec<DiffLine> = (1..=6).map(|n| context(n, n)).collect();
+        lines.push(DiffLine::Added {
+            new: 7,
+            text: "const retries = 3".into(),
+            changed: vec![String::new(), "retries".into(), "3".into()],
+        });
+        lines.extend((8..=13).map(|n| context(n - 1, n)));
+        lines
+    }
+
+    #[test]
+    fn folds_the_unchanged_lines_but_those_beside_a_change_and_opens_a_fold_in_place() {
+        let lines = whole_file();
+        let mut expected = vec![Row::Fold { at: 0, count: 4 }];
+        expected.extend((4..=8).map(|at| Row::Line { at }));
+        expected.push(Row::Fold { at: 9, count: 4 });
+        assert_eq!(rows_of(&lines, 2), expected);
+        // opening the second fold shows its four lines and leaves the first
+        let rows = folded(&lines, 2, &BTreeSet::from([9]), &BTreeSet::new());
+        let tail: Vec<Row> = (9..=12).map(|at| Row::Line { at }).collect();
+        assert_eq!(rows[rows.len() - 4..], tail[..]);
+        assert_eq!(rows[0], Row::Fold { at: 0, count: 4 });
+    }
+
+    #[test]
+    fn marks_every_changed_stretch_in_a_line_passing_over_an_empty_one() {
+        let changed = ["".to_owned(), "retries".to_owned(), "3".to_owned()];
+        let marked: Vec<String> = paint("const retries = 3", None, &changed)
+            .into_iter()
+            .filter(|piece| piece.marked)
+            .map(|piece| piece.stretches.iter().map(|s| s.text.as_str()).collect())
+            .collect();
+        assert_eq!(marked, vec!["retries", "3"]);
+    }
+
+    fn notes_file() -> Vec<DiffLine> {
+        let mut lines = vec![hunk("@@ -1,20 +1,20 @@")];
+        lines.extend((1..=9).map(|n| context(n, n)));
+        lines.push(DiffLine::Removed {
+            old: 10,
+            text: "gone ten".into(),
+            changed: Vec::new(),
+        });
+        lines.extend((10..=19).map(|n| context(n + 1, n)));
+        lines
+    }
+
+    #[test]
+    fn keeps_the_line_a_note_is_about_out_of_the_folds_with_the_lines_beside_it() {
+        let lines = notes_file();
+        let at = note_at(&lines, 4, false);
+        let rows = folded(&lines, 1, &BTreeSet::new(), &BTreeSet::from([at]));
+        assert_eq!(
+            rows,
+            vec![
+                Row::Fold { at: 1, count: 2 },
+                Row::Line { at: 3 },
+                Row::Line { at: 4 },
+                Row::Line { at: 5 },
+                Row::Fold { at: 6, count: 3 },
+                Row::Line { at: 9 },
+                Row::Line { at: 10 },
+                Row::Line { at: 11 },
+                Row::Fold { at: 12, count: 9 },
+            ]
+        );
+    }
+
+    #[test]
+    fn puts_a_note_under_the_line_before_where_the_line_is_not_in_the_new_file() {
+        let lines = notes_file();
+        assert_eq!(note_at(&lines, 19, false), 20);
+        assert_eq!(note_at(&lines, 40, false), 20);
+        assert_eq!(note_at(&lines, 10, false), 11);
+        assert_eq!(note_at(&[removed(1)], 1, false), 0);
+    }
+
+    #[test]
+    fn holds_each_side_with_where_each_line_is_in_them() {
+        let lines = vec![
+            context(1, 1).with_text("one"),
+            DiffLine::Removed {
+                old: 2,
+                text: "two".into(),
+                changed: Vec::new(),
+            },
+            DiffLine::Added {
+                new: 2,
+                text: "deux".into(),
+                changed: Vec::new(),
+            },
+            DiffLine::Added {
+                new: 3,
+                text: "zwei".into(),
+                changed: Vec::new(),
+            },
+            context(3, 4).with_text("three"),
+        ];
+        let sides = sides_of(&lines);
+        assert_eq!(sides.old, "one\ntwo\nthree");
+        assert_eq!(sides.new, "one\ndeux\nzwei\nthree");
+        assert_eq!(sides.old_at, vec![Some(0), Some(1), None, None, Some(2)]);
+        assert_eq!(sides.new_at, vec![Some(0), None, Some(1), Some(2), Some(3)]);
+    }
+
+    #[test]
+    fn runs_the_hunks_together_on_each_side_leaving_their_headers_out() {
+        let lines = vec![
+            hunk("@@ -1,2 +1,2 @@"),
+            context(1, 1).with_text("a"),
+            DiffLine::Removed {
+                old: 2,
+                text: "b".into(),
+                changed: Vec::new(),
+            },
+            DiffLine::Added {
+                new: 2,
+                text: "B".into(),
+                changed: Vec::new(),
+            },
+            hunk("@@ -40,2 +40,2 @@ function far() {"),
+            context(40, 40).with_text("y"),
+            DiffLine::Added {
+                new: 41,
+                text: "z".into(),
+                changed: Vec::new(),
+            },
+        ];
+        let sides = sides_of(&lines);
+        assert_eq!(sides.old, "a\nb\ny");
+        assert_eq!(sides.new, "a\nB\ny\nz");
+        assert_eq!(
+            sides.old_at,
+            vec![None, Some(0), Some(1), None, None, Some(2), None]
+        );
+        assert_eq!(
+            sides.new_at,
+            vec![None, Some(0), None, Some(1), None, Some(2), Some(3)]
+        );
+    }
+
+    #[test]
+    fn leaves_a_side_that_has_no_lines_empty() {
+        let only = |new: u32, text: &str| DiffLine::Added {
+            new,
+            text: text.into(),
+            changed: Vec::new(),
+        };
+        let sides = sides_of(&[only(1, "only"), only(2, "added")]);
+        assert_eq!(sides.old, "");
+        assert_eq!(sides.new, "only\nadded");
+        assert_eq!(sides.old_at, vec![None, None]);
+    }
+
+    #[test]
+    fn marks_the_changed_words_over_their_colours_a_mark_holding_whole_pieces() {
+        use althar_kit::code::{Ink, Style};
+        let keyword = Style {
+            ink: Some(Ink::Keyword),
+            ..Style::PLAIN
+        };
+        let string = Style {
+            ink: Some(Ink::String),
+            ..Style::PLAIN
+        };
+        let runs = [
+            Run {
+                end: 5,
+                style: keyword,
+            },
+            Run {
+                end: 10,
+                style: Style::PLAIN,
+            },
+            Run {
+                end: 15,
+                style: string,
+            },
+        ];
+        let painted = paint("const a = \"one\"", Some(&runs), &["\"one\"".into()]);
+        let marked: Vec<_> = painted.iter().filter(|p| p.marked).collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(
+            marked[0].stretches,
+            vec![Stretch {
+                text: "\"one\"".into(),
+                style: string
+            }]
+        );
+        // the colours and the text itself stay as they were
+        let text: String = painted
+            .iter()
+            .flat_map(|p| p.stretches.iter().map(|s| s.text.as_str()))
+            .collect();
+        assert_eq!(text, "const a = \"one\"");
+        // a mark that cuts a token cuts its stretch in pieces of the same style
+        let runs = [Run {
+            end: 5,
+            style: keyword,
+        }];
+        let painted = paint("a b a", Some(&runs), &["b".into()]);
+        assert_eq!(painted.len(), 3);
+        assert!(
+            painted
+                .iter()
+                .flat_map(|p| &p.stretches)
+                .all(|s| s.style == keyword)
+        );
+    }
 }
