@@ -743,15 +743,16 @@ impl WindowView {
                 }
                 _ => None,
             };
-            let ask = |what: fn(String) -> Ask| -> crate::features::workspaces::opening_view::Asked {
-                let asks = self.asks.clone();
-                let id = id.clone();
-                Box::new(move |_, cx| {
-                    if let Some(asks) = &asks {
-                        asks(what(id.clone()), cx);
-                    }
-                })
-            };
+            let ask =
+                |what: fn(String) -> Ask| -> crate::features::workspaces::opening_view::Asked {
+                    let asks = self.asks.clone();
+                    let id = id.clone();
+                    Box::new(move |_, cx| {
+                        if let Some(asks) = &asks {
+                            asks(what(id.clone()), cx);
+                        }
+                    })
+                };
             return Some(
                 crate::features::workspaces::opening_view::workspace_opening(
                     &saved,
