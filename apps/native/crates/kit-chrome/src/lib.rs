@@ -17,12 +17,9 @@ pub mod link_refused;
 pub mod load_meter;
 pub mod offline;
 pub mod pane_layout;
-#[cfg(feature = "wip-meters")]
 pub mod plan_gauge;
-#[cfg(feature = "wip-project")]
 pub mod project_header;
 pub mod project_switcher;
-#[cfg(feature = "wip-project")]
 pub mod project_tabs;
 pub mod quit_work;
 pub mod reach_line;

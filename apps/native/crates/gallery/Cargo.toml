@@ -51,8 +51,6 @@ outputs = ["dep:althar-kit-outputs", "reads"]
 browser = ["dep:althar-kit-browser"]
 chrome = ["dep:althar-kit-chrome"]
 # The chrome area's modules still being written, each group behind its switch (crates/kit/PORTING.md, "Rules").
-chrome-wip-meters = ["chrome", "althar-kit-chrome/wip-meters"]
-chrome-wip-project = ["chrome", "althar-kit-chrome/wip-project"]
 chrome-wip-finder = ["chrome", "althar-kit-chrome/wip-finder"]
 setup = ["dep:althar-kit-setup", "reads"]
 screens = [
