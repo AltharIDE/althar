@@ -74,6 +74,8 @@ pub struct StepTrack {
     status: TaskStatus,
     labels: bool,
     fresh: bool,
+    /// The classes a part made of it gives its root, as `className` does (TaskHeader's `.track`).
+    classes: Vec<(&'static Module, &'static str)>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -86,11 +88,19 @@ impl StepTrack {
             status: TaskStatus::Running,
             labels: false,
             fresh: false,
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
 
     /// Where the task stands: it colours the step it is on. Running unless told.
+    /// A class of the module of a part made of it, as a `className` it is given: its rules reach the track's own
+    /// parts (`.track i`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> StepTrack {
+        self.classes.push((module, class));
+        self
+    }
+
     pub fn status(mut self, status: TaskStatus) -> StepTrack {
         self.status = status;
         self
@@ -116,7 +126,7 @@ impl Styled for StepTrack {
 }
 
 impl RenderOnce for StepTrack {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
         let words = &althar_words::words().kit.primitives.step_track;
         let reduced = cx.reduce_motion();
@@ -204,11 +214,14 @@ impl RenderOnce for StepTrack {
                                 linear_color_stop(white(0.5), 0.),
                                 linear_color_stop(white(0.), 1.),
                             )))
+                            // Sampled as the web samples `::after`, which has no box: by its own move, from
+                            // `translateX(-110%)`, where its round starts.
                             .looping_part(
                                 "now i::after",
                                 Looped {
                                     pseudo: true,
                                     opacity: Some(1.),
+                                    shift: Some((shift + 1.1, 0.)),
                                     ..Looped::default()
                                 },
                             ),
@@ -237,7 +250,8 @@ impl RenderOnce for StepTrack {
                     el(&STYLES, "name")
                         .tag("span")
                         .text(step.label.clone())
-                        .inline(VisuallyHidden::new(format!(", {state_words}"))),
+                        // Placed absolutely, so out of the name's line: it stays where the name is cut short.
+                        .element(VisuallyHidden::new(format!(", {state_words}"))),
                 )
             } else {
                 item.element(VisuallyHidden::new(format!(
@@ -246,9 +260,15 @@ impl RenderOnce for StepTrack {
                 )))
             }
         });
+        let classes = std::mem::take(&mut self.classes);
         el(&STYLES, "track")
             .tag("ol")
             .when(self.fresh, |track| track.class(&STYLES, "fresh"))
+            .map(|track| {
+                classes
+                    .into_iter()
+                    .fold(track, |track, (module, class)| track.class(module, class))
+            })
             .attr("data-status", status.as_str())
             // `grid-template-columns: repeat(var(--n), minmax(0, 1fr))`, which the engine can't read a `var()` count
             // of: the count written out.
@@ -408,6 +428,61 @@ fn signed_area(points: &[Point<f32>]) -> f32 {
 mod tests {
     use super::track_of;
     use crate::foundations::TrackStep;
+
+    /// `FinishingAStep`'s play: once Implement is finished its step reads "Implement, done" and Review's "Review,
+    /// now". Where it stands is said in words hidden from the eye, and whole, though the name they follow is cut
+    /// with "…" where it is too long for its step.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_step_says_where_it_stands_in_hidden_words() {
+        use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
+
+        use super::StepTrack;
+        use crate::primitives::harness::{app, frame, open};
+
+        const STEPS: [&str; 5] = ["Triage", "Implement", "Review", "Verify", "Draft PR"];
+        let read = |labels: bool, width: f32| {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                div()
+                    .w(px(width))
+                    .child(StepTrack::new("track", track_of(&STEPS, 2, 2, false)).labels(labels))
+                    .into_any_element()
+            });
+            cx.update(|window, _| window.keep_painted_text(true));
+            frame(cx);
+            cx.update(|window, _| {
+                crate::observe::painted_text(window)
+                    .into_iter()
+                    .map(|line| line.text.to_string())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let state = &althar_words::words().kit.primitives.step_track.state;
+        let said = [state.done, state.now, state.next].map(|state| format!(", {state}"));
+        let labelled = read(true, 400.);
+        for words in ["Implement", "Review", "Verify"].map(String::from) {
+            assert!(labelled.contains(&words), "{labelled:?}");
+        }
+        for words in &said {
+            assert!(labelled.contains(words), "{labelled:?}");
+        }
+        // Too narrow for its names: they are cut, and what is hidden after them isn't.
+        let narrow = read(true, 120.);
+        assert!(narrow.iter().any(|line| line.ends_with('…')), "{narrow:?}");
+        for words in &said {
+            assert!(narrow.contains(words), "{narrow:?}");
+        }
+        // Without labels the names are read out with it, not shown.
+        let bare = read(false, 400.);
+        for (name, state) in [
+            ("Implement", state.done),
+            ("Review", state.now),
+            ("Verify", state.next),
+        ] {
+            assert!(bare.contains(&format!("{name}, {state}")), "{bare:?}");
+        }
+    }
 
     #[test]
     fn a_track_stands_where_the_task_is_and_has_been() {
