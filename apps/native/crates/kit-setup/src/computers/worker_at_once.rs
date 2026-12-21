@@ -1,0 +1,421 @@
+//! `setup/Computers/Computers`' worker's Agents at once: the workspace's own `AgentsAtOnce` (`setup/Preferences`) said of
+//! one worker. The web's takes its words as a prop (`text={t.atOnce(worker.name)}`); the native one has the workspace's
+//! alone, so it is drawn again here on the same module with the worker's note and mark, the title and the reset the
+//! workspace's own. The rest of it is that component's, line for line.
+
+use std::{cell::Cell, rc::Rc};
+
+use althar_kit::{
+    control::{Pointer, focus_handle},
+    css::{El, el},
+    forced::{self, Kind},
+    foundations::{Icon, IconName, device::device},
+    observe::Observe as _,
+    primitives::{LinkButton, fewer_words},
+};
+use althar_words::{
+    args::{Machine, WorkerAtOnce as ArgAtOnce},
+    types::KitSetupComputersAtOnceAnswer,
+    words,
+};
+use gpui_kit::{
+    AnyElement, App, Bounds, DispatchPhase, ElementId, InteractiveElement as _, IntoElement,
+    KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    prelude::FluentBuilder as _,
+};
+
+use crate::{
+    AgentsAtOnceProps, SettingRow, SettingRows,
+    preferences::STYLES,
+    said::{Bit, Said},
+    setting_parts::in_settings_page,
+};
+
+type Change = Rc<dyn Fn(Option<u32>, &mut Window, &mut App)>;
+
+/// What the slider keeps: the number the thumb is held on, how many times it clicked into the default, and where its
+/// track was drawn.
+#[derive(Default)]
+struct Kept {
+    held: Option<u32>,
+    clicks: u32,
+    track: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+/// How many tasks' agents work at once on this machine, and why: a stepped track from one to the most, the default
+/// from its memory and cores marked on it. The thumb clicks into the default as it passes; past it the track, the
+/// number and the row's glyph warm, and the glyph breathes faster, the further it goes. A drag goes out once it is let
+/// go. Of what runs now it says only that fewer may work for a while, and why, while that is so.
+#[derive(IntoElement)]
+pub struct WorkerAtOnce {
+    id: ElementId,
+    props: AgentsAtOnceProps,
+    on_change: Option<Change>,
+    answer: KitSetupComputersAtOnceAnswer,
+}
+
+impl WorkerAtOnce {
+    pub fn new(
+        id: impl Into<ElementId>,
+        props: AgentsAtOnceProps,
+        answer: KitSetupComputersAtOnceAnswer,
+    ) -> WorkerAtOnce {
+        WorkerAtOnce {
+            id: id.into(),
+            props,
+            on_change: None,
+            answer,
+        }
+    }
+
+    /// A number of their own; `None` goes back to the default, as does the default's own number.
+    pub fn on_change(
+        mut self,
+        on: impl Fn(Option<u32>, &mut Window, &mut App) + 'static,
+    ) -> WorkerAtOnce {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+}
+
+/// A number as JavaScript writes it into a style: the shortest that reads back the same.
+fn js(number: f64) -> String {
+    format!("{number}")
+}
+
+impl WorkerAtOnce {
+    fn row(self, window: &mut Window, cx: &mut App) -> SettingRow {
+        let t = words().kit.setup.agents_at_once(device().this);
+        let id = self.id;
+        let AgentsAtOnceProps {
+            count,
+            own: kept_own,
+            machine,
+            most,
+            fewer,
+            compact,
+            disabled,
+        } = self.props;
+        let on_change = self.on_change;
+        let answer = self.answer;
+        let kept = window.use_keyed_state((id.clone(), "slider"), cx, |_, _| Kept::default());
+        let (held, clicks, track) = {
+            let kept = kept.read(cx);
+            (kept.held, kept.clicks, kept.track.clone())
+        };
+        let n = held.unwrap_or(count);
+        let own = match held {
+            None => kept_own.unwrap_or(n != machine.count),
+            Some(_) => n != machine.count,
+        };
+        let heat = (f64::from(n) - f64::from(machine.count))
+            / f64::from(most.saturating_sub(machine.count).max(1));
+        let heat = heat.clamp(0., 1.);
+        let words_machine = Machine {
+            count: f64::from(machine.count),
+            memory: machine.memory,
+            cores: machine.cores,
+        };
+        // At the number, not while the thumb is held: fewer for now, where it is fewer than this number.
+        let now = fewer
+            .filter(|fewer| held.is_none() && fewer.at_once < count)
+            .map(|fewer| fewer_words(fewer.at_once, fewer.why));
+        let at = move |v: u32| {
+            format!(
+                "{}%",
+                js((f64::from(v) - 1.) / f64::from(most.saturating_sub(1).max(1)) * 100.)
+            )
+        };
+        let clamp = move |v: i64| v.clamp(1, i64::from(most)) as u32;
+        // The thumb clicks as it comes into the default from another number.
+        let show = {
+            let kept = kept.clone();
+            move |next: u32, n: u32, cx: &mut App| {
+                if next == machine.count && n != machine.count {
+                    kept.update(cx, |kept, _| kept.clicks += 1);
+                }
+            }
+        };
+        let send = {
+            let on_change = on_change.clone();
+            move |next: u32, window: &mut Window, cx: &mut App| {
+                if (next != count || (next == machine.count && kept_own == Some(true)))
+                    && let Some(on) = &on_change
+                {
+                    on((next != machine.count).then_some(next), window, cx);
+                }
+            }
+        };
+        let from = {
+            let track = track.clone();
+            move |x: Pixels, n: u32| {
+                let Some(bounds) = track
+                    .get()
+                    .filter(|bounds| bounds.size.width > Pixels::ZERO)
+                else {
+                    return n;
+                };
+                let raw = 1.
+                    + f64::from(f32::from(x - bounds.origin.x) / f32::from(bounds.size.width))
+                        * f64::from(most.saturating_sub(1));
+                // The default pulls the thumb in as it passes.
+                if (raw - f64::from(machine.count)).abs() < 0.6 {
+                    return machine.count;
+                }
+                clamp(raw.round() as i64)
+            }
+        };
+        let hold = {
+            let (kept, show) = (kept.clone(), show.clone());
+            move |next: u32, cx: &mut App| {
+                let n = kept.read(cx).held.unwrap_or(count);
+                show(next, n, cx);
+                kept.update(cx, |kept, cx| {
+                    kept.held = Some(next);
+                    cx.notify();
+                });
+            }
+        };
+
+        let heat_style = js(heat);
+        let said = now.unwrap_or_else(|| match compact {
+            true => t.short.clone(),
+            false => answer.note(f64::from(n), &words_machine),
+        });
+        let note = match own && held.is_none() && !disabled {
+            false => Said::Words(said.into()),
+            true => {
+                let (show, on_change) = (show.clone(), on_change.clone());
+                Said::Line(vec![
+                    Bit::Words(format!("{said} ").into()),
+                    Bit::Inline(
+                        el(&STYLES, "reset")
+                            .tag("button")
+                            .styling(
+                                LinkButton::new((id.clone(), "reset"), t.reset.clone()).on_click(
+                                    move |_, window, cx| {
+                                        show(machine.count, n, cx);
+                                        if let Some(on) = &on_change {
+                                            on(None, window, cx);
+                                        }
+                                    },
+                                ),
+                            )
+                            .into_any_element(),
+                    ),
+                ])
+            }
+        };
+
+        // The fill's gradient and the thumb's edge mix their colours by the heat, in `calc()`s of `var(--heat)` the
+        // kit's CSS doesn't work out inside a gradient's stop or a border's colour: they are worked out here, from the
+        // module's own formulas, and given as each element's own style.
+        let fill = match heat > 0. {
+            false => "var(--ink-fill)".to_owned(),
+            true => format!(
+                "linear-gradient(90deg, var(--ink-fill) 0%, var(--ink-fill) {}%, color-mix(in srgb, var(--warm) {}%, var(--danger)) 100%)",
+                js(100. - heat * 100.),
+                js(45. + heat * 55.),
+            ),
+        };
+        let edge = match heat > 0. {
+            false => "1px solid var(--line-3)".to_owned(),
+            true => format!(
+                "1px solid color-mix(in srgb, var(--warm) {}%, var(--line-3))",
+                js(heat * 100.)
+            ),
+        };
+        let track_id: ElementId = (id.clone(), "track").into();
+        let focus = focus_handle(&track_id, window, cx);
+        let pointer = Pointer::read(
+            &track_id,
+            &focus,
+            forced::take(Kind::new("div").role("slider")),
+            window,
+            cx,
+        );
+        // Follows the pointer while the thumb is held, wherever it goes, and lets go where the button does.
+        let follow = {
+            let (kept, hold, from, send, track) = (
+                kept.clone(),
+                hold.clone(),
+                from.clone(),
+                send.clone(),
+                track.clone(),
+            );
+            canvas(
+                move |bounds, _, _| track.set(Some(bounds)),
+                move |_, _, window, _| {
+                    let (moving, hold, from) = (kept.clone(), hold.clone(), from.clone());
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        if let Some(held) = moving.read(cx).held {
+                            hold(from(event.position.x, held), cx);
+                        }
+                    });
+                    let (ending, send) = (kept.clone(), send.clone());
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                            return;
+                        }
+                        let Some(held) = ending.read(cx).held else {
+                            return;
+                        };
+                        ending.update(cx, |kept, cx| {
+                            kept.held = None;
+                            cx.notify();
+                        });
+                        send(held, window, cx);
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+        };
+        let mut host = div()
+            .id(track_id.clone())
+            .role(Role::Slider)
+            .aria_label(t.title.clone())
+            .aria_min_numeric_value(1.)
+            .aria_max_numeric_value(f64::from(most))
+            // Its value is its number, as Chromium's tree gives a slider's; what the web says of it beside
+            // (`aria-valuetext`: the number and that it is the default) has no place of its own in AccessKit's node.
+            .aria_numeric_value(f64::from(n));
+        if !disabled {
+            let (press_hold, press_from) = (hold.clone(), from.clone());
+            let (key_kept, key_show, key_send) = (kept.clone(), show.clone(), send.clone());
+            host = host
+                .track_focus(&focus.clone().tab_stop(true))
+                .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                    press_hold(press_from(event.position.x, n), cx);
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let n = i64::from(key_kept.read(cx).held.unwrap_or(count));
+                    let next = match event.keystroke.key.as_str() {
+                        "right" | "up" => n + 1,
+                        "left" | "down" => n - 1,
+                        "home" => 1,
+                        "end" => i64::from(most),
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    let next = clamp(next);
+                    key_show(next, n as u32, cx);
+                    key_send(next, window, cx);
+                    window.refresh();
+                });
+        }
+        let mut track = el(&STYLES, "track")
+            .attr("role", "slider")
+            .when(disabled, |track| {
+                track
+                    .attr("aria-disabled", "true")
+                    .attr("data-disabled", "")
+            })
+            .id(track_id)
+            .pointer(pointer)
+            .on(host)
+            .finish(|track| track.observe().into_any_element())
+            .child(
+                el(&STYLES, "rail").child(
+                    el(&STYLES, "fill")
+                        .style("width", at(n))
+                        .style("background", fill),
+                ),
+            );
+        if compact {
+            track = track.child(
+                el(&STYLES, "steps")
+                    .tag("span")
+                    .attr("aria-hidden", "true")
+                    .children((1..=most).map(|step| {
+                        el(&STYLES, "step")
+                            .tag("i")
+                            .when(step <= n, |one| one.class(&STYLES, "stepIn"))
+                            .style("left", at(step))
+                    })),
+            );
+        }
+        track = track
+            .child(
+                el(&STYLES, "atDefault")
+                    .tag("span")
+                    .style("left", at(machine.count)),
+            )
+            .child(
+                // Made anew at each click, as the web's `key={clicks}`: its click plays again.
+                el(&STYLES, "thumb")
+                    .tag("span")
+                    .when(held.is_some(), |thumb| thumb.class(&STYLES, "held"))
+                    .when(!own && clicks > 0, |thumb| thumb.class(&STYLES, "clicked"))
+                    .id((id.clone(), SharedString::from(format!("thumb-{clicks}"))))
+                    .style("left", at(n))
+                    .style("border", edge),
+            )
+            .element(follow);
+        let mut slider = el(&STYLES, "slider")
+            .style("--heat", heat_style.clone())
+            .child(track);
+        if !compact {
+            // The default at an end of the scale stands for that end's number.
+            let end = |shown: bool, number: u32| {
+                let end = El::new().tag("span");
+                match shown {
+                    true => end.text(number.to_string()),
+                    false => end,
+                }
+            };
+            slider = slider.child(
+                el(&STYLES, "scale")
+                    .attr("aria-hidden", "true")
+                    .child(end(machine.count != 1, 1))
+                    .child(
+                        el(&STYLES, "mark")
+                            .tag("span")
+                            .when(machine.count == 1, |mark| mark.class(&STYLES, "markStart"))
+                            .when(machine.count == most, |mark| mark.class(&STYLES, "markEnd"))
+                            .style("left", at(machine.count))
+                            .text(answer.mark(&ArgAtOnce {
+                                count: f64::from(machine.count),
+                            })),
+                    )
+                    .child(end(machine.count != most, most)),
+            );
+        }
+        let glyph = el(&STYLES, "breathe")
+            .tag("span")
+            .id((id.clone(), "breathe"))
+            .style("--heat", heat_style.clone())
+            .style("--speed", format!("{}s", js(2.8 - heat * 2.1)))
+            .element(Icon::new(IconName::Agents).size(15.));
+        let value: AnyElement = el(&STYLES, "value")
+            .tag("span")
+            .style("--heat", heat_style)
+            .attr("aria-hidden", "true")
+            .text(n.to_string())
+            .into_any_element();
+        let mut row = SettingRow::new(id, t.title.clone(), move |_, _, _| value)
+            .note(note)
+            .glyph(glyph)
+            .under(slider);
+        if compact {
+            row = row.class(&STYLES, "compact");
+        }
+        row
+    }
+}
+
+impl RenderOnce for WorkerAtOnce {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.row(window, cx).into_el(in_settings_page(), window, cx)
+    }
+}
+
+impl SettingRows for WorkerAtOnce {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
+        vec![self.row(window, cx).into_el(page, window, cx)]
+    }
+}

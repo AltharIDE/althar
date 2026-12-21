@@ -38,7 +38,6 @@ pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
-#[cfg(feature = "wip-a")]
 pub mod runnables;
 mod runtimes;
 mod said;

@@ -44,6 +44,7 @@ mod tracker_binding;
 pub mod add_worker;
 pub mod charter;
 pub mod cloud;
+pub mod computers;
 pub mod control_center;
 pub mod edge_mini;
 pub mod new_project_defaults;
@@ -55,7 +56,6 @@ pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
-#[cfg(feature = "wip-a")]
 pub mod runnables;
 pub mod setup_timeline;
 pub mod setup_walk;
@@ -115,7 +115,7 @@ pub fn register(registry: &mut Registry) {
     add_server_dialog::register(registry);
     phones::register(registry);
     add_worker::register(registry);
-    #[cfg(feature = "wip-a")]
+    computers::register(registry);
     runnables::register(registry);
 }
 
