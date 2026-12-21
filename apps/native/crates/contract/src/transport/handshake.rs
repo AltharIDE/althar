@@ -36,6 +36,12 @@ pub enum Handshake {
     /// the socket's authority on its side, and its first frame says who the workspace took the connection for, or that
     /// it refused it (`BridgeRejected`, with why).
     Bridged { workspace_id: String },
+    /// Through a bridge that opened the way, the device having answered the workspace's challenge with its key on the
+    /// way in (`connect-stdio --device-id`): the workspace says it took the connection for that device, as the person.
+    Signed {
+        workspace_id: String,
+        device_id: String,
+    },
     /// Nothing said: the stream is the person's by how it was made, as a pipe the app hands the runtime it starts.
     Trusted,
 }
@@ -51,6 +57,7 @@ impl Handshake {
             Handshake::Secret { .. } | Handshake::Proved { .. } => Some(HANDSHAKE_TIME),
             // As long as OpenSSH takes to reach the host and the bridge its workspace (`receiveSocketIdentity`).
             Handshake::Bridged { .. } => Some(BRIDGE_TIME),
+            Handshake::Signed { .. } => Some(HANDSHAKE_TIME),
         }
     }
 }
@@ -74,6 +81,13 @@ impl std::fmt::Debug for Handshake {
             Handshake::Bridged { workspace_id } => {
                 write!(formatter, "Bridged {{ workspace_id: {workspace_id:?} }}")
             }
+            Handshake::Signed {
+                workspace_id,
+                device_id,
+            } => write!(
+                formatter,
+                "Signed {{ workspace_id: {workspace_id:?}, device_id: {device_id:?} }}"
+            ),
             Handshake::Trusted => formatter.write_str("Trusted"),
         }
     }
@@ -142,6 +156,16 @@ where
                 }
                 Some(identity)
             }
+            Handshake::Signed {
+                workspace_id,
+                device_id,
+            } => {
+                let identity = authenticated(reader, workspace_id).await?;
+                if identity.device_id != *device_id || identity.role != ClientRole::PairedDevice {
+                    return Err(owner_refused());
+                }
+                Some(identity)
+            }
             Handshake::Trusted => None,
         };
         // The RPC server's ready, before it takes a request: one sent sooner may go unheard.
@@ -182,29 +206,49 @@ async fn bridged<R: AsyncRead + Unpin>(
     };
     let value: Value = wire::decode_json(&body).map_err(|_| ApiError::authentication_failed())?;
     if value.get("type").and_then(Value::as_str) == Some("BridgeRejected") {
-        let reason = value
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or("HostUnavailable");
-        if reason == "ApiVersionMismatch"
-            && let Some(version) = value.get("apiVersion").and_then(Value::as_i64)
-        {
-            return Err(ApiError::version_mismatch(version));
-        }
-        return Err(ApiError::new(
-            reason,
-            "The remote host refused this connection. Check its service, expected workspace and API version.",
-        ));
+        return Err(bridge_refusal(&value));
     }
     let answer: Authenticated =
         serde_json::from_value(value).map_err(|_| ApiError::authentication_failed())?;
-    if answer.kind != "Authenticated" || answer.identity.workspace_id != workspace_id {
+    if answer.kind != "Authenticated" {
         return Err(ApiError::authentication_failed());
+    }
+    if answer.identity.workspace_id != workspace_id {
+        return Err(ApiError::new(
+            "HomeMismatch",
+            "This server is running a different Althar workspace. Check its identity before reconnecting.",
+        ));
     }
     if answer.api_version != API_VERSION {
         return Err(ApiError::version_mismatch(answer.api_version));
     }
     Ok(answer.identity)
+}
+
+/// What a bridge refused with (`BridgeRejected`), as the client's error: for another API version, which of the two to
+/// update.
+pub(crate) fn bridge_refusal(value: &Value) -> Box<ApiError> {
+    let reason = value
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("HostUnavailable");
+    if reason == "ApiVersionMismatch"
+        && let Some(version) = value.get("apiVersion").and_then(Value::as_i64)
+    {
+        return ApiError::version_mismatch(version);
+    }
+    ApiError::new(
+        reason,
+        "The remote host refused this connection. Check its service, expected workspace and API version.",
+    )
+}
+
+/// The workspace didn't take the window as its owner: it knows another key, none, or (a release from before) no owner.
+pub(crate) fn owner_refused() -> Box<ApiError> {
+    ApiError::new(
+        "AuthenticationFailed",
+        "This workspace did not take this window’s key as its owner’s.",
+    )
 }
 
 /// Reads the workspace's answer, and checks it's of the workspace asked for and speaks this client's API.
