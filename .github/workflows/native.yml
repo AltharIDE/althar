@@ -8,6 +8,10 @@ on:
   # From queue.yml, for a pull request in the merge queue.
   workflow_call:
   workflow_dispatch:
+  # A branch the native port is pushed to when it should be checked on every platform: until this workflow is on main,
+  # it can't be run by hand, and the port's own branches push too often to build on three platforms each time.
+  push:
+    branches: [claude/native-ci]
   pull_request:
     paths:
       - 'apps/native/**'
@@ -67,12 +71,12 @@ jobs:
         working-directory: apps/native
 
   # The crates on GPUI, built and tested on each platform the app ships on, so a wave is checked on macOS and Windows
-  # without a person at each (docs/plans/native.md, open question 8). Run by hand (workflow_dispatch) until they pass on
-  # all three; then on pull requests. Text is measured by each platform's own text system (CoreText, DirectWrite,
+  # without a person at each (docs/plans/native.md, open question 8). Run by hand or from claude/native-ci until they
+  # pass on all three; then on pull requests. Text is measured by each platform's own text system (CoreText, DirectWrite,
   # cosmic-text), so the kit's tests are where a metric held to Chromium on Linux shows whether it holds elsewhere.
   gpui:
     name: Native on GPUI (${{ matrix.os }})
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
     strategy:
       fail-fast: false
       matrix:
