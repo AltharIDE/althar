@@ -540,8 +540,26 @@ const install = (story: string) => {
       case 'fire': {
         const element = await one(target!)
         const init = valueOf(step.init ?? {}) as Record<string, unknown>
-        // A DataTransfer or clipboard as fireEvent takes it: an object whose files are Files.
-        t.fireEvent[String(step.event)]!(element, init)
+        const carried = ['dataTransfer', 'clipboardData'].filter((key) => typeof init[key] === 'object' && init[key] !== null)
+        if (carried.length === 0) {
+          t.fireEvent[String(step.event)]!(element, init)
+          return
+        }
+        // What a drag or a paste carries is an object whose files are Files, which Chromium's DragEvent and
+        // ClipboardEvent won't be made with: the event is made without it, then given it on a DataTransfer of the
+        // page's, as Testing Library gives one, and fired.
+        const { dataTransfer: _dragged, clipboardData: _pasted, ...rest } = init
+        const made = (t.createEvent as unknown as Record<string, (element: Element, init?: object) => Event>)[String(step.event)]!(
+          element,
+          rest,
+        )
+        for (const key of carried) {
+          const given = init[key] as Record<string, unknown>
+          const transfer = new DataTransfer()
+          for (const name of Object.getOwnPropertyNames(given)) Object.defineProperty(transfer, name, { value: given[name] })
+          Object.defineProperty(made, key, { value: transfer })
+        }
+        ;(t.fireEvent as unknown as (element: Element, event: Event) => boolean)(element, made)
         return
       }
       case 'scroll': {
