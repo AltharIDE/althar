@@ -131,6 +131,12 @@ export interface ErrorMore {
 export interface TaskModel {
   /** The thread's head and the items read so far, oldest first. */
   readonly snapshot: ThreadSnapshot | null
+  /**
+   * Whether the snapshot is out of date: held by the window from before its screen showed, as a task read and drawn ahead
+   * as the person reached for it, and marked so since, or being read again. Its screen decides what it opens on again
+   * once it is read (`TaskView`).
+   */
+  readonly outOfDate: boolean
   /** Text still streaming, by thread item: held apart, for what shows it to read (`useStreaming`). */
   readonly streaming: Heard<Streamed>
   /** Commands' output as far as it has come, by their tool call's item, while they run: held apart, for what shows it to read (`usePrinted`). */
@@ -612,6 +618,8 @@ export const useTask = (threadId: string): TaskModel => {
 
   return {
     snapshot,
+    // A read that failed leaves what is held as it is: nothing more is coming to decide by.
+    outOfDate: thread.isFetching || (thread.isStale && !thread.isError),
     streaming: conversation.streaming,
     outputs: conversation.outputs,
     agents,

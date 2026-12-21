@@ -51,6 +51,11 @@ import { reads } from '../../../../src/renderer/data/reads'
 import { ServicesProvider } from '../../../../src/renderer/data/Services'
 import { servicesFor, withServices } from '../../../render'
 
+/** A task as `KeptScreens` draws one ahead, hidden, until it shows. */
+function AheadTask({ ahead }: { ahead: boolean }) {
+  return <TaskView model={useTask('th1')} onBack={vi.fn()} drawnAhead={ahead} />
+}
+
 function Task({ onBack = vi.fn(), onRules }: { onBack?: () => void; onRules?: () => void }) {
   return <TaskView model={useTask('th1')} onBack={onBack} {...(onRules === undefined ? {} : { onRules })} />
 }
@@ -4597,6 +4602,52 @@ describe('the face a task opens on', () => {
     view.rerender(kept('visible'))
     await screen.findByText('Now fix the other one')
     expect(screen.queryByText(/It was in the merge/)).toBeNull()
+  })
+
+  it('opens on what a ready task made, though the window held its thread from while it worked, drawn ahead (#1586)', async () => {
+    forgetChosenFaces()
+    const working = snapshot({ task: { ...base.task, kind: 'change', phase: 'running' } })
+    const ready = snapshot({ task: { ...base.task, kind: 'change', phase: 'ready', files: [file], commits: 1 } })
+    const { client } = fakeClient({ getThread: vi.fn(async () => ready) })
+    const services = servicesFor(client)
+    const key = reads(client).thread('th1').queryKey
+    // Read as the person reached for it while it still worked, and drawn ahead, hidden; it moved on since, which the feed
+    // only marked, as a screen not shown reads nothing.
+    services.cache.setQueryData(key, working)
+    const kept = (ahead: boolean) => (
+      <ServicesProvider value={services}>
+        <Activity mode={ahead ? 'hidden' : 'visible'}>
+          <AheadTask ahead={ahead} />
+        </Activity>
+      </ServicesProvider>
+    )
+    const view = render(kept(true))
+    await act(() => services.cache.invalidateQueries({ queryKey: key, refetchType: 'none' }))
+    // Opened now it is ready: it shows at once what it holds, and opens on what it made once it has read it again.
+    view.rerender(kept(false))
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Outputs/ }).getAttribute('aria-checked')).toBe('true'))
+  })
+
+  it('keeps the face the person picked as it opened from what the window held, once it has read it again', async () => {
+    forgetChosenFaces()
+    const ready = snapshot({ task: { ...base.task, kind: 'change', phase: 'ready', files: [file], commits: 1 } })
+    let answer: (value: ThreadSnapshot) => void = () => undefined
+    const { client } = fakeClient({ getThread: vi.fn(() => new Promise<ThreadSnapshot>((resolve) => (answer = resolve))) })
+    const services = servicesFor(client)
+    const key = reads(client).thread('th1').queryKey
+    services.cache.setQueryData(key, ready)
+    await services.cache.invalidateQueries({ queryKey: key, refetchType: 'none' })
+    render(
+      <ServicesProvider value={services}>
+        <AheadTask ahead={false} />
+      </ServicesProvider>,
+    )
+    // It opens on its outputs from what the window held; the person goes to its conversation before the read lands.
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Outputs/ }).getAttribute('aria-checked')).toBe('true'))
+    await userEvent.keyboard('c')
+    await waitFor(() => expect(client.getThread).toHaveBeenCalled())
+    await act(async () => answer(ready))
+    expect(screen.getByRole('radio', { name: /Conversation/ }).getAttribute('aria-checked')).toBe('true')
   })
 
   it('shows the conversation, not the outputs, for a prototype that is ready', async () => {
