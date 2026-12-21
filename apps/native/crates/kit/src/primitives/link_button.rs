@@ -41,8 +41,6 @@ pub struct LinkButton {
     row: Option<SharedString>,
     on_click: Option<ClickHandler>,
     focus: Option<FocusHandle>,
-    /// `aria-expanded`: what it shows more or less of is open.
-    expanded: Option<bool>,
     forced: Forced,
     /// What follows its words inside it, not underlined: a glyph, as a link's `children` after its text.
     trailing: Vec<AnyElement>,
@@ -67,7 +65,6 @@ impl LinkButton {
             row: None,
             on_click: None,
             focus: None,
-            expanded: None,
             forced: forced::take(Kind::new("button")),
             trailing: Vec::new(),
             rest: None,
@@ -75,12 +72,6 @@ impl LinkButton {
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
-    }
-
-    /// `aria-expanded`: a link that shows more of a list, or less, says whether it shows all of it.
-    pub fn expanded(mut self, expanded: bool) -> LinkButton {
-        self.expanded = Some(expanded);
-        self
     }
 
     /// Everything a story's JSON gives it at once.
@@ -184,7 +175,6 @@ impl RenderOnce for LinkButton {
             disabled,
             on_click: self.on_click,
             focus: self.focus,
-            expanded: self.expanded,
             slot,
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
