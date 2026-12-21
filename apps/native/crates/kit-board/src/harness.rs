@@ -111,12 +111,12 @@ pub(crate) struct Count(Rc<Cell<usize>>);
 
 impl Count {
     #[allow(dead_code)]
-pub(crate) fn bump(&self) {
+    pub(crate) fn bump(&self) {
         self.0.set(self.0.get() + 1);
     }
 
     #[allow(dead_code)]
-pub(crate) fn get(&self) -> usize {
+    pub(crate) fn get(&self) -> usize {
         self.0.get()
     }
 }
