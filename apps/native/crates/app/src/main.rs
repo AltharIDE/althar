@@ -428,16 +428,40 @@ impl Shell {
             let Some(projects) = window.read(cx).projects_of(&id, cx) else {
                 continue;
             };
+            // Only this computer's projects say where their code is: another workspace's are cloned there already.
+            let reads = (id == HERE)
+                .then(|| {
+                    let window = window.read(cx);
+                    window
+                        .live()
+                        .map(|live| live.read(cx).workspace().reads().clone())
+                })
+                .flatten();
             let told: Vec<serde_json::Value> = projects
                 .iter()
                 .map(|project| {
-                    serde_json::json!({
+                    let mut told = serde_json::json!({
                         "id": project.id,
                         "name": project.name,
                         "ink": project.ink,
                         "working": project.working.0.max(0.0) as u64,
                         "yours": 0,
-                    })
+                    });
+                    if let Some(reads) = &reads {
+                        // As read so far, and read for the next time it's told.
+                        let read = althar_client::reads::keys::repositories(&project.id);
+                        reads.read_ahead(&read);
+                        let remotes = reads
+                            .get::<Vec<althar_contract::ProjectRepository>>(&read.key)
+                            .map(|repositories| {
+                                althar_window::features::workspaces::report::remotes_of(
+                                    &repositories,
+                                )
+                            })
+                            .unwrap_or_default();
+                        told["remotes"] = serde_json::json!(remotes);
+                    }
+                    told
                 })
                 .collect();
             if let Err(why) = self

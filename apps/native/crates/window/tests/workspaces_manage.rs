@@ -493,3 +493,23 @@ mod menu {
         assert_eq!(standing_of(&quiet, Some(&overview), ago), None);
     }
 }
+
+mod report {
+    use althar_window::features::workspaces::report::remotes_of;
+    use serde_json::json;
+
+    #[test]
+    fn says_where_each_projects_code_is_on_its_host_over_https_only() {
+        let repositories = serde_json::from_value::<Vec<althar_contract::ProjectRepository>>(json!([
+            { "id": "repo_1", "name": "app", "role": "service", "tasks": 0, "host": { "name": "GitHub", "path": "acme/app", "product": "github", "url": "https://github.com/acme/app" } },
+            { "id": "repo_2", "name": "old", "role": "service", "tasks": 0, "host": { "name": "Gitea", "path": "acme/old", "url": "http://git.acme.example:3000/acme/old" } },
+            { "id": "repo_3", "name": "here", "role": "service", "tasks": 0 },
+        ]))
+        .expect("repositories");
+        let remotes = remotes_of(&repositories);
+        assert_eq!(remotes.len(), 1);
+        assert_eq!(remotes[0].host, "github.com");
+        assert_eq!(remotes[0].path, "acme/app");
+        assert_eq!(remotes[0].product.as_deref(), Some("github"));
+    }
+}
