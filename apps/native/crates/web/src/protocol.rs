@@ -182,6 +182,13 @@ pub enum ToHelper {
         #[serde(default)]
         body: String,
     },
+    /// The person's answer to the dialog the page shows: OK (`accept`) or Cancel, and a prompt's text.
+    Answer {
+        page: PageId,
+        accept: bool,
+        #[serde(default)]
+        text: Option<String>,
+    },
     Close {
         page: PageId,
     },
@@ -256,6 +263,18 @@ pub enum FromHelper {
         page: PageId,
         url: String,
         why: String,
+    },
+    /// The page shows a dialog (`alert`, `confirm`, `prompt`), which holds everything in it until it is answered.
+    Dialog {
+        page: PageId,
+        kind: String,
+        message: String,
+        #[serde(default)]
+        default: String,
+    },
+    /// Its dialog was answered, or went with its page's document.
+    DialogClosed {
+        page: PageId,
     },
     /// Where a composition's characters are on the page, in points, for the input method's candidate window.
     Caret {

@@ -6035,6 +6035,7 @@ pub struct KitBrowser {
     pub page_panel: PagePanelText,
     pub page_line: KitBrowserPageLine,
     pub comment_box: CommentBoxText,
+    pub page_dialog: PageDialogText,
 }
 
 /// A web page beside the conversation: the browser's bar.
@@ -6101,6 +6102,22 @@ impl CommentBoxText {
     /// The box's name, for assistive technology.
     pub fn label(&self, element: &str) -> String {
         crate::js::Whole::whole((self.label)(element))
+    }
+}
+
+/// A dialog the page shows (`alert`, `confirm`, `prompt`), drawn over it by the window until it is answered.
+///
+/// `kit.browser.pageDialog`
+#[derive(Clone, Copy)]
+pub struct PageDialogText {
+    pub(crate) label: fn(&str) -> String,
+    pub ok: &'static str,
+    pub cancel: &'static str,
+}
+impl PageDialogText {
+    /// The dialog's name, for assistive technology: what kind it is.
+    pub fn label(&self, kind: &str) -> String {
+        crate::js::Whole::whole((self.label)(kind))
     }
 }
 

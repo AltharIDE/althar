@@ -221,6 +221,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Focus { page, .. }
         | ToHelper::Shown { page, .. }
         | ToHelper::Devtools { page, .. }
+        | ToHelper::Answer { page, .. }
         | ToHelper::Close { page } => Some(*page),
     }
 }
@@ -279,6 +280,7 @@ fn handle(message: ToHelper) {
                     last: None,
                     popup: None,
                 }),
+                dialog: Mutex::new(None),
             });
             context_for(purpose, profile.as_deref(), Making { page, url, shared });
         }
@@ -450,6 +452,21 @@ fn handle(message: ToHelper) {
         } => {
             crate::schemes::respond(request, status, headers, body);
         }
+        ToHelper::Answer {
+            page,
+            accept,
+            text: answer,
+        } => with_page(page, |_, shared| {
+            let held = shared
+                .dialog
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take();
+            if let Some(cef_page::Held(callback)) = held {
+                callback.cont(i32::from(accept), answer.as_deref().map(text).as_ref());
+                say(&FromHelper::DialogClosed { page });
+            }
+        }),
         ToHelper::Close { page } => host(page, |host| host.close_browser(1)),
         ToHelper::Quit => {
             QUITTING.with(|quitting| quitting.set(true));

@@ -670,6 +670,46 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
     );
     let state = call(json!({ "op": "state" })).unwrap();
     assert_eq!(state["text"], format!("Open at {url}, “Notes”."));
+    // A dialog holds the page: the agent hears it in what is open, is told to answer it first, and answers it.
+    call(json!({ "op": "evaluate", "script": "setTimeout(() => { document.title = confirm('Save the note?') ? 'Saved' : 'Not saved' }, 10); 'asked'" })).unwrap();
+    let deadline = Instant::now() + WAIT;
+    let mut state = call(json!({ "op": "state" })).unwrap();
+    while !state["text"]
+        .as_str()
+        .unwrap()
+        .contains("showing a confirm")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+        state = call(json!({ "op": "state" })).unwrap();
+    }
+    assert!(
+        state["text"]
+            .as_str()
+            .unwrap()
+            .contains("showing a confirm: “Save the note?”"),
+        "{state}"
+    );
+    let held = call(json!({ "op": "snapshot" })).unwrap_err();
+    assert!(held.contains("page_dialog answers it"), "{held}");
+    let answered = call(json!({ "op": "dialog", "accept": true })).unwrap();
+    assert_eq!(answered["text"], "Accepted the dialog.");
+    let deadline = Instant::now() + WAIT;
+    while call(json!({ "op": "evaluate", "script": "document.title" }))
+        .map(|done| done["text"] != "Saved")
+        .unwrap_or(true)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        call(json!({ "op": "evaluate", "script": "document.title" })).unwrap()["text"],
+        "Saved"
+    );
+    assert_eq!(
+        call(json!({ "op": "dialog", "accept": true })).unwrap_err(),
+        "No dialog is showing."
+    );
     let (_, watching) = beside
         .watch("task_0123456789abcdef0123456789abcdef")
         .unwrap();
@@ -996,19 +1036,6 @@ fn an_input_method_s_composition_shows_in_the_page_and_its_commit_is_typed() {
     evaluate(
         "window.composing = []; field.addEventListener('compositionupdate', e => composing.push(e.data))",
     );
-    if std::env::var_os("ALTHAR_IME_PROBE").is_some() {
-        web.send(ToHelper::Text {
-            page,
-            text: "probe".into(),
-        });
-        std::thread::sleep(Duration::from_millis(500));
-        eprintln!(
-            "after commit: {}",
-            evaluate(
-                "document.getElementById('field').value + ' focus=' + (document.activeElement && document.activeElement.id)"
-            )
-        );
-    }
     web.send(ToHelper::Compose {
         page,
         text: "にほ".into(),
@@ -1114,6 +1141,84 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         &events,
         "the pop-up in the same view",
         |event| matches!(event, PageEvent::Said(FromHelper::Address { url: at, loading: false, .. }) if at.ends_with("/next")),
+    );
+    web.stop();
+}
+
+#[test]
+fn a_dialog_holds_the_page_until_the_agent_answers_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("dialog", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><head><title>Ask</title></head><body>ask</body></html>");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the load",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    let devtools = web.devtools(page).unwrap();
+    // A confirm, asked as the page runs, which holds it until answered.
+    devtools
+        .call("Runtime.evaluate", json!({ "expression": "setTimeout(() => { document.title = confirm('Go on?') ? 'yes' : 'no' }, 10)" }), WAIT)
+        .unwrap();
+    wait_for(
+        &events,
+        "the dialog",
+        |event| matches!(event, PageEvent::Said(FromHelper::Dialog { kind, message, .. }) if kind == "confirm" && message == "Go on?"),
+    );
+    // Held: the page waits on it (a script would run only after it), until it is answered.
+    std::thread::sleep(Duration::from_millis(300));
+    web.send(ToHelper::Answer {
+        page,
+        accept: true,
+        text: None,
+    });
+    wait_for(&events, "the dialog closed", |event| {
+        matches!(event, PageEvent::Said(FromHelper::DialogClosed { .. }))
+    });
+    wait_for(
+        &events,
+        "the page going on",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "yes"),
+    );
+    // A prompt answered with words.
+    devtools
+        .call("Runtime.evaluate", json!({ "expression": "setTimeout(() => { document.title = 'name ' + prompt('Name?', 'x') }, 10)" }), WAIT)
+        .unwrap();
+    wait_for(
+        &events,
+        "the prompt",
+        |event| matches!(event, PageEvent::Said(FromHelper::Dialog { kind, default, .. }) if kind == "prompt" && default == "x"),
+    );
+    web.send(ToHelper::Answer {
+        page,
+        accept: true,
+        text: Some("Ada".into()),
+    });
+    wait_for(
+        &events,
+        "the prompt's answer",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "name Ada"),
     );
     web.stop();
 }
