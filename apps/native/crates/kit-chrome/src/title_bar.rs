@@ -295,4 +295,72 @@ mod tests {
         assert_eq!(left(Lights::Space) - left(Lights::None), px(62. + 6. + 14.));
         assert_eq!(left(Lights::Drawn), left(Lights::Space));
     }
+    /// The window's buttons in the order they were drawn, by name.
+    fn buttons(cx: &mut gpui_kit::VisualTestContext) -> Vec<String> {
+        harness::nodes(cx)
+            .into_iter()
+            .filter(|n| n.node.role() == Role::Button)
+            .map(|n| n.node.label().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// Puts them at its end, after what the bar holds, where the desktop does.
+    #[test]
+    fn puts_them_at_its_end_after_what_the_bar_holds_where_the_desktop_does() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let mut props = gnome();
+            if let Some(controls) = props.controls.as_mut() {
+                controls.end = vec![
+                    crate::window_buttons::WindowButtonName::Minimize,
+                    crate::window_buttons::WindowButtonName::Close,
+                ];
+            }
+            TitleBar::new("bar", props)
+                .child(
+                    div()
+                        .id("project")
+                        .role(Role::Button)
+                        .aria_label("Project")
+                        .child("Project")
+                        .observe(),
+                )
+                .end(
+                    div()
+                        .id("panel")
+                        .role(Role::Button)
+                        .aria_label("Panel")
+                        .child("Panel")
+                        .observe(),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            buttons(cx),
+            [
+                "Project",
+                "Panel",
+                "Minimize the window",
+                "Close the window"
+            ]
+        );
+    }
+
+    /// Draws none where the window manager draws the frame.
+    #[test]
+    fn draws_none_where_the_window_manager_draws_the_frame() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            TitleBar::new(
+                "bar",
+                TitleBarProps {
+                    lights: Lights::None,
+                    controls: None,
+                },
+            )
+            .child(div().child("Project"))
+            .into_any_element()
+        });
+        assert!(buttons(cx).is_empty());
+    }
 }
