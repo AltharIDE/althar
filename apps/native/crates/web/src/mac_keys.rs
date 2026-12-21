@@ -1,7 +1,8 @@
 //! Keys as macOS knows them. The window names a key by its Windows key code ([`crate::protocol::ToHelper::Key`]),
 //! which Chromium reads on Linux and Windows. On macOS CEF makes a key from what an `NSEvent` carries, the Mac's own
 //! virtual key code and the characters, and never reads the Windows code: a key that comes with neither is read as a
-//! modifier changing, so an arrow or Enter did nothing. The helper fills both in from here.
+//! modifier changing, so an arrow or Enter did nothing. The helper fills both in from here, and carries out what
+//! Command+C and its kin ask, which Chromium leaves to the app on the Mac ([`edit_of`]).
 
 /// The Mac's virtual key code for a Windows key code, and the character AppKit gives the key where the window gave
 /// none: a letter's own, and for a key that types nothing (an arrow, Home, F5) the one `NSEvent` has for it in
@@ -66,9 +67,54 @@ pub fn of(windows: i32) -> Option<(i32, Option<u16>)> {
     Some((code, Some(character)))
 }
 
+/// What a key with Command held does to a page's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Copy,
+    Cut,
+    Paste,
+    SelectAll,
+    Undo,
+    Redo,
+}
+
+/// The edit a key asks for on macOS, by its Windows key code and the modifiers held ([`crate::protocol::modifiers`]).
+/// Blink binds Control+C and its kin itself on Linux and Windows; on the Mac it leaves Command+C to the app, where a
+/// browser's Edit menu has them as its key equivalents, and the helper has no menu: it tells the focused frame.
+pub fn edit_of(windows: i32, modifiers: u32) -> Option<Edit> {
+    use crate::protocol::modifiers::{ALT, COMMAND, CONTROL, SHIFT};
+    if modifiers & COMMAND == 0 || modifiers & (CONTROL | ALT) != 0 {
+        return None;
+    }
+    match (windows, modifiers & SHIFT != 0) {
+        (0x43, false) => Some(Edit::Copy),
+        (0x58, false) => Some(Edit::Cut),
+        (0x56, false) => Some(Edit::Paste),
+        (0x41, false) => Some(Edit::SelectAll),
+        (0x5a, false) => Some(Edit::Undo),
+        (0x5a, true) => Some(Edit::Redo),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_and_a_letter_is_the_edit_menu_s_and_nothing_else_is() {
+        use crate::protocol::modifiers::{ALT, COMMAND, CONTROL, SHIFT};
+        assert_eq!(edit_of(0x43, COMMAND), Some(Edit::Copy));
+        assert_eq!(edit_of(0x56, COMMAND), Some(Edit::Paste));
+        assert_eq!(edit_of(0x58, COMMAND), Some(Edit::Cut));
+        assert_eq!(edit_of(0x41, COMMAND), Some(Edit::SelectAll));
+        assert_eq!(edit_of(0x5a, COMMAND), Some(Edit::Undo));
+        assert_eq!(edit_of(0x5a, COMMAND | SHIFT), Some(Edit::Redo));
+        assert_eq!(edit_of(0x43, CONTROL), None, "Control+C is the page's own");
+        assert_eq!(edit_of(0x43, COMMAND | ALT), None);
+        assert_eq!(edit_of(0x43, 0), None);
+        assert_eq!(edit_of(0x42, COMMAND), None);
+    }
 
     #[test]
     fn an_arrow_and_enter_are_the_mac_s_own_keys_with_the_characters_appkit_gives_them() {

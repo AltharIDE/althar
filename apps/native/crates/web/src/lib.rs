@@ -59,7 +59,8 @@
 //!   signatures being ad hoc, so whether a helper signed with Althar's Developer ID loads it without the other
 //!   entitlement CI can't show; nor notarization, what Gatekeeper makes of a framework the app downloaded, or the
 //!   helper started from Althar's real bundle (the packaging isn't written). On macOS CEF makes a key from the Mac's
-//!   own key code and AppKit's characters, which the helper fills in ([`mac_keys`]).
+//!   own key code and AppKit's characters, which the helper fills in, and leaves Command+C and its kin to the app,
+//!   which the helper carries out on the frame with the focus ([`mac_keys`]).
 
 pub mod addresses;
 pub mod agent;

@@ -1412,17 +1412,39 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
     web.stop();
 }
 
-/// The system's clipboard, as X11 has it, where `xclip` and a display are there.
+/// The system's clipboard, read or set as another app would: through `xclip` on X11, where it and a display are
+/// there, `pbcopy` and `pbpaste` on macOS, PowerShell on Windows.
 fn system_clipboard(set: Option<&str>) -> Option<String> {
-    std::env::var_os("DISPLAY")?;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let (mut write, mut read) = if cfg!(target_os = "macos") {
+        (Command::new("pbcopy"), Command::new("pbpaste"))
+    } else if cfg!(windows) {
+        let powershell = |script: &str| {
+            let mut command = Command::new("powershell");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+            command
+        };
+        (
+            powershell("Set-Clipboard -Value ([Console]::In.ReadToEnd())"),
+            powershell("[Console]::Out.Write((Get-Clipboard -Raw))"),
+        )
+    } else {
+        std::env::var_os("DISPLAY")?;
+        let xclip = |more: &[&str], within: &str| {
+            let mut command = Command::new("timeout");
+            command.args([within, "xclip", "-selection", "clipboard"]);
+            command.args(more);
+            command
+        };
+        (xclip(&[], "5"), xclip(&["-o"], "2"))
+    };
     match set {
         Some(text) => {
-            use std::io::Write;
-            let mut child = std::process::Command::new("timeout")
-                .args(["5", "xclip", "-selection", "clipboard"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+            let mut child = write
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
                 .ok()?;
             child.stdin.take()?.write_all(text.as_bytes()).ok()?;
@@ -1430,10 +1452,7 @@ fn system_clipboard(set: Option<&str>) -> Option<String> {
             Some(text.to_owned())
         }
         None => {
-            let out = std::process::Command::new("timeout")
-                .args(["2", "xclip", "-selection", "clipboard", "-o"])
-                .output()
-                .ok()?;
+            let out = read.stdin(Stdio::null()).output().ok()?;
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
         }
     }
@@ -1442,7 +1461,7 @@ fn system_clipboard(set: Option<&str>) -> Option<String> {
 #[test]
 fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into_it() {
     if system_clipboard(None).is_none() {
-        eprintln!("skipped: no display or no xclip");
+        eprintln!("skipped: no clipboard to read (no display, or no xclip)");
         return;
     }
     let cache = tempfile::tempdir().unwrap();
@@ -1486,14 +1505,18 @@ fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into
             .unwrap()["result"]["value"]
             .clone()
     };
-    // Selected and copied with the keys a person presses: Control+C, through the protocol.
+    // Selected and copied with the keys a person presses: Control+C, Command+C on a Mac, through the protocol.
     web.send(ToHelper::Focus {
         page,
         focused: true,
     });
     std::thread::sleep(Duration::from_millis(200));
     evaluate("getSelection().selectAllChildren(document.getElementById('words'))");
-    let control = althar_web::protocol::modifiers::CONTROL;
+    let control = if cfg!(target_os = "macos") {
+        althar_web::protocol::modifiers::COMMAND
+    } else {
+        althar_web::protocol::modifiers::CONTROL
+    };
     for kind in [KeyKind::Down, KeyKind::Up] {
         web.send(ToHelper::Key {
             page,

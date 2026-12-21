@@ -284,7 +284,7 @@ impl Beside {
             }
             // Woken where it was, its profile as it was, before the call is carried out.
             let (page, standing) = self.open(owner, &asleep.url)?;
-            self.loaded(page, &standing, None)?;
+            self.loaded(page, &standing, Some(0))?;
         }
         // A page hidden draws nothing: while an agent acts on it, it draws (off screen), and is hidden again after.
         let hidden = locked(&self.pages).get_mut(&owner.id).and_then(|held| {
@@ -409,17 +409,23 @@ impl Beside {
                 ))
             }
             (PageCall::Open { url }, held) => {
-                let (page, standing) = match held {
+                // The loads counted before the page is asked to go: one that ends before the wait for it begins
+                // (a local page, on a slow start) is still the load this call started.
+                let (page, standing, before) = match held {
                     Some((page, standing, _)) => {
+                        let before = locked(&standing).loads;
                         self.web.send(ToHelper::Navigate {
                             page,
                             url: url.clone(),
                         });
-                        (page, standing)
+                        (page, standing, before)
                     }
-                    None => self.open(owner, url)?,
+                    None => {
+                        let (page, standing) = self.open(owner, url)?;
+                        (page, standing, 0)
+                    }
                 };
-                self.loaded(page, &standing, None)
+                self.loaded(page, &standing, Some(before))
             }
             (_, None) => Err(nothing_open(whose(owner))),
             (PageCall::Dialog { accept, text }, Some((page, standing, _))) => {
