@@ -79,6 +79,9 @@ struct At {
     attrs: Option<Rc<Inherited>>,
     case: Option<Case>,
     slot: Slot,
+    /// Whether the gallery lays out what is drawn here among its siblings (it is an HTML element's child, or a frame's
+    /// of the gallery's own), rather than a kit component it was given to.
+    placed: bool,
 }
 
 impl Scope {
@@ -95,6 +98,7 @@ impl Scope {
             attrs: None,
             case: None,
             slot,
+            placed: true,
         }))
     }
 
@@ -133,6 +137,17 @@ impl Scope {
 
     pub fn slot(&self) -> Slot {
         self.0.slot
+    }
+
+    /// Whether the gallery lays out what is drawn here: see [`Scope::with_placed`].
+    pub fn placed(&self) -> bool {
+        self.0.placed
+    }
+
+    /// Here, laid out by the gallery among its siblings (`true`: an HTML element's children, a frame's), or by the kit
+    /// component it is given to (`false`), which lays it out as GPUI does, without CSS's inline level.
+    pub fn with_placed(&self, placed: bool) -> Scope {
+        self.with(|at| at.placed = placed)
     }
 
     pub fn with_var(&self, name: Rc<str>, value: Rc<str>) -> Scope {

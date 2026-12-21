@@ -651,3 +651,61 @@ mod tests {
         );
     }
 }
+
+/// Its stories' plays (`BranchSelect.stories.tsx`), as the app's window draws it.
+#[cfg(all(test, feature = "test-support"))]
+mod plays {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{IntoElement as _, SharedString, VisualTestContext, accesskit};
+
+    use super::{BranchSelect, BranchSelectProps};
+    use crate::primitives::harness::{after, app, keys, nodes, open};
+
+    fn options(cx: &mut VisualTestContext) -> Vec<accesskit::Node> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == accesskit::Role::ListBoxOption)
+            .map(|node| node.node)
+            .collect()
+    }
+
+    /// `Creating`: a name git won't take is offered disabled, and Enter makes nothing; one it takes is made.
+    #[test]
+    fn only_a_name_git_takes_is_made() {
+        let made = Rc::new(RefCell::new(Vec::<SharedString>::new()));
+        let app = Box::leak(Box::new(app()));
+        let seen = made.clone();
+        let cx = open(app, move |_, _| {
+            let seen = seen.clone();
+            BranchSelect::new(
+                "toward",
+                BranchSelectProps {
+                    label: "Work toward".into(),
+                    value: "main".into(),
+                    branches: ["main", "release/0.8.0"].map(SharedString::from).to_vec(),
+                    default_branch: Some("main".into()),
+                    default_open: true,
+                    ..BranchSelectProps::default()
+                },
+            )
+            .on_create(move |name, _, _| seen.borrow_mut().push(name))
+            .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        cx.simulate_input("my branch");
+        after(Duration::from_millis(100), cx);
+        let offered = options(cx);
+        let last = offered.last().expect("the name typed, offered");
+        assert!(last.is_disabled(), "{:?}", last.label());
+        keys("enter", cx);
+        assert!(made.borrow().is_empty());
+        for _ in 0.."my branch".len() {
+            keys("backspace", cx);
+        }
+        cx.simulate_input("release/0.9.0");
+        after(Duration::from_millis(100), cx);
+        keys("enter", cx);
+        assert_eq!(*made.borrow(), [SharedString::from("release/0.9.0")]);
+    }
+}

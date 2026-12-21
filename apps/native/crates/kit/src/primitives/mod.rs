@@ -16,11 +16,12 @@ mod dialog;
 mod field;
 mod file_changes;
 mod file_chips;
+mod filtered;
 mod fold;
 mod form_row;
 mod handlers;
 #[cfg(test)]
-mod harness;
+pub(crate) mod harness;
 mod heading;
 mod hover_card;
 mod icon_button;
@@ -29,11 +30,12 @@ mod kbd;
 mod key_values;
 mod link_button;
 mod live_dot;
-#[cfg(feature = "wip-controls")]
 mod load;
+mod load_peek;
 mod looping;
 mod menu;
 mod merge_button;
+mod merge_feel;
 mod model;
 mod next_step;
 mod note_form;
@@ -47,6 +49,7 @@ mod problem;
 mod provide;
 mod resize_handle;
 mod retheme;
+mod reveal;
 mod ring;
 mod roving;
 mod segmented;
@@ -57,6 +60,7 @@ mod spinner;
 mod split_button;
 mod step_track;
 mod switch;
+mod tabbing;
 mod task_glyph;
 mod visually_hidden;
 
@@ -87,17 +91,19 @@ pub use kbd::Kbd;
 pub use key_values::KeyValues;
 pub use link_button::{LinkButton, LinkButtonProps};
 pub use live_dot::{LiveDot, LiveDotProps};
-#[cfg(feature = "wip-controls")]
 pub use load::{
-    AgentsWhy, LoadAgents, LoadGlance, LoadPoint, LoadRow, LoadSwap, STEPS, fewer_of, fewer_words,
-    frees_up_words, held_back_words, held_steps, percent, strained,
+    AgentsWhy, LoadAgents, LoadGlance, LoadPoint, LoadRow, LoadSwap, LoadWorker, STEPS,
+    WorkerAgents, WorkerState, fewer_of, fewer_words, frees_up_words, held_back_words, held_steps,
+    percent, strained, worker_standing,
 };
+pub use load_peek::{LoadPeek, LoadReadings};
 pub use menu::{
     Descriptions, ItemProps, Menu, MenuCheckboxItem, MenuGroup, MenuItem, MenuPick, MenuProps,
     MenuRadioGroup, MenuRadioItem, MenuSegment, MenuSegments, MenuSeparator, MenuSwitchItem,
     MenuTone,
 };
 pub use merge_button::{ANSWERS_WITHIN, MergeButton, MergeStanding, note_press, take_press};
+pub use merge_feel::{Landing, Landings, MergeFeel, MergeFeelStage, MergeLook, MergeTarget};
 pub use model::{Model, ModelInfo, ModelList, WithModels, split_by_models};
 pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
@@ -108,6 +114,7 @@ pub use overlay::{
 pub use panel::Panel;
 pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
+pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
 pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};

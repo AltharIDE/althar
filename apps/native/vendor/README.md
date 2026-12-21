@@ -64,7 +64,25 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    of text it paints (`Window::keep_painted_text`, `take_painted_text`): its text, its line box from its first
    printed glyph (a space before it, after another element on its line, isn't its, as a browser measures a range of
    words), baseline, ascent and descent, colour, clip, opacity and paint scale. The gallery's capture reads every line
-   a frame drew this way, whichever element drew it.
+   a frame drew this way, whichever element drew it. And an element's paint can be read for the opacity it was
+   painted at, its own times its ancestors' (`Window::painted_opacity`), as the gallery samples how a part fades.
+8. **CSS grid: track lists, line placement and justification** (`gpui`). A grid's tracks as CSS writes them, passed
+   to Taffy: `grid_template_columns` and `grid_template_rows` take a list of tracks (`GridTrack`), each one track or
+   a `repeat()` by a count, `auto-fill` or `auto-fit` (`GridRepetition`), each track a `minmax()` of a length, a
+   share, `fr`, `auto`, `min-content`, `max-content` or `fit-content` (`TrackSize`); `grid_auto_columns`,
+   `grid_auto_rows` and `grid_auto_flow` size and fill the tracks the items make; `justify_items` and `justify_self`
+   place an item across its cell. GPUI's `grid_cols` and `grid_rows`, a count of equal tracks, stay. The kit's CSS
+   engine lays out `display: grid` with it (`althar_kit::css`). Its test (`taffy.rs`) lays out fixed, `fr` and
+   `max-content` tracks, `repeat(auto-fill, minmax())`, spans by line, and items justified in their cells.
+9. **First baselines for Taffy, and lines broken by Chromium's ASCII table** (`gpui`). A leaf's measure function
+   says where its first baseline is (`Window::report_first_baseline`) and layout gives it to Taffy, so
+   `align-items: baseline` aligns text of several sizes, and boxes that hold text, by their first lines, as CSS
+   does: without one Taffy took each item's bottom, and words beside an icon sat a few pixels off. GPUI's own text
+   reports its first line's, and the kit's inline formatting context its own. Patch 5's wrapping breaks where
+   Chromium does: between two ASCII characters by Chromium's own table (`ascii_line_break`: never after a slash,
+   after a hyphen or a question mark, before an opening bracket), by UAX #14 elsewhere
+   (`line_break_opportunities`). And an element that paints one line in several pieces can make one record of them
+   for patch 7's tests (`Window::painted_text_mut`).
 
 ### What the patches don't do yet
 

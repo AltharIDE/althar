@@ -12,9 +12,9 @@ use std::{rc::Rc, time::Duration};
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, DispatchPhase, ElementId, Entity, FocusHandle,
-    InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, Pixels, Point, Refineable,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    Refineable, RenderOnce, Role, ScrollEvent, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -45,6 +45,33 @@ struct Skipping {
     /// The next card opens at once, until the skip timer runs out.
     skip: bool,
     timer: Option<Task<()>>,
+}
+
+/// The card that shows now: one opening shuts it, as Radix's tooltips tell each other (`tooltip.open`).
+#[derive(Default)]
+struct Showing(Option<(ElementId, Changer)>);
+
+impl gpui_kit::Global for Showing {}
+
+impl Showing {
+    /// `id` opened: the one that showed before it shuts.
+    fn open(id: &ElementId, changer: &Changer, window: &mut Window, cx: &mut App) {
+        let before = cx
+            .default_global::<Showing>()
+            .0
+            .replace((id.clone(), changer.clone()));
+        if let Some((_, changer)) = before.filter(|(before, _)| before != id) {
+            window.defer(cx, move |window, cx| changer.change(false, window, cx));
+        }
+    }
+
+    /// `id` shut: nothing shows, unless another opened since.
+    fn shut(id: &ElementId, cx: &mut App) {
+        let showing = cx.default_global::<Showing>();
+        if showing.0.as_ref().is_some_and(|(open, _)| open == id) {
+            showing.0 = None;
+        }
+    }
 }
 
 /// What a [`HoverCardProvider`] gives the cards inside it.
@@ -229,8 +256,13 @@ impl Styled for HoverCard {
 /// What a card keeps across frames beyond what every overlay does.
 #[derive(Default)]
 struct CardKept {
-    /// It opened at once, as the pointer moved on from another: drawn without growing.
-    instant: bool,
+    /// It opened after its delay, and grows in; opened at once (focus, a default, the pointer moving on from
+    /// another) it is drawn without growing, as Radix's `instant-open`.
+    delayed: bool,
+    /// Where what it describes was while it showed: moved by a scroll, the card shuts, as Radix's on a scroll.
+    at: Option<Bounds<Pixels>>,
+    /// The wheel turned while it showed: what it describes moving now is a scroll's doing.
+    scrolled: bool,
     /// What it describes had focus as last drawn.
     focused: bool,
     /// The pointer went down on what it describes: the focus that follows doesn't open it.
@@ -257,11 +289,11 @@ fn enter(
     }
     match delays.skipping.read(cx).skip {
         true => {
-            kept.update(cx, |kept, _| kept.instant = true);
+            kept.update(cx, |kept, _| kept.delayed = false);
             changer.change(true, window, cx);
         }
         false => {
-            kept.update(cx, |kept, _| kept.instant = false);
+            kept.update(cx, |kept, _| kept.delayed = true);
             changer.later(true, delays.delay, false, window, cx);
         }
     }
@@ -291,15 +323,46 @@ impl RenderOnce for HoverCard {
                 })
             }
         };
-        let on_open_change: OnOpenChange = {
-            let (on, delays) = (self.on_open_change.clone(), delays.clone());
-            Rc::new(move |open, window: &mut Window, cx: &mut App| {
-                match open {
-                    true => delays.opened(cx),
-                    false => delays.shut(window, cx),
-                }
+        // Shutting: the provider's skip starts, it no longer shows, and its owner hears.
+        let on_shut: super::handlers::Then = {
+            let (on, delays, id) = (self.on_open_change.clone(), delays.clone(), id.clone());
+            let card_kept = card_kept.clone();
+            Rc::new(move |window, cx| {
+                delays.shut(window, cx);
+                Showing::shut(&id, cx);
+                card_kept.update(cx, |kept, _| kept.at = None);
                 if let Some(on) = &on {
-                    on(open, window, cx);
+                    on(false, window, cx);
+                }
+            })
+        };
+        let on_open_change: OnOpenChange = {
+            let (on, delays, id, kept) = (
+                self.on_open_change.clone(),
+                delays.clone(),
+                id.clone(),
+                kept.clone(),
+            );
+            let on_shut = on_shut.clone();
+            Rc::new(move |open, window: &mut Window, cx: &mut App| {
+                if !open {
+                    return on_shut(window, cx);
+                }
+                delays.opened(cx);
+                // Another card that opens shuts this one as its own shutting does.
+                let on_shut = on_shut.clone();
+                let me = Changer::new(
+                    &kept,
+                    props.open,
+                    Some(Rc::new(move |open, window: &mut Window, cx: &mut App| {
+                        if !open {
+                            on_shut(window, cx);
+                        }
+                    })),
+                );
+                Showing::open(&id, &me, window, cx);
+                if let Some(on) = &on {
+                    on(true, window, cx);
                 }
             })
         };
@@ -325,7 +388,7 @@ impl RenderOnce for HoverCard {
         }
         if let Some(layer) = kept.read(cx).layer.clone() {
             let changer = changer.clone();
-            layer.on_outside(Rc::new(move |_, window, cx| {
+            layer.on_outside(Rc::new(move |_: &MouseDownEvent, window, cx| {
                 changer.change(false, window, cx)
             }));
         }
@@ -343,6 +406,7 @@ impl RenderOnce for HoverCard {
             });
             match focused {
                 true if !pressed && window.last_input_was_keyboard() => {
+                    card_kept.update(cx, |kept, _| kept.delayed = false);
                     let changer = changer.clone();
                     window.defer(cx, move |window, cx| changer.change(true, window, cx));
                 }
@@ -355,7 +419,7 @@ impl RenderOnce for HoverCard {
         }
 
         let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
-        let instant = card_kept.read(cx).instant && shown;
+        let instant = !card_kept.read(cx).delayed && shown;
         let (scale, opacity) = match instant {
             true => (1., 1.),
             false => (pop.scale, pop.opacity),
@@ -481,10 +545,34 @@ fn watcher(
             let bounds = window.paint_scale().map_bounds(bounds);
             kept.update(cx, |kept, _| kept.card = Some(bounds));
         },
-        move |_, _, window, _| {
+        move |_, _, window, cx| {
             if closing {
                 return;
             }
+            // What it describes moved under it by a scroll round it: the card shuts, as Radix's does on a scroll of
+            // what holds it. Moved otherwise (the layout settling), it goes on beside it.
+            if let Some(now) = anchor.get() {
+                let (was, scrolled) = {
+                    let kept = watch_kept.read(cx);
+                    (kept.at, kept.scrolled)
+                };
+                if was.is_some_and(|was| was != now) && scrolled {
+                    let changer = changer.clone();
+                    window.defer(cx, move |window, cx| changer.change(false, window, cx));
+                }
+                watch_kept.update(cx, |kept, _| {
+                    kept.at = Some(now);
+                    kept.scrolled = false;
+                });
+            }
+            let scrolling = watch_kept.clone();
+            window.on_mouse_event(move |_: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    scrolling.update(cx, |kept, _| kept.scrolled = true);
+                    window.refresh();
+                }
+            });
+            let watch_kept = watch_kept.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
@@ -561,6 +649,8 @@ pub struct Tooltip {
     trigger: MakeOpener,
     label: SharedString,
     kbd: Option<SharedString>,
+    /// Drawn in place of the label and its key, which stay its words.
+    content: Option<AnyElement>,
     placement: Placement,
     align: Align,
     shut: bool,
@@ -580,6 +670,7 @@ impl Tooltip {
             trigger: opener(trigger),
             label: label.into(),
             kbd: None,
+            content: None,
             placement: Placement::Above,
             align: Align::Start,
             shut: false,
@@ -592,6 +683,12 @@ impl Tooltip {
     /// What it names has this focus handle of its own.
     pub fn focus(mut self, focus: &FocusHandle) -> Tooltip {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// What it shows, in place of its label and shortcut, which stay what describes its trigger.
+    pub fn content(mut self, content: impl IntoElement) -> Tooltip {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -656,21 +753,26 @@ impl Tipped for IconButton {
 
 impl RenderOnce for Tooltip {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Its words as a browser reads them from the card: the label and the key, a word apart ("Graph g").
         let words: SharedString = match &self.kbd {
-            Some(kbd) => format!("{}{kbd}", self.label).into(),
+            Some(kbd) => format!("{} {kbd}", self.label).into(),
             None => self.label.clone(),
         };
-        let card = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(self.label)
-            .when_some(self.kbd, |card, kbd| card.child(Kbd::new(kbd)));
+        let card = match self.content {
+            Some(content) => content,
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(self.label)
+                .when_some(self.kbd, |card, kbd| card.child(Kbd::new(kbd)))
+                .into_any_element(),
+        };
         let trigger = self.trigger;
         let mut tip = HoverCard {
             id: self.id,
             trigger,
-            card: card.into_any_element(),
+            card,
             words,
             props: HoverCardProps {
                 placement: self.placement,
@@ -688,6 +790,94 @@ impl RenderOnce for Tooltip {
             tip.props.open = Some(open);
         }
         tip
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod plays {
+    use std::time::Duration;
+
+    use gpui_kit::{
+        IntoElement as _, ParentElement as _, Styled as _, VisualTestContext, accesskit, div, px,
+    };
+
+    use super::Tooltip;
+    use crate::{
+        foundations::IconName,
+        primitives::{
+            IconButton,
+            harness::{after, app, inside, keys, nodes, open},
+        },
+    };
+
+    fn tips(cx: &mut VisualTestContext) -> Vec<String> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == accesskit::Role::Tooltip)
+            .map(|node| node.node.label().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// Focus from the keyboard opens a tip at once; tips show one at a time: the next shuts the one before it.
+    #[test]
+    fn focus_opens_one_tip_at_a_time_at_once() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .flex()
+                .gap(px(40.))
+                .child(
+                    Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").kbd("a"),
+                )
+                .child(Tooltip::new(
+                    "b",
+                    IconButton::new("b", IconName::Plus, "Bump"),
+                    "Bump",
+                ))
+                .into_any_element()
+        });
+        keys("tab", cx);
+        after(Duration::ZERO, cx);
+        assert_eq!(tips(cx), ["Add a"]);
+        // Pointing at the next opens its tip, and the first shuts though its button keeps focus.
+        cx.simulate_mouse_move(inside(74., 10.), None, gpui_kit::Modifiers::none());
+        after(Duration::from_millis(400), cx);
+        assert_eq!(tips(cx), ["Bump"]);
+    }
+
+    /// Pointed at, a tip shows after its delay; moved by a scroll round it, it shuts.
+    #[test]
+    fn a_tip_shuts_when_what_it_names_moves() {
+        let mut app = app();
+        let shift = std::rc::Rc::new(std::cell::Cell::new(0.));
+        let moved = shift.clone();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .pt(px(40. + moved.get()))
+                .child(Tooltip::new(
+                    "a",
+                    IconButton::new("a", IconName::Plus, "Add"),
+                    "Add",
+                ))
+                .into_any_element()
+        });
+        cx.simulate_mouse_move(inside(10., 50.), None, gpui_kit::Modifiers::none());
+        after(Duration::from_millis(400), cx);
+        assert_eq!(tips(cx), ["Add"]);
+        // Laid out again elsewhere, it stays; moved by a scroll, it shuts.
+        shift.set(10.);
+        after(Duration::ZERO, cx);
+        after(Duration::ZERO, cx);
+        assert_eq!(tips(cx), ["Add"]);
+        // The wheel scrolls what holds it, which draws it elsewhere.
+        shift.set(30.);
+        cx.simulate_event(gpui_kit::ScrollEvent {
+            position: inside(10., 60.),
+            ..Default::default()
+        });
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(400), cx);
+        assert!(tips(cx).is_empty());
     }
 }
 

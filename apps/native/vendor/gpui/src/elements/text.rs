@@ -844,6 +844,19 @@ impl TextMeasure {
                 size.width = size.width.max(line.widest_row());
             }
         }
+        // Its first line's baseline, where `paint_line` draws it, for what aligns boxes by
+        // their baselines (`align-items: baseline`).
+        if let Some(first) = lines.first() {
+            let layout = &first.layout.unwrapped_layout;
+            let scale_factor = self.scale_factor;
+            window.report_first_baseline(
+                crate::baseline_in_line(
+                    line_height * scale_factor,
+                    layout.ascent * scale_factor,
+                    layout.descent * scale_factor,
+                ) / scale_factor,
+            );
+        }
         if final_layout || element_state.0.borrow().is_none() {
             element_state.0.borrow_mut().replace(TextLayoutInner {
                 lines,
