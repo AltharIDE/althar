@@ -235,7 +235,9 @@ impl IntoEl for You {
         }
 
         let mut at = el(&STYLES, "at").tag("span").when(queued, |at| {
-            at.on(div().id((id.clone(), "at")))
+            // Its own key: what comes in after a beat is kept from frame to frame by it.
+            at.id((id.clone(), "at"))
+                .on(div().id((id.clone(), "at")))
                 .finish(|at| at.part("at").into_any_element())
         });
         if let (Some(on_undo), Delivery::Delivered) = (self.on_undo, self.delivery) {
