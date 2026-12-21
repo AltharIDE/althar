@@ -43,6 +43,15 @@ pub fn task_of_thread(thread_id: &str, cards: &ShownById) -> Option<String> {
     })
 }
 
+/// The project a thread's task is in, where the store holds its card.
+pub fn project_of_thread(
+    thread_id: &str,
+    snapshot: &althar_store::store::Snapshot,
+) -> Option<String> {
+    let card = task_of_thread(thread_id, &snapshot.cards)?;
+    snapshot.cards.get(&card)?.project_id().map(str::to_owned)
+}
+
 /// A task's title, from its card.
 pub fn title_of(card: &KeptObject) -> Option<String> {
     card.task()?
@@ -156,6 +165,12 @@ impl Composer {
 
     pub fn insert(&mut self, text: &str) {
         self.text.push_str(text);
+        self.failed = None;
+    }
+
+    /// Empties the field, as a message leaves it, and forgets why the last didn't go.
+    pub fn clear(&mut self) {
+        self.text.clear();
         self.failed = None;
     }
 

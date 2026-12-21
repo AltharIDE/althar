@@ -30,7 +30,9 @@ use serde_json::Value;
 
 use crate::connected::Connected;
 use crate::errors::Failed;
+use crate::reads::FeedLink;
 use crate::workspace::Sender;
+use althar_store::wire::Failure as _;
 
 /// How long before a command the runtime didn't answer is tried again, once, under its id (the renderer's
 /// `RETRY_AFTER`), in milliseconds.
@@ -39,6 +41,8 @@ pub const RETRY_AFTER: u64 = 300;
 /// What the store calls on a workspace, over its connection's client.
 pub struct ContractCalls {
     pub connected: Connected,
+    /// Where the feed hears what the watch hears, once the workspace made it (`FeedLink::set`).
+    pub feed: FeedLink,
 }
 
 impl WorkspaceCalls for ContractCalls {
@@ -65,14 +69,27 @@ impl WorkspaceCalls for ContractCalls {
             objects: input.objects,
             live: false,
         });
-        Box::pin(stream::unfold(
-            subscription,
-            |mut subscription| async move {
+        let feed = self.feed.clone();
+        Box::pin(stream::unfold(subscription, move |mut subscription| {
+            let feed = feed.clone();
+            async move {
                 let chunk = subscription.next_chunk().await?;
                 let chunk = chunk.map_err(Failed::of);
+                // The feed hears what the store does, as it comes: the cache beside the store is kept by it.
+                match &chunk {
+                    Ok(events) => feed.heard(events),
+                    Err(failed)
+                        if failed
+                            .refusal()
+                            .is_some_and(|r| r.is("SnapshotRequired", &[])) =>
+                    {
+                        feed.refused()
+                    }
+                    Err(_) => {}
+                }
                 Some((chunk, subscription))
-            },
-        ))
+            }
+        }))
     }
 
     fn get_connection_info(&self) -> BoxedLocal<Result<ConnectionInfo, Failed>> {
