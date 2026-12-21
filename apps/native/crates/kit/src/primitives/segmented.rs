@@ -116,6 +116,8 @@ pub struct Segmented {
     on_change: Option<OnChange>,
     /// An option's padding on either side, where a consumer's module sets its own (`.efforts [role='radio']`).
     inline_padding: Option<f32>,
+    /// The classes a consumer gives it, as `className` does: of the consumer's own module.
+    classes: Vec<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -134,8 +136,16 @@ impl Segmented {
             },
             on_change: None,
             inline_padding: None,
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A class of the consumer's module on the group, as `className` gives it one (`.faces`, `.modes`): its rules
+    /// for the group, and for its options by their role (`.efforts [role='radio']`), are the engine's to apply.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Segmented {
+        self.classes.push((module, class));
+        self
     }
 
     /// An option's padding on either side in place of its own 9 px, as a consumer's module sets it on the options.
@@ -372,7 +382,11 @@ impl RenderOnce for Segmented {
         }
 
         let (name, description) = control_name(self.props.label.clone());
-        el(&STYLES, "group")
+        self.classes
+            .iter()
+            .fold(el(&STYLES, "group"), |group, (module, class)| {
+                group.class(module, class)
+            })
             .when(sliding, |group| group.class(&STYLES, "sliding"))
             .id(id.clone())
             .on(div()
@@ -480,6 +494,7 @@ impl Part {
             .when(option.icon.is_some(), |part| {
                 part.class(&STYLES, "iconOption")
             })
+            .attr("role", "radio")
             .attr("aria-checked", if checked { "true" } else { "false" })
             .id(id.clone())
             .pointer(pointer)
