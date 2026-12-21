@@ -372,6 +372,8 @@ impl Web {
             page.devtools.fail_all("the page's helper stopped");
             (page.hear)(PageEvent::Gone);
         }
+        // The helper's ends went with it: what Windows wouldn't remove while they were mapped can go now.
+        frames::sweep();
     }
 
     fn heard(&self, line: FromHelper) {

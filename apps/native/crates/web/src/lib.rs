@@ -44,7 +44,8 @@
 //! - Windows: the helper finds `libcef.dll` through `PATH` ([`process`]), started from a folder that holds no CEF,
 //!   as a package has it. It carries the manifest that says which Windows it was written for (`althar-web-helper`'s
 //!   `build.rs`), and is built without CEF's sandbox (it wants the program built as a DLL). Frames are a mapped file
-//!   in the temporary folder ([`frames`]). A page's first frame can come blank there.
+//!   in the temporary folder ([`frames`]), which Windows removes only once neither end maps it. A page's first frame
+//!   can come blank there, and a page is slower to have its document than on Linux.
 //! - macOS: the helper loads the framework by path and makes the application CEF asks (`althar-web-helper`'s `main`
 //!   and `application`). As cargo builds it, a plain program in a plain folder, it starts itself for every
 //!   subprocess. Inside an app bundle Chromium starts each kind of subprocess from an app bundle of its own, named
