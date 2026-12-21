@@ -10,7 +10,7 @@ use althar_kit::{
     css::{El, Module, el},
     dom::{Rhythm, safe_href},
     foundations::{Icon, IconName},
-    primitives::{Caret, Disclosure, DisclosureTrigger, Fold, KeyValues, OpenWith, VisuallyHidden},
+    primitives::{Caret, Disclosure, DisclosureTrigger, Fold, KeyValues, OpenWith},
 };
 use althar_words::{types::ExternalText, words};
 use gpui_kit::{
@@ -199,6 +199,8 @@ fn new_tab(
     t: &ExternalText,
 ) -> El {
     let still = el(&STYLES, class).tag("span");
+    // The web's hidden " (opens in a new tab)" is in the name the link's host says: the link holds its words alone, so
+    // one among words is set in their line.
     match safe_href(href) {
         None => inside(still.class(&STYLES, "still")),
         Some(href) => inside(
@@ -210,8 +212,7 @@ fn new_tab(
                     .aria_label(format!("{label} {}", t.new_tab))
                     .on_click(move |_, _, cx| cx.open_url(&href)))
                 .observed(),
-        )
-        .element(VisuallyHidden::new(format!(" {}", t.new_tab))),
+        ),
     }
 }
 

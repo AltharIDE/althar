@@ -11,7 +11,7 @@ use althar_kit::{
     css::{El, Module, el},
     dom::{Rhythm, safe_href},
     foundations::{Icon, IconName, merge_line::MergeLineState},
-    primitives::{LiveDot, VisuallyHidden},
+    primitives::LiveDot,
 };
 use althar_words::{Part, types::MergeLineText, words};
 use gpui_kit::{
@@ -106,20 +106,26 @@ impl RenderOnce for MergeLine {
                 .observed()
         };
         // A pull request's number, as a link out where its address is http or https.
-        let pull = |name: String, url: &SharedString, label: String, inside: El| match safe_href(
-            Some(url),
-        ) {
-            None => El::new().tag("span").child(inside),
-            Some(href) => el(&STYLES, "link")
-                .tag("a")
-                .on(div()
-                    .id(child(name))
-                    .role(Role::Link)
-                    .aria_label(format!("{label} {}", t.new_tab))
-                    .on_click(move |_, _, cx| cx.open_url(&href)))
-                .observed()
-                .child(inside)
-                .element(VisuallyHidden::new(format!(" {}", t.new_tab))),
+        // What it holds stands in the link itself (`fill`), as the web's children do.
+        let pull = |name: String,
+                    url: &SharedString,
+                    label: String,
+                    fill: Box<dyn FnOnce(El) -> El + '_>| {
+            match safe_href(Some(url)) {
+                None => fill(El::new().tag("span")),
+                Some(href) => el(&STYLES, "link")
+                    .tag("a")
+                    .attr("href", href.clone())
+                    .on(div()
+                        .id(child(name))
+                        .role(Role::Link)
+                        .aria_label(format!("{label} {}", t.new_tab))
+                        .on_click(move |_, _, cx| cx.open_url(&href)))
+                    .observed()
+                    // The web's hidden " (opens in a new tab)" is in the name its host says: a link among words
+                    // holds words alone, so its words are set in their line.
+                    .map(fill),
+            }
         };
         let list = |class: &'static str, tag: &'static str, role: Role, name: String| {
             el(&STYLES, class)
@@ -140,7 +146,7 @@ impl RenderOnce for MergeLine {
                         format!("pull-{}", row.number),
                         &row.url,
                         number.clone(),
-                        El::new().text(number),
+                        Box::new(|link| link.text(number.clone())),
                     );
                     numbers.child(
                         El::new()
@@ -194,18 +200,23 @@ impl RenderOnce for MergeLine {
                 let label = el(&STYLES, "number")
                     .tag("span")
                     .text(format!("#{}", row.number));
-                let inside = El::new()
-                    .child(label)
-                    .when(!row.title.is_empty(), |inside| {
+                let inside = |link: El| {
+                    link.child(label).when(!row.title.is_empty(), |inside| {
                         inside.child(
                             el(&STYLES, "title")
                                 .tag("span")
                                 .text(format!(" {}", row.title)),
                         )
-                    });
+                    })
+                };
                 let main = el(&STYLES, "main")
                     .tag("span")
-                    .child(pull(format!("pull-{}", row.number), &row.url, name, inside))
+                    .child(pull(
+                        format!("pull-{}", row.number),
+                        &row.url,
+                        name,
+                        Box::new(inside),
+                    ))
                     .when_some(
                         row.reason.clone().filter(|reason| !reason.is_empty()),
                         |main, reason| main.child(el(&STYLES, "reason").tag("span").text(reason)),

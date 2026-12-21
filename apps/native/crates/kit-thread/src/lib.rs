@@ -30,6 +30,7 @@ pub mod worked_for;
 pub mod you;
 
 pub mod artifact_drawing;
+pub mod artifact_head;
 pub mod artifact_picture;
 pub mod asides;
 pub mod board_download;
@@ -53,13 +54,17 @@ pub mod graph;
 pub mod merge_line;
 pub mod note_details;
 pub mod permission;
+pub mod permission_answers;
 pub mod push_request;
 pub mod question;
 pub mod rate_limit;
+pub mod review;
+pub mod review_draft;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
 pub mod run_card;
+pub mod save_to_repo;
 pub mod selected_words;
 pub mod shots;
 pub mod small_change;
@@ -74,3 +79,6 @@ pub mod undo_turn;
 pub mod work_line;
 pub mod work_step;
 pub mod workbench;
+
+#[cfg(test)]
+pub(crate) mod harness;

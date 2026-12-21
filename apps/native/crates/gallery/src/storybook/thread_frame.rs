@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// `<ThreadFrame term?>{children}</ThreadFrame>`.
-pub fn build(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     // `data-term` on the frame, which a terminal inside reads (`[data-term='dark'] .term`).
     let term = props.str("term").unwrap_or("paper");
     let inside = props
@@ -74,10 +74,156 @@ pub fn build(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                     }
                 }),
         );
-    shell(frame)
+    #[cfg(feature = "thread")]
+    {
+        working(props, frame, window, cx)
+    }
+    #[cfg(not(feature = "thread"))]
+    {
+        let _ = (window, cx);
+        shell(room(frame, None))
+    }
 }
 
-/// The frame inside the thread's working shell: a document, an image and a step's thread open from it.
+/// `.frame`, a container (`container-type: inline-size`): what is wider than the words, a lead's screenshots,
+/// measures the room the thread has (`100cqw`). With a panel open it is two columns (`.withPanel`), the thread's and
+/// the panel's.
+fn room(column: impl IntoElement, panel: Option<AnyElement>) -> althar_kit::css::El {
+    use althar_kit::css::{El, Module, el};
+    static FRAME: Module = Module::new("storybook/ThreadFrame.module.css");
+    match panel {
+        None => El::new()
+            .id("thread-frame")
+            .style("container-type", "inline-size")
+            .element(column),
+        Some(panel) => el(&FRAME, "frame withPanel")
+            .id("thread-frame")
+            .element(column)
+            .element(panel),
+    }
+}
+
+/// What the frame has open, as the web's keeps it in its state.
+#[cfg(feature = "thread")]
+#[derive(Default)]
+struct Opened {
+    doc: Option<althar_kit_reads::shell::DocRef>,
+    images: Option<(Vec<althar_kit_reads::shell::ImageRef>, usize)>,
+}
+
+/// The frame inside the thread's working shell, as the web's: a document opens in the side panel, a table too, and
+/// an image in the lightbox. A step's thread is noted on the web, under the column; here it opens nothing yet.
+#[cfg(feature = "thread")]
+fn working(
+    props: &Props,
+    frame: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    use althar_kit_reads::{
+        code::CodeRead,
+        lightbox::Lightbox,
+        shell::{ThreadShell, ThreadShellProvider},
+    };
+    use althar_kit_thread::{
+        doc_panel::{DocPanel, DocPanelProps},
+        table_panel::{TablePanel, TablePanelProps},
+    };
+
+    let opened = window.use_keyed_state((props.id(), "opened"), cx, |_, _| Opened::default());
+    let shell = ThreadShell {
+        open_doc: Some(Rc::new({
+            let opened = opened.clone();
+            move |doc, window, cx| {
+                opened.update(cx, |opened, cx| {
+                    opened.doc = Some(doc);
+                    cx.notify();
+                });
+                window.refresh();
+            }
+        })),
+        open_image: Some(Rc::new({
+            let opened = opened.clone();
+            move |image, set, window, cx| {
+                let set = set.unwrap_or_else(|| vec![image.clone()]);
+                let at = set.iter().position(|it| *it == image).unwrap_or(0);
+                opened.update(cx, |opened, cx| {
+                    opened.images = Some((set, at));
+                    cx.notify();
+                });
+                window.refresh();
+            }
+        })),
+        open_step: Some(Rc::new(|_, _, _| {})),
+        ..ThreadShell::default()
+    };
+    let close_doc = {
+        let opened = opened.clone();
+        move |window: &mut Window, cx: &mut App| {
+            opened.update(cx, |opened, cx| {
+                opened.doc = None;
+                cx.notify();
+            });
+            window.refresh();
+        }
+    };
+    let (doc, images) = {
+        let opened = opened.read(cx);
+        (opened.doc.clone(), opened.images.clone())
+    };
+    let panel = doc.map(|doc| match doc.table.clone() {
+        Some(table) => {
+            // A table's rows as a CSV would write them, for its source in a story.
+            let quoted = |cell: &gpui_kit::SharedString| match cell.contains(['"', ',', '\n']) {
+                true => format!("\"{}\"", cell.replace('"', "\"\"")),
+                false => cell.to_string(),
+            };
+            let text = std::iter::once(&table.head)
+                .chain(&table.rows)
+                .map(|row| row.iter().map(quoted).collect::<Vec<_>>().join(","))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let total = u32::try_from(table.rows.len() + 1).unwrap_or(u32::MAX);
+            let given = TablePanelProps {
+                path: doc.path.clone().unwrap_or_default(),
+                table: Some(table),
+                source: Some(Some(CodeRead {
+                    text: text.into(),
+                    from: 1,
+                    total,
+                    cut: false,
+                })),
+                ..TablePanelProps::default()
+            };
+            TablePanel::new((props.id(), "table"), given, close_doc).into_any_element()
+        }
+        None => {
+            let given = DocPanelProps {
+                doc,
+                ..DocPanelProps::default()
+            };
+            DocPanel::new((props.id(), "doc"), given, close_doc).into_any_element()
+        }
+    });
+    let mut room = room(frame, panel);
+    if let Some((set, at)) = images {
+        let opened = opened.clone();
+        room = room.element(
+            Lightbox::new((props.id(), "lightbox"), set, move |window, cx| {
+                opened.update(cx, |opened, cx| {
+                    opened.images = None;
+                    cx.notify();
+                });
+                window.refresh();
+            })
+            .default_index(at),
+        );
+    }
+    ThreadShellProvider::new(shell, room).into_any_element()
+}
+
+/// The frame in a shell that offers what the web's does and opens nothing, where the thread's panels aren't built.
+#[cfg(not(feature = "thread"))]
 #[cfg(feature = "reads")]
 fn shell(frame: impl IntoElement) -> AnyElement {
     use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};

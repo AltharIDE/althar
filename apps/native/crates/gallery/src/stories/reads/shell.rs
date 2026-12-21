@@ -102,5 +102,28 @@ fn provider(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             })),
         }));
     }
-    ThreadShellProvider::new(shell, div().children(props.children())).into_any_element()
+    if let Some(value) = props.at("value") {
+        // a canvas's line is pressed (`openCanvas`), and the canvas open beside the conversation (`openedCanvas`)
+        if let Some(open) = value.handler("openCanvas") {
+            shell.open_canvas = Some(Rc::new(move |canvas, _, _| {
+                open.call((serde_json::json!({
+                    "canvasId": canvas.canvas_id.to_string(),
+                    "name": canvas.name.to_string(),
+                    "title": canvas.title.to_string(),
+                    "kind": format!("{:?}", canvas.kind).to_lowercase(),
+                    "version": canvas.version,
+                }),));
+            }));
+        }
+        shell.opened_canvas = value.get::<SharedString>("openedCanvas");
+    }
+    // A context wraps nothing of its own: where its one child is an HTML element, that element is the story's own,
+    // with its own width (`maxWidth: 560`), as the web's root is.
+    let nodes = props.nodes("children");
+    let own = nodes.len() == 1 && nodes[0].element().is_some_and(|element| element.is_html());
+    let mut children = props.children();
+    match own {
+        true => ThreadShellProvider::new(shell, children.remove(0)).into_any_element(),
+        false => ThreadShellProvider::new(shell, div().children(children)).into_any_element(),
+    }
 }

@@ -27,5 +27,8 @@ fn table_panel(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(way) = props.handler("onWayChange") {
         panel = panel.on_way_change(move |value, _, _| way.call(value.value()));
     }
+    if let Some(more) = props.handler("onMore") {
+        panel = panel.on_more(move |_, _| more.call(()));
+    }
     panel.into_any_element()
 }
