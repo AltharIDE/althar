@@ -267,6 +267,9 @@ pub(super) fn rows_of(
     if let Some(rows) = super::tracker_binding::rows_of(node, &props, window, cx) {
         return Some(rows);
     }
+    if let Some(rows) = super::task_previews::rows_of(node, &props) {
+        return Some(rows);
+    }
     let is = |export: &str| node.is(MODULE, export);
     Some(if is("SettingSwitch") {
         Box::new(setting_switch(&props))
