@@ -1,0 +1,468 @@
+//! The app's end of web content: pages opened in the helper, which is started as the first opens and stopped a little
+//! after the last closes ([`Lifetime`]); each page's frames read out of its mapping off the thread that draws, and its
+//! lines handed to whoever opened it; and DevTools calls to a page, answered as Electron's `webContents.debugger`
+//! answered them ([`Devtools`]).
+//!
+//! Blocking where it waits (a DevTools call), so it is called from a thread of the shell's own, never one that answers
+//! the person; opening, input and closing never wait.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, Weak};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::frames::{self, Frames};
+use crate::lifetime::{Act, Lifetime};
+use crate::process::{Launch, Process};
+use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
+
+/// What a page's opener hears of it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageEvent {
+    /// A frame, BGRA, `width` by `height` pixels.
+    Frame { width: u32, height: u32, pixels: Arc<Vec<u8>> },
+    /// Anything else the helper said of the page.
+    Said(FromHelper),
+    /// The helper went (crashed or stopped) with the page open.
+    Gone,
+}
+
+/// How a page opens.
+#[derive(Clone, Debug)]
+pub struct Opening {
+    pub url: String,
+    /// In points.
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub purpose: Purpose,
+    /// For a page beside a conversation, its owner's profile folder name (a task's or a project's id).
+    pub profile: Option<String>,
+    pub listening: Vec<u16>,
+    pub allowed: Vec<String>,
+}
+
+/// Why a page couldn't open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OpenError {
+    /// CEF hasn't been downloaded yet ([`crate::install`]).
+    NoCef,
+    /// The helper couldn't be started, and why.
+    NotStarted(String),
+    /// Its frames couldn't be made.
+    NoFrames(String),
+}
+
+type Listener = Arc<dyn Fn(PageEvent) + Send + Sync>;
+
+struct Page {
+    frames: Arc<Frames>,
+    hear: Listener,
+    devtools: Arc<DevtoolsState>,
+    /// Bumped with each new mapping, so a stale one is never left on disk.
+    generation: u32,
+}
+
+struct Inner {
+    program: PathBuf,
+    cache: PathBuf,
+    run: String,
+    cef: Mutex<Option<PathBuf>>,
+    process: Mutex<Option<Arc<Process>>>,
+    life: Mutex<Lifetime>,
+    pages: Mutex<HashMap<PageId, Page>>,
+    next: AtomicU32,
+    /// Counts helpers started, so a late end of one isn't taken for the next's.
+    started: AtomicU64,
+}
+
+/// The app's web content, shared by every window.
+#[derive(Clone)]
+pub struct Web {
+    inner: Arc<Inner>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+impl Web {
+    /// `program` is the helper; `cache` the root of its profiles; `run` names this run's frames folder.
+    pub fn new(program: PathBuf, cache: PathBuf, run: impl Into<String>) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                program,
+                cache,
+                run: run.into(),
+                cef: Mutex::new(None),
+                process: Mutex::new(None),
+                life: Mutex::new(Lifetime::new()),
+                pages: Mutex::new(HashMap::new()),
+                next: AtomicU32::new(1),
+                started: AtomicU64::new(0),
+            }),
+        }
+    }
+
+    /// Where CEF is, once installed.
+    pub fn set_cef(&self, dir: PathBuf) {
+        *locked(&self.inner.cef) = Some(dir);
+    }
+
+    pub fn has_cef(&self) -> bool {
+        locked(&self.inner.cef).is_some()
+    }
+
+    /// Whether the helper is running, for tests and the memory budget.
+    pub fn running(&self) -> bool {
+        locked(&self.inner.process).is_some()
+    }
+
+    /// The helper's process id, while it runs.
+    pub fn helper_id(&self) -> Option<u32> {
+        locked(&self.inner.process).as_ref().map(|process| process.id())
+    }
+
+    /// The pointer is over something that opens a page: start the helper early.
+    pub fn warm(&self) {
+        let act = locked(&self.inner.life).warm(Instant::now());
+        if act == Act::Start {
+            let _ = self.start();
+        }
+    }
+
+    fn profile_dir(&self, name: &str) -> Option<String> {
+        let clean = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !name.is_empty();
+        clean.then(|| self.inner.cache.join("profiles").join(name).to_string_lossy().into_owned())
+    }
+
+    fn frames_path(&self, page: PageId, generation: u32) -> PathBuf {
+        frames::folder(&self.inner.run).join(format!("page-{page}-{generation}"))
+    }
+
+    /// Opens a page; `hear` gets its frames and lines, on a thread of the helper's.
+    pub fn open(&self, opening: Opening, hear: impl Fn(PageEvent) + Send + Sync + 'static) -> Result<PageId, OpenError> {
+        if !self.has_cef() {
+            return Err(OpenError::NoCef);
+        }
+        let page = self.inner.next.fetch_add(1, Ordering::Relaxed);
+        let capacity = frames::bytes_for(
+            (opening.width as f32 * opening.scale).ceil() as u32,
+            (opening.height as f32 * opening.scale).ceil() as u32,
+        );
+        let path = self.frames_path(page, 0);
+        let made = Frames::create(&path, capacity.max(4)).map_err(|why| OpenError::NoFrames(why.to_string()))?;
+        let profile = opening.profile.as_deref().and_then(|name| self.profile_dir(name));
+        locked(&self.inner.pages).insert(
+            page,
+            Page { frames: Arc::new(made), hear: Arc::new(hear), devtools: Arc::default(), generation: 0 },
+        );
+        let act = locked(&self.inner.life).opened();
+        let process = match (act, self.process()) {
+            (_, Some(process)) => process,
+            (_, None) => match self.start() {
+                Ok(process) => process,
+                Err(why) => {
+                    locked(&self.inner.pages).remove(&page);
+                    locked(&self.inner.life).gone();
+                    return Err(OpenError::NotStarted(why));
+                }
+            },
+        };
+        process.send(&ToHelper::Open {
+            page,
+            url: opening.url,
+            width: opening.width,
+            height: opening.height,
+            scale: opening.scale,
+            purpose: opening.purpose,
+            frames: path.to_string_lossy().into_owned(),
+            profile,
+            listening: opening.listening,
+            allowed: opening.allowed,
+        });
+        Ok(page)
+    }
+
+    fn process(&self) -> Option<Arc<Process>> {
+        locked(&self.inner.process).clone()
+    }
+
+    fn start(&self) -> Result<Arc<Process>, String> {
+        let cef = locked(&self.inner.cef).clone().ok_or_else(|| "CEF isn't installed".to_owned())?;
+        let launch = Launch { program: self.inner.program.clone(), cef, cache: self.inner.cache.clone() };
+        let which = self.inner.started.fetch_add(1, Ordering::SeqCst) + 1;
+        let heard: Weak<Inner> = Arc::downgrade(&self.inner);
+        let ended: Weak<Inner> = Arc::downgrade(&self.inner);
+        let process = Process::start(
+            &launch,
+            move |line| {
+                if let Some(inner) = heard.upgrade() {
+                    Web { inner }.heard(line);
+                }
+            },
+            move || {
+                if let Some(inner) = ended.upgrade() {
+                    Web { inner }.ended(which);
+                }
+            },
+        )
+        .map_err(|why| why.to_string())?;
+        let process = Arc::new(process);
+        *locked(&self.inner.process) = Some(process.clone());
+        self.keep();
+        Ok(process)
+    }
+
+    /// Looks now and then whether the helper has outlived its pages.
+    fn keep(&self) {
+        let weak = Arc::downgrade(&self.inner);
+        let _ = thread::Builder::new().name("web-helper-keeper".into()).spawn(move || {
+            loop {
+                thread::sleep(Duration::from_millis(500));
+                let Some(inner) = weak.upgrade() else { return };
+                let web = Web { inner };
+                let act = locked(&web.inner.life).tick(Instant::now());
+                if act == Act::Stop {
+                    web.stop();
+                    return;
+                }
+                if !web.running() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Stops the helper now, with every page it has.
+    pub fn stop(&self) {
+        let process = locked(&self.inner.process).take();
+        if let Some(process) = process {
+            thread::spawn(move || process.stop(Duration::from_secs(2)));
+        }
+    }
+
+    fn ended(&self, which: u64) {
+        if self.inner.started.load(Ordering::SeqCst) != which {
+            return;
+        }
+        locked(&self.inner.process).take();
+        locked(&self.inner.life).gone();
+        let pages: Vec<(PageId, Page)> = locked(&self.inner.pages).drain().collect();
+        for (_, page) in pages {
+            page.frames.remove();
+            page.devtools.fail_all("the page's helper stopped");
+            (page.hear)(PageEvent::Gone);
+        }
+    }
+
+    fn heard(&self, line: FromHelper) {
+        let page_id = match &line {
+            FromHelper::Ready { .. } => return,
+            FromHelper::Painted { page, .. }
+            | FromHelper::Address { page, .. }
+            | FromHelper::Title { page, .. }
+            | FromHelper::Cursor { page, .. }
+            | FromHelper::Failed { page, .. }
+            | FromHelper::Devtools { page, .. }
+            | FromHelper::Popup { page, .. }
+            | FromHelper::Request { page, .. }
+            | FromHelper::Refused { page, .. }
+            | FromHelper::Closed { page }
+            | FromHelper::Crashed { page, .. } => *page,
+        };
+        let found = locked(&self.inner.pages)
+            .get(&page_id)
+            .map(|page| (page.frames.clone(), page.hear.clone(), page.devtools.clone()));
+        let Some((frames, hear, devtools)) = found else { return };
+        match line {
+            FromHelper::Painted { slot, .. } => {
+                if let Some((width, height, pixels)) = frames.read(slot) {
+                    hear(PageEvent::Frame { width, height, pixels: Arc::new(pixels) });
+                }
+            }
+            FromHelper::Devtools { message, .. } => devtools.heard(&message),
+            FromHelper::Closed { page } => {
+                if let Some(gone) = locked(&self.inner.pages).remove(&page) {
+                    gone.frames.remove();
+                    gone.devtools.fail_all("the page closed");
+                }
+                locked(&self.inner.life).closed(Instant::now());
+                hear(FromHelper::Closed { page }.into());
+            }
+            other => hear(other.into()),
+        }
+    }
+
+    /// Sends a line about a page, where the helper runs.
+    pub fn send(&self, message: ToHelper) {
+        if let Some(process) = self.process() {
+            process.send(&message);
+        }
+    }
+
+    /// A page's new size, with a larger mapping where its frames outgrew the one it has.
+    pub fn resize(&self, page: PageId, width: u32, height: u32, scale: f32) {
+        let needed = frames::bytes_for((width as f32 * scale).ceil() as u32, (height as f32 * scale).ceil() as u32);
+        let mut grown = None;
+        {
+            let mut pages = locked(&self.inner.pages);
+            let Some(found) = pages.get_mut(&page) else { return };
+            if needed > found.frames.capacity() {
+                let generation = found.generation + 1;
+                let path = self.frames_path(page, generation);
+                if let Ok(made) = Frames::create(&path, needed) {
+                    found.frames.remove();
+                    found.frames = Arc::new(made);
+                    found.generation = generation;
+                    grown = Some(path.to_string_lossy().into_owned());
+                }
+            }
+        }
+        self.send(ToHelper::Resize { page, width, height, scale, frames: grown });
+    }
+
+    /// Closes a page; its opener hears [`FromHelper::Closed`].
+    pub fn close(&self, page: PageId) {
+        self.send(ToHelper::Close { page });
+    }
+
+    /// The page's DevTools, while it is open.
+    pub fn devtools(&self, page: PageId) -> Option<Devtools> {
+        let state = locked(&self.inner.pages).get(&page)?.devtools.clone();
+        Some(Devtools { web: self.clone(), page, state })
+    }
+
+    /// How many pages are open.
+    pub fn pages(&self) -> usize {
+        locked(&self.inner.pages).len()
+    }
+}
+
+impl From<FromHelper> for PageEvent {
+    fn from(line: FromHelper) -> Self {
+        PageEvent::Said(line)
+    }
+}
+
+#[derive(Default)]
+struct DevtoolsState {
+    next: AtomicU64,
+    waiting: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
+    listeners: Mutex<Vec<Sender<Value>>>,
+}
+
+impl DevtoolsState {
+    fn heard(&self, message: &str) {
+        let Ok(value) = serde_json::from_str::<Value>(message) else { return };
+        if let Some(id) = value.get("id").and_then(Value::as_u64) {
+            if let Some(waiting) = locked(&self.waiting).remove(&id) {
+                let answer = match value.get("error") {
+                    Some(error) => Err(error.get("message").and_then(Value::as_str).unwrap_or("failed").to_owned()),
+                    None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
+                };
+                let _ = waiting.send(answer);
+            }
+            return;
+        }
+        locked(&self.listeners).retain(|listener| listener.send(value.clone()).is_ok());
+    }
+
+    fn fail_all(&self, why: &str) {
+        for (_, waiting) in locked(&self.waiting).drain() {
+            let _ = waiting.send(Err(why.to_owned()));
+        }
+        locked(&self.listeners).clear();
+    }
+}
+
+/// A page's DevTools protocol, as Electron's `webContents.debugger`: calls answered by their id, events heard by
+/// whoever listens. Reached through CEF's own DevTools API, never a port any local process could open.
+#[derive(Clone)]
+pub struct Devtools {
+    web: Web,
+    page: PageId,
+    state: Arc<DevtoolsState>,
+}
+
+impl Devtools {
+    /// Sends a call and waits for its answer, up to `within`.
+    pub fn call(&self, method: &str, params: Value, within: Duration) -> Result<Value, String> {
+        let id = self.state.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tell, answer) = mpsc::channel();
+        locked(&self.state.waiting).insert(id, tell);
+        let message = json!({ "id": id, "method": method, "params": params });
+        self.web.send(ToHelper::Devtools { page: self.page, message: message.to_string() });
+        let answered = answer.recv_timeout(within);
+        locked(&self.state.waiting).remove(&id);
+        answered.unwrap_or_else(|_| Err(format!("{method} wasn't answered in time")))
+    }
+
+    /// Every event the page sends from now (`{"method":…,"params":…}`).
+    pub fn events(&self) -> Receiver<Value> {
+        let (tell, heard) = mpsc::channel();
+        locked(&self.state.listeners).push(tell);
+        heard
+    }
+
+    pub fn page(&self) -> PageId {
+        self.page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_is_answered_by_its_id_and_an_event_reaches_every_listener() {
+        let state = Arc::new(DevtoolsState::default());
+        let (tell, answer) = mpsc::channel();
+        locked(&state.waiting).insert(7, tell);
+        let (listen, events) = mpsc::channel();
+        locked(&state.listeners).push(listen);
+        state.heard(r#"{"method":"Page.loadEventFired","params":{"timestamp":1}}"#);
+        state.heard(r#"{"id":7,"result":{"data":"x"}}"#);
+        assert_eq!(answer.recv().unwrap(), Ok(json!({ "data": "x" })));
+        assert_eq!(events.recv().unwrap()["method"], "Page.loadEventFired");
+        let (tell, answer) = mpsc::channel();
+        locked(&state.waiting).insert(8, tell);
+        state.heard(r#"{"id":8,"error":{"code":-32000,"message":"No node"}}"#);
+        assert_eq!(answer.recv().unwrap(), Err("No node".into()));
+        state.heard("not json");
+    }
+
+    #[test]
+    fn a_page_cannot_open_before_cef_is_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let web = Web::new("nowhere".into(), dir.path().into(), "t");
+        let opening = Opening {
+            url: "about:blank".into(),
+            width: 10,
+            height: 10,
+            scale: 1.0,
+            purpose: Purpose::Beside,
+            profile: None,
+            listening: vec![],
+            allowed: vec![],
+        };
+        assert_eq!(web.open(opening.clone(), |_| ()), Err(OpenError::NoCef));
+        web.set_cef(dir.path().into());
+        assert!(matches!(web.open(opening, |_| ()), Err(OpenError::NotStarted(_))));
+        assert_eq!(web.pages(), 0);
+        assert!(!web.running());
+    }
+
+    #[test]
+    fn a_profile_is_a_folder_under_the_cache_and_never_a_path_out_of_it() {
+        let web = Web::new("x".into(), "/cache".into(), "t");
+        assert_eq!(web.profile_dir("task-1").as_deref(), Some("/cache/profiles/task-1"));
+        assert_eq!(web.profile_dir("../etc"), None);
+        assert_eq!(web.profile_dir(""), None);
+    }
+}

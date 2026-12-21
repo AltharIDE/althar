@@ -1,0 +1,297 @@
+//! One page's handlers: what CEF tells the helper of a page, passed on to the window as lines, and its frames painted
+//! into the page's shared mapping.
+
+use std::sync::{Arc, Mutex};
+
+use althar_web::frames::{Frames, SLOTS};
+use althar_web::protocol::{FromHelper, PageId, Purpose};
+use cef::*;
+
+use crate::{pages, say};
+
+/// What a page's size is, and where its frames go.
+pub struct View {
+    /// In points.
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub frames: Option<Frames>,
+    /// The slot the next frame goes in.
+    pub slot: u32,
+}
+
+/// What a page's handlers share.
+pub struct Shared {
+    pub page: PageId,
+    pub purpose: Purpose,
+    /// The ports of Althar's own listeners, which no request may reach.
+    pub listening: Vec<u16>,
+    /// For a shot, the only origins its frames may be at.
+    pub allowed: Vec<String>,
+    pub view: Mutex<View>,
+}
+
+impl Shared {
+    fn view(&self) -> std::sync::MutexGuard<'_, View> {
+        self.view.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+fn string(value: Option<&CefString>) -> String {
+    value.map(ToString::to_string).unwrap_or_default()
+}
+
+/// The URL a browser's main frame is at.
+fn address_of(browser: &Browser) -> String {
+    browser
+        .main_frame()
+        .map(|frame| CefString::from(&frame.url()).to_string())
+        .unwrap_or_default()
+}
+
+wrap_render_handler! {
+    struct PageRender {
+        shared: Arc<Shared>,
+    }
+
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(rect) = rect {
+                let view = self.shared.view();
+                *rect = Rect { x: 0, y: 0, width: view.width.max(1) as i32, height: view.height.max(1) as i32 };
+            }
+        }
+
+        fn screen_info(&self, _browser: Option<&mut Browser>, screen_info: Option<&mut ScreenInfo>) -> ::std::os::raw::c_int {
+            let Some(info) = screen_info else { return 0 };
+            let view = self.shared.view();
+            let rect = Rect { x: 0, y: 0, width: view.width.max(1) as i32, height: view.height.max(1) as i32 };
+            info.device_scale_factor = view.scale;
+            info.depth = 24;
+            info.depth_per_component = 8;
+            info.rect = rect.clone();
+            info.available_rect = rect;
+            1
+        }
+
+        fn screen_point(
+            &self,
+            _browser: Option<&mut Browser>,
+            view_x: ::std::os::raw::c_int,
+            view_y: ::std::os::raw::c_int,
+            screen_x: Option<&mut ::std::os::raw::c_int>,
+            screen_y: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            if let (Some(x), Some(y)) = (screen_x, screen_y) {
+                *x = view_x;
+                *y = view_y;
+                return 1;
+            }
+            0
+        }
+
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            type_: PaintElementType,
+            _dirty_rects: Option<&[Rect]>,
+            buffer: *const u8,
+            width: ::std::os::raw::c_int,
+            height: ::std::os::raw::c_int,
+        ) {
+            if type_.get_raw() != PaintElementType::VIEW.get_raw() || buffer.is_null() || width <= 0 || height <= 0 {
+                return;
+            }
+            let (width, height) = (width as u32, height as u32);
+            let mut view = self.shared.view();
+            let slot = view.slot;
+            let Some(frames) = view.frames.as_ref() else { return };
+            let len = width as usize * height as usize * 4;
+            // SAFETY: CEF hands a BGRA buffer of `width * height` pixels, rows packed, valid for this call.
+            let pixels = unsafe { std::slice::from_raw_parts(buffer, len) };
+            if frames.paint(slot, width, height, pixels, width as usize * 4) {
+                view.slot = (slot + 1) % SLOTS;
+                drop(view);
+                say(&FromHelper::Painted { page: self.shared.page, slot, width, height });
+            }
+        }
+    }
+}
+
+wrap_display_handler! {
+    struct PageDisplay {
+        shared: Arc<Shared>,
+    }
+
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            say(&FromHelper::Title { page: self.shared.page, title: string(title) });
+        }
+
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: ::std::os::raw::c_ulong,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> ::std::os::raw::c_int {
+            let raw = type_.get_raw();
+            let cursor = if raw == CursorType::HAND.get_raw() {
+                "pointer"
+            } else if raw == CursorType::IBEAM.get_raw() {
+                "text"
+            } else if raw == CursorType::WAIT.get_raw() {
+                "wait"
+            } else if raw == CursorType::CROSS.get_raw() {
+                "crosshair"
+            } else if raw == CursorType::HELP.get_raw() {
+                "help"
+            } else {
+                "default"
+            };
+            say(&FromHelper::Cursor { page: self.shared.page, cursor: cursor.into() });
+            1
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PageLoad {
+        shared: Arc<Shared>,
+    }
+
+    impl LoadHandler {
+        fn on_loading_state_change(
+            &self,
+            browser: Option<&mut Browser>,
+            is_loading: ::std::os::raw::c_int,
+            can_go_back: ::std::os::raw::c_int,
+            can_go_forward: ::std::os::raw::c_int,
+        ) {
+            let Some(browser) = browser else { return };
+            say(&FromHelper::Address {
+                page: self.shared.page,
+                url: address_of(browser),
+                can_back: can_go_back != 0,
+                can_forward: can_go_forward != 0,
+                loading: is_loading != 0,
+            });
+        }
+
+        fn on_load_error(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            error_code: Errorcode,
+            error_text: Option<&CefString>,
+            failed_url: Option<&CefString>,
+        ) {
+            let main = frame.map(|frame| frame.is_main() != 0).unwrap_or(false);
+            let code = error_code.get_raw();
+            // ERR_ABORTED: a load the page or the person stopped, never worth saying.
+            if !main || code == -3 {
+                return;
+            }
+            say(&FromHelper::Failed {
+                page: self.shared.page,
+                url: string(failed_url),
+                code,
+                words: string(error_text),
+            });
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct PageLife {
+        shared: Arc<Shared>,
+    }
+
+    impl LifeSpanHandler {
+        #[allow(clippy::too_many_arguments)]
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            _user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            _window_info: Option<&mut WindowInfo>,
+            _client: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            // No page opens a window of its own: the window decides what an address it asked for becomes, as
+            // Electron's `setWindowOpenHandler` denied every one.
+            if self.shared.purpose == Purpose::Beside {
+                say(&FromHelper::Popup { page: self.shared.page, url: string(target_url) });
+            }
+            1
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            if let Some(frames) = self.shared.view().frames.take() {
+                drop(frames);
+            }
+            pages::closed(self.shared.page);
+        }
+    }
+}
+
+wrap_client! {
+    struct PageClient {
+        shared: Arc<Shared>,
+    }
+
+    impl Client {
+        fn render_handler(&self) -> Option<RenderHandler> {
+            Some(PageRender::new(self.shared.clone()))
+        }
+
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(PageDisplay::new(self.shared.clone()))
+        }
+
+        fn load_handler(&self) -> Option<LoadHandler> {
+            Some(PageLoad::new(self.shared.clone()))
+        }
+
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(PageLife::new(self.shared.clone()))
+        }
+
+        fn request_handler(&self) -> Option<RequestHandler> {
+            Some(crate::schemes::request_handler(self.shared.clone()))
+        }
+    }
+}
+
+/// A page's client: every handler the helper gives CEF for it.
+pub fn client(shared: Arc<Shared>) -> Client {
+    PageClient::new(shared)
+}
+
+wrap_dev_tools_message_observer! {
+    struct PageDevtools {
+        page: PageId,
+    }
+
+    impl DevToolsMessageObserver {
+        fn on_dev_tools_message(&self, _browser: Option<&mut Browser>, message: Option<&[u8]>) -> ::std::os::raw::c_int {
+            if let Some(message) = message {
+                say(&FromHelper::Devtools { page: self.page, message: String::from_utf8_lossy(message).into_owned() });
+            }
+            // Handled: CEF needn't parse it again for the other callbacks.
+            1
+        }
+    }
+}
+
+/// What hears a page's DevTools answers and events and hands them to the window.
+pub fn devtools_observer(page: PageId) -> DevToolsMessageObserver {
+    PageDevtools::new(page)
+}

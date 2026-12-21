@@ -81,9 +81,9 @@ pub enum ToHelper {
         /// For a page beside a conversation, where its owner's cookies and storage are kept; none keeps nothing.
         #[serde(default)]
         profile: Option<String>,
-        /// Hosts and ports a request may never reach: Althar's own listeners (`127.0.0.1:<port>`).
+        /// The ports Althar's own listeners have on this computer, which no request of the page may reach.
         #[serde(default)]
-        blocked: Vec<String>,
+        listening: Vec<u16>,
         /// For a shot, the only origins a frame of it may be at; empty is any.
         #[serde(default)]
         allowed: Vec<String>,
@@ -276,7 +276,7 @@ mod tests {
             purpose: Purpose::Beside,
             frames: "/dev/shm/x".into(),
             profile: None,
-            blocked: vec!["127.0.0.1:4000".into()],
+            listening: vec![4000],
             allowed: vec![],
         };
         let text = line(&open);

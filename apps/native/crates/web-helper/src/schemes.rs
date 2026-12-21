@@ -1,0 +1,234 @@
+//! What a page may reach: `althar-canvas://`, an HTML canvas's own origin, answered by the window (the canvas's files
+//! and the headers it gives them, `althar_web::canvases`); requests to Althar's own listeners refused for every page
+//! (`blocked`); and a shot's frames held to the origins it may be of (`allowed`), as Electron's sessions held them
+//! (`main/canvases/views.ts`, `main/browser/screenshotWindow.ts`).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use althar_web::protocol::{FromHelper, PageId, Purpose};
+use althar_web::rules;
+use base64::Engine;
+use cef::*;
+
+use crate::cef_page::Shared;
+use crate::say;
+
+/// The scheme a canvas is served at.
+pub const CANVAS: &str = "althar-canvas";
+
+/// Registers the canvas's scheme in every process: standard (it has hosts and paths), secure (as https), and able to
+/// fetch and be fetched from.
+pub fn register(registrar: &mut SchemeRegistrar) {
+    let options = SchemeOptions::STANDARD.get_raw()
+        | SchemeOptions::SECURE.get_raw()
+        | SchemeOptions::CORS_ENABLED.get_raw()
+        | SchemeOptions::FETCH_ENABLED.get_raw();
+    registrar.add_custom_scheme(Some(&CefString::from(CANVAS)), options as i32);
+}
+
+/// Which page each browser is, for requests CEF makes off the UI thread.
+static BROWSERS: Mutex<Option<HashMap<i32, PageId>>> = Mutex::new(None);
+
+pub fn page_is(browser: i32, page: Option<PageId>) {
+    let mut browsers = BROWSERS.lock().unwrap_or_else(|poison| poison.into_inner());
+    let map = browsers.get_or_insert_with(HashMap::new);
+    match page {
+        Some(page) => map.insert(browser, page),
+        None => map.remove(&browser),
+    };
+}
+
+fn page_of(browser: Option<&mut Browser>) -> Option<PageId> {
+    let id = browser?.identifier();
+    BROWSERS.lock().ok()?.as_ref()?.get(&id).copied()
+}
+
+/// What a canvas request is waiting on, or has.
+#[derive(Default)]
+struct Answer {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    at: usize,
+    callback: Option<Held<Callback>>,
+}
+
+/// A CEF object held across threads: CEF's ref-counted objects may be used from any thread.
+struct Held<T>(T);
+// SAFETY: CEF's ref-counted callbacks are thread-safe; they are only called, never shared mutably.
+unsafe impl<T> Send for Held<T> {}
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+static WAITING: Mutex<Option<HashMap<u64, Arc<Mutex<Answer>>>>> = Mutex::new(None);
+
+fn waiting() -> std::sync::MutexGuard<'static, Option<HashMap<u64, Arc<Mutex<Answer>>>>> {
+    WAITING.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// The window's answer to a canvas request.
+pub fn respond(request: u64, status: u16, headers: Vec<(String, String)>, body: String) {
+    let Some(answer) = waiting().as_mut().and_then(|map| map.remove(&request)) else { return };
+    let mut answer = answer.lock().unwrap_or_else(|poison| poison.into_inner());
+    answer.status = status;
+    answer.headers = headers;
+    answer.body = base64::engine::general_purpose::STANDARD.decode(body).unwrap_or_default();
+    if let Some(Held(callback)) = answer.callback.take() {
+        callback.cont();
+    }
+}
+
+wrap_resource_handler! {
+    struct CanvasResource {
+        page: Option<PageId>,
+        answer: Arc<Mutex<Answer>>,
+    }
+
+    impl ResourceHandler {
+        fn open(
+            &self,
+            request: Option<&mut Request>,
+            handle_request: Option<&mut ::std::os::raw::c_int>,
+            callback: Option<&mut Callback>,
+        ) -> ::std::os::raw::c_int {
+            let (Some(page), Some(request), Some(handle_request), Some(callback)) = (self.page, request, handle_request, callback)
+            else {
+                return 0;
+            };
+            let url = CefString::from(&request.url()).to_string();
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            self.answer.lock().unwrap_or_else(|poison| poison.into_inner()).callback = Some(Held(callback.clone()));
+            waiting().get_or_insert_with(HashMap::new).insert(id, self.answer.clone());
+            // Answered later, as the window's answer comes.
+            *handle_request = 0;
+            say(&FromHelper::Request { page, request: id, url });
+            1
+        }
+
+        fn response_headers(&self, response: Option<&mut Response>, response_length: Option<&mut i64>, _redirect_url: Option<&mut CefString>) {
+            let answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
+            if let Some(response) = response {
+                response.set_status(i32::from(answer.status));
+                for (name, value) in &answer.headers {
+                    if name.eq_ignore_ascii_case("content-type") {
+                        let mime = value.split(';').next().unwrap_or("").trim();
+                        response.set_mime_type(Some(&CefString::from(mime)));
+                    }
+                    response.set_header_by_name(Some(&CefString::from(name.as_str())), Some(&CefString::from(value.as_str())), 1);
+                }
+            }
+            if let Some(length) = response_length {
+                *length = answer.body.len() as i64;
+            }
+        }
+
+        fn read(
+            &self,
+            data_out: *mut u8,
+            bytes_to_read: ::std::os::raw::c_int,
+            bytes_read: Option<&mut ::std::os::raw::c_int>,
+            _callback: Option<&mut ResourceReadCallback>,
+        ) -> ::std::os::raw::c_int {
+            let Some(bytes_read) = bytes_read else { return 0 };
+            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
+            let left = answer.body.len() - answer.at;
+            let count = left.min(bytes_to_read.max(0) as usize);
+            if count == 0 || data_out.is_null() {
+                *bytes_read = 0;
+                return 0;
+            }
+            // SAFETY: CEF gives a buffer of `bytes_to_read` bytes; `count` is at most that.
+            unsafe { std::ptr::copy_nonoverlapping(answer.body.as_ptr().add(answer.at), data_out, count) };
+            answer.at += count;
+            *bytes_read = count as i32;
+            1
+        }
+
+        fn cancel(&self) {
+            self.answer.lock().unwrap_or_else(|poison| poison.into_inner()).callback = None;
+        }
+    }
+}
+
+wrap_scheme_handler_factory! {
+    struct CanvasFactory;
+
+    impl SchemeHandlerFactory {
+        fn create(
+            &self,
+            browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _scheme_name: Option<&CefString>,
+            _request: Option<&mut Request>,
+        ) -> Option<ResourceHandler> {
+            Some(CanvasResource::new(page_of(browser), Arc::new(Mutex::new(Answer::default()))))
+        }
+    }
+}
+
+/// Serves the canvas's scheme in every request context, once CEF has started.
+pub fn serve() {
+    let mut factory = CanvasFactory::new();
+    register_scheme_handler_factory(Some(&CefString::from(CANVAS)), None, Some(&mut factory));
+}
+
+wrap_resource_request_handler! {
+    struct PageRequests {
+        shared: Arc<Shared>,
+        navigation: bool,
+    }
+
+    impl ResourceRequestHandler {
+        fn on_before_resource_load(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _callback: Option<&mut Callback>,
+        ) -> ReturnValue {
+            let Some(request) = request else { return ReturnValue::CONTINUE };
+            let url = CefString::from(&request.url()).to_string();
+            let why = if rules::reaches_althar(&url, &self.shared.listening) {
+                Some("it would reach one of Althar's own listeners")
+            } else if self.navigation && self.shared.purpose == Purpose::Shot && !rules::may_draw(&url, &self.shared.allowed) {
+                Some("a screenshot's page stays where it was asked to be")
+            } else {
+                None
+            };
+            match why {
+                Some(why) => {
+                    say(&FromHelper::Refused { page: self.shared.page, url, why: why.into() });
+                    ReturnValue::CANCEL
+                }
+                None => ReturnValue::CONTINUE,
+            }
+        }
+    }
+}
+
+wrap_request_handler! {
+    struct PageRequestHandler {
+        shared: Arc<Shared>,
+    }
+
+    impl RequestHandler {
+        fn resource_request_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _request: Option<&mut Request>,
+            is_navigation: ::std::os::raw::c_int,
+            _is_download: ::std::os::raw::c_int,
+            _request_initiator: Option<&CefString>,
+            _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+        ) -> Option<ResourceRequestHandler> {
+            Some(PageRequests::new(self.shared.clone(), is_navigation != 0))
+        }
+    }
+}
+
+/// What a page's requests go through.
+pub fn request_handler(shared: Arc<Shared>) -> RequestHandler {
+    PageRequestHandler::new(shared)
+}
