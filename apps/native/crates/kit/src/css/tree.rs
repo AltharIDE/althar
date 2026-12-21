@@ -15,6 +15,7 @@ use super::{
     resolve::Vars,
     select::{Element, State, States},
     sheet::Sheet,
+    value::Display,
 };
 
 /// The sheet number a global class is kept under (`.ch-root`, what a module reads with `:global()`).
@@ -46,6 +47,9 @@ pub struct Node {
     /// Its colour, its own or the one it inherits, once its style is resolved: `currentColor` to it and, until they
     /// set their own, to what is under it.
     pub colour: Option<gpui_kit::Hsla>,
+    /// Whether it lays its children out as its items (`display: flex`, `grid`), once its style is resolved: one that is
+    /// inline-level is an item as any other is.
+    pub items: bool,
     pub parent: Option<u32>,
     pub prev: Option<u32>,
     pub next: Option<u32>,
@@ -211,7 +215,7 @@ impl Tree {
     }
 
     /// Keeps what `node`'s resolved style ([`super::resolve::resolve`]) leaves for what is under it: the custom
-    /// properties in reach there, and its colour.
+    /// properties in reach there, its colour, and whether they are its items.
     pub fn settle(&mut self, node: u32, css: &super::Css, vars: Vars) {
         let inherited = self
             .node(node)
@@ -220,6 +224,10 @@ impl Tree {
         let node = self.node_mut(node);
         node.vars = vars;
         node.colour = css.colour.or(inherited);
+        node.items = matches!(
+            css.display,
+            Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
+        );
     }
 
     pub fn at(&self, node: u32) -> At<'_> {

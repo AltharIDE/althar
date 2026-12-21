@@ -355,6 +355,18 @@ thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Whether what is being drawn stands where an [`El`] lays its children out as its items (`display: flex`, `grid`):
+/// something inline-level drawn there is an item, in no line.
+pub fn is_item() -> bool {
+    ABOVE.with_borrow(|above| {
+        above.last().is_some_and(|above| {
+            !above.under
+                && (above.tree.node(above.slot).parent)
+                    .is_some_and(|parent| above.tree.node(parent).items)
+        })
+    })
+}
+
 /// An element drawn as it is, with what the engine keeps around it: a foreign element with the elements above it
 /// (`above`) in reach of any `El` made inside it; and an element whose focus the engine follows, with the handle
 /// (`focus`) that says whether the focus is in it.
