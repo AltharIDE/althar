@@ -49,6 +49,35 @@ pub struct Said {
     /// It is a modal dialog, which hides the page under it from assistive technology, as Radix's does with
     /// `aria-hidden` on everything outside it: the nodes in the layers under its own are not in the tree.
     pub modal: bool,
+    /// What moves it of itself, where the engine draws it.
+    pub moves: Option<Moves>,
+}
+
+/// What of an element's own style moves it, as the kit's CSS engine paints it, whatever moves what holds it: what the
+/// web's motion capture says something moved by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moves {
+    pub opacity: f32,
+    pub scale: f32,
+    /// Its move, across and down, in px and then in shares of its own size.
+    pub shift: [f32; 4],
+    /// In quarter turns.
+    pub turns: f32,
+    /// Whether an animation or a transition of its own runs, or has just ended: its size and its colours moved only
+    /// where one did.
+    pub ran: bool,
+}
+
+impl Default for Moves {
+    fn default() -> Moves {
+        Moves {
+            opacity: 1.,
+            scale: 1.,
+            shift: [0.; 4],
+            turns: 0.,
+            ran: false,
+        }
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -107,6 +136,8 @@ pub trait Observe: TestSupportExt {
                 looping: None,
                 kept: None,
                 said: recording::SAID.take(),
+                own: None,
+                styled: false,
                 dom: None,
             }
         }
@@ -181,6 +212,8 @@ pub fn dom_element(element: gpui_kit::AnyElement, said: DomSaid) -> gpui_kit::An
             looping: None,
             kept: None,
             said: None,
+            own: None,
+            styled: false,
             dom: Some(said),
         }
         .into_any_element()
@@ -218,8 +251,16 @@ pub fn pseudo_part(
     element: gpui_kit::AnyElement,
     name: &'static str,
     background: Option<gpui_kit::Hsla>,
+    moves: Moves,
+    loops: bool,
 ) -> gpui_kit::AnyElement {
-    styled_part(element, name, None, background, None, None)
+    let looped = Looped {
+        scale: Some(moves.scale),
+        pseudo: true,
+        settles: !loops,
+        ..Looped::default()
+    };
+    styled_part(element, name, None, background, None, Some(looped), moves)
 }
 
 /// An element the kit's CSS engine draws with no role of its own, named for the motion capture as the web names
@@ -233,6 +274,7 @@ pub fn styled_part(
     background: Option<gpui_kit::Hsla>,
     color: Option<gpui_kit::Hsla>,
     looped: Option<Looped>,
+    moves: Moves,
 ) -> gpui_kit::AnyElement {
     #[cfg(feature = "test-support")]
     {
@@ -245,15 +287,18 @@ pub fn styled_part(
             said: Some(Said {
                 background,
                 color,
+                moves: Some(moves),
                 ..Default::default()
             }),
+            own: Some(moves),
+            styled: true,
             dom: None,
         }
         .into_any_element()
     }
     #[cfg(not(feature = "test-support"))]
     {
-        let _ = (name, kept, background, color, looped);
+        let _ = (name, kept, background, color, looped, moves);
         element
     }
 }
@@ -288,6 +333,8 @@ pub trait ObservePart: gpui_kit::Element + Sized {
             // What was said of it stays for the part observed round it, if any: only whether it loops is taken.
             let said = recording::SAID.take();
             let looping = said.as_ref().and_then(|said| said.looped);
+            // What moves it, and no colours: a component names a part for what it moves.
+            let own = said.as_ref().and_then(|said| said.moves);
             recording::SAID.set(said);
             recording::Observed {
                 inner: self,
@@ -295,6 +342,8 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 looping,
                 kept: None,
                 said: None,
+                own,
+                styled: false,
                 dom: None,
             }
         }
@@ -316,6 +365,8 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 looping: Some(looped),
                 kept: None,
                 said: None,
+                own: None,
+                styled: false,
                 dom: None,
             }
         }
@@ -395,6 +446,10 @@ mod recording {
         pub kept: Option<u64>,
         /// The background it is painted in, where the kit's CSS engine says it (a pseudo-element's).
         pub colours: Option<(Option<Hsla>, Option<Hsla>)>,
+        /// What moves it of itself, where the kit's CSS engine draws it.
+        pub moves: Option<super::Moves>,
+        /// Whether the engine named it, by its class, and not a component.
+        pub styled: bool,
         /// The nearest node or named part it was drawn in.
         pub above: Option<Above>,
         pub opacity: f32,
@@ -659,6 +714,10 @@ mod recording {
         pub(super) kept: Option<u64>,
         /// What the CSS engine said of it.
         pub(super) said: Option<super::Said>,
+        /// What moves a named part of itself, where the CSS engine draws it.
+        pub(super) own: Option<super::Moves>,
+        /// Whether it is the CSS engine that names it, not a component.
+        pub(super) styled: bool,
         /// Where it is an element of the CSS engine's, what web element it stands for.
         pub(super) dom: Option<super::DomSaid>,
     }
@@ -734,6 +793,29 @@ mod recording {
                 DOM_STACK.with(|stack| stack.borrow_mut().pop());
                 return (prepainted, Some(Recorded::Dom(index)));
             }
+            // A part a component named, round the engine's own of that name: one element, which it names already.
+            if self.styled
+                && FRAMES.with(|frames| {
+                    let mut frames = frames.borrow_mut();
+                    let parts = &mut frames.entry(key(window)).or_default().parts;
+                    let Some(Above::Part(at)) = ABOVE.with(|stack| stack.borrow().last().copied())
+                    else {
+                        return false;
+                    };
+                    match parts.get_mut(at) {
+                        Some(part) if Some(part.name) == self.part && part.laid == bounds => {
+                            part.moves = part.moves.or(self.own);
+                            true
+                        }
+                        _ => false,
+                    }
+                })
+            {
+                let prepainted = self
+                    .inner
+                    .prepaint(id, inspector, bounds, layout, window, cx);
+                return (prepainted, None);
+            }
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
@@ -745,6 +827,8 @@ mod recording {
                         looped: self.looping,
                         kept: self.kept,
                         colours: self.said.as_ref().map(|said| (said.background, said.color)),
+                        moves: self.own,
+                        styled: self.styled,
                         above: ABOVE.with(|stack| stack.borrow().last().copied()),
                         opacity: 1.,
                         visible: false,

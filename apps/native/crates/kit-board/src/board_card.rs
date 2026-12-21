@@ -240,7 +240,7 @@ pub fn started_by(id: &ElementId, task: SharedString, on_open: Option<Open>) -> 
         None => line.child(el(&STYLES, "fromTask").tag("span").text(task)),
         Some(open) => line.child(el(&STYLES, "fromTask").styling(
             LinkButton::new((id.clone(), "started-by"), task).on_click(move |_, window, cx| {
-                crate::own_press();
+                crate::own_press(cx);
                 open(window, cx)
             }),
         )),

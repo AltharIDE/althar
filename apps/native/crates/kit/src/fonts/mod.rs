@@ -116,12 +116,29 @@ impl Family {
 
 /// `font-feature-settings` as the kit's root sets it (base.css): Inter's alternates. The web kit's files don't carry
 /// these features (Google's subsets drop them), so on both sides they change nothing; they are set so the day the
-/// files carry them, both sides change together.
+/// files carry them, both sides change together. And no ligatures, as the root's words are set apart
+/// ([`features`]).
 pub fn root_features() -> FontFeatures {
+    features(true, false)
+}
+
+/// The root's features, for words set with a letter-spacing (`spaced`) or without, and `tabular` figures or not.
+/// Chromium joins no letters that are set apart, by `liga` and `clig` or by `calt`, which is how JetBrains Mono turns
+/// `--` and `://` into one mark: with the root's letter-spacing, that is all code but where a module takes it off.
+pub fn features(spaced: bool, tabular: bool) -> FontFeatures {
+    let apart: &[(&str, u32)] = match spaced {
+        true => &[("calt", 0), ("clig", 0), ("liga", 0)],
+        false => &[],
+    };
+    let figures: &[(&str, u32)] = match tabular {
+        true => &[("tnum", 1)],
+        false => &[],
+    };
     FontFeatures(std::sync::Arc::new(
-        tokens::root::FONT_FEATURES
-            .iter()
-            .map(|(tag, value)| (tag.to_string(), *value))
+        [tokens::root::FONT_FEATURES, apart, figures]
+            .concat()
+            .into_iter()
+            .map(|(tag, value)| (tag.to_owned(), value))
             .collect(),
     ))
 }

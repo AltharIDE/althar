@@ -144,7 +144,7 @@ fn press(
     let (root, pointer) = Pressable {
         on_click: Some(
             Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                crate::own_press();
+                crate::own_press(cx);
                 on(window, cx)
             }) as ClickHandler,
         ),

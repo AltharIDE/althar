@@ -139,7 +139,11 @@ impl RenderOnce for Interrupted {
 impl IntoEl for Interrupted {
     fn into_el(self, _: &mut Window, _: &mut App) -> El {
         el(&STYLES, "stopped")
-            .child(icon(IconName::Square, 10.))
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Square).size(10.).filled(true)),
+            )
             .text(words().kit.thread.interrupted.interrupted)
     }
 }

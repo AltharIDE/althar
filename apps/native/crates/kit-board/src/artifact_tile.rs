@@ -204,8 +204,8 @@ impl RenderOnce for ArtifactTile {
                         let on_answer = on_answer.clone();
                         let (root, pointer) = Pressable {
                             on_click: Some(Rc::new(
-                                move |_: &ClickEvent, _: &mut Window, _: &mut App| {
-                                    crate::own_press();
+                                move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                                    crate::own_press(cx);
                                     on_answer(&value)
                                 },
                             )),

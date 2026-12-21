@@ -950,7 +950,10 @@ impl Style {
         let rem_size = window.rem_size();
         let corner_radii = self.corner_radii_in(bounds.size, rem_size);
 
-        window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
+        let opaque = (self.background.as_ref())
+            .and_then(Fill::color)
+            .is_some_and(|background| background.is_opaque());
+        window.paint_drop_shadows_under(bounds, corner_radii, &self.box_shadow, opaque);
 
         let background_color = self.background.as_ref().and_then(Fill::color);
         if background_color.is_some_and(|color| !color.is_transparent()) {

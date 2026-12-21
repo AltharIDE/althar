@@ -42,6 +42,8 @@ impl IconProps {
 pub struct Icon {
     name: IconName,
     size: f32,
+    /// Its outline filled with its colour, as the web's modules say it (`svg { fill: currentColor }`).
+    filled: bool,
     /// What the consumer sets on the root, as a `className` or `style` does.
     style: StyleRefinement,
 }
@@ -54,8 +56,15 @@ impl Icon {
         Icon {
             name,
             size: Icon::SIZE,
+            filled: false,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Filled with its colour, not its outline alone: a pin that holds.
+    pub fn filled(mut self, filled: bool) -> Icon {
+        self.filled = filled;
+        self
     }
 
     /// From what a story gives it.
@@ -81,7 +90,13 @@ impl RenderOnce for Icon {
         // `flex: none`, before what the consumer sets, as the web's `style` spreads after it.
         let mut icon = div().flex_none().size(px(self.size));
         icon.style().refine(&self.style);
-        icon.child(Picture::new(drawing(self.name.file(), self.size)))
+        let drawn = drawing(self.name.file(), self.size);
+        icon.child(Picture::new(match self.filled {
+            true => drawn
+                .replacen(r#"fill="none""#, r#"fill="currentColor""#, 1)
+                .into(),
+            false => drawn,
+        }))
     }
 }
 

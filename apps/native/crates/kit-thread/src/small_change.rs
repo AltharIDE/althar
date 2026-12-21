@@ -604,7 +604,8 @@ impl RenderOnce for SmallChange {
                     div().absolute().top_0().left_0().child(
                         feel.target(
                             MergeTarget::Knot,
-                            knot.attr("data-merge-target", "knot")
+                            knot.id(child("merge-knot"))
+                                .attr("data-merge-target", "knot")
                                 .style("position", "relative"),
                             window,
                             cx,

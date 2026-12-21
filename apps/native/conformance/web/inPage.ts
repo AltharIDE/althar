@@ -12,6 +12,14 @@ interface Ltrb {
   bottom: number
 }
 
+/** Where generated content paints its words, from its box's left and top. */
+interface Ink {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
 /** A painted piece of a field (its value or placeholder) or of generated content, measured through DevTools. */
 export interface ExtraPiece {
   readonly mark: number
@@ -233,7 +241,43 @@ export const describeStory = () => {
  */
 export const markForDevTools = () => {
   const skip = '.sb-wrapper, #storybook-docs, script, style, noscript, template'
-  const generated: { mark: number; where: 'before' | 'after'; text: string; color: string }[] = []
+  const generated: { mark: number; where: 'before' | 'after'; text: string; color: string; ink?: Ink }[] = []
+  /*
+   * Where generated content laid out as a box of its own (a flex row's item, a badge) paints its words in that box:
+   * DevTools gives only the box, its padding, its line's height and the spaces it keeps in it, and a Text is its
+   * words. From the box's left and its middle, as its font measures them; none where they may wrap or be scaled.
+   */
+  const pen = document.createElement('canvas').getContext('2d')!
+  const inkOf = (style: CSSStyleDeclaration, text: string): Ink | undefined => {
+    if (style.display === 'inline' || style.transform !== 'none' || style.lineHeight === 'normal') return undefined
+    const px = (value: string) => Number.parseFloat(value) || 0
+    const line =
+      px(style.height) -
+      (style.boxSizing === 'border-box'
+        ? px(style.paddingTop) + px(style.paddingBottom) + px(style.borderTopWidth) + px(style.borderBottomWidth)
+        : 0)
+    if (line > px(style.lineHeight) * 1.5) return undefined
+    pen.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    pen.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing
+    const kept = style.whiteSpace.startsWith('pre') || style.whiteSpace === 'break-spaces' ? text : text.trim()
+    const spaces = kept.length - kept.trimStart().length
+    const measured = pen.measureText(kept.trim())
+    const lead = spaces === 0 ? 0 : pen.measureText(kept.slice(0, spaces)).width
+    const inner =
+      px(style.width) -
+      (style.boxSizing === 'border-box'
+        ? px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth)
+        : 0)
+    const room = Math.max(0, inner - pen.measureText(kept).width)
+    const aligned = style.textAlign === 'center' ? room / 2 : ['right', 'end'].includes(style.textAlign) ? room : 0
+    return {
+      left: px(style.borderLeftWidth) + px(style.paddingLeft) + aligned + lead,
+      top:
+        px(style.borderTopWidth) + px(style.paddingTop) + line / 2 - (measured.fontBoundingBoxAscent + measured.fontBoundingBoxDescent) / 2,
+      width: measured.width,
+      height: measured.fontBoundingBoxAscent + measured.fontBoundingBoxDescent,
+    }
+  }
   const fields: { mark: number; password: boolean }[] = []
   const unpainted = new Set(['hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'image'])
   const alphaOf = (color: string) => {
@@ -279,7 +323,9 @@ export const markForDevTools = () => {
       if (text === null || !/\S/.test(text)) continue
       if (style.visibility !== 'visible' || style.opacity === '0' || alphaOf(style.webkitTextFillColor) === 0) continue
       markIt()
-      generated.push({ mark, where, text: transform(text, style.textTransform), color: style.webkitTextFillColor })
+      const said = transform(text, style.textTransform)
+      const ink = inkOf(style, said)
+      generated.push({ mark, where, text: said, color: style.webkitTextFillColor, ...(ink ? { ink } : {}) })
     }
     const tag = element.localName
     if (

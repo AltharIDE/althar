@@ -1007,6 +1007,8 @@ struct Shadow {
     // inset shadow.
     shape_bounds: Bounds,
     shape_corner_radii: Corners,
+    // The box a drop shadow is cut out of, with `corner_radii`.
+    element_bounds: Bounds,
     // 0 = drop shadow, 1 = inset shadow.
     inset: u32,
     pad: u32, // align to 8 bytes
@@ -1126,6 +1128,10 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
         alpha = 1.0 - alpha;
         let element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
         alpha *= saturate(0.5 - element_distance);
+    } else {
+        // None of a drop shadow is painted inside its element, as CSS has it.
+        let element_distance = quad_sdf(input.position.xy, shadow.element_bounds, shadow.corner_radii);
+        alpha *= saturate(0.5 + element_distance);
     }
 
     return blend_color(input.color, alpha);

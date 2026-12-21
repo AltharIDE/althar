@@ -604,6 +604,11 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
     float element_distance =
         quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
     alpha *= saturate(0.5 - element_distance);
+  } else {
+    // None of a drop shadow is painted inside its element, as CSS has it.
+    float element_distance =
+        quad_sdf(input.position.xy, shadow.element_bounds, shadow.corner_radii);
+    alpha *= saturate(0.5 + element_distance);
   }
 
   return input.color * float4(1., 1., 1., alpha);

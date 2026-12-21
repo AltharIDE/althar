@@ -15,8 +15,9 @@ use std::{
 use althar_kit::{Appearance, Theme, clock, observe};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, Pixels, TestAppContext,
-    TestDispatcher, VisualTestContext, Window, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, Modifiers, MouseMoveEvent,
+    Pixels, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, Window, point, px,
+    size,
 };
 
 use crate::{
@@ -183,6 +184,7 @@ fn capture(
     pixels.simulate_window_scale_factor_change(window, scale);
     pixels.update_window(window, |_, window, _| window.activate_window())?;
     pixels.run_until_parked();
+    pixels.update_window(window, |_, window, cx| off_the_page(window, cx))?;
     settle(&mut InPixels { cx: pixels, window })?;
     let diverged = plays::replay(&tape, pixels, window)?;
     settle(&mut InPixels { cx: pixels, window })?;
@@ -317,7 +319,23 @@ pub fn open_in_tree(
     // The window has the system's focus, as the browser's page has: what moving focus sets going is heard.
     tree.clone()
         .update_window(window, |_, window, _| window.activate_window())?;
+    tree.run_until_parked();
+    tree.clone()
+        .update_window(window, |_, window, cx| off_the_page(window, cx))?;
     Ok((window, root))
+}
+
+/// Takes the pointer off the page, where the web's capture has it: a window opens with it at its first corner, over
+/// what is there.
+fn off_the_page(window: &mut Window, cx: &mut App) {
+    window.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(-1.), px(-1.)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+        cx,
+    );
 }
 
 /// A window in one of the two apps, for [`settle`].

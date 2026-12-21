@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:38:09 +0000
+Subject: [PATCH 33/34] A row that shrinks to fit is no wider than what there
+ is
+
+Taffy gave a flex row sized to its content, with a definite space, the length of its longest line: a row in a column
+that aligns to its start, or one placed absolutely, ran past its box, and the text in it never wrapped. CSS's
+fit-content is the least of the max-content size and the most of what there is and the min-content size.
+---
+ taffy/src/compute/flexbox.rs | 38 +++++++++++++++++++++++++++++++++++-
+ 1 file changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/taffy/src/compute/flexbox.rs b/taffy/src/compute/flexbox.rs
+index 9e8a1e6..9c93e8a 100644
+--- a/taffy/src/compute/flexbox.rs
++++ b/taffy/src/compute/flexbox.rs
+@@ -1535,7 +1535,43 @@ fn determine_container_main_size(
+                     return f32_max(size, f32_min(max_content_size, main_axis_available_space));
+                 }
+ 
+-                if lines.len() > 1 { f32_max(size, main_axis_available_space) } else { size }
++                if lines.len() > 1 {
++                    return f32_max(size, main_axis_available_space);
++                }
++                // Fit-content (https://www.w3.org/TR/css-sizing-3/#fit-content-size): a row whose items are wider than
++                // what there is takes what there is, and no less than they need at their narrowest, so the text in it
++                // wraps. A height isn't fitted.
++                if !constants.is_row || size <= main_axis_available_space {
++                    return size;
++                }
++                let cross_axis_available_space = available_space.cross(dir);
++                let mut min_content_size = main_content_box_inset;
++                for line in lines.iter() {
++                    min_content_size += sum_axis_gaps(main_axis_gap, line.items.len());
++                    for item in line.items.iter() {
++                        let length = item_main_length(item);
++                        // One that can't shrink, or whose width is said, gives its base size.
++                        if item.flex_shrink == 0.0 || item.size.main(dir).is_some() {
++                            min_content_size += length;
++                            continue;
++                        }
++                        let narrowest = tree.measure_child_size(
++                            item.node,
++                            Size::NONE,
++                            constants.node_inner_size,
++                            Size::MIN_CONTENT.with_cross(dir, cross_axis_available_space),
++                            SizingMode::ContentSize,
++                            dir.main_axis(),
++                            Line::FALSE,
++                        );
++                        let contribution = narrowest
++                            .maybe_clamp(item.min_size.main(dir), item.max_size.main(dir))
++                            .max((item.padding + item.border).main_axis_sum(dir))
++                            + item.margin.main_axis_sum(dir);
++                        min_content_size += contribution.min(length);
++                    }
++                }
++                f32_min(size, f32_max(main_axis_available_space, min_content_size))
+             }
+             AvailableSpace::MinContent if constants.is_wrap => {
+                 let longest_line_length: f32 = lines
