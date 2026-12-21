@@ -96,6 +96,7 @@ pub struct Popover {
     return_focus: Option<Rc<dyn Fn(&App) -> bool>>,
     part: &'static str,
     hover_delays: (Duration, Duration),
+    anchor_only: bool,
     style: StyleRefinement,
 }
 
@@ -119,6 +120,7 @@ impl Popover {
             return_focus: None,
             part: "panel",
             hover_delays: (HOVER_OPEN, HOVER_CLOSE),
+            anchor_only: false,
             style: StyleRefinement::default(),
         }
     }
@@ -173,6 +175,13 @@ impl Popover {
     /// differ from the kit's ([`HOVER_OPEN`], [`HOVER_CLOSE`]).
     pub fn hover_delays(mut self, open: Duration, close: Duration) -> Popover {
         self.hover_delays = (open, close);
+        self
+    }
+
+    /// What it stands beside is only that (Radix's `Popover.Anchor`, not its `Trigger`): a press of it, Enter or
+    /// Space neither opens nor shuts the panel, which its consumer opens (`open`) and a hover may.
+    pub fn anchor_only(mut self, anchor_only: bool) -> Popover {
+        self.anchor_only = anchor_only;
         self
     }
 
@@ -358,11 +367,15 @@ impl RenderOnce for Popover {
         kept.update(cx, |kept, _| kept.trigger_tracks = tracks);
         let hover = props.hover;
         let (hover_open, hover_close) = self.hover_delays;
+        let presses = !self.anchor_only;
         let trigger = Trigger::new(trigger, anchor.clone())
             .kept(hovered, pressed)
             .on_click({
                 let changer = changer.clone();
                 move |_, window, cx| {
+                    if !presses {
+                        return;
+                    }
                     // Pressed while it shows from pointing, it stays: the press keeps what the pointer opened.
                     let kept = changer.kept.read(cx);
                     if hover && changer.shown(cx) && kept.pointed {
@@ -382,7 +395,8 @@ impl RenderOnce for Popover {
                 let changer = changer.clone();
                 move |event: &KeyDownEvent, window, cx| {
                     // A button's click: Enter as it goes down.
-                    if event.keystroke.key == "enter"
+                    if presses
+                        && event.keystroke.key == "enter"
                         && !event.keystroke.modifiers.modified()
                         && !event.is_held
                     {
@@ -397,7 +411,10 @@ impl RenderOnce for Popover {
                 let changer = changer.clone();
                 move |event, window, cx| {
                     // and Space as it comes up.
-                    if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
+                    if presses
+                        && event.keystroke.key == "space"
+                        && !event.keystroke.modifiers.modified()
+                    {
                         changer.kept.update(cx, |kept, _| kept.pointed = false);
                         let next = !changer.shown(cx);
                         changer.change(next, window, cx);
