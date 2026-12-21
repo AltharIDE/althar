@@ -4,11 +4,13 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    AnyElement, App, BoxShadow, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Refineable, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Window,
+    AlignSelf, AnyElement, App, Bounds, BoxShadow, Element, ElementId, Entity, Focusable as _,
+    FontWeight, GlobalElementId, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    ParentElement, Pixels, Refineable, RenderOnce, Role, SharedString, Size,
+    StatefulInteractiveElement, Style, StyleRefinement, Styled, Subscription, TextStyleRefinement,
+    Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState, Textarea, TextareaState},
-    div,
+    baseline_in_line, div,
     prelude::FluentBuilder as _,
     px,
 };
@@ -503,6 +505,7 @@ impl RenderOnce for Field {
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
         let field = field
+            .child(TextBaseline { area: self.area })
             .child(
                 // As wide as twenty letters unless it is given more or less, as a browser sizes an `<input>`.
                 div()
@@ -514,7 +517,10 @@ impl RenderOnce for Field {
                     .when(!self.area, |words| {
                         words.items_center().w(px(LETTERS * font))
                     })
-                    .child(words),
+                    .child(match self.area {
+                        true => words,
+                        false => Line { words }.into_any_element(),
+                    }),
             )
             .aria(Aria {
                 disabled,
@@ -529,6 +535,167 @@ impl RenderOnce for Field {
             ..Default::default()
         });
         field.observe()
+    }
+}
+
+/// The line a field's text is set in, and where its baseline is in it, at device pixels, by the ascent and descent of
+/// a line shaped in the font, which is what the input draws its own by. An `<input>`'s text is centred in it by its
+/// font's own height, its ascent and descent, whatever `line-height` it inherits, so `own` gives that for the line;
+/// otherwise the line height is the one set.
+fn text_line(own: bool, window: &mut Window) -> (Pixels, Pixels) {
+    let text = window.text_style();
+    let (rem, scale) = (window.rem_size(), window.scale_factor());
+    let system = window.text_system();
+    let size = text.font_size.to_pixels(rem);
+    let shaped = system.shape_line(" ".into(), size, &[text.to_run(1)], None);
+    let (ascent, descent) = (shaped.ascent * scale, shaped.descent * scale);
+    let line_height = match own {
+        true => (ascent.round() + descent.round()) / scale,
+        false => system.layout_line_height(&text, rem, scale),
+    };
+    (
+        line_height,
+        baseline_in_line(line_height * scale, ascent, descent) / scale,
+    )
+}
+
+/// A line's words, set in a line as tall as their font, as Chromium sets an `<input>`'s: centred in the field, they
+/// then stand where an input's do, at any height and under any `line-height`.
+struct Line {
+    words: AnyElement,
+}
+
+impl Line {
+    fn within<R>(window: &mut Window, draw: impl FnOnce(&mut Window) -> R) -> R {
+        let (line_height, _) = text_line(true, window);
+        let style = TextStyleRefinement {
+            line_height: Some(line_height.into()),
+            ..TextStyleRefinement::default()
+        };
+        window.with_text_style(Some(style), draw)
+    }
+}
+
+impl Element for Line {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let id = Line::within(window, |window| self.words.request_layout(window, cx));
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Line::within(window, |window| self.words.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        Line::within(window, |window| self.words.paint(window, cx));
+    }
+}
+
+/// A field's first baseline, said to layout as an `<input>`'s is in CSS: its text's, so a row with
+/// `align-items: baseline` stands the words beside a field on the line typed in it. Nothing is drawn: it is a strut of
+/// no size, the field's first item, whose baseline is the field's. A line's text is centred in the field, so the strut
+/// is centred too and its baseline is the line's from its middle; an area's is its first line's, from its top.
+struct TextBaseline {
+    area: bool,
+}
+
+impl Element for TextBaseline {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, ()) {
+        // An area's first line is set in the area's own line height; a line's in the font's own (`Line`).
+        let (line_height, above) = text_line(!self.area, window);
+        let baseline = if self.area {
+            above
+        } else {
+            above - line_height / 2.
+        };
+        let style = Style {
+            align_self: Some(if self.area {
+                AlignSelf::FlexStart
+            } else {
+                AlignSelf::Center
+            }),
+            flex_shrink: 0.,
+            ..Style::default()
+        };
+        let id = window.request_measured_layout(style, move |_, _, window, _| {
+            window.report_first_baseline(baseline);
+            Size::default()
+        });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
     }
 }
 
@@ -554,5 +721,91 @@ impl RenderOnce for FieldError {
         Problem::new(self.id, self.words)
             .size(ProblemSize::Small)
             .mt(px(4.))
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
+
+    use super::*;
+    use crate::{
+        css::El,
+        primitives::harness::{app, frame, open},
+    };
+
+    /// A field's first baseline is its text's, as an `<input>`'s is: a row with `align-items: baseline` stands the
+    /// words beside a field on the line typed in it, whatever the field's height, and an area's on its first line.
+    #[test]
+    fn a_field_stands_on_its_texts_baseline() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            let row = |id: &'static str, words: &'static str, field: AnyElement| {
+                El::new()
+                    .id(id)
+                    .style("display", "flex")
+                    .style("align-items", "baseline")
+                    .style("gap", "8px")
+                    .child(El::new().style("font-size", "20px").text(words))
+                    .element(field)
+            };
+            div()
+                .w(px(500.))
+                .child(row(
+                    "line",
+                    "Beside",
+                    Field::new("field")
+                        .aria_label("Title")
+                        .default_value("Typed")
+                        .h(px(24.))
+                        .render(window, cx)
+                        .into_any_element(),
+                ))
+                .child(row(
+                    "tall",
+                    "Tall",
+                    Field::new("large")
+                        .aria_label("Name")
+                        .size(FieldSize::Large)
+                        .default_value("Named")
+                        .render(window, cx)
+                        .into_any_element(),
+                ))
+                .child(row(
+                    "lines",
+                    "Above",
+                    Field::area("area")
+                        .aria_label("Body")
+                        .default_value("First")
+                        .w(px(200.))
+                        .render(window, cx)
+                        .into_any_element(),
+                ))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let scale = cx.update(|window, _| window.scale_factor());
+        let baseline_of = |words: &str| -> f32 {
+            let line = (painted.iter())
+                .find(|line| &*line.text == words)
+                .unwrap_or_else(|| panic!("no {words:?} in {painted:?}"));
+            let top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5).floor()
+                / scale;
+            let (height, ascent, descent) = (line.bounds.size.height, line.ascent, line.descent);
+            top + f32::from(baseline_in_line(
+                height * scale,
+                ascent * scale,
+                descent * scale,
+            )) / scale
+        };
+        for (words, typed) in [("Beside", "Typed"), ("Tall", "Named"), ("Above", "First")] {
+            let (beside, text) = (baseline_of(words), baseline_of(typed));
+            assert!(
+                (beside - text).abs() <= 1. / scale,
+                "{words:?} stands at {beside}, the field's {typed:?} at {text}: {painted:?}"
+            );
+        }
     }
 }

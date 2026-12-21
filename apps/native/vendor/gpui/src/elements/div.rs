@@ -1389,6 +1389,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Set the address this element leads to, as a link's `href` is: assistive technology
+    /// reads it as where the link goes (AccessKit's `url`).
+    fn aria_url(mut self, url: impl Into<SharedString>) -> Self {
+        self.interactivity().aria.url = Some(url.into());
+        self
+    }
+
     /// Set the keyboard shortcut(s) that activate this element, announced by
     /// assistive technology (maps to AccessKit's `keyboard_shortcut`).
     ///
@@ -2203,6 +2210,7 @@ pub(crate) struct AriaProperties {
     pub(crate) author_id: Option<SharedString>,
     pub(crate) label: Option<SharedString>,
     pub(crate) description: Option<SharedString>,
+    pub(crate) url: Option<SharedString>,
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) expanded: Option<bool>,
@@ -3674,6 +3682,9 @@ impl Interactivity {
         }
         if let Some(description) = &self.aria.description {
             node.set_description(description.to_string());
+        }
+        if let Some(url) = &self.aria.url {
+            node.set_url(url.to_string());
         }
         if let Some(keyshortcuts) = &self.aria.keyshortcuts {
             node.set_keyboard_shortcut(keyshortcuts.to_string());

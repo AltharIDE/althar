@@ -426,6 +426,8 @@ struct RunStyle {
     word_break: WordBreak,
     /// A space's advance, for tab stops.
     space: Pixels,
+    /// What its span's `opacity` and that of each span around it leave of its words, multiplied together.
+    opacity: f32,
 }
 
 struct SpanBox {
@@ -737,6 +739,7 @@ impl Reader<'_> {
             white_space,
             word_break,
             space,
+            opacity: 1.,
             text,
         });
         self.core.styles.len() - 1
@@ -816,6 +819,8 @@ impl Reader<'_> {
             span.word_break.unwrap_or(parent_style.word_break),
         );
         let (parent_size, parent_x) = (parent_style.size, parent_style.x_height);
+        // `opacity` fades a span's words and its own box, and a span inside a faded one is faded by both.
+        let opacity = parent_style.opacity * span.style.opacity.unwrap_or(1.);
         let mut text = parent_style.text.clone();
         let mut refinement = span.style.text.clone();
         // An em of letter-spacing is of the font of the element that sets it, and what inherits it gets the length.
@@ -827,6 +832,7 @@ impl Reader<'_> {
         text.refine(&refinement);
         self.refinements.push(refinement);
         let style = self.style(text, white_space, word_break);
+        self.core.styles[style].opacity = opacity;
         let (above, below) = (self.core.styles[style].above, self.core.styles[style].below);
 
         let mut own = Style::default();
@@ -869,8 +875,10 @@ impl Reader<'_> {
             margin,
             padding,
             border,
-            border_color: own.border_color.unwrap_or_default(),
-            background: own.background,
+            border_color: own.border_color.unwrap_or_default().opacity(opacity),
+            background: own.background.map(|fill| match fill {
+                Fill::Color(background) => Fill::Color(background.opacity(opacity)),
+            }),
             radii: Corners {
                 top_left: own.corner_radii.top_left.to_pixels(rem),
                 top_right: own.corner_radii.top_right.to_pixels(rem),
@@ -1099,7 +1107,20 @@ impl Core {
     }
 
     fn run(&self, piece: &Piece, range: Range<usize>) -> TextRun {
-        self.styles[piece.style].text.to_run(range.len())
+        let style = &self.styles[piece.style];
+        let mut run = style.text.to_run(range.len());
+        if style.opacity != 1. {
+            let fade = |colour: Hsla| colour.opacity(style.opacity);
+            run.color = run.color.opacity(style.opacity);
+            run.background_color = run.background_color.map(fade);
+            if let Some(line) = run.underline.as_mut() {
+                line.color = line.color.map(fade);
+            }
+            if let Some(line) = run.strikethrough.as_mut() {
+                line.color = line.color.map(fade);
+            }
+        }
+        run
     }
 
     /// The words `range` shaped as one line, from the piece `first`, which holds its start.
@@ -1355,8 +1376,12 @@ impl Core {
         let mut reached = (from, (lead, lead));
         for index in from.piece..self.pieces.len().min(to.piece + 1) {
             let piece = &self.pieces[index];
+            // Words that don't wrap don't break inside either: `white-space: nowrap` holds over
+            // `overflow-wrap: anywhere`.
+            let style = &self.styles[piece.style];
             if piece.kind != Kind::Text
-                || self.styles[piece.style].text.overflow_wrap != OverflowWrap::Anywhere
+                || style.text.overflow_wrap != OverflowWrap::Anywhere
+                || !style.white_space.wraps()
             {
                 continue;
             }

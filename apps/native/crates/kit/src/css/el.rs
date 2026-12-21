@@ -1457,6 +1457,15 @@ impl Build {
             })
     }
 
+    /// Where the part `at` leads, if it is a link: an `<a>`'s `href`, which its host says to assistive technology
+    /// as a browser's link says its address.
+    fn href(&self, at: usize) -> Option<SharedString> {
+        let node = self.tree.node(self.parts[at].node);
+        (&*node.tag == "a")
+            .then(|| node.attr("href").cloned())
+            .flatten()
+    }
+
     /// Whether the part `at` sits in a line of its parent's, as a span or a box: inline by its `display` or, with
     /// none, by its tag, and not placed absolutely.
     fn in_line(&self, at: usize) -> bool {
@@ -1492,6 +1501,7 @@ impl Build {
         }
         let kids = std::mem::take(&mut self.parts[at].kids);
         // A link's host, filling its box, named by its words where it has no name of its own.
+        let href = self.href(at);
         if let Host::Stateful(host) = std::mem::replace(&mut self.parts[at].host, Host::Plain) {
             let part = &mut self.parts[at];
             let host = match part.followed.take() {
@@ -1508,6 +1518,9 @@ impl Build {
             let mut host = host.size_full();
             if host.interactivity().given_label().is_none() {
                 host = host.aria_label(words.trim().to_owned());
+            }
+            if let Some(href) = href {
+                host = host.aria_url(href);
             }
             span = span.host(match (part.finish.take(), part.observed) {
                 (Some(finish), _) => finish(host),
@@ -1937,6 +1950,13 @@ impl Build {
             x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
         });
         let host = std::mem::replace(&mut part.host, Host::Plain);
+        // Where a link leads, which its host says.
+        let href = {
+            let node = self.tree.node(part.node);
+            (&*node.tag == "a")
+                .then(|| node.attr("href").cloned())
+                .flatten()
+        };
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
             let node = self.tree.node(part.node);
@@ -1965,6 +1985,10 @@ impl Build {
             (Host::Stateful(host), followed, _) => {
                 let host = match followed {
                     Some(followed) => follow_pointer(host, followed),
+                    None => host,
+                };
+                let host = match href {
+                    Some(href) => host.aria_url(href),
                     None => host,
                 };
                 let said = crate::observe::Said {
@@ -2871,6 +2895,36 @@ mod tests {
         assert_eq!(size(over), (100., 50.));
     }
 
+    /// `grid-template-areas` makes a row of each it names, an empty one too: KeptRow's third, for what went wrong,
+    /// holds nothing while nothing has, and still has the gap before it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_grid_has_every_row_its_areas_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(300.))
+                .child(
+                    seen("grid", Role::Article, "auto")
+                        .style("display", "grid")
+                        .style("grid-template-columns", "minmax(0, 1fr) auto")
+                        .style(
+                            "grid-template-areas",
+                            "'title done' 'at done' 'error error'",
+                        )
+                        .style("gap", "2px 8px")
+                        .child(seen("title", Role::Note, "20px").style("grid-area", "title"))
+                        .child(seen("at", Role::Heading, "10px").style("grid-area", "at")),
+                )
+                .into_any_element()
+        });
+        let grid = bounds_of(cx, Role::Article);
+        let at = bounds_of(cx, Role::Heading);
+        assert_eq!(f32::from(at.top() - grid.top()), 22.);
+        // Two rows of 20 and 10, an empty third, and a gap of 2 before each of the last two.
+        assert_eq!(f32::from(grid.size.height), 34.);
+    }
+
     /// Lists as the browser's own sheet sets them: a list's padding for its markers, and each item's `::marker`
     /// outside it, on its first line: a disc, or in a list in a list a circle, drawn as Chromium draws them, a shape
     /// a third of the ascent across, two thirds of it and 7px before the content; or its number, which the web's
@@ -3047,6 +3101,41 @@ mod tests {
         );
     }
 
+    /// A span that says `opacity` fades its own words, and a span inside it is faded by both, as Chromium paints
+    /// them: `<span style="opacity: .5">` at half, and `opacity: .5` inside it at a quarter.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_span_fades_its_words_by_its_opacity() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                let span = || El::new().tag("span").style("opacity", "0.5");
+                div()
+                    .w(px(300.))
+                    .child(El::new().tag("p").child(El::new().tag("span").text("full")))
+                    .child(El::new().tag("p").child(span().text("half")))
+                    .child(
+                        El::new()
+                            .tag("p")
+                            .child(span().child(span().text("quarter"))),
+                    )
+            },
+        );
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let alpha = |words: &str| {
+            let line = (lines.iter().find(|line| line.text.as_ref() == words)).expect("its line");
+            line.color.a * line.opacity
+        };
+        let full = alpha("full");
+        assert!(full > 0., "{full}");
+        assert!((alpha("half") - full * 0.5).abs() < 1e-4);
+        assert!((alpha("quarter") - full * 0.25).abs() < 1e-4);
+    }
+
     /// A component given a `className` that says no `display` keeps its own: TaskHeader's `.track` sizes the
     /// StepTrack it styles, which stays the grid its module makes it, its steps side by side, and `.track i`
     /// reaches the bars inside it.
@@ -3118,6 +3207,41 @@ mod tests {
         assert_eq!(wide.size.width, px(200.), "a width said is kept");
     }
 
+    /// Words that may break anywhere still don't wrap where their block says `white-space: nowrap`: NeedLine's
+    /// command, a `<code>` whose `overflow-wrap: anywhere` breaks a long path, is one line in a brief that cuts it
+    /// short with "…".
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn words_that_break_anywhere_keep_to_a_line_that_does_not_wrap() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                div().w(px(200.)).child(
+                    El::new()
+                        .tag("p")
+                        .style("overflow", "hidden")
+                        .style("text-overflow", "ellipsis")
+                        .style("white-space", "nowrap")
+                        .child(
+                            El::new()
+                                .tag("code")
+                                .style("overflow-wrap", "anywhere")
+                                .on(div().id("command"))
+                                .text("pnpm --filter gateway exec vitest run src/routes/limits.test.ts"),
+                        ),
+                )
+            },
+        );
+        let lines = cx.update(|window, _| crate::observe::painted_text(window));
+        let words: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
+        assert_eq!(words.len(), 1, "{words:?}");
+        assert!(words[0].ends_with('…'), "{words:?}");
+    }
+
     /// A link among words that was given a name of its own keeps it: its words name it only where nothing else has,
     /// as a button's label from its pressable does.
     #[cfg(feature = "test-support")]
@@ -3173,6 +3297,7 @@ mod tests {
                         .child(
                             El::new()
                                 .tag("a")
+                                .attr("href", "https://althar.dev/plan")
                                 .style("color", "blue")
                                 .on(div()
                                     .id("plan")
@@ -3194,6 +3319,7 @@ mod tests {
             .find(|node| node.node.role() == Role::Link)
             .expect("the link's node");
         assert_eq!(link.node.label(), Some("plan for the week"));
+        assert_eq!(link.node.url(), Some("https://althar.dev/plan"));
         let first = &painted[0];
         // Its box is its words' content area on the line: their ascent above the line's baseline.
         let baseline = first.bounds.origin.y + first.baseline;
