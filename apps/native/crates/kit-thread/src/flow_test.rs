@@ -126,3 +126,66 @@ impl Count {
 pub(crate) fn nodes(cx: &mut VisualTestContext) -> Vec<althar_kit::observe::Node> {
     cx.update(|window, _| althar_kit::observe::nodes(window))
 }
+
+/// The node with `role` whose name is `name`, where the last frame drew one.
+#[allow(dead_code)]
+pub(crate) fn named(
+    role: gpui_kit::Role,
+    name: &str,
+    cx: &mut VisualTestContext,
+) -> Option<althar_kit::observe::Node> {
+    nodes(cx)
+        .into_iter()
+        .find(|node| node.node.role() == role && node.node.label() == Some(name))
+}
+
+/// The names of every node with `role` the last frame drew, in order.
+#[allow(dead_code)]
+pub(crate) fn names(role: gpui_kit::Role, cx: &mut VisualTestContext) -> Vec<String> {
+    nodes(cx)
+        .into_iter()
+        .filter(|node| node.node.role() == role)
+        .map(|node| node.node.label().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// A press in the middle of the node with `role` named `name`, and the frames its fold takes to open.
+#[allow(dead_code)]
+pub(crate) fn press(role: gpui_kit::Role, name: &str, cx: &mut VisualTestContext) {
+    let at = named(role, name, cx)
+        .unwrap_or_else(|| panic!("a {role:?} named {name:?}, among {:?}", names(role, cx)))
+        .bounds
+        .center();
+    click(at, cx);
+    after(Duration::from_millis(600), cx);
+}
+
+/// The lines of text the window paints.
+#[allow(dead_code)]
+pub(crate) fn texts(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|window, _| window.keep_painted_text(true));
+    frame(cx);
+    cx.update(|window, _| {
+        althar_kit::observe::painted_text(window)
+            .into_iter()
+            .map(|line| line.text.to_string())
+            .collect()
+    })
+}
+
+/// Whether any painted line says `words`.
+#[allow(dead_code)]
+pub(crate) fn says(words: &str, cx: &mut VisualTestContext) -> bool {
+    texts(cx).iter().any(|line| line.contains(words))
+}
+
+/// A model, as the fixtures' Opus is.
+#[allow(dead_code)]
+pub(crate) fn opus() -> althar_kit::primitives::ModelInfo {
+    althar_kit::primitives::ModelInfo {
+        id: "claude-opus-5".into(),
+        name: "Claude Opus 5".into(),
+        short: "Opus 5".into(),
+        ..Default::default()
+    }
+}

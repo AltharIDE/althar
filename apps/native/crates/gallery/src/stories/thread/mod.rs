@@ -46,6 +46,7 @@ mod evidence;
 mod undo_turn;
 mod step_graph;
 mod computer_use;
+mod asides;
 
 pub fn register(registry: &mut Registry) {
     code_block::register(registry);
@@ -88,4 +89,5 @@ pub fn register(registry: &mut Registry) {
     evidence::register(registry);
     undo_turn::register(registry);
     computer_use::register(registry);
+    asides::register(registry);
 }

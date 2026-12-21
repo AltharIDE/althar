@@ -370,3 +370,89 @@ impl IntoEl for WorkShots {
         shots
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use althar_kit::foundations::vocabulary::ToolKind;
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::{WorkLine, WorkNote, WorkSaid};
+    use crate::{
+        flow_test::{app, names, open, opus, press, says},
+        part::{Held, IntoEl as _},
+        tool::Tool,
+    };
+
+    #[test]
+    fn it_is_one_line_that_opens_to_every_step_what_it_said_on_the_way_among_them() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            WorkLine::new("work", "4m")
+                .summary("edited 1 file")
+                .held([
+                    Held::part(
+                        Tool::new("edit", ToolKind::Edit, "Edited", "src/a.ts"),
+                        window,
+                        cx,
+                    ),
+                    Held::part(WorkSaid::new("said", "On the way: **this**."), window, cx),
+                    Held::part(WorkNote::new("A branch of its own now."), window, cx),
+                ])
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        let rows = names(Role::Button, cx);
+        let row = rows
+            .iter()
+            .find(|name| name.starts_with("Worked 4m") && name.ends_with("edited 1 file"))
+            .unwrap_or_else(|| panic!("the work's row, among {rows:?}"))
+            .clone();
+        assert!(!says("A branch of its own now.", cx));
+        press(Role::Button, &row, cx);
+        assert!(says("this", cx));
+        assert!(says("A branch of its own now.", cx));
+    }
+
+    #[test]
+    fn it_doesnt_open_with_nothing_in_it() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            WorkLine::new("work", "2s")
+                .live(true)
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+        assert!(says("Working · 2s", cx));
+    }
+
+    #[test]
+    fn it_names_who_worked_for_a_round_that_said_nothing() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            WorkLine::new("work", "43s")
+                .who(opus())
+                .summary("")
+                .held([Held::part(WorkNote::new("x"), window, cx)])
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        let rows = names(Role::Button, cx);
+        assert!(
+            rows.iter()
+                .any(|name| name.contains("Claude Opus 5") && name.contains("worked 43s")),
+            "{rows:?}"
+        );
+
+        let mut app = self::app();
+        let cx = open(&mut app, |window, cx| {
+            WorkLine::new("work", "43s")
+                .who(opus())
+                .live(true)
+                .held([Held::part(WorkNote::new("x"), window, cx)])
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(says("working · 43s", cx));
+    }
+}

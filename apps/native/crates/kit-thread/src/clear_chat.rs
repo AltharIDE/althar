@@ -275,3 +275,65 @@ mod tests {
         assert_eq!(ClearKind::default(), ClearKind::View);
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::ClearedLine;
+    use crate::{
+        flow_test::{Count, app, named, open, press, says},
+        part::IntoEl as _,
+    };
+
+    #[test]
+    fn it_offers_the_earlier_conversation_and_undo() {
+        let mut app = app();
+        let (earlier, back, undo) = (Count::default(), Count::default(), Count::default());
+        let cx = open(&mut app, {
+            let (earlier, back, undo) = (earlier.clone(), back.clone(), undo.clone());
+            move |window, cx| {
+                let (earlier, back, undo) = (earlier.clone(), back.clone(), undo.clone());
+                ClearedLine::new(
+                    "cleared",
+                    false,
+                    move |_, _| earlier.bump(),
+                    move |_, _| back.bump(),
+                    move |_, _| undo.bump(),
+                )
+                .into_el(window, cx)
+                .into_any_element()
+            }
+        });
+        assert!(says("Cleared", cx));
+        press(Role::Button, "Show earlier", cx);
+        press(Role::Button, "Undo", cx);
+        assert_eq!((earlier.get(), undo.get(), back.get()), (1, 1, 0));
+    }
+
+    #[test]
+    fn it_offers_the_way_back_to_now_with_the_earlier_conversation_open_and_undo() {
+        let mut app = app();
+        let (earlier, back, undo) = (Count::default(), Count::default(), Count::default());
+        let cx = open(&mut app, {
+            let (earlier, back, undo) = (earlier.clone(), back.clone(), undo.clone());
+            move |window, cx| {
+                let (earlier, back, undo) = (earlier.clone(), back.clone(), undo.clone());
+                ClearedLine::new(
+                    "cleared",
+                    true,
+                    move |_, _| earlier.bump(),
+                    move |_, _| back.bump(),
+                    move |_, _| undo.bump(),
+                )
+                .into_el(window, cx)
+                .into_any_element()
+            }
+        });
+        assert!(says("Earlier conversation", cx));
+        assert!(named(Role::Button, "Show earlier", cx).is_none());
+        press(Role::Button, "Back to now", cx);
+        press(Role::Button, "Undo", cx);
+        assert_eq!((back.get(), undo.get(), earlier.get()), (1, 1, 0));
+    }
+}

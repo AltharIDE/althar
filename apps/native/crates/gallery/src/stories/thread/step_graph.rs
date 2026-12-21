@@ -26,16 +26,21 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let mut graph = StepGraph::new(
         props.id(),
         props.get::<Vec<StepGraphLane>>("lanes").unwrap_or_default(),
-        props.get::<Vec<StepGraphRound>>("rounds").unwrap_or_default(),
+        props
+            .get::<Vec<StepGraphRound>>("rounds")
+            .unwrap_or_default(),
         props.get::<Vec<StepGraphStep>>("steps").unwrap_or_default(),
     );
     if props.function("detail").is_some() {
         graph = graph.detail(Rc::new(|_, _, _| div().into_any_element()));
     }
     if let Some(open) = props.raw("open") {
-        graph = graph.open(props.get::<Option<SharedString>>("open").flatten().filter(|_| {
-            !matches!(open, crate::data::Value::Null)
-        }));
+        graph = graph.open(
+            props
+                .get::<Option<SharedString>>("open")
+                .flatten()
+                .filter(|_| !matches!(open, crate::data::Value::Null)),
+        );
     }
     if let Some(on) = props.handler("onOpenChange") {
         graph = graph.on_open_change(move |id, _, _| on.call(id.map(|id| id.to_string())));

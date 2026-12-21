@@ -232,7 +232,11 @@ fn clamp(n: f64, lo: f64, hi: f64) -> f64 {
 pub fn fit_view(layout: &Layout, room: Room) -> View {
     let aw = room.w - room.left;
     let ah = room.h - room.top;
-    let k = clamp((aw / layout.w).min(ah / layout.h).min(1.), ZOOM_MIN, ZOOM_MAX);
+    let k = clamp(
+        (aw / layout.w).min(ah / layout.h).min(1.),
+        ZOOM_MIN,
+        ZOOM_MAX,
+    );
     View {
         k,
         x: room.left + (aw - layout.w * k) / 2.,
@@ -373,7 +377,11 @@ pub fn marker_slots(spans: &[MarkerSpan], sizes: &[MarkerSize]) -> Vec<Option<Ma
             let size = sizes.get(index).copied().unwrap_or_default();
             let room = (span.w - MARKER_PAD - MARKER_GAP).max(0.);
             let after = size.full <= room;
-            let width = if after { size.full } else { size.bare.min(room) };
+            let width = if after {
+                size.full
+            } else {
+                size.bare.min(room)
+            };
             let left = if span.from >= 0. {
                 span.from
             } else {
@@ -392,7 +400,12 @@ mod tests {
     const LANES: [&str; 3] = ["lead", "reviewer", "althar"];
 
     fn step<'a>(id: &'a str, lane: &'a str, round: &'a str, state: S) -> LayoutStep<'a> {
-        LayoutStep { id, lane, round, state }
+        LayoutStep {
+            id,
+            lane,
+            round,
+            state,
+        }
     }
 
     fn the_loop() -> Vec<LayoutStep<'static>> {
@@ -432,7 +445,11 @@ mod tests {
             step("review-3", "reviewer", "r2", S::Next),
         ];
         let layout = layout_of(&LANES, &steps);
-        let got: Vec<(&str, EdgeLook)> = layout.edges.iter().map(|e| (e.id.as_str(), e.look)).collect();
+        let got: Vec<(&str, EdgeLook)> = layout
+            .edges
+            .iter()
+            .map(|e| (e.id.as_str(), e.look))
+            .collect();
         assert_eq!(
             got,
             vec![
@@ -472,7 +489,11 @@ mod tests {
         ];
         let layout = layout_of(&LANES, &steps);
         let (first, second) = (&layout.rounds[0], &layout.rounds[1]);
-        let ids: Vec<&str> = layout.rounds.iter().map(|round| round.id.as_str()).collect();
+        let ids: Vec<&str> = layout
+            .rounds
+            .iter()
+            .map(|round| round.id.as_str())
+            .collect();
         assert_eq!(ids, vec!["r1", "r2"]);
         assert_eq!(first.x + first.w, second.x);
         let (review, follow_up) = (&layout.cards[1], &layout.cards[2]);
@@ -500,20 +521,39 @@ mod tests {
     fn stands_where_the_task_does() {
         let layout = layout_of(&LANES, &the_loop());
         let settle = &layout.cards[2];
-        assert_eq!(layout.focus, (settle.x + CARD_W / 2., settle.y + CARD_H / 2.));
+        assert_eq!(
+            layout.focus,
+            (settle.x + CARD_W / 2., settle.y + CARD_H / 2.)
+        );
         let done_steps: Vec<LayoutStep> = the_loop()[..2]
             .iter()
-            .map(|one| LayoutStep { state: S::Done, ..one.clone() })
+            .map(|one| LayoutStep {
+                state: S::Done,
+                ..one.clone()
+            })
             .collect();
         let done = layout_of(&LANES, &done_steps);
         assert_eq!(done.focus.0, done.cards[1].x + CARD_W / 2.);
         let empty = layout_of(&LANES, &[]);
         assert_eq!(empty.focus, (empty.w / 2., empty.h / 2.));
-        assert!([S::Now, S::Waiting, S::Held, S::Proposed].into_iter().all(is_current));
-        assert!(![S::Done, S::Next, S::Added, S::Stopped].into_iter().any(is_current));
+        assert!(
+            [S::Now, S::Waiting, S::Held, S::Proposed]
+                .into_iter()
+                .all(is_current)
+        );
+        assert!(
+            ![S::Done, S::Next, S::Added, S::Stopped]
+                .into_iter()
+                .any(is_current)
+        );
     }
 
-    const ROOM: Room = Room { w: 1440., h: 720., left: 168., top: 44. };
+    const ROOM: Room = Room {
+        w: 1440.,
+        h: 720.,
+        left: 168.,
+        top: 44.,
+    };
 
     fn long() -> Layout {
         let steps: Vec<LayoutStep> = (0..16)
@@ -533,7 +573,10 @@ mod tests {
         let view = opening_view(&short, ROOM);
         assert_eq!(view, fit_view(&short, ROOM));
         assert_eq!(view.k, 1.);
-        assert_eq!(view.x + short.w * view.k / 2., ROOM.left + (ROOM.w - ROOM.left) / 2.);
+        assert_eq!(
+            view.x + short.w * view.k / 2.,
+            ROOM.left + (ROOM.w - ROOM.left) / 2.
+        );
     }
 
     #[test]
@@ -568,8 +611,15 @@ mod tests {
         assert!(fit_view(&long, ROOM).k < 1.);
         let now = now_view(&long, ROOM, 0.5);
         assert_eq!(now.k, 0.9);
-        assert_eq!(now.x + long.focus.0 * now.k, ROOM.left + (ROOM.w - ROOM.left) / 2.);
-        let view = View { x: 10., y: 20., k: 1. };
+        assert_eq!(
+            now.x + long.focus.0 * now.k,
+            ROOM.left + (ROOM.w - ROOM.left) / 2.
+        );
+        let view = View {
+            x: 10.,
+            y: 20.,
+            k: 1.,
+        };
         let zoomed = zoom_about(view, 2., (110., 120.));
         assert_eq!(zoomed.k, 1.6);
         assert_eq!((110. - zoomed.x) / zoomed.k, (110. - view.x) / view.k);
@@ -578,18 +628,42 @@ mod tests {
 
     #[test]
     fn moves_just_enough_to_show_a_card_and_not_at_all_where_it_shows() {
-        let view = View { x: 0., y: 0., k: 1. };
-        let card = PlacedCard { id: "c".into(), x: 2000., y: 900. };
+        let view = View {
+            x: 0.,
+            y: 0.,
+            k: 1.,
+        };
+        let card = PlacedCard {
+            id: "c".into(),
+            x: 2000.,
+            y: 900.,
+        };
         let moved = showing(view, &card, ROOM, 24.);
         assert_eq!(moved.x + card.x + CARD_W, ROOM.w - 24.);
         assert_eq!(moved.y + card.y + CARD_H, ROOM.h - 24.);
-        let behind = showing(view, &PlacedCard { id: "c".into(), x: 0., y: 0. }, ROOM, 24.);
+        let behind = showing(
+            view,
+            &PlacedCard {
+                id: "c".into(),
+                x: 0.,
+                y: 0.,
+            },
+            ROOM,
+            24.,
+        );
         assert_eq!((behind.x, behind.y), (ROOM.left + 24., ROOM.top + 24.));
-        let inside = PlacedCard { id: "c".into(), x: 400., y: 200. };
+        let inside = PlacedCard {
+            id: "c".into(),
+            x: 400.,
+            y: 200.,
+        };
         assert_eq!(showing(view, &inside, ROOM, 24.), view);
     }
 
-    const SIZE: MarkerSize = MarkerSize { full: 120., bare: 90. };
+    const SIZE: MarkerSize = MarkerSize {
+        full: 120.,
+        bare: 90.,
+    };
 
     fn span(from: f64, w: f64) -> MarkerSpan {
         MarkerSpan { from, w }
@@ -599,7 +673,11 @@ mod tests {
     fn puts_a_marker_at_its_rounds_start_whole_where_it_fits() {
         assert_eq!(
             marker_slots(&[span(40., 400.)], &[SIZE]),
-            vec![Some(MarkerSlot { left: 40., width: 120., after: true })]
+            vec![Some(MarkerSlot {
+                left: 40.,
+                width: 120.,
+                after: true
+            })]
         );
     }
 
@@ -607,7 +685,11 @@ mod tests {
     fn holds_a_marker_at_the_left_edge_while_its_round_shows_past_it() {
         assert_eq!(
             marker_slots(&[span(-100., 400.)], &[SIZE]),
-            vec![Some(MarkerSlot { left: 0., width: 120., after: true })]
+            vec![Some(MarkerSlot {
+                left: 0.,
+                width: 120.,
+                after: true
+            })]
         );
     }
 
@@ -616,17 +698,32 @@ mod tests {
         let slots = marker_slots(&[span(-100., 180.), span(80., 300.)], &[SIZE, SIZE]);
         assert_eq!(
             slots[0],
-            Some(MarkerSlot { left: 80. - MARKER_GAP - MARKER_PAD - 120., width: 120., after: true })
+            Some(MarkerSlot {
+                left: 80. - MARKER_GAP - MARKER_PAD - 120.,
+                width: 120.,
+                after: true
+            })
         );
     }
 
     #[test]
     fn drops_the_after_first_then_cuts_the_label_in_a_round_narrower_than_it() {
         let slots = marker_slots(&[span(0., 120.), span(200., 60.)], &[SIZE, SIZE]);
-        assert_eq!(slots[0], Some(MarkerSlot { left: 0., width: 90., after: false }));
+        assert_eq!(
+            slots[0],
+            Some(MarkerSlot {
+                left: 0.,
+                width: 90.,
+                after: false
+            })
+        );
         assert_eq!(
             slots[1],
-            Some(MarkerSlot { left: 200., width: 60. - MARKER_PAD - MARKER_GAP, after: false })
+            Some(MarkerSlot {
+                left: 200.,
+                width: 60. - MARKER_PAD - MARKER_GAP,
+                after: false
+            })
         );
     }
 

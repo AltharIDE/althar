@@ -231,3 +231,84 @@ impl IntoEl for SubAgents {
         subs
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::foundations::vocabulary::ToolState;
+    use gpui_kit::{IntoElement as _, Role, SharedString};
+
+    use super::{SubAgent, SubAgents};
+    use crate::{
+        flow_test::{app, names, open, opus, press, says},
+        part::{Held, IntoEl as _},
+        turn::prose,
+    };
+
+    fn list() -> Vec<SubAgent> {
+        [
+            ("api", ToolState::Running),
+            ("db", ToolState::Done),
+            ("ui", ToolState::Failed),
+            ("docs", ToolState::Declined),
+            ("ops", ToolState::Cancelled),
+        ]
+        .into_iter()
+        .map(|(id, state)| SubAgent {
+            id: id.into(),
+            label: format!("Read {id}").into(),
+            model: Some(opus()),
+            state,
+            meta: "12s".into(),
+            calls: vec![Held::El(prose(false).text(format!("Calls of {id}")))],
+        })
+        .collect()
+    }
+
+    #[test]
+    fn it_has_an_item_for_each_one_under_the_lists_name() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            SubAgents::new("subs", list())
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert_eq!(names(Role::List, cx), ["Sub-agents"]);
+        assert_eq!(names(Role::ListItem, cx).len(), 5);
+    }
+
+    #[test]
+    fn it_opens_one_at_a_time_to_its_calls_and_closes_it_again() {
+        let mut app = app();
+        let last: Rc<RefCell<Vec<Option<SharedString>>>> = Rc::default();
+        let cx = open(&mut app, {
+            let last = last.clone();
+            move |window, cx| {
+                let last = last.clone();
+                SubAgents::new("subs", list())
+                    .on_open_change(move |open, _, _| last.borrow_mut().push(open))
+                    .into_el(window, cx)
+                    .into_any_element()
+            }
+        });
+        let row = |id: &str, cx: &mut gpui_kit::VisualTestContext| {
+            names(Role::Button, cx)
+                .into_iter()
+                .find(|name| name.starts_with(&format!("Read {id}")))
+                .unwrap_or_else(|| panic!("the row of {id}"))
+        };
+        let db = row("db", cx);
+        press(Role::Button, &db, cx);
+        assert_eq!(last.borrow().last().cloned().flatten().as_deref(), Some("db"));
+        assert!(says("Calls of db", cx));
+        let ui = row("ui", cx);
+        press(Role::Button, &ui, cx);
+        assert!(says("Calls of ui", cx));
+        assert!(!says("Calls of db", cx));
+        let ui = row("ui", cx);
+        press(Role::Button, &ui, cx);
+        assert_eq!(last.borrow().last().cloned().flatten(), None);
+        assert!(!says("Calls of ui", cx));
+    }
+}
