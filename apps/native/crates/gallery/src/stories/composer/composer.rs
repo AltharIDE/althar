@@ -452,7 +452,14 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 ) as _
             }),
     };
-    let mut composer = Composer::new(props.id(), props.de::<ComposerProps>()).handlers(on);
+    let mut composer = Composer::new(props.id(), props.de::<ComposerProps>())
+        .handlers(on)
+        .commands(super::commands::commands_of(props, "commands"))
+        .picks(
+            props
+                .get::<Vec<althar_kit_composer::commands::PickSource>>("picks")
+                .unwrap_or_default(),
+        );
     let comments = props
         .get::<Vec<ComposerComment>>("comments")
         .unwrap_or_default();
