@@ -299,7 +299,7 @@ from the clock, an arg) is written as the value.
 | `scroll` | `target`; `top`, `left`, `into` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`. |
 | `caret` | `target`, `start`, `end` | `setSelectionRange`; `"end"` is the end of its value. |
 | `wait` | `ms` and `clock: "real"`, or `frames` | The play waited that long on the real clock (`setTimeout`), or that many animation frames. No play uses fake timers. |
-| `clearCalls` | `spy` | A mock's calls forgotten (`mockClear()`), by its arg. |
+| `clearCalls` | `spy`; `local`, `prop` | A mock's calls forgotten (`mockClear()`), by its arg, or as a `called` step says a mock that isn't one. |
 
 `text` and `keys` are user-event's: characters as typed, `{Enter}` a key
 pressed and let go, `{Shift>}` held until `{/Shift}`, `{{` a brace. A key held
@@ -338,15 +338,31 @@ worked out, `{ "op": "-", "of": [measure, measure] }` (`+ - * /`, and `abs`,
 (2 when left out).
 
 A **`called`** step checks a mock handler of the story's args, by the arg it
-is (`question.onAnswer` for one inside another): that it was called
-(`toHaveBeenCalled`), `times` times, `with` those arguments
+is (`question.onAnswer` for one inside another, `needs.1.onOpen` for one of a
+list's, `run.props.onRun` for one an element among the args is given): that it
+was called (`toHaveBeenCalled`), `times` times, `with` those arguments
 (`toHaveBeenCalledWith`), the `last` time with them, or the `nth`. Its
 arguments are values as above, and expect's asymmetric matchers as
 placeholders: `{ "$anything": true }`, `{ "$any": "String" }`,
 `{ "$objectContaining": { … } }`, `{ "$arrayContaining": [ … ] }`,
-`{ "$stringContaining": "…" }`, `{ "$stringMatching": Text }`. **`local`**
-says the mock is one the stories file makes for itself, not an arg: a runner
-that can't reach it says so rather than failing.
+`{ "$stringContaining": "…" }`, `{ "$stringMatching": Text }`.
+
+**`local`** says a runner may not be able to read the mock by that, and says
+so rather than failing where it can't (`clearCalls` has it too):
+
+- The mock is one the stories file makes for itself, not an arg, named as the
+  play names it (`opened`). The page can't reach it. **`prop`** beside it is
+  the prop the story hands it to a component as (`onOpen={opened}`), or hands a
+  function that calls it with just what it was given
+  (`onOpen={(id) => { opened(id); close() }}`), where that is the only function
+  the story hands anything under that name: the gallery, which draws the story
+  from its render and logs each function's calls by its key, reads the mock's
+  calls as that prop's. Without `prop` nothing drawn stands for it.
+- The mock is an arg, by its path, but the args have another function under
+  the same key (each of `needs` has its own `onOpen`). The page reads it by its
+  path. The gallery's log can't tell whose call was whose, so it answers only
+  what is so either way (none of them was called, so this one wasn't) and
+  leaves the rest unread.
 
 ### Running a script
 

@@ -17,10 +17,47 @@ use super::{
     driver::{Driver, FRAME, PATIENCE, Run, Stop, fails},
     host::{Host, Op},
     keys::{self, Key},
-    script::{Action, Caret, Choice, Target},
+    script::{Action, Caret, Choice, Spy, Target},
     targets::{self, Element},
 };
-use crate::data::Value as Data;
+use crate::{
+    data::{ElementKind, Value as Data},
+    tree::Content,
+};
+
+/// Where a mock's calls are read.
+pub(super) enum Mock {
+    /// Under this name in the story's log, and only its own are.
+    Own(String),
+    /// Under this name, among those of other functions the args have under the same key.
+    Among(String),
+    /// Nowhere the gallery reaches: the stories file's own, which nothing drawn stands for.
+    Unreached,
+    /// The story has no such mock.
+    Missing,
+}
+
+/// Whether a value of a story (its render, a decorator, its args) holds a function of this name, however deep.
+fn has_function(value: &Data, name: &str) -> bool {
+    let among = |entries: &[(std::rc::Rc<str>, Data)]| {
+        entries.iter().any(|(_, value)| has_function(value, name))
+    };
+    match value {
+        Data::Fn(function) => &*function.name == name,
+        Data::Array(items) => items.iter().any(|item| has_function(item, name)),
+        Data::Object(entries) | Data::Opaque(entries) => among(entries),
+        Data::Story(entries) => entries.as_ref().is_some_and(|entries| among(entries)),
+        Data::Element(element) => {
+            has_function(&element.props, name)
+                || matches!(&element.kind, ElementKind::Local(Some(renders)) if has_function(renders, name))
+        }
+        Data::Instance(instance) => instance
+            .fields
+            .as_ref()
+            .is_some_and(|fields| has_function(fields, name)),
+        _ => false,
+    }
+}
 
 /// How many Tab stops `focus()` walks before it gives up on reaching an element.
 const STOPS: usize = 200;
@@ -127,25 +164,54 @@ impl<H: Host> Driver<'_, H> {
                 Ok(())
             }
             Action::ClearCalls(spy) => {
-                let Some(name) = self.mock(spy) else {
-                    return fails(format!("the story has no mock {spy}"));
-                };
-                let made = self.drawing.calls.of(&name).len();
-                self.cleared.insert(name, made);
+                match self.mock(spy) {
+                    Mock::Own(name) | Mock::Among(name) => {
+                        let made = self.drawing.calls.of(&name).len();
+                        self.cleared.insert(name, made);
+                    }
+                    // Nothing of it is read, so nothing is there to forget.
+                    Mock::Unreached => {}
+                    Mock::Missing => {
+                        return fails(format!("the story has no mock {}", spy.path));
+                    }
+                }
                 Ok(())
             }
         }
     }
 
-    /// The name a mock of the story's args is called by, from the arg it is (`question.onAnswer`).
-    pub(super) fn mock(&self, path: &str) -> Option<String> {
+    /// Where a mock's calls are, in the story's log, which names each call by its function's key (`$fn`).
+    pub(super) fn mock(&self, spy: &Spy) -> Mock {
+        if let Some(prop) = &spy.prop {
+            // The story's own, handed to a component as this prop, alone under that name among what the story draws
+            // (so not its args, which aren't drawn where they have one): its calls are that prop's, where the story as
+            // the gallery draws it has such a function, or something recorded a call by that name.
+            let drawing = &self.drawing;
+            let drawn = match &drawing.content {
+                Content::Tree(tree) => has_function(tree, prop),
+                Content::Drawn(_) => false,
+            };
+            let there = drawn
+                || drawing.decorators.iter().any(|one| has_function(one, prop))
+                || !drawing.calls.of(prop).is_empty();
+            return match there {
+                true => Mock::Own(prop.clone()),
+                false => Mock::Unreached,
+            };
+        }
         let mut at = Some(&self.drawing.args);
-        for key in path.split('.') {
-            at = at.and_then(|value| value.get(key));
+        for key in spy.path.split('.') {
+            at = at.and_then(|value| match value {
+                Data::Array(items) => items.get(key.parse::<usize>().ok()?),
+                Data::Element(element) if key == "props" => Some(&element.props),
+                value => value.get(key),
+            });
         }
         match at {
-            Some(Data::Fn(function)) => Some(function.name.to_string()),
-            _ => None,
+            Some(Data::Fn(function)) if spy.local => Mock::Among(function.name.to_string()),
+            Some(Data::Fn(function)) => Mock::Own(function.name.to_string()),
+            _ if spy.local => Mock::Unreached,
+            _ => Mock::Missing,
         }
     }
 
@@ -655,4 +721,43 @@ fn files(init: &Value) -> anyhow::Result<Vec<PathBuf>> {
             Ok(path)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::has_function;
+    use crate::data::{Element, ElementKind, FnRef, Value};
+
+    #[test]
+    fn finds_a_function_a_story_hands_on_however_deep() {
+        let function = |name: &str| {
+            Value::Fn(Rc::new(FnRef {
+                name: name.into(),
+                mock: false,
+                module: None,
+            }))
+        };
+        let element = |kind: ElementKind, props: Value| {
+            Value::Element(Rc::new(Element {
+                name: "Example".into(),
+                kind,
+                props,
+                display: None,
+                placing: None,
+            }))
+        };
+        // A story's own component, followed to what it renders: the finder it gives `onOpen`.
+        let finder = element(
+            ElementKind::Component("src/chrome/Finder/Finder.tsx".into()),
+            Value::object(vec![("onOpen".into(), function("onOpen"))]),
+        );
+        let story = element(
+            ElementKind::Local(Some(Value::Array([Value::Null, finder].into()))),
+            Value::object(Vec::new()),
+        );
+        assert!(has_function(&story, "onOpen"));
+        assert!(!has_function(&story, "onClose"));
+    }
 }
