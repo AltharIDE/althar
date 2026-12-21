@@ -197,6 +197,33 @@ impl Css {
         part
     }
 
+    /// Where the area `name` of its `grid-template-areas` is, as lines: its rows, and its columns. `None` where it has
+    /// no such area.
+    pub fn area(&self, name: &str) -> Option<(Placement, Placement)> {
+        let areas = self.extra.areas.as_ref()?;
+        // Its first and last lines across and down, as the cells named for it reach.
+        let mut lines: Option<((i16, i16), (i16, i16))> = None;
+        for (row, cells) in areas.iter().enumerate() {
+            for (column, cell) in cells.iter().enumerate() {
+                if cell == name {
+                    let (row, column) = (row as i16 + 1, column as i16 + 1);
+                    let ((top, bottom), (left, right)) =
+                        lines.unwrap_or(((row, row + 1), (column, column + 1)));
+                    lines = Some((
+                        (top.min(row), bottom.max(row + 1)),
+                        (left.min(column), right.max(column + 1)),
+                    ));
+                }
+            }
+        }
+        let line = |(start, end): (i16, i16)| Placement {
+            start: Some(start),
+            end: Some(end),
+            span: None,
+        };
+        lines.map(|(rows, columns)| (line(rows), line(columns)))
+    }
+
     /// Sets where the element sits in its parent's grid, and what else of it is its parent's to place.
     pub fn apply_item<E: Styled>(&self, mut part: E) -> E {
         let style = part.style();
