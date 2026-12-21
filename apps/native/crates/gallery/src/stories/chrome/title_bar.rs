@@ -64,7 +64,8 @@ fn title_bar(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     for child in props.children() {
         bar = bar.child(child);
     }
-    if let Some(end) = props.node("end") {
+    // `end={<>…</>}`: each node is an item of the bar's end, a gap from the next.
+    for end in props.nodes("end") {
         bar = bar.end(end);
     }
     bar.into_any_element()
