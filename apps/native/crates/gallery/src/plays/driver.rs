@@ -133,7 +133,7 @@ impl<'a, H: Host> Driver<'a, H> {
     }
 
     /// After the last step: keys let go; the pointer taken off the page, deaf, where it moved (user-event's leaves no
-    /// `:hover`, while what the page made of its moves stays); animations let finish; focus put down.
+    /// `:hover`, while what the page made of its moves stays); focus put down; animations let finish.
     fn finish(mut self) -> Result<(Played, Vec<Op>)> {
         let run = (|| -> Run<()> {
             self.let_go()?;
@@ -143,9 +143,12 @@ impl<'a, H: Host> Driver<'a, H> {
                 self.after_action()?;
                 self.op(Op::Deaf(false))?;
             }
+            // Focus is put down as the play ends, before what is still moving finishes, as Storybook runs the
+            // preview's `afterEach` the moment a play resolves: a popup that is closing then gives focus back to what
+            // opened it once it has gone, after the blur, and the story rests with it there.
+            self.op(Op::Blur)?;
             let until = self.elapsed + PATIENCE;
             while self.elapsed < until && self.frame_after(FRAME)? > 0 {}
-            self.op(Op::Blur)?;
             self.op(Op::Park)?;
             Ok(())
         })();

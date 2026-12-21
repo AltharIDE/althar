@@ -555,6 +555,24 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // What holds it in a frame: the nearest of what it was last drawn in that the frame drew, as a list it is filed
+    // under by the end may not have been there at the start.
+    let holder = |read: &'_ HashMap<Key, Row>| {
+        let mut above = recorder.parents.get(key);
+        for _ in 0..64 {
+            let at = above?;
+            if let Some(row) = read.get(at) {
+                return Some(*row);
+            }
+            above = recorder.parents.get(at);
+        }
+        None
+    };
+    let held: Vec<(&Row, Option<Row>)> = recorder
+        .samples
+        .iter()
+        .filter_map(|(_, read)| Some((read.get(key)?, holder(read))))
+        .collect();
     // A turn that ends moved where it turned: still, it only goes where what holds it goes.
     if pairs
         .iter()
@@ -569,7 +587,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
     }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
-    let own: Vec<f32> = pairs
+    let own: Vec<f32> = held
         .iter()
         .filter_map(|(row, parent)| match parent {
             Some(parent) if parent.opacity > 0.001 => Some(row.opacity / parent.opacity),
@@ -622,7 +640,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             f32::from(bounds.size.height),
         )
     };
-    let carried = pairs.iter().all(|(row, parent)| {
+    let carried = held.iter().all(|(row, parent)| {
         let Some(parent) = parent else { return false };
         let (x, y, w, h) = at(row);
         let (lx, ly, lw, lh) = laid(row.laid);
