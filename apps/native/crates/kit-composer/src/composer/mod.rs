@@ -374,6 +374,13 @@ impl RenderOnce for Composer {
             }
         });
         let state = field.read(cx).state.clone();
+        // The words still arriving while dictating: drawn over the field, faint where they will land, with what is
+        // written around them, while the field's own text goes clear under them (`.under`).
+        let interim = p
+            .dictation
+            .as_ref()
+            .and_then(|d| d.interim.clone())
+            .filter(|interim| !interim.is_empty());
         {
             let given = field.read(cx).given.clone();
             let shown = field.read(cx).placeholder.clone();
@@ -381,7 +388,11 @@ impl RenderOnce for Composer {
             let placeholder = placeholder_now.clone();
             state.update(cx, |input, cx| {
                 input.set_editor_style(InputEditorStyle {
-                    foreground: colour(theme.t_1),
+                    foreground: if interim.is_some() {
+                        gpui_kit::transparent_black()
+                    } else {
+                        colour(theme.t_1)
+                    },
                     muted_foreground: colour(theme.t_3),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
@@ -522,6 +533,9 @@ impl RenderOnce for Composer {
         let empty = typed.trim().is_empty();
         let textarea = El::new()
             .tag("textarea")
+            .when(interim.is_some(), |textarea| {
+                textarea.class(&STYLES, "under")
+            })
             .attr("rows", "1")
             .on(div()
                 .id((id.clone(), "field"))
@@ -585,7 +599,6 @@ impl RenderOnce for Composer {
                             cx.stop_propagation();
                             on(suggestion.clone(), window, cx);
                         }
-                        return;
                     }
                 }))
             .finish(move |host| {
@@ -598,7 +611,29 @@ impl RenderOnce for Composer {
             })
             .element(Textarea::new(&state));
 
-        let field_el = el(&STYLES, "field").child(textarea);
+        let overlay = interim.map(|interim| {
+            let value: Vec<char> = p.value.chars().collect();
+            let at = p
+                .dictation
+                .as_ref()
+                .and_then(|d| d.at)
+                .unwrap_or(value.len())
+                .min(value.len());
+            let before: String = value[..at].iter().collect();
+            let after: String = value[at..].iter().collect();
+            let gap_before = !before.is_empty() && !before.ends_with(char::is_whitespace);
+            let gap_after = !after.is_empty() && !after.starts_with(char::is_whitespace);
+            el(&STYLES, "interim")
+                .attr("aria-hidden", "true")
+                .child(el(&STYLES, "written").tag("span").text(before))
+                .when(gap_before, |words| words.text(" "))
+                .child(El::new().tag("span").text(interim))
+                .when(gap_after, |words| words.text(" "))
+                .child(el(&STYLES, "written").tag("span").text(after))
+        });
+        let field_el = el(&STYLES, "field")
+            .when_some(overlay, |field, overlay| field.child(overlay))
+            .child(textarea);
 
         // The send button, the stop, or the key that takes a suggestion or focuses the composer.
         let action: Option<AnyElement> = if finishing {
