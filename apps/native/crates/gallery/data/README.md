@@ -237,13 +237,15 @@ says how, with Testing Library's meaning:
 | Key | Query | With |
 | --- | --- | --- |
 | `role` | `getByRole` | `name`, `description` (Text); `level`, `selected`, `checked`, `pressed`, `expanded`, `current`, `busy`, `hidden` |
-| `text` | `getByText` | |
+| `text` | `getByText` | `matching`, its `selector`: only an element matching it |
 | `label`, `placeholder`, `title`, `displayValue`, `altText`, `testId` | `getByLabelText`, `getByPlaceholderText`, … `getByTestId` | |
 | `ref` | one found before, by a `find` step's `as` | `index` where what was kept is a list |
 | `focused: true` | whatever has focus (`document.activeElement`) | |
 | `root: true` | the story's root itself (`canvasElement`) | |
 | `body: true` | the document's body | |
-| `closest` | the nearest element holding `of` (a target), or `of` itself, with this role, its own or its tag's (`li` is `listitem`) | |
+| `closest` | the nearest element holding `of` (a target), or `of` itself, with this role, its own or its tag's (`li` is `listitem`); or, `{ "selector": "[data-status]" }`, matching that CSS selector (`closest()`) | |
+| `selector` | the elements a CSS selector matches (`querySelector`, and with `all`, `querySelectorAll`) | |
+| `walk` | a step through the document from `of`: `parent`, `previous`, `next` (`parentElement`, `previousElementSibling`, `nextElementSibling`) or, with `all`, `children` | |
 
 A Text is a string, matched as Testing Library matches one (the whole text,
 whitespace collapsed; any part and any case with `exact: false`), or a pattern,
@@ -260,6 +262,14 @@ whitespace collapsed; any part and any case with `exact: false`), or a pattern,
 
 A single target finds exactly one element, or fails, as `getBy…` does.
 
+A selector, a walk and a `closest` by a selector read the document's
+elements themselves. The gallery has those the kit's CSS engine drew (their
+tags, their module classes by name, their attributes), so it finds an element
+only among them, and says so where a walk starts from one that isn't: words
+found by what they say are in the innermost of them their lines were painted
+in. A `closest` by a role looks up the accessibility tree first, then among
+those elements by the tags that have the role.
+
 ### Steps
 
 | Step | What it does |
@@ -270,7 +280,7 @@ A single target finds exactly one element, or fails, as `getBy…` does.
 | `{ "called": "onSend", … }` | A check of a story's mock handler (below). |
 | `{ "waitFor": [steps], "timeout"?: ms }` | Testing Library's `waitFor`: the steps again every 50 ms until they all hold, for up to 1000 ms or `timeout`. |
 | `{ "step": "label", "steps": [steps] }` | Storybook's `step()`: its steps, under a label. |
-| `{ "if": check, "steps": [steps], "else"?: [steps] }` | The play branched on what the page shows: `if` is an `assert` step (`present`, `absent`), and the steps that follow are those its answer chose. |
+| `{ "if": check, "steps": [steps], "else"?: [steps] }` | The play branched on what the page shows: `if` is an `assert` step (`present`, `absent`, a `measure`), and the steps that follow are those its answer chose. A test of several (`a == null \|\| box.width === 0`) is one `if` inside another, in the order the play asks them; where the play returns on it, `else` is the rest of the play. |
 | `{ "each": Target, "as": "card", "steps": [steps] }` | A loop over what a query finds: the steps for each element in turn, kept as `as`. |
 | `{ "measure": Measure, "as": "width" }` | A number kept, as the play's `const` keeps it (below); `{ "measure": { "rect": Target }, "as": "from" }` keeps a whole box. |
 | `{ "known": "<expect(…)>", "holds": true }` | A check the play makes of values it has without the page (a fixture's length); `holds` says whether it does. |
@@ -299,7 +309,7 @@ from the clock, an arg) is written as the value.
 | `scroll` | `target`; `top`, `left`, `into` | The element's `scrollTop`, `scrollLeft` set, or `scrollIntoView()`. |
 | `caret` | `target`, `start`, `end` | `setSelectionRange`; `"end"` is the end of its value. |
 | `wait` | `ms` and `clock: "real"`, or `frames` | The play waited that long on the real clock (`setTimeout`), or that many animation frames. No play uses fake timers. |
-| `clearCalls` | `spy` | A mock's calls forgotten (`mockClear()`), by its arg. |
+| `clearCalls` | `spy`; `local`, `prop` | A mock's calls forgotten (`mockClear()`), by its arg, or as a `called` step says a mock that isn't one. |
 
 `text` and `keys` are user-event's: characters as typed, `{Enter}` a key
 pressed and let go, `{Shift>}` held until `{/Shift}`, `{{` a brace. A key held
@@ -312,8 +322,9 @@ ends.
 | --- | --- | --- |
 | `present`, `absent` | | `toBeInTheDocument()`, or `queryBy…` finding none (`toBeNull()`, `not.toBeInTheDocument()`) |
 | `visible`, `focused`, `disabled`, `checked`, `mixed`, `required`, `invalid`, `empty` | | `toBeVisible()`, `toHaveFocus()`, `toBeDisabled()` (`not`: `toBeEnabled()`), `toBeChecked()`, `toBePartiallyChecked()`, `toBeRequired()`, `toBeInvalid()`, `toBeEmptyDOMElement()` |
-| `text` | `text` (Text), or `equals` | `toHaveTextContent(text)`; its `textContent` exactly |
+| `text` | `text` (Text), or `equals`; `times` | `toHaveTextContent(text)`; its `textContent` exactly; with `times`, how many times its text has the pattern (`text.match(/done/g)` has that length) |
 | `attribute` | `name`, `value` (Text) | `toHaveAttribute(name, value)`; without `value`, that it has it |
+| `style` | `property`, `value`; `inline` | `toHaveStyle({ property: value })`, its computed style; with `inline`, its own (`el.style.width`), where a property not set is `""` |
 | `value`, `displayValue` | `value` | `toHaveValue(value)`, `toHaveDisplayValue([Text…])` |
 | `name`, `description` | `text` (Text) | `toHaveAccessibleName`, `toHaveAccessibleDescription` |
 | `count` | `count`, or `min` and `max` | how many an `all` target finds |
@@ -338,15 +349,31 @@ worked out, `{ "op": "-", "of": [measure, measure] }` (`+ - * /`, and `abs`,
 (2 when left out).
 
 A **`called`** step checks a mock handler of the story's args, by the arg it
-is (`question.onAnswer` for one inside another): that it was called
-(`toHaveBeenCalled`), `times` times, `with` those arguments
+is (`question.onAnswer` for one inside another, `needs.1.onOpen` for one of a
+list's, `run.props.onRun` for one an element among the args is given): that it
+was called (`toHaveBeenCalled`), `times` times, `with` those arguments
 (`toHaveBeenCalledWith`), the `last` time with them, or the `nth`. Its
 arguments are values as above, and expect's asymmetric matchers as
 placeholders: `{ "$anything": true }`, `{ "$any": "String" }`,
 `{ "$objectContaining": { … } }`, `{ "$arrayContaining": [ … ] }`,
-`{ "$stringContaining": "…" }`, `{ "$stringMatching": Text }`. **`local`**
-says the mock is one the stories file makes for itself, not an arg: a runner
-that can't reach it says so rather than failing.
+`{ "$stringContaining": "…" }`, `{ "$stringMatching": Text }`.
+
+**`local`** says a runner may not be able to read the mock by that, and says
+so rather than failing where it can't (`clearCalls` has it too):
+
+- The mock is one the stories file makes for itself, not an arg, named as the
+  play names it (`opened`). The page can't reach it. **`prop`** beside it is
+  the prop the story hands it to a component as (`onOpen={opened}`), or hands a
+  function that calls it with just what it was given
+  (`onOpen={(id) => { opened(id); close() }}`), where that is the only function
+  the story hands anything under that name: the gallery, which draws the story
+  from its render and logs each function's calls by its key, reads the mock's
+  calls as that prop's. Without `prop` nothing drawn stands for it.
+- The mock is an arg, by its path, but the args have another function under
+  the same key (each of `needs` has its own `onOpen`). The page reads it by its
+  path. The gallery's log can't tell whose call was whose, so it answers only
+  what is so either way (none of them was called, so this one wasn't) and
+  leaves the rest unread.
 
 ### Running a script
 
@@ -379,8 +406,7 @@ runs a script so, on its clock, from the story's first frame.
 
 `bun run plays` says per area how many plays it wrote with every step, and what
 its unported steps most often are; `--unported` lists each. Today they are a
-walk of the DOM by CSS (`querySelector`, `parentElement`, a class's name), a
-text selection made by hand (`createRange`, `getSelection`), a drag with
-coordinates (user-event's `pointer`), a style read (`toHaveStyle`,
-`style.getPropertyValue`), and a value worked out from the page that no step
-says (a branch on a measure).
+value worked out from the page that no step says (a branch on a measure, a
+list mapped to something), a text selection made by hand (`createRange`,
+`getSelection`), a drag with coordinates (user-event's `pointer`), and a
+computed style read outright (`getComputedStyle`).

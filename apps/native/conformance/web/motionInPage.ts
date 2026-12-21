@@ -275,7 +275,18 @@ export const virtualClock = (plan: MotionPlan) => {
    */
   const pseudoTargets = new Map<string, { host: Element; pseudo: string }>()
   // What an animation or a transition moved, and what a script set the style of: what can be said to move in place.
+  // A script moves a thing's colours where it set a colour, and its size and offsets where it set anything else: a
+  // field a script sizes to its words (its `height`) whose words turn another colour at once was painted anew.
   const animated = new Set<string>()
+  const coloured = new Set<string>()
+  const declared = (style: string | null) => {
+    const found = new Map<string, string>()
+    for (const declaration of (style ?? '').split(';')) {
+      const colon = declaration.indexOf(':')
+      if (colon > 0) found.set(declaration.slice(0, colon).trim().toLowerCase(), declaration.slice(colon + 1).trim())
+    }
+    return found
+  }
   const seek = () => {
     for (const animation of onDocument()) {
       const effect = animation.effect as KeyframeEffect | null
@@ -283,7 +294,11 @@ export const virtualClock = (plan: MotionPlan) => {
         const id = `${idOf(effect.target)}${effect.pseudoElement}`
         pseudoTargets.set(id, { host: effect.target, pseudo: effect.pseudoElement })
         animated.add(id)
-      } else if (effect?.target) animated.add(idOf(effect.target))
+        coloured.add(id)
+      } else if (effect?.target) {
+        animated.add(idOf(effect.target))
+        coloured.add(idOf(effect.target))
+      }
       if (animation.playState !== 'running') continue
       const current = timeOf(animation)
       let track = tracks.get(animation)
@@ -320,7 +335,13 @@ export const virtualClock = (plan: MotionPlan) => {
   const changing = new MutationObserver((records) => {
     changes += records.length
     for (const record of records) {
-      if (record.attributeName === 'style' && record.target instanceof Element) animated.add(idOf(record.target))
+      if (record.attributeName !== 'style' || !(record.target instanceof Element)) continue
+      const [before, after] = [declared(record.oldValue), declared(record.target.getAttribute('style'))]
+      for (const property of new Set([...before.keys(), ...after.keys()])) {
+        if (before.get(property) === after.get(property)) continue
+        if (property === 'color' || property === 'background' || property === 'background-color') coloured.add(idOf(record.target))
+        else animated.add(idOf(record.target))
+      }
     }
   })
   const interactions: MotionInteraction[] = []
@@ -370,8 +391,10 @@ export const virtualClock = (plan: MotionPlan) => {
   interface Raw extends MotionRow {
     /** Its own opacity and transforms, joined: what tells that it moved, rather than something around it. */
     readonly drawn: string
-    /** Its own size, offsets and colours: a move too where an animation or a script moved them, not a change of content. */
+    /** Its own size and offsets: a move too where an animation or a script moved them, not a change of content. */
     readonly laid: string
+    /** Its own colours: a move where an animation ran on it or a script set them. */
+    readonly colours: string
   }
   const matrixOf = (transform: string): [number, number, number, number, number, number] => {
     if (transform === 'none' || transform === '') return [1, 0, 0, 1, 0, 0]
@@ -401,7 +424,8 @@ export const virtualClock = (plan: MotionPlan) => {
   }
   const drawnOf = (style: CSSStyleDeclaration) => [style.opacity, style.transform, style.translate, style.scale, style.rotate].join('|')
   const laidOf = (style: CSSStyleDeclaration) =>
-    [style.color, style.backgroundColor, style.width, style.height, style.marginLeft, style.marginTop, style.left, style.top].join('|')
+    [style.width, style.height, style.marginLeft, style.marginTop, style.left, style.top].join('|')
+  const coloursOf = (style: CSSStyleDeclaration) => [style.color, style.backgroundColor].join('|')
   const measure = () => {
     const out = new Map<string, Raw>()
     const visit = (element: Element, opacity: number) => {
@@ -423,6 +447,7 @@ export const virtualClock = (plan: MotionPlan) => {
           background: style.backgroundColor,
           drawn: drawnOf(style),
           laid: laidOf(style),
+          colours: coloursOf(style),
         })
       }
       for (const child of element.children) visit(child, effective)
@@ -446,6 +471,7 @@ export const virtualClock = (plan: MotionPlan) => {
         background: style.backgroundColor,
         drawn: drawnOf(style),
         laid: laidOf(style),
+        colours: coloursOf(style),
       })
     }
     return out
@@ -551,7 +577,7 @@ export const virtualClock = (plan: MotionPlan) => {
         await realIdle()
         start = now
         phase = 'window'
-        changing.observe(document.body, { attributes: true, childList: true, subtree: true, characterData: true })
+        changing.observe(document.body, { attributes: true, attributeOldValue: true, childList: true, subtree: true, characterData: true })
         await new Promise<void>((resolve) =>
           real.frame(() => {
             frame(now)
@@ -713,14 +739,16 @@ export const virtualClock = (plan: MotionPlan) => {
       const moved = [...ids].filter((id) => {
         const drawn = new Set<string>()
         const laid = new Set<string>()
+        const colours = new Set<string>()
         for (const sample of [...samples, restRows]) {
           const row = sample.get(id)
           if (row) {
             drawn.add(row.drawn)
             laid.add(row.laid)
+            colours.add(row.colours)
           }
         }
-        return drawn.size > 1 || (laid.size > 1 && animated.has(id))
+        return drawn.size > 1 || (laid.size > 1 && animated.has(id)) || (colours.size > 1 && coloured.has(id))
       })
       const counted = new Map<string, number>()
       const items: MotionItem[] = []

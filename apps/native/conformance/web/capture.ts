@@ -412,6 +412,59 @@ const readExtras = async (cdp: CDPSession, marked: ReturnType<typeof markForDevT
     }
   }
   const ltrb = (box: Box) => ({ left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height })
+  /*
+   * Which of a text node's line boxes each of its characters is painted in: the node is in the browser's own shadow
+   * tree, which the page can't reach but DevTools can hand a function. A character belongs to the box its middle is
+   * in; one with no box of its own (a line break, a space the wrap swallowed) to the line before it.
+   */
+  const linesOf = async (backendNodeId: number, rects: readonly Box[]): Promise<{ text: string; rect: Box }[] | null> => {
+    try {
+      const { object } = await cdp.send('DOM.resolveNode', { backendNodeId })
+      if (!object.objectId) return null
+      const { result } = await cdp.send('Runtime.callFunctionOn', {
+        objectId: object.objectId,
+        returnByValue: true,
+        arguments: [{ value: rects.map((rect) => [rect.y, rect.y + rect.height]) }],
+        functionDeclaration: `function (bands) {
+          const range = document.createRange()
+          const lines = bands.map(() => ({ text: '', left: Infinity, right: -Infinity }))
+          let at = 0
+          let line = 0
+          for (const character of this.data) {
+            range.setStart(this, at)
+            range.setEnd(this, at + character.length)
+            at += character.length
+            const box = [...range.getClientRects()].find((rect) => rect.width > 0 && rect.height > 0)
+            if (box) {
+              const middle = (box.top + box.bottom) / 2
+              const found = bands.findIndex(([top, bottom]) => middle >= top && middle < bottom)
+              if (found >= 0) line = found
+              if (character.trim() !== '') {
+                lines[line].left = Math.min(lines[line].left, box.left)
+                lines[line].right = Math.max(lines[line].right, box.right)
+              }
+            }
+            lines[line].text += character
+          }
+          return lines
+        }`,
+      })
+      await cdp.send('Runtime.releaseObject', { objectId: object.objectId }).catch(() => undefined)
+      const lines = result.value as { text: string; left: number | null; right: number | null }[]
+      if (!Array.isArray(lines) || lines.length !== rects.length) return null
+      // A line's box is from its first printed character to its last, in the line box DevTools gave.
+      return lines.map((line, at) => {
+        const rect = rects[at]!
+        const printed = typeof line.left === 'number' && typeof line.right === 'number' && line.right > line.left
+        return {
+          text: line.text.replace(/\s+/g, ' ').trim(),
+          rect: printed ? { x: line.left!, y: rect.y, width: line.right! - line.left!, height: rect.height } : rect,
+        }
+      })
+    } catch {
+      return null
+    }
+  }
   const pieces: ExtraPiece[] = []
   for (const { mark, where, text, color } of marked.generated) {
     const pseudo = dom.byMark.get(mark)?.pseudoElements?.find((one) => one.pseudoType === where)
@@ -433,11 +486,14 @@ const readExtras = async (cdp: CDPSession, marked: ReturnType<typeof markForDevT
       const whole = union(rects)
       if (!whole) continue
       const value = node.nodeValue
-      // A field's text over several lines is read as its own lines where they can be told apart; else as one.
-      const lines = value.split('\n')
+      // A field's text over several lines is read line by line, as it is painted (README, "A Text is one line of
+      // painted text"): each of its line boxes with the characters in it, where the browser says which those are.
       const shown = (text: string) => (password && !placeholder ? '•'.repeat([...new Intl.Segmenter().segment(text)].length) : text)
-      if (rects.length > 1 && lines.length === rects.length) {
-        rects.forEach((rect, at) => pieces.push({ mark, where: 'field', text: shown(lines[at] ?? ''), placeholder, rects: [ltrb(rect)] }))
+      const lines = rects.length > 1 ? await linesOf(node.backendNodeId, rects) : null
+      if (lines) {
+        for (const line of lines) {
+          if (line.text !== '') pieces.push({ mark, where: 'field', text: shown(line.text), placeholder, rects: [ltrb(line.rect)] })
+        }
       } else pieces.push({ mark, where: 'field', text: shown(value), placeholder, rects: [ltrb(whole)] })
     }
   }

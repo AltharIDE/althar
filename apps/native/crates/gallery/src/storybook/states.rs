@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    data::Value,
+    data::{ElementKind, Value},
     tree::{CellForcer, Props},
 };
 
@@ -110,11 +110,15 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                 // stage's row inside it.
                 let grows = grows(node.value());
+                // One as wide as the stage (`width: 100%`, in its own style or its root's class) makes its box so:
+                // the share is of the stage, which the box stands between it and.
+                let fills = fills(node.value());
                 div()
                     .flex()
                     .flex_col()
                     .min_w(px(0.))
                     .when(grows, |item| item.flex_1().flex_row())
+                    .when(fills && !grows, |item| item.w_full())
                     .child(node)
             }));
             let rules = force
@@ -221,6 +225,32 @@ impl Element for Width {
         cx: &mut App,
     ) {
         self.inner.paint(window, cx);
+    }
+}
+
+/// Whether a cell's part is as wide as its stage: its own `style`, or its root's own class, sets `width: 100%`.
+fn fills(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    // A story's own component is what it renders (`Peek`, a div as wide as the stage round a peek).
+    if let ElementKind::Local(Some(rendered)) = &element.kind {
+        return fills(Some(rendered));
+    }
+    match element
+        .props
+        .get("style")
+        .and_then(|style| style.get("width"))
+    {
+        Some(Value::String(text)) => text.trim() == "100%",
+        Some(_) => false,
+        None => element.placing.as_deref().is_some_and(|placing| {
+            placing.split(';').any(|declaration| {
+                let mut parts = declaration.splitn(2, ':');
+                parts.next().map(str::trim) == Some("width")
+                    && parts.next().map(str::trim) == Some("100%")
+            })
+        }),
     }
 }
 

@@ -329,6 +329,7 @@ trait Drive {
 /// Runs what the window asked to do on its next frame and draws it; how many things asked.
 fn next_frame(window: &mut Window, cx: &mut App) -> usize {
     let asked = window.simulate_next_frame(cx);
+    crate::frame::frame_asked(asked);
     window.refresh();
     window.draw(cx).clear(cx);
     asked
