@@ -188,7 +188,7 @@ impl SettleWays {
             ignores_presses: under_way,
             on_click: Some(
                 Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                    cx.stop_propagation();
+                    crate::own_press();
                     if !any_busy {
                         run(window, cx)
                     }
@@ -329,7 +329,7 @@ impl RenderOnce for SettleWays {
         let busy = props.busy;
         let only = |run: Open| {
             move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
+                crate::own_press();
                 run(window, cx)
             }
         };

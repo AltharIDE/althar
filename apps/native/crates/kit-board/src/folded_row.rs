@@ -97,7 +97,7 @@ impl RenderOnce for FoldedRow {
             Some(open) => el(&STYLES, "task").styling(
                 LinkButton::new((id.clone(), "into"), props.into.clone()).on_click(
                     move |_, window, cx| {
-                        cx.stop_propagation();
+                        crate::own_press();
                         open(window, cx)
                     },
                 ),
@@ -131,7 +131,7 @@ impl RenderOnce for FoldedRow {
                     .tag("span")
                     .on(div()
                         .id((id.clone(), "above"))
-                        .on_click(|_, _, cx| cx.stop_propagation()))
+                        .on_click(|_, _, _| crate::own_press()))
                     .element(
                         Button::new((id.clone(), "resume"), text.resume)
                             .variant(ButtonVariant::Quiet)

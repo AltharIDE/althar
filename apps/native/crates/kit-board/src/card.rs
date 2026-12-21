@@ -10,9 +10,9 @@
 //! has the keyboard's focus; a row washes, darkens rather than shrinks, and rings its own edge.
 //!
 //! GPUI places an absolute box in its parent, not in the nearest positioned ancestor, so the title's stretched
-//! `::after` covers the title alone: the article hears a press anywhere on it and opens the card, and the title stops
-//! its own press from reaching the article. The web's title says the whole of itself on hover (`title`), which GPUI
-//! has no native tooltip for.
+//! `::after` covers the title alone: the article hears a press of the pointer anywhere on it and opens the card, the
+//! title the keyboard's, and a button of the card's own says it took its press ([`own_press`]) so the card doesn't
+//! open too. The web's title says the whole of itself on hover (`title`), which GPUI has no native tooltip for.
 
 use std::rc::Rc;
 
@@ -43,6 +43,18 @@ pub enum Shape {
     Row,
 }
 
+thread_local! {
+    /// Whether a button of a card's own took the press now going up through it.
+    static OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Said by a button of a card's own (a strip's next step, a corner's Done) as it takes a press, so the card doesn't
+/// open too: the press goes on up, so whatever else hears it (the button's own release of `:active`) still does,
+/// where stopping it would leave the button held.
+pub fn own_press() {
+    OWN.with(|own| own.set(true));
+}
+
 /// A card or row of the board: an `article`, ringed while `current`, opening its task on a press anywhere on it where
 /// it opens. Make it before what it holds (its title, its own buttons), so a `States` cell's forced states reach it as
 /// they reach the web's: the article, then its first button, the title.
@@ -52,7 +64,11 @@ pub fn card(id: &ElementId, shape: Shape, current: bool, on_open: Option<Open>) 
         .id(id.clone())
         .role(Role::Article)
         .when_some(on_open, |host, open| {
-            host.on_click(move |_, window, cx| open(window, cx))
+            host.on_click(move |_, window, cx| {
+                if !OWN.with(|own| own.replace(false)) {
+                    open(window, cx)
+                }
+            })
         });
     el(
         &BOARD,
@@ -87,10 +103,13 @@ pub fn card_title(
         return el(&BOARD, "cardTitle").tag("span").text(title);
     };
     let (root, pointer) = Pressable {
+        // A press of the pointer goes on up to the article, which opens the card; the keyboard's is the title's own.
         on_click: Some(Rc::new(
-            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
-                open(window, cx);
+            move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                if event.is_keyboard() {
+                    own_press();
+                    open(window, cx);
+                }
             },
         )),
         ..Pressable::new(

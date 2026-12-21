@@ -143,7 +143,7 @@ fn press(
     let (root, pointer) = Pressable {
         on_click: Some(
             Rc::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-                cx.stop_propagation();
+                crate::own_press();
                 on(window, cx)
             }) as ClickHandler,
         ),
