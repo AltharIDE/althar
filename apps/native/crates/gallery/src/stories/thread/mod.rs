@@ -12,6 +12,7 @@ pub mod external;
 pub mod gallery;
 pub mod merge_line;
 pub mod push_request;
+pub mod question;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
@@ -29,4 +30,5 @@ pub fn register(registry: &mut Registry) {
     table_panel::register(registry);
     merge_line::register(registry);
     external::register(registry);
+    question::register(registry);
 }
