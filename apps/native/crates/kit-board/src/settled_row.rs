@@ -161,7 +161,7 @@ impl RenderOnce for SettledRow {
                 el(&STYLES, "action")
                     .on(div()
                         .id((id.clone(), "above"))
-                        .on_click(|_, _, cx| cx.stop_propagation()))
+                        .on_click(|_, _, _| crate::own_press()))
                     .element(
                         Button::new((id.clone(), "action"), action.label)
                             .variant(ButtonVariant::Quiet)
