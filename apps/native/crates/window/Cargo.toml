@@ -24,6 +24,9 @@ async-channel = { version = "=2.5.0", optional = true }
 # A task read ahead is the store's hold, waited on the window's thread.
 futures-lite.workspace = true
 gpui-kit = { workspace = true, optional = true }
+# A letter without its accents, as the finder folds what is typed and what it lists (`features::finder::matching`):
+# Unicode's own decompositions, the store's collator's already.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 indexmap.workspace = true
 # Times as the thread says them (`shared::words::time`), and a waiting call's clock.
 jiff.workspace = true
