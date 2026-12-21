@@ -5,9 +5,7 @@ use althar_kit_dock::{
     AcceptPeek, AcceptPeekProps, CallPeek, CallPeekProps, Dock, ListPeek, ListPeekProps,
     ListSection, SettledPeek, WorkPeek, WorkPeekProps,
 };
-use gpui_kit::{
-    AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div, px, relative,
-};
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 use serde::de::DeserializeOwned;
 
 use crate::{

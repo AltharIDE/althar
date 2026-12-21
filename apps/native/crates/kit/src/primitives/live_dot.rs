@@ -12,6 +12,7 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     motion::scaled,
+    observe::{Looped, ObservePart},
     primitives::looping::{keyframes, looping},
     theme::colour,
 };
@@ -122,7 +123,7 @@ impl RenderOnce for LiveDot {
             let scale = keyframes(at, &[(0., 0.6), (0.7, grown), (1., grown)], ease);
             let opacity = keyframes(at, &[(0., 0.55), (0.7, 0.), (1., 0.)], ease);
             let out = if signal { 2. } else { 3. } + 1.;
-            scaled(
+            let ring = scaled(
                 div()
                     .size(px(side + out * 2.))
                     .rounded(px(side / 2. + out))
@@ -130,12 +131,27 @@ impl RenderOnce for LiveDot {
                     .border_color(ink)
                     .opacity(opacity),
                 scale,
-            )
+            );
+            // Sampled as the web samples `::after`: its scale against where its round starts, and its opacity.
+            let looped = Looped {
+                scale: Some(scale / 0.6),
+                opacity: Some(opacity),
+                pseudo: true,
+                ..Looped::default()
+            };
+            (ring, looped)
         });
         let dot = match ring {
-            Some(ring) => {
+            Some((ring, looped)) => {
                 let out = if signal { 3. } else { 4. };
-                dot.child(div().absolute().top(px(-out)).left(px(-out)).child(ring))
+                dot.child(
+                    div()
+                        .absolute()
+                        .top(px(-out))
+                        .left(px(-out))
+                        .child(ring)
+                        .looping_part("dot::after", looped),
+                )
             }
             None => dot,
         };

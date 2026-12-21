@@ -5,6 +5,10 @@
 
 pub mod accept_card;
 pub mod artifact_tile;
+#[allow(
+    clippy::module_inception,
+    reason = "each component's stories are a module named after it, Board's too"
+)]
 pub mod board;
 pub mod board_card;
 pub mod call_card;

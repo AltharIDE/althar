@@ -46,12 +46,12 @@ mod path;
 mod popover;
 mod pressable;
 mod problem;
-mod provide;
+pub mod provide;
 mod resize_handle;
 mod retheme;
 mod reveal;
-mod ring;
-mod roving;
+pub mod ring;
+pub mod roving;
 mod segmented;
 mod select;
 mod side_panel;
@@ -108,9 +108,9 @@ pub use model::{Model, ModelInfo, ModelList, WithModels, split_by_models};
 pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
 pub use notice::{Notice, NoticeProps};
-pub use overlay::after_frame;
 pub use overlay::{
-    Align, EscapeKey, OWN_ESCAPE, OpenWith, Opener, Opening, Outside, Placement, overlaid,
+    Align, EscapeKey, InLayer, Layer, OWN_ESCAPE, OnEscape, OpenWith, Opener, Opening, Outside,
+    Placement, WithOverlay, after_frame, current_layer, focus_first, loop_tab, overlaid,
 };
 pub use panel::Panel;
 pub use path::{Path, visible_path};

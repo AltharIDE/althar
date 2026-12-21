@@ -5,6 +5,10 @@
 
 pub mod accept_peek;
 pub mod call_peek;
+#[allow(
+    clippy::module_inception,
+    reason = "each component's stories are a module named after it, Dock's too"
+)]
 pub mod dock;
 pub mod list_peek;
 pub mod work_peek;
