@@ -21,10 +21,11 @@ use super::pair_phone::minutes_left;
 static STYLES: Module = Module::new("setup/Phones/PhoneApproval.module.css");
 
 /// Whether a phone approves, as its row shows it.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PhoneApproval {
     /// It doesn't: Let it approve.
+    #[default]
     Off,
     /// Asked: the phone finishes in Althar within what is left, in milliseconds.
     Waiting { left: f64 },
@@ -42,6 +43,7 @@ pub enum PhoneApproval {
     },
 }
 
+type Done = Rc<dyn Fn(&mut Window, &mut App)>;
 type ById = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// What the person does with a phone's approvals, each by the phone's id.
@@ -130,8 +132,8 @@ pub fn phone_approval_part(
 pub struct StopApprovals {
     id: ElementId,
     phone: SharedString,
-    on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_stop: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_close: Done,
+    on_stop: Done,
 }
 
 impl StopApprovals {

@@ -14,7 +14,7 @@ use std::{rc::Rc, time::Duration};
 use althar_kit::{
     ActiveTheme,
     control::focus_handle,
-    css::{Module, el},
+    css::{El, Module, el},
     forced::{self, Kind},
     foundations::{IconName, ProjectInk},
     primitives::{
@@ -27,8 +27,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, accesskit, div,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, relative,
 };
 
 use super::pulse::INK_WHEEL;
@@ -48,6 +48,7 @@ const TURN_LATE: Duration = Duration::from_millis(406 + 60);
 type Pick = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
 type Point = Rc<dyn Fn(Option<ProjectInk>, &mut Window, &mut App)>;
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type Make = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 type Roll = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
 
 /// The copy of ink `at` nearest the strip's place: where a turn the shorter way goes.
@@ -135,7 +136,8 @@ fn later(strip: &Entity<Strip>, after: Duration, window: &mut Window, cx: &mut A
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(after).await;
-            cx.update(|window, cx| settle(&strip, turn, window, cx)).ok();
+            cx.update(|window, cx| settle(&strip, turn, window, cx))
+                .ok();
         })
         .detach();
 }
@@ -150,20 +152,20 @@ fn another(not: ProjectInk) -> ProjectInk {
 }
 
 /// What a dot is made from once the tooltip round it has said what it needs to.
-struct Made(Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>);
-
-impl IntoElement for Made {
-    type Element = gpui_kit::Component<Made>;
-
-    fn into_element(self) -> Self::Element {
-        gpui_kit::Component::new(self)
-    }
-}
+#[derive(IntoElement)]
+struct Made(Make);
 
 impl RenderOnce for Made {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         (self.0)(window, cx)
     }
+}
+
+/// A dot of the strip: its own element, or the tooltip round a radio.
+#[allow(clippy::large_enum_variant)]
+enum Dot {
+    Plain(El),
+    Radio(Tooltip),
 }
 
 /// A project's inks as a strip that turns under a notch.
@@ -211,10 +213,7 @@ impl InkStrip {
     }
 
     /// A roll starts, from the ink it had.
-    pub fn on_roll(
-        mut self,
-        on: impl Fn(ProjectInk, &mut Window, &mut App) + 'static,
-    ) -> InkStrip {
+    pub fn on_roll(mut self, on: impl Fn(ProjectInk, &mut Window, &mut App) + 'static) -> InkStrip {
         self.on_roll = Some(Rc::new(on));
         self
     }
@@ -272,10 +271,10 @@ impl RenderOnce for InkStrip {
         };
 
         let on_pick = self.on_pick.clone();
-        let step = |by: isize| -> Pick {
+        let step = |by: isize| -> Then {
             let pick = on_pick.clone();
             let value = self.value;
-            Rc::new(move |_, window, cx| {
+            Rc::new(move |window, cx| {
                 let to = (at as isize + by).rem_euclid(ROUND as isize) as usize;
                 pick(INK_WHEEL.get(to).copied().unwrap_or(value), window, cx);
             })
@@ -320,7 +319,11 @@ impl RenderOnce for InkStrip {
             .iter()
             .map(|ink| {
                 match self.taken.iter().find(|(taken, _)| taken == ink) {
-                    Some((_, whose)) => words().kit.primitives.ink_swatches.whose(ink_name(*ink), whose),
+                    Some((_, whose)) => words()
+                        .kit
+                        .primitives
+                        .ink_swatches
+                        .whose(ink_name(*ink), whose),
                     None => ink_name(*ink).to_owned(),
                 }
                 .into()
@@ -346,7 +349,7 @@ impl RenderOnce for InkStrip {
             orientation: Orientation::Horizontal,
         };
 
-        let mut dots = Vec::new();
+        let mut dots: Vec<Dot> = Vec::new();
         for copy in 0..COPIES {
             for (index, ink) in INK_WHEEL.into_iter().enumerate() {
                 let taken = self.taken.iter().any(|(taken, _)| *taken == ink);
@@ -356,24 +359,26 @@ impl RenderOnce for InkStrip {
                     let part = el(&STYLES, class)
                         .tag("button")
                         .style("--swatch", swatch.clone());
-                    if taken { part.attr("data-taken", "") } else { part }
+                    if taken {
+                        part.attr("data-taken", "")
+                    } else {
+                        part
+                    }
                 };
                 if copy != 1 {
                     let (pick, point) = (on_pick.clone(), on_point.clone());
                     let dot_id = sub(&id, format!("copy-{copy}-{}", ink.as_str()));
-                    dots.push(
-                        dot("dot")
-                            .id(dot_id.clone())
-                            .on(div()
-                                .id(dot_id)
-                                .cursor_pointer()
-                                .on_click(move |_, window, cx| pick(ink, window, cx))
-                                .on_hover(move |over, window, cx| {
-                                    if let Some(point) = &point {
-                                        point(over.then_some(ink), window, cx);
-                                    }
-                                })),
-                    );
+                    dots.push(Dot::Plain(
+                        dot("dot").id(dot_id.clone()).on(div()
+                            .id(dot_id)
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| pick(ink, window, cx))
+                            .on_hover(move |over, window, cx| {
+                                if let Some(point) = &point {
+                                    point(over.then_some(ink), window, cx);
+                                }
+                            })),
+                    ));
                     continue;
                 }
                 let name = labels[index].clone();
@@ -381,7 +386,7 @@ impl RenderOnce for InkStrip {
                 let focus = focuses[index].clone();
                 let checked = ink == self.value;
                 let stop = checked;
-                let (click, keys, group) = (choose_of(&group), group.clone(), group.clone());
+                let (click, keys) = (group.choose.clone(), group.clone());
                 let tip = {
                     let (name, focus, dot_id) = (name.clone(), focus.clone(), dot_id.clone());
                     OpenWith(Box::new(move |opening| {
@@ -417,7 +422,6 @@ impl RenderOnce for InkStrip {
                                 )
                             }
                             .build(window, cx);
-                            let _ = &group;
                             let root = root
                                 .role(Role::RadioButton)
                                 .aria_toggled(if checked {
@@ -433,71 +437,74 @@ impl RenderOnce for InkStrip {
                                 .pointer(pointer)
                                 .on(root)
                                 .observed();
-                            let part = if taken { part.attr("data-taken", "") } else { part };
+                            let part = if taken {
+                                part.attr("data-taken", "")
+                            } else {
+                                part
+                            };
                             part.into_any_element()
                         }));
                         (make.into_any_element(), true)
                     }))
                 };
-                dots.push(
-                    el(&STYLES, "")
-                        .element(Tooltip::new(sub(&id, format!("tip-{}", ink.as_str())), tip, name).focus(&focus)),
-                );
+                dots.push(Dot::Radio(
+                    Tooltip::new(sub(&id, format!("tip-{}", ink.as_str())), tip, name)
+                        .focus(&focus),
+                ));
             }
         }
 
-        let (paper, clear) = (theme.paper, theme.paper);
-        let rgb = |alpha: f32| {
-            format!(
-                "rgba({},{},{},{alpha})",
-                (paper.r * 255.).round(),
-                (paper.g * 255.).round(),
-                (paper.b * 255.).round()
-            )
-        };
-        let _ = clear;
-        let fade = |side: &'static str, from: f32, to: f32| {
-            el(&STYLES, "")
-                .style("position", "absolute")
-                .style("top", "0")
-                .style("bottom", "0")
-                .style(side, "0")
-                .style("width", "18%")
-                .style(
-                    "background",
-                    format!(
-                        "linear-gradient({}deg, {}, {})",
-                        if side == "left" { 90 } else { 270 },
-                        rgb(from),
-                        rgb(to)
-                    ),
-                )
+        let paper = althar_kit::theme::colour(theme.paper);
+        // Opaque at the window's end, clear a share in.
+        let fade = |right: bool| {
+            let (from, to) = if right {
+                (paper.opacity(0.), paper)
+            } else {
+                (paper, paper.opacity(0.))
+            };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.18))
+                .map(|fade| if right { fade.right_0() } else { fade.left_0() })
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(from, 0.),
+                    linear_color_stop(to, 1.),
+                ))
         };
         let before = IconButton::new(sub(&id, "before"), IconName::ChevronL, said.before)
             .size(IconButtonSize::Small)
             .on_click({
                 let by = step(-1);
-                move |_, window, cx| by(INK_WHEEL[0], window, cx)
+                move |_, window, cx| by(window, cx)
             })
             .tipped(sub(&id, "before-tip"), window, cx);
         let after = IconButton::new(sub(&id, "after"), IconName::Chevron, said.after)
             .size(IconButtonSize::Small)
             .on_click({
                 let by = step(1);
-                move |_, window, cx| by(INK_WHEEL[0], window, cx)
+                move |_, window, cx| by(window, cx)
             })
             .tipped(sub(&id, "after-tip"), window, cx);
         let surprise = Button::new(sub(&id, "surprise"), said.surprise)
+            .class(&STYLES, "surprise")
             .variant(ButtonVariant::Quiet)
             .size(ButtonSize::Small)
             .icon(IconName::Reload)
             .on_click(roll);
 
-        let mut notch = el(&STYLES, "notch").tag("span");
+        // The ring is a spread shadow round nothing, which the engine fills in: drawn as an outline instead.
+        let mut notch = el(&STYLES, "notch")
+            .tag("span")
+            .style("box-shadow", "none")
+            .style("outline", "2px solid var(--t-1)");
         if landed > 0 {
             notch = notch.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
         }
         let mut track = el(&STYLES, "track")
+            .id(sub(&id, "track"))
             .on(div()
                 .id(sub(&id, "track"))
                 .role(Role::RadioGroup)
@@ -519,16 +526,14 @@ impl RenderOnce for InkStrip {
             .child(
                 el(&STYLES, "window")
                     .child(notch)
-                    .child(track.children(dots))
-                    .child(fade("left", 1., 0.))
-                    .child(fade("right", 1., 0.)),
+                    .child(dots.into_iter().fold(track, |track, dot| match dot {
+                        Dot::Plain(dot) => track.child(dot),
+                        Dot::Radio(tip) => track.element(tip),
+                    }))
+                    .element(fade(false))
+                    .element(fade(true)),
             )
             .child(el(&STYLES, "step").styling(after))
-            .child(el(&STYLES, "").styling(surprise))
+            .element(surprise)
     }
-}
-
-/// The choosing a group does, as the click of a dot uses it.
-fn choose_of(group: &Roving) -> Rc<dyn Fn(usize, &mut Window, &mut App)> {
-    group.choose.clone()
 }

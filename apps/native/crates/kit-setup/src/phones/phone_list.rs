@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use althar_kit::{
     ActiveTheme,
-    css::{El, Module, el},
+    control::focus_handle,
+    css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     observe::ObservePart as _,
@@ -44,12 +45,6 @@ pub struct PairedPhone {
     pub approval: Option<PhoneApproval>,
 }
 
-impl Default for PhoneApproval {
-    fn default() -> PhoneApproval {
-        PhoneApproval::Off
-    }
-}
-
 /// What a story's JSON gives the list beside its handlers.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -60,6 +55,8 @@ pub struct PhoneListProps {
     pub dense: bool,
 }
 
+type Pressed = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Done = Rc<dyn Fn(&mut Window, &mut App)>;
 type ById = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// Where a workspace has paired no phone yet: a tile to pair one, saying what a phone is for.
@@ -69,7 +66,7 @@ type ById = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct PairPhoneTile {
     id: ElementId,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<Pressed>,
     title: Option<SharedString>,
     line: Option<SharedString>,
 }
@@ -149,8 +146,8 @@ pub struct RemovePhone {
     id: ElementId,
     workspace: SharedString,
     phone: SharedString,
-    on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_remove: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_close: Done,
+    on_remove: Done,
 }
 
 impl RemovePhone {
@@ -252,10 +249,7 @@ impl RenderOnce for PhoneList {
             window.use_keyed_state((id.clone(), "stopping"), cx, |_, _| None::<SharedString>);
         let theme = cx.theme().tokens;
         let rows = self.props.phones.iter().map(|phone| {
-            let approval = self
-                .approvals
-                .as_ref()
-                .and_then(|_| phone.approval.as_ref());
+            let approval = self.approvals.as_ref().and(phone.approval.as_ref());
             let stops = matches!(approval, Some(PhoneApproval::On { .. }));
             let key = phone.id.to_string();
             let sub = |part: &str| {
@@ -268,12 +262,18 @@ impl RenderOnce for PhoneList {
             };
             let danger = |link: LinkButton| link.rest(colour(theme.danger), colour(theme.line_2));
             let removes = self.on_remove.is_some() || stops;
+            // `.remove:focus-within`: a press on either of its buttons, or Tab to one, shows both.
+            let stop_focus = focus_handle(&sub("stop-focus"), window, cx);
+            let remove_focus = focus_handle(&sub("remove-focus"), window, cx);
+            let within = (stops && stop_focus.is_focused(window))
+                || (self.on_remove.is_some() && remove_focus.is_focused(window));
             el(&STYLES, "row")
                 .tag("li")
                 .when(phone.fresh, |row| row.attr("data-fresh", ""))
                 .when(approval.is_some(), |row| row.attr("data-tall", ""))
                 .on(div().id(sub("row")).role(Role::ListItem))
                 .observed()
+                .id(sub("row"))
                 .child(
                     el(&STYLES, "share")
                         .tag("span")
@@ -303,6 +303,7 @@ impl RenderOnce for PhoneList {
                     row.child(
                         el(&STYLES, "remove")
                             .tag("span")
+                            .state(State::FocusWithin, within)
                             .on(div().id(sub("remove-part")))
                             .finish(|host| host.part("remove").into_any_element())
                             .when(stops, |remove| {
@@ -327,14 +328,14 @@ impl RenderOnce for PhoneList {
                                 let asking = asking.clone();
                                 let phone_id = phone.id.clone();
                                 remove.element(danger(
-                                    LinkButton::new(sub("remove"), said.remove).on_click(
-                                        move |_, _, cx| {
+                                    LinkButton::new(sub("remove"), said.remove)
+                                        .track_focus(&remove_focus)
+                                        .on_click(move |_, _, cx| {
                                             asking.update(cx, |it, cx| {
                                                 *it = Some(phone_id.clone());
                                                 cx.notify();
                                             })
-                                        },
-                                    ),
+                                        }),
                                 ))
                             }),
                     )
@@ -400,5 +401,55 @@ impl RenderOnce for PhoneList {
             .child(list)
             .children(remove_dialog)
             .children(stop_dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{IntoElement as _, Modifiers};
+    use serde_json::json;
+
+    use super::{PhoneList, PhoneListProps};
+    use crate::harness::{after, app, frame, open};
+
+    fn props() -> PhoneListProps {
+        serde_json::from_value(json!({
+            "workspace": "This Mac",
+            "phones": [
+                { "id": "a", "name": "iPhone", "paired": "Today" },
+                { "id": "b", "name": "Pixel 9", "paired": "12 Oct" },
+            ],
+        }))
+        .expect("the phones read")
+    }
+
+    #[test]
+    fn remove_shows_on_a_hovered_row() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            PhoneList::new("phones", props())
+                .on_remove(|_, _, _| {})
+                .into_any_element()
+        });
+        let removes = |cx: &mut gpui_kit::VisualTestContext| -> Vec<f32> {
+            cx.update(|window, _| {
+                althar_kit::observe::parts(window)
+                    .iter()
+                    .map(|part| part.opacity)
+                    .collect()
+            })
+        };
+        assert_eq!(removes(cx), vec![0., 0.]);
+        let button = crate::harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.label() == Some("Remove"))
+            .nth(1)
+            .expect("the second Remove");
+        cx.simulate_mouse_move(button.bounds.center(), None, Modifiers::none());
+        frame(cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(removes(cx), vec![0., 1.]);
     }
 }

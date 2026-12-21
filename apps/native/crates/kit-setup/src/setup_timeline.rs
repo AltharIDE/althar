@@ -127,6 +127,8 @@ pub struct SetupTimelineProps {
 type Changed = Rc<dyn Fn(&SetupLines, &mut Window, &mut App)>;
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Said = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+/// Leaves a field, keeping what is typed or not.
+type Kept = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// A repository's setup, as a task's folder lives it: each line changed where it is.
 #[derive(IntoElement)]
@@ -266,12 +268,12 @@ impl RenderOnce for Line {
             false => mark.text(self.n.to_string()),
         });
         if open.read(cx).typed.is_some() {
-            let finish: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+            let finish: Kept = {
                 let (open, value, on_change) =
                     (open.downgrade(), self.value.clone(), self.on_change.clone());
                 Rc::new(move |keep, window, cx| {
                     let Some(open) = open.upgrade() else { return };
-                    let typed = match &*open.read(cx) {
+                    let typed = match open.read(cx) {
                         Open { settled: true, .. } | Open { typed: None, .. } => return,
                         Open {
                             typed: Some(typed), ..
@@ -432,7 +434,7 @@ impl RenderOnce for Adding {
                 typed: Some(typed), ..
             } => Some(SharedString::from(typed.trim().to_owned())),
         };
-        let leave: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+        let leave: Kept = {
             let (open, on_add) = (open.downgrade(), self.on_add.clone());
             Rc::new(move |keep, window, cx| {
                 let Some(open) = open.upgrade() else { return };
