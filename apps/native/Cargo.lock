@@ -571,6 +571,7 @@ dependencies = [
  "async-channel",
  "futures-lite",
  "gpui-kit",
+ "icu_normalizer",
  "indexmap",
  "jiff 1.1.1",
  "regex",

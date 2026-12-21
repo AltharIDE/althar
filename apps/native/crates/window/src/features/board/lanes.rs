@@ -277,7 +277,7 @@ pub fn lanes_over(
             .as_ref()
             .map_or_else(|| task.created_at.clone(), |latest| latest.at.clone())
     };
-    scratch.sort_by(|a, b| said_at(b).cmp(&said_at(a)));
+    scratch.sort_by_key(|task| std::cmp::Reverse(said_at(task)));
     let mut kept = of(&[TaskPhase::Kept]);
     kept.sort_by(|a, b| {
         b.kept_at
