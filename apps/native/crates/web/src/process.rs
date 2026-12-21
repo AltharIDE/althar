@@ -6,9 +6,9 @@
 //! - Windows: `libcef.dll` the same way, through `PATH` (the loader searches it last, after the helper's own folder,
 //!   which holds no CEF).
 //! - macOS: the helper loads `Chromium Embedded Framework.framework` by path (`ALTHAR_CEF_DIR`), as CEF's library
-//!   loader does; its subprocesses must be app bundles of their own (`Althar Web Helper (Renderer).app`, …) inside the
-//!   app's bundle, signed with it, since a framework downloaded later can't be inside the signed bundle. This is
-//!   written, not run: it needs a Mac (see the crate's report).
+//!   loader does. In Althar's bundle it is an app bundle of its own among the bundle's frameworks, with one beside it
+//!   for each kind of subprocess (`crates/web-helper/macos/bundles.sh`), since a program in a bundle must start its
+//!   subprocesses from bundles; as cargo builds it, it is a plain program that starts itself.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -36,15 +36,10 @@ pub struct Launch {
 impl Launch {
     /// The helper beside the running program, as the app's bundle or folder lays them out.
     pub fn beside_this(cef: PathBuf, cache: PathBuf) -> Self {
-        let name = if cfg!(windows) {
-            "althar-web-helper.exe"
-        } else {
-            "althar-web-helper"
-        };
         let program = std::env::current_exe()
             .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
-            .unwrap_or_else(|| PathBuf::from(name));
+            .and_then(|exe| exe.parent().map(program_beside))
+            .unwrap_or_else(|| PathBuf::from(PROGRAM));
         Self {
             program,
             cef,
@@ -83,6 +78,31 @@ impl Launch {
         }
         command
     }
+}
+
+/// The helper's program, as cargo builds it.
+const PROGRAM: &str = if cfg!(windows) {
+    "althar-web-helper.exe"
+} else {
+    "althar-web-helper"
+};
+
+/// The helper's app bundle in Althar's own on macOS, among the bundle's frameworks, and its program in it
+/// (`crates/web-helper/macos/bundles.sh` lays it out, with the bundles of its subprocesses beside it).
+#[cfg(target_os = "macos")]
+const BUNDLED: &str = "Frameworks/Althar Web Helper.app/Contents/MacOS/Althar Web Helper";
+
+/// The helper for an app whose own program is in `dir`: beside it, or on macOS in its app bundle where the app is a
+/// bundle itself (`Althar.app/Contents/MacOS` beside `Contents/Frameworks`). A program in a bundle must start its
+/// subprocesses from bundles of their own; one in a plain folder, as cargo builds it, starts itself.
+fn program_beside(dir: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(bundled) = dir.parent().map(|contents| contents.join(BUNDLED))
+        && bundled.exists()
+    {
+        return bundled;
+    }
+    dir.join(PROGRAM)
 }
 
 /// A running helper.
@@ -211,6 +231,21 @@ mod tests {
         assert_eq!(get("ALTHAR_WEB_CACHE").as_deref(), Some("/cache"));
         #[cfg(target_os = "linux")]
         assert!(get("LD_LIBRARY_PATH").unwrap().starts_with("/data/web/cef"));
+    }
+
+    #[test]
+    fn the_helper_is_beside_the_app_or_in_its_bundle_on_macos() {
+        let dir = tempfile::tempdir().unwrap();
+        let macos = dir.path().join("Althar.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        assert_eq!(program_beside(&macos), macos.join(PROGRAM), "development");
+        #[cfg(target_os = "macos")]
+        {
+            let bundled = dir.path().join("Althar.app/Contents").join(BUNDLED);
+            std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+            std::fs::write(&bundled, "").unwrap();
+            assert_eq!(program_beside(&macos), bundled, "a package");
+        }
     }
 
     #[cfg(unix)]

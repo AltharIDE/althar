@@ -9,6 +9,21 @@ use cef::*;
 
 use crate::{pages, say};
 
+/// The system's own cursor, which the helper never looks at: CEF names its type on Linux and Windows, and hands a bare
+/// pointer on macOS.
+#[cfg(target_os = "macos")]
+type CursorHandle = *mut u8;
+
+/// A permission's bit among those a page asked for: CEF's flags are unsigned on Linux and macOS, signed on Windows.
+#[cfg(not(windows))]
+fn bit(raw: u32) -> u32 {
+    raw
+}
+#[cfg(windows)]
+fn bit(raw: i32) -> u32 {
+    raw as u32
+}
+
 /// What a page's size is, and where its frames go.
 pub struct View {
     /// In points.
@@ -167,6 +182,9 @@ wrap_render_handler! {
         }
 
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+            if crate::debugging() {
+                eprintln!("althar-web-helper: page {} popup shown {show}", self.shared.page);
+            }
             let mut view = self.shared.view();
             if show != 0 {
                 view.popup.get_or_insert(Popup { rect: Rect::default(), pixels: None });
@@ -181,6 +199,9 @@ wrap_render_handler! {
         }
 
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let (true, Some(rect)) = (crate::debugging(), rect) {
+                eprintln!("althar-web-helper: page {} popup at {},{} {}x{}", self.shared.page, rect.x, rect.y, rect.width, rect.height);
+            }
             if let (Some(rect), Some(popup)) = (rect, self.shared.view().popup.as_mut()) {
                 popup.rect = rect.clone();
             }
@@ -203,6 +224,9 @@ wrap_render_handler! {
             let pixels = unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) }.to_vec();
             let mut view = self.shared.view();
             if type_.get_raw() == PaintElementType::POPUP.get_raw() {
+                if crate::debugging() {
+                    eprintln!("althar-web-helper: page {} popup painted {width}x{height}", self.shared.page);
+                }
                 match view.popup.as_mut() {
                     Some(popup) => popup.pixels = Some((width, height, pixels)),
                     None => return,
@@ -231,7 +255,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: ::std::os::raw::c_ulong,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
@@ -470,7 +494,7 @@ wrap_permission_handler! {
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
             // No page gets the camera, the microphone or the screen (guards.ts): refused, and said where it was asked.
-            let has = |kind: MediaAccessPermissionTypes| requested_permissions & kind.get_raw() != 0;
+            let has = |kind: MediaAccessPermissionTypes| requested_permissions & bit(kind.get_raw()) != 0;
             let mut types = Vec::new();
             if has(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE) {
                 types.push("video");
@@ -496,7 +520,7 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
-            let has = |kind: PermissionRequestTypes| requested_permissions & kind.get_raw() != 0;
+            let has = |kind: PermissionRequestTypes| requested_permissions & bit(kind.get_raw()) != 0;
             let named = [
                 (PermissionRequestTypes::GEOLOCATION, "geolocation"),
                 (PermissionRequestTypes::NOTIFICATIONS, "notifications"),
@@ -537,7 +561,8 @@ wrap_dialog_handler! {
             callback: Option<&mut FileDialogCallback>,
         ) -> ::std::os::raw::c_int {
             // Windowless, CEF has no picker of its own: the window shows the system's, beside a conversation only.
-            // (CEF 158 didn't call this for a windowless page in testing: see althar-web's list of what isn't here.)
+            // CEF 158 never calls this for a windowless page (Chromium ends the request before the dialog CEF asks at
+            // is made): the window hears a file input pressed over DevTools instead (`althar_web::web::Web::open`).
             let Some(callback) = callback else { return 0 };
             if self.shared.purpose != Purpose::Beside {
                 callback.cancel();

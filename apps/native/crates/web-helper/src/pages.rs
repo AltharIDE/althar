@@ -388,6 +388,13 @@ fn handle(message: ToHelper) {
                 c.encode_utf16(&mut units);
                 units[0]
             });
+            // On macOS CEF makes the key from the Mac's own code and the characters AppKit would give, not from the
+            // Windows code: a key with neither is read as a modifier changing (`althar_web::mac_keys`).
+            #[cfg(target_os = "macos")]
+            let (native, unit) = match althar_web::mac_keys::of(key_code) {
+                Some((code, typed)) if native == 0 => (code, unit.or(typed)),
+                _ => (native, unit),
+            };
             let event = KeyEvent {
                 type_: match kind {
                     KeyKind::Down => KeyEventType::RAWKEYDOWN,
@@ -406,6 +413,23 @@ fn handle(message: ToHelper) {
                 ..Default::default()
             };
             host.send_key_event(Some(&event));
+            // And Command+C and its kin are the app's to carry out there: the page has heard the key, then the frame
+            // with the focus is told, as a browser's Edit menu tells it.
+            #[cfg(target_os = "macos")]
+            if let (KeyKind::Down, Some(edit)) =
+                (kind, althar_web::mac_keys::edit_of(key_code, modifiers))
+                && let Some(frame) = host.browser().and_then(|browser| browser.focused_frame())
+            {
+                use althar_web::mac_keys::Edit;
+                match edit {
+                    Edit::Copy => frame.copy(),
+                    Edit::Cut => frame.cut(),
+                    Edit::Paste => frame.paste(),
+                    Edit::SelectAll => frame.select_all(),
+                    Edit::Undo => frame.undo(),
+                    Edit::Redo => frame.redo(),
+                }
+            }
         }),
         ToHelper::Compose {
             page,

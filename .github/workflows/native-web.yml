@@ -1,0 +1,225 @@
+name: native-web
+
+# Web content for the native app (apps/native/crates/web, web-helper, web-view; docs/plans/native.md, Webviews): the
+# helper, CEF in a process of its own, built, linted and run live on each platform the app ships on, so macOS and
+# Windows are shown by a run where nobody has either at hand. CEF is fetched as the app fetches it the first time a
+# page opens, and the live tests start the helper as a package lays it out: in a folder that holds no CEF on Windows
+# (found through PATH), in its app bundles on macOS.
+#
+# Run from the branches the work is on until it passes on all three; then on pull requests, as native.yml's jobs are.
+# Each push gets a run of its own: several agents push to one branch, and a run cancelled by the next push shows nothing.
+on:
+  push:
+    branches:
+      - claude/native-ci
+      - claude/native-web-content
+    paths:
+      - 'apps/native/crates/web/**'
+      - 'apps/native/crates/web-helper/**'
+      - 'apps/native/crates/web-view/**'
+      - 'apps/native/Cargo.lock'
+      - '.github/workflows/native-web.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web content (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            cef: linux64
+          - os: macos-15
+            cef: macosarm64
+          - os: windows-2025
+            cef: windows64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: '0'
+      RUST_BACKTRACE: '1'
+      # The live tests, said as they go: a skipped one says so, and the helper's own errors land beside it, with what
+      # each page said and what Chromium told the helper of its popups.
+      LIVE: cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2
+      ALTHAR_WEB_DEBUG: '1'
+    steps:
+      - uses: actions/checkout@v5
+      # CEF's wrapper is built with CMake and Ninja (cef-dll-sys); CEF itself needs what Chromium links on Linux, a
+      # display for its own platform there, and xclip for the clipboard's test.
+      - if: runner.os == 'Linux'
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build xvfb xclip libnss3
+          libgbm1 libxkbcommon0 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libxcomposite1
+          libxdamage1 libxfixes3 libxrandr2 libpango-1.0-0 libcairo2
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - if: runner.os == 'Windows'
+        run: command -v ninja || choco install ninja -y --no-progress
+      - run: rustup show
+      # Where CEF is unpacked, as `althar_web::install` names it, with forward slashes on Windows too.
+      - id: cef
+        run: |
+          data="${RUNNER_TEMP//\\//}/althar-data"
+          version=$(sed -n 's/^pub const CEF_VERSION: &str = "\([^+"]*\).*/\1/p' crates/web/src/install.rs)
+          test -n "$version"
+          echo "data=$data" >> "$GITHUB_OUTPUT"
+          echo "dir=$data/web/cef-$version-${{ matrix.cef }}" >> "$GITHUB_OUTPUT"
+      # Cargo's downloads and what it built, CEF's wrapper and the copy of CEF it is built against among them: saved
+      # once everything has compiled. Cargo's second copy of CEF's library, beside the binaries, isn't kept.
+      - id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/release/libcef.so
+            !apps/native/target/release/libcef.dll
+          key: native-web-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: native-web-built-${{ matrix.os }}-
+      - run: cargo build --locked --release -p althar-web -p althar-web-helper
+      # Only these crates are held to no warnings here: the ones they build on have jobs of their own (native.yml).
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --no-deps --locked --release -p althar-web -p althar-web-helper --all-targets -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --release -p althar-web --no-fail-fast
+      # CEF as the app fetches it: its archive from CEF's CDN, checked against the app's pin and unpacked. Kept between
+      # runs by the pins and what unpacks them.
+      - id: fetched
+        if: ${{ !cancelled() }}
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.cef.outputs.data }}/web
+          key: native-web-cef-${{ matrix.cef }}-${{ hashFiles('apps/native/crates/web/src/install.rs') }}
+      - id: install
+        if: ${{ !cancelled() }}
+        run: cargo run --locked --release -p althar-web --example install_cef -- "${{ steps.cef.outputs.data }}"
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.fetched.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.cef.outputs.data }}/web
+          key: native-web-cef-${{ matrix.cef }}-${{ hashFiles('apps/native/crates/web/src/install.rs') }}
+      - id: compiled
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --release -p althar-web-helper --test live --no-run
+      - if: ${{ !cancelled() && steps.compiled.outcome == 'success' && steps.built.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/native/target
+            !apps/native/target/release/libcef.so
+            !apps/native/target/release/libcef.dll
+          key: native-web-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+
+      # The in-page driver the agents' tests run in a page, as Electron's build makes it; a test that needs it is
+      # skipped, saying so, where it didn't build.
+      - if: ${{ !cancelled() }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - if: ${{ !cancelled() }}
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: apps/desktop
+        run: bun run vp build --config vite.overlay.config.ts && ls -l dist/overlay
+
+      # Linux: on X11, the session's own platform, under Xvfb.
+      - name: Live on Linux
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          xvfb-run -a $LIVE 2>&1 | tee live.log
+          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+
+      # Windows: the helper in a folder that holds no CEF, as a package has it, so `libcef.dll` is found through PATH
+      # where the download unpacked it (cargo's build leaves a copy of CEF beside the binary it built).
+      - name: Live on Windows, CEF found through PATH
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          packaged="${RUNNER_TEMP//\\//}/packaged"
+          mkdir -p "$packaged"
+          cp target/release/althar-web-helper.exe "$packaged/"
+          ls "$packaged"
+          ALTHAR_WEB_HELPER="$packaged/althar-web-helper.exe" $LIVE 2>&1 | tee live.log
+          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+
+      # macOS: who signed the downloaded framework, then the helper three ways. As cargo built it, a plain program, the
+      # same one started for every subprocess; in app bundles signed ad hoc, where Althar's own bundle has them, among
+      # its frameworks; and in bundles signed with the hardened runtime and the helper's entitlements, as a notarized
+      # app's are (ad hoc still: a runner has no identity to sign with).
+      - name: CEF's framework on macOS, as signed
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          ls "$ALTHAR_CEF_DIR" "$ALTHAR_CEF_DIR/Chromium Embedded Framework.framework"
+          codesign -dvvv "$ALTHAR_CEF_DIR/Chromium Embedded Framework.framework" 2>&1 || true
+          codesign --verify --verbose=2 "$ALTHAR_CEF_DIR/Chromium Embedded Framework.framework" 2>&1 || true
+          codesign -dvvv target/release/althar-web-helper 2>&1 || true
+      - name: Live on macOS, the helper a plain program
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          $LIVE 2>&1 | tee live.log
+          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+      - name: Live on macOS, the helper in app bundles
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/packaged/Althar.app/Contents/Frameworks")
+          find "$RUNNER_TEMP/packaged" -maxdepth 6
+          ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
+          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+      - name: Live on macOS, the bundles signed with the hardened runtime
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 20
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/hardened/Althar.app/Contents/Frameworks" hardened)
+          codesign -dvvv --entitlements - "$RUNNER_TEMP/hardened/Althar.app/Contents/Frameworks/Althar Web Helper.app" 2>&1 || true
+          ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
+          if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+      # The hardened runtime with no entitlement, which is expected to refuse a framework Althar didn't sign: one test,
+      # and the run says which way it went.
+      - name: On macOS, the hardened runtime without the entitlements
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/strict/Althar.app/Contents/Frameworks" strict)
+          if ALTHAR_WEB_HELPER="$helper" $LIVE a_page_takes_the_mouse 2>&1 | tee strict.log; then
+            echo "::notice::macOS: the hardened runtime ran a page with no entitlement"
+          else
+            echo "::notice::macOS: the hardened runtime with no entitlement did not run a page"
+          fi

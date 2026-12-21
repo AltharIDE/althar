@@ -641,12 +641,13 @@ fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
 }
 
 thread_local! {
-    /// The page `page open` opened, while it shows.
-    static PAGE: std::cell::RefCell<Option<Entity<althar_web_view::PageView>>> = const { std::cell::RefCell::new(None) };
+    /// The pane `page open` opened, while it shows.
+    static PAGE: std::cell::RefCell<Option<Entity<althar_web_view::PagePane>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// `page open <url>`: opens a page beside the conversation on show, as an agent's `page_open` does, fetching CEF the
-/// first time; answered once its first frame is drawn, or fails after five minutes (a first download).
+/// `page open <url>`: opens a page beside the conversation on show, as the person opens one (a link, an address
+/// typed), on its owner's page, fetching CEF the first time; answered once its first frame is drawn, or fails after
+/// five minutes (a first download).
 async fn page_open(
     view: &Entity<WindowView>,
     url: &str,
@@ -655,41 +656,56 @@ async fn page_open(
     let thread = cx
         .update(|cx| view.read(cx).shown_thread())
         .ok_or("no conversation on show")?;
-    let owner = cx.update(|cx| thread.read(cx).thread_id().to_owned());
-    let page = cx.update(|cx| crate::pages::open_beside(&thread, url.to_owned(), Some(owner), cx));
-    PAGE.with(|shown| *shown.borrow_mut() = Some(page.clone()));
+    let owner = cx.update(|cx| {
+        let thread = thread.read(cx);
+        thread.task().unwrap_or(thread.thread_id()).to_owned()
+    });
+    let pane = cx
+        .update(|cx| crate::pages::open_beside(&thread, url.to_owned(), &owner, cx))
+        .ok_or_else(|| format!("{owner} is neither a task nor a project: no page opens for it"))?;
+    PAGE.with(|shown| *shown.borrow_mut() = Some(pane.clone()));
     let by = cx.background_executor().now() + Duration::from_secs(300);
     loop {
-        let (frames, standing) = cx.update(|cx| {
-            let page = page.read(cx);
-            (page.frames(), page.standing().clone())
+        let (frames, line) = cx.update(|cx| {
+            let pane = pane.read(cx);
+            (
+                pane.page().map_or(0, |page| page.read(cx).frames()),
+                pane.state().and_then(|state| state.line),
+            )
         });
-        if frames > 0 {
+        if frames > 0 || line.is_some() {
             return Ok(cx.update(page_state));
         }
-        if standing == althar_web_view::Standing::Gone {
-            return Err("the page didn't open".into());
-        }
         if cx.background_executor().now() >= by {
-            return Err(format!("the page didn't draw: {standing:?}"));
+            return Err("the page didn't draw".into());
         }
         cx.background_executor().timer(LOOK).await;
     }
 }
 
-/// `page state`: how the page beside the conversation stands.
+/// `page state`: how the page beside the conversation stands, as its bar shows it.
 fn page_state(cx: &mut App) -> Value {
-    let Some(page) = PAGE.with(|shown| shown.borrow().clone()) else {
+    let Some(pane) = PAGE.with(|shown| shown.borrow().clone()) else {
         return json!({ "page": null });
     };
     let running = cx.global::<crate::pages::Pages>().web.running();
-    let page = page.read(cx);
+    let pane = pane.read(cx);
+    let Some(state) = pane.state() else {
+        return json!({ "page": null, "helper": running });
+    };
+    let (shown, full) = althar_web_view::bar_address(Some(&state));
     json!({
         "page": {
-            "url": page.url(),
-            "title": page.title(),
-            "frames": page.frames(),
-            "standing": format!("{:?}", page.standing()),
+            "url": full,
+            "shown": shown,
+            "title": state.title,
+            "loading": state.loading,
+            "back": state.back,
+            "forward": state.forward,
+            "viewport": state.viewport.as_str(),
+            "line": state.line.as_ref().map(|line| althar_web_view::line_words(line).1),
+            "working": state.working,
+            "frames": pane.page().map_or(0, |page| page.read(cx).frames()),
         },
         "helper": running,
     })
@@ -697,12 +713,12 @@ fn page_state(cx: &mut App) -> Value {
 
 /// `page eval <script>`: runs a script in the page over its DevTools, as the runtime's tools drive a page.
 async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
-    let page = PAGE
+    let pane = PAGE
         .with(|shown| shown.borrow().clone())
         .ok_or("no page open")?;
     let devtools = cx
         .update(|cx| {
-            let id = page.read(cx).page()?;
+            let id = pane.read(cx).page()?.read(cx).page()?;
             cx.global::<crate::pages::Pages>().web.devtools(id)
         })
         .ok_or("the page isn't open yet")?;
@@ -743,7 +759,11 @@ async fn agent(owner: &str, call: &str, cx: &mut AsyncApp) -> Result<Value, Stri
 
 /// `page close`: closes the page beside the conversation.
 fn page_close(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
-    PAGE.with(|shown| shown.borrow_mut().take());
+    if let Some(pane) = PAGE.with(|shown| shown.borrow_mut().take())
+        && let Some(beside) = crate::pages::beside()
+    {
+        beside.close(&cx.update(|cx| pane.read(cx).owner().to_owned()));
+    }
     if let Some(thread) = cx.update(|cx| view.read(cx).shown_thread()) {
         thread.update(cx, |thread, cx| thread.set_beside(None, cx));
     }

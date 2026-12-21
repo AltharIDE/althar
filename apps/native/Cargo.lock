@@ -613,6 +613,7 @@ dependencies = [
  "althar-web",
  "base64 0.22.1",
  "cef",
+ "objc2 0.6.5",
  "serde_json",
  "sha2",
  "tempfile",
@@ -622,12 +623,15 @@ dependencies = [
 name = "althar-web-view"
 version = "0.0.0"
 dependencies = [
+ "althar-kit",
+ "althar-kit-browser",
  "althar-tokens",
  "althar-web",
  "althar-words",
  "async-channel",
  "gpui-kit",
  "image",
+ "sha2",
  "smallvec",
 ]
 

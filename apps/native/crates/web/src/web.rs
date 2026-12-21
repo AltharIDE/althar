@@ -35,6 +35,9 @@ pub enum PageEvent {
     Said(FromHelper),
     /// The helper went (crashed or stopped) with the page open.
     Gone,
+    /// What its keeper says of it changed (its viewport, its line, who is at work on it), with nothing from the
+    /// helper to say so.
+    Changed,
 }
 
 /// How a page opens.
@@ -260,6 +263,27 @@ impl Web {
             listening: opening.listening,
             allowed: opening.allowed,
         });
+        // A page beside a conversation asks the window for its file pickers: a file input pressed is said over
+        // DevTools (`Page.fileChooserOpened`), where the window shows the system's picker and answers the input
+        // (`DOM.setFileInputFiles`), as Puppeteer and Playwright take one. CEF's own dialog handler never hears of
+        // it for a windowless page on Chromium 158: `FileSelectHelper::RunFileChooserOnUIThread` now ends a request
+        // whose page isn't visible in a window of a least size before it makes the dialog, and CEF asks the handler
+        // only as the dialog is made.
+        if opening.purpose == Purpose::Beside {
+            for (method, params) in [
+                ("Page.enable", json!({})),
+                (
+                    "Page.setInterceptFileChooserDialog",
+                    json!({ "enabled": true }),
+                ),
+            ] {
+                process.send(&ToHelper::Devtools {
+                    page,
+                    message: json!({ "id": UNHEARD, "method": method, "params": params })
+                        .to_string(),
+                });
+            }
+        }
         Ok(page)
     }
 
@@ -395,7 +419,27 @@ impl Web {
                     });
                 }
             }
-            FromHelper::Devtools { message, .. } => devtools.heard(&message),
+            FromHelper::Devtools { message, .. } => {
+                // A file input pressed in the page: the window is asked, as the helper's own handler would ask it.
+                if message.contains("Page.fileChooserOpened")
+                    && let Ok(event) = serde_json::from_str::<Value>(&message)
+                    && event["method"] == "Page.fileChooserOpened"
+                    && let Some(input) = event["params"]["backendNodeId"].as_i64()
+                {
+                    *locked(&devtools.choosing) = Some(input);
+                    let mode = match event["params"]["mode"].as_str() {
+                        Some("selectMultiple") => "openMultiple",
+                        _ => "open",
+                    };
+                    hear(PageEvent::Said(FromHelper::Choose {
+                        page: page_id,
+                        mode: mode.into(),
+                        title: String::new(),
+                        suggested: String::new(),
+                    }));
+                }
+                devtools.heard(&message)
+            }
             FromHelper::Closed { page } => {
                 if let Some(gone) = locked(&self.inner.pages).remove(&page) {
                     gone.frames.remove();
@@ -410,6 +454,27 @@ impl Web {
 
     /// Sends a line about a page, where the helper runs.
     pub fn send(&self, message: ToHelper) {
+        // What the person chose for a file input DevTools said was pressed goes to that input; nothing chosen leaves
+        // it as it was.
+        if let ToHelper::Chosen { page, paths } = &message {
+            let input = locked(&self.inner.pages)
+                .get(page)
+                .and_then(|found| locked(&found.devtools.choosing).take());
+            if let Some(input) = input {
+                if !paths.is_empty() {
+                    self.send(ToHelper::Devtools {
+                        page: *page,
+                        message: json!({
+                            "id": UNHEARD,
+                            "method": "DOM.setFileInputFiles",
+                            "params": { "files": paths, "backendNodeId": input },
+                        })
+                        .to_string(),
+                    });
+                }
+                return;
+            }
+        }
         if let Some(process) = self.process() {
             process.send(&message);
         }
@@ -479,7 +544,12 @@ struct DevtoolsState {
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, Sender<Result<Value, String>>>>,
     listeners: Mutex<Vec<Sender<Value>>>,
+    /// The file input a press on was said (`Page.fileChooserOpened`), until the window answers what was chosen.
+    choosing: Mutex<Option<i64>>,
 }
+
+/// The id of a DevTools call nothing waits on: its answer is dropped.
+const UNHEARD: u64 = i32::MAX as u64;
 
 impl DevtoolsState {
     fn heard(&self, message: &str) {
@@ -634,7 +704,9 @@ mod tests {
     #[test]
     fn a_profile_is_a_folder_under_the_cache_and_never_a_path_out_of_it() {
         let web = Web::new("x".into(), "/cache".into(), "t");
-        assert_eq!(web.profile_dir("task-1").as_deref(), Some("/cache/task-1"));
+        // Joined as the platform joins a path: with a backslash on Windows.
+        let under = std::path::Path::new("/cache").join("task-1");
+        assert_eq!(web.profile_dir("task-1").map(PathBuf::from), Some(under));
         assert_eq!(web.profile_dir("../etc"), None);
         assert_eq!(web.profile_dir(""), None);
     }

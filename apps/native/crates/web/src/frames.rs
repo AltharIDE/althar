@@ -270,6 +270,20 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_page_s_file_is_removed_at_once_while_either_end_still_holds_its_mapping() {
+        let path = temp("gone");
+        let window = Frames::create(&path, bytes_for(2, 2)).unwrap();
+        let helper = Frames::open(&path).unwrap();
+        // On Windows too, where a mapped file once couldn't be removed: nothing is left in the temporary folder.
+        window.remove();
+        assert!(!path.exists());
+        // And the mapping lasts: a frame the helper was still painting is read, not torn.
+        let pixels = vec![9u8; bytes_for(2, 2)];
+        assert!(helper.paint(0, 2, 2, &pixels, 8));
+        assert_eq!(window.read(0), Some((2, 2, pixels)));
+    }
+
+    #[test]
     fn a_frame_too_large_is_refused_and_a_foreign_file_is_not_read() {
         let path = temp("two");
         let window = Frames::create(&path, bytes_for(2, 2)).unwrap();
