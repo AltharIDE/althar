@@ -1179,6 +1179,8 @@ CREATE TABLE observations (
   observed_at TEXT NOT NULL CHECK (observed_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
 ) STRICT;
 
+CREATE INDEX observations_bots ON observations (project_id, observed_at) WHERE kind = 'bot_spoke';
+
 CREATE INDEX observations_by_subject ON observations (subject_type, subject_id, observed_at);
 
 CREATE UNIQUE INDEX observations_once ON observations (subject_type, subject_id, kind, json_extract(payload, '$.id')) WHERE json_extract(payload, '$.id') IS NOT NULL;
@@ -1460,6 +1462,8 @@ CREATE TABLE record_events (
 CREATE INDEX record_events_by_aggregate ON record_events (aggregate_type, aggregate_id, sequence);
 
 CREATE INDEX record_events_by_project ON record_events (project_id, sequence);
+
+CREATE INDEX record_events_no_report ON record_events (occurred_at) WHERE type = 'node_attempt.no_report';
 
 CREATE TABLE repository_bindings (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'repo_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
@@ -1947,6 +1951,8 @@ CREATE INDEX thread_items_home_events ON thread_items (created_at DESC, sequence
 
 CREATE INDEX thread_items_merge_lines ON thread_items (project_id) WHERE kind = 'merge_line';
 
+CREATE INDEX thread_items_pictures ON thread_items (thread_id, sequence) WHERE kind = 'pictures';
+
 CREATE INDEX thread_items_questions ON thread_items (thread_id, provider_session_id, json_extract(content, '$.toolCallId')) WHERE kind = 'question';
 
 CREATE INDEX thread_items_runs ON thread_items (kind) WHERE kind = 'run';
@@ -1960,6 +1966,24 @@ CREATE INDEX thread_items_setups_by_thread ON thread_items (thread_id, sequence 
 CREATE INDEX thread_items_steps ON thread_items (thread_id, step) WHERE kind = 'step_result';
 
 CREATE INDEX thread_items_tool_calls ON thread_items (thread_id, sequence) WHERE kind = 'tool_call';
+
+CREATE TRIGGER tool_call_stop_gone AFTER DELETE ON thread_items WHEN old.kind = 'tool_call' BEGIN
+    DELETE FROM tool_call_stops WHERE item_id = old.id;
+  END;
+
+CREATE TRIGGER tool_call_stopped AFTER INSERT ON thread_items
+    WHEN new.kind = 'tool_call' AND json_extract(new.content, '$.stopped') IS NOT NULL BEGIN
+    INSERT INTO tool_call_stops (item_id, project_id, kind, created_at)
+    VALUES (new.id, new.project_id, json_extract(new.content, '$.stopped'), new.created_at)
+    ON CONFLICT (item_id) DO UPDATE SET kind = excluded.kind;
+  END;
+
+CREATE TRIGGER tool_call_stopped_later AFTER UPDATE OF content ON thread_items
+    WHEN new.kind = 'tool_call' AND json_extract(new.content, '$.stopped') IS NOT NULL BEGIN
+    INSERT INTO tool_call_stops (item_id, project_id, kind, created_at)
+    VALUES (new.id, new.project_id, json_extract(new.content, '$.stopped'), new.created_at)
+    ON CONFLICT (item_id) DO UPDATE SET kind = excluded.kind;
+  END;
 
 CREATE TABLE threads (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'thr_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),
@@ -2007,6 +2031,15 @@ CREATE UNIQUE INDEX one_thread_per_task ON threads (task_id) WHERE kind = 'task'
 CREATE INDEX threads_by_project ON threads (project_id);
 
 CREATE INDEX threads_by_task ON threads (task_id);
+
+CREATE TABLE tool_call_stops (
+  item_id TEXT PRIMARY KEY NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects (id),
+  kind TEXT NOT NULL,
+  created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')
+) STRICT;
+
+CREATE INDEX tool_call_stops_by_project ON tool_call_stops (project_id, created_at);
 
 CREATE TABLE turn_deliveries (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 5) = 'turn_' AND length(id) = 37 AND substr(id, 6) NOT GLOB '*[^0-9a-f]*'),
