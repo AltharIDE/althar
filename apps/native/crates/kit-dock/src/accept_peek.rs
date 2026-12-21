@@ -197,9 +197,10 @@ impl RenderOnce for AcceptPeek {
             .tag("p")
             .text(format!("{} ", text.led))
             .child(
-                el(&STYLES, "model")
-                    .tag("span")
-                    .element(Model::new((id.clone(), "lead"), props.lead.clone()).strong(true)),
+                // `<Model className={s.model} />`: the peek's weight and colour on the model's own root.
+                Model::new((id.clone(), "lead"), props.lead.clone())
+                    .class(&STYLES, "model")
+                    .el(),
             )
             .when(!props.reviewers.is_empty(), |by| {
                 // `<span> · reviewed by <ModelList className={s.model} /></span>`, the paragraph's third item: its
@@ -207,7 +208,6 @@ impl RenderOnce for AcceptPeek {
                 // and is left out: the engine makes a span that holds a chip a box, with a line of its own.
                 by.child(
                     ModelList::new((id.clone(), "reviewers"), props.reviewers.clone())
-                        .strong(true)
                         .parts()
                         .into_iter()
                         .fold(
@@ -215,7 +215,7 @@ impl RenderOnce for AcceptPeek {
                             |line, part| match part {
                                 ModelListPart::Words(words) => line.text(words),
                                 ModelListPart::Model(model) => {
-                                    line.child(el(&STYLES, "model").tag("span").element(model))
+                                    line.child(model.class(&STYLES, "model").el())
                                 }
                             },
                         ),
