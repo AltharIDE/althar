@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 15:10:47 +0000
+Subject: [PATCH 14/14] DirectWrite sets letter-spacing, and builds against the
+ patched Font
+
+Font's letter_spacing, from patch 0001, is part of the font's identity and
+is added to every cluster's advance, the last one's too, as a line is laid
+out; a font read from the system has none. Variable weights at their exact
+wght aren't drawn yet: they need axis values on the text format and its
+layout's runs.
+---
+ gpui_platform_windows/src/direct_write.rs | 58 ++++++++++++++++++++++-
+ 1 file changed, 56 insertions(+), 2 deletions(-)
+
+diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
+index 9c55262..9d70d54 100644
+--- a/gpui_platform_windows/src/direct_write.rs
++++ b/gpui_platform_windows/src/direct_write.rs
+@@ -75,6 +75,8 @@ struct FontInfo {
+     features: IDWriteTypography,
+     fallbacks: Option<IDWriteFontFallback>,
+     font_collection: IDWriteFontCollection1,
++    /// CSS's letter-spacing for this font: extra advance after every cluster, the last too.
++    letter_spacing: Pixels,
+ }
+ 
+ pub(crate) struct DirectWriteTextSystem {
+@@ -409,6 +411,7 @@ impl DirectWriteState {
+             ref fallbacks,
+             weight,
+             style,
++            letter_spacing,
+         }: &Font,
+         collection: &IDWriteFontCollection1,
+         factory: &IDWriteFactory5,
+@@ -437,6 +440,11 @@ impl DirectWriteState {
+         for index in 0..total_number {
+             let res = maybe!({
+                 let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
++                // TODO: a variable font's face is made at the matched instance's weight, not at
++                // the exact `wght` asked for. That takes `IDWriteFontResource::CreateFontFace`
++                // with a `DWRITE_FONT_AXIS_VALUE`, and the same value set on the layout's format
++                // and runs (`IDWriteTextFormat3`/`IDWriteTextLayout4::SetFontAxisValues`), so
++                // that the faces the renderer is handed come back to this `FontInfo`.
+                 let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
+                 let direct_write_features =
+                     unsafe { Self::generate_font_features(factory, features).log_err()? };
+@@ -451,6 +459,7 @@ impl DirectWriteState {
+                     features: direct_write_features,
+                     fallbacks,
+                     font_collection: collection.clone(),
++                    letter_spacing,
+                 };
+                 Some(font_info)
+             });
+@@ -671,8 +680,9 @@ impl DirectWriteState {
+                 0.0,
+                 0.0,
+             )?;
+-            let width = px(renderer_context.width);
+-            let runs = renderer_context.finish_runs();
++            let mut width = px(renderer_context.width);
++            let mut runs = renderer_context.finish_runs();
++            width += self.apply_letter_spacing(&mut runs, font_runs);
+ 
+             Ok(LineLayout {
+                 font_size,
+@@ -685,6 +695,49 @@ impl DirectWriteState {
+         }
+     }
+ 
++    /// Adds each font run's letter-spacing after every cluster of its text, the last too: each
++    /// glyph moves right by the spacing of the clusters before it. A cluster is the glyphs
++    /// sharing one source index, in paint order. Returns how much wider the line gets.
++    fn apply_letter_spacing(&self, runs: &mut [ShapedRun], font_runs: &[FontRun]) -> Pixels {
++        if font_runs
++            .iter()
++            .all(|run| self.fonts[run.font_id.0].letter_spacing.is_zero())
++        {
++            return Pixels::ZERO;
++        }
++        let spacing_at = |index: usize| {
++            let mut end = 0;
++            for run in font_runs {
++                end += run.len;
++                if index < end {
++                    return self.fonts[run.font_id.0].letter_spacing;
++                }
++            }
++            font_runs
++                .last()
++                .map_or(Pixels::ZERO, |run| self.fonts[run.font_id.0].letter_spacing)
++        };
++        let mut shift = Pixels::ZERO;
++        let mut cluster: Option<(usize, Pixels)> = None;
++        for run in runs {
++            let mut glyphs = std::mem::take(&mut run.glyphs).into_vec();
++            for glyph in &mut glyphs {
++                if cluster.is_none_or(|(index, _)| index != glyph.index) {
++                    if let Some((_, spacing)) = cluster {
++                        shift += spacing;
++                    }
++                    cluster = Some((glyph.index, spacing_at(glyph.index)));
++                }
++                glyph.position.x += shift;
++            }
++            run.glyphs = ShapedGlyphs::from_vec(glyphs);
++        }
++        if let Some((_, spacing)) = cluster {
++            shift += spacing;
++        }
++        shift
++    }
++
+     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
+         unsafe {
+             let font_info = &self.fonts[font_id.0];
+@@ -1742,6 +1795,7 @@ fn font_face_to_font(font_face: &IDWriteFontFace3, locale: &HSTRING) -> Option<F
+         weight: font_weight_from_dwrite(weight),
+         style: font_style_from_dwrite(style),
+         fallbacks: None,
++        letter_spacing: Pixels::ZERO,
+     })
+ }
+ 

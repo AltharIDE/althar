@@ -2687,6 +2687,12 @@ mod tests {
     /// A test app that shapes words in the kit's fonts, as the gallery's does: GPUI's own test app measures every
     /// letter the same.
     fn app() -> gpui_kit::TestAppContext {
+        // A Mac's platform must be made on the main thread, which a test's isn't: its text system, CoreText's, is made
+        // alone, as the platform would make it.
+        #[cfg(target_os = "macos")]
+        let text_system: std::sync::Arc<dyn gpui_kit::PlatformTextSystem> =
+            std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+        #[cfg(not(target_os = "macos"))]
         let text_system = gpui_kit::platform::current_platform(true).text_system();
         let app = gpui_kit::TestAppContext::build_with_text_system(
             gpui_kit::TestDispatcher::new(0),

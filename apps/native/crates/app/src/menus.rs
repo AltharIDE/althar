@@ -112,14 +112,15 @@ fn menu_item(item: &Item) -> MenuItem {
     }
 }
 
-/// Sets the app's menu and binds its shortcuts, each item's action handled by `does` or the window in front.
-pub fn install(updates: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
+/// Sets the app's menu and binds its shortcuts, each item's action handled by `does` or the window in front; `dev`, a
+/// build from source, keeps reload and the developer tools.
+pub fn install(updates: bool, dev: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
     let platform = althar_shell::attention::notify::platform();
     let mac = platform == "darwin";
     let menus = app_menu(MenuFor {
         platform,
         name: "Althar",
-        dev: !althar_shell::services::packaged(),
+        dev,
         updates,
         workspaces: true,
     });
