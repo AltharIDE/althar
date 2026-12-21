@@ -28,7 +28,7 @@ fn skill_sheet(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     .remove_error(props.get::<SharedString>("removeError"));
     if let Some(on) = props.handler("onRoles") {
         sheet = sheet.on_roles(move |roles, _, _| {
-            on.call(roles.iter().map(|role| role.name()).collect::<Vec<_>>())
+            on.call((roles.iter().map(|role| role.name()).collect::<Vec<_>>(),))
         });
     }
     if let Some(on) = props.handler("onProject") {

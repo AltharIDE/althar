@@ -20,9 +20,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -34,6 +34,7 @@ fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
 }
 
 type Press = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Turned = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// The module, picture or link last pressed, so it takes the focus back when the person steps back to all of them.
 #[derive(Default)]
@@ -249,7 +250,9 @@ impl RenderOnce for ControlGrid {
         if let Some((id, label)) = self.label {
             grid = grid
                 .attr("role", "group")
-                .on(gpui_kit::div().id(id).role(Role::Group).aria_label(label))
+                .on(gpui_kit::InteractiveElement::id(gpui_kit::div(), id)
+                    .role(Role::Group)
+                    .aria_label(label))
                 .observed();
         }
         if let Some(row) = self.row {
@@ -368,7 +371,7 @@ pub struct ControlToggle {
     on: bool,
     glyph: AnyElement,
     place: Option<ControlPlace>,
-    on_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_change: Option<Turned>,
     on_open: Option<Press>,
     /// Classes a consumer's module gives it, as a `className` does.
     classes: Vec<(&'static Module, &'static str)>,
@@ -905,6 +908,10 @@ impl RenderOnce for ControlDetail {
         let mut detail = el(&STYLES, "detail").refine(&self.style).child(
             el(&STYLES, "detailHead")
                 .tag("header")
+                // A `<header>` outside any section or article: a banner, as Chromium's tree has it.
+                .on(gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
+                    .role(Role::Banner))
+                .observed()
                 .child(el(&STYLES, "back").styling(back))
                 .child(el(&STYLES, "detailTitle").styling(Heading::new(
                     sub(&id, "title"),
