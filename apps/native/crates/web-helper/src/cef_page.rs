@@ -561,7 +561,8 @@ wrap_dialog_handler! {
             callback: Option<&mut FileDialogCallback>,
         ) -> ::std::os::raw::c_int {
             // Windowless, CEF has no picker of its own: the window shows the system's, beside a conversation only.
-            // (CEF 158 didn't call this for a windowless page in testing: see althar-web's list of what isn't here.)
+            // CEF 158 never calls this for a windowless page (Chromium ends the request before the dialog CEF asks at
+            // is made): the window hears a file input pressed over DevTools instead (`althar_web::web::Web::open`).
             let Some(callback) = callback else { return 0 };
             if self.shared.purpose != Purpose::Beside {
                 callback.cancel();
