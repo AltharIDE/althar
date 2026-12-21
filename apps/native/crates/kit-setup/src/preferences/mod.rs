@@ -1,0 +1,13 @@
+//! `setup/Preferences`: the app's own preferences, as sections that sit in any frame Settings gives them: a module
+//! opened out in the Control Center, or a page of its own. Each section is a short list of rows, a name and a line
+//! under it on the left and the control at the end, ruled between; a row that only matters while another is on sits
+//! in a well under it. Each change goes out at once; the consumer keeps it.
+
+use althar_kit::css::Module;
+
+mod rows;
+
+pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};
+
+/// `Preferences.module.css`.
+pub(crate) static STYLES: Module = Module::new("setup/Preferences/Preferences.module.css");
