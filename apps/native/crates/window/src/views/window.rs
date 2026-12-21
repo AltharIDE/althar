@@ -38,7 +38,12 @@ pub enum Ask {
     TryAgain(String),
     /// Show the copy of its data from before an update that couldn't move it.
     ShowBackup(String),
+    /// Go back from a workspace elsewhere that didn't open, to the window it took the place of.
+    GoBack(String),
 }
+
+/// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
+pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
 
 /// A screen the window keeps.
 #[derive(Clone)]
@@ -111,6 +116,8 @@ pub struct WindowView {
     shows: Shows,
     goes: Goes,
     asks: Option<Asks>,
+    /// The saved workspaces elsewhere, which a place on one shows as it opens.
+    elsewhere: Option<Elsewhere>,
     started: Instant,
     /// Once the first screen shows as itself: what the window says then, once.
     first_screen: Option<Then>,
@@ -161,6 +168,7 @@ impl WindowView {
             shows: Shows::Screen,
             goes,
             asks: None,
+            elsewhere: None,
             started: cx.background_executor().now(),
             first_screen: None,
             looking: None,
@@ -183,6 +191,14 @@ impl WindowView {
     /// Who does what the person asks of a workspace that couldn't open.
     pub fn on_ask(&mut self, asks: impl Fn(Ask, &mut App) + 'static) {
         self.asks = Some(Rc::new(asks));
+    }
+
+    /// What tells a saved workspace elsewhere by its id, so a place on one shows it as it opens.
+    pub fn on_elsewhere(
+        &mut self,
+        elsewhere: impl Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> + 'static,
+    ) {
+        self.elsewhere = Some(Rc::new(elsewhere));
     }
 
     /// The store of the workspace the place asked for is on, once it is open.
@@ -706,6 +722,45 @@ impl WindowView {
         let screens = words().kit.screens;
         let id = workspace.to_owned();
         let standing = self.workspaces.standing(workspace);
+        // A workspace elsewhere shows itself as it opens, or why it didn't (`WorkspaceOpening`).
+        if let Some(saved) = self
+            .elsewhere
+            .as_ref()
+            .and_then(|elsewhere| elsewhere(workspace))
+            && !(self.lives.contains_key(workspace)
+                && matches!(
+                    standing,
+                    Some(
+                        Standing::Connected
+                            | Standing::Reconnecting
+                            | Standing::Disconnected { .. }
+                    )
+                ))
+        {
+            let problem = match &standing {
+                Some(Standing::Failed { reason } | Standing::Disconnected { reason }) => {
+                    Some(reason.clone())
+                }
+                _ => None,
+            };
+            let ask = |what: fn(String) -> Ask| -> crate::features::workspaces::opening_view::Asked {
+                let asks = self.asks.clone();
+                let id = id.clone();
+                Box::new(move |_, cx| {
+                    if let Some(asks) = &asks {
+                        asks(what(id.clone()), cx);
+                    }
+                })
+            };
+            return Some(
+                crate::features::workspaces::opening_view::workspace_opening(
+                    &saved,
+                    problem,
+                    ask(Ask::GoBack),
+                    ask(Ask::TryAgain),
+                ),
+            );
+        }
         Some(match standing {
             Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
                 if self.lives.contains_key(workspace) =>
