@@ -33,10 +33,11 @@ use althar_kit::{
 };
 use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ElementId, Entity, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window,
-    base::input::{InputEditorStyle, InputEvent, Textarea, TextareaState},
+    AnyElement, App, AppContext as _, ClipboardEntry, ElementId, Entity, ExternalPaths,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
+    Window,
+    base::input::{InputEditorStyle, InputEvent, Paste, Textarea, TextareaState},
     div,
     prelude::FluentBuilder as _,
 };
@@ -61,7 +62,10 @@ pub struct Dictation {
     /// How long it has been hearing you (0:12), or none while idle.
     pub elapsed: Option<SharedString>,
     pub levels: Option<Vec<f32>>,
+    /// The words still arriving, drawn faint where they will land.
     pub interim: Option<SharedString>,
+    /// Where in what is written they land, in characters; at its end where none.
+    pub at: Option<usize>,
     pub kbd: Option<SharedString>,
     pub busy: bool,
     pub arrived: bool,
@@ -127,6 +131,85 @@ pub struct ComposerProps {
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
+/// How a file came to the composer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddedBy {
+    Drop,
+    Paste,
+    Pick,
+}
+
+/// A file or folder added to the composer, as read from where it is: the web's `File`, which a browser reads for the
+/// page, is here its path, its name and size as the file system says them, and, pasted as a picture with no file
+/// behind it, the picture itself.
+#[derive(Clone, Debug)]
+pub struct AddedFile {
+    pub path: Option<std::path::PathBuf>,
+    pub name: SharedString,
+    pub size: u64,
+    pub folder: bool,
+    /// A picture pasted with no file behind it.
+    pub image: Option<std::sync::Arc<gpui_kit::Image>>,
+}
+
+impl AddedFile {
+    /// Whether the host would draw it as an image: by its extension, as a drop's type says it on the web.
+    pub fn is_picture(&self) -> bool {
+        self.image.is_some()
+            || self
+                .path
+                .as_ref()
+                .and_then(|path| path.extension())
+                .is_some_and(|ext| {
+                    matches!(
+                        ext.to_string_lossy().to_lowercase().as_str(),
+                        "png" | "jpg" | "jpeg" | "gif" | "webp"
+                    )
+                })
+    }
+}
+
+/// What takes the files added: dropped, pasted or picked.
+pub type OnAddFiles = Rc<dyn Fn(Vec<AddedFile>, AddedBy, &mut Window, &mut App)>;
+
+/// Reads each path's name, size and kind off the thread that answers the person, then hands them to `on`.
+fn read_paths(
+    paths: Vec<std::path::PathBuf>,
+    by: AddedBy,
+    on: OnAddFiles,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if paths.is_empty() {
+        return;
+    }
+    let read = cx.background_executor().spawn(async move {
+        paths
+            .into_iter()
+            .map(|path| {
+                let meta = std::fs::metadata(&path).ok();
+                AddedFile {
+                    name: path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                        .into(),
+                    size: meta.as_ref().map_or(0, |meta| meta.len()),
+                    folder: meta.as_ref().is_some_and(|meta| meta.is_dir()),
+                    path: Some(path),
+                    image: None,
+                }
+            })
+            .collect::<Vec<_>>()
+    });
+    window
+        .spawn(cx, async move |cx| {
+            let added = read.await;
+            cx.update(|window, cx| on(added, by, window, cx)).ok();
+        })
+        .detach();
+}
+
 /// The composer's handlers, each optional as on the web.
 #[derive(Clone, Default)]
 pub struct ComposerHandlers {
@@ -138,7 +221,7 @@ pub struct ComposerHandlers {
     pub on_send_queued_now: Option<On<SharedString>>,
     pub on_unqueue: Option<On<SharedString>>,
     /// Given, the composer takes files and offers its Add files button.
-    pub on_add_files: Option<Then>,
+    pub on_add_files: Option<OnAddFiles>,
     pub on_remove_image: Option<On<SharedString>>,
     pub on_remove_file: Option<On<SharedString>>,
     pub on_start_dictation: Option<Then>,
@@ -246,6 +329,8 @@ struct Field {
     given: SharedString,
     placeholder: SharedString,
     on_change: Option<On<SharedString>>,
+    /// What Enter does, told whether ⌘ (Ctrl) was down: sends, now or queued.
+    on_enter: Option<On<bool>>,
     _subscription: Option<Subscription>,
 }
 
@@ -273,6 +358,7 @@ impl RenderOnce for Composer {
             let state = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, MAX_ROWS)
+                    .submit_on_enter(true)
                     .placeholder(placeholder_now.clone())
                     .default_value(p.value.clone())
             });
@@ -281,6 +367,7 @@ impl RenderOnce for Composer {
                 given: p.value.clone(),
                 placeholder: placeholder_now.clone(),
                 on_change: None,
+                on_enter: None,
                 _subscription: None,
             }
         });
@@ -309,6 +396,20 @@ impl RenderOnce for Composer {
         if field.read(cx)._subscription.is_none() {
             let kept = field.downgrade();
             let subscription = window.subscribe(&state, cx, move |state, event, window, cx| {
+                if let InputEvent::PressEnter {
+                    secondary,
+                    shift: false,
+                } = event
+                {
+                    let secondary = *secondary;
+                    let on = kept
+                        .upgrade()
+                        .and_then(|kept| kept.read(cx).on_enter.clone());
+                    if let Some(on) = on {
+                        on(secondary, window, cx);
+                    }
+                    return;
+                }
                 if matches!(event, InputEvent::Change) {
                     let value = state.read(cx).value();
                     let Some(kept) = kept.upgrade() else { return };
@@ -327,6 +428,9 @@ impl RenderOnce for Composer {
         });
 
         let attached = self.comments.len() + p.images.len() + p.files.len();
+        // Files held over the composer: its edge dashed, and what dropping does said over the field.
+        let over = window.use_keyed_state((id.clone(), "over"), cx, |_, _| false);
+        let dragging = *over.read(cx) && on.on_add_files.is_some();
         // What is in the field: the consumer's value, or what was typed since, where it hasn't taken it yet.
         let typed = state.read(cx).value();
         let drafted = !typed.trim().is_empty() || attached > 0;
@@ -359,12 +463,20 @@ impl RenderOnce for Composer {
 
         let note = typed.contains('\n').then(|| t.newline_note.clone());
 
-        let keys_deliver = deliver.clone();
+        // Enter sends: while the agent works, ⌘Enter the other way from Enter (now, or queued).
+        {
+            let deliver = deliver.clone();
+            let send_now_by_key = p.busy && drafted && on.on_send_now.is_some();
+            field.update(cx, |kept, _| {
+                kept.on_enter = Some(Rc::new(move |command, window, cx| {
+                    deliver(send_now_by_key && command != steering, window, cx)
+                }));
+            });
+        }
         let (stop_agent, take) = (on.on_stop_agent.clone(), suggested.clone());
         let on_change = on.on_change.clone();
         let busy = p.busy;
         let empty = typed.trim().is_empty();
-        let send_now_by_key = p.busy && drafted && on.on_send_now.is_some();
         let textarea = El::new()
             .tag("textarea")
             .attr("rows", "1")
@@ -376,6 +488,40 @@ impl RenderOnce for Composer {
                 .when_some(note.clone(), |host, note| host.aria_description(note))
                 .when(!placeholder_now.is_empty(), |host| {
                     host.aria_placeholder(placeholder_now.clone())
+                })
+                .when_some(on.on_add_files.clone(), |host, add| {
+                    host.capture_action(move |_: &Paste, window, cx| {
+                        // What is pasted as files or a picture is added; words are the field's to paste.
+                        let Some(clipboard) = cx.read_from_clipboard() else {
+                            cx.propagate();
+                            return;
+                        };
+                        let mut paths = Vec::new();
+                        let mut pictures = Vec::new();
+                        for entry in clipboard.entries() {
+                            match entry {
+                                ClipboardEntry::ExternalPaths(external) => {
+                                    paths.extend(external.paths().iter().cloned())
+                                }
+                                ClipboardEntry::Image(image) => pictures.push(AddedFile {
+                                    path: None,
+                                    name: "image.png".into(),
+                                    size: image.bytes().len() as u64,
+                                    folder: false,
+                                    image: Some(std::sync::Arc::new(image.clone())),
+                                }),
+                                _ => {}
+                            }
+                        }
+                        if paths.is_empty() && pictures.is_empty() {
+                            cx.propagate();
+                            return;
+                        }
+                        if !pictures.is_empty() {
+                            add(pictures, AddedBy::Paste, window, cx);
+                        }
+                        read_paths(paths, AddedBy::Paste, add.clone(), window, cx);
+                    })
                 })
                 .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
@@ -398,17 +544,6 @@ impl RenderOnce for Composer {
                         }
                         return;
                     }
-                    if key.key != "enter" || key.modifiers.shift || event.prefer_character_input {
-                        return;
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    let now = if send_now_by_key {
-                        command != steering
-                    } else {
-                        false
-                    };
-                    keys_deliver(now || (steering && !command), window, cx);
                 }))
             .finish(move |host| {
                 host.aria(Aria {
@@ -608,7 +743,27 @@ impl RenderOnce for Composer {
                                 IconName::Clip,
                                 t.add_files.clone(),
                             )
-                            .on_click(move |_, window, cx| add(window, cx)),
+                            .on_click(move |_, window, cx| {
+                                // The system's picker, as the web's file input opens it; what is picked is read
+                                // from its paths.
+                                let picked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+                                    files: true,
+                                    directories: true,
+                                    multiple: true,
+                                    prompt: None,
+                                });
+                                let add = add.clone();
+                                window
+                                    .spawn(cx, async move |cx| {
+                                        if let Ok(Ok(Some(paths))) = picked.await {
+                                            cx.update(|window, cx| {
+                                                read_paths(paths, AddedBy::Pick, add, window, cx)
+                                            })
+                                            .ok();
+                                        }
+                                    })
+                                    .detach();
+                            }),
                         )
                     })
                     .when_some(recording, |right, recording| right.child(recording))
@@ -861,6 +1016,18 @@ impl RenderOnce for Composer {
         let form = el(&STYLES, "composer")
             .tag("form")
             .when(dictating, |form| form.class(&STYLES, "recording"))
+            .when(dragging, |form| {
+                form.class(&STYLES, "over").child(
+                    el(&STYLES, "dropping")
+                        .attr("aria-hidden", "true")
+                        .child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Clip).size(14.)),
+                        )
+                        .text(t.drop_files.clone()),
+                )
+            })
             .id((id.clone(), "form"))
             .when_some(queue, |form, queue| form.child(queue))
             .when_some(problem, |form, problem| form.child(problem))
@@ -887,6 +1054,31 @@ impl RenderOnce for Composer {
         el(&STYLES, "stack")
             .attr("data-tray-host", "")
             .id(id.clone())
+            .on(match on.on_add_files.clone() {
+                None => div().id((id.clone(), "stack")),
+                Some(add) => {
+                    let (over_move, over_drop) = (over.clone(), over.clone());
+                    div()
+                        .id((id.clone(), "stack"))
+                        .on_drag_move::<ExternalPaths>(move |event, window, cx| {
+                            let inside = event.bounds.contains(&event.event.position);
+                            if *over_move.read(cx) != inside {
+                                over_move.update(cx, |over, _| *over = inside);
+                                window.refresh();
+                            }
+                        })
+                        .on_drop::<ExternalPaths>(move |paths, window, cx| {
+                            over_drop.update(cx, |over, _| *over = false);
+                            read_paths(
+                                paths.paths().to_vec(),
+                                AddedBy::Drop,
+                                add.clone(),
+                                window,
+                                cx,
+                            );
+                        })
+                }
+            })
             .when_some(floats, |stack, floats| stack.child(floats))
             .when_some(self.tray, |stack, tray| {
                 stack.child(el(&STYLES, "tray").element(tray))
