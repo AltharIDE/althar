@@ -5,7 +5,6 @@
 
 pub mod abandon_task;
 pub mod attach_pull_request;
-#[cfg(feature = "chrome-wip-bar")]
 pub mod back_crumb;
 pub mod chrome_button;
 #[cfg(feature = "chrome-wip-finder")]
@@ -18,7 +17,6 @@ pub mod pane_layout;
 pub mod plan_gauge;
 #[cfg(feature = "chrome-wip-project")]
 pub mod project_header;
-#[cfg(feature = "chrome-wip-bar")]
 pub mod project_switcher;
 #[cfg(feature = "chrome-wip-project")]
 pub mod project_tabs;
@@ -26,7 +24,6 @@ pub mod quit_work;
 pub mod reach_line;
 pub mod remove_project;
 pub mod report_problem;
-#[cfg(feature = "chrome-wip-bar")]
 pub mod room_switch;
 pub mod run_button;
 pub mod run_place;
@@ -43,12 +40,10 @@ pub mod task_parts;
 pub mod task_waits;
 #[cfg(feature = "chrome-wip-finder")]
 pub mod terminal_view;
-#[cfg(feature = "chrome-wip-bar")]
 pub mod title_bar;
 pub mod update_ready;
 pub mod updates;
 pub mod window_buttons;
-#[cfg(feature = "chrome-wip-bar")]
 pub mod work_status;
 
 use crate::tree::Registry;
@@ -56,16 +51,11 @@ use crate::tree::Registry;
 pub fn register(registry: &mut Registry) {
     chrome_button::register(registry);
     window_buttons::register(registry);
-    #[cfg(feature = "chrome-wip-bar")]
-    back_crumb::register(registry);
-    #[cfg(feature = "chrome-wip-bar")]
-    room_switch::register(registry);
-    #[cfg(feature = "chrome-wip-bar")]
-    work_status::register(registry);
-    #[cfg(feature = "chrome-wip-bar")]
-    project_switcher::register(registry);
-    #[cfg(feature = "chrome-wip-bar")]
-    title_bar::register(registry);
+        back_crumb::register(registry);
+        room_switch::register(registry);
+        work_status::register(registry);
+        project_switcher::register(registry);
+        title_bar::register(registry);
     run_button::register(registry);
     #[cfg(feature = "chrome-wip-task")]
     task_menu::register(registry);
@@ -89,8 +79,8 @@ pub fn register(registry: &mut Registry) {
     link_refused::register(registry);
     quit_work::register(registry);
     remove_project::register(registry);
-        report_problem::register(registry);
-        updates::register(registry);
+    report_problem::register(registry);
+    updates::register(registry);
     #[cfg(feature = "chrome-wip-finder")]
     finder::register(registry);
     #[cfg(feature = "chrome-wip-finder")]

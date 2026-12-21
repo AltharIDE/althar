@@ -9,7 +9,6 @@
 
 pub mod abandon_task;
 pub mod attach_pull_request;
-#[cfg(feature = "wip-bar")]
 pub mod back_crumb;
 pub mod chrome_button;
 #[cfg(feature = "wip-finder")]
@@ -22,7 +21,6 @@ pub mod pane_layout;
 pub mod plan_gauge;
 #[cfg(feature = "wip-project")]
 pub mod project_header;
-#[cfg(feature = "wip-bar")]
 pub mod project_switcher;
 #[cfg(feature = "wip-project")]
 pub mod project_tabs;
@@ -30,7 +28,6 @@ pub mod quit_work;
 pub mod reach_line;
 pub mod remove_project;
 pub mod report_problem;
-#[cfg(feature = "wip-bar")]
 pub mod room_switch;
 pub mod run_button;
 pub mod run_place;
@@ -48,12 +45,10 @@ pub mod task_parts;
 pub mod task_waits;
 #[cfg(feature = "wip-finder")]
 pub mod terminal_view;
-#[cfg(feature = "wip-bar")]
 pub mod title_bar;
 pub mod update_ready;
 pub mod updates;
 pub mod window_buttons;
-#[cfg(feature = "wip-bar")]
 pub mod work_status;
 
 /// A handler told a yes or no: a part opened or closed, a switch turned.
