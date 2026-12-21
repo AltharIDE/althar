@@ -144,4 +144,23 @@ mod tests {
             assert_eq!(now.unwrap(), put);
         });
     }
+
+    #[test]
+    fn after_the_words_where_the_history_knows_other_words_or_none() {
+        let mut fresh = ComposerHistory::default();
+        assert_eq!(
+            quote_into(&mut fresh, "Changed elsewhere.", "It retries.").text,
+            "Changed elsewhere.\n\n> It retries.\n\n"
+        );
+        let mut stale = ComposerHistory::default();
+        stale.wrote(
+            caret(""),
+            ComposerWords::at("Before", 2),
+            Some(ComposerTyping::Insert),
+        );
+        assert_eq!(
+            quote_into(&mut stale, "Before, and after", "It retries.").text,
+            "Before, and after\n\n> It retries.\n\n"
+        );
+    }
 }

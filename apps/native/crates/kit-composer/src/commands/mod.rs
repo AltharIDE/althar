@@ -936,4 +936,88 @@ mod tests {
             1
         );
     }
+
+    /// The web test's commands (`ComposerCommands.test.tsx`' `commandsOf`), as far as the words read them.
+    fn commands_of() -> Vec<ComposerCommand> {
+        let option = |name: &str| CommandOption {
+            name: name.to_string().into(),
+            ..CommandOption::default()
+        };
+        vec![
+            ComposerCommand {
+                takes: Some("a new objective".into()),
+                options: vec![option("pause"), option("edit")],
+                action: Some(Rc::new(|words: &str| {
+                    (!words.is_empty()).then(|| "Replace the goal".into())
+                })),
+                ..ComposerCommand::new(
+                    "goal",
+                    "Keep the lead working toward an objective",
+                    IconName::Goal,
+                    |_, _, _| {},
+                )
+            },
+            ComposerCommand::new(
+                "compact",
+                "Compact the conversation",
+                IconName::Compress,
+                |_, _, _| {},
+            ),
+            ComposerCommand {
+                unavailable: Some("Not in a task".into()),
+                ..ComposerCommand::new("aside", "Ask on the side", IconName::Comment, |_, _, _| {})
+            },
+        ]
+    }
+
+    fn model(option: CommandOption) -> ComposerCommand {
+        ComposerCommand {
+            options: vec![option],
+            ..ComposerCommand::new("model", "Change the model", IconName::Agents, |_, _, _| {})
+        }
+    }
+
+    #[test]
+    fn the_words_read_nothing_without_a_slash_at_the_start_or_with_no_commands() {
+        assert_eq!(command_state("ship /goal", &commands_of()).kind(), "none");
+        assert_eq!(command_state("/goal", &[]).kind(), "none");
+    }
+
+    #[test]
+    fn the_words_read_one_picked_whole_by_its_exact_option_and_by_a_label() {
+        let CommandState::Picked(picked) = command_state("/goal  pause", &commands_of()) else {
+            panic!("picked")
+        };
+        assert_eq!(
+            picked.exact.map(|exact| exact.name.to_string()).as_deref(),
+            Some("pause")
+        );
+        let labelled = [model(CommandOption {
+            name: "opus-5.5".into(),
+            label: Some("Opus 5.5".into()),
+            ..CommandOption::default()
+        })];
+        let CommandState::Picked(picked) = command_state("/model opus", &labelled) else {
+            panic!("picked")
+        };
+        let names: Vec<_> = picked.options.iter().map(|one| one.name.as_ref()).collect();
+        assert_eq!(names, ["opus-5.5"]);
+        let by_label = [model(CommandOption {
+            name: "opus".into(),
+            label: Some("Opus 5.5".into()),
+            ..CommandOption::default()
+        })];
+        let CommandState::Picked(picked) = command_state("/model 5.5", &by_label) else {
+            panic!("picked")
+        };
+        assert_eq!(picked.options.len(), 1);
+    }
+
+    #[test]
+    fn the_words_say_nothing_enter_does_for_one_that_cant_be_done_here() {
+        let CommandState::Picked(picked) = command_state("/aside hi", &commands_of()) else {
+            panic!("picked")
+        };
+        assert_eq!(picked.action, None);
+    }
 }
