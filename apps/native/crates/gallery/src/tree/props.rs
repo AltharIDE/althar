@@ -393,6 +393,11 @@ impl Slottable for SlotNode {
         match self.0.element() {
             Some(element) if element.is_html() => {
                 let focusable = html::focusable(element);
+                // A control of the page's own is where Tab goes, with the focus the part gives it.
+                let slotted = Slotted {
+                    focus: slotted.focus.map(|focus| focus.tab_stop(focusable)),
+                    ..slotted
+                };
                 (DrawnSlotted(self.0, slotted).into_any_element(), focusable)
             }
             _ => (self.0.into_any_element(), false),
