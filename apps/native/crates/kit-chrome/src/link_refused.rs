@@ -11,22 +11,20 @@ use std::rc::Rc;
 
 use althar_kit::{
     ActiveTheme,
-    control::{FOCUS_OFFSET, eased, focus_ring},
+    css::{El, Module, el},
     forced::{self, Kind},
     foundations::{ProjectInk, ProjectMark},
-    observe::Observe,
     primitives::{Button, ButtonVariant, Code, Dialog, Pressable},
     text::inline::Inline,
-    theme::colour,
 };
-use althar_tokens as tokens;
 use althar_words::{Part, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, TextOverflow, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Window, div, px,
 };
 use serde::Deserialize;
+
+static STYLES: Module = Module::new("chrome/LinkRefused/LinkRefused.module.css");
 
 use crate::sheet::Then;
 
@@ -205,15 +203,12 @@ impl RenderOnce for LinkRefused {
                     .description_drawn(said, drawn)
                     .actions([close])
                     .child(
-                        div()
-                            .id((id.clone(), "projects"))
-                            .role(Role::List)
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .mx(px(-8.))
-                            .children(rows)
-                            .observe(),
+                        // `<ul className={s.projects}>`
+                        el(&STYLES, "projects")
+                            .tag("ul")
+                            .on(div().id((id.clone(), "projects")).role(Role::List))
+                            .observed()
+                            .children(rows),
                     )
                     .into_any_element()
             }
@@ -255,8 +250,7 @@ struct ProjectRow {
 }
 
 impl ProjectRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> AnyElement {
-        let theme = cx.theme().tokens;
+    fn render(self, window: &mut Window, cx: &mut App) -> El {
         let id = self.id;
         let forced = match self.first {
             true => forced::take(Kind::new("button")),
@@ -276,45 +270,23 @@ impl ProjectRow {
             )
         }
         .build(window, cx);
-        // `transition: background var(--fast) var(--ease)`: none at rest, `--n-3` under the pointer and
-        // `--pressed-paper` as it is pressed.
-        let target = match (pointer.held, pointer.hovered) {
-            (true, _) => colour(theme.pressed_paper),
-            (false, true) => colour(theme.n_3),
-            (false, false) => colour(theme.n_3).opacity(0.),
-        };
-        let wash = eased((id.clone(), "wash"), target, window, cx);
-        let button = button
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .w_full()
-            .min_h(px(32.))
-            .px(px(8.))
-            .rounded(px(tokens::R))
-            .bg(wash)
-            .text_size(px(13.))
-            .font_weight(FontWeight(560.))
-            .text_color(colour(theme.t_1))
-            .child(ProjectMark::new(self.project.seed.clone(), self.project.ink).size(15.))
+        // `<button className={s.project}>`: its wash under the pointer and as it is pressed are the module's.
+        let button = el(&STYLES, "project")
+            .tag("button")
+            .id((id.clone(), "project"))
+            .pointer(pointer)
+            .on(button)
+            .observed()
+            .element(ProjectMark::new(self.project.seed.clone(), self.project.ink).size(15.))
             .child(
-                div()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .text_overflow(TextOverflow::Truncate("…".into()))
-                    .whitespace_nowrap()
-                    .child(self.project.name.clone()),
-            )
-            .when(pointer.focus_visible, |button| {
-                button.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
-            })
-            .observe();
-        div()
-            .id(id)
-            .role(Role::ListItem)
+                el(&STYLES, "name")
+                    .tag("span")
+                    .text(self.project.name.clone()),
+            );
+        El::new()
+            .tag("li")
+            .on(div().id(id).role(Role::ListItem))
+            .observed()
             .child(button)
-            .observe()
-            .into_any_element()
     }
 }
