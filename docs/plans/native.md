@@ -508,6 +508,26 @@ window ships on the Node runtime as it is; its branches (`claude/runtime-r0-*`)
 are kept. The kit's styles are being compiled from its CSS modules, so each
 area's components are ported onto one engine, not hand-written boxes.
 
+21 December, the shell's windows: the app opens its window as Electron's does
+(1280×840, centred, never under 880×600), decides itself what closing the last
+one does (GPUI's own quitting off a Mac is off), keeps one app per profile on
+Windows too, holds `althar://` links until a window is open, puts its mark in
+the tray (ksni on Linux, since `tray-icon` needs GTK there; `tray-icon` on a
+Mac and Windows) with its sheet and menu, sets the app menu and its shortcuts,
+holds Cmd/Ctrl+Shift+Esc, opens a notification's thread when it is clicked,
+quits through the shell's quitting (Quit's question in GPUI's prompt with the
+kit's words until the kit's dialog is ported, the in-tray notice once), draws
+the mark for the panel's shade, and starts in the background when opened at
+login. `desktop.ts` and `desktopChrome.ts` are ported, but the window keeps
+the system's frame until the kit's `WindowButtons` and `TitleBar` are. A draft
+link's task goes into its project's composer, text zoom steps as Chromium's,
+and a Mac's Dock shows the chosen icon and the waiting count. Not yet: the
+edge's screen in the sheet (it comes in through `Edge::draw_with`) and the
+sheet beside the mark, the island round a Mac's notch (the GPUI patch it needs
+is in [gpui.md](native/gpui.md), 5.1), the link dialog for a project Althar
+hasn't, the window's light and dark following Appearance, and what
+Cmd/Ctrl+Shift+Esc stops (computer use, still a Node helper main starts).
+
 **Stretch, kept by the owner on 21 December:** resolve the kit's styles when
 the app is built rather than while it runs. The generator would write Rust in
 place of `compiled.txt`: a constant per class of each module, so a misspelt

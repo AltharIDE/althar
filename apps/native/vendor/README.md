@@ -13,6 +13,9 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `cosmic-text` | 0.19.0 | [pop-os/cosmic-text](https://github.com/pop-os/cosmic-text) `c24886c2471e5606587c46090cd25dbbf209186b` | MIT OR Apache-2.0 |
 | `gpui-base` | 1.0.0 | [longbridge/gpui-component](https://github.com/longbridge/gpui-component) `9c586e3a6ee147841a75aed97a33dcc8f47a870f`, `crates/base` | Apache-2.0 |
 | `gpui-component` | 1.0.0 | the same commit, `crates/component` | Apache-2.0 |
+| `gpui_platform_apple` | 0.3.0 | `gpui`'s commit, `crates/gpui_platform_apple` | Apache-2.0 |
+| `gpui_platform_macos` | 0.3.0 | the same, `crates/gpui_platform_macos` | Apache-2.0 |
+| `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 
 The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
 
@@ -113,14 +116,40 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    and the content mask around them. CSS's `writing-mode: vertical-rl` is a line set across the page and turned
    (the kit's `css/turned.rs`). A line kept for a test has the box it was drawn in, turned, and
    `Window::painted_glyph_bounds` says where each glyph's sprite lands (`test-support` only).
+17. **CoreText sets letter-spacing and draws variable weights exactly** (`gpui_platform_apple`). Patch 1's
+   `Font::letter_spacing` is part of a font's `FontId` and is added to every cluster's advance as a line is laid out,
+   the last one's too; a face variable on `wght` is drawn at the weight asked for (a copy carrying
+   `kCTFontVariationAttribute`), not the nearest named instance. Unverified on a Mac but by CI's build and tests.
+18. **DirectWrite sets letter-spacing** (`gpui_platform_windows`). The crate didn't build against patch 1's `Font`;
+   now its letter-spacing is part of the font's identity and added to every cluster's advance, as on Linux. Variable
+   weights at their exact `wght` aren't drawn yet: they need axis values on the text format and its layout's runs.
+19. **An editor's description and read-only** (`gpui`, `gpui-base`). Elements gain `aria_readonly`, AccessKit's
+   read-only flag; `InputAccessibility` gains a description (read after the editor's name, role and value) and
+   read-only, which an editor made read-only exposes anyway. The composer needs both.
+20. **DirectWrite's text system made alone** (`gpui_platform_windows`). Exported, as CoreText's is, for text shaped
+   without a platform: Windows' headless platform has no real text system, and the kit's tests that hold text to
+   Chromium's need one.
+21. **A window that stands as a panel** (`gpui`, `gpui_platform_macos`, `gpui_platform_windows`). `PlatformWindow`
+   gains `set_mouse_passthrough`, `set_focusable`, `set_shadow` and `set_visible`, nothing where a platform can't,
+   and `Window` calls them: on macOS `setIgnoresMouseEvents:`, `canBecomeKeyWindow` answering an ivar the window holds,
+   `setHasShadow:`, `orderOut:` and `orderFront:`; on Windows `WS_EX_NOACTIVATE`, `SW_HIDE` and `SW_SHOWNOACTIVATE`
+   (letting the pointer through waits for a layered window's drawing through DirectComposition to be confirmed). The
+   edge's island round a Mac's notch needs them ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's
+   sheet kept hidden between clicks.
+22. **DirectWrite groups the app's fonts by their typographic families** (`gpui_platform_windows`). The kit's fonts
+   are one face per weight, each `Inter Variable` with the subfamily `450` and so on; DirectWrite's default
+   weight-stretch-style model made each a family of its own (`Inter Variable 450`), so a lookup of `Inter Variable`
+   fell back to Segoe UI, 7% narrower than Chromium's. The app's collection is now of the typographic model
+   (`IDWriteFactory6`, Windows 10 1903 and later), as CoreText and fontconfig group them.
 
 ### What the patches don't do yet
 
-- **Windows doesn't build** with them: `gpui_platform_windows` 0.3.0 destructures `Font` without `..`
-  (`direct_write.rs`, 406) and builds one without its letter-spacing (1739). It needs a patch of its own, vendored
-  here, with DirectWrite's letter-spacing and weights ([the gates](../../../docs/research/native-gates.md)).
-- **macOS builds but sets no letter-spacing** and draws variable weights at named instances: CoreText needs its
-  own patch, designed and not yet run.
+- **DirectWrite draws variable weights at named instances**: patch 18 sets letter-spacing, but exact `wght` needs
+  axis values on the text format and its layout's runs. DirectWrite also measures the kit's test lines narrower than
+  Chromium (105.8 against 113.78 px), and the cause isn't found yet.
+- **CoreText is checked by CI alone**: patch 17 is built and tested on macOS runners, not by eye on a Mac.
+- **Letting the pointer through a window on Windows** waits for a layered window's drawing through DirectComposition
+  to be confirmed, and Windows draws no window shadow switch yet (patch 21).
 - `line-height: normal` is the first font's: Chromium makes a line as tall as the tallest of the fonts it used, a
   fallback's too.
 - Layout and snapping follow a Chromium that zooms by the device scale, as on a real display: in device pixels.

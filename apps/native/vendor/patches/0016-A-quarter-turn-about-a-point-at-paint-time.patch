@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Mon, 21 Dec 2026 16:46:40 +0000
-Subject: [PATCH 16/16] A quarter turn about a point at paint time
+Subject: [PATCH 16/22] A quarter turn about a point at paint time
 
 Window::with_paint_turn draws what an element paints a quarter turn clockwise about a
 point, as a line of CSS's writing-mode: vertical-rl is its horizontal line turned. The
