@@ -510,14 +510,16 @@ mod tests {
             &script,
             r#"
 const { Socket } = require('net')
-const fifo = require('fs').fstatSync(3).isFIFO()
+const stat = require('fs').fstatSync(3)
+const fifo = stat.isFIFO()
+const node = `Node ${process.version}, fd 3's mode ${stat.mode.toString(8)}`
 const socket = new Socket({ fd: 3, readable: true, writable: true, allowHalfOpen: false })
 let held = Buffer.alloc(0)
 socket.on('data', (data) => {
   held = Buffer.concat([held, data])
   if (held.length < 8 || held.length < 8 + held.readUInt32BE(4)) return
   const body = held.subarray(8, 8 + held.readUInt32BE(4)).toString()
-  const reply = Buffer.from(JSON.stringify({ fifo, got: body }))
+  const reply = Buffer.from(JSON.stringify({ fifo, node, got: body }))
   const head = Buffer.alloc(8)
   head.writeUInt32BE(0, 0)
   head.writeUInt32BE(reply.length, 4)
@@ -556,7 +558,12 @@ socket.on('data', (data) => {
         let (connection, body) = said.unwrap().expect("a frame back");
         assert_eq!(connection, 0);
         let said: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(said["fifo"], true, "pipeHere finds a pipe on fd 3");
+        assert_eq!(said["got"], r#"{"hello":"runtime"}"#, "{}", said["node"]);
+        assert_eq!(
+            said["fifo"], true,
+            "pipeHere finds a pipe on fd 3: {}",
+            said["node"]
+        );
         assert_eq!(said["got"], r#"{"hello":"runtime"}"#);
         assert_eq!(spawned.wait().unwrap(), 0);
         // Its stdout, for runtime.log: it ends as the runtime does.
