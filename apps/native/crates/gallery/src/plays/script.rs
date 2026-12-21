@@ -302,8 +302,10 @@ pub enum By {
     Focused,
     Root,
     Body,
+    /// The nearest element holding `of`, or `of` itself, with a role (`closest('li')`) or matching a CSS selector
+    /// (`closest('[data-status]')`).
     Closest {
-        role: String,
+        nearest: Nearest,
         of: Box<Target>,
     },
     /// An element next to `of` in the document, among those the kit's CSS engine drew (`parentElement`, …).
@@ -313,6 +315,46 @@ pub enum By {
     },
     /// The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew.
     Selector(String),
+}
+
+/// What `closest` looks for.
+#[derive(Clone, Debug)]
+pub enum Nearest {
+    Role(String),
+    Selector(String),
+}
+
+impl Nearest {
+    /// The CSS selector that finds it among the elements the kit's CSS engine drew: a role's is the tags that have
+    /// it and the attribute that gives it.
+    pub fn selector(&self) -> String {
+        match self {
+            Nearest::Selector(selector) => selector.clone(),
+            Nearest::Role(role) => {
+                let tags: &[&str] = match role.as_str() {
+                    "listitem" => &["li"],
+                    "paragraph" => &["p"],
+                    "article" => &["article"],
+                    "button" => &["button"],
+                    "list" => &["ul", "ol"],
+                    "navigation" => &["nav"],
+                    "dialog" => &["dialog"],
+                    "table" => &["table"],
+                    "row" => &["tr"],
+                    "code" => &["code"],
+                    "blockquote" => &["blockquote"],
+                    "strong" => &["strong"],
+                    "emphasis" => &["em"],
+                    "deletion" => &["del"],
+                    "insertion" => &["ins"],
+                    _ => &[],
+                };
+                let mut all: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+                all.push(format!("[role=\"{role}\"]"));
+                all.join(", ")
+            }
+        }
+    }
 }
 
 /// A step through the document from an element: to its parent, the element before or after it, or its children.
@@ -826,9 +868,14 @@ impl Target {
                 },
                 of: Box::new(target_at(value, "of")?),
             }
-        } else if let Some(role) = value.get("closest").and_then(Value::as_str) {
+        } else if let Some(closest) = value.get("closest") {
+            let nearest = match (closest.as_str(), closest["selector"].as_str()) {
+                (Some(role), _) => Nearest::Role(role.to_owned()),
+                (None, Some(selector)) => Nearest::Selector(selector.to_owned()),
+                (None, None) => bail!("closest is a role or a selector: {closest}"),
+            };
             By::Closest {
-                role: role.to_owned(),
+                nearest,
                 of: Box::new(target_at(value, "of")?),
             }
         } else {
@@ -931,6 +978,27 @@ mod tests {
                 ("run.props.onRun", false, None)
             ]
         );
+    }
+
+    #[test]
+    fn reads_what_closest_looks_for() {
+        let script = Script::read(&json!({ "steps": [
+            { "find": { "closest": "paragraph", "of": { "text": "Started by" } }, "as": "line" },
+            { "find": { "closest": { "selector": "[data-status]" }, "of": { "text": "Finished" } }, "as": "chip", "optional": true }
+        ] }))
+        .unwrap();
+        let selectors: Vec<String> = script
+            .steps
+            .iter()
+            .map(|step| match &step.kind {
+                Kind::Find { target, .. } => match &target.by {
+                    By::Closest { nearest, .. } => nearest.selector(),
+                    _ => panic!("a closest"),
+                },
+                _ => panic!("a find"),
+            })
+            .collect();
+        assert_eq!(selectors, ["p, [role=\"paragraph\"]", "[data-status]"]);
     }
 
     #[test]
