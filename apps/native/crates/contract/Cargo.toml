@@ -27,9 +27,6 @@ futures-rustls = { version = "=0.26.0", default-features = false, features = ["r
 httparse = "=1.10.1"
 ring = "=0.17.14"
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-native-certs = "=0.8.5"
-# An origin read as WHATWG URL reads it, as `httpsOrigin` does with Node's URL.
-url = "=2.5.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
