@@ -118,6 +118,8 @@ pub struct SettingItem {
     control: Option<AnyElement>,
     on_open: Option<Open>,
     open: Option<AnyElement>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static althar_kit::css::Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -135,8 +137,19 @@ impl SettingItem {
             control: None,
             on_open: None,
             open: None,
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.yours}` does.
+    pub fn class(
+        mut self,
+        module: &'static althar_kit::css::Module,
+        class: &'static str,
+    ) -> SettingItem {
+        self.classes.push((module, class));
+        self
     }
 
     pub fn props(mut self, props: SettingItemProps) -> SettingItem {
@@ -310,7 +323,11 @@ impl RenderOnce for SettingItem {
         }
         .children(parts);
 
-        el(&PARTS, "item")
+        self.classes
+            .into_iter()
+            .fold(el(&PARTS, "item"), |item, (module, class)| {
+                item.class(module, class)
+            })
             .tag("li")
             .when(folds && opened, |item| item.attr("data-opened", "true"))
             .when(picture, |item| item.attr("data-picture", "true"))

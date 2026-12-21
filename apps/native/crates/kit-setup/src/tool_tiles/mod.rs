@@ -6,6 +6,13 @@ use althar_kit::css::Module;
 mod tool_parts;
 mod tools;
 
+#[cfg(feature = "wip-setup-b")]
+mod server_sheet;
+#[cfg(feature = "wip-setup-b")]
+mod server_tiles;
+#[cfg(feature = "wip-setup-b")]
+mod starters;
+
 pub use tool_parts::{
     AddTile, ProjectPicks, RemoveAction, RoleSwitches, SheetFact, StarterTile, TileGrid, TileLine,
     TileTone, TilesFailed, TilesKind, TilesLoading, ToolGroup, ToolPlace, ToolTile, ToolsEmpty,
@@ -19,3 +26,10 @@ pub use tools::{
 
 /// `ToolTiles.module.css`, which every file of this folder reads.
 pub(crate) static STYLES: Module = Module::new("setup/ToolTiles/ToolTiles.module.css");
+
+#[cfg(feature = "wip-setup-b")]
+pub use server_sheet::ServerSheet;
+#[cfg(feature = "wip-setup-b")]
+pub use server_tiles::{ServerTiles, server_waits};
+#[cfg(feature = "wip-setup-b")]
+pub use starters::server_starters;
