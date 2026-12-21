@@ -21,8 +21,11 @@ use gpui_kit::{
 
 use crate::navigation::Place;
 
+#[cfg(feature = "wip-home")]
+pub use crate::features::home::view::HomeScreen;
 pub use board::BoardScreen;
 pub use frame::Frame;
+#[cfg(not(feature = "wip-home"))]
 pub use home::HomeScreen;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;

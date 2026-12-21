@@ -76,7 +76,7 @@ fn checks_fact(change: &ChangeSummary, merging: bool) -> Option<Foot> {
 }
 
 /// The step a change is on, in its word: its step's name on its track, or what it does once its steps are done.
-fn step_word_of(work: &BoardTask) -> String {
+pub(crate) fn step_word_of(work: &BoardTask) -> String {
     let step = work.step.as_deref();
     if step == Some("publish") || after_steps(step) {
         return step_now(step, work.ship_at.map(|at| at.as_str()))
