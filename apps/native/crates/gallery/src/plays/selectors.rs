@@ -283,6 +283,8 @@ mod tests {
             visible: true,
             text: SharedString::default(),
             spans: Vec::new(),
+            style: Vec::new(),
+            computed: Vec::new(),
         }
     }
 

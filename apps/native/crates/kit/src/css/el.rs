@@ -1674,6 +1674,16 @@ impl Build {
                 attrs: node.attrs.clone(),
                 text,
                 spans: self.spans.split_off(spans_from),
+                style: node.inline.clone(),
+                computed: vec![(
+                    "text-align".into(),
+                    match own.run.align.unwrap_or(TextAlign::Left) {
+                        TextAlign::Left => "left",
+                        TextAlign::Center => "center",
+                        TextAlign::Right => "right",
+                    }
+                    .into(),
+                )],
             }
         };
         let element = match (host, followed, part.key()) {

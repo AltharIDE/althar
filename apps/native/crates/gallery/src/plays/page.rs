@@ -515,6 +515,8 @@ pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
                 visible: element.visible,
                 text: words.into(),
                 spans: Vec::new(),
+                style: Vec::new(),
+                computed: element.computed.clone(),
             });
         }
     }
