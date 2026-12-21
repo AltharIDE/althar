@@ -89,7 +89,7 @@ import {
 } from '../../shared/tasks/standing'
 import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/tasks/steps'
 import { useTaskTitle } from '../../shared/tasks/taskTitle'
-import { ago, clock, runningCalmly } from '../../shared/words/time'
+import { ago, clock } from '../../shared/words/time'
 import { runsOnOf, useWorkers } from '../../shared/computers/useWorkers'
 import { text as stuckText } from '../task/calls/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
@@ -396,7 +396,7 @@ const parentOf = (work: BoardTask, open: (threadId: string) => void): Pick<Board
 
 /** A running task's card: its step and its track, or Working; its branch or pull request; and why it stands still, where it does. */
 export const runningCardOf = (work: BoardTask, now: string, name: (id: string | null) => string, actions?: CardActions): Card => {
-  const base = withHanded(work, runningCard(work, now, name))
+  const base = withHanded(work, runningCard(work, name))
   // Merge pressed on its strip in Needs you, it is here at once, merging: it answers that press as it comes (MergeFeel), and goes
   // on into its merge queue just after, the ring it came with still spreading.
   const pressed = actions?.merging.has(work.taskId) === true
@@ -451,7 +451,7 @@ const runningWhy = (work: BoardTask, status: TaskStatus, name: (id: string | nul
   return status === TaskStatus.Stopped ? whyStopped(work) : {}
 }
 
-const runningCard = (work: BoardTask, now: string, name: (id: string | null) => string): Card => {
+const runningCard = (work: BoardTask, name: (id: string | null) => string): Card => {
   const said = { ...runningSaid(work), ...runningWhy(work, taskStatusOf(work), name) }
   const beforeWork = work.queued !== null && work.inLine === true
   const base = {
@@ -460,8 +460,6 @@ const runningCard = (work: BoardTask, now: string, name: (id: string | null) => 
     ...towardOf(work),
     title: work.title,
     ...fromOf(work),
-    // Waiting before its first step has had an agent, nothing has run: no clock.
-    ...(work.startedAt === null || beforeWork || work.externalWait !== undefined ? {} : { at: runningCalmly(work.startedAt, now) }),
   }
   switch (work.kind) {
     case 'plain':
@@ -594,13 +592,12 @@ function Folded({
 export const stoppedCardOf = (work: BoardTask, now: string, actions?: CardActions): Card => {
   const card = withHanded(
     work,
-    runningCard(work, '', () => ''),
+    runningCard(work, () => ''),
   )
   const sendBack = actions?.sendBack
   const merges = work.mergeable === true && work.change?.state === 'open' && actions !== undefined
-  const { at: _, ...rest } = card
   return {
-    ...rest,
+    ...card,
     status: TaskStatus.Stopped,
     // A draft whose plan never came didn't stop: it has no plan, and nothing stopped it.
     word: work.unplanned === true ? text.unplanned : text.status[TaskStatus.Stopped],
