@@ -57,8 +57,11 @@ wrap_app! {
             ] {
                 command_line.append_switch(Some(&CefString::from(switch)));
             }
+            // Chromium's platform on Linux: the session's own where it has one, so what a page copies is on the
+            // system's clipboard and what another app copied pastes in (the headless platform keeps a clipboard of its
+            // own); headless only where there is no display at all (a server, CI). Pages draw windowless either way.
             #[cfg(target_os = "linux")]
-            command_line.append_switch_with_value(Some(&CefString::from("ozone-platform")), Some(&CefString::from("headless")));
+            command_line.append_switch_with_value(Some(&CefString::from("ozone-platform")), Some(&CefString::from(linux_platform())));
         }
 
         fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
@@ -66,6 +69,19 @@ wrap_app! {
                 schemes::register(registrar);
             }
         }
+    }
+}
+
+/// The Ozone platform for this session: Wayland's or X11's where the session has a display, else headless.
+#[cfg(target_os = "linux")]
+fn linux_platform() -> &'static str {
+    let has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    if has("WAYLAND_DISPLAY") {
+        "wayland"
+    } else if has("DISPLAY") {
+        "x11"
+    } else {
+        "headless"
     }
 }
 

@@ -130,8 +130,9 @@ fn context_for(purpose: Purpose, profile: Option<&str>, making: Making) {
     let cache_path = match (purpose, profile, CACHE.get()) {
         (Purpose::Beside, Some(profile), Some(root)) => {
             let path = Path::new(profile);
-            // CEF keeps a profile only under its root; anything else is kept in memory.
-            path.starts_with(root)
+            // CEF keeps a profile only under its root, in a folder that is there already (it makes none: "Cannot
+            // create profile"); anything else is kept in memory.
+            (path.starts_with(root) && std::fs::create_dir_all(path).is_ok())
                 .then(|| CefString::from(path.to_string_lossy().as_ref()))
         }
         _ => None,

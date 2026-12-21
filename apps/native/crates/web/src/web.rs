@@ -181,20 +181,14 @@ impl Web {
         }
     }
 
-    /// The folder a profile named `name` is kept in, under the cache; none for a name that isn't one.
+    /// The folder a profile named `name` is kept in: directly in the cache, as CEF keeps a profile only in a folder of
+    /// its root's own (Chrome's user-data folder); none for a name that isn't one.
     pub fn profile_dir(&self, name: &str) -> Option<String> {
         let clean = name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
             && !name.is_empty();
-        clean.then(|| {
-            self.inner
-                .cache
-                .join("profiles")
-                .join(name)
-                .to_string_lossy()
-                .into_owned()
-        })
+        clean.then(|| self.inner.cache.join(name).to_string_lossy().into_owned())
     }
 
     fn frames_path(&self, page: PageId, generation: u32) -> PathBuf {
@@ -581,10 +575,7 @@ mod tests {
     #[test]
     fn a_profile_is_a_folder_under_the_cache_and_never_a_path_out_of_it() {
         let web = Web::new("x".into(), "/cache".into(), "t");
-        assert_eq!(
-            web.profile_dir("task-1").as_deref(),
-            Some("/cache/profiles/task-1")
-        );
+        assert_eq!(web.profile_dir("task-1").as_deref(), Some("/cache/task-1"));
         assert_eq!(web.profile_dir("../etc"), None);
         assert_eq!(web.profile_dir(""), None);
     }
