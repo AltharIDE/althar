@@ -1,0 +1,497 @@
+//! `thread/You`: what you said: a short bubble on the right, with the links you pasted unfurled in it, and above it
+//! what you sent with it.
+//!
+//! An image's Download over its chip is the reading parts' `SavePicture`, which `althar-kit-reads` gives
+//! as a part of its own: until it does, a chip offers none.
+
+use std::rc::Rc;
+
+use althar_kit::{
+    css::{El, Module, el},
+    dom::Rhythm,
+    forced::{self, Kind},
+    foundations::{
+        Icon, IconName,
+        picture::Picture,
+        vocabulary::{AttachmentKind, Delivery},
+    },
+    observe::ObservePart as _,
+    primitives::{LinkButton, Pressable, Spinner, SpinnerSize},
+};
+use althar_kit_reads::{
+    lightbox::{natural_size, svg_of},
+    save_picture::SavePicture,
+    shell::{ImageRef, thread_shell},
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+use crate::part::{IntoEl, lazy, within_share};
+
+static STYLES: Module = Module::new("thread/You/You.module.css");
+
+/// Something you attached to a message.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageAttachment {
+    pub id: SharedString,
+    pub kind: AttachmentKind,
+    pub name: SharedString,
+    #[serde(default)]
+    pub meta: Option<SharedString>,
+    /// False for one that has nowhere to open: its chip is still.
+    #[serde(default)]
+    pub opens: Option<bool>,
+    /// An image's own: what it shows, in words, and where it is.
+    #[serde(default)]
+    pub alt: Option<SharedString>,
+    #[serde(default)]
+    pub src: Option<SharedString>,
+    #[serde(default)]
+    pub thumb: Option<SharedString>,
+    #[serde(default)]
+    pub width: Option<f32>,
+    #[serde(default)]
+    pub height: Option<f32>,
+}
+
+impl MessageAttachment {
+    /// An image attachment as the shell opens it.
+    fn image(&self) -> ImageRef {
+        ImageRef {
+            name: self.name.clone(),
+            meta: self.meta.clone(),
+            alt: self.alt.clone(),
+            src: self.src.clone(),
+            thumb: self.thumb.clone(),
+            width: self.width,
+            height: self.height,
+            ..ImageRef::default()
+        }
+    }
+}
+
+type OnOpen = Rc<dyn Fn(&MessageAttachment, &mut Window, &mut App)>;
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type Fill = Box<dyn FnOnce(El) -> El>;
+
+/// What you said.
+#[derive(IntoElement)]
+pub struct You {
+    id: ElementId,
+    said: Option<Fill>,
+    at: Option<SharedString>,
+    attach: Vec<MessageAttachment>,
+    on_open_attachment: Option<OnOpen>,
+    delivery: Delivery,
+    unfurl: Option<AnyElement>,
+    comments: Option<AnyElement>,
+    on_undo: Option<Then>,
+    on_send_again: Option<Then>,
+}
+
+impl You {
+    pub fn new(id: impl Into<ElementId>) -> You {
+        You {
+            id: id.into(),
+            said: None,
+            at: None,
+            attach: Vec::new(),
+            on_open_attachment: None,
+            delivery: Delivery::Delivered,
+            unfurl: None,
+            comments: None,
+            on_undo: None,
+            on_send_again: None,
+        }
+    }
+
+    /// The words you said. Empty, there is no bubble of words.
+    pub fn said(mut self, said: impl Into<SharedString>) -> You {
+        let said: SharedString = said.into();
+        self.said = (!said.is_empty()).then(|| Box::new(move |p: El| p.text(said)) as Fill);
+        self
+    }
+
+    /// What you said, where it is more than words: the paragraph, to fill.
+    pub fn said_with(mut self, fill: impl FnOnce(El) -> El + 'static) -> You {
+        self.said = Some(Box::new(fill));
+        self
+    }
+
+    /// When you sent it. Shown once it is delivered.
+    pub fn at(mut self, at: impl Into<SharedString>) -> You {
+        self.at = Some(at.into());
+        self
+    }
+
+    pub fn attach(mut self, attach: Vec<MessageAttachment>) -> You {
+        self.attach = attach;
+        self
+    }
+
+    /// Open a file or pasted text. Images open with the shell's `open_image`. Without it, file chips do not open.
+    pub fn on_open_attachment(
+        mut self,
+        on: impl Fn(&MessageAttachment, &mut Window, &mut App) + 'static,
+    ) -> You {
+        self.on_open_attachment = Some(Rc::new(on));
+        self
+    }
+
+    /// Where it stands with the agent. Delivered by default.
+    pub fn delivery(mut self, delivery: Delivery) -> You {
+        self.delivery = delivery;
+        self
+    }
+
+    /// The links you pasted, unfurled in the bubble under what you said.
+    pub fn unfurl(mut self, unfurl: impl IntoElement) -> You {
+        self.unfurl = Some(unfurl.into_any_element());
+        self
+    }
+
+    /// What you said of lines of the diff, each with its code, in the bubble after your words.
+    pub fn comments(mut self, comments: impl IntoElement) -> You {
+        self.comments = Some(comments.into_any_element());
+        self
+    }
+
+    /// Restores this turn's files and conversation. Offered only for a delivered, checkpointed message.
+    pub fn on_undo(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> You {
+        self.on_undo = Some(Rc::new(on));
+        self
+    }
+
+    /// Starts its agent again to read it, or tries its turn again.
+    pub fn on_send_again(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> You {
+        self.on_send_again = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for You {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl IntoEl for You {
+    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+        let t = words().kit.thread.you;
+        let id = self.id.clone();
+        let queued = self.delivery == Delivery::Queued;
+        let mut you = el(&STYLES, if queued { "you queued" } else { "you" })
+            .tag("article")
+            .attr("data-rhythm", Rhythm::You.name())
+            .when(!queued, |you| you.attr("data-thread-prompt", ""))
+            .on(div()
+                .id(id.clone())
+                .role(Role::Article)
+                .aria_label(if queued { t.you_queued } else { t.you }))
+            .observed();
+
+        if !self.attach.is_empty() {
+            let set: Rc<[MessageAttachment]> = self.attach.into();
+            let mut attach = within_share(el(&STYLES, "attach"), (id.clone(), "attach"), None);
+            for (at, one) in set.iter().enumerate() {
+                attach = attach.element(Chip {
+                    id: (id.clone(), SharedString::from(format!("attach-{at}"))).into(),
+                    a: one.clone(),
+                    set: set.clone(),
+                    on_open: self.on_open_attachment.clone(),
+                });
+            }
+            you = you.child(attach);
+        }
+
+        // Images sent with nothing written have no bubble of words.
+        if self.said.is_some() || self.unfurl.is_some() || self.comments.is_some() {
+            // As wide as the bubble may be where it holds comments, which take the width they can for the code.
+            let fills = self.comments.is_some();
+            let mut body = within_share(
+                el(&STYLES, "body"),
+                (id.clone(), "body"),
+                queued.then_some("body"),
+            )
+            .when(fills, |body| body.style("width", crate::part::BUBBLE));
+            if let Some(fill) = self.said {
+                body = body.child(fill(
+                    el(&STYLES, "said").tag("p").attr("data-thread-preview", ""),
+                ));
+            }
+            if let Some(unfurl) = self.unfurl {
+                body = body.child(el(&STYLES, "unfurl").element(unfurl));
+            }
+            if let Some(comments) = self.comments {
+                body = body.child(el(&STYLES, "comments").element(comments));
+            }
+            you = you.child(body);
+        }
+
+        let mut at = el(&STYLES, "at").tag("span").when(queued, |at| {
+            // Its own key: what comes in after a beat is kept from frame to frame by it.
+            at.id((id.clone(), "at"))
+                .on(div().id((id.clone(), "at")))
+                .finish(|at| at.part("at").into_any_element())
+        });
+        if let (Some(on_undo), Delivery::Delivered) = (self.on_undo, self.delivery) {
+            let undo: ElementId = (id.clone(), "undo").into();
+            at = at.child(el(&STYLES, "undo").style("display", "inline-flex").styling(
+                LinkButton::new(undo, t.undo).on_click(move |_, window, cx| on_undo(window, cx)),
+            ));
+        }
+        let again = |label: &'static str, on: Option<Then>, at: El| match on {
+            Some(on) => {
+                let again: ElementId = (id.clone(), "again").into();
+                at.element(lazy(move |_, _| {
+                    LinkButton::new(again, label).on_click(move |_, window, cx| on(window, cx))
+                }))
+            }
+            None => at,
+        };
+        let problem = |words: &'static str| {
+            el(&STYLES, "notSent")
+                .tag("span")
+                .element(Icon::new(IconName::Problem).size(11.))
+                .text(words)
+        };
+        at = match self.delivery {
+            Delivery::NotSent => {
+                let at = at.child(problem(t.not_sent));
+                again(t.send_again, self.on_send_again, at)
+            }
+            Delivery::Held => {
+                let at = at.child(problem(t.held));
+                again(t.try_again, self.on_send_again, at)
+            }
+            Delivery::Queued => at
+                .element(Icon::new(IconName::Clock).size(11.))
+                .text(t.queued),
+            Delivery::Interrupting => at
+                .element(Spinner::new((id.clone(), "interrupting")).size(SpinnerSize::Small))
+                .text(t.interrupting),
+            Delivery::Delivered => match self.at {
+                Some(when) => at.text(when),
+                None => at,
+            },
+        };
+        you.child(at)
+    }
+}
+
+/// How far from the chip's own shape a picture may be and still fill it: a strip or a tall shot fits whole instead.
+const FILLS_WIDE: f32 = 2.4;
+const FILLS_TALL: f32 = 1.;
+
+/// Whether a picture of this shape is drawn whole in its chip rather than filling it.
+pub fn whole(width: Option<f32>, height: Option<f32>) -> bool {
+    match (width, height) {
+        (Some(width), Some(height)) if height > 0. => {
+            let ratio = width / height;
+            ratio > FILLS_WIDE || ratio < FILLS_TALL
+        }
+        _ => false,
+    }
+}
+
+/// One attachment's chip. An image opens with the shell's `open_image`, with the message's other images a key away;
+/// a file opens wherever the consumer sends it. Without either, the chip is still.
+#[derive(IntoElement)]
+struct Chip {
+    id: ElementId,
+    a: MessageAttachment,
+    set: Rc<[MessageAttachment]>,
+    on_open: Option<OnOpen>,
+}
+
+impl RenderOnce for Chip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = words().kit.thread.you;
+        let Chip {
+            id,
+            a,
+            set,
+            on_open,
+        } = self;
+        match a.kind {
+            AttachmentKind::Image => {
+                let shell = thread_shell();
+                let body = |chip: El| {
+                    chip.child(thumb(&a))
+                        .child(el(&STYLES, "name").tag("span").text(a.name.clone()))
+                };
+                let held = el(&STYLES, "held").tag("span");
+                let save = SavePicture::new((id.clone(), "save"), a.image()).into_el(window, cx);
+                let held = match shell.open_image.clone() {
+                    Some(open) => {
+                        let label: SharedString = t.view(&a.name).into();
+                        let forced = forced::take(Kind::new("button").attr("aria-label", &label));
+                        let mut pressable = Pressable::new(id.clone(), label, forced);
+                        let (image, images) = (
+                            a.image(),
+                            set.iter()
+                                .filter(|one| one.kind == AttachmentKind::Image)
+                                .map(MessageAttachment::image)
+                                .collect::<Vec<_>>(),
+                        );
+                        pressable.on_click = Some(Rc::new(move |_, window, cx| {
+                            open(image.clone(), Some(images.clone()), window, cx)
+                        }));
+                        let (root, pointer) = pressable.build(window, cx);
+                        held.child(body(
+                            el(&STYLES, "chip image")
+                                .tag("button")
+                                .id(id)
+                                .pointer(pointer)
+                                .on(root)
+                                .observed(),
+                        ))
+                    }
+                    None => held.child(body(
+                        el(&STYLES, "chip image still")
+                            .tag("span")
+                            .on(div()
+                                .id(id)
+                                .role(Role::Image)
+                                .aria_label(a.alt.clone().unwrap_or(a.name.clone())))
+                            .observed(),
+                    )),
+                };
+                match save {
+                    Some(save) => held.child(save),
+                    None => held,
+                }
+            }
+            AttachmentKind::File | AttachmentKind::Folder | AttachmentKind::Paste => {
+                let paste = a.kind == AttachmentKind::Paste;
+                let icon = match a.kind {
+                    AttachmentKind::Paste => IconName::List,
+                    AttachmentKind::Folder => IconName::Folder,
+                    _ => IconName::File,
+                };
+                let body = |chip: El| {
+                    let mut main = el(&STYLES, "main")
+                        .tag("span")
+                        .child(el(&STYLES, "name").tag("span").text(a.name.clone()));
+                    if let Some(meta) = a.meta.clone().filter(|meta| !meta.is_empty()) {
+                        main = main.child(el(&STYLES, "meta").tag("span").text(meta));
+                    }
+                    chip.child(
+                        el(&STYLES, "icon")
+                            .tag("span")
+                            .element(Icon::new(icon).size(13.)),
+                    )
+                    .child(main)
+                };
+                match on_open.filter(|_| a.opens != Some(false)) {
+                    None => body(el(&STYLES, "chip still").tag("span")),
+                    Some(on_open) => {
+                        let label: SharedString = if paste {
+                            t.show_paste(&a.name).into()
+                        } else {
+                            t.open(&a.name).into()
+                        };
+                        let forced = forced::take(Kind::new("button").attr("aria-label", &label));
+                        let mut pressable = Pressable::new(id.clone(), label, forced);
+                        let opened = a.clone();
+                        pressable.on_click =
+                            Some(Rc::new(move |_, window, cx| on_open(&opened, window, cx)));
+                        let (root, pointer) = pressable.build(window, cx);
+                        body(
+                            el(&STYLES, "chip")
+                                .tag("button")
+                                .id(id)
+                                .pointer(pointer)
+                                .on(root)
+                                .observed(),
+                        )
+                        .child(
+                            el(&STYLES, "go")
+                                .tag("svg")
+                                .styling(Icon::new(IconName::External).size(11.)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An image's picture in its chip: filling it where it is about the chip's shape, whole where cropping it would
+/// leave only its middle, and the picture icon where it doesn't load.
+///
+/// `object-fit` is the browser's; here the picture is laid into the box by hand: covering it from its middle, or
+/// whole inside `.thumb[data-whole]`'s padding, as `Picture` lays a document into its box.
+fn thumb(a: &MessageAttachment) -> El {
+    /// The picture's box: `.image`'s width and `.imageArea`'s height, which the cover is worked out against.
+    const AREA: (f32, f32) = (120., 68.);
+    let shown = a.thumb.as_ref().or(a.src.as_ref());
+    let svg = shown.and_then(|src| svg_of(src));
+    let area = el(&STYLES, "imageArea").tag("span");
+    let Some(svg) = svg else {
+        return area.element(Icon::new(IconName::Image).size(16.));
+    };
+    let whole = whole(a.width, a.height);
+    let natural = natural_size(&svg);
+    let picture: AnyElement = match (whole, natural) {
+        // Covering: as tall or as wide as the box, whichever leaves nothing bare, and centred in it.
+        (false, Some((width, height))) if width > 0. && height > 0. => {
+            let scale = (AREA.0 / width).max(AREA.1 / height);
+            let (across, down) = (width * scale, height * scale);
+            div()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .absolute()
+                        .left(px((AREA.0 - across) / 2.))
+                        .top(px((AREA.1 - down) / 2.))
+                        .w(px(across))
+                        .h(px(down))
+                        .child(Picture::new(svg)),
+                )
+                .into_any_element()
+        }
+        _ => div()
+            .absolute()
+            .inset_0()
+            .child(Picture::new(svg))
+            .into_any_element(),
+    };
+    area.attr("data-drawn", "true").child(
+        el(&STYLES, "thumb")
+            .tag("img")
+            .when(whole, |thumb| thumb.attr("data-whole", "true"))
+            .style("position", "relative")
+            .element(picture),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole;
+
+    #[test]
+    fn a_picture_about_the_chips_shape_fills_it() {
+        assert!(!whole(Some(1440.), Some(900.)));
+    }
+
+    #[test]
+    fn a_strip_or_a_tall_shot_is_drawn_whole() {
+        assert!(whole(Some(677.), Some(91.)));
+        assert!(whole(Some(400.), Some(900.)));
+    }
+
+    #[test]
+    fn a_picture_of_no_known_size_fills_it() {
+        assert!(!whole(None, None));
+        assert!(!whole(Some(100.), Some(0.)));
+    }
+}
