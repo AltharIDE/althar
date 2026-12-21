@@ -147,7 +147,14 @@ impl Page {
             by_id,
             lines: Vec::new(),
             blocks: Vec::new(),
-            focus: tree["gpui_focus"].as_str().and_then(id_of),
+            // Where GPUI's focus is on a part with no node, the part that says that focus is its own.
+            focus: tree["gpui_focus"].as_str().and_then(id_of).or_else(|| {
+                published
+                    .nodes
+                    .iter()
+                    .find(|node| node.focused)
+                    .map(|node| node.id)
+            }),
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
             root,
             viewport,

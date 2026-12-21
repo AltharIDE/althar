@@ -39,6 +39,8 @@ pub struct Said {
     pub background: Option<gpui_kit::Hsla>,
     pub color: Option<gpui_kit::Hsla>,
     pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// The focus that is this part's where GPUI puts it on a part under it with no node (a field's input).
+    pub focus: Option<gpui_kit::FocusHandle>,
 }
 
 /// Says what the part observed next is ([`Said`]).
@@ -178,6 +180,8 @@ mod recording {
         pub opacity: f32,
         /// What the kit's CSS engine said of it, where it painted it: its colours and its attributes.
         pub said: Option<super::Said>,
+        /// Whether the focus said to be its own ([`super::Said::focus`]) is focused.
+        pub focused: bool,
     }
 
     /// A part named with [`super::ObservePart::part`], as a frame drew it.
@@ -404,6 +408,11 @@ mod recording {
                             lines: 0..0,
                             opacity: 1.,
                             said: self.said.clone(),
+                            focused: self
+                                .said
+                                .as_ref()
+                                .and_then(|said| said.focus.as_ref())
+                                .is_some_and(|focus| focus.is_focused(window)),
                         });
                         Some(Recorded::Node(frame.nodes.len() - 1))
                     })
