@@ -40,9 +40,12 @@ pub struct QuitWorkProps {
     pub update: Option<SharedString>,
 }
 
+/// A part's words, given its count.
+type Counted = fn(&QuitWorkText, f64) -> String;
+
 /// The parts of what stops, in the order a person thinks of them, those there are none of left out.
 pub fn stopping_parts(work: &QuitWorkCounts, t: &QuitWorkText) -> Vec<String> {
-    let parts: [(u32, fn(&QuitWorkText, f64) -> String); 5] = [
+    let parts: [(u32, Counted); 5] = [
         (work.leads, QuitWorkText::leads),
         (work.reviews, QuitWorkText::reviews),
         (work.runs, QuitWorkText::runs),

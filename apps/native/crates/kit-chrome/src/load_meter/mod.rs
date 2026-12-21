@@ -347,7 +347,7 @@ pub struct LoadMeter {
     on_worker: Option<OnId>,
     on_open: Option<OnId>,
     on_hide: Option<OnPress>,
-    on_open_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_open_change: Option<crate::OnBool>,
     /// What the gallery forces on its button, taken as it is made.
     forced: Forced,
     style: StyleRefinement,
@@ -452,10 +452,10 @@ pub(crate) fn controlled(
     id: &ElementId,
     open: Option<bool>,
     default_open: bool,
-    on_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_change: Option<crate::OnBool>,
     window: &mut Window,
     cx: &mut App,
-) -> (bool, Rc<dyn Fn(bool, &mut Window, &mut App)>) {
+) -> (bool, crate::OnBool) {
     let own = window.use_keyed_state((id.clone(), "shown"), cx, |_, _| default_open);
     let shown = open.unwrap_or(*own.read(cx));
     let held = open.is_some();

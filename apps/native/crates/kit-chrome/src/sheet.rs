@@ -5,8 +5,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, OverflowWrap, ParentElement,
-    Role, StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, OverflowWrap, ParentElement, Role,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use althar_kit::{ActiveTheme, observe::Observe, theme::colour};

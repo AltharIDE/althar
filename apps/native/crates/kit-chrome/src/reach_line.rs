@@ -4,10 +4,10 @@
 
 use althar_kit::{
     ActiveTheme,
+    fonts::Family,
     foundations::{Icon, IconName},
     primitives::{InitialFocus, LinkButton, OpenWith, Opening, Popover},
     text::{Line, Type, Typed as _},
-    fonts::Family,
     theme::colour,
 };
 use gpui_kit::{
@@ -106,7 +106,12 @@ impl RenderOnce for ReachLine {
                 line = line.child(div().text_color(colour(theme.t_4)).child("·"));
             }
             let open = self.props.default_open.as_ref() == Some(&phrase.id);
-            line = line.child(self::phrase((self.id.clone(), phrase.id.clone()), phrase, open, cx));
+            line = line.child(self::phrase(
+                (self.id.clone(), phrase.id.clone()),
+                phrase,
+                open,
+                cx,
+            ));
         }
         line
     }
@@ -119,11 +124,7 @@ fn phrase(id: (ElementId, SharedString), phrase: ReachPhrase, open: bool, cx: &A
     let link = {
         let (id, words) = ((id.clone(), "phrase"), phrase.words.clone());
         // Its own size and ink, underlined as something that opens; open, in the first ink, its line in its words'.
-        let (rest, line, open_ink) = (
-            colour(theme.t_2),
-            colour(theme.line_3),
-            colour(theme.t_1),
-        );
+        let (rest, line, open_ink) = (colour(theme.t_2), colour(theme.line_3), colour(theme.t_1));
         OpenWith(Box::new(move |opening: Opening| {
             let shown = opening.expanded == Some(true);
             let mut link = LinkButton::new(id, words)
@@ -182,14 +183,26 @@ mod tests {
             means: means.to_string().into(),
         };
         vec![
-            phrase("reads", "Reads ninemate’s branch", "Althar fetched the pull request’s head."),
-            phrase("runs", "runs nothing of it", "Nothing the pull request brings runs."),
+            phrase(
+                "reads",
+                "Reads ninemate’s branch",
+                "Althar fetched the pull request’s head.",
+            ),
+            phrase(
+                "runs",
+                "runs nothing of it",
+                "Nothing the pull request brings runs.",
+            ),
             phrase(
                 "network",
                 "no network",
                 "The agent has no network, and Althar refuses its fetches.",
             ),
-            phrase("posts", "posts nothing until you do", "It writes a review draft."),
+            phrase(
+                "posts",
+                "posts nothing until you do",
+                "It writes a review draft.",
+            ),
         ]
     }
 
@@ -220,7 +233,10 @@ mod tests {
         assert_eq!(dialog.layer, 1);
         // Its words wrap within the popover's width: read as one.
         let said = harness::texts(cx).join(" ");
-        assert!(said.contains("The agent has no network, and Althar refuses its fetches"), "{said}");
+        assert!(
+            said.contains("The agent has no network, and Althar refuses its fetches"),
+            "{said}"
+        );
         harness::keys("escape", cx);
         harness::after(tokens::EXIT, cx);
         assert!(

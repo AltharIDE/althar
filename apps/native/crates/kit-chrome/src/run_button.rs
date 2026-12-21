@@ -36,6 +36,9 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+/// What adding a target is heard by: the way it was asked for.
+type OnAdd = Rc<dyn Fn(AddWay, &mut Window, &mut App)>;
+
 /// Who said how something runs: worked out from its repository, or kept by the person, the coordinator or another
 /// agent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -344,10 +347,10 @@ pub struct RunButton {
     on_stop: Option<OnId>,
     on_open: Option<OnId>,
     on_clear: Option<OnId>,
-    on_add: Option<Rc<dyn Fn(AddWay, &mut Window, &mut App)>>,
+    on_add: Option<OnAdd>,
     on_edit: Option<Then>,
     on_terminal: Option<Then>,
-    on_open_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_open_change: Option<crate::OnBool>,
 }
 
 impl RunButton {
@@ -454,7 +457,7 @@ struct Kept {
 struct Opener {
     kept: gpui_kit::Entity<Kept>,
     driven: bool,
-    on_open_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_open_change: Option<crate::OnBool>,
 }
 
 impl Opener {
@@ -1202,6 +1205,10 @@ impl RenderOnce for Line {
 }
 
 #[cfg(test)]
+#[allow(
+    dead_code,
+    reason = "what the task bar's parts' tests draw in, as each is ported beside it"
+)]
 pub(crate) mod harness;
 #[cfg(test)]
 mod tests;
