@@ -90,10 +90,10 @@ fn start(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
             let Some(host) = kept.upgrade() else { return };
             let ok = cx.update(|window, cx| {
                 host.update(cx, |host, _| {
-                    if ms % 1000 == 0 {
+                    if ms.is_multiple_of(1000) {
                         host.seconds = host.seconds.map(|n| n + 1);
                     }
-                    if ms % 140 == 0 {
+                    if ms.is_multiple_of(140) {
                         host.tick += 1;
                     }
                 });
@@ -405,13 +405,16 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-fn with_id(handler: Option<Handler>) -> Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>> {
+type WithId = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+type Plain = Rc<dyn Fn(&mut Window, &mut App)>;
+
+fn with_id(handler: Option<Handler>) -> Option<WithId> {
     handler.map(|on| {
         Rc::new(move |id: SharedString, _: &mut Window, _: &mut App| on.call(id.to_string())) as _
     })
 }
 
-fn plain(handler: Option<Handler>) -> Option<Rc<dyn Fn(&mut Window, &mut App)>> {
+fn plain(handler: Option<Handler>) -> Option<Plain> {
     handler.map(|on| Rc::new(move |_: &mut Window, _: &mut App| on.call(())) as _)
 }
 

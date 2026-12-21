@@ -14,6 +14,8 @@
 //! (GPUI hands a window external paths, not a browser's `File`s). Their props are read and left alone.
 
 mod commanding;
+pub mod history;
+pub mod quote;
 
 use std::rc::Rc;
 
