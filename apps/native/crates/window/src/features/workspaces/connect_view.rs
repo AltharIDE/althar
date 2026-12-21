@@ -28,7 +28,7 @@ const STATUS_COMMAND: &str = "althar-host status";
 /// Connect a workspace, as a window shows it over its screens.
 pub struct ConnectWorkspace {
     model: Rc<Connect>,
-    close: Rc<dyn Fn(&mut Window, &mut App)>,
+    close: super::opening_view::Close,
 }
 
 impl ConnectWorkspace {
@@ -184,7 +184,7 @@ impl Render for ConnectWorkspace {
                 let handle = window.window_handle();
                 cx.spawn(async move |cx| {
                     going.await;
-                    let _ = cx.update(|cx| {
+                    cx.update(|cx| {
                         changed(cx);
                         if model.stage() == Stage::Connected {
                             let _ = handle.update(cx, |_, window, cx| close(window, cx));
