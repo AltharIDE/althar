@@ -34,7 +34,7 @@ use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
-    control::{Pointer, edge, focus_handle, shadows},
+    control::{Pointer, eased, edge, focus_handle, shadows},
     css::{Module, State, el},
     fonts::Family,
     forced::{self, Kind},
@@ -1363,6 +1363,13 @@ impl RenderOnce for MenuSegments {
             let forced = forced::take(Kind::new("div").role("menuitemradio"));
             let pointer = Pointer::read(&id, &focus, forced, window, cx);
             let highlighted = focus.is_focused(window) || forced.focus;
+            let (ground, ink) = match (checked, highlighted || pointer.hovered || pointer.held) {
+                (true, _) => (colour(theme.segment_on), theme.t_1),
+                (false, true) => (colour(theme.pressed_paper), theme.t_1),
+                (false, false) => (gpui_kit::transparent_black(), theme.t_3),
+            };
+            let ground = eased((id.clone(), "ground"), ground, window, cx);
+            let ink = eased((id.clone(), "ink"), colour(ink), window, cx);
             let mut segment = div()
                 .id(id.clone())
                 .role(Role::MenuItemRadio)
@@ -1386,26 +1393,24 @@ impl RenderOnce for MenuSegments {
                 .rounded(px(6.))
                 .text_size(px(11.5))
                 .whitespace_nowrap()
+                // `.option`'s `transition: background, color` over `--fast`: its ground and its words ease to what
+                // its state makes them, as a Segmented's option's do.
+                .bg(ground)
+                .text_color(ink)
                 .map(
                     |segment| match (checked, highlighted || pointer.hovered, pointer.held) {
-                        (true, _, _) => segment
-                            .bg(colour(theme.segment_on))
-                            .text_color(colour(theme.t_1))
-                            .font_weight(gpui_kit::FontWeight(550.))
-                            .shadow({
-                                let mut lift = shadows(theme.lift);
-                                if pointer.focus_visible && highlighted {
-                                    lift.push(edge(1.5, colour(theme.signal)));
-                                }
-                                lift
-                            }),
+                        (true, _, _) => segment.font_weight(gpui_kit::FontWeight(550.)).shadow({
+                            let mut lift = shadows(theme.lift);
+                            if pointer.focus_visible && highlighted {
+                                lift.push(edge(1.5, colour(theme.signal)));
+                            }
+                            lift
+                        }),
                         (false, _, true) | (false, true, _) => segment
-                            .bg(colour(theme.pressed_paper))
-                            .text_color(colour(theme.t_1))
                             .when(pointer.focus_visible && highlighted, |segment| {
                                 segment.shadow(vec![edge(1.5, colour(theme.signal))])
                             }),
-                        (false, false, false) => segment.text_color(colour(theme.t_3)),
+                        (false, false, false) => segment,
                     },
                 )
                 .child(option.label.clone());
