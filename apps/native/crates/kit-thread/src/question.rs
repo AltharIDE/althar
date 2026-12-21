@@ -33,10 +33,11 @@ use althar_words::{types::QuestionText, words};
 use gpui_kit::{
     App, ElementId, Entity, FocusHandle, Focusable as _, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Subscription, Window, accesskit,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
+    px,
 };
 use serde::{Deserialize, Serialize};
 
@@ -663,8 +664,10 @@ impl RenderOnce for Question {
             if part.options.is_empty() {
                 let change = change.clone();
                 let part_now = part.clone();
+                // `.words` is the field's own class on the web; the kit's Field isn't the engine's, so it is given its
+                // height and its type's size, as the module has them
                 block = block.child(
-                    el(&STYLES, "words").element(
+                    El::new().element(
                         Field::new(named(&id, format!("words-{i}")))
                             .props(FieldProps {
                                 placeholder: Some(t.words_field.to_owned()),
@@ -681,7 +684,9 @@ impl RenderOnce for Question {
                                     &|draft: &mut Draft| draft.words = value.clone(),
                                     cx,
                                 )
-                            }),
+                            })
+                            .h(px(36.))
+                            .text_size(px(13.)),
                     ),
                 );
             } else {
@@ -1282,7 +1287,7 @@ mod tests {
     mod window {
         use std::cell::RefCell;
 
-        use gpui_kit::{AnyElement, Styled as _, VisualTestContext, px};
+        use gpui_kit::{AnyElement, VisualTestContext};
 
         use super::*;
         use crate::harness::{

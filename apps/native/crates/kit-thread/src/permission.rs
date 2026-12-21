@@ -1523,7 +1523,8 @@ impl RenderOnce for Allowed {
                         el(&STYLES, "allowedBy").tag("span"),
                         |by, part| match part {
                             Part::Words(words) => by.text(words.into_owned()),
-                            Part::Item(item) => by.element(item),
+                            // the lead's model and why, in the line with the words around them
+                            Part::Item(item) => by.inline(item),
                         },
                     ),
                 _ => el(&STYLES, "allowedBy")
@@ -1531,20 +1532,7 @@ impl RenderOnce for Allowed {
                     .text(it.rule.clone().unwrap_or_default()),
             };
             let cmd = el(&STYLES, "allowedCmd").tag("code").text(it.cmd.clone());
-            li = match it.step {
-                // the step spans both rows (`grid-row: span 2`), which the engine doesn't place: the command and who
-                // said yes are a column beside it
-                Some(_) => li.child(
-                    El::new()
-                        .style("display", "flex")
-                        .style("flex-direction", "column")
-                        .style("gap", "1px")
-                        .style("min-width", "0")
-                        .child(cmd)
-                        .child(by),
-                ),
-                None => li.child(cmd).child(by),
-            };
+            li = li.child(cmd).child(by);
             list = list.child(li);
         }
         let mut disclosure =
