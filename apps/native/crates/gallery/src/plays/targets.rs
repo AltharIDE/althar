@@ -188,24 +188,44 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
         }
         Within::Nothing => false,
     });
+    // Whether the CSS engine's element `at` is where the query looks.
+    let dom_here = |at: usize| {
+        let element = &page.dom[at];
+        match within {
+            Within::All => true,
+            Within::Layer(layer) => element.layer == layer,
+            Within::Node(outer) => page.node(outer).is_some_and(|node| {
+                node.layer == element.layer && inside(node.bounds, element.bounds)
+            }),
+            Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
+            Within::Nothing => false,
+        }
+    };
     if let By::Selector(selector) = &target.by {
         let selector = super::selectors::Selector::read(selector)?;
         return Ok((0..page.dom.len())
-            .filter(|&at| {
-                let element = &page.dom[at];
-                let here = match within {
-                    Within::All => true,
-                    Within::Layer(layer) => element.layer == layer,
-                    Within::Node(outer) => page.node(outer).is_some_and(|node| {
-                        node.layer == element.layer && inside(node.bounds, element.bounds)
-                    }),
-                    Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
-                    Within::Nothing => false,
-                };
-                here && selector.matches(&page.dom, at)
-            })
+            .filter(|&at| dom_here(at) && selector.matches(&page.dom, at))
             .map(|at| Element::Dom(dom_at(page, at)))
             .collect());
+    }
+    // `getByTitle`: a node's tooltip, or the `title` an element of the CSS engine's was drawn with (which shows the
+    // browser's tooltip on the web, and has no node of its own).
+    if let By::Title(text) = &target.by {
+        let nodes: Vec<&super::page::Node> = nodes
+            .clone()
+            .filter(|node| node.tooltip.as_ref().is_some_and(|said| text.matches(said)))
+            .collect();
+        let titled = (0..page.dom.len()).filter(|&at| {
+            dom_here(at)
+                && page.dom[at]
+                    .attrs
+                    .iter()
+                    .any(|(name, value)| name.as_ref() == "title" && text.matches(value))
+                && !nodes.iter().any(|node| node.bounds == page.dom[at].bounds)
+        });
+        let mut found: Vec<Element> = nodes.iter().map(|node| Element::Node(node.id)).collect();
+        found.extend(titled.map(|at| Element::Dom(dom_at(page, at))));
+        return Ok(found);
     }
     let matching = |text: &Text, of: &dyn Fn(&super::page::Node) -> Option<String>| {
         nodes
@@ -238,7 +258,6 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             (!node.name.is_empty() && !named_by_content(node.role)).then(|| node.name.clone())
         }),
         By::Placeholder(text) => matching(text, &|node| node.placeholder.clone()),
-        By::Title(text) => matching(text, &|node| node.tooltip.clone()),
         By::DisplayValue(text) => matching(text, &|node| node.value.clone()),
         By::AltText(text) => matching(text, &|node| {
             (node.role == Some("img")).then(|| node.name.clone())
@@ -249,7 +268,13 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
                     .into(),
             );
         }
-        By::Ref(_) | By::Focused | By::Root | By::Body | By::Closest { .. } | By::Selector(_) => {
+        By::Ref(_)
+        | By::Focused
+        | By::Root
+        | By::Body
+        | By::Closest { .. }
+        | By::Selector(_)
+        | By::Title(_) => {
             unreachable!("found without a query")
         }
     })
@@ -573,6 +598,28 @@ mod tests {
             lines: 0..0,
             visible: true,
         }
+    }
+
+    /// `getByTitle` finds an element with no node by the `title` the CSS engine drew it with, as the web finds
+    /// what shows the browser's tooltip.
+    #[test]
+    fn a_title_is_found_on_an_element_with_no_node() {
+        let mut page = Page::default();
+        let mut path = element("span", Bounds::default(), None);
+        path.attrs = vec![("title".into(), "docs/releases/notes.md".into())];
+        page.dom = vec![element("div", Bounds::default(), None), path];
+        let target = crate::plays::script::Target::read(&serde_json::json!({
+            "title": "docs/releases/notes.md"
+        }))
+        .unwrap();
+        let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
+        assert_eq!(
+            found,
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "span.".into(),
+                nth: 0
+            })))
+        );
     }
 
     /// A scroller 100 wide holding a row 250 wide, laid out whole: what it holds runs 250 from its left.
