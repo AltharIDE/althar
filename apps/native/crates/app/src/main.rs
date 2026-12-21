@@ -7,44 +7,89 @@
 //! read their selectors and draw. A press goes back the other way: it shows in the store at once, its command goes on
 //! the connection, and the store holds it until the change that names its command arrives.
 
+// The app runs where the runtime's host does: on Unix for now. Windows starts the runtime as libuv would
+// (althar_shell::runtime::launch), but the host's window connections are Unix socket pairs, not yet ported; the parts
+// that build there are checked there all the same.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 mod control;
+mod dock;
+mod edge;
 mod executor;
+mod heard;
+#[cfg(unix)]
 mod here;
 #[cfg(feature = "test-hooks")]
 mod hooks;
-#[cfg(unix)]
+mod hotkey;
 mod instance;
+mod link_drafts;
+mod menus;
 mod places;
 #[cfg(unix)]
+mod quitting;
+#[cfg(unix)]
 mod signals;
+mod tray;
+mod zoom;
 
+#[cfg(unix)]
 use std::cell::{Cell, RefCell};
+#[cfg(unix)]
 use std::rc::Rc;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Instant;
 
+#[cfg(unix)]
 use althar_client::{HERE, Workspaces};
+#[cfg(unix)]
+use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+#[cfg(unix)]
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
+#[cfg(unix)]
 use althar_shell::preferences::read_app_preferences;
-use althar_shell::quit::{LastClosed, last_closed_does};
+#[cfg(unix)]
+use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
+#[cfg(unix)]
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
-use althar_shell::services::{Services, ServicesOptions};
+#[cfg(unix)]
+use althar_shell::services::{Services, ServicesOptions, packaged};
+#[cfg(unix)]
+use althar_shell::windows::{OPENS_AT, SMALLEST};
+#[cfg(unix)]
+use althar_window::navigation::place::{At, Place};
+#[cfg(unix)]
 use althar_window::state::{self, Saved};
+#[cfg(unix)]
 use althar_window::views::{Ask, Frame, WindowView};
+#[cfg(unix)]
 use althar_words::words;
+#[cfg(unix)]
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
 
+#[cfg(unix)]
+use edge::{Edge, EdgeDoes};
+#[cfg(unix)]
+use heard::{Told, WindowHooks};
+#[cfg(unix)]
 use here::Here;
+#[cfg(unix)]
+use menus::MenuDoes;
+#[cfg(unix)]
 use places::Places;
+#[cfg(unix)]
+use quitting::{AppQuit, QuitTold};
 
+#[cfg(unix)]
 fn main() {
     let started = Instant::now();
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
-    #[cfg(unix)]
     let launches = match instance::claim(
         &places.window,
         &std::env::args().skip(1).collect::<Vec<_>>(),
@@ -60,14 +105,29 @@ fn main() {
     let preferences = read_app_preferences(&places.profile);
     // What Electron's main starts before its runtime: main.log, crash reports, usage data, attention, updates and Report
     // a problem (`althar_shell::services`).
-    let services = Services::start(ServicesOptions::here(
-        started,
-        env!("CARGO_PKG_VERSION"),
-        Arc::new(|| Places::here().profile),
-        places.logs.clone(),
-        places.window.clone(),
-        cfg!(feature = "test-hooks"),
-    ));
+    // What the services need of the window: what is in front, a notification clicked, what waits.
+    let (told, telling) = async_channel::unbounded();
+    let window_hooks = Arc::new(WindowHooks::new(told));
+    let services = Services::start(ServicesOptions {
+        hooks: Some(window_hooks.clone()),
+        ..ServicesOptions::here(
+            started,
+            env!("CARGO_PKG_VERSION"),
+            Arc::new(|| Places::here().profile),
+            places.logs.clone(),
+            places.window.clone(),
+            cfg!(feature = "test-hooks"),
+        )
+    });
+    // Links to Althar (`althar://`), held until the window is open: the one it started on, a second launch's, and on a
+    // Mac those the system hands over (as it may before the app is ready).
+    let argv = std::env::args().collect::<Vec<_>>();
+    let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
+    let links = Rc::new(RefCell::new(HeldLinks::new(
+        SystemLinks,
+        &argv,
+        althar_shell::attention::notify::platform(),
+    )));
     // Read again for each launch, as Electron's main reads the folder chosen for tasks again each time it starts one.
     let options = move || {
         let places = Places::here();
@@ -124,7 +184,38 @@ fn main() {
         .expect("a thread for the runtime's events");
 
     let window_folder = places.window.clone();
-    gpui_kit::application().run(move |cx: &mut App| {
+    // Closing the last window does what the shell decides (`Shell::closed`: the tray, keeping on, or quitting once the
+    // runtime has stopped), never GPUI's own quitting off a Mac.
+    let application = gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit);
+    // Quitting as Electron's main quits (althar_shell::quit): it asks while work runs, says once that Althar went to
+    // the tray, and keeps the person's choice; what it asks of the window comes on `quit_telling`.
+    let in_tray = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (quit_told, quit_telling) = async_channel::unbounded();
+    let app_quit = Arc::new(AppQuit::new(
+        services.clone(),
+        runtime.clone(),
+        in_tray.clone(),
+        quit_told,
+    ));
+    let quit_testing = QuitTesting::from_env(cfg!(feature = "test-hooks"));
+    let quit_state = Quitting::new(
+        app_quit.clone(),
+        services.preferences().clone(),
+        services.log().clone(),
+        quit_testing,
+    );
+    let (opened_url, opened_urls) = async_channel::unbounded::<String>();
+    application.on_open_urls(move |urls| {
+        for url in urls {
+            let _ = opened_url.send_blocking(url);
+        }
+    });
+    // A click on the Dock's icon with no window open opens one, as Electron's `activate` does (a Mac only).
+    let (reopened, reopens) = async_channel::unbounded::<()>();
+    application.on_reopen(move |_| {
+        let _ = reopened.try_send(());
+    });
+    application.run(move |cx: &mut App| {
         gpui_kit::base::init(cx);
         althar_window::views::init(cx);
         let workspaces = Workspaces::new();
@@ -133,11 +224,73 @@ fn main() {
             workspaces,
             window: RefCell::new(None),
             quitting: Cell::new(false),
-            keeping_on: preferences.keep_working_on_close,
             services,
+            quit_state,
+            app_quit,
+            quit_testing,
+            waiting_ask: RefCell::new(None),
+            zoom: Rc::new(Cell::new(1.0)),
             saved: state::open(&window_folder).saved,
+            edge: RefCell::new(None),
+            links,
+            window_hooks,
+            _hotkey: RefCell::new(None),
         });
-        shell.open_window(cx);
+        menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
+        *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(told) = quit_telling.recv().await {
+                    cx.update(|cx| shell.quit_told(told, cx));
+                }
+            })
+            .detach();
+        }
+        shell.hold_stop_key(cx);
+        shell.show_dock_icon(cx);
+        // Opened by the system at login, Althar starts in the background with no window: the runtime and its
+        // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
+        if background {
+            shell.services.launch().first_screen();
+            let held = shell.links.borrow_mut().windows_open();
+            for does in held {
+                shell.link_does(does, cx);
+            }
+        } else {
+            shell.open_window(cx);
+        }
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(told) = telling.recv().await {
+                    cx.update(|cx| shell.told(told, cx));
+                }
+            })
+            .detach();
+        }
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while reopens.recv().await.is_ok() {
+                    cx.update(|cx| {
+                        if shell.window.borrow().is_none() && !shell.quitting.get() {
+                            shell.open_window(cx);
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(url) = opened_urls.recv().await {
+                    cx.update(|cx| shell.linked(Some(&url), cx));
+                }
+            })
+            .detach();
+        }
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -157,7 +310,6 @@ fn main() {
             })
             .detach();
         }
-        #[cfg(unix)]
         if let Some(launches) = launches {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -175,32 +327,173 @@ fn main() {
 }
 
 /// The app's own state: the workspaces, this computer's among them, and the window.
+#[cfg(unix)]
 struct Shell {
     here: Rc<Here>,
     workspaces: Rc<Workspaces>,
     window: RefCell<Option<(AnyWindowHandle, Entity<WindowView>)>>,
     /// Quitting: the runtime is stopping, and the app quits once it has.
     quitting: Cell<bool>,
-    /// The person chose to keep Althar working with its windows closed (`keepWorkingOnClose`).
-    keeping_on: bool,
     services: Arc<Services>,
+    /// Quitting, as the shell decides it.
+    quit_state: Quitting,
+    app_quit: Arc<AppQuit>,
+    quit_testing: QuitTesting,
+    /// The zoom every window is drawn at, 1 being 100%.
+    zoom: Rc<Cell<f32>>,
+    /// Quit's question, waiting for the window it is asked in to open.
+    waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
     saved: Saved,
+    /// Where Althar shows while the person is in another app: its mark in the tray, and its sheet.
+    edge: RefCell<Option<Rc<Edge>>>,
+    /// Links to Althar, held until the window is open.
+    links: Rc<RefCell<HeldLinks<SystemLinks>>>,
+    /// What the services read of the window, kept as the window's thread says it.
+    window_hooks: Arc<WindowHooks>,
+    /// Cmd/Ctrl+Shift+Esc, held from anywhere on the computer.
+    _hotkey: RefCell<Option<hotkey::Held>>,
 }
 
+/// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
+/// installed; on Windows a packaged Althar names itself the opener as it starts, in the person's registry classes
+/// (`althar_shell::links::RegistryLinks`), as Electron's does for an install from before its installer named it.
+#[cfg(unix)]
+struct SystemLinks;
+
+#[cfg(unix)]
+impl LinkApp for SystemLinks {
+    fn is_packaged(&self) -> bool {
+        packaged()
+    }
+    #[cfg(windows)]
+    fn is_default_protocol_client(&self, protocol: &str) -> bool {
+        althar_shell::links::RegistryLinks {
+            packaged: packaged(),
+        }
+        .is_default_protocol_client(protocol)
+    }
+    #[cfg(windows)]
+    fn set_as_default_protocol_client(&self, protocol: &str) -> bool {
+        althar_shell::links::RegistryLinks {
+            packaged: packaged(),
+        }
+        .set_as_default_protocol_client(protocol)
+    }
+    // Asked only of a packaged app on Windows (`claims_scheme`).
+    #[cfg(not(windows))]
+    fn is_default_protocol_client(&self, _protocol: &str) -> bool {
+        true
+    }
+    #[cfg(not(windows))]
+    fn set_as_default_protocol_client(&self, _protocol: &str) -> bool {
+        false
+    }
+}
+
+/// The shell, as the menus and the edge reach it.
+#[cfg(unix)]
+struct Act(Rc<Shell>);
+
+#[cfg(unix)]
+impl MenuDoes for Act {
+    fn quit(&self, cx: &mut App) {
+        self.0.ask_quit(cx);
+    }
+    fn check_for_updates(&self, _cx: &mut App) {
+        let services = self.0.services.clone();
+        let _ = std::thread::Builder::new()
+            .name("althar-update-check".into())
+            .spawn(move || {
+                services.updates().check_now(env!("CARGO_PKG_VERSION"));
+            });
+    }
+    fn bring_forward(&self, cx: &mut App) {
+        self.0.forward(cx);
+    }
+    fn zoom(&self, change: zoom::Zoom, cx: &mut App) {
+        let shell = &self.0;
+        shell.zoom.set(zoom::zoomed(shell.zoom.get(), change));
+        let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+        if let Some(window) = window {
+            let _ = window.update(cx, |_, window, _| window.refresh());
+        }
+    }
+    fn in_front(&self, cx: &App) -> Option<AnyWindowHandle> {
+        cx.active_window()
+            .or_else(|| self.0.window.borrow().as_ref().map(|(window, _)| *window))
+    }
+}
+
+#[cfg(unix)]
+impl EdgeDoes for Act {
+    fn bring_forward(&self, cx: &mut App) {
+        self.0.forward(cx);
+    }
+    fn quit(&self, cx: &mut App) {
+        self.0.ask_quit(cx);
+    }
+}
+
+#[cfg(unix)]
 impl Shell {
+    /// The person asked to quit (the menu, the tray): asked first while work runs (althar_shell::quit), unless the
+    /// tests quit without asking.
+    fn ask_quit(self: &Rc<Shell>, cx: &mut App) {
+        if self.quitting.get() {
+            return;
+        }
+        if self.quit_testing.without_asking {
+            self.quit(cx);
+        } else {
+            self.quit_state.ask();
+        }
+    }
+
+    /// What quitting asked of the window's thread.
+    fn quit_told(self: &Rc<Shell>, told: QuitTold, cx: &mut App) {
+        match told {
+            QuitTold::Ask(asked, answered) => {
+                self.forward(cx);
+                let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+                match window {
+                    Some(window) => ask_quit_in(window, &asked, answered, cx),
+                    // The window comes forward opened anew: the question waits for it.
+                    None => *self.waiting_ask.borrow_mut() = Some((asked, answered)),
+                }
+            }
+            QuitTold::BringForward => self.forward(cx),
+            QuitTold::CloseWindows => {
+                let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+                if let Some(window) = window {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+            QuitTold::Quit => self.quit(cx),
+        }
+    }
+
     fn open_window(self: &Rc<Shell>, cx: &mut App) {
-        let bounds = window_size().map(|(width, height)| {
-            WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx))
-        });
+        // 1280×840, centred, never smaller than 880×600, as Electron's opens (althar_shell::windows).
+        let (width, height) = window_size().unwrap_or(OPENS_AT);
+        let bounds =
+            WindowBounds::Windowed(Bounds::centered(None, size(px(width), px(height)), cx));
         let options = WindowOptions {
-            window_bounds: bounds,
+            window_bounds: Some(bounds),
+            window_min_size: Some(size(px(SMALLEST.0), px(SMALLEST.1))),
             titlebar: Some(TitlebarOptions {
                 title: Some(words().kit.chrome.project_tabs.althar.into()),
                 ..Default::default()
             }),
             app_id: Some("althar".into()),
+            // The system's frame, everywhere: Electron's window is frameless off a Mac, its own strip drawing the
+            // buttons in the desktop's manner (althar_shell::windows::desktop decides how), but the kit's WindowButtons
+            // and TitleBar aren't ported, and a frameless window without them couldn't be moved or closed. On a Mac
+            // the standard title bar stays for the same reason, where Electron insets its traffic lights.
+            window_decorations: Some(gpui_kit::WindowDecorations::Server),
+            // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
+            icon: window_icon(),
             ..Default::default()
         };
         let shell = self.clone();
@@ -208,9 +501,13 @@ impl Shell {
             window.on_next_frame(|_, _| println!("first frame"));
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
+            let zoom = shell.zoom.clone();
             let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
             let services = shell.services.clone();
             let asked = shell.clone();
+            // Which workspace is in front, for attention: this computer's while the window is active.
+            let hooks = shell.window_hooks.clone();
+            hooks.focused(Some(ATTENTION_HERE.to_owned()));
             view.update(cx, |view, _| {
                 // The runtime's background work and the first look for updates wait for it.
                 view.on_first_screen(move |_| services.first_screen());
@@ -218,15 +515,43 @@ impl Shell {
             });
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
-            cx.new(|_| Frame::new(HERE, view))
+            let frame = cx.new(|cx| {
+                cx.observe_window_activation(window, move |_: &mut Frame, window, _| {
+                    hooks.focused(window.is_window_active().then(|| ATTENTION_HERE.to_owned()));
+                })
+                .detach();
+                Frame::new(HERE, view)
+            });
+            // Drawn at the zoom the person chose (zoom.rs).
+            cx.new(|_| zoom::Zoomed::new(frame, zoom))
         });
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Ok((window, frame)) = opening.await {
-                let view = cx.update(|cx| frame.read(cx).shown().clone());
+            let opened = opening.await;
+            if let Err(error) = &opened {
+                eprintln!("Althar's window didn't open: {error}");
+            }
+            if let Ok((window, frame)) = opened {
+                let view = cx.update(|cx| frame.read(cx).frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
+                shell
+                    .app_quit
+                    .windows
+                    .store(1, std::sync::atomic::Ordering::SeqCst);
+                // Quit's question, if it waited for this window, is asked in it now.
+                let waiting = shell.waiting_ask.borrow_mut().take();
+                if let Some((asked, answered)) = waiting {
+                    cx.update(|cx| ask_quit_in(window, &asked, answered, cx));
+                }
+                // Links held until there was a window go to it now.
+                let held = shell.links.borrow_mut().windows_open();
+                cx.update(|cx| {
+                    for does in held {
+                        shell.link_does(does, cx);
+                    }
+                });
                 #[cfg(feature = "test-hooks")]
-                cx.update(|cx| hooks::start(window, view, cx));
+                cx.update(|cx| hooks::start(window, view, shell.edge.borrow().clone(), cx));
                 #[cfg(not(feature = "test-hooks"))]
                 let _ = (cx, view);
             }
@@ -244,9 +569,151 @@ impl Shell {
         }
     }
 
-    /// Althar was opened again while open: its window comes forward, opened again where it was closed. A link it was
-    /// opened with goes where it names once links are heard (wave 4).
-    fn launched_again(self: &Rc<Shell>, _arguments: Vec<String>, cx: &mut App) {
+    /// Althar was opened again while open, as Electron's `second-instance`: a link among its arguments goes where it
+    /// names, and with none the window comes forward.
+    fn launched_again(self: &Rc<Shell>, arguments: Vec<String>, cx: &mut App) {
+        self.linked(link_among(&arguments), cx);
+    }
+
+    /// A link to Althar was handed over, or a launch with none: done now where the window is open, else once it is.
+    fn linked(self: &Rc<Shell>, url: Option<&str>, cx: &mut App) {
+        let does = self.links.borrow_mut().handed(url);
+        if let Some(does) = does {
+            self.link_does(does, cx);
+        }
+    }
+
+    /// What a link does, the window open: it comes forward, and a draft link's project is found and its task drafted
+    /// in its composer (Electron's `althar:draft-link`, link_drafts.rs). Any other link, or none, brings the window
+    /// forward as it was.
+    fn link_does(self: &Rc<Shell>, does: LinkDoes, cx: &mut App) {
+        self.forward(cx);
+        let LinkDoes::Open(link) = does else {
+            return;
+        };
+        let (project, text) = match link {
+            DraftLink::Draft { project, text } => (project, text),
+            DraftLink::Refused { why } => {
+                self.services.log().info(
+                    "A link to Althar couldn't be followed",
+                    &[("why", format!("{why:?}").into())],
+                );
+                return;
+            }
+        };
+        let Some(workspace) = self.workspaces.workspace(HERE) else {
+            return;
+        };
+        let finding = workspace
+            .calls()
+            .call::<althar_contract::calls::FindProjects>(althar_contract::FindProjectsPayload {
+                named: project,
+                extra: Default::default(),
+            });
+        let shell = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let found = finding.await;
+            cx.update(|cx| shell.link_found(found.ok(), &text, cx));
+        })
+        .detach();
+    }
+
+    /// What the workspace found for a draft link: one project, and its task is drafted in its composer and the project
+    /// opens (link_drafts.rs).
+    fn link_found(self: &Rc<Shell>, found: Option<Vec<String>>, text: &str, cx: &mut App) {
+        let followed = found.map(link_drafts::followed);
+        let Some(link_drafts::Followed::Drafted(project_id)) = followed else {
+            self.services.log().info(
+                "A link's project isn't one here, or is several",
+                &[("found", format!("{followed:?}").into())],
+            );
+            return;
+        };
+        let Some(workspace) = self.workspaces.workspace(HERE) else {
+            return;
+        };
+        let scope = althar_window::model::Scope::new(workspace.runtime().clone(), || {});
+        let drafts = althar_window::shared::composer::drafts::Drafts::new(&self.saved, &scope);
+        link_drafts::draft_in(&drafts, &project_id, text);
+        // Written now, for the project's composer to read as it opens.
+        drafts.write();
+        if let Some((_, view)) = self.window.borrow().as_ref() {
+            view.update(cx, |view, cx| view.go(Place::project(project_id), cx));
+        }
+    }
+
+    /// What the services told the window's thread.
+    fn told(self: &Rc<Shell>, told: Told, cx: &mut App) {
+        match told {
+            // A notification clicked opens its thread in this computer's window, brought forward (Electron's
+            // `forwardTelling(althar:open-thread)`). Only this computer's workspace has a window yet.
+            Told::OpenThread {
+                workspace,
+                thread_id,
+            } if workspace == ATTENTION_HERE => {
+                self.forward(cx);
+                if let Some((_, view)) = self.window.borrow().as_ref() {
+                    view.update(cx, |view, cx| {
+                        view.go(
+                            Place {
+                                workspace: HERE.to_owned(),
+                                at: At::Thread { thread_id },
+                            },
+                            cx,
+                        )
+                    });
+                }
+            }
+            Told::OpenThread { .. } => {}
+            Told::Waiting(count) => {
+                // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
+                dock::badge(althar_shell::attention::notify::dock_count(
+                    count,
+                    &self.services.preferences().now(),
+                ));
+                if let Some(edge) = self.edge.borrow().clone() {
+                    edge.waiting(count, cx);
+                }
+            }
+        }
+    }
+
+    /// Shows the icon the person chose on the Dock (a Mac's), and Cobalt once a season's icon is over (dock.rs).
+    fn show_dock_icon(self: &Rc<Shell>, cx: &mut App) {
+        if !althar_shell::system::icons::has_dock() {
+            return;
+        }
+        let now = jiff::Timestamp::now();
+        let icon = althar_shell::system::icons::read_app_icon(&Places::here().profile, now);
+        dock::show_icon(icon);
+        if let Some(wait) = dock::until_it_ends(icon, now) {
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(wait).await;
+                dock::show_icon(dock::after_season(icon, jiff::Timestamp::now()));
+            })
+            .detach();
+        }
+    }
+
+    /// Holds Cmd/Ctrl+Shift+Esc from anywhere: it stops an agent using the computer (hotkey.rs).
+    fn hold_stop_key(self: &Rc<Shell>, cx: &mut App) {
+        let (pressed, presses) = async_channel::unbounded();
+        let log = self.services.log().clone();
+        *self._hotkey.borrow_mut() = hotkey::hold(pressed, |why| {
+            log.warn(&format!("Cmd/Ctrl+Shift+Esc isn't held: {why}"), &[]);
+        });
+        let log = self.services.log().clone();
+        cx.spawn(async move |_: &mut AsyncApp| {
+            while presses.recv().await.is_ok() {
+                // Computer use isn't started by the native shell yet: there is nothing to stop.
+                log.info("Cmd/Ctrl+Shift+Esc: no computer use to stop", &[]);
+            }
+        })
+        .detach();
+    }
+
+    /// Brings Althar's window forward from wherever the person is, opened again where it was closed.
+    fn forward(self: &Rc<Shell>, cx: &mut App) {
         if self.quitting.get() {
             return;
         }
@@ -262,16 +729,38 @@ impl Shell {
         cx.activate(true);
     }
 
-    /// A window closed: the last one does as closing it does in Electron's main (`lastClosedDoes`). Off a Mac it quits,
-    /// unless the person keeps Althar working in the background, or, once the edge is drawn, it stays in the tray
-    /// (wave 4). Quitting asks first while work runs once Quit's question is drawn (`althar_shell::quit`).
+    /// A window closed: the last one does as closing it does in Electron's main (`althar_shell::quit`): on a Mac
+    /// nothing; elsewhere it stays in the tray where its mark is, saying so the first time, carries on where the person
+    /// keeps Althar working in the background, and otherwise quits, asking first while work runs.
     fn closed(self: &Rc<Shell>, cx: &mut App) {
-        if !cx.windows().is_empty() || self.quitting.get() {
+        // Althar's window still open: what closed was another (the tray's sheet).
+        let open = self.window.borrow().as_ref().is_some_and(|(window, _)| {
+            cx.windows()
+                .iter()
+                .any(|one| one.window_id() == window.window_id())
+        });
+        if open || self.quitting.get() {
             return;
         }
         *self.window.borrow_mut() = None;
-        let tray = false;
-        match last_closed_does(cfg!(target_os = "macos"), tray, self.keeping_on) {
+        self.window_hooks.focused(None);
+        // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
+        self.services.launch().first_screen();
+        self.app_quit
+            .windows
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        if !self.quit_testing.without_asking {
+            self.quit_state.last_closed();
+            return;
+        }
+        // The tests' quiet quitting: as a person's, with nothing asked or said.
+        let tray = self
+            .edge
+            .borrow()
+            .as_ref()
+            .is_some_and(|edge| edge.in_tray());
+        let keeping_on = self.services.preferences().now().keep_working_on_close;
+        match last_closed_does(cfg!(target_os = "macos"), tray, keeping_on) {
             LastClosed::Quit => self.quit(cx),
             LastClosed::Stay | LastClosed::Tray => {}
         }
@@ -285,6 +774,9 @@ impl Shell {
         if self.quitting.replace(true) {
             return;
         }
+        self.app_quit
+            .quitting
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.here.close();
         let runtime = self.here.runtime().clone();
         let (stopped, waited) = async_channel::bounded(1);
@@ -316,6 +808,59 @@ impl Shell {
 /// else the first of the system's languages there are words for (`althar_shell::preferences::language`). A build with
 /// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
 /// pseudo-locale, so one asked for is the system's.
+/// Quit's question and where its answer goes.
+#[cfg(unix)]
+type WaitingAsk = (
+    althar_shell::quit::QuitQuestion,
+    Box<dyn FnOnce(QuitAnswer) + Send>,
+);
+
+/// Asks Quit's question in `window`, its answer to `answered` once; a window that can't ask is a Cancel.
+#[cfg(unix)]
+fn ask_quit_in(
+    window: AnyWindowHandle,
+    asked: &althar_shell::quit::QuitQuestion,
+    answered: Box<dyn FnOnce(QuitAnswer) + Send>,
+    cx: &mut App,
+) {
+    let (title, detail, answers) = quitting::question(asked);
+    // Cancel is the prompt's cancel, which Escape takes, as the kit's dialog closes on it.
+    let labels = answers
+        .iter()
+        .map(|(label, answer)| match answer {
+            QuitAnswer::Cancel => gpui_kit::PromptButton::cancel(label.clone()),
+            _ => gpui_kit::PromptButton::new(label.clone()),
+        })
+        .collect::<Vec<_>>();
+    let prompt = window.update(cx, |_, window, cx| {
+        window.prompt(
+            gpui_kit::PromptLevel::Warning,
+            &title,
+            Some(&detail),
+            &labels,
+            cx,
+        )
+    });
+    let Ok(prompt) = prompt else {
+        answered(QuitAnswer::Cancel);
+        return;
+    };
+    cx.spawn(async move |_: &mut AsyncApp| {
+        let answer = prompt
+            .await
+            .ok()
+            .and_then(|index| answers.get(index).map(|(_, answer)| *answer))
+            .unwrap_or(QuitAnswer::Cancel);
+        answered(answer);
+    })
+    .detach();
+}
+
+/// This computer's workspace, as attention names it.
+#[cfg(unix)]
+const ATTENTION_HERE: &str = "local";
+
+#[cfg(unix)]
 fn language(places: &Places) -> &'static str {
     let setting = saved_language(&places.profile);
     #[cfg(feature = "test-hooks")]
@@ -330,9 +875,47 @@ fn language(places: &Places) -> &'static str {
     )
 }
 
+/// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window
+/// with none, as Electron's main found.
+#[cfg(unix)]
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../desktop/resources/icons/cobalt.png"
+    ));
+    let (width, height, pixels) = tray::rgba(bytes)?;
+    let full = image::RgbaImage::from_raw(width, height, pixels)?;
+    Some(Arc::new(image::imageops::resize(
+        &full,
+        128,
+        128,
+        image::imageops::FilterType::Triangle,
+    )))
+}
+
 /// The window's size, where `ALTHAR_WINDOW_SIZE` says one (`1280x800`), as the specs and the budget ask.
+#[cfg(unix)]
 fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+#[cfg(unix)]
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn gives_the_window_manager_althars_icon_at_the_size_x11_takes() {
+        let icon = super::window_icon().expect("an icon");
+        assert_eq!(icon.dimensions(), (128, 128));
+    }
+}
+
+/// Off Unix the app doesn't run yet: its runtime's host isn't ported (see the top of this file).
+#[cfg(not(unix))]
+fn main() {
+    eprintln!(
+        "Althar's native app runs on macOS and Linux for now: its runtime's host isn't ported to this system yet."
+    );
+    std::process::exit(1);
 }

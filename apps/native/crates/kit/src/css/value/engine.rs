@@ -141,6 +141,9 @@ pub struct Extra {
     /// `container-type` other than `normal`, and its `container-name`.
     pub container: Option<bool>,
     pub container_name: Option<SharedString>,
+    /// Whether it is a container down the page too (`container-type: size`), for the units that are shares of a
+    /// container's height.
+    pub container_block: Option<bool>,
     pub aspect_ratio: Option<f32>,
     pub order: Option<i32>,
     /// `box-sizing: content-box`: its sizes are its content box's, its padding and border added around them.
@@ -149,6 +152,8 @@ pub struct Extra {
     /// container starts at its edge, where the scroll reaches it, rather than spilling off both.
     pub safe_align: Option<bool>,
     pub safe_justify: Option<bool>,
+    /// `writing-mode`: whether its lines read down the page and go right to left (`vertical-rl`).
+    pub vertical: Option<bool>,
 }
 
 const EASE: Easing = Easing::CubicBezier(CubicBezier::new(0.25, 0.1, 0.25, 1.));
@@ -766,14 +771,17 @@ impl Css {
                 extra.template_columns = Some(columns);
                 true
             }
-            "container-type" => set(
-                &mut extra.container,
-                match ident {
-                    Some("normal") => Some(false),
-                    Some("inline-size" | "size") => Some(true),
-                    _ => None,
-                },
-            ),
+            "container-type" => {
+                extra.container_block = Some(ident == Some("size"));
+                set(
+                    &mut extra.container,
+                    match ident {
+                        Some("normal") => Some(false),
+                        Some("inline-size" | "size") => Some(true),
+                        _ => None,
+                    },
+                )
+            }
             "container-name" => set(
                 &mut extra.container_name,
                 ident.map(|name| name.to_owned().into()),
@@ -783,6 +791,7 @@ impl Css {
                 [Term::Ident(name), Term::Slash, Term::Ident(kind)] => {
                     extra.container_name = Some(name.clone().into());
                     extra.container = Some(kind != "normal");
+                    extra.container_block = Some(kind == "size");
                     true
                 }
                 [Term::Ident(name)] => {
@@ -810,6 +819,16 @@ impl Css {
                 match ident {
                     Some("content-box") => Some(true),
                     Some("border-box") => Some(false),
+                    _ => None,
+                },
+            ),
+            // `sideways-rl` turns every letter, which is all `vertical-rl` does to the Latin the kit sets. Lines
+            // that go left to right (`vertical-lr`) aren't drawn.
+            "writing-mode" => set(
+                &mut extra.vertical,
+                match ident {
+                    Some("vertical-rl" | "sideways-rl") => Some(true),
+                    Some("horizontal-tb") => Some(false),
                     _ => None,
                 },
             ),

@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 16:43:56 +0000
+Subject: [PATCH 15/25] A corner's radius as a share of its box
+
+Style gains corner_shares: each corner's radius as a share of the box it rounds, in
+place of its length, as CSS's border-radius: 50% is. It is worked out against the box
+as it is painted (Style::corner_radii_in), where the box's size is known, for its
+background, border and shadows, and for an image's corners. A corner is a circle's, so
+the share is of the box's shorter side: CSS's own on a square box.
+---
+ gpui/src/elements/img.rs |  2 +-
+ gpui/src/style.rs        | 30 ++++++++++++++++++++++++++----
+ 2 files changed, 27 insertions(+), 5 deletions(-)
+
+diff --git a/gpui/src/elements/img.rs b/gpui/src/elements/img.rs
+index 831187c..aaa547c 100644
+--- a/gpui/src/elements/img.rs
++++ b/gpui/src/elements/img.rs
+@@ -482,7 +482,7 @@ impl Element for Img {
+                         .style
+                         .object_fit
+                         .get_bounds(bounds, data.size(layout_state.frame_index));
+-                    let corner_radii = style.corner_radii.to_pixels(window.rem_size());
++                    let corner_radii = style.corner_radii_in(bounds.size, window.rem_size());
+                     window
+                         .paint_image(
+                             bounds,
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index feb6f6d..268c57d 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -422,6 +422,12 @@ pub struct Style {
+     #[refineable]
+     pub corner_radii: Corners<AbsoluteLength>,
+ 
++    /// Each corner's radius as a share of the box it rounds, where it has one, in place of
++    /// its length in `corner_radii`: CSS's `border-radius: 50%`, worked out against the box
++    /// as it is painted ([`Style::corner_radii_in`]).
++    #[refineable]
++    pub corner_shares: Corners<Option<f32>>,
++
+     /// Box shadow of the element
+     pub box_shadow: Vec<BoxShadow>,
+ 
+@@ -902,6 +908,24 @@ impl Style {
+         }
+     }
+ 
++    /// The radius of each corner of a box of `size` with this style: its share of the box
++    /// where it has one (`corner_shares`), else its length, and none more than half the box's
++    /// shorter side. A corner here is a circle's, so a share is of the shorter side: of a
++    /// square box it is CSS's percentage, and of another it rounds the corner as far as a
++    /// circle can where CSS draws an ellipse's.
++    pub fn corner_radii_in(&self, size: Size<Pixels>, rem_size: Pixels) -> Corners<Pixels> {
++        let lengths = self.corner_radii.to_pixels(rem_size);
++        let side = size.width.min(size.height);
++        let radius = |share: Option<f32>, length: Pixels| share.map_or(length, |share| side * share);
++        Corners {
++            top_left: radius(self.corner_shares.top_left, lengths.top_left),
++            top_right: radius(self.corner_shares.top_right, lengths.top_right),
++            bottom_right: radius(self.corner_shares.bottom_right, lengths.bottom_right),
++            bottom_left: radius(self.corner_shares.bottom_left, lengths.bottom_left),
++        }
++        .clamp_radii_for_quad_size(size)
++    }
++
+     /// Paints the background of an element styled with this style.
+     pub fn paint(
+         &self,
+@@ -921,10 +945,7 @@ impl Style {
+         }
+ 
+         let rem_size = window.rem_size();
+-        let corner_radii = self
+-            .corner_radii
+-            .to_pixels(rem_size)
+-            .clamp_radii_for_quad_size(bounds.size);
++        let corner_radii = self.corner_radii_in(bounds.size, rem_size);
+ 
+         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
+ 
+@@ -1023,6 +1044,7 @@ impl Default for Style {
+             border_color: None,
+             border_style: BorderStyle::default(),
+             corner_radii: Corners::default(),
++            corner_shares: Corners::default(),
+             box_shadow: Default::default(),
+             text: TextStyleRefinement::default(),
+             mouse_cursor: None,
