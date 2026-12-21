@@ -58,14 +58,14 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
 #[cfg(unix)]
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
-use althar_window::features::workspaces::connect::{Connect, Method};
-use althar_window::features::workspaces::connect_view::ConnectWorkspace;
-use althar_window::features::workspaces::manage::Manage;
-use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 #[cfg(unix)]
 use althar_shell::services::{Services, ServicesOptions, packaged};
 #[cfg(unix)]
 use althar_shell::windows::{OPENS_AT, SMALLEST};
+use althar_window::features::workspaces::connect::{Connect, Method};
+use althar_window::features::workspaces::connect_view::ConnectWorkspace;
+use althar_window::features::workspaces::manage::Manage;
+use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 #[cfg(unix)]
 use althar_window::navigation::place::{At, Place};
 #[cfg(unix)]
@@ -80,9 +80,9 @@ use gpui_kit::{
     WindowOptions, px, size,
 };
 
-use elsewhere::Elsewhere;
 #[cfg(unix)]
 use edge::{Edge, EdgeDoes};
+use elsewhere::Elsewhere;
 #[cfg(unix)]
 use heard::{Told, WindowHooks};
 #[cfg(unix)]
@@ -594,7 +594,9 @@ impl Shell {
                     }
                 });
                 #[cfg(feature = "test-hooks")]
-                cx.update(|cx| hooks::start(window, shell.clone(), shell.edge.borrow().clone(), cx));
+                cx.update(|cx| {
+                    hooks::start(window, shell.clone(), shell.edge.borrow().clone(), cx)
+                });
                 #[cfg(not(feature = "test-hooks"))]
                 let _ = cx;
             }

@@ -81,12 +81,7 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
 }
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(
-    window: AnyWindowHandle,
-    shell: Rc<Shell>,
-    edge: Option<Rc<Edge>>,
-    cx: &mut App,
-) {
+pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
         .ok()
         .filter(|asked| !asked.is_empty())
