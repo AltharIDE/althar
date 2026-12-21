@@ -58,6 +58,11 @@ pub struct Changed {
     /// The command that caused it, named to the client that sent it.
     #[serde(default)]
     pub command: Option<String>,
+    /// What a task was renamed to by this change, and whether an agent did it (the feed's `renamedTo`, `renamedByAgent`).
+    #[serde(rename = "renamedTo", default)]
+    pub renamed_to: Option<String>,
+    #[serde(rename = "renamedByAgent", default)]
+    pub renamed_by_agent: Option<bool>,
 }
 
 /// Why a log can't go on from where the client stood (`SNAPSHOT_REASONS`): a newer workspace's other reason reads as

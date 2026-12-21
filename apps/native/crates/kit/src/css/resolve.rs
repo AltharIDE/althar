@@ -2,12 +2,15 @@
 //! selectors match it and whose conditions hold, by specificity, then by where their module stands, then in the order
 //! they are written; `!important` over the rest; the element's inline style between the two.
 //!
-//! Where a module stands is by who uses whom, as the bundle orders the web kit's CSS: base.css first, then a
-//! component's own module before the module of a component that renders it, so a class a consumer puts on a part
-//! (`<Button className={styles.action}>`) wins a tie with the part's own.
+//! Where a module stands is the order the bundle loads the web kit's CSS in ([`Sheet::rank`]): base.css first, then
+//! a component's own module before the module of a component that imports it, so a class a consumer puts on a part
+//! (`<Button className={styles.action}>`) wins a tie with the part's own, wherever the two stand in the tree.
 //!
 //! Custom properties are inherited as CSS inherits them ([`Vars`]): a value is worked out where it is declared, with
-//! the properties in reach there, and read below through `var()`, before the theme's tokens.
+//! the properties in reach there (a token of the theme's too, which a property of its name set further down doesn't
+//! change), and read below through `var()`, before the theme's tokens. One set to `initial`, in a cycle, or with a
+//! `var()` of nothing and no fallback is guaranteed-invalid: a `var()` of it takes its fallback, and a property
+//! whose `var()` can't be worked out is as if `unset`.
 //!
 //! What a set of rules comes to is kept ([`resolve`] finds it by the rules, the inline style, the custom properties
 //! above and the theme), so an element whose state hasn't changed costs its selectors and one lookup a frame.
@@ -26,7 +29,7 @@ use super::{
     select::Of,
     sheet::{self, Cmp, Condition, Declaration, Sheet, Term},
     tree::{GLOBAL, Tree},
-    value::{CURRENT, written},
+    value::{CURRENT, INVALID, TOKEN, written},
 };
 
 /// What the window is, as `@media` asks.
@@ -73,7 +76,13 @@ struct Var {
 }
 
 impl Vars {
+    /// The value of `name` in reach; `None` where nothing sets it, or it is guaranteed-invalid.
     pub fn get(&self, name: &str) -> Option<Rc<str>> {
+        self.read(name).filter(|value| &**value != INVALID)
+    }
+
+    /// The value of `name` as `var()` reads it: [`INVALID`] where it is guaranteed-invalid.
+    pub fn read(&self, name: &str) -> Option<Rc<str>> {
         let mut at = &self.0;
         while let Some(var) = at {
             if &*var.name == name {
@@ -82,6 +91,12 @@ impl Vars {
             at = &var.above;
         }
         None
+    }
+
+    /// `name` guaranteed-invalid from here down: what a `var()` of it reads is its fallback.
+    #[must_use]
+    pub fn invalid(&self, name: Rc<str>) -> Vars {
+        self.with(name, INVALID.into())
     }
 
     #[must_use]
@@ -164,16 +179,10 @@ pub fn cascade(
     starting: bool,
 ) -> Vec<Applied> {
     let own = tree.node(node);
-    let inherited = own.parent.map_or(0, |parent| tree.node(parent).scope.len());
-    let mut found: Vec<(u32, u16, u32, Applied)> = Vec::new();
-    let mut try_rules = |sheet: &'static Sheet, at: usize, rules: &[u32]| {
-        // Where the module stands: base.css first, then a module only this element brings by the order of its
-        // classes, then those of the parts above it, the outermost last.
-        let rank = match at {
-            0 => 0,
-            at if at >= inherited => 1 + (at - inherited) as u16,
-            at => 1000 + (inherited - at) as u16,
-        };
+    let mut found: Vec<(u32, (u32, u16), u32, Applied)> = Vec::new();
+    let mut try_rules = |sheet: &'static Sheet, rules: &[u32]| {
+        // Where the module stands: the order the bundle loads it in, the same wherever it is in the tree.
+        let rank = (sheet.rank, sheet.id);
         for index in rules {
             let rule = &sheet.rules[*index as usize];
             if rule.selector.pseudo != pseudo
@@ -193,14 +202,14 @@ pub fn cascade(
             ));
         }
     };
-    for (at, id) in own.scope.iter().enumerate() {
+    for id in &own.scope {
         let Some(sheet) = sheet::by_id(*id) else {
             continue;
         };
-        try_rules(sheet, at, &sheet.loose);
+        try_rules(sheet, &sheet.loose);
         for (of, class) in &own.classes {
             if of == id {
-                try_rules(sheet, at, sheet.rules_of(class));
+                try_rules(sheet, sheet.rules_of(class));
             }
         }
     }
@@ -242,11 +251,8 @@ pub fn resolve(
             .parent
             .and_then(|parent| tree.node(parent).colour),
     };
-    let mut key = Vec::with_capacity(applied.len() + 6);
-    key.push(inherited.map_or(u64::MAX, |colour| {
-        let bits = |channel: f32| u64::from(channel.to_bits());
-        bits(colour.h) ^ bits(colour.s) << 13 ^ bits(colour.l) << 26 ^ bits(colour.a) << 32
-    }));
+    let mut key = Vec::with_capacity(applied.len() + 8);
+    key.extend(colour_key(inherited));
     key.push(std::ptr::from_ref(media.theme) as u64);
     key.push(u64::from(media.viewport.0.to_bits()) << 32 | u64::from(media.viewport.1.to_bits()));
     key.push(above.hash());
@@ -309,9 +315,17 @@ fn compute(
     }
     let mut vars = above.clone();
     let mut settled: Vec<(Rc<str>, Rc<str>)> = Vec::new();
+    let mut work = Work {
+        own: &own,
+        above,
+        media,
+        reading: Vec::new(),
+        cyclic: Vec::new(),
+    };
     for (name, _) in &own {
-        if let Some(value) = custom(name, &own, above, media, &mut Vec::new()) {
-            settled.push(((*name).into(), value.into()));
+        match custom(name, &mut work) {
+            Some(value) => settled.push(((*name).into(), value.into())),
+            None => vars = vars.invalid((*name).into()),
         }
     }
     for (name, value) in &settled {
@@ -322,7 +336,7 @@ fn compute(
     let above_colour = inherited.map(written);
     let var = |name: &str| match name {
         CURRENT => above_colour.clone(),
-        _ => vars.get(name),
+        _ => vars.read(name),
     };
     let own_colour = all
         .iter()
@@ -344,7 +358,7 @@ fn compute(
     let current = own_colour.map(written).or(above_colour.clone());
     let var = |name: &str| match name {
         CURRENT => current.clone(),
-        _ => vars.get(name),
+        _ => vars.read(name),
     };
     let reading = Reading {
         theme: media.theme,
@@ -359,33 +373,60 @@ fn compute(
     (css, vars)
 }
 
-/// The value of the element's own custom property `name`, each `var()` in it of a custom property in reach put in
-/// as that property's value; a token of the theme's is left for where the value is read. `None` where it reads
-/// itself, or a property nothing sets and gives no fallback for.
-fn custom(
-    name: &str,
-    own: &[(&str, &str)],
-    above: &Vars,
-    media: &Media,
-    reading_now: &mut Vec<String>,
-) -> Option<String> {
-    if reading_now.iter().any(|other| other == name) {
-        return None;
-    }
-    let (_, value) = own.iter().find(|(other, _)| *other == name)?;
-    reading_now.push(name.to_owned());
-    let found = substitute(value, own, above, media, reading_now);
-    reading_now.pop();
-    found
+/// What the element's own custom properties are worked out with.
+struct Work<'a> {
+    /// Its own, the last declaration of each.
+    own: &'a [(&'a str, &'a str)],
+    above: &'a Vars,
+    media: &'a Media,
+    /// Those being worked out, the outermost first.
+    reading: Vec<&'a str>,
+    /// Those found in a cycle, each of which is guaranteed-invalid whatever fallbacks it gives.
+    cyclic: Vec<&'a str>,
 }
 
-fn substitute(
-    value: &str,
-    own: &[(&str, &str)],
-    above: &Vars,
-    media: &Media,
-    reading_now: &mut Vec<String>,
-) -> Option<String> {
+/// The value of the element's own custom property `name`, each `var()` in it put in as the value of the property it
+/// names (its own, or one in reach; a token of the theme's as itself, [`TOKEN`]). `None` where it is
+/// guaranteed-invalid: `initial`, in a cycle, or with a `var()` of nothing and no fallback.
+fn custom<'a>(name: &'a str, work: &mut Work<'a>) -> Option<String> {
+    if let Some(at) = work.reading.iter().position(|other| *other == name) {
+        for each in &work.reading[at..] {
+            if !work.cyclic.contains(each) {
+                work.cyclic.push(each);
+            }
+        }
+        return None;
+    }
+    let (_, value) = work.own.iter().find(|(other, _)| *other == name)?;
+    match value.trim() {
+        "initial" => return None,
+        "inherit" | "unset" | "revert" | "revert-layer" => return inherited(name, work),
+        _ => {}
+    }
+    work.reading.push(name);
+    let found = substitute(value, work);
+    work.reading.pop();
+    match work.cyclic.contains(&name) {
+        true => None,
+        false => found,
+    }
+}
+
+/// `name` as the element inherits it: its parent's value, or the theme's token of that name where nothing above sets
+/// it. `None` where it is guaranteed-invalid there.
+fn inherited(name: &str, work: &Work) -> Option<String> {
+    match work.above.read(name) {
+        Some(value) if &*value == INVALID => None,
+        Some(value) => Some(value.to_string()),
+        None => work
+            .media
+            .theme
+            .get(name)
+            .map(|_| format!("{TOKEN}({name})")),
+    }
+}
+
+fn substitute<'a>(value: &'a str, work: &mut Work<'a>) -> Option<String> {
     let Some(start) = value.find("var(") else {
         return Some(value.to_owned());
     };
@@ -411,25 +452,34 @@ fn substitute(
         Some((variable, fallback)) => (variable.trim(), Some(fallback.trim())),
         None => (inner.trim(), None),
     };
-    let put = if own.iter().any(|(other, _)| *other == variable) {
-        custom(variable, own, above, media, reading_now)
-    } else {
-        above.get(variable).map(|value| value.to_string())
+    let put = match work.own.iter().any(|(other, _)| *other == variable) {
+        true => custom(variable, work),
+        false => inherited(variable, work),
     };
     let put = match put {
         Some(put) => put,
-        // The theme's: read where the value is, as the token it is.
-        None if media.theme.get(variable).is_some() => format!("var({variable})"),
-        None => substitute(fallback?, own, above, media, reading_now)?,
+        None => substitute(fallback?, work)?,
     };
-    let rest = substitute(&value[end + 1..], own, above, media, reading_now)?;
+    let rest = substitute(&value[end + 1..], work)?;
     Some(format!("{}{put}{rest}", &value[..start]))
+}
+
+/// A colour exactly, for a key: whether there is one, and its four channels' bits.
+fn colour_key(colour: Option<gpui_kit::Hsla>) -> [u64; 3] {
+    match colour {
+        None => [0; 3],
+        Some(colour) => {
+            let bits =
+                |high: f32, low: f32| u64::from(high.to_bits()) << 32 | u64::from(low.to_bits());
+            [1, bits(colour.h, colour.s), bits(colour.l, colour.a)]
+        }
+    }
 }
 
 type Frames = Rc<Vec<(f32, Css)>>;
 
 thread_local! {
-    static FRAMES: RefCell<HashMap<[u64; 4], Frames>> = RefCell::new(HashMap::new());
+    static FRAMES: RefCell<HashMap<[u64; 7], Frames>> = RefCell::new(HashMap::new());
 }
 
 /// The frames of the `@keyframes` an `animation` of `node`'s names, each with what it declares, read with the custom
@@ -453,17 +503,15 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
             Some((sheet, found))
         })
         .next()?;
+    let [has, hs, la] = colour_key(own.colour);
     let key = [
         std::ptr::from_ref(found) as u64,
         std::ptr::from_ref(media.theme) as u64,
         u64::from(media.viewport.0.to_bits()) << 32 | u64::from(media.viewport.1.to_bits()),
-        own.vars.hash()
-            ^ own.colour.map_or(0, |colour| {
-                u64::from(colour.h.to_bits())
-                    ^ u64::from(colour.l.to_bits()) << 20
-                    ^ u64::from(colour.a.to_bits()) << 32
-                    ^ u64::from(colour.s.to_bits()) << 7
-            }),
+        own.vars.hash(),
+        has,
+        hs,
+        la,
     ];
     if let Some(frames) = FRAMES.with_borrow(|frames| frames.get(&key).cloned()) {
         return Some(frames);
@@ -471,7 +519,7 @@ pub fn keyframes(tree: &Tree, node: u32, name: &str, media: &Media) -> Option<Fr
     let current = own.colour.map(written);
     let var = |name: &str| match name {
         CURRENT => current.clone(),
-        _ => own.vars.get(name),
+        _ => own.vars.read(name),
     };
     let reading = Reading {
         theme: media.theme,
@@ -517,7 +565,7 @@ mod tests {
     use super::*;
     use crate::{
         css::{
-            Display, Len, Paint,
+            Display, Len, Paint, Track,
             select::{State, States},
             sheet::Module,
             tree::Node,
@@ -527,6 +575,9 @@ mod tests {
 
     static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
     static NOTICE: Module = Module::new("primitives/Notice/Notice.module.css");
+    static KBD: Module = Module::new("primitives/Kbd/Kbd.module.css");
+    static EDGE: Module = Module::new("home/EdgeSheet/EdgeSheet.module.css");
+    static MODELS: Module = Module::new("composer/ModelBrowser/ModelBrowser.module.css");
 
     fn light() -> Media {
         Media::desktop(tokens::Theme::light(), (900., 700.))
@@ -724,5 +775,217 @@ mod tests {
         // `.md table:not([class]) td` is a bare table's, not the kit's
         assert_eq!(padding(false), Some(Len::Px(8.)));
         assert_ne!(padding(true), Some(Len::Px(8.)));
+    }
+
+    /// A tree of the root and a line of elements, each under the last; each one's style and what it leaves below.
+    fn line_of(elements: Vec<Node>, media: &Media) -> Vec<(Rc<Css>, Vars)> {
+        let mut tree = Tree::default();
+        let mut parent = tree.add(None, root());
+        let (css, vars) = resolve(&tree, parent, None, &Vars::default(), media, false);
+        tree.settle(parent, &css, vars);
+        let mut styles = Vec::new();
+        for element in elements {
+            let above = tree.node(parent).vars.clone();
+            let node = tree.add(Some(parent), element);
+            let (css, vars) = resolve(&tree, node, None, &above, media, false);
+            tree.settle(node, &css, vars.clone());
+            styles.push((css, vars));
+            parent = node;
+        }
+        styles
+    }
+
+    fn inline(declarations: &[(&'static str, &'static str)]) -> Node {
+        let mut node = Node::new("div");
+        node.inline = declarations
+            .iter()
+            .map(|(name, value)| ((*name).into(), (*value).into()))
+            .collect();
+        node
+    }
+
+    /// `--x: initial` is the guaranteed-invalid value, whatever is set above: `var(--x, fallback)` takes the
+    /// fallback. EdgeSheet's `.ink` sets `--kbd-ink: initial`, so a Kbd in it is `var(--t-3)`, EdgeSheet's own.
+    #[test]
+    fn initial_makes_a_custom_property_invalid() {
+        let media = light();
+        let styles = line_of(
+            vec![
+                inline(&[("--kbd-ink", "#ff0000")]),
+                node("div", &EDGE, &["ink"]),
+                node("kbd", &KBD, &["kbd"]),
+            ],
+            &media,
+        );
+        let (kbd, vars) = &styles[2];
+        assert_eq!(vars.get("--kbd-ink"), None);
+        assert_eq!(kbd.colour, Some(colour(tokens::TERM_T4)));
+        assert!(kbd.unread.is_empty(), "{:?}", kbd.unread);
+    }
+
+    /// ModelBrowser's narrow rows set `--ctx-col: initial` (over `.results[data-context]`'s 48px), and their
+    /// `grid-template-columns: minmax(0, 1fr) var(--agent-col,) var(--ctx-col,) var(--effort-col,) 62px` reads it as
+    /// nothing, as its empty fallback says: one column fewer, not the declaration dropped.
+    #[test]
+    fn an_empty_fallback_puts_in_nothing() {
+        let media = light();
+        let mut tree = Tree::default();
+        let root = tree.add(None, root());
+        let (css, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+        tree.settle(root, &css, vars);
+        let row = |tree: &mut Tree, width: f32| {
+            let mut results = node("div", &MODELS, &["results"]);
+            results.attrs.push(("data-context".into(), "".into()));
+            results.container = Some((None, (width, 300.)));
+            let results = tree.add(Some(root), results);
+            let above = tree.node(root).vars.clone();
+            let (css, vars) = resolve(tree, results, None, &above, &media, false);
+            tree.settle(results, &css, vars.clone());
+            let row = tree.add(Some(results), node("div", &MODELS, &["row"]));
+            resolve(tree, row, None, &vars, &media, false).0
+        };
+        let wide = row(&mut tree, 600.);
+        assert_eq!(wide.columns.as_ref().map(Vec::len), Some(5));
+        let narrow = row(&mut tree, 500.);
+        assert_eq!(
+            narrow.columns,
+            Some(vec![
+                Track::Fr {
+                    share: 1.,
+                    min_zero: true
+                },
+                Track::Fixed(Len::Px(92.)),
+                Track::Fixed(Len::Px(104.)),
+                Track::Fixed(Len::Px(62.)),
+            ])
+        );
+        assert!(narrow.unread.is_empty(), "{:?}", narrow.unread);
+    }
+
+    /// Custom properties in a cycle are guaranteed-invalid, whatever fallbacks they give, as is one with a `var()` of
+    /// nothing and no fallback; neither keeps its parent's value, and a `var()` of one takes its fallback.
+    #[test]
+    fn invalid_custom_properties_hide_their_parents() {
+        let media = light();
+        let styles = line_of(
+            vec![
+                inline(&[("--a", "7px"), ("--d", "5px")]),
+                inline(&[
+                    ("--a", "var(--b, 1px)"),
+                    ("--b", "var(--a, 2px)"),
+                    ("--c", "var(--a, 3px)"),
+                    ("--d", "var(--nothing)"),
+                    ("--e", "var(--nothing, 6px)"),
+                    ("margin-left", "var(--d, 4px)"),
+                ]),
+                inline(&[
+                    ("margin-top", "var(--a, 9px)"),
+                    ("margin-right", "var(--c)"),
+                ]),
+            ],
+            &media,
+        );
+        let (own, vars) = &styles[1];
+        assert_eq!(vars.get("--a"), None);
+        assert_eq!(vars.get("--b"), None);
+        assert_eq!(vars.get("--c").as_deref(), Some("3px"));
+        assert_eq!(vars.get("--d"), None);
+        assert_eq!(vars.get("--e").as_deref(), Some("6px"));
+        assert_eq!(own.margin[3], Some(Len::Px(4.)));
+        let (below, _) = &styles[2];
+        assert_eq!(below.margin[0], Some(Len::Px(9.)));
+        assert_eq!(below.margin[1], Some(Len::Px(3.)));
+    }
+
+    /// A property whose `var()` can't be worked out is invalid at computed-value time: as if `unset`, its inherited
+    /// value where it inherits and its initial value where it doesn't, never what an earlier declaration set.
+    #[test]
+    fn an_unresolved_var_unsets_its_property() {
+        let media = light();
+        let css = style_of(
+            inline(&[
+                ("width", "10px"),
+                ("width", "var(--nothing)"),
+                ("padding", "4px"),
+                ("padding-left", "var(--nothing)"),
+                ("color", "#ff0000"),
+                ("color", "var(--nothing)"),
+                ("--initial", "initial"),
+                ("opacity", "0.5"),
+                ("opacity", "var(--initial)"),
+            ]),
+            &media,
+        );
+        assert_eq!(css.width, None);
+        assert_eq!(css.padding[0], Some(Len::Px(4.)));
+        assert_eq!(css.padding[3], None);
+        // The root's colour, inherited.
+        assert_eq!(css.colour, None);
+        assert_eq!(css.opacity, None);
+    }
+
+    /// A custom property is worked out where it is declared, a token of the theme's too: `--ink: var(--t-2)` is the
+    /// theme's `--t-2` below it, though a property named `--t-2` is set between (as EdgeSheet sets it).
+    #[test]
+    fn substitutes_a_token_where_it_is_declared() {
+        let media = light();
+        let styles = line_of(
+            vec![
+                inline(&[("--ink", "var(--t-2)"), ("--mixed", "calc(var(--r) * 2)")]),
+                inline(&[
+                    ("--t-2", "#ff0000"),
+                    ("--r", "1px"),
+                    ("color", "var(--t-2)"),
+                ]),
+                inline(&[("color", "var(--ink)"), ("margin-left", "var(--mixed)")]),
+            ],
+            &media,
+        );
+        assert_eq!(
+            styles[1].0.colour,
+            Some(colour(tokens::Rgba::hex(0xff0000)))
+        );
+        assert_eq!(styles[2].0.colour, Some(colour(media.theme.t_2)));
+        assert_eq!(styles[2].0.margin[3], Some(Len::Px(tokens::R * 2.)));
+    }
+
+    /// Styles are kept by the exact colour they inherit: two that differ only where a fold of their bits would
+    /// collide are two styles.
+    #[test]
+    fn keeps_styles_by_the_exact_inherited_colour() {
+        let media = light();
+        let half = 0.5_f32.to_bits();
+        let one = Hsla {
+            h: f32::from_bits(half),
+            s: f32::from_bits(half),
+            l: 0.5,
+            a: 1.,
+        };
+        let other = Hsla {
+            h: f32::from_bits(half ^ 1 << 13),
+            s: f32::from_bits(half ^ 1),
+            ..one
+        };
+        assert_ne!(colour_key(Some(one)), colour_key(Some(other)));
+        let background = |colour: Hsla| {
+            let mut tree = Tree::default();
+            let root = tree.add(None, root());
+            tree.node_mut(root).colour = Some(colour);
+            let element = tree.add(Some(root), inline(&[("background", "currentColor")]));
+            resolve(&tree, element, None, &Vars::default(), &media, false).0
+        };
+        assert_ne!(background(one).background, background(other).background);
+    }
+
+    /// Where a module stands is the order the bundle loads it in, not where its classes are in the tree: a class a
+    /// consumer gives a part wins a tie with the part's own, above it or not.
+    #[test]
+    fn ranks_modules_by_the_bundle() {
+        let (kbd, edge) = (KBD.sheet(), EDGE.sheet());
+        assert_eq!(sheet::sheet(sheet::BASE).map(|base| base.rank), Some(0));
+        assert!(
+            kbd.rank > 0 && kbd.rank < edge.rank,
+            "Kbd's before EdgeSheet's, which uses it"
+        );
     }
 }
