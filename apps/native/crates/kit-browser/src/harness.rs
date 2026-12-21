@@ -36,6 +36,7 @@ impl Render for Harness {
 pub(crate) fn app() -> TestAppContext {
     let app = TestAppContext::build(TestDispatcher::new(0), None);
     app.update(|cx| {
+        gpui_kit::base::init(cx);
         althar_kit::fonts::load(cx);
         Theme::set(Appearance::Light, cx);
     });

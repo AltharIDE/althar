@@ -234,3 +234,28 @@ fn css_colour(colour: Hsla) -> String {
         (b * 255.).round()
     )
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{IntoElement, Role};
+
+    use super::LinkButton;
+    use crate::primitives::harness::{app, nodes, open};
+
+    /// A link that shows more of a list says whether it shows all of it (`aria-expanded`).
+    #[test]
+    fn a_link_that_shows_more_says_whether_it_does() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            LinkButton::new("more", "Fewer folders")
+                .expanded(true)
+                .into_any_element()
+        });
+        let nodes = nodes(cx);
+        let link = nodes
+            .iter()
+            .find(|node| node.node.role() == Role::Button)
+            .expect("the link");
+        assert_eq!(link.node.is_expanded(), Some(true));
+    }
+}
