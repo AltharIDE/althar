@@ -5,9 +5,7 @@
 //! link is drafted until it has its project.
 //!
 //! The web sets the project's name in code among the description's words, in one inline formatting context, so a long
-//! address breaks across lines inside its chip. GPUI has no inline boxes in text: the words before and after it are a
-//! text each and the code a box of its own, laid in a wrapping row as the gallery lays a line's boxes
-//! ([`althar_kit::primitives::Code`]).
+//! address breaks across lines inside its chip: here too, the kit's ([`althar_kit::text::inline`]).
 
 use std::rc::Rc;
 
@@ -18,6 +16,7 @@ use althar_kit::{
     foundations::{ProjectInk, ProjectMark},
     observe::Observe,
     primitives::{Button, ButtonVariant, Code, Dialog, Pressable},
+    text::inline::Inline,
     theme::colour,
 };
 use althar_tokens as tokens;
@@ -129,8 +128,12 @@ fn call(on: &Option<Then>) -> impl Fn(&mut Window, &mut App) + 'static {
     }
 }
 
-/// A sentence with the project's name in code among its words: what it says, and how it is drawn.
-pub fn with_code(parts: Vec<Part<SharedString>>) -> (String, AnyElement) {
+/// A sentence with the project's name in code among its words: what it says, and how it is drawn, one inline
+/// formatting context in the description's 13px, so a long address breaks across lines inside its chip.
+pub fn with_code(
+    parts: Vec<Part<SharedString>>,
+    theme: &althar_tokens::Theme,
+) -> (String, AnyElement) {
     let said: String = parts
         .iter()
         .map(|part| match part {
@@ -138,30 +141,20 @@ pub fn with_code(parts: Vec<Part<SharedString>>) -> (String, AnyElement) {
             Part::Item(name) => name.as_ref(),
         })
         .collect();
-    let last = parts.len().saturating_sub(1);
-    let drawn = div()
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .content_start()
-        .children(parts.into_iter().enumerate().map(|(at, part)| match part {
-            Part::Words(words) => {
-                // A block's first and last spaces aren't drawn; those between are the gap to the code beside them.
-                let mut words = words.to_string();
-                if at == 0 {
-                    words = words.trim_start().to_owned();
-                }
-                if at == last {
-                    words = words.trim_end().to_owned();
-                }
-                div().child(SharedString::from(words)).into_any_element()
+    let mut line = Inline::new();
+    for part in parts {
+        line = match part {
+            Part::Words(words) => line.text(words),
+            Part::Item(name) => {
+                line.span(Code::span(px(DESCRIPTION), theme), |line| line.text(name))
             }
-            Part::Item(name) => Code::new().child(name).into_any_element(),
-        }))
-        .into_any_element();
-    (said, drawn)
+        };
+    }
+    (said, line.into_any_element())
 }
+
+/// `.description`'s size, in the kit's Dialog.
+const DESCRIPTION: f32 = 13.;
 
 impl RenderOnce for LinkRefused {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -179,7 +172,7 @@ impl RenderOnce for LinkRefused {
             |title: &'static str| Dialog::new(id.clone(), title, call(&on_close)).width(WIDTH);
         match self.refusal {
             LinkRefusal::Unknown { project } => {
-                let (said, drawn) = with_code(t.unknown_what(project));
+                let (said, drawn) = with_code(t.unknown_what(project), &cx.theme().tokens);
                 let mut actions = vec![close];
                 if let Some(on) = self.on_new_project.clone() {
                     actions.push(
@@ -194,7 +187,7 @@ impl RenderOnce for LinkRefused {
                     .into_any_element()
             }
             LinkRefusal::Several { project, projects } => {
-                let (said, drawn) = with_code(t.several_what(project));
+                let (said, drawn) = with_code(t.several_what(project), &cx.theme().tokens);
                 let rows = projects
                     .into_iter()
                     .enumerate()
