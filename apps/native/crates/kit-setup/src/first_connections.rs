@@ -392,3 +392,198 @@ impl RenderOnce for FirstConnections {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{foundations::Brand, observe::Node};
+    use althar_words::words;
+    use gpui_kit::{IntoElement, ParentElement as _, Role};
+
+    use super::{
+        FirstConnections, FirstConnectionsCantPush, FirstConnectionsHost, FirstConnectionsService,
+    };
+    use crate::harness::{app, click, nodes, open};
+
+    fn service(id: &str, name: &str, brand: Option<Brand>) -> FirstConnectionsService {
+        FirstConnectionsService {
+            id: id.to_owned().into(),
+            name: name.to_owned().into(),
+            brand,
+        }
+    }
+
+    fn named<'a>(nodes: &'a [Node], role: Role, name: &str) -> &'a Node {
+        nodes
+            .iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {role:?} named {name}"))
+    }
+
+    fn all<'a>(nodes: &'a [Node], role: Role, name: &str) -> Vec<&'a Node> {
+        nodes
+            .iter()
+            .filter(|node| node.node.role() == role && node.node.label() == Some(name))
+            .collect()
+    }
+
+    type Heard = Rc<RefCell<Vec<String>>>;
+
+    fn listening(card: FirstConnections, heard: &Heard) -> FirstConnections {
+        let heard = heard.clone();
+        card.on_connect(move |id, _, _| heard.borrow_mut().push(id.to_string()))
+            .on_hide(|_, _| {})
+    }
+
+    #[test]
+    fn names_the_host_the_code_is_on_connects_it_and_offers_the_trackers_behind_one_menu() {
+        let heard = Heard::default();
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let card = FirstConnections::new("card")
+                .host(FirstConnectionsHost {
+                    service: service("github", "GitHub", Some(Brand::GitHub)),
+                    place: Some("northwind/kestrel".into()),
+                })
+                .trackers(vec![
+                    service("linear", "Linear", Some(Brand::Linear)),
+                    service("jira", "Jira", Some(Brand::Jira)),
+                ]);
+            listening(card, &said).into_any_element()
+        });
+        let found = nodes(cx);
+        named(&found, Role::Region, "Before the first pull request");
+        let connects = all(&found, Role::Button, "Connect");
+        assert_eq!(connects.len(), 2);
+        click(connects[0].bounds.center(), cx);
+        assert_eq!(*heard.borrow(), ["github"]);
+        click(connects[1].bounds.center(), cx);
+        let jira = named(&nodes(cx), Role::MenuItem, "Jira").bounds.center();
+        click(jira, cx);
+        assert_eq!(*heard.borrow(), ["github", "jira"]);
+        assert_eq!(
+            words()
+                .kit
+                .setup
+                .first_connections
+                .either(&["Linear", "Jira"]),
+            "Linear or Jira"
+        );
+    }
+
+    #[test]
+    fn offers_every_host_behind_one_menu_where_the_code_names_none() {
+        let heard = Heard::default();
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let card = FirstConnections::new("card").hosts(vec![
+                service("github", "GitHub", Some(Brand::GitHub)),
+                service("gitlab", "GitLab", Some(Brand::GitLab)),
+                service("bitbucket", "Bitbucket", None),
+            ]);
+            listening(card, &said).into_any_element()
+        });
+        let connect = named(&nodes(cx), Role::Button, "Connect").bounds.center();
+        click(connect, cx);
+        let found = nodes(cx);
+        named(&found, Role::Menu, "Code hosts");
+        click(
+            named(&found, Role::MenuItem, "Bitbucket").bounds.center(),
+            cx,
+        );
+        assert_eq!(*heard.borrow(), ["bitbucket"]);
+    }
+
+    #[test]
+    fn asks_only_for_a_tracker_once_a_host_is_connected_and_is_put_away_with_the_cross() {
+        let hidden = Rc::new(RefCell::new(0));
+        let mut app = app();
+        let said = hidden.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            FirstConnections::new("card")
+                .trackers(vec![service("linear", "Linear", Some(Brand::Linear))])
+                .on_connect(|_, _, _| {})
+                .on_hide(move |_, _| *said.borrow_mut() += 1)
+                .into_any_element()
+        });
+        let found = nodes(cx);
+        named(&found, Role::Heading, "Bring in your issues");
+        click(named(&found, Role::Button, "Not now").bounds.center(), cx);
+        assert_eq!(*hidden.borrow(), 1);
+    }
+
+    #[test]
+    fn shows_a_walk_in_in_place_of_its_rows_and_nothing_once_everything_is_connected() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            FirstConnections::new("card")
+                .host(FirstConnectionsHost {
+                    service: service("github", "GitHub", Some(Brand::GitHub)),
+                    place: None,
+                })
+                .walk(gpui_kit::div().child("The walk"))
+                .into_any_element()
+        });
+        let found = nodes(cx);
+        assert!(all(&found, Role::Button, "Connect").is_empty());
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, |_, _| {
+            FirstConnections::new("card").into_any_element()
+        });
+        assert!(
+            nodes(cx)
+                .iter()
+                .all(|node| node.node.role() != Role::Region)
+        );
+    }
+
+    #[test]
+    fn says_where_its_connected_host_cant_push_and_connects_again_in_place() {
+        let heard = Rc::new(RefCell::new(0));
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            let one = |id: &str, name: &str, names: &[&str], again: bool| {
+                let said = said.clone();
+                FirstConnectionsCantPush {
+                    id: id.to_owned().into(),
+                    service: service(id, name, None),
+                    names: names.iter().map(|name| (*name).to_owned().into()).collect(),
+                    why: "Read only there.".into(),
+                    on_connect_again: again
+                        .then(|| Rc::new(move |_: &mut _, _: &mut _| *said.borrow_mut() += 1) as _),
+                }
+            };
+            FirstConnections::new("card")
+                .cant_push(vec![
+                    one("gh", "GitHub", &["a/one", "a/two"], true),
+                    one("gl", "GitLab", &["b/one"], false),
+                ])
+                .on_connect(|_, _, _| {})
+                .on_hide(|_, _| {})
+                .into_any_element()
+        });
+        let found = nodes(cx);
+        // Its code isn't ready for a pull request: the card is the code's, though its host is connected.
+        named(&found, Role::Region, "Before the first pull request");
+        let again = all(&found, Role::Button, "Connect again");
+        assert_eq!(again.len(), 2);
+        click(again[0].bounds.center(), cx);
+        assert_eq!(*heard.borrow(), 1);
+        // Several are named two at a time and the rest counted; two hosts are two rows.
+        let t = &words().kit.setup.first_connections;
+        assert_eq!(
+            t.cant_push(&["a/one", "a/two"]),
+            "Can’t push to a/one or a/two"
+        );
+        assert_eq!(
+            t.cant_push(&["a/one", "a/two", "a/three", "a/four"]),
+            "Can’t push to a/one, a/two and 2 more"
+        );
+    }
+}

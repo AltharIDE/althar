@@ -13,7 +13,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -96,6 +97,15 @@ pub struct AccountEntry {
     /// For an agent with a sign-in for each provider it reaches: those to say, in place of the account's one word.
     #[serde(default)]
     pub providers: Option<Vec<AccountProvider>>,
+}
+
+/// A folder found on this computer with a sign-in in it: its name, where it is, and what it is from.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct FoundFolder {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub folder: SharedString,
+    pub from: SharedString,
 }
 
 /// A sign-in under way, in the list: the account it is for (`None` for a new one, at `at`), and its sheet.
@@ -292,10 +302,17 @@ impl RenderOnce for Accounts {
             }
             items = items.item(first);
         }
-        let signing_line = |sheet: &mut Option<AnyElement>| {
-            sheet
-                .take()
-                .map(|node| el(&STYLES, "signing").tag("li").element(node))
+        let signing_id = id.clone();
+        let signing_line = move |sheet: &mut Option<AnyElement>| {
+            sheet.take().map(|node| {
+                el(&STYLES, "signing")
+                    .tag("li")
+                    .on(div()
+                        .id((signing_id.clone(), "signing"))
+                        .role(Role::ListItem))
+                    .observed()
+                    .element(node)
+            })
         };
         for (index, account) in self.accounts.into_iter().enumerate() {
             if gone == Some(index)

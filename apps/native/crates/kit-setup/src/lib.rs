@@ -5,19 +5,19 @@
 //! says how one is ported and shown to match.
 
 mod about_althar;
+mod account_sign_in;
 mod accounts;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
 mod app_version;
 pub mod charter;
-#[cfg(feature = "wip-setup-a")]
+mod co_author;
 mod connect_card;
 mod connections;
 pub mod control_center;
 mod conventions;
 mod empty_state;
-#[cfg(feature = "wip-setup-a")]
 mod first_connections;
 #[cfg(test)]
 mod harness;
@@ -48,6 +48,10 @@ mod tracker_binding;
 pub mod upstream_offer;
 
 pub use about_althar::{AboutHeader, HelpImprove};
+pub use account_sign_in::{
+    AccountSignIn, AccountSignInProps, AccountSignInStep, AccountSignInWays, SigningAccount,
+};
+pub use accounts::FoundFolder;
 pub use accounts::{
     AccountEnds, AccountEntry, AccountPlace, AccountProvider, AccountState, Accounts,
     AccountsSignIn, Paid, Removed,
@@ -56,7 +60,7 @@ pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
 pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
 pub use agents_away::AgentsAway;
 pub use app_version::{AppVersion, AppVersionProps};
-#[cfg(feature = "wip-setup-a")]
+pub use co_author::{CoAuthor, CoAuthorCommit, CoAuthorFace, identicon};
 pub use connect_card::{
     ConnectActions, ConnectAlign, ConnectCan, ConnectCard, ConnectCardAlign, ConnectChecks,
     ConnectClip, ConnectCode, ConnectCodeText, ConnectFacts, ConnectFactsRow, ConnectField,
@@ -69,7 +73,6 @@ pub use conventions::{
     Found, NamingRule, NamingRuleText, RepositoryNaming, RepositoryTemplate, TemplateSources,
 };
 pub use empty_state::{EmptyState, EmptyStateVariant};
-#[cfg(feature = "wip-setup-a")]
 pub use first_connections::{
     FirstConnections, FirstConnectionsCantPush, FirstConnectionsHost, FirstConnectionsRow,
     FirstConnectionsService,

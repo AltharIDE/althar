@@ -344,10 +344,7 @@ impl RenderOnce for ServerSheet {
                 }
                 (None, None) => {
                     let mut files = el(&STYLES, "files")
-                        .on(div()
-                            .id((id.clone(), "reading"))
-                            .role(Role::Status)
-                            .aria_label(t.reading))
+                        .on(div().id((id.clone(), "reading")).role(Role::Status))
                         .observed()
                         .element(VisuallyHidden::new(t.reading));
                     for agent in &agents {
@@ -398,7 +395,7 @@ impl RenderOnce for ServerSheet {
             );
         }
         // The body of the drill is a grid of the three: this fragment stands as its children.
-        let mut body = El::new().style("display", "contents");
+        let mut body = El::new().style("display", "grid").style("gap", "24px");
         for part in parts {
             body = body.element(part);
         }
@@ -657,7 +654,7 @@ fn file_card(
             tagged = tagged.text(" · ");
         }
         if let Some(action) = action {
-            tagged = tagged.element(action);
+            tagged = tagged.inline(action);
         }
         let mut foot = el(&STYLES, "fileFoot").child(tagged);
         if let Some(sign_in) = sign_in {

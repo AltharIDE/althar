@@ -91,6 +91,8 @@ pub struct ToolTile {
     name: SharedString,
     brand: Option<Brand>,
     line: Option<AnyElement>,
+    /// The name its words open the sheet by: its name and its line's words.
+    opens_name: Option<SharedString>,
     on: bool,
     on_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
     on_open: Option<Do>,
@@ -109,10 +111,17 @@ impl ToolTile {
             name: name.into(),
             brand: None,
             line: None,
+            opens_name: None,
             on,
             on_change: None,
             on_open: None,
         }
+    }
+
+    /// The name its words open the sheet by, where it isn't just its name: its name and its line's words.
+    pub fn opens_name(mut self, name: impl Into<SharedString>) -> ToolTile {
+        self.opens_name = Some(name.into());
+        self
     }
 
     pub fn brand(mut self, brand: Option<Brand>) -> ToolTile {
@@ -151,6 +160,9 @@ impl RenderOnce for ToolTile {
         }
         if let Some(on_change) = self.on_change {
             toggle = toggle.on_change(move |on, window, cx| on_change(on, window, cx));
+        }
+        if let Some(name) = self.opens_name {
+            toggle = toggle.opens_name(name);
         }
         if let Some(on_open) = self.on_open {
             toggle = toggle.on_open(move |_, window, cx| on_open(window, cx));

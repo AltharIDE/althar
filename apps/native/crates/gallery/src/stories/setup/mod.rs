@@ -12,24 +12,28 @@ use crate::tree::{Props, Registry};
 
 mod about_althar;
 mod accounts;
+#[cfg(feature = "wip-setup-b")]
+mod add_server_dialog;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
 mod app_version;
-#[cfg(feature = "wip-setup-a")]
+mod co_author;
 mod connect_card;
-#[cfg(feature = "wip-setup-a")]
 mod connect_parts;
 mod connections;
 mod conventions;
 mod empty_state;
-#[cfg(feature = "wip-setup-a")]
 mod first_connections;
 mod instructions;
 mod model_switches;
 mod plans_and_reviews;
 mod preferences;
 mod runtimes;
+#[cfg(feature = "wip-setup-b")]
+mod server_sheet;
+#[cfg(feature = "wip-setup-b")]
+mod server_tiles;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
@@ -73,11 +77,9 @@ pub fn register(registry: &mut Registry) {
     agent_install::register(registry);
     agents_away::register(registry);
     connections::register(registry);
-    #[cfg(feature = "wip-setup-a")]
     connect_parts::register(registry);
-    #[cfg(feature = "wip-setup-a")]
     connect_card::register(registry);
-    #[cfg(feature = "wip-setup-a")]
+    co_author::register(registry);
     first_connections::register(registry);
     empty_state::register(registry);
     model_switches::register(registry);
@@ -91,6 +93,12 @@ pub fn register(registry: &mut Registry) {
     conventions::register(registry);
     instructions::register(registry);
     task_folders::register(registry);
+    #[cfg(feature = "wip-setup-b")]
+    server_tiles::register(registry);
+    #[cfg(feature = "wip-setup-b")]
+    server_sheet::register(registry);
+    #[cfg(feature = "wip-setup-b")]
+    add_server_dialog::register(registry);
     #[cfg(feature = "wip-b")]
     phones::register(registry);
 }

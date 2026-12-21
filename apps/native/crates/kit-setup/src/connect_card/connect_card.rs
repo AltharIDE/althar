@@ -333,3 +333,54 @@ impl RenderOnce for ConnectWays {
         ways
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::{IntoElement, Role};
+
+    use super::{ConnectWayOption, ConnectWays};
+    use crate::harness::{app, click, nodes, open};
+
+    #[test]
+    fn draws_a_plug_for_a_way_with_no_mark_or_icon_of_its_own_and_hands_on_the_way_chosen() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            ConnectWays::new(
+                "ways",
+                "Ways to connect Forgejo",
+                vec![ConnectWayOption {
+                    id: "token".into(),
+                    title: "Paste a token".into(),
+                    line: "Made on Forgejo".into(),
+                    brand: None,
+                    icon: None,
+                }],
+            )
+            .on_choose(move |way, _, _| said.borrow_mut().push(way.to_string()))
+            .into_any_element()
+        });
+        let found = nodes(cx);
+        let group = found
+            .iter()
+            .find(|node| node.node.role() == Role::Group)
+            .expect("the ways");
+        assert_eq!(group.node.label(), Some("Ways to connect Forgejo"));
+        let way = found
+            .iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node
+                        .node
+                        .label()
+                        .is_some_and(|name| name.starts_with("Paste a token"))
+            })
+            .expect("the way");
+        click(way.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), ["token"]);
+    }
+}
