@@ -105,11 +105,10 @@ impl Render for StoryView {
         let ch_root: AnyElement = match rules.is_empty() {
             true => ch_root.into_any_element(),
             false => forced::scope(
-                Rc::new(CellForcer::new(
-                    "story".into(),
-                    rules,
-                    self.drawing.counts.clone(),
-                )),
+                Rc::new(
+                    CellForcer::new("story".into(), rules, self.drawing.counts.clone())
+                        .held(self.drawing.pseudo.held.get()),
+                ),
                 ch_root,
             )
             .into_any_element(),
