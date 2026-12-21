@@ -54,12 +54,5 @@
     "rules": ["texts"],
     "reason": "The caption's second line is 560.02 px in its 560 px box: Chromium keeps it on the line (its layout units round the overflow away), GPUI's line breaking wraps its last word",
     "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--portrait/*@*",
-    "component": "Lightbox",
-    "rules": ["motion"],
-    "reason": "The dialog's height differs by 0.03 px (828.2 against 828.23): Chromium sets the caption's two lines in 1/64 px layout units, GPUI in floats; every box is within the boxes rule's pixel, but motion holds sizes to 0.02 px",
-    "by": "native-kit-reads"
   }
 ]
