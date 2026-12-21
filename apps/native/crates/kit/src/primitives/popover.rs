@@ -229,6 +229,11 @@ impl RenderOnce for Popover {
             )
         };
         let change = follow(&kept, shown, on_escape, window, cx);
+        // Focus a part of the panel took itself (a field that finds) is the panel's too: as Radix's focus scope, it
+        // gives focus back as it shuts.
+        if shown && !kept.read(cx).took_focus && panel_focus.contains_focused(window, cx) {
+            kept.update(cx, |kept, _| kept.took_focus = true);
+        }
         let (took_focus, pointed) = {
             let kept = kept.read(cx);
             (kept.took_focus, kept.pointed)
@@ -258,10 +263,11 @@ impl RenderOnce for Popover {
                     kept.pointed = false;
                     kept.took_focus = false;
                 });
-                // Focus goes back to what opened it, unless the panel never took it or a press outside moved it.
+                // Focus goes back to what opened it, unless it never went into the panel or a press outside moved
+                // it.
+                // Once it has left: Radix's focus scope gives focus back as the panel unmounts, after its exit.
                 if took_focus && !interacted && kept.read(cx).trigger_tracks {
-                    let trigger = trigger_focus.clone();
-                    after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+                    kept.update(cx, |kept, _| kept.giving_back = true);
                 }
             }
             Change::Same => {}
@@ -293,7 +299,16 @@ impl RenderOnce for Popover {
             }));
         }
 
-        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        if shown || pop.shown {
+            if shown && kept.read(cx).giving_back {
+                kept.update(cx, |kept, _| kept.giving_back = false);
+            }
+        } else if kept.read(cx).giving_back {
+            kept.update(cx, |kept, _| kept.giving_back = false);
+            let trigger = trigger_focus.clone();
+            after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+        }
         let (anchor, placed, hovered, pressed) = {
             let kept = kept.read(cx);
             (
@@ -423,6 +438,11 @@ impl RenderOnce for Popover {
                     cx,
                 );
             }
+            // `.panel`, as the web's motion capture names it once it has gone.
+            crate::observe::say(crate::observe::Said {
+                part: Some("panel"),
+                ..Default::default()
+            });
             Anchored::new(
                 anchor,
                 Placing::new(props.placement, props.align),

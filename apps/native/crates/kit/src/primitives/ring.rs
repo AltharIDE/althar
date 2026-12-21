@@ -53,13 +53,7 @@ pub(crate) fn fill(points: &[Point<Pixels>], ink: Hsla, window: &mut Window) {
 }
 
 /// A whole ring, between radii `inner` and `outer`: one path of two contours wound opposite ways, so it has no seam.
-pub(crate) fn annulus(
-    centre: Point<Pixels>,
-    inner: f32,
-    outer: f32,
-    ink: Hsla,
-    window: &mut Window,
-) {
+pub fn annulus(centre: Point<Pixels>, inner: f32, outer: f32, ink: Hsla, window: &mut Window) {
     let scale = window.paint_scale();
     let mut path = PathBuilder::fill();
     for (radius, way) in [(outer, 1.), (inner, -1.)] {
@@ -81,7 +75,7 @@ pub(crate) fn annulus(
 /// An SVG circle's stroke, `width` wide on the circle of `radius`, from the top round clockwise for `share` of a turn
 /// (a circle turned `rotate(-90deg)` and dashed to that length), its ends round (`stroke-linecap: round`) or cut. A
 /// share of 1 or more is the whole circle.
-pub(crate) fn arc(
+pub fn arc(
     centre: Point<Pixels>,
     radius: f32,
     width: f32,
