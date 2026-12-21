@@ -6,3 +6,5 @@ pub mod entries;
 pub mod held;
 pub mod matching;
 pub mod model;
+pub mod ranked;
+pub mod reveal_search;
