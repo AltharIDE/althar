@@ -47,9 +47,7 @@ pub fn graph_mark(state: GraphNodeState) -> Option<El> {
     let icon = |name: IconName, size: f32| El::new().tag("svg").styling(Icon::new(name).size(size));
     Some(match state {
         GraphNodeState::Done => icon(IconName::Check, 9.),
-        GraphNodeState::Now => el(&STYLES, "dot")
-            .tag("span")
-            .attr("aria-hidden", "true"),
+        GraphNodeState::Now => el(&STYLES, "dot").tag("span").attr("aria-hidden", "true"),
         GraphNodeState::Waiting => el(&STYLES, "dot dotYou")
             .tag("span")
             .attr("aria-hidden", "true"),
@@ -143,6 +141,10 @@ impl IntoEl for GraphStrip {
 
 /// Who changed the graph: the lead, with its reason, or one of the project's rules.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one is held while it is made, then used"
+)]
 pub enum GraphCause {
     Lead { lead: ModelInfo, why: SharedString },
     Rule { rule: SharedString },
@@ -340,7 +342,11 @@ impl IntoEl for GraphChanged {
         }
         let can_undo = count.offered(self.on_undo.is_some(), false);
         let undone = count.undone;
-        let rev = if undone { self.rev.saturating_sub(1) } else { self.rev };
+        let rev = if undone {
+            self.rev.saturating_sub(1)
+        } else {
+            self.rev
+        };
 
         let row_id: ElementId = (id.clone(), "row").into();
         let mut row = el(&STYLES, "row")
@@ -355,7 +361,11 @@ impl IntoEl for GraphChanged {
                 let watch = watch.clone();
                 move |row| watch.watch(1., row).into_any_element()
             })
-            .child(El::new().tag("svg").styling(Icon::new(IconName::Branch).size(11.)))
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Branch).size(11.)),
+            )
             .child(
                 el(&STYLES, "title")
                     .tag("span")
@@ -402,27 +412,23 @@ impl IntoEl for GraphChanged {
         }
 
         let ops_id = id.clone();
-        let ops = self
-            .ops
-            .into_iter()
-            .enumerate()
-            .fold(
-                el(&STYLES, "ops")
-                    .tag("ul")
-                    .on(div().id((id.clone(), "ops")).role(Role::List))
-                    .observed(),
-                |ops, (at, op)| {
-                    ops.child(
-                        El::new()
-                            .tag("li")
-                            .on(div()
-                                .id((ops_id.clone(), format!("op-{at}")))
-                                .role(Role::ListItem))
-                            .observed()
-                            .text(op),
-                    )
-                },
-            );
+        let ops = self.ops.into_iter().enumerate().fold(
+            el(&STYLES, "ops")
+                .tag("ul")
+                .on(div().id((id.clone(), "ops")).role(Role::List))
+                .observed(),
+            |ops, (at, op)| {
+                ops.child(
+                    El::new()
+                        .tag("li")
+                        .on(div()
+                            .id((ops_id.clone(), format!("op-{at}")))
+                            .role(Role::ListItem))
+                        .observed()
+                        .text(op),
+                )
+            },
+        );
         let mut why = el(&STYLES, "why").tag("p");
         why = match self.cause {
             GraphCause::Rule { rule } => why.text(t.by_rule(&rule, &self.project)),
@@ -430,13 +436,10 @@ impl IntoEl for GraphChanged {
                 let model = Model::new((id.clone(), "lead"), lead).short(true);
                 t.by_model(model, &reason)
                     .into_iter()
-                    .fold(
-                        (why, true),
-                        |(why, _), part| match part {
-                            Part::Words(words) => (why.text(words.to_string()), true),
-                            Part::Item(model) => (why.inline(model), true),
-                        },
-                    )
+                    .fold((why, true), |(why, _), part| match part {
+                        Part::Words(words) => (why.text(words.to_string()), true),
+                        Part::Item(model) => (why.inline(model), true),
+                    })
                     .0
             }
         };
@@ -556,12 +559,11 @@ impl RenderOnce for GraphProposal {
         let t = words().kit.thread.graph_proposal;
         let id = self.id.clone();
         let default_answer = self.default_answer;
-        let kept = window.use_keyed_state((id.clone(), "graph-proposal"), cx, move |_, _| {
-            Answered {
+        let kept =
+            window.use_keyed_state((id.clone(), "graph-proposal"), cx, move |_, _| Answered {
                 answer: default_answer,
                 here: false,
-            }
-        });
+            });
         let controlled = self.answer.is_some();
         let answer = match self.answer {
             Some(answer) => answer,
@@ -619,9 +621,7 @@ impl RenderOnce for GraphProposal {
         };
         let strip: AnyElement = {
             let strip = GraphStrip::new((id.clone(), "strip"), self.nodes);
-            el(&STYLES, "proposal")
-                .element(strip)
-                .into_any_element()
+            el(&STYLES, "proposal").element(strip).into_any_element()
         };
         AskCard::new(id.clone(), IconName::Branch, t.kicker)
             .who(who)
@@ -678,9 +678,18 @@ mod tests {
     #[test]
     fn it_holds_while_unseen_held_or_undone() {
         for held in [
-            Countdown { seen: false, ..count(5) },
-            Countdown { held: true, ..count(5) },
-            Countdown { undone: true, ..count(5) },
+            Countdown {
+                seen: false,
+                ..count(5)
+            },
+            Countdown {
+                held: true,
+                ..count(5)
+            },
+            Countdown {
+                undone: true,
+                ..count(5)
+            },
         ] {
             let mut held = held;
             held.tick();
@@ -694,6 +703,12 @@ mod tests {
         assert!(!count(3).offered(false, false));
         assert!(!count(3).offered(true, true));
         assert!(!count(0).offered(true, false));
-        assert!(!Countdown { undone: true, ..count(3) }.offered(true, false));
+        assert!(
+            !Countdown {
+                undone: true,
+                ..count(3)
+            }
+            .offered(true, false)
+        );
     }
 }

@@ -119,9 +119,9 @@ impl IntoEl for ThreadDivider {
         }
         match self.details {
             None => line,
-            Some(details) => el(&STYLES, "withDetails").child(line).child(
-                NoteDetails::new((id, "details"), details).into_el(window, cx),
-            ),
+            Some(details) => el(&STYLES, "withDetails")
+                .child(line)
+                .child(NoteDetails::new((id, "details"), details).into_el(window, cx)),
         }
     }
 }
@@ -194,11 +194,11 @@ impl IntoEl for Restarted {
                 .into_any_element()
             })
             .child(mark)
-            .child(
-                El::new()
-                    .tag("span")
-                    .text(if self.checking { t.checking } else { t.carried_on }),
-            )
+            .child(El::new().tag("span").text(if self.checking {
+                t.checking
+            } else {
+                t.carried_on
+            }))
             .child(rule())
     }
 }

@@ -3,7 +3,10 @@
 
 #[cfg(feature = "composer")]
 mod conversation {
-    use althar_kit::observe::Observe as _;
+    use althar_kit::{
+        aria::{Aria, AriaExt as _, Live},
+        observe::Observe as _,
+    };
     use althar_kit_composer::composer::{Composer, ComposerProps};
     use althar_kit_reads::markdown::Markdown;
     use althar_kit_thread::{
@@ -14,9 +17,8 @@ mod conversation {
         you::You,
     };
     use gpui_kit::{
-        AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-        StatefulInteractiveElement as _,
-        SharedString, Styled as _, Window, div, px,
+        AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
+        Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
     };
 
     use crate::tree::{Props, Registry};
@@ -52,10 +54,14 @@ mod conversation {
         Conversation {
             id: props.id(),
             busy: props.bool("busy"),
-            error: props.str("error").map(|error| SharedString::from(error.to_owned())),
+            error: props
+                .str("error")
+                .map(|error| SharedString::from(error.to_owned())),
             prompt: props
                 .str("prompt")
-                .map_or(SharedString::from(PROMPT), |prompt| prompt.to_owned().into()),
+                .map_or(SharedString::from(PROMPT), |prompt| {
+                    prompt.to_owned().into()
+                }),
             files: props
                 .get::<Vec<SharedString>>("errorFiles")
                 .unwrap_or_default(),
@@ -73,7 +79,11 @@ mod conversation {
             let kept = window.use_keyed_state((id.clone(), "conversation"), cx, move |_, _| Kept {
                 open: asking,
                 undone: restored,
-                draft: if restored { prompt } else { SharedString::default() },
+                draft: if restored {
+                    prompt
+                } else {
+                    SharedString::default()
+                },
                 reviewed: false,
             });
             let (open, undone, draft, reviewed) = {
@@ -140,12 +150,14 @@ mod conversation {
                         .id((id.clone(), "restored"))
                         .role(Role::Status)
                         .child("Files and conversation restored.")
+                        .aria(Aria {
+                            live: Some(Live::Polite),
+                            ..Aria::default()
+                        })
                         .observe(),
                 );
             }
-            let mut page = div()
-                .child(thread)
-                .child(div().pt(px(48.)).child(composer));
+            let mut page = div().child(thread).child(div().pt(px(48.)).child(composer));
             if open {
                 let (close, undo) = (kept.clone(), kept.clone());
                 let prompt = self.prompt.clone();

@@ -48,3 +48,4 @@ pub mod workbench;
 pub mod evidence;
 pub mod thread_navigator;
 pub mod selected_words;
+pub mod step_graph;

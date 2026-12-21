@@ -21,12 +21,11 @@ pub fn register(registry: &mut Registry) {
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let made = pieces(props.nodes("children"), window, cx);
-    let mut line = AltharLine::new(props.id(), move |words| put(words, made)).tone(
-        match props.str("tone") {
+    let mut line =
+        AltharLine::new(props.id(), move |words| put(words, made)).tone(match props.str("tone") {
             Some("warning") => Tone::Warning,
             _ => Tone::Info,
-        },
-    );
+        });
     if let Some(logs) = props.get::<Vec<FailedLog>>("logs") {
         line = line.logs(logs);
     }

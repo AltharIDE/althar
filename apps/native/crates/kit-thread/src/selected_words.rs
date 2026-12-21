@@ -381,8 +381,16 @@ fn raw(dom: &Dom, id: usize, range: &Range) -> String {
     match &dom.nodes[id].kind {
         Kind::Text { text, .. } => {
             let chars: Vec<char> = text.chars().collect();
-            let from = if id == range.start { range.start_offset } else { 0 };
-            let to = if id == range.end { range.end_offset } else { chars.len() };
+            let from = if id == range.start {
+                range.start_offset
+            } else {
+                0
+            };
+            let to = if id == range.end {
+                range.end_offset
+            } else {
+                chars.len()
+            };
             chars[from.min(chars.len())..to.clamp(from.min(chars.len()), chars.len())]
                 .iter()
                 .collect()
@@ -441,18 +449,36 @@ fn marker(dom: &Dom, item: usize) -> String {
     let Some(element) = dom.element_of(list).filter(|element| element.tag == "OL") else {
         return "- ".to_owned();
     };
-    let start = element.start.filter(|start| start.is_finite()).unwrap_or(1.);
+    let start = element
+        .start
+        .filter(|start| start.is_finite())
+        .unwrap_or(1.);
     let index = dom.nodes[list]
         .children
         .iter()
-        .filter(|child| dom.element_of(**child).is_some_and(|child| child.tag == "LI"))
+        .filter(|child| {
+            dom.element_of(**child)
+                .is_some_and(|child| child.tag == "LI")
+        })
         .position(|child| *child == item)
         .unwrap_or(0);
     format!("{}. ", start as i64 + index as i64)
 }
 
 const BLOCKS: [&str; 14] = [
-    "P", "DIV", "H1", "H2", "H3", "H4", "H5", "H6", "UL", "OL", "TABLE", "BLOCKQUOTE", "FIGURE",
+    "P",
+    "DIV",
+    "H1",
+    "H2",
+    "H3",
+    "H4",
+    "H5",
+    "H6",
+    "UL",
+    "OL",
+    "TABLE",
+    "BLOCKQUOTE",
+    "FIGURE",
     "HR",
 ];
 const LINES: [&str; 7] = ["LI", "TR", "THEAD", "TBODY", "TFOOT", "DT", "DD"];
@@ -617,8 +643,7 @@ fn messages_in(dom: &Dom, range: &Range) -> Vec<usize> {
             dom.element_of(*id).is_some_and(|element| element.message)
                 && dom.closest(*id, |element| element.turn).is_some()
                 && range.intersects(dom, *id)
-                && dom
-                    .nodes[*id]
+                && dom.nodes[*id]
                     .parent
                     .and_then(|parent| dom.closest(parent, |element| element.message))
                     .is_none()
@@ -636,12 +661,7 @@ pub fn words_selected(dom: &Dom, range: Option<Range>) -> Option<String> {
     }
     let parts: Vec<String> = messages_in(dom, &range)
         .into_iter()
-        .map(|message| {
-            joined(&[said(dom, message, &range)])
-                .text
-                .trim()
-                .to_owned()
-        })
+        .map(|message| joined(&[said(dom, message, &range)]).text.trim().to_owned())
         .filter(|words| !words.is_empty())
         .collect();
     if parts.is_empty() {
@@ -665,7 +685,11 @@ pub struct SelectedWords {
 
 impl SelectedWords {
     /// The sheet over `words`, at `at` as [`place`] gives it.
-    pub fn new(id: impl Into<ElementId>, at: (f32, f32), words: impl Into<SharedString>) -> SelectedWords {
+    pub fn new(
+        id: impl Into<ElementId>,
+        at: (f32, f32),
+        words: impl Into<SharedString>,
+    ) -> SelectedWords {
         SelectedWords {
             id: id.into(),
             at,
@@ -752,11 +776,15 @@ mod tests {
     fn it_is_the_words_selected_in_a_message() {
         let (dom, texts) = turn(&["It retries in two places."]);
         let range = Range::new(texts[0], 3, texts[0], 10);
-        assert_eq!(words_selected(&dom, Some(range)).as_deref(), Some("retries"));
+        assert_eq!(
+            words_selected(&dom, Some(range)).as_deref(),
+            Some("retries")
+        );
     }
 
     #[test]
-    fn it_holds_each_message_it_spans_a_blank_line_apart_and_none_of_what_was_done_or_said_by_the_person() {
+    fn it_holds_each_message_it_spans_a_blank_line_apart_and_none_of_what_was_done_or_said_by_the_person()
+     {
         let mut dom = Dom::new(Element::new("div"));
         let first = dom.element(Dom::ROOT, Element::new("div").turn());
         let one = dom.element(first, Element::new("div").message());
@@ -852,11 +880,17 @@ mod tests {
         let message = dom.element(turn, Element::new("div").message());
         let table = dom.element(message, Element::new("table"));
         let head = dom.element(table, Element::new("tr"));
-        let (way, tries) = (dom.element(head, Element::new("th")), dom.element(head, Element::new("th")));
+        let (way, tries) = (
+            dom.element(head, Element::new("th")),
+            dom.element(head, Element::new("th")),
+        );
         let way_text = dom.text(way, "Way");
         dom.text(tries, "Tries");
         let row = dom.element(table, Element::new("tr"));
-        let (client, two) = (dom.element(row, Element::new("td")), dom.element(row, Element::new("td")));
+        let (client, two) = (
+            dom.element(row, Element::new("td")),
+            dom.element(row, Element::new("td")),
+        );
         let client_text = dom.text(client, "Client");
         dom.text(two, "2");
         assert_eq!(
@@ -907,7 +941,10 @@ mod tests {
     fn it_is_nothing_where_nothing_is_selected_or_nothing_is_an_agents() {
         let (dom, texts) = turn(&["It retries in two places."]);
         assert_eq!(words_selected(&dom, None), None);
-        assert_eq!(words_selected(&dom, Some(Range::new(texts[0], 3, texts[0], 3))), None);
+        assert_eq!(
+            words_selected(&dom, Some(Range::new(texts[0], 3, texts[0], 3))),
+            None
+        );
         let mut other = Dom::new(Element::new("div"));
         let p = other.element(Dom::ROOT, Element::new("p"));
         let said = other.text(p, "What the person said");
@@ -936,11 +973,21 @@ mod tests {
     #[test]
     fn the_sheet_stands_over_the_words_and_under_the_top_of_what_shows() {
         let sight = Sight::of(
-            Rect { left: 0., top: 100., width: 600., height: 400. },
+            Rect {
+                left: 0.,
+                top: 100.,
+                width: 600.,
+                height: 400.,
+            },
             &[],
             800.,
         );
-        let words = |top, height| Rect { left: 50., top, width: 100., height };
+        let words = |top, height| Rect {
+            left: 50.,
+            top,
+            width: 100.,
+            height,
+        };
         assert_eq!(place(words(300., 20.), sight), Some((100., 300.)));
         // Started above the conversation's top, they keep the sheet under it.
         assert_eq!(place(words(60., 80.), sight), Some((100., 140.)));
@@ -950,26 +997,66 @@ mod tests {
 
     #[test]
     fn what_shows_is_the_conversations_box_within_each_box_that_scrolls_it() {
-        let own = Rect { left: 0., top: -2000., width: 600., height: 4000. };
-        let scroller = Rect { left: 0., top: 100., width: 600., height: 400. };
+        let own = Rect {
+            left: 0.,
+            top: -2000.,
+            width: 600.,
+            height: 4000.,
+        };
+        let scroller = Rect {
+            left: 0.,
+            top: 100.,
+            width: 600.,
+            height: 400.,
+        };
         let sight = Sight::of(own, &[scroller], 800.);
-        assert_eq!(sight, Sight { top: 100., bottom: 500. });
-        let sight = Sight::of(Rect { left: 0., top: 0., width: 600., height: 0. }, &[], 800.);
-        assert_eq!(sight, Sight { top: 0., bottom: 800. });
+        assert_eq!(
+            sight,
+            Sight {
+                top: 100.,
+                bottom: 500.
+            }
+        );
+        let sight = Sight::of(
+            Rect {
+                left: 0.,
+                top: 0.,
+                width: 600.,
+                height: 0.,
+            },
+            &[],
+            800.,
+        );
+        assert_eq!(
+            sight,
+            Sight {
+                top: 0.,
+                bottom: 800.
+            }
+        );
     }
 
     #[test]
     fn q_quotes_unless_something_else_has_the_key() {
-        let q = Press { key: "q", ..Press::default() };
+        let q = Press {
+            key: "q",
+            ..Press::default()
+        };
         assert!(quotes(q));
         assert!(quotes(Press { key: "Q", ..q }));
         for held in [
             Press { repeat: true, ..q },
-            Press { default_prevented: true, ..q },
+            Press {
+                default_prevented: true,
+                ..q
+            },
             Press { meta: true, ..q },
             Press { control: true, ..q },
             Press { alt: true, ..q },
-            Press { composing: true, ..q },
+            Press {
+                composing: true,
+                ..q
+            },
             Press { typing: true, ..q },
             Press { key: "w", ..q },
         ] {

@@ -386,7 +386,7 @@ mod tests {
         let keys: Vec<Block> = (0..count)
             .map(|at| Block {
                 key: format!("b{at}").into(),
-                stop: (at % 2 == 0).then(|| (format!("asked {at}").into(), "answered".into())),
+                stop: at.is_multiple_of(2).then(|| (format!("asked {at}").into(), "answered".into())),
                 items: vec![format!("item-{at}").into()],
             })
             .collect();
@@ -396,7 +396,7 @@ mod tests {
     }
 
     fn draw_block(at: usize, window: &mut Window, cx: &mut App) -> Vec<Held> {
-        if at % 2 == 0 {
+        if at.is_multiple_of(2) {
             return vec![Held::part(
                 You::new(("you", at))
                     .said(format!("Refunds should rate-limit like charges do. Match the headers exactly. ({at})"))
@@ -429,7 +429,7 @@ mod tests {
 
     fn ending(at: usize) -> Ending {
         Ending {
-            rhythm: (at % 2 == 0).then_some(Rhythm::You),
+            rhythm: at.is_multiple_of(2).then_some(Rhythm::You),
             actions: at % 2 == 1,
         }
     }

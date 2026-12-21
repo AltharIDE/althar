@@ -88,6 +88,10 @@ pub struct StuckWords {
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnTell = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+type OnUndo = Rc<dyn Fn(&StuckResult, &mut Window, &mut App)>;
+type OnBrowse = Rc<dyn Fn(HandTo, &mut Window, &mut App)>;
+type Give = Rc<dyn Fn(StuckResult, &mut Window, &mut App)>;
 type Fill = Box<dyn FnOnce(El) -> El>;
 type HandTo = Rc<dyn Fn(ModelInfo, &mut Window, &mut App)>;
 
@@ -97,7 +101,7 @@ pub struct StuckHandOn {
     pub models: Vec<ModelInfo>,
     pub on_hand_on: HandTo,
     /// Opens every model, given what hands the step to the one picked there.
-    pub on_browse: Option<Rc<dyn Fn(HandTo, &mut Window, &mut App)>>,
+    pub on_browse: Option<OnBrowse>,
     pub count: Option<f64>,
 }
 
@@ -113,13 +117,13 @@ pub struct Stuck {
     read: Option<(ModelInfo, Fill)>,
     output: Option<StuckOutput>,
     hand_on: Option<StuckHandOn>,
-    on_tell: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
+    on_tell: Option<OnTell>,
     on_again: Option<Then>,
     primary: Option<StuckWay>,
     fix: Option<(SharedString, Then)>,
     on_abandon: Option<Then>,
     on_report: Option<Then>,
-    on_undo: Option<Rc<dyn Fn(&StuckResult, &mut Window, &mut App)>>,
+    on_undo: Option<OnUndo>,
     result: Option<Option<StuckResult>>,
     default_result: Option<StuckResult>,
     heading_level: HeadingLevel,
@@ -362,7 +366,7 @@ impl RenderOnce for Stuck {
             };
         }
 
-        let give: Rc<dyn Fn(StuckResult, &mut Window, &mut App)> = {
+        let give: Give = {
             let kept = kept.clone();
             Rc::new(move |result, window, cx| {
                 kept.update(cx, |kept, _| {

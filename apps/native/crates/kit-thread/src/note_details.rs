@@ -23,6 +23,10 @@ use crate::part::{IntoEl, lazy};
 static STYLES: Module = Module::new("thread/NoteDetails/NoteDetails.module.css");
 
 /// What it folds.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "one is held while it is made, then used"
+)]
 enum Content {
     /// Raw text, in a block of its own.
     Raw(SharedString),
@@ -106,10 +110,6 @@ impl IntoEl for NoteDetails {
             }))))
             .element(Fold::new().bleed(false).child(body))
             .on(div().id((id.clone(), "details")))
-            .finish(move |host| {
-                Disclosure::new(id)
-                    .child(host)
-                    .into_any_element()
-            })
+            .finish(move |host| Disclosure::new(id).child(host).into_any_element())
     }
 }
