@@ -1736,6 +1736,7 @@ impl Build {
                             })
                         })
                         .then(crate::observe::Looped::default),
+                    modal: false,
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
