@@ -315,7 +315,7 @@ mod tests {
 
     use super::{Block, Blocks, Ending, VirtualBlocks};
     use crate::{
-        flow_test::{app, frame, nodes, open},
+        flow_test::{app, frame, nodes, open, opus},
         part::{Held, IntoEl as _},
         tool::Tool,
         turn::{Turn, prose},
@@ -537,5 +537,67 @@ mod tests {
         );
         assert!(opened < Duration::from_secs(5), "opening took {opened:?}");
         assert!(mean < Duration::from_millis(250), "a scrolled frame took {mean:?}");
+    }
+
+    /// A reply streaming in at the end of a thread of two thousand blocks: its last turn grows a word a frame, and
+    /// the thread keeps to its bottom as it does. Printed like the figures above.
+    #[test]
+    fn a_reply_streams_in_at_the_end_of_a_long_thread_which_follows_it() {
+        use std::{cell::RefCell, rc::Rc};
+
+        let mut app = app();
+        let (thread, _) = long_thread(2000);
+        let said: Rc<RefCell<String>> = Rc::default();
+        let cx = {
+            let (thread, said) = (thread.clone(), said.clone());
+            open(&mut app, move |_, _| {
+                let said = said.clone();
+                div()
+                    .w(px(900.))
+                    .h(px(800.))
+                    .child(
+                        VirtualBlocks::new(&thread, move |at, window, cx| {
+                            if at != 1999 {
+                                return draw_block(at, window, cx);
+                            }
+                            vec![Held::part(
+                                Turn::model(("turn", at), opus())
+                                    .part(prose(false).text(said.borrow().clone())),
+                                window,
+                                cx,
+                            )]
+                        })
+                        .ending(ending),
+                    )
+                    .into_any_element()
+            })
+        };
+        let bottom = |cx: &mut gpui_kit::VisualTestContext| {
+            nodes(cx)
+                .into_iter()
+                .filter(|node| node.node.role() == Role::Article)
+                .map(|node| f32::from(node.bounds.bottom()))
+                .fold(0., f32::max)
+        };
+        let mut frames = Vec::new();
+        for word in 0..300 {
+            said.borrow_mut()
+                .push_str(["Refunds ", "share ", "the ", "partner ", "budget. "][word % 5]);
+            let began = Instant::now();
+            frame(cx);
+            frames.push(began.elapsed());
+        }
+        // Thirty lines later, the reply's end is still at the view's bottom.
+        let lowest = bottom(cx);
+        assert!(thread.follows());
+        assert!((lowest - 816.).abs() < 40., "the reply ends at {lowest}");
+        frames.sort();
+        let mean = frames.iter().sum::<Duration>() / frames.len() as u32;
+        println!(
+            "2,000 blocks, a reply streaming: a frame takes mean {mean:?}, p95 {:?}, worst {:?}",
+            frames[frames.len() * 95 / 100],
+            frames[frames.len() - 1],
+        );
+        assert!(mean < Duration::from_millis(250), "a streamed frame took {mean:?}");
     }
 }
