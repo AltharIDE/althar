@@ -1137,6 +1137,8 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .flex_none()
                     .text_size(px(11.))
                     .font_weight(gpui_kit::FontWeight::NORMAL)
+                    // `.hint`'s `font-variant-numeric: tabular-nums`: a count's digits are each as wide.
+                    .font_features(crate::primitives::load_peek::tabular())
                     .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
                     .child(hint),
             )
@@ -1370,7 +1372,8 @@ impl RenderOnce for MenuSegments {
                 })
                 .track_focus(&focus)
                 .flex()
-                .flex_1()
+                // `.option`: `flex: 1 1 auto`, each as wide as its words and a like share of the room left.
+                .flex_auto()
                 .min_w(px(0.))
                 .items_center()
                 .justify_center()
@@ -1611,7 +1614,9 @@ impl RenderOnce for MenuSwitchItem {
                     div()
                         .text_size(px(11.))
                         .line_height(Line::Times(1.4))
-                        .text_color(colour(theme.t_3))
+                        // `.item[data-disabled] :where(*)`: all of a row that can't be chosen is in its ink, the
+                        // line under its label too (only a `.description` is still read).
+                        .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
                         .child(note),
                 )
             })
