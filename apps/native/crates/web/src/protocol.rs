@@ -260,6 +260,12 @@ pub enum FromHelper {
         #[serde(default)]
         offered: Option<String>,
     },
+    /// The page asked for something no page gets (the camera, the microphone, its location, notifications, reading
+    /// the clipboard, MIDI devices, the screen), refused; `what` is the window's word for it (`guards::Asked`).
+    Asked {
+        page: PageId,
+        what: String,
+    },
     /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
     Request {
         page: PageId,

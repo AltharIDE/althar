@@ -1165,6 +1165,20 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         "the download refused",
         |event| matches!(event, PageEvent::Said(FromHelper::Download { name, offered: Some(offered), .. }) if name == "report.pdf" && offered.ends_with("/report.pdf")),
     );
+    // No page gets notifications or its location. (CEF's Alloy runtime denies them itself, before its prompt handler
+    // is asked; the camera and the screen go through the helper's handler, refused and said, on a computer that has
+    // them; this one has none.)
+    let asked = devtools
+        .call(
+            "Runtime.evaluate",
+            json!({
+                "expression": "Promise.all([Notification.requestPermission(), new Promise(done => navigator.geolocation.getCurrentPosition(() => done('granted'), e => done('denied ' + e.code)))]).then(all => all.join(', '))",
+                "returnByValue": true, "awaitPromise": true, "userGesture": true,
+            }),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(asked["result"]["value"], "denied, denied 1");
     // A pop-up opens in the same view.
     run(&format!("window.open({})", json!(format!("{url}next"))));
     wait_for(
