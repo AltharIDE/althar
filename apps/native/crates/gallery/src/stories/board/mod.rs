@@ -3,32 +3,32 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
-#[cfg(feature = "wip-board-card")]
-pub mod board_card;
+#[cfg(feature = "wip-cards")]
+pub mod accept_card;
+#[cfg(feature = "wip-cards")]
+pub mod artifact_tile;
 #[cfg(feature = "wip-board")]
 pub mod board;
+#[cfg(feature = "wip-board-card")]
+pub mod board_card;
+#[cfg(feature = "wip-cards")]
+pub mod call_card;
+#[cfg(feature = "wip-rows")]
+pub mod folded_row;
+#[cfg(feature = "wip-rows")]
+pub mod kept_row;
 #[cfg(feature = "wip-next")]
 pub mod next_line;
 #[cfg(feature = "wip-next")]
 pub mod next_row;
 #[cfg(feature = "wip-cards")]
-pub mod accept_card;
-#[cfg(feature = "wip-cards")]
-pub mod call_card;
-#[cfg(feature = "wip-cards")]
-pub mod work_card;
-#[cfg(feature = "wip-cards")]
-pub mod artifact_tile;
-#[cfg(feature = "wip-cards")]
 pub mod scratch_shelf;
 #[cfg(feature = "wip-rows")]
-pub mod folded_row;
-#[cfg(feature = "wip-rows")]
-pub mod kept_row;
+pub mod settle_ways;
 #[cfg(feature = "wip-rows")]
 pub mod settled_row;
-#[cfg(feature = "wip-rows")]
-pub mod settle_ways;
+#[cfg(feature = "wip-cards")]
+pub mod work_card;
 
 use crate::tree::Registry;
 
