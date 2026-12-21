@@ -192,6 +192,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    its first glyph's start to its last's end as floats, so words that are a whole row were a hair narrower than
    layout has them and than Chromium's range box: its left is rounded down to a 64th of a device pixel and its
    right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
+32. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
+   which the kit gives a link from its `href`, as a browser's link says where it goes.
 
 ### What the patches don't do yet
 

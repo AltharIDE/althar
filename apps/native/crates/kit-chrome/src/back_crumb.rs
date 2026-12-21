@@ -207,13 +207,7 @@ impl RenderOnce for BackCrumb {
         if props.task.is_some() || props.title.is_some() {
             let mut here = el(&STYLES, "here").tag("span").attr("aria-current", "page");
             if let Some(task) = props.task.clone().filter(|task| !task.is_empty()) {
-                let mut task = el(&STYLES, "task").tag("span").text(task);
-                if editing {
-                    // `.here { align-items: baseline }` sets it on the field's text; the engine has no baseline of an
-                    // input, so it is lifted by what the field's text sits above its bottom.
-                    task = task.style("margin-top", "-4.56px");
-                }
-                here = here.child(task);
+                here = here.child(el(&STYLES, "task").tag("span").text(task));
             }
             if let Some(title) = props.title.clone().filter(|title| !title.is_empty()) {
                 let shown = props.shown.clone().unwrap_or(title.clone());
