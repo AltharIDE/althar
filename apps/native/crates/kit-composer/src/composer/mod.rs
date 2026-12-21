@@ -33,6 +33,7 @@ use althar_kit::{
         Icon, IconName,
         keys::{self, keys, mod_key},
     },
+    motion::list_motion::{Enter, Options as MotionOptions, list_motion},
     observe::{Observe as _, ObservePart as _},
     primitives::provide::Provide,
     primitives::{
@@ -1258,6 +1259,24 @@ impl RenderOnce for Composer {
             .history
             .as_ref()
             .map(|_| focus_handle(&(id.clone(), "form").into(), window, cx));
+        // What is attached grows in, and fades once taken off, the rest sliding to where that leaves them.
+        let lists = list_motion(
+            (id.clone(), "attached-motion"),
+            vec![(
+                SharedString::from("attached"),
+                p.images
+                    .iter()
+                    .map(|image| image.id.clone())
+                    .chain(p.files.iter().map(|file| file.id.clone()))
+                    .collect(),
+            )],
+            MotionOptions {
+                enter: Enter::Grow,
+                ..MotionOptions::default()
+            },
+            window,
+            cx,
+        );
         let attachments = (attached > 0).then(|| {
             let list = el(&STYLES, "images")
                 .tag("ul")
@@ -1265,7 +1284,10 @@ impl RenderOnce for Composer {
                     .id((id.clone(), "attached"))
                     .role(Role::List)
                     .aria_label(SharedString::from(t.attachments(attached as f64))))
-                .observed()
+                .finish({
+                    let lists = lists.clone();
+                    move |host| lists.root(host.observe()).into_any_element()
+                })
                 .children(self.comments.into_iter().enumerate().map(|(at, comment)| {
                     El::new()
                         .tag("li")
@@ -1315,7 +1337,15 @@ impl RenderOnce for Composer {
                 el(&STYLES, "image")
                     .tag("li")
                     .on(div().id(item.clone()).role(Role::ListItem))
-                    .observed()
+                    .finish({
+                        let (lists, key) = (lists.clone(), image.id.clone());
+                        // Moved as a whole, which its own box is not a part of.
+                        move |host| {
+                            lists
+                                .item(key, div().child(host.observe()))
+                                .into_any_element()
+                        }
+                    })
                     .child(shown)
                     .when_some(on.on_remove_image.clone(), |li, remove| {
                         let image_id = image.id.clone();
@@ -1345,7 +1375,22 @@ impl RenderOnce for Composer {
                 el(&STYLES, "file")
                     .tag("li")
                     .on(div().id(item.clone()).role(Role::ListItem))
-                    .observed()
+                    .finish({
+                        let (lists, key) = (lists.clone(), file.id.clone());
+                        let still = file_still(
+                            file.clone(),
+                            item.clone(),
+                            on.on_remove_file
+                                .is_some()
+                                .then(|| t.remove_image(&file.name).into()),
+                        );
+                        move |host| {
+                            lists
+                                .item(key, div().child(host.observe()))
+                                .copy(still)
+                                .into_any_element()
+                        }
+                    })
                     .child(el(&STYLES, "fileIcon").tag("span").map(|icon| {
                         if file.reading {
                             icon.element(
@@ -1696,6 +1741,51 @@ fn percent_decoded(text: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// A file's chip as it stood, to fade where it was once it is taken off: nothing in it answers.
+fn file_still(
+    file: ComposerFile,
+    id: ElementId,
+    remove: Option<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    move |_, _| {
+        el(&STYLES, "file")
+            .tag("li")
+            .id((id.clone(), "still"))
+            .on(div().id((id.clone(), "still")))
+            // As it goes it is the part the web's motion names by its class.
+            .finish(|host| host.part("file").into_any_element())
+            .child(
+                el(&STYLES, "fileIcon").tag("span").child(
+                    El::new().tag("svg").styling(
+                        Icon::new(if file.folder {
+                            IconName::Folder
+                        } else {
+                            IconName::File
+                        })
+                        .size(13.),
+                    ),
+                ),
+            )
+            .child(
+                el(&STYLES, "fileMain")
+                    .tag("span")
+                    .child(el(&STYLES, "fileName").tag("span").text(file.name.clone()))
+                    .when_some(file.meta.clone(), |main, meta| {
+                        main.child(el(&STYLES, "fileMeta").tag("span").text(meta))
+                    }),
+            )
+            .when_some(remove.clone(), |li, label| {
+                li.child(
+                    el(&STYLES, "fileRemove").element(
+                        IconButton::new((id.clone(), "still-remove"), IconName::Close, label)
+                            .size(IconButtonSize::Small),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
 }
 
 /// Whether a key is Undo (`Some(true)`) or Redo (`Some(false)`), as the web's `historyKey` reads one: ⌘Z and ⇧⌘Z,
