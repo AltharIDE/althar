@@ -15,6 +15,9 @@ use crate::tree::{Props, Registry};
 const STORIES: &str = "src/setup/Computers/Computers.stories.tsx";
 const MODULE: &str = "src/setup/Computers/Computers.tsx";
 
+/// What checking a worker again does, given which.
+type Check = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
 pub fn register(registry: &mut Registry) {
     registry.local(STORIES, "Held", held);
     registry.local(STORIES, "CheckAgain", check_again);
@@ -32,7 +35,7 @@ fn draw(
     window: &mut Window,
     cx: &mut App,
     workers: Option<ComputerWorkers>,
-    check: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    check: Option<Check>,
 ) -> AnyElement {
     let id = props.id();
     let opened = window.use_keyed_state((id.clone(), "opened"), cx, |_, _| {
@@ -178,7 +181,7 @@ fn check_again(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let phase = window.use_keyed_state((id.clone(), "phase"), cx, |_, _| 0u8);
     let task = window.use_keyed_state((id, "timer"), cx, |_, _| None::<gpui_kit::Task<()>>);
     let heard = props.handler("onCheckWorker");
-    let check: Rc<dyn Fn(&str, &mut Window, &mut App)> = {
+    let check: Check = {
         let phase = phase.clone();
         Rc::new(move |worker, window, cx| {
             if let Some(heard) = &heard {

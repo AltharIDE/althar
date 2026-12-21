@@ -108,7 +108,6 @@ pub fn register(registry: &mut Registry) {
     instructions::register(registry);
     task_folders::register(registry);
     project_pulse::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     skill_tiles::register(registry);
     skill_sheet::register(registry);
     server_tiles::register(registry);
