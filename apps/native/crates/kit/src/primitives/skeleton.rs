@@ -160,7 +160,7 @@ impl RenderOnce for Skeleton {
             Some(_) => skeleton
                 .looping_part("skeleton", breathing)
                 .into_any_element(),
-            None => skeleton.into_any_element(),
+            None => skeleton.part("skeleton").into_any_element(),
         }
     }
 }
