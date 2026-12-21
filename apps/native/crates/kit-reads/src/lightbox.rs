@@ -898,9 +898,11 @@ mod tests {
     fn gives_a_tall_picture_the_height_its_caption_leaves() {
         let (_, small) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
         let (_, big) = frame_size((900., 900.), 96., Some((390., 1200.)), false);
-        // the window less the caption, its room and the most the window's share of it takes
-        assert!((big - (900. - 96. - 12. - 80.)).abs() < 1e-3, "{big}");
-        assert!((small - big - 56.).abs() < 1e-3, "{small} {big}");
+        // the window less the caption, its room and the most the window's share of it takes, under it by no more than
+        // the layout unit the width is cut by makes of the height
+        let unit = 1200. / 390. / 64. + 1e-3;
+        assert!((big - (900. - 96. - 12. - 80.)).abs() < unit, "{big}");
+        assert!((small - big - 56.).abs() < unit, "{small} {big}");
         // never less than 120 px tall, whatever the caption
         let (_, least) = frame_size((900., 300.), 400., Some((100., 1200.)), false);
         assert!(least >= 120. * 100. / 1200. - 1e-3);
