@@ -1,7 +1,5 @@
 //! What each card of the board says (`features/board/BoardView.tsx`'s card makers; the renderer's `board.test.tsx` and
 //! `boardCards.test.tsx`, their cases on the words and the data a card is made of: the card as it is drawn is the view's).
-#![cfg(feature = "wip-board")]
-
 mod board_fixtures;
 
 use std::collections::{HashMap, HashSet};

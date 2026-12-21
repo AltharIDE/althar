@@ -1,7 +1,5 @@
 //! What the home says waits on the person (`features/home/needs.tsx` and `glance.ts`; the renderer's
 //! `homeNeeds.test.tsx`, its cases of what a line says: the line as it is drawn is the view's).
-#![cfg(feature = "wip-home")]
-
 mod board_fixtures;
 
 use std::collections::{HashMap, HashSet};

@@ -1,8 +1,6 @@
 //! Running is in the order the board has it, the oldest first, until the person picks Status from the menu on its head:
 //! then cards stand by what each says, those that say the same together, at work first, each where it stood among them.
 //! The pick is kept across launches (the renderer's `runningOrder.test.tsx`).
-#![cfg(feature = "wip-board")]
-
 mod board_fixtures;
 
 use std::collections::HashSet;

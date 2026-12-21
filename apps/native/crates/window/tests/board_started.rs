@@ -1,7 +1,5 @@
 //! Where a started task stands, in the board's words (`features/board/started.ts`; the renderer's
 //! `startedTasks.test.tsx`, its cases of `standsOf`: the chip as it is drawn is the thread's).
-#![cfg(feature = "wip-board")]
-
 mod board_fixtures;
 
 use althar_contract::{BoardCall, BoardTask};

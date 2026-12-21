@@ -8,7 +8,6 @@
 //! columns out in its place. The place to ask and the person's chats (`HomeAsk`, `useChats`) come with the composer.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
@@ -33,7 +32,7 @@ use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 
 use super::glance::{Glancing, HomeGlance, home_glance_of, ref_of};
-use super::model::{HomeModel, HomeRead};
+use super::model::HomeModel;
 use super::needs::{AnsweredCall, Need, ProjectRef, Saying};
 use super::screen::{Line, ProjectRow, Run, line_of, looked_of, queued_words_of, rows_of, runs_of};
 use crate::data::boards::{HomeAsked, HomeWork};
@@ -77,7 +76,6 @@ fn kit_status(status: TaskStatus) -> KitStatus {
 
 /// What the home's screen draws, made again as its model, its lines answered here or the minute move.
 struct Shown {
-    home: Rc<HomeRead>,
     glance: HomeGlance,
     runs: Vec<Run>,
     lines: Vec<Line>,
@@ -234,7 +232,6 @@ impl HomeScreen {
             rows: rows_of(&home.cards.projects, &home.cards, &merging, now),
             looked: looked_of(home.read.looked.as_deref(), now),
             glance,
-            home,
         })
     }
 

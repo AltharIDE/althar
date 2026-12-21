@@ -100,6 +100,8 @@ pub struct WindowView {
     navigator: Navigator,
     /// The projects' tabs, kept between launches as the renderer kept them (`althar.tabs`).
     tabs: Tabs,
+    /// What the window keeps on disk, for the screens that keep the person's habits (the board's lanes and order).
+    saved: Saved,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
     /// Which made screens are told they show, so each is told once as that changes.
@@ -152,7 +154,8 @@ impl WindowView {
             workspaces: workspaces.clone(),
             lives: HashMap::new(),
             navigator: Navigator::new(),
-            tabs: Tabs::new(saved),
+            tabs: Tabs::new(saved.clone()),
+            saved,
             screens: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
@@ -512,7 +515,8 @@ impl WindowView {
         let screen = match &place.at {
             At::Project { project_id, .. } => {
                 let project_id = project_id.clone();
-                Screen::Board(cx.new(|cx| BoardScreen::new(project_id, live, goes, cx)))
+                let saved = self.saved.clone();
+                Screen::Board(cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx)))
             }
             At::Thread { thread_id } => {
                 let thread_id = thread_id.clone();
