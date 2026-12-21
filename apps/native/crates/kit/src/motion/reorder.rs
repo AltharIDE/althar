@@ -179,6 +179,8 @@ impl Reorder {
         scroller: Bounds<Pixels>,
         scroll: f32,
     ) -> bool {
+        // A drag let go off its item sends it no click: the next press isn't one to swallow.
+        self.dragged = false;
         let Some(from) = self.ids.iter().position(|one| one == id) else {
             return false;
         };
@@ -372,6 +374,12 @@ impl Reorder {
         std::mem::take(&mut self.dragged)
     }
 
+    /// The tick after a release (its place calls it from `Window::on_next_frame`): a drag let go off its item sent
+    /// it no click to swallow, and the next click is a click, as the web's flag clears on a `setTimeout(0)`.
+    pub fn ticked(&mut self) {
+        self.dragged = false;
+    }
+
     /// ⌥⇧ and an arrow along the axis on a focused `id` (GPUI's key name, "left", "up"…): where it moves one place.
     pub fn key(
         &self,
@@ -457,6 +465,17 @@ mod tests {
             }))
         );
         assert!(reorder.swallows_click());
+        assert!(!reorder.swallows_click());
+        // Let go off its item, no click comes: the tick after, or the next press, clears what would swallow one.
+        reorder.press(&id("a"), 50., &items, scroller, 0.);
+        reorder.moved(110., true);
+        reorder.release(false, false);
+        reorder.ticked();
+        assert!(!reorder.swallows_click());
+        reorder.press(&id("a"), 50., &items, scroller, 0.);
+        reorder.moved(110., true);
+        reorder.release(false, false);
+        reorder.press(&id("b"), 160., &items, scroller, 0.);
         assert!(!reorder.swallows_click());
     }
 

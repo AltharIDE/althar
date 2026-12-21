@@ -42,9 +42,18 @@ Both sides write the same three files for a case, under
   "settled": true,             // every animation had finished (or was stepped to its end) when captured
   "nodes": [ /* Node, in reading order */ ],
   "texts": [ /* Text, in reading order */ ],
-  "focus": [ /* optional: Focus, one per Tab press from the start */ ]
+  "focus": [ /* optional: Focus, one per Tab press from the start */ ],
+  "play": { "steps": 7, "done": 3, "failed": { "step": 3, "why": "…" }, "unread": 0, "calls": 1, "synthetic": 0 }
 }
 ```
+
+`play`, where the story's play ran (on the web with `--plays`): its steps and
+how many ran to their end (native), the step it stopped at and why, `called`
+steps it couldn't read (`unread`) and read (`calls`), and presses a person
+couldn't have made (`synthetic`); natively also `unported` where the script
+isn't the whole play and `diverged` (rule 7). Both sides then do what the
+preview's `afterEach` does after every story, with a play or not: animations
+finish, then focus is put down.
 
 `root` is the union of the border boxes of the story's top-level elements (on
 the web, inside the preview's own `.ch-root` wrapper). The web side also
@@ -228,6 +237,17 @@ that closed).
 - `color`, `background`: its colours, `#rrggbb` (`aa` when not opaque), where
   they change.
 
+Natively (`crates/gallery/src/motion.rs`) the story is drawn a second time
+on the stepped clock, its play run by the driver with its ticks split at each
+sample, and each sample reads what the kit records of the frame
+(`althar_kit::observe`): each node's box as drawn and the opacity it was
+painted at, and the same of each part that moves without a role, which the
+kit names as the web does with `.part("indicator")` (`ObservePart`). A node
+is listed where it moves by itself, not only as its parent's move and scale
+carry it, and where it settles is where it was last drawn. It doesn't write
+`color`, `background` or `rotate` yet, and a node gone by the end, which the
+web names by its part, is left out unless the kit names it.
+
 Opacity is rounded to 0.001, scale to 0.0001, the rest to 0.01. The web side
 also writes `infinite`, how many infinite animations it left at their start
 once the window ended; `impatient`, what the page waited on in real time that
@@ -277,6 +297,11 @@ A case passes when:
    samples of that thing, or 0.02 px, 0.001 and 0.1° where that is less; the
    same colours; and where the web passes the value a thing settles at (a
    spring's half-percent overshoot), native passes it too, on the same side.
+7. **The play ran through**, where the story has one: `case.json`'s `play`
+   says how it went (its steps, how many ran, the step it stopped at and why).
+   A play that fails on the web makes its case an error there; one that fails
+   only on native fails this rule, as does a tape the pixels' window took
+   another way than the tree's (`diverged`).
 
 A case that fails is fixed, or listed in `accepted.json` with its reason,
 who accepted it and the component it belongs to. A component's entries are
@@ -305,13 +330,34 @@ their difference.
 # that moves is opened a second time on the motion clock for its motion.json (--no-motion leaves that out).
 bun apps/native/conformance/web/capture.ts --stories 'primitives-*' --themes light,dark --scales 1
 
-# The native side
+# The native side (--variants none,reduced adds reduced motion, the only variant it draws yet)
 CARGO_TARGET_DIR=/home/user/native-target cargo run --release -p althar-gallery -- \
   capture --stories 'primitives-*' --themes light,dark --scales 1 --out apps/native/conformance/out/native
 
-# The comparison and its report
+# The comparison and its report: per component how many cases pass, and a line for each failing case with its
+# first failing rule and why (--full: every difference; --cases takes globs, comma-separated)
 bun apps/native/conformance/compare/compare.ts
+
+# The ledger, from the gallery's stories and the last comparison
+bun run ledger   # in apps/native
 ```
+
+## The ledger
+
+How far the port is is generated, never kept by hand: `bun run ledger` (in
+`apps/native`) writes `ledger.json` here from the gallery's stories
+(`althar-gallery list --json`: each story's area, file, whether it has a play
+and what it lacks to be ported) and the last comparison (`out/compare.json`,
+which `compare.ts` writes beside `report.md`). For each component (a story's
+id before `--`, Storybook's title) it gives its stories file; its `stories`:
+how many, how many ported, how many with a play; its `cases`: how many were
+compared and how many pass, are accepted, fail or are errors, and how many
+only the web has; its `checks`: for each rule, how many cases pass, fail or
+have the failure accepted; and what it `owed`: each story not ported with
+what it lacks, each failing case with the rules it fails, and each error. A
+component is done in `totals` when every story is ported and every case of it
+passes or is accepted. Run the comparison over everything first: the ledger
+counts only the cases the last comparison compared.
 
 ## The memory budget
 

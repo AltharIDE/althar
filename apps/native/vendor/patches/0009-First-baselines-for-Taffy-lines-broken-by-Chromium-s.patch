@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 12:19:53 +0000
+Subject: [PATCH 9/9] First baselines for Taffy, lines broken by Chromium's
+ ASCII table, and the painted lines open to an element
+
+A leaf's measure function says where its first baseline is (`Window::report_first_baseline`), and layout
+gives it to Taffy, so `align-items: baseline` aligns text of several sizes, and boxes that hold text, by their
+first lines as CSS does. GPUI's own text reports its first line's. Without one Taffy took an item's bottom.
+
+Plain text's break opportunities are Chromium's: between two ASCII characters by its own table
+(`ascii_line_break`: never after a slash, after a hyphen or a question mark, before an opening bracket), and by
+UAX #14 elsewhere (`line_break_opportunities`).
+
+The lines kept for tests can be rewritten by the element that painted them (`Window::painted_text_mut`), for
+one that paints a line in several pieces and records it as one.
+---
+ gpui/src/elements/text.rs            |  13 +++
+ gpui/src/taffy.rs                    |  23 +++-
+ gpui/src/text_system/line_wrapper.rs | 156 ++++++++++++++++++++++++++-
+ gpui/src/window.rs                   |  23 +++-
+ 4 files changed, 209 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 0bde14d..041050c 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -844,6 +844,19 @@ impl TextMeasure {
+                 size.width = size.width.max(line.widest_row());
+             }
+         }
++        // Its first line's baseline, where `paint_line` draws it, for what aligns boxes by
++        // their baselines (`align-items: baseline`).
++        if let Some(first) = lines.first() {
++            let layout = &first.layout.unwrapped_layout;
++            let scale_factor = self.scale_factor;
++            window.report_first_baseline(
++                crate::baseline_in_line(
++                    line_height * scale_factor,
++                    layout.ascent * scale_factor,
++                    layout.descent * scale_factor,
++                ) / scale_factor,
++            );
++        }
+         if final_layout || element_state.0.borrow().is_none() {
+             element_state.0.borrow_mut().replace(TextLayoutInner {
+                 lines,
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 61df674..a2cb44b 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -517,7 +517,12 @@ impl TaffyLayoutEngine {
+                 available_space.into(),
+                 |input, id, _, style| {
+                     let node_context = contexts.get_mut(node_key(id));
+-                    taffy::compute_leaf_layout(
++                    // The first baseline its measure reports, if it sets text
++                    // (`Window::report_first_baseline`): from its border box's top, in device
++                    // pixels, as Taffy aligns baselines.
++                    let mut first_baseline = None;
++                    let first_baseline_mut = &mut first_baseline;
++                    let mut output = taffy::compute_leaf_layout(
+                         input,
+                         style,
+                         |_, _| 0.0,
+@@ -545,6 +550,7 @@ impl TaffyLayoutEngine {
+                             );
+ 
+                             let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
++                            window.reported_first_baseline = None;
+                             let measured_size = node_context.measure(
+                                 known_dimensions,
+                                 available_space,
+@@ -552,9 +558,22 @@ impl TaffyLayoutEngine {
+                                 window,
+                                 cx,
+                             );
++                            *first_baseline_mut = window
++                                .reported_first_baseline
++                                .take()
++                                .map(|baseline| baseline.0 * scale_factor);
+                             measured_size_in_layout_units(measured_size, scale_factor).into()
+                         },
+-                    )
++                    );
++                    if let Some(baseline) = first_baseline {
++                        use taffy::ResolveOrZero;
++                        let width = input.parent_size.width;
++                        let padding: f32 = style.padding.top.resolve_or_zero(width, |_, _| 0.0);
++                        let border: f32 = style.border.top.resolve_or_zero(width, |_, _| 0.0);
++                        output.baselines =
++                            taffy::Baselines::from_first(Some(padding + border + baseline));
++                    }
++                    output
+                 },
+             )
+             .expect(EXPECT_MESSAGE);
+diff --git a/gpui/src/text_system/line_wrapper.rs b/gpui/src/text_system/line_wrapper.rs
+index d3b2d73..84748ce 100644
+--- a/gpui/src/text_system/line_wrapper.rs
++++ b/gpui/src/text_system/line_wrapper.rs
+@@ -544,10 +544,10 @@ impl LineWrapper {
+         (text, Cow::Borrowed(runs))
+     }
+ 
+-    /// The byte offsets in `text` at which a line break is allowed.
++    /// The byte offsets in `text` at which a line break is allowed, as Chromium's line breaker
++    /// has them ([`line_break_opportunities`]).
+     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
+-        icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
+-            .segment_str(text)
++        line_break_opportunities(text).into_iter()
+     }
+ 
+     #[inline(always)]
+@@ -569,6 +569,156 @@ impl LineWrapper {
+     }
+ }
+ 
++/// Where Chromium breaks a line between two ASCII characters from `!` to `~`: row
++/// `first - '!'`, bit `second - '!'`. Its line breaker reads these from a table of its own
++/// (`kAsciiLineBreakTable`, text_break_iterator.cc) rather than from UAX #14, "for
++/// compatibility with other browsers": a break before `(`, `<`, `[` and `{`, after `-` and `?`,
++/// and none after `/`. Read from Chromium itself, pair by pair.
++const ASCII_LINE_BREAKS: [u128; 94] = [
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x0,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x0,
++    0x0,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x2fffffffefffffffb9ff96f6,
++    0x40000000400000008000080,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x0,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x2fffffffefffffffb9ff96bc,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x0,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++    0x40000000400000008000080,
++];
++
++/// Whether Chromium breaks a line between `before` and `after`, both from `!` to `~`, by its
++/// table; `earlier` is the character before `before`. `None` where either is outside the
++/// table, and UAX #14 decides.
++pub fn ascii_line_break(earlier: Option<char>, before: char, after: char) -> Option<bool> {
++    let tabled = |character: char| ('!'..='~').contains(&character);
++    if !tabled(before) || !tabled(after) {
++        return None;
++    }
++    // "Don't allow line breaking between '-' and a digit if the '-' may mean a minus sign in
++    // the context, while allow breaking in 'ABCD-1234' and '1234-5678'" (`ShouldBreakAfter`).
++    if before == '-' && after.is_ascii_digit() {
++        return Some(earlier.is_some_and(|earlier| earlier.is_ascii_alphanumeric()));
++    }
++    Some(ASCII_LINE_BREAKS[before as usize - 0x21] >> (after as usize - 0x21) & 1 == 1)
++}
++
++/// The byte offsets in `text` at which a line may break, as Chromium's line breaker has them:
++/// between two ASCII characters by its own table ([`ascii_line_break`]), and anywhere else
++/// where UAX #14 allows. The end of the text is among them.
++pub fn line_break_opportunities(text: &str) -> Vec<usize> {
++    let uax = icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
++        .segment_str(text);
++    if !text.bytes().any(|byte| (b'!'..=b'~').contains(&byte)) {
++        return uax.collect();
++    }
++    let uax: std::collections::HashSet<usize> = uax.collect();
++    let mut breaks = Vec::new();
++    if uax.contains(&0) {
++        breaks.push(0);
++    }
++    let mut earlier = None;
++    let mut characters = text.char_indices().peekable();
++    while let Some((_, before)) = characters.next() {
++        let (offset, after) = match characters.peek() {
++            Some((offset, after)) => (*offset, Some(*after)),
++            None => (text.len(), None),
++        };
++        let breaks_here = after
++            .and_then(|after| ascii_line_break(earlier, before, after))
++            .unwrap_or_else(|| uax.contains(&offset));
++        if breaks_here {
++            breaks.push(offset);
++        }
++        earlier = Some(before);
++    }
++    breaks
++}
++
+ fn trim_truncation_end(text: &str) -> &str {
+     let end = text
+         .grapheme_indices(true)
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 49ff0c4..56a5898 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -1555,6 +1555,9 @@ pub struct Window {
+     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+     pub(crate) element_opacity: f32,
+     pub(crate) paint_scale: PaintScale,
++    /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
++    /// until layout takes it.
++    pub(crate) reported_first_baseline: Option<Pixels>,
+     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
+     #[cfg(any(test, feature = "test-support"))]
+     pub(crate) painted_text: Option<Vec<PaintedText>>,
+@@ -1861,10 +1864,18 @@ impl Window {
+         (result, probed.unwrap_or(self.element_opacity))
+     }
+ 
+-    pub(crate) fn keeps_painted_text(&self) -> bool {
++    /// Whether this window is keeping the lines it paints.
++    pub fn keeps_painted_text(&self) -> bool {
+         self.painted_text.is_some()
+     }
+ 
++    /// The lines painted and not yet taken, while they're kept, for an element that paints one
++    /// line of text in several pieces (runs of several sizes, around boxes among them) and
++    /// makes one record of them, as a browser gives one box for a line of a block.
++    pub fn painted_text_mut(&mut self) -> Option<&mut Vec<PaintedText>> {
++        self.painted_text.as_mut()
++    }
++
+     pub(crate) fn keep_painted_line(&mut self, line: PaintedText) {
+         if let Some(painted) = self.painted_text.as_mut() {
+             painted.push(line);
+@@ -2900,6 +2911,7 @@ impl Window {
+             content_mask_stack: Vec::new(),
+             element_opacity: 1.0,
+             paint_scale: PaintScale::default(),
++            reported_first_baseline: None,
+             #[cfg(any(test, feature = "test-support"))]
+             painted_text: None,
+             #[cfg(any(test, feature = "test-support"))]
+@@ -6477,6 +6489,15 @@ impl Window {
+         )
+     }
+ 
++    /// Says where the first baseline of the leaf being measured is, from the top of what it
++    /// measures: called by a measure function ([`Self::request_measured_layout`]) each time it
++    /// measures, for what sets text. Layout then aligns it by that baseline where CSS would
++    /// (`align-items: baseline` in a flex row or a grid, and a container's own first baseline,
++    /// which is its first child's); a leaf that reports none is aligned by its bottom edge.
++    pub fn report_first_baseline(&mut self, baseline: Pixels) {
++        self.reported_first_baseline = Some(baseline);
++    }
++
+     /// Like [`Self::request_measured_layout`], but `key` must describe everything the size depends
+     /// on besides the known dimensions and available space: while it equals the key the element's
+     /// node was last measured with, the sizes measured then can be used without calling `measure`

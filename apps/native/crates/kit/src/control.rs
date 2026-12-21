@@ -19,7 +19,7 @@ use gpui_kit::{
     div, point, px,
 };
 
-use crate::{ActiveTheme, forced::Forced, theme::colour};
+use crate::{ActiveTheme, forced::Forced, slot::SlotHandler, theme::colour};
 
 /// Where the pointer and the keyboard have a control: `:hover`, `:active` and `:focus-visible`, as CSS reads them,
 /// with what a `States` cell forces on it.
@@ -66,6 +66,18 @@ impl Pointer {
         window: &mut Window,
         cx: &mut App,
     ) -> E {
+        Pointer::track_hearing(id, part, None, window, cx)
+    }
+
+    /// [`Pointer::track`], with `also` told as the pointer comes onto `part` and leaves it: GPUI hears one hover per
+    /// element, so what a slot puts on it ([`crate::slot::Slotted::on_hover`]) is heard here, after its own.
+    pub fn track_hearing<E: StatefulInteractiveElement>(
+        id: &ElementId,
+        part: E,
+        also: Option<SlotHandler<bool>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> E {
         let state = held(id, window, cx);
         let set = |change: fn(&mut Held, bool)| {
             let state = state.clone();
@@ -89,26 +101,31 @@ impl Pointer {
             set(|state, on| state.held = on),
             set(|state, on| state.held = on),
         );
-        part.on_hover(move |hovered, window, cx| hover(*hovered, window, cx))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                press(true, window, cx)
-            })
-            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                release(false, window, cx)
-            })
-            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                release_out(false, window, cx)
-            })
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                if is_space(&event.keystroke) {
-                    space_down(true, window, cx);
-                }
-            })
-            .on_key_up(move |event: &KeyUpEvent, window, cx| {
-                if is_space(&event.keystroke) {
-                    space_up(false, window, cx);
-                }
-            })
+        part.on_hover(move |hovered, window, cx| {
+            hover(*hovered, window, cx);
+            if let Some(also) = &also {
+                also(hovered, window, cx);
+            }
+        })
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            press(true, window, cx)
+        })
+        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            release(false, window, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            release_out(false, window, cx)
+        })
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if is_space(&event.keystroke) {
+                space_down(true, window, cx);
+            }
+        })
+        .on_key_up(move |event: &KeyUpEvent, window, cx| {
+            if is_space(&event.keystroke) {
+                space_up(false, window, cx);
+            }
+        })
     }
 }
 
@@ -157,7 +174,7 @@ pub const FOCUS_OFFSET: f32 = tokens::root::FOCUS_RING_OFFSET;
 /// A colour as CSS interpolates one between two: in sRGB, its channels premultiplied by its alpha, so a fade to
 /// transparent keeps its hue.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Premultiplied([f32; 4]);
+pub(crate) struct Premultiplied(pub(crate) [f32; 4]);
 
 impl From<Hsla> for Premultiplied {
     fn from(colour: Hsla) -> Premultiplied {

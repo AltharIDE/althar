@@ -1,0 +1,2507 @@
+//! An inline formatting context: runs of styled text and boxes among them, set in lines as CSS sets them.
+//!
+//! GPUI's own text is one string in one size, and a row of elements wraps element by element, so a sentence with a
+//! chip, a word of code and a link in it could only be approximated: ", " began a line, a long word of code moved
+//! whole. [`Inline`] is what a block of the web kit is when its children are inline: its words, its inline elements
+//! ([`Span`]: a font, a colour, a background, padding, a border) and its atomic boxes (anything measured: a chip, an
+//! icon, an `inline-block`), flowed together.
+//!
+//! As Chromium does it (`third_party/blink/renderer/core/layout/inline`):
+//!
+//! - **White space** collapses across the whole context (`white-space: normal`, `nowrap`, `pre-line`) or is kept
+//!   (`pre`, `pre-wrap`): a space after a space is dropped though a span ends between them, as are those that begin
+//!   a line or end one; a kept newline, or [`Inline::line_break`], ends a line; a kept tab runs to the next stop.
+//! - **Lines break** where UAX #14 allows over the context's whole text (the segmenter GPUI's text wraps with), a box
+//!   standing in it as U+FFFC: so never before the ", " after a chip, and after a hyphen. A break is the business of
+//!   the character before it: none inside `nowrap`. Spaces that end a line hang past its edge. A word wider than the
+//!   line overflows it, or under `overflow-wrap: anywhere` breaks between letters; `word-break: break-all` breaks
+//!   between any two. `text-wrap: balance` and `pretty` are not done: lines break first-fit.
+//! - **Words are shaped** each line by its runs of one font and size, whatever their colours, so letters kern across
+//!   a span that only colours them and not across one that pads them.
+//! - **A line's box** is as tall as what stands on it: the block's own strut and every inline box's, each its font's
+//!   ascent and descent rounded, with its line height's leading halved around them (`line-height: normal` is the
+//!   font's own, [`gpui_kit::line_height_normal`]); a box by its baseline (its first line's, found by layout, or its
+//!   bottom edge where it has none), `vertical-align` moving either: a length, `sub`, `super`, `middle`, `top`,
+//!   `bottom`.
+//! - **A span's own box** (background, border, radius) is drawn on each line it reaches, its left edge on its first
+//!   and its right on its last (`box-decoration-break: slice`), or both on every line ([`Span::decoration_cloned`],
+//!   `clone`), as tall as its font's ascent and descent and its padding and border, which don't move the line.
+//! - `text-align` and `text-indent`.
+//!
+//! It gives layout its first baseline (`Window::report_first_baseline`), so a row aligns it with the text beside it,
+//! and one record of each line to a window that keeps what it paints (`Window::keep_painted_text`), as a browser
+//! gives one box for a line of a block. [`InlineLayout`] answers where a point falls and where a range is, which a
+//! selection or a link's hover is built on; a span says what a click on it does ([`Span::on_click`]).
+//!
+//! Not done: right-to-left text, `text-overflow` and line clamps (GPUI's text does those for one run), and an
+//! `inline-block` of several lines sits on its first line's baseline rather than its last's.
+
+use std::{cell::RefCell, ops::Range, rc::Rc};
+
+use gpui_kit::{
+    AlignItems, AnyElement, App, AvailableSpace, Bounds, Corners, CursorStyle, DispatchPhase,
+    Display, Edges, Element, ElementId, Fill, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, MouseUpEvent, OverflowWrap, Pixels,
+    Point, Refineable, ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextAlign,
+    TextRun, TextStyle, TextStyleRefinement, Window, baseline_in_line, point, px, quad, size,
+};
+use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
+
+mod ascii;
+
+/// What stands for a box in the context's text: U+FFFC, as Chromium's line breaker sees an atomic inline.
+const OBJECT: char = '\u{fffc}';
+/// The root's place among the spans.
+const ROOT: usize = usize::MAX;
+
+/// `white-space`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WhiteSpace {
+    #[default]
+    Normal,
+    Nowrap,
+    Pre,
+    PreWrap,
+    PreLine,
+}
+
+impl WhiteSpace {
+    fn collapses(self) -> bool {
+        matches!(self, Self::Normal | Self::Nowrap | Self::PreLine)
+    }
+
+    fn keeps_newlines(self) -> bool {
+        matches!(self, Self::Pre | Self::PreWrap | Self::PreLine)
+    }
+
+    fn wraps(self) -> bool {
+        matches!(self, Self::Normal | Self::PreWrap | Self::PreLine)
+    }
+}
+
+/// `word-break`: `break-word` is `overflow-wrap: anywhere`, which the text style carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WordBreak {
+    #[default]
+    Normal,
+    BreakAll,
+}
+
+/// `vertical-align`, of a span or a box, against the inline box it is in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum VerticalAlign {
+    #[default]
+    Baseline,
+    /// A length: raised by it, lowered where it is negative.
+    Raised(Pixels),
+    Sub,
+    Super,
+    Middle,
+    Top,
+    Bottom,
+}
+
+/// Where a box's baseline is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Baseline {
+    /// Its first line of text's, as layout finds it, or its bottom edge where it has none (an icon, a picture).
+    #[default]
+    Auto,
+    /// Its bottom edge, as a replaced element's, or an `inline-block`'s that clips.
+    Bottom,
+    /// This far below its top.
+    At(Pixels),
+}
+
+type Click = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
+
+/// An inline element: what it holds is set in its text style, and its own box is drawn behind each line of it.
+/// Styled as an element is: its text style, background, border, radius, and its padding, border and margin, of
+/// which the left and right take room in the line.
+#[derive(Default)]
+pub struct Span {
+    style: StyleRefinement,
+    align: VerticalAlign,
+    white_space: Option<WhiteSpace>,
+    word_break: Option<WordBreak>,
+    cloned: bool,
+    click: Option<Click>,
+    tag: Option<u32>,
+}
+
+impl Span {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `box-decoration-break: clone`: its border, padding and corners on every line it takes, where a span is
+    /// otherwise cut at each line's end (`slice`), with them only where it starts and where it ends.
+    pub fn decoration_cloned(mut self) -> Self {
+        self.cloned = true;
+        self
+    }
+
+    pub fn vertical_align(mut self, align: VerticalAlign) -> Self {
+        self.align = align;
+        self
+    }
+
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = Some(white_space);
+        self
+    }
+
+    pub fn word_break(mut self, word_break: WordBreak) -> Self {
+        self.word_break = Some(word_break);
+        self
+    }
+
+    /// What a click on it does. It takes the pointer's hand.
+    pub fn on_click(
+        mut self,
+        click: impl Fn(&MouseUpEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.click = Some(Rc::new(click));
+        self
+    }
+
+    /// A name [`InlineLayout::span_at`] gives for a point on it.
+    pub fn tag(mut self, tag: u32) -> Self {
+        self.tag = Some(tag);
+        self
+    }
+}
+
+impl Styled for Span {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// An atomic box in the line: an element measured on its own, as an `inline-block`, an `inline-flex` or a picture.
+pub struct Atom {
+    element: AnyElement,
+    baseline: Baseline,
+    align: VerticalAlign,
+}
+
+impl Atom {
+    pub fn new(element: impl IntoElement) -> Self {
+        Atom {
+            element: element.into_any_element(),
+            baseline: Baseline::Auto,
+            align: VerticalAlign::Baseline,
+        }
+    }
+
+    pub fn baseline(mut self, baseline: Baseline) -> Self {
+        self.baseline = baseline;
+        self
+    }
+
+    pub fn vertical_align(mut self, align: VerticalAlign) -> Self {
+        self.align = align;
+        self
+    }
+}
+
+enum Item {
+    Text(SharedString),
+    Open(Box<Span>),
+    Close,
+    Atom(usize),
+    Break,
+}
+
+/// The context: a block's inline content. It inherits the text style it is drawn in, as a block's does.
+#[derive(Default)]
+pub struct Inline {
+    items: Vec<Item>,
+    atoms: Vec<Option<Atom>>,
+    align: Option<TextAlign>,
+    indent: Pixels,
+    white_space: Option<WhiteSpace>,
+    word_break: WordBreak,
+    tab_size: f32,
+    layout: InlineLayout,
+    drawn: Vec<DrawnAtom>,
+}
+
+struct DrawnAtom {
+    element: AnyElement,
+    /// The text styles of the spans it is in, outermost first, which it inherits.
+    inherits: Vec<TextStyleRefinement>,
+}
+
+impl Inline {
+    pub fn new() -> Self {
+        Inline {
+            tab_size: 8.,
+            ..Default::default()
+        }
+    }
+
+    /// Words, in the style of the span they are in.
+    pub fn text(mut self, text: impl Into<SharedString>) -> Self {
+        self.items.push(Item::Text(text.into()));
+        self
+    }
+
+    /// An inline element and what it holds.
+    pub fn span(mut self, span: Span, inside: impl FnOnce(Self) -> Self) -> Self {
+        self.items.push(Item::Open(Box::new(span)));
+        self = inside(self);
+        self.items.push(Item::Close);
+        self
+    }
+
+    /// An inline element's start, for what walks a tree: everything until [`Self::close`] is inside it.
+    pub fn open(mut self, span: Span) -> Self {
+        self.items.push(Item::Open(Box::new(span)));
+        self
+    }
+
+    /// The end of the innermost element open.
+    pub fn close(mut self) -> Self {
+        self.items.push(Item::Close);
+        self
+    }
+
+    /// A box on its baseline.
+    pub fn atom(self, element: impl IntoElement) -> Self {
+        self.atom_with(Atom::new(element))
+    }
+
+    pub fn atom_with(mut self, atom: Atom) -> Self {
+        self.items.push(Item::Atom(self.atoms.len()));
+        self.atoms.push(Some(atom));
+        self
+    }
+
+    /// A forced break: `<br>`.
+    pub fn line_break(mut self) -> Self {
+        self.items.push(Item::Break);
+        self
+    }
+
+    /// `text-align`; the text style's where it isn't set.
+    pub fn text_align(mut self, align: TextAlign) -> Self {
+        self.align = Some(align);
+        self
+    }
+
+    /// `text-indent`: where the first line starts, before its edge where negative.
+    pub fn text_indent(mut self, indent: Pixels) -> Self {
+        self.indent = indent;
+        self
+    }
+
+    /// `white-space`; the text style's (`normal` or `nowrap`) where it isn't set.
+    pub fn white_space(mut self, white_space: WhiteSpace) -> Self {
+        self.white_space = Some(white_space);
+        self
+    }
+
+    pub fn word_break(mut self, word_break: WordBreak) -> Self {
+        self.word_break = word_break;
+        self
+    }
+
+    /// `tab-size`, in spaces: 8 unless set.
+    pub fn tab_size(mut self, spaces: f32) -> Self {
+        self.tab_size = spaces;
+        self
+    }
+
+    /// What this context was laid out as, once it has been: kept by what asks where a point or a range is.
+    pub fn layout(&self) -> InlineLayout {
+        self.layout.clone()
+    }
+}
+
+/// A text style as lines are made of it.
+struct RunStyle {
+    text: TextStyle,
+    size: Pixels,
+    line_height: Pixels,
+    /// The font's ascent and descent, rounded as Chromium rounds them: the content area.
+    ascent: Pixels,
+    descent: Pixels,
+    /// With the line height's leading halved around them: what it adds to a line above and below its baseline.
+    above: Pixels,
+    below: Pixels,
+    x_height: Pixels,
+    white_space: WhiteSpace,
+    word_break: WordBreak,
+    /// A space's advance, for tab stops.
+    space: Pixels,
+}
+
+struct SpanBox {
+    parent: usize,
+    style: usize,
+    /// How far its baseline is raised above the root's, or where it is aligned to the line's top or bottom.
+    raised: Pixels,
+    edge: Option<VerticalAlign>,
+    /// What its left and right take of the line: margin, border and padding.
+    left: Pixels,
+    right: Pixels,
+    margin: (Pixels, Pixels),
+    padding: Edges<Pixels>,
+    border: Edges<Pixels>,
+    border_color: Hsla,
+    background: Option<Fill>,
+    radii: Corners<Pixels>,
+    /// Whether each line's fragment has its edges (`box-decoration-break: clone`).
+    cloned: bool,
+    click: Option<Click>,
+    tag: Option<u32>,
+}
+
+impl SpanBox {
+    fn draws(&self) -> bool {
+        self.background.is_some() || self.border != Edges::default()
+    }
+}
+
+struct AtomBox {
+    size: Size<Pixels>,
+    /// Its baseline, from its top.
+    baseline: Pixels,
+    align: VerticalAlign,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Text,
+    Atom(usize),
+    Open,
+    Close,
+    Break,
+    Tab,
+}
+
+/// A piece of the context, in order: `at..end` is its place in the context's text.
+struct Piece {
+    kind: Kind,
+    at: usize,
+    end: usize,
+    /// The span it is in; for an edge, the span it opens or closes.
+    span: usize,
+    style: usize,
+    /// For words: the stretch they were shaped in.
+    stretch: usize,
+}
+
+/// Words shaped together: neighbours in one font, size, line height and height above the baseline.
+struct Stretch {
+    range: Range<usize>,
+    line: ShapedLine,
+}
+
+/// A place a line may end: before the piece `piece`, at `at` in the text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Stop {
+    piece: usize,
+    at: usize,
+    forced: bool,
+}
+
+// Nearly every part of a line is words: a box for them would be one more allocation for each.
+#[expect(clippy::large_enum_variant)]
+enum Part {
+    Text {
+        line: ShapedLine,
+        style: usize,
+        range: Range<usize>,
+    },
+    Atom(usize),
+}
+
+/// What a line holds, placed: `x` from the line's start, `top` from the line's top.
+struct Frag {
+    x: Pixels,
+    top: Pixels,
+    width: Pixels,
+    part: Part,
+}
+
+/// A span's box on one line.
+struct BoxFrag {
+    span: usize,
+    x: Range<Pixels>,
+    /// Whether the span starts on this line, and ends on it.
+    first: bool,
+    last: bool,
+    /// Its content area's top, from the line's top.
+    top: Pixels,
+}
+
+struct LineBox {
+    top: Pixels,
+    height: Pixels,
+    /// From its top.
+    baseline: Pixels,
+    /// What it holds, without the spaces that hang at its end.
+    width: Pixels,
+    /// Where its content starts: the first line's indent.
+    indent: Pixels,
+    /// Its place in the context's text.
+    range: Range<usize>,
+    frags: Vec<Frag>,
+    boxes: Vec<BoxFrag>,
+}
+
+struct Laid {
+    wrap: Option<Pixels>,
+    lines: Vec<LineBox>,
+    size: Size<Pixels>,
+}
+
+/// The context, read and shaped, and its lines at the widths asked of it.
+struct Core {
+    text: String,
+    styles: Vec<RunStyle>,
+    spans: Vec<SpanBox>,
+    pieces: Vec<Piece>,
+    stretches: Vec<Stretch>,
+    atoms: Vec<AtomBox>,
+    stops: Vec<Stop>,
+    align: TextAlign,
+    indent: Pixels,
+    tab_size: f32,
+    scale: f32,
+    laid: Vec<Laid>,
+    /// Where it was last drawn, and how wide.
+    origin: Point<Pixels>,
+    width: Pixels,
+}
+
+/// What an [`Inline`] was laid out as: where a point falls in it and where a range of it is.
+#[derive(Clone, Default)]
+pub struct InlineLayout(Rc<RefCell<Option<Core>>>);
+
+impl InlineLayout {
+    /// The context's text as it was set: white space collapsed, U+FFFC for each box, a newline for each forced
+    /// break. Indices into it are what the rest of this takes and gives.
+    pub fn text(&self) -> String {
+        (self.0.borrow().as_ref()).map_or_else(String::new, |core| core.text.clone())
+    }
+
+    /// The index nearest a point of the window: the line it is on or nearest, and the character edge nearest it.
+    pub fn index_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let core = self.0.borrow();
+        let core = core.as_ref()?;
+        let laid = core.drawn()?;
+        let at = position - core.origin;
+        let line = (laid.lines.iter())
+            .find(|line| at.y < line.top + line.height)
+            .or(laid.lines.last())?;
+        let start = core.start_of(line);
+        let mut nearest = (Pixels::MAX, line.range.start);
+        for frag in &line.frags {
+            let x = at.x - start - frag.x;
+            let (distance, index) = match &frag.part {
+                Part::Text { line, range, .. } => {
+                    let index = line.closest_index_for_x(x.max(px(0.)).min(frag.width));
+                    let distance = (x - line.x_for_index(index)).abs();
+                    (distance, range.start + index)
+                }
+                Part::Atom(_) if x < frag.width / 2. => (x.abs(), core.atom_at(frag)),
+                Part::Atom(_) => (
+                    (x - frag.width).abs(),
+                    core.atom_at(frag) + OBJECT.len_utf8(),
+                ),
+            };
+            if distance < nearest.0 {
+                nearest = (distance, index);
+            }
+        }
+        Some(nearest.1)
+    }
+
+    /// The boxes of a range of the text, one for each line it reaches, in the window: as tall as the line.
+    pub fn bounds_of(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let core = self.0.borrow();
+        let Some((core, laid)) = core.as_ref().and_then(|core| Some((core, core.drawn()?))) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for line in &laid.lines {
+            let start = core.start_of(line);
+            let mut across: Option<Range<Pixels>> = None;
+            for frag in &line.frags {
+                let (from, to) = match &frag.part {
+                    Part::Text {
+                        line, range: held, ..
+                    } => {
+                        let from = range.start.max(held.start);
+                        let to = range.end.min(held.end);
+                        if from >= to {
+                            continue;
+                        }
+                        (
+                            line.x_for_index(from - held.start),
+                            line.x_for_index(to - held.start),
+                        )
+                    }
+                    Part::Atom(_) if range.contains(&core.atom_at(frag)) => (px(0.), frag.width),
+                    Part::Atom(_) => continue,
+                };
+                let (from, to) = (start + frag.x + from, start + frag.x + to);
+                across = Some(match across {
+                    Some(across) => across.start.min(from)..across.end.max(to),
+                    None => from..to,
+                });
+            }
+            if let Some(across) = across {
+                found.push(Bounds::new(
+                    core.origin + point(across.start, line.top),
+                    size(across.end - across.start, line.height),
+                ));
+            }
+        }
+        found
+    }
+
+    /// The tag of the innermost tagged span whose box a point of the window is on.
+    pub fn span_at(&self, position: Point<Pixels>) -> Option<u32> {
+        let core = self.0.borrow();
+        let core = core.as_ref()?;
+        let laid = core.drawn()?;
+        let mut found = None;
+        for line in &laid.lines {
+            for held in &line.boxes {
+                let tag = core.spans[held.span].tag;
+                if tag.is_some() && core.box_bounds(line, held).contains(&position) {
+                    found = tag;
+                }
+            }
+        }
+        found
+    }
+
+    /// Each line's box in the window and its baseline from its top, for a test and for what draws beside a line.
+    pub fn lines(&self) -> Vec<(Bounds<Pixels>, Pixels)> {
+        let core = self.0.borrow();
+        let Some((core, laid)) = core.as_ref().and_then(|core| Some((core, core.drawn()?))) else {
+            return Vec::new();
+        };
+        (laid.lines.iter())
+            .map(|line| {
+                let origin = core.origin + point(core.start_of(line), line.top);
+                (
+                    Bounds::new(origin, size(line.width, line.height)),
+                    line.baseline,
+                )
+            })
+            .collect()
+    }
+}
+
+/// Reads the items into a [`Core`]: styles, spans, pieces and the text, white space collapsed.
+struct Reader<'a> {
+    window: &'a mut Window,
+    core: Core,
+    /// The styles' own refinements, by span, for what a box inherits.
+    refinements: Vec<TextStyleRefinement>,
+    /// The innermost span open.
+    open: usize,
+    /// Whether a collapsible space would be dropped here: after another, or where a line starts.
+    after_space: bool,
+}
+
+impl Reader<'_> {
+    fn style(&mut self, text: TextStyle, white_space: WhiteSpace, word_break: WordBreak) -> usize {
+        let window = &*self.window;
+        let (rem, scale) = (window.rem_size(), window.scale_factor());
+        let system = window.text_system();
+        let font = system.resolve_font(&text.font());
+        let size = text.font_size.to_pixels(rem);
+        let line_height = system.layout_line_height(&text, rem, scale);
+        let (ascent, descent) = (system.ascent(font, size), system.descent(font, size).abs());
+        let above = baseline_in_line(line_height * scale, ascent * scale, descent * scale) / scale;
+        let space = system
+            .shape_line(" ".into(), size, &[text.to_run(1)], None)
+            .width;
+        self.core.styles.push(RunStyle {
+            size,
+            line_height,
+            ascent: (ascent * scale).round() / scale,
+            descent: (descent * scale).round() / scale,
+            above,
+            below: line_height - above,
+            x_height: system.x_height(font, size),
+            white_space,
+            word_break,
+            space,
+            text,
+        });
+        self.core.styles.len() - 1
+    }
+
+    fn style_of(&self, span: usize) -> usize {
+        match span {
+            ROOT => 0,
+            span => self.core.spans[span].style,
+        }
+    }
+
+    fn raised(&self, span: usize) -> Pixels {
+        match span {
+            ROOT => px(0.),
+            span => self.core.spans[span].raised,
+        }
+    }
+
+    fn piece(&mut self, kind: Kind, text: &str, span: usize) {
+        let at = self.core.text.len();
+        self.core.text.push_str(text);
+        self.core.pieces.push(Piece {
+            kind,
+            at,
+            end: self.core.text.len(),
+            span,
+            style: self.style_of(span),
+            stretch: usize::MAX,
+        });
+    }
+
+    fn words(&mut self, words: &str) {
+        let style = &self.core.styles[self.style_of(self.open)];
+        let white_space = style.white_space;
+        let mut run = String::new();
+        let mut letters = words.chars().peekable();
+        while let Some(letter) = letters.next() {
+            match letter {
+                '\r' if white_space.keeps_newlines() && letters.peek() == Some(&'\n') => {}
+                '\n' if white_space.keeps_newlines() => {
+                    self.flush(&mut run);
+                    self.piece(Kind::Break, "\n", self.open);
+                    self.after_space = true;
+                }
+                '\t' if !white_space.collapses() => {
+                    self.flush(&mut run);
+                    self.piece(Kind::Tab, "\t", self.open);
+                }
+                ' ' | '\t' | '\n' | '\r' | '\u{c}' if white_space.collapses() => {
+                    if !self.after_space {
+                        run.push(' ');
+                    }
+                    self.after_space = true;
+                }
+                letter => {
+                    run.push(letter);
+                    self.after_space = false;
+                }
+            }
+        }
+        self.flush(&mut run);
+    }
+
+    fn flush(&mut self, run: &mut String) {
+        if !run.is_empty() {
+            self.piece(Kind::Text, run, self.open);
+            run.clear();
+        }
+    }
+
+    fn open(&mut self, span: &Span) {
+        let parent = self.open;
+        let parent_style = &self.core.styles[self.style_of(parent)];
+        let (white_space, word_break) = (
+            span.white_space.unwrap_or(parent_style.white_space),
+            span.word_break.unwrap_or(parent_style.word_break),
+        );
+        let (parent_size, parent_x) = (parent_style.size, parent_style.x_height);
+        let mut text = parent_style.text.clone();
+        let mut refinement = span.style.text.clone();
+        // An em of letter-spacing is of the font of the element that sets it, and what inherits it gets the length.
+        if let Some(gpui_kit::LetterSpacing::Em(em)) = refinement.letter_spacing {
+            let size = refinement.font_size.unwrap_or(text.font_size);
+            let spacing = size.to_pixels(self.window.rem_size()) * em;
+            refinement.letter_spacing = Some(gpui_kit::LetterSpacing::Px(spacing));
+        }
+        text.refine(&refinement);
+        self.refinements.push(refinement);
+        let style = self.style(text, white_space, word_break);
+        let (above, below) = (self.core.styles[style].above, self.core.styles[style].below);
+
+        let mut own = Style::default();
+        own.refine(&span.style);
+        let rem = self.window.rem_size();
+        let length = |length: gpui_kit::DefiniteLength| length.to_pixels(px(0.).into(), rem);
+        let padding = Edges {
+            top: length(own.padding.top),
+            right: length(own.padding.right),
+            bottom: length(own.padding.bottom),
+            left: length(own.padding.left),
+        };
+        let border = Edges {
+            top: own.border_widths.top.to_pixels(rem),
+            right: own.border_widths.right.to_pixels(rem),
+            bottom: own.border_widths.bottom.to_pixels(rem),
+            left: own.border_widths.left.to_pixels(rem),
+        };
+        let margin = |margin: gpui_kit::Length| match margin {
+            gpui_kit::Length::Definite(margin) => length(margin),
+            gpui_kit::Length::Auto => px(0.),
+        };
+        let margin = (margin(own.margin.left), margin(own.margin.right));
+        let raised = self.raised(parent)
+            + match span.align {
+                VerticalAlign::Raised(by) => by,
+                VerticalAlign::Sub => -(parent_size / 5. + px(1.)),
+                VerticalAlign::Super => parent_size / 3. + px(1.),
+                VerticalAlign::Middle => parent_x / 2. - (above - below) / 2.,
+                VerticalAlign::Baseline | VerticalAlign::Top | VerticalAlign::Bottom => px(0.),
+            };
+        self.core.spans.push(SpanBox {
+            parent,
+            style,
+            raised,
+            edge: matches!(span.align, VerticalAlign::Top | VerticalAlign::Bottom)
+                .then_some(span.align),
+            left: margin.0 + border.left + padding.left,
+            right: padding.right + border.right + margin.1,
+            margin,
+            padding,
+            border,
+            border_color: own.border_color.unwrap_or_default(),
+            background: own.background,
+            radii: Corners {
+                top_left: own.corner_radii.top_left.to_pixels(rem),
+                top_right: own.corner_radii.top_right.to_pixels(rem),
+                bottom_right: own.corner_radii.bottom_right.to_pixels(rem),
+                bottom_left: own.corner_radii.bottom_left.to_pixels(rem),
+            },
+            cloned: span.cloned,
+            click: span.click.clone(),
+            tag: span.tag,
+        });
+        self.open = self.core.spans.len() - 1;
+        self.piece(Kind::Open, "", self.open);
+    }
+
+    fn close(&mut self) {
+        if self.open != ROOT {
+            self.piece(Kind::Close, "", self.open);
+            self.open = self.core.spans[self.open].parent;
+        }
+    }
+
+    /// The text styles a box in the innermost span inherits, outermost first.
+    fn inherits(&self) -> Vec<TextStyleRefinement> {
+        let mut inherits = Vec::new();
+        let mut span = self.open;
+        while span != ROOT {
+            inherits.push(self.refinements[span].clone());
+            span = self.core.spans[span].parent;
+        }
+        inherits.reverse();
+        inherits
+    }
+}
+
+/// A box as layout takes it: beside a strut that reports a baseline at its own top, in a row aligned by baselines,
+/// so the strut lands where the box's first baseline is.
+struct Measured {
+    child: AnyElement,
+    /// The strut and the row, once laid out.
+    strut: Rc<RefCell<Option<(LayoutId, LayoutId)>>>,
+}
+
+impl Element for Measured {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let strut = window.request_measured_layout(Style::default(), |_, _, window, _| {
+            window.report_first_baseline(px(0.));
+            Size::default()
+        });
+        let child = self.child.request_layout(window, cx);
+        let row = Style {
+            display: Display::Flex,
+            align_items: Some(AlignItems::Baseline),
+            ..Style::default()
+        };
+        let row = window.request_layout(row, [strut, child], cx);
+        *self.strut.borrow_mut() = Some((strut, row));
+        (row, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+/// Runs `f` with each of these text styles pushed, outermost first.
+fn inheriting<R>(
+    window: &mut Window,
+    styles: &[TextStyleRefinement],
+    f: &mut dyn FnMut(&mut Window) -> R,
+) -> R {
+    match styles.split_first() {
+        Some((first, rest)) => {
+            window.with_text_style(Some(first.clone()), |window| inheriting(window, rest, f))
+        }
+        None => f(window),
+    }
+}
+
+impl Core {
+    fn read(inline: &mut Inline, window: &mut Window, cx: &mut App) -> Core {
+        let root = window.text_style();
+        let white_space = inline.white_space.unwrap_or(match root.white_space {
+            gpui_kit::WhiteSpace::Normal => WhiteSpace::Normal,
+            gpui_kit::WhiteSpace::Nowrap => WhiteSpace::Nowrap,
+        });
+        let mut reader = Reader {
+            core: Core {
+                text: String::new(),
+                styles: Vec::new(),
+                spans: Vec::new(),
+                pieces: Vec::new(),
+                stretches: Vec::new(),
+                atoms: Vec::new(),
+                stops: Vec::new(),
+                align: inline.align.unwrap_or(root.text_align),
+                indent: inline.indent,
+                tab_size: inline.tab_size,
+                scale: window.scale_factor(),
+                laid: Vec::new(),
+                origin: Point::default(),
+                width: px(0.),
+            },
+            window,
+            refinements: Vec::new(),
+            open: ROOT,
+            after_space: true,
+        };
+        reader.style(root, white_space, inline.word_break);
+        for item in std::mem::take(&mut inline.items) {
+            match item {
+                Item::Text(words) => reader.words(&words),
+                Item::Open(span) => reader.open(&span),
+                Item::Close => reader.close(),
+                Item::Break => {
+                    reader.piece(Kind::Break, "\n", reader.open);
+                    reader.after_space = true;
+                }
+                Item::Atom(index) => {
+                    let Some(atom) = inline.atoms[index].take() else {
+                        continue;
+                    };
+                    let inherits = reader.inherits();
+                    let strut = Rc::new(RefCell::new(None));
+                    let mut element = Measured {
+                        child: atom.element,
+                        strut: strut.clone(),
+                    }
+                    .into_any_element();
+                    let (measured, found) = inheriting(reader.window, &inherits, &mut |window| {
+                        let all = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+                        let measured = element.layout_as_root(all, window, cx);
+                        let (strut, row) = strut.borrow().expect("the box was laid out");
+                        let found = window.layout_bounds(strut).origin.y
+                            - window.layout_bounds(row).origin.y;
+                        (measured, found)
+                    });
+                    reader.core.atoms.push(AtomBox {
+                        size: measured,
+                        baseline: match atom.baseline {
+                            Baseline::Auto => found.max(px(0.)).min(measured.height),
+                            Baseline::Bottom => measured.height,
+                            Baseline::At(baseline) => baseline,
+                        },
+                        align: atom.align,
+                    });
+                    inline.drawn.push(DrawnAtom { element, inherits });
+                    let mut object = [0; 4];
+                    reader.piece(
+                        Kind::Atom(reader.core.atoms.len() - 1),
+                        OBJECT.encode_utf8(&mut object),
+                        reader.open,
+                    );
+                    reader.after_space = false;
+                }
+            }
+        }
+        while reader.open != ROOT {
+            reader.close();
+        }
+        let Reader {
+            mut core, window, ..
+        } = reader;
+        core.shape(window);
+        core.find_stops();
+        core
+    }
+
+    /// Whether two neighbouring runs of words are shaped as one: the same font, size and place on the line.
+    fn shaped_together(&self, one: &Piece, two: &Piece) -> bool {
+        let (a, b) = (&self.styles[one.style], &self.styles[two.style]);
+        let raised = |piece: &Piece| match piece.span {
+            ROOT => (px(0.), None),
+            span => (self.spans[span].raised, self.spans[span].edge),
+        };
+        a.text.font() == b.text.font()
+            && a.size == b.size
+            && a.line_height == b.line_height
+            && raised(one) == raised(two)
+    }
+
+    fn run(&self, piece: &Piece, range: Range<usize>) -> TextRun {
+        self.styles[piece.style].text.to_run(range.len())
+    }
+
+    /// Shapes each stretch of words whole, which a line's breaks are measured on.
+    fn shape(&mut self, window: &Window) {
+        let mut at = 0;
+        while at < self.pieces.len() {
+            if self.pieces[at].kind != Kind::Text {
+                at += 1;
+                continue;
+            }
+            // The stretch runs on through the edges of spans that take no room, to words set alike.
+            let (first, mut last) = (at, at);
+            let mut next = at + 1;
+            while let Some(piece) = self.pieces.get(next) {
+                match piece.kind {
+                    Kind::Text if self.shaped_together(&self.pieces[first], piece) => last = next,
+                    Kind::Open if self.spans[piece.span].left == px(0.) => {}
+                    Kind::Close if self.spans[piece.span].right == px(0.) => {}
+                    _ => break,
+                }
+                next += 1;
+            }
+            let range = self.pieces[first].at..self.pieces[last].end;
+            let runs: Vec<TextRun> = (self.pieces[first..=last].iter())
+                .filter(|piece| piece.kind == Kind::Text)
+                .map(|piece| self.run(piece, piece.at..piece.end))
+                .collect();
+            let line = window.text_system().shape_line(
+                self.text[range.clone()].to_string().into(),
+                self.styles[self.pieces[first].style].size,
+                &runs,
+                None,
+            );
+            for piece in &mut self.pieces[first..=last] {
+                piece.stretch = self.stretches.len();
+            }
+            self.stretches.push(Stretch { range, line });
+            at = last + 1;
+        }
+    }
+
+    /// Where a line may end, as Chromium's line breaker has it: between two ASCII characters by its own table
+    /// (`ascii`: no break after "/", one before "(", one after "-" and "?"), otherwise where UAX #14 allows over
+    /// the whole text; on either side of a box, unless the character there glues; between any two letters of
+    /// `break-all`; kept where the character before allows wrapping; and after each forced break.
+    fn find_stops(&mut self) {
+        if self.text.is_empty() {
+            // Nothing but the edges of spans: one line of them.
+            self.stops.push(Stop {
+                piece: self.pieces.len(),
+                at: 0,
+                forced: true,
+            });
+            return;
+        }
+        let uax: std::collections::HashSet<usize> =
+            LineSegmenter::new_for_non_complex_scripts(Default::default())
+                .segment_str(&self.text)
+                .collect();
+        let mut letters = std::collections::HashSet::new();
+        for piece in &self.pieces {
+            if piece.kind == Kind::Text
+                && self.styles[piece.style].word_break == WordBreak::BreakAll
+            {
+                letters.extend(
+                    GraphemeClusterSegmenter::new()
+                        .segment_str(&self.text[piece.at..piece.end])
+                        .map(|offset| piece.at + offset),
+                );
+            }
+        }
+        let tabled = |letter: char| ('!'..='~').contains(&letter);
+        let glues = |letter: char| {
+            matches!(
+                letter,
+                '\u{a0}' | '\u{202f}' | '\u{2007}' | '\u{2011}' | '\u{2060}' | '\u{feff}'
+            )
+        };
+        let chars: Vec<(usize, char)> = self.text.char_indices().collect();
+        let mut piece = 0;
+        for index in 1..=chars.len() {
+            let offset = chars
+                .get(index)
+                .map_or(self.text.len(), |(offset, _)| *offset);
+            let before = chars[index - 1].1;
+            let after = chars.get(index).map(|(_, letter)| *letter);
+            // The piece that holds the character before it.
+            while self.pieces[piece].end < offset || self.pieces[piece].at == self.pieces[piece].end
+            {
+                piece += 1;
+            }
+            let held = &self.pieces[piece];
+            let style = &self.styles[held.style];
+            let break_all = style.word_break == WordBreak::BreakAll;
+            let forced = held.kind == Kind::Break || after.is_none();
+            let allowed = match after {
+                _ if forced => true,
+                _ if !style.white_space.wraps() => false,
+                None => true,
+                // A box is an opportunity on both sides; a space after it ends the line with it.
+                Some(after) if before == OBJECT || after == OBJECT => {
+                    !after.is_whitespace() && !glues(before) && !glues(after)
+                }
+                Some(after) if tabled(before) && tabled(after) => {
+                    if before == '-' && after.is_ascii_digit() {
+                        // A minus sign stays with its number; "ABCD-1234" breaks.
+                        index >= 2 && chars[index - 2].1.is_ascii_alphanumeric()
+                    } else {
+                        let table = if break_all {
+                            &ascii::BREAK_ALL
+                        } else {
+                            &ascii::NORMAL
+                        };
+                        table[before as usize - 0x21] >> (after as usize - 0x21) & 1 == 1
+                    }
+                }
+                Some(after) => {
+                    uax.contains(&offset)
+                        || break_all
+                            && before.is_alphanumeric()
+                            && after.is_alphanumeric()
+                            && letters.contains(&offset)
+                }
+            };
+            if !allowed {
+                continue;
+            }
+            // Inside its words, or before the piece after it: past the ends of the spans that close there, which
+            // stay on the line, and before the starts of those that open, which go to the next.
+            let mut stop = piece;
+            if offset == held.end {
+                stop += 1;
+                while (self.pieces.get(stop)).is_some_and(|piece| piece.kind == Kind::Close) {
+                    stop += 1;
+                }
+            }
+            self.stops.push(Stop {
+                piece: if after.is_none() {
+                    self.pieces.len()
+                } else {
+                    stop
+                },
+                at: offset,
+                forced,
+            });
+        }
+    }
+
+    /// How far into the line `at` is, by the shaping of the whole stretch.
+    fn across(&self, piece: &Piece, at: usize) -> Pixels {
+        let stretch = &self.stretches[piece.stretch];
+        stretch.line.x_for_index(at - stretch.range.start)
+    }
+
+    fn next_tab(&self, x: Pixels, style: usize) -> Pixels {
+        let stop = self.styles[style].space * self.tab_size;
+        if stop <= px(0.) {
+            return x;
+        }
+        stop * ((x / stop).floor() + 1.)
+    }
+
+    /// Measures from one stop to another: where the line has got to, and where its last printed thing ends, which
+    /// is what must fit (spaces at the end of a line hang).
+    fn walk(&self, from: Stop, to: Stop, (mut x, mut fit): (Pixels, Pixels)) -> (Pixels, Pixels) {
+        for index in from.piece..self.pieces.len().min(to.piece + 1) {
+            let piece = &self.pieces[index];
+            if piece.kind == Kind::Text {
+                let start = piece.at.max(from.at);
+                let end = if index == to.piece {
+                    piece.end.min(to.at)
+                } else {
+                    piece.end
+                };
+                if start >= end {
+                    continue;
+                }
+                let printed = self.text[start..end].trim_end_matches(' ').len();
+                let origin = self.across(piece, start);
+                if printed > 0 {
+                    fit = x + self.across(piece, start + printed) - origin;
+                }
+                x += self.across(piece, end) - origin;
+                if self.styles[piece.style].white_space == WhiteSpace::Pre {
+                    // The spaces of `pre` don't hang: they are as wide as letters.
+                    fit = x;
+                }
+                continue;
+            }
+            if index == to.piece {
+                break;
+            }
+            match piece.kind {
+                Kind::Atom(atom) => {
+                    x += self.atoms[atom].size.width;
+                    fit = x;
+                }
+                Kind::Open => x += self.spans[piece.span].left,
+                Kind::Close => {
+                    x += self.spans[piece.span].right;
+                    if self.spans[piece.span].right > px(0.) {
+                        fit = x;
+                    }
+                }
+                Kind::Tab => x = self.next_tab(x, piece.style),
+                Kind::Break | Kind::Text => {}
+            }
+        }
+        (x, fit)
+    }
+
+    /// Where a line that can't hold its first word breaks inside it, under `overflow-wrap: anywhere`: after the
+    /// last letter that fits, or after the first where none does.
+    fn inside(
+        &self,
+        from: Stop,
+        to: Stop,
+        room: Pixels,
+        cloned: &[(Pixels, Pixels)],
+    ) -> Option<Stop> {
+        let mut found = None;
+        let lead = cloned[from.piece].0;
+        let mut reached = (from, (lead, lead));
+        for index in from.piece..self.pieces.len().min(to.piece + 1) {
+            let piece = &self.pieces[index];
+            if piece.kind != Kind::Text
+                || self.styles[piece.style].text.overflow_wrap != OverflowWrap::Anywhere
+            {
+                continue;
+            }
+            let start = piece.at.max(from.at);
+            let end = if index == to.piece {
+                piece.end.min(to.at)
+            } else {
+                piece.end
+            };
+            if start >= end {
+                continue;
+            }
+            for offset in GraphemeClusterSegmenter::new().segment_str(&self.text[start..end]) {
+                let stop = Stop {
+                    piece: index,
+                    at: start + offset,
+                    forced: false,
+                };
+                if stop.at <= from.at || stop.at >= to.at {
+                    continue;
+                }
+                let measured = self.walk(reached.0, stop, reached.1);
+                reached = (stop, measured);
+                // Chromium counts a cloned span's left edge here and not its right, which may hang past the line.
+                let over = measured.1 > room;
+                if over && found.is_some() {
+                    return found;
+                }
+                found = Some(stop);
+                if over {
+                    return found;
+                }
+            }
+        }
+        found
+    }
+
+    /// Breaks the context into lines no wider than `wrap`, first-fit, and places what each holds.
+    fn lay_out(&self, wrap: Option<Pixels>, window: &Window) -> Laid {
+        // As GPUI's text allows: the width comes back from layout through the device's pixels, a hair short.
+        let slack = px(1. / 2048. / self.scale);
+        let mut lines: Vec<LineBox> = Vec::new();
+        let mut open: Vec<usize> = Vec::new();
+        let mut carried: Vec<usize> = Vec::new();
+        let mut start = Stop {
+            piece: 0,
+            at: 0,
+            forced: false,
+        };
+        let mut next = 0;
+        // What the spans open at each piece take of every line they are on, at its start and at its end: the
+        // edges of those whose decoration is cloned.
+        let mut edges = (px(0.), px(0.));
+        let cloned: Vec<(Pixels, Pixels)> = (self.pieces.iter())
+            .map(|piece| {
+                let before = edges;
+                let span = (self.spans.get(piece.span)).filter(|span| span.cloned);
+                match (piece.kind, span) {
+                    (Kind::Open, Some(span)) => {
+                        edges = (edges.0 + span.left, edges.1 + span.right);
+                    }
+                    (Kind::Close, Some(span)) => {
+                        edges = (edges.0 - span.left, edges.1 - span.right);
+                    }
+                    _ => {}
+                }
+                before
+            })
+            .collect();
+        let content = (self.pieces.iter())
+            .any(|piece| !matches!(piece.kind, Kind::Open | Kind::Close))
+            || self
+                .spans
+                .iter()
+                .any(|span| span.left + span.right != px(0.));
+        while content && next < self.stops.len() {
+            let indent = if lines.is_empty() {
+                self.indent
+            } else {
+                px(0.)
+            };
+            let room = wrap.map(|wrap| wrap - indent + slack);
+            let lead = cloned[start.piece].0;
+            let mut reached = (start, (lead, lead));
+            let mut fits = None;
+            let mut index = next;
+            let end = loop {
+                let stop = self.stops[index];
+                let measured = self.walk(reached.0, stop, reached.1);
+                let closing = (cloned.get(stop.piece)).map_or(px(0.), |edges| edges.1);
+                if room.is_none_or(|room| measured.1 + closing <= room) {
+                    if stop.forced {
+                        break stop;
+                    }
+                    fits = Some(stop);
+                    reached = (stop, measured);
+                    index += 1;
+                    continue;
+                }
+                break match fits {
+                    Some(fits) => fits,
+                    None => (self.inside(start, stop, room.unwrap_or_default(), &cloned))
+                        .unwrap_or(stop),
+                };
+            };
+            let top = lines.last().map_or(px(0.), |line| line.top + line.height);
+            let mut line = self.line(start, end, indent, &mut open, &mut carried, window);
+            line.top = top;
+            lines.push(line);
+            start = Stop {
+                forced: false,
+                ..end
+            };
+            while (self.stops.get(next))
+                .is_some_and(|stop| (stop.at, stop.piece) <= (end.at, end.piece))
+            {
+                next += 1;
+            }
+        }
+        let widest = (lines.iter())
+            .map(|line| line.indent + line.width)
+            .fold(px(0.), Pixels::max);
+        let wrapped = lines.len() > 1 && lines.iter().any(|line| !self.forced_at(line.range.end));
+        Laid {
+            wrap,
+            size: size(
+                match wrap {
+                    // A block that wrapped is as wide as it was given, as CSS's fit-content is.
+                    Some(wrap) if wrapped => widest.max(wrap),
+                    _ => widest,
+                },
+                lines.last().map_or(px(0.), |line| line.top + line.height),
+            ),
+            lines,
+        }
+    }
+
+    fn forced_at(&self, at: usize) -> bool {
+        at == self.text.len() || self.text[..at].ends_with('\n')
+    }
+
+    /// One line's content, from one stop to another, shaped and placed.
+    fn line(
+        &self,
+        from: Stop,
+        to: Stop,
+        indent: Pixels,
+        open: &mut Vec<usize>,
+        carried: &mut Vec<usize>,
+        window: &Window,
+    ) -> LineBox {
+        // A collapsible space that ends the line isn't set at all; a kept one hangs.
+        let last = (self.pieces[from.piece..self.pieces.len().min(to.piece + 1)].iter())
+            .rev()
+            .find(|piece| match piece.kind {
+                Kind::Text => piece.at.max(from.at) < piece.end.min(to.at),
+                Kind::Atom(_) | Kind::Tab => piece.at < to.at,
+                _ => false,
+            });
+        let cut = last
+            .filter(|piece| {
+                piece.kind == Kind::Text
+                    && self.styles[piece.style].white_space.collapses()
+                    && self.text[..piece.end.min(to.at)].ends_with(' ')
+            })
+            .map(|piece| piece.end.min(to.at) - 1);
+        // The last thing the line holds. A span that opens after it (before only the space that ended the line)
+        // has no box on this line: it opens on the next, as Chromium has it.
+        let within = from.piece..self.pieces.len().min(to.piece + 1);
+        let holds = |index: usize| {
+            let piece = &self.pieces[index];
+            match piece.kind {
+                Kind::Text => {
+                    let end = piece.end.min(to.at).min(cut.unwrap_or(usize::MAX));
+                    piece.at.max(from.at) < end
+                }
+                _ if index == to.piece => false,
+                Kind::Atom(_) | Kind::Tab => true,
+                Kind::Open => self.spans[piece.span].left != px(0.),
+                Kind::Close => self.spans[piece.span].right != px(0.),
+                Kind::Break => false,
+            }
+        };
+        let last_held = within.clone().rev().find(|&index| holds(index));
+
+        let mut line = LineBox {
+            // Its place in the block is its caller's to say.
+            top: px(0.),
+            height: px(0.),
+            baseline: px(0.),
+            width: px(0.),
+            indent,
+            range: from.at..to.at,
+            frags: Vec::new(),
+            boxes: Vec::new(),
+        };
+        // Its boxes: those open from the line before, then each as it opens.
+        let mut boxes: Vec<usize> = Vec::new();
+        let mut x = px(0.);
+        for &span in open.iter() {
+            boxes.push(line.boxes.len());
+            // One whose decoration is cloned starts again here, with its left edge.
+            let held = &self.spans[span];
+            line.boxes.push(BoxFrag {
+                span,
+                x: match held.cloned {
+                    true => x + held.margin.0..x,
+                    false => px(0.)..px(0.),
+                },
+                first: held.cloned,
+                last: false,
+                top: px(0.),
+            });
+            if held.cloned {
+                x += held.left;
+            }
+        }
+        // The words being gathered for one shaping, and the edges of spans met inside them.
+        struct Gathered {
+            range: Range<usize>,
+            first: usize,
+            x: Pixels,
+            edges: Vec<(usize, bool, usize)>,
+        }
+        let mut gathered: Option<Gathered> = None;
+        // The spans the line before left to this one open here.
+        for span in carried.drain(..) {
+            open.push(span);
+            boxes.push(line.boxes.len());
+            line.boxes.push(BoxFrag {
+                span,
+                x: x + self.spans[span].margin.0..x,
+                first: true,
+                last: false,
+                top: px(0.),
+            });
+            x += self.spans[span].left;
+        }
+        let flush = |gathered: &mut Option<Gathered>, line: &mut LineBox, x: &mut Pixels| {
+            let Some(words) = gathered.take() else {
+                return;
+            };
+            let first = &self.pieces[words.first];
+            let stretch = &self.stretches[first.stretch];
+            let shaped = if words.range == stretch.range {
+                stretch.line.clone()
+            } else {
+                let runs: Vec<TextRun> = (self.pieces[words.first..].iter())
+                    .take_while(|piece| piece.at < words.range.end)
+                    .filter(|piece| piece.kind == Kind::Text)
+                    .map(|piece| {
+                        self.run(
+                            piece,
+                            piece.at.max(words.range.start)..piece.end.min(words.range.end),
+                        )
+                    })
+                    .filter(|run| run.len > 0)
+                    .collect();
+                window.text_system().shape_line(
+                    self.text[words.range.clone()].to_string().into(),
+                    self.styles[first.style].size,
+                    &runs,
+                    None,
+                )
+            };
+            for (held, starts, at) in words.edges {
+                let edge = words.x + shaped.x_for_index(at - words.range.start);
+                match starts {
+                    true => line.boxes[held].x.start = edge,
+                    false => line.boxes[held].x.end = edge,
+                }
+            }
+            *x = words.x + shaped.width;
+            line.frags.push(Frag {
+                x: words.x,
+                top: px(0.),
+                width: shaped.width,
+                part: Part::Text {
+                    line: shaped,
+                    style: first.style,
+                    range: words.range,
+                },
+            });
+        };
+        for index in from.piece..self.pieces.len().min(to.piece + 1) {
+            let piece = &self.pieces[index];
+            if piece.kind == Kind::Text {
+                let start = piece.at.max(from.at);
+                let mut end = if index == to.piece {
+                    piece.end.min(to.at)
+                } else {
+                    piece.end
+                };
+                if let Some(cut) = cut {
+                    end = end.min(cut);
+                }
+                if start >= end {
+                    continue;
+                }
+                match &mut gathered {
+                    Some(words)
+                        if words.range.end == start
+                            && self.pieces[words.first].stretch == piece.stretch =>
+                    {
+                        words.range.end = end
+                    }
+                    _ => {
+                        flush(&mut gathered, &mut line, &mut x);
+                        gathered = Some(Gathered {
+                            range: start..end,
+                            first: index,
+                            x,
+                            edges: Vec::new(),
+                        });
+                    }
+                }
+                continue;
+            }
+            if index == to.piece {
+                break;
+            }
+            let trails = last_held.is_none_or(|last| index > last);
+            match piece.kind {
+                Kind::Open if trails => carried.push(piece.span),
+                Kind::Close if trails && carried.last() == Some(&piece.span) => {
+                    carried.pop();
+                }
+                Kind::Open => {
+                    let span = &self.spans[piece.span];
+                    if span.left != px(0.) {
+                        flush(&mut gathered, &mut line, &mut x);
+                    }
+                    open.push(piece.span);
+                    boxes.push(line.boxes.len());
+                    line.boxes.push(BoxFrag {
+                        span: piece.span,
+                        x: x + span.margin.0..x,
+                        first: true,
+                        last: false,
+                        top: px(0.),
+                    });
+                    match &mut gathered {
+                        Some(words) => words.edges.push((line.boxes.len() - 1, true, piece.at)),
+                        None => x += span.left,
+                    }
+                }
+                Kind::Close => {
+                    let span = &self.spans[piece.span];
+                    if span.right != px(0.) {
+                        flush(&mut gathered, &mut line, &mut x);
+                    }
+                    open.pop();
+                    let Some(held) = boxes.pop() else {
+                        continue;
+                    };
+                    line.boxes[held].last = true;
+                    match &mut gathered {
+                        Some(words) => words.edges.push((held, false, piece.at)),
+                        None => {
+                            line.boxes[held].x.end = x + span.right - span.margin.1;
+                            x += span.right;
+                        }
+                    }
+                }
+                Kind::Atom(atom) => {
+                    flush(&mut gathered, &mut line, &mut x);
+                    let width = self.atoms[atom].size.width;
+                    line.frags.push(Frag {
+                        x,
+                        top: px(0.),
+                        width,
+                        part: Part::Atom(index),
+                    });
+                    x += width;
+                }
+                Kind::Tab => {
+                    flush(&mut gathered, &mut line, &mut x);
+                    x = self.next_tab(x, piece.style);
+                }
+                Kind::Break | Kind::Text => {}
+            }
+        }
+        flush(&mut gathered, &mut line, &mut x);
+        // Its width is to the end of its last printed thing: words kept at its end hang past it.
+        let mut printed = (line.frags.iter())
+            .map(|frag| match &frag.part {
+                Part::Text { line, .. } => {
+                    let printed = line.text.trim_end_matches(' ').len();
+                    match printed {
+                        0 => px(0.),
+                        printed => frag.x + line.x_for_index(printed),
+                    }
+                }
+                Part::Atom(_) => frag.x + frag.width,
+            })
+            .chain(
+                (line.boxes.iter())
+                    .filter(|held| held.last && self.spans[held.span].right > px(0.))
+                    .map(|held| held.x.end + self.spans[held.span].margin.1),
+            )
+            .fold(px(0.), Pixels::max);
+        // The spans still open go on to the next line: cut here, or, their decoration cloned, ended here with
+        // their right edges, the innermost first.
+        for held in boxes.into_iter().rev() {
+            let span = &self.spans[line.boxes[held].span];
+            if span.cloned {
+                printed = printed.max(line.boxes[held].x.start - span.margin.0 + span.left);
+                line.boxes[held].x.end = printed + span.right - span.margin.1;
+                line.boxes[held].last = true;
+                printed += span.right;
+            } else {
+                line.boxes[held].x.end = x;
+            }
+        }
+        line.width = printed;
+        self.stack(&mut line);
+        line
+    }
+
+    /// Stands what a line holds on its baseline, and makes the line as tall as they need.
+    fn stack(&self, line: &mut LineBox) {
+        let root = &self.styles[0];
+        // From the root's baseline, downwards: the line's top and bottom so far.
+        let (mut top, mut bottom) = (-root.above, root.below);
+        let edge = |span: usize| match span {
+            ROOT => None,
+            span => self.spans[span].edge,
+        };
+        let raised = |span: usize| match span {
+            ROOT => px(0.),
+            span => self.spans[span].raised,
+        };
+        for held in &line.boxes {
+            let style = &self.styles[self.spans[held.span].style];
+            if edge(held.span).is_none() {
+                top = top.min(-raised(held.span) - style.above);
+                bottom = bottom.max(-raised(held.span) + style.below);
+            }
+        }
+        // Each box's top from the root's baseline, or the edge of the line it is aligned to.
+        let mut atoms: Vec<(usize, Result<Pixels, VerticalAlign>, Pixels)> = Vec::new();
+        for (index, frag) in line.frags.iter().enumerate() {
+            let Part::Atom(piece) = frag.part else {
+                continue;
+            };
+            let piece = &self.pieces[piece];
+            let Kind::Atom(atom) = piece.kind else {
+                continue;
+            };
+            let atom = &self.atoms[atom];
+            let parent = &self.styles[piece.style];
+            let baseline = -raised(piece.span);
+            let height = atom.size.height;
+            let place = match atom.align {
+                VerticalAlign::Top | VerticalAlign::Bottom => Err(atom.align),
+                VerticalAlign::Baseline => Ok(baseline - atom.baseline),
+                VerticalAlign::Raised(by) => Ok(baseline - by - atom.baseline),
+                VerticalAlign::Sub => Ok(baseline + parent.size / 5. + px(1.) - atom.baseline),
+                VerticalAlign::Super => Ok(baseline - parent.size / 3. - px(1.) - atom.baseline),
+                // Its middle at half the parent's x-height above the baseline, the half rounded as Chromium's.
+                VerticalAlign::Middle => {
+                    let half =
+                        ((parent.x_height / 2.) * self.scale * 64.).round() / 64. / self.scale;
+                    Ok(baseline - half - height / 2.)
+                }
+            };
+            if let Ok(place) = place {
+                top = top.min(place);
+                bottom = bottom.max(place + height);
+            }
+            atoms.push((index, place, height));
+        }
+        // What is aligned to the line's top or bottom makes it taller where it is taller, downwards from the top
+        // and upwards from the bottom.
+        for &(_, place, height) in &atoms {
+            match place {
+                Err(VerticalAlign::Bottom) => top = top.min(bottom - height),
+                Err(_) => bottom = bottom.max(top + height),
+                Ok(_) => {}
+            }
+        }
+        for held in &line.boxes {
+            let style = &self.styles[self.spans[held.span].style];
+            match edge(held.span) {
+                Some(VerticalAlign::Bottom) => top = top.min(bottom - style.line_height),
+                Some(_) => bottom = bottom.max(top + style.line_height),
+                None => {}
+            }
+        }
+        line.height = bottom - top;
+        line.baseline = -top;
+        // A span aligned to an edge: where its own baseline is, from the root's.
+        let baseline_of = |span: usize| {
+            let mut at = span;
+            while at != ROOT && self.spans[at].edge.is_none() {
+                at = self.spans[at].parent;
+            }
+            if at == ROOT {
+                return -raised(span);
+            }
+            let style = &self.styles[self.spans[at].style];
+            let own = match self.spans[at].edge {
+                Some(VerticalAlign::Bottom) => bottom - style.below,
+                _ => top + style.above,
+            };
+            own - (raised(span) - raised(at))
+        };
+        for (index, place, height) in atoms {
+            line.frags[index].top = match place {
+                Ok(place) => place - top,
+                Err(VerticalAlign::Bottom) => bottom - height - top,
+                Err(_) => px(0.),
+            };
+        }
+        let scale = self.scale;
+        for frag in &mut line.frags {
+            if let Part::Text {
+                line: shaped,
+                style,
+                range,
+            } = &frag.part
+            {
+                let style = &self.styles[*style];
+                let piece = (self.pieces.iter())
+                    .find(|piece| piece.kind == Kind::Text && piece.end > range.start)
+                    .expect("the words have a piece");
+                // Where GPUI draws a line's baseline in a box as tall as its line height.
+                let above = baseline_in_line(
+                    style.line_height * scale,
+                    shaped.ascent * scale,
+                    shaped.descent * scale,
+                ) / scale;
+                frag.top = baseline_of(piece.span) - above - top;
+            }
+        }
+        for held in &mut line.boxes {
+            let style = &self.styles[self.spans[held.span].style];
+            held.top = baseline_of(held.span) - style.ascent - top;
+        }
+    }
+
+    /// The lines at a width, laid out once for each width asked.
+    fn at_width(&mut self, wrap: Option<Pixels>, window: &Window) -> &Laid {
+        let found = self.laid.iter().position(|laid| laid.wrap == wrap);
+        let index = found.unwrap_or_else(|| {
+            let laid = self.lay_out(wrap, window);
+            self.laid.push(laid);
+            self.laid.len() - 1
+        });
+        &self.laid[index]
+    }
+
+    fn drawn(&self) -> Option<&Laid> {
+        (self.laid.iter()).find(|laid| laid.wrap == Some(self.width))
+    }
+
+    /// Where a line's content starts across the context: its indent, and what `text-align` leaves before it.
+    fn start_of(&self, line: &LineBox) -> Pixels {
+        let free = (self.width - line.indent - line.width).max(px(0.));
+        line.indent
+            + match self.align {
+                TextAlign::Left => px(0.),
+                TextAlign::Center => free / 2.,
+                TextAlign::Right => free,
+            }
+    }
+
+    fn atom_at(&self, frag: &Frag) -> usize {
+        match frag.part {
+            Part::Atom(piece) => self.pieces[piece].at,
+            Part::Text { ref range, .. } => range.start,
+        }
+    }
+
+    /// A span's box on a line, in the window: its content area and its padding and border around it.
+    fn box_bounds(&self, line: &LineBox, held: &BoxFrag) -> Bounds<Pixels> {
+        let span = &self.spans[held.span];
+        let style = &self.styles[span.style];
+        let top = line.top + held.top - span.padding.top - span.border.top;
+        let height = style.ascent
+            + style.descent
+            + span.padding.top
+            + span.padding.bottom
+            + span.border.top
+            + span.border.bottom;
+        Bounds::new(
+            self.origin + point(self.start_of(line) + held.x.start, top),
+            size(held.x.end - held.x.start, height),
+        )
+    }
+}
+
+impl Element for Inline {
+    type RequestLayoutState = ();
+    type PrepaintState = Vec<(Hitbox, Click)>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let core = Core::read(self, window, cx);
+        *self.layout.0.borrow_mut() = Some(core);
+        let layout = self.layout.clone();
+        let id =
+            window.request_measured_layout(Style::default(), move |known, available, window, _| {
+                let mut core = layout.0.borrow_mut();
+                let Some(core) = core.as_mut() else {
+                    return Size::default();
+                };
+                let wrap = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    AvailableSpace::MinContent => Some(px(0.)),
+                    AvailableSpace::MaxContent => None,
+                });
+                let laid = core.at_width(wrap, window);
+                if let Some(first) = laid.lines.first() {
+                    window.report_first_baseline(first.baseline);
+                }
+                laid.size
+            });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let mut places = Vec::new();
+        let mut clicks = Vec::new();
+        {
+            let mut core = self.layout.0.borrow_mut();
+            let Some(core) = core.as_mut() else {
+                return clicks;
+            };
+            core.origin = bounds.origin;
+            core.width = bounds.size.width;
+            core.at_width(Some(bounds.size.width), window);
+            let Some(laid) = core.drawn() else {
+                return clicks;
+            };
+            for line in &laid.lines {
+                let start = core.start_of(line);
+                for frag in &line.frags {
+                    if let Part::Atom(piece) = frag.part
+                        && let Kind::Atom(atom) = core.pieces[piece].kind
+                    {
+                        let at = point(start + frag.x, line.top + frag.top);
+                        places.push((atom, bounds.origin + at));
+                    }
+                }
+                for held in &line.boxes {
+                    if let Some(click) = &core.spans[held.span].click {
+                        let hitbox = window
+                            .insert_hitbox(core.box_bounds(line, held), HitboxBehavior::Normal);
+                        clicks.push((hitbox, click.clone()));
+                    }
+                }
+            }
+        }
+        for (atom, origin) in places {
+            let DrawnAtom { element, inherits } = &mut self.drawn[atom];
+            inheriting(window, inherits, &mut |window| {
+                element.prepaint_at(origin, window, cx);
+            });
+        }
+        clicks
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        clicks: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        {
+            let core = self.layout.0.borrow();
+            let Some((core, laid)) = core.as_ref().and_then(|core| Some((core, core.drawn()?)))
+            else {
+                return;
+            };
+            // Each span's own box, behind the words: outer ones first, as they open.
+            for line in &laid.lines {
+                for held in &line.boxes {
+                    let span = &core.spans[held.span];
+                    if !span.draws() {
+                        continue;
+                    }
+                    // Its left edge is on its first line and its right on its last.
+                    let (left, right) = (held.first, held.last);
+                    let radius = |shown: bool, radius: Pixels| if shown { radius } else { px(0.) };
+                    window.paint_quad(quad(
+                        core.box_bounds(line, held),
+                        Corners {
+                            top_left: radius(left, span.radii.top_left),
+                            bottom_left: radius(left, span.radii.bottom_left),
+                            top_right: radius(right, span.radii.top_right),
+                            bottom_right: radius(right, span.radii.bottom_right),
+                        },
+                        match span.background.clone() {
+                            Some(Fill::Color(background)) => background,
+                            None => gpui_kit::transparent_black().into(),
+                        },
+                        Edges {
+                            left: radius(left, span.border.left),
+                            right: radius(right, span.border.right),
+                            ..span.border
+                        },
+                        span.border_color,
+                        gpui_kit::BorderStyle::default(),
+                    ));
+                }
+            }
+            for line in &laid.lines {
+                let start = core.origin + point(core.start_of(line), line.top);
+                #[cfg(any(test, feature = "test-support"))]
+                let kept = window.painted_text_mut().map(|painted| painted.len());
+                for frag in &line.frags {
+                    if let Part::Text {
+                        line: shaped,
+                        style,
+                        ..
+                    } = &frag.part
+                    {
+                        let _ = shaped.paint(
+                            start + point(frag.x, frag.top),
+                            core.styles[*style].line_height,
+                            TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
+                    }
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(kept) = kept {
+                    record(core, line, kept, window);
+                }
+            }
+        }
+        for DrawnAtom { element, inherits } in &mut self.drawn {
+            inheriting(window, inherits, &mut |window| element.paint(window, cx));
+        }
+        for (hitbox, click) in clicks.drain(..) {
+            window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.button == MouseButton::Left
+                    && hitbox.is_hovered(window)
+                {
+                    click(event, window, cx);
+                }
+            });
+        }
+    }
+}
+
+/// Makes one record of a line's words out of those GPUI kept of its pieces, as a browser gives one box for a line
+/// of a block: its words joined as they are in the text (a box among them is a block of its own), from its first
+/// printed letter to its last, as tall as the tallest of its fonts.
+#[cfg(any(test, feature = "test-support"))]
+fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
+    let Some(painted) = window.painted_text_mut() else {
+        return;
+    };
+    let pieces: Vec<gpui_kit::PaintedText> = painted.drain(kept..).collect();
+    let Some(first) = pieces.first() else {
+        return;
+    };
+    let words: String = (line.frags.iter())
+        .filter_map(|frag| match &frag.part {
+            Part::Text { range, .. } => Some(&core.text[range.clone()]),
+            Part::Atom(_) => None,
+        })
+        .collect();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    let baseline = |piece: &gpui_kit::PaintedText| piece.bounds.origin.y + piece.baseline;
+    let mut joined = first.clone();
+    let right = (pieces.iter())
+        .map(|piece| piece.bounds.right())
+        .fold(first.bounds.right(), Pixels::max);
+    joined.bounds.size.width = right - first.bounds.left();
+    joined.ascent = (pieces.iter())
+        .map(|piece| piece.ascent.round() - (baseline(piece) - baseline(first)))
+        .fold(first.ascent.round(), Pixels::max);
+    joined.descent = (pieces.iter())
+        .map(|piece| piece.descent.round() + (baseline(piece) - baseline(first)))
+        .fold(first.descent.round(), Pixels::max);
+    joined.text = words.into();
+    painted.push(joined);
+}
+
+#[cfg(test)]
+mod tests {
+    //! The fixtures in `tests/inline/fixtures.json`, set here and held to what Chromium made of the same HTML in the
+    //! kit's fonts (`tests/inline/chromium.json`, written by `conformance/web/inlineFixtures.ts`): the box of every
+    //! piece of text on every line, of every span's fragments and of every box, and the block's height.
+
+    use gpui_kit::{
+        AvailableSpace, FontWeight, ParentElement as _, TextAlign, div, point, px, size,
+    };
+    use serde_json::Value;
+
+    use super::*;
+    use crate::{
+        ActiveTheme as _,
+        fonts::Family,
+        text::{Line, Type, Typed as _},
+    };
+
+    #[derive(Debug)]
+    struct Rect {
+        kind: &'static str,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    }
+
+    impl Core {
+        /// Every box Chromium would give for the context, in the order of its pieces, from the block's corner.
+        fn rects(&self) -> Vec<Rect> {
+            let laid = self.drawn().expect("drawn");
+            let mut rects = Vec::new();
+            let rect = |kind, bounds: Bounds<Pixels>| Rect {
+                kind,
+                x: (bounds.origin.x - self.origin.x).into(),
+                y: (bounds.origin.y - self.origin.y).into(),
+                w: bounds.size.width.into(),
+                h: bounds.size.height.into(),
+            };
+            for (index, piece) in self.pieces.iter().enumerate() {
+                for line in &laid.lines {
+                    let start = self.origin + point(self.start_of(line), line.top);
+                    match piece.kind {
+                        Kind::Open => {
+                            for held in line.boxes.iter().filter(|held| held.span == piece.span) {
+                                rects.push(rect("span", self.box_bounds(line, held)));
+                            }
+                        }
+                        Kind::Text => {
+                            for frag in &line.frags {
+                                let Part::Text {
+                                    line: shaped,
+                                    style,
+                                    range,
+                                } = &frag.part
+                                else {
+                                    continue;
+                                };
+                                let (from, to) =
+                                    (piece.at.max(range.start), piece.end.min(range.end));
+                                if from >= to {
+                                    continue;
+                                }
+                                let style = &self.styles[*style];
+                                let above = baseline_in_line(
+                                    style.line_height * self.scale,
+                                    shaped.ascent * self.scale,
+                                    shaped.descent * self.scale,
+                                ) / self.scale;
+                                let (from, to) = (
+                                    shaped.x_for_index(from - range.start),
+                                    shaped.x_for_index(to - range.start),
+                                );
+                                rects.push(rect(
+                                    "text",
+                                    Bounds::new(
+                                        start
+                                            + point(frag.x + from, frag.top + above - style.ascent),
+                                        size(to - from, style.ascent + style.descent),
+                                    ),
+                                ));
+                            }
+                        }
+                        Kind::Atom(atom) => {
+                            for frag in &line.frags {
+                                if matches!(frag.part, Part::Atom(at) if at == index) {
+                                    rects.push(rect(
+                                        "box",
+                                        Bounds::new(
+                                            start + point(frag.x, frag.top),
+                                            self.atoms[atom].size,
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            rects
+        }
+    }
+
+    fn align_of(value: &Value) -> VerticalAlign {
+        match value {
+            Value::Number(by) => VerticalAlign::Raised(px(by.as_f64().unwrap() as f32)),
+            Value::String(named) => match named.as_str() {
+                "middle" => VerticalAlign::Middle,
+                "top" => VerticalAlign::Top,
+                "bottom" => VerticalAlign::Bottom,
+                "sub" => VerticalAlign::Sub,
+                "super" => VerticalAlign::Super,
+                other => panic!("vertical-align: {other}"),
+            },
+            _ => VerticalAlign::Baseline,
+        }
+    }
+
+    fn white_space_of(value: &Value) -> Option<WhiteSpace> {
+        Some(match value.as_str()? {
+            "nowrap" => WhiteSpace::Nowrap,
+            "pre" => WhiteSpace::Pre,
+            "pre-wrap" => WhiteSpace::PreWrap,
+            "pre-line" => WhiteSpace::PreLine,
+            _ => WhiteSpace::Normal,
+        })
+    }
+
+    fn build(mut inline: Inline, items: &[Value]) -> Inline {
+        let number = |value: &Value| value.as_f64().map(|value| value as f32);
+        for item in items {
+            if let Some(words) = item.as_str() {
+                inline = inline.text(words.to_string());
+            } else if item.get("br").is_some() {
+                inline = inline.line_break();
+            } else if let Some(words) = item.get("chip").and_then(Value::as_str) {
+                inline = inline.atom(
+                    div()
+                        .flex()
+                        .type_style(Type::new(400., 11., Line::Px(14.), Family::Mono))
+                        .py(px(1.))
+                        .px(px(5.))
+                        .border_1()
+                        .child(words.to_string()),
+                );
+            } else if let Some(held) = item.get("box") {
+                let (w, h) = (number(&held["w"]).unwrap(), number(&held["h"]).unwrap());
+                inline = inline.atom_with(
+                    Atom::new(div().w(px(w)).h(px(h))).vertical_align(align_of(&held["valign"])),
+                );
+            } else if let Some(style) = item.get("span") {
+                let mut span = Span::new().vertical_align(align_of(&style["valign"]));
+                if style["mono"] == true {
+                    span = span.family(Family::Mono);
+                }
+                if let Some(size) = number(&style["size"]) {
+                    span = span.text_size(px(size));
+                }
+                if let Some(weight) = number(&style["weight"]) {
+                    span = span.font_weight(FontWeight(weight));
+                }
+                if let Some(line) = number(&style["line"]) {
+                    span = span.line_height(px(line));
+                }
+                if style["lineNormal"] == true {
+                    span = span.line_height(gpui_kit::line_height_normal());
+                }
+                if let Some(pad) = style["pad"].as_array() {
+                    let side = |at: usize| px(number(&pad[at]).unwrap());
+                    span = span.pt(side(0)).pr(side(1)).pb(side(2)).pl(side(3));
+                }
+                if let Some(border) = number(&style["border"]) {
+                    span = span.border(px(border));
+                }
+                if style["bg"] == true {
+                    span = span.bg(gpui_kit::rgb(0xdddddd));
+                }
+                if let Some(radius) = number(&style["radius"]) {
+                    span = span.rounded(px(radius));
+                }
+                if let Some(white_space) = white_space_of(&style["whiteSpace"]) {
+                    span = span.white_space(white_space);
+                }
+                if style["wordBreak"] == "break-all" {
+                    span = span.word_break(WordBreak::BreakAll);
+                }
+                if let Some(tracking) = number(&style["tracking"]) {
+                    span = span.letter_spacing(px(tracking));
+                }
+                if style["clone"] == true {
+                    span = span.decoration_cloned();
+                }
+                if style["anywhere"] == true {
+                    span = span.overflow_wrap(gpui_kit::OverflowWrap::Anywhere);
+                }
+                inline = inline.open(span);
+                inline = build(inline, style_items(item));
+                inline = inline.close();
+            }
+        }
+        inline
+    }
+
+    /// A test app that shapes words in the kit's fonts, as the gallery's does: GPUI's own test app measures every
+    /// letter the same.
+    fn app() -> gpui_kit::TestAppContext {
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        let app = gpui_kit::TestAppContext::build_with_text_system(
+            gpui_kit::TestDispatcher::new(0),
+            None,
+            text_system,
+        );
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            crate::fonts::load(cx);
+            crate::Theme::set(crate::Appearance::Light, cx);
+        });
+        app
+    }
+
+    /// Pieces of text that touch on one line as one: Chromium gives the spaces that start or end a kept line
+    /// boxes of their own.
+    fn joined(rects: Vec<Rect>) -> Vec<Rect> {
+        let mut joined: Vec<Rect> = Vec::new();
+        for rect in rects {
+            match joined.last_mut() {
+                Some(last)
+                    if last.kind == "text"
+                        && rect.kind == "text"
+                        && (last.y - rect.y).abs() < 0.01
+                        && (last.x + last.w - rect.x).abs() < 0.05 =>
+                {
+                    last.w += rect.w
+                }
+                _ => joined.push(rect),
+            }
+        }
+        joined
+    }
+
+    fn style_items(item: &Value) -> &[Value] {
+        item["items"].as_array().map_or(&[], Vec::as_slice)
+    }
+
+    #[test]
+    fn sets_lines_as_chromium_does() {
+        let fixtures: Vec<Value> =
+            serde_json::from_str(include_str!("../../tests/inline/fixtures.json")).unwrap();
+        let chromium: Value =
+            serde_json::from_str(include_str!("../../tests/inline/chromium.json")).unwrap();
+        let only = std::env::var("INLINE_FIXTURE").ok();
+        let mut app = app();
+        let cx = app.add_empty_window();
+        // Chromium's boxes were read at one device pixel to a CSS pixel.
+        cx.simulate_scale_factor_change(1.);
+        let mut failed = Vec::new();
+        for fixture in &fixtures {
+            let name = fixture["name"].as_str().unwrap();
+            if only.as_deref().is_some_and(|only| !name.contains(only)) {
+                continue;
+            }
+            let width = fixture["width"].as_f64().unwrap() as f32;
+            let mut inline = Inline::new();
+            if let Some(white_space) = white_space_of(&fixture["whiteSpace"]) {
+                inline = inline.white_space(white_space);
+            }
+            if let Some(indent) = fixture["indent"].as_f64() {
+                inline = inline.text_indent(px(indent as f32));
+            }
+            inline = match fixture["align"].as_str() {
+                Some("center") => inline.text_align(TextAlign::Center),
+                Some("right") => inline.text_align(TextAlign::Right),
+                _ => inline,
+            };
+            let inline = build(inline, fixture["items"].as_array().unwrap());
+            let layout = inline.layout();
+            let anywhere = fixture["overflowWrap"] == "anywhere";
+            let mut inline = Some(inline);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    let mut block = div().w(px(width)).root_type(&theme);
+                    if anywhere {
+                        block = block.overflow_wrap(gpui_kit::OverflowWrap::Anywhere);
+                    }
+                    block.child(inline.take().unwrap())
+                },
+            );
+            let core = layout.0.borrow();
+            let core = core.as_ref().unwrap();
+            let rects = joined(core.rects());
+            let height: f32 = core.drawn().unwrap().size.height.into();
+            let wanted = &chromium[name];
+            let wanted_rects: Vec<Value> = joined(
+                (wanted["rects"].as_array().unwrap().iter())
+                    .map(|rect| {
+                        let of = |key: &str| rect[key].as_f64().unwrap() as f32;
+                        Rect {
+                            kind: match rect["kind"].as_str().unwrap() {
+                                "text" => "text",
+                                "span" => "span",
+                                _ => "box",
+                            },
+                            x: of("x"),
+                            y: of("y"),
+                            w: of("w"),
+                            h: of("h"),
+                        }
+                    })
+                    .collect(),
+            )
+            .iter()
+            .map(|rect| {
+                serde_json::json!({"kind": rect.kind, "x": rect.x, "y": rect.y, "w": rect.w, "h": rect.h})
+            })
+            .collect();
+            let mut wrong = Vec::new();
+            if (height - wanted["height"].as_f64().unwrap() as f32).abs() > 0.05 {
+                wrong.push(format!("height {height}, Chromium's {}", wanted["height"]));
+            }
+            if rects.len() != wanted_rects.len() {
+                wrong.push(format!(
+                    "{} boxes, Chromium's {}",
+                    rects.len(),
+                    wanted_rects.len()
+                ));
+            }
+            for (index, (rect, wanted)) in rects.iter().zip(&wanted_rects).enumerate() {
+                let of = |key: &str| wanted[key].as_f64().unwrap() as f32;
+                let off = (rect.x - of("x")).abs() > 0.5
+                    || (rect.w - of("w")).abs() > 0.5
+                    || (rect.y - of("y")).abs() > 0.05
+                    || (rect.h - of("h")).abs() > 0.05
+                    || rect.kind != wanted["kind"];
+                if off {
+                    wrong.push(format!("{index}: {rect:?}, Chromium's {wanted}"));
+                }
+            }
+            if !wrong.is_empty() {
+                failed.push(format!("{name}:\n  {}", wrong.join("\n  ")));
+            }
+        }
+        assert!(failed.is_empty(), "\n{}", failed.join("\n"));
+    }
+
+    /// A row that aligns its items by their baselines (`align-items: baseline`) is given each text's first
+    /// baseline, plain text's and an inline context's alike, so words of several sizes and in boxes of their own
+    /// stand on one line, as in Chromium. GPUI gave Taffy none, and the items' bottoms were aligned.
+    #[test]
+    fn a_row_aligns_its_items_by_their_first_baselines() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            |_, cx| {
+                let theme = *cx.theme();
+                div()
+                    .root_type(&theme)
+                    .flex()
+                    .items_baseline()
+                    .child(div().text_size(px(11.)).child("Small"))
+                    .child(div().text_size(px(20.)).child("Large"))
+                    .child(div().pt(px(9.)).pb(px(2.)).child("Padded"))
+                    .child(
+                        div()
+                            .w(px(120.))
+                            .child("Two lines of words, the first one's"),
+                    )
+                    .child(
+                        Inline::new()
+                            .text("In ")
+                            .span(Span::new().text_size(px(17.)), |inline| inline.text("line")),
+                    )
+            },
+        );
+        let lines = cx.update(|window, _| window.take_painted_text());
+        let baseline_of = |starts: &str| -> f32 {
+            let line = (lines.iter())
+                .find(|line| line.text.starts_with(starts))
+                .unwrap_or_else(|| panic!("no line starts with {starts:?}: {lines:?}"));
+            (line.bounds.origin.y + line.baseline).into()
+        };
+        let large = baseline_of("Large");
+        for starts in ["Small", "Padded", "Two lines", "In "] {
+            let baseline = baseline_of(starts);
+            assert!(
+                (baseline - large).abs() < 0.05,
+                "{starts:?} stands at {baseline}, \"Large\" at {large}"
+            );
+        }
+        // The tallest above its baseline sets the row: the box with 9px over its words.
+        assert!(large > 18., "the row's baseline is at {large}");
+    }
+
+    /// Text with a curly apostrophe is as wide as Chromium sets it (113.78px): the kit's fonts are each made of
+    /// several subset files, and the merged font swapped the apostrophe for a copy that kerns with nothing.
+    #[test]
+    fn a_curly_apostrophe_kerns_as_chromiums_does() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            |_, cx| {
+                let theme = *cx.theme();
+                div()
+                    .root_type(&theme)
+                    .text_size(px(12.5))
+                    .child("Reads ana\u{2019}s branch")
+            },
+        );
+        let lines = cx.update(|window, _| window.take_painted_text());
+        let width: f32 = lines[0].bounds.size.width.into();
+        assert!(
+            (width - 113.78).abs() < 0.2,
+            "{width}px wide, Chromium's 113.78"
+        );
+    }
+
+    /// Plain text breaks where Chromium breaks it: never after a slash, after a hyphen between letters, and the
+    /// table GPUI's wrapper reads is the one this module reads.
+    #[test]
+    fn plain_text_breaks_by_chromiums_table() {
+        let text = "src/refunds/router.ts re-run -1 A-1";
+        let stops = gpui_kit::line_break_opportunities(text);
+        let after = |part: &str| text.find(part).unwrap() + part.len();
+        assert!(!stops.contains(&after("src/")));
+        assert!(!stops.contains(&after("refunds/")));
+        assert!(stops.contains(&after("router.ts ")));
+        assert!(stops.contains(&after("re-")));
+        assert!(!stops.contains(&after(" -")));
+        assert!(stops.contains(&after("A-")));
+        for before in '!'..='~' {
+            for after in '!'..='~' {
+                if before == '-' && after.is_ascii_digit() {
+                    continue;
+                }
+                let ours =
+                    ascii::NORMAL[before as usize - 0x21] >> (after as usize - 0x21) & 1 == 1;
+                assert_eq!(
+                    gpui_kit::ascii_line_break(None, before, after),
+                    Some(ours),
+                    "between {before:?} and {after:?}"
+                );
+            }
+        }
+        // And GPUI's own text wraps by it: a path too long for its block overflows whole.
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            |_, cx| {
+                let theme = *cx.theme();
+                div()
+                    .root_type(&theme)
+                    .w(px(90.))
+                    .child("open src/refunds/router.ts now")
+            },
+        );
+        let lines: Vec<String> = cx
+            .update(|window, _| window.take_painted_text())
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect();
+        assert_eq!(lines, ["open", "src/refunds/router.ts", "now"]);
+    }
+}
