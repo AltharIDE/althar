@@ -412,15 +412,42 @@ impl<H: Host> Driver<'_, H> {
                 side_of(bounds, side)
             }
             Measure::Element { kind, side, of } => {
-                let bounds = self.bounds_of(of)?;
+                let element = self.one(of)?;
+                let page = self.page()?;
+                let Some(bounds) = targets::bounds(page, &element) else {
+                    return fails("it isn't there");
+                };
                 match (kind.as_str(), side.as_str()) {
                     // An element's offset and client sizes are whole pixels of its box; native draws no scrollbar
-                    // into it, nor says how far its content runs (its scroll size).
+                    // into it.
                     ("offset" | "client", "width") => {
                         Ok(f32::from(bounds.size.width).round() as f64)
                     }
                     ("offset" | "client", "height") => {
                         Ok(f32::from(bounds.size.height).round() as f64)
+                    }
+                    // How far what it holds runs, from its own top left: its box, or past it where what it holds
+                    // runs on (a scroller's content, laid out whole and moved by its scroll).
+                    ("scroll", "width" | "height") => {
+                        let runs = targets::extent(page, &element).unwrap_or(bounds);
+                        let size = match side.as_str() {
+                            "width" => runs.right().max(bounds.right()) - bounds.left(),
+                            _ => runs.bottom().max(bounds.bottom()) - bounds.top(),
+                        };
+                        Ok(f32::from(size).round() as f64)
+                    }
+                    // How far the play scrolled it; a part it didn't scroll is at its start.
+                    ("scroll", "top" | "left") => {
+                        let scrolled = match &element {
+                            Element::Node(id) => self.scrolled.get(id).copied(),
+                            _ => None,
+                        }
+                        .unwrap_or_default();
+                        Ok(f64::from(if side == "top" {
+                            scrolled.0
+                        } else {
+                            scrolled.1
+                        }))
                     }
                     _ => fails(format!("native publishes no {kind} {side} of a part")),
                 }
