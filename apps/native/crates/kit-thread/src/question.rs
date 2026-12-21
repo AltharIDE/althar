@@ -227,6 +227,9 @@ fn key_of(i: usize) -> Option<String> {
 struct Kept {
     answer: Option<QuestionAnswer>,
     answered_here: bool,
+    /// Focus was in the form as it was last drawn: if the form goes, answered or withdrawn from elsewhere, focus goes
+    /// to what replaces it.
+    focus_in: bool,
     drafts: HashMap<SharedString, Draft>,
     missing: HashSet<SharedString>,
     started: bool,
@@ -322,7 +325,7 @@ impl RenderOnce for Question {
         let one = parts.len() == 1;
 
         if let Some(answer) = answer {
-            let focus_line = kept.read(cx).answered_here;
+            let focus_line = kept.read(cx).answered_here || kept.read(cx).focus_in;
             let from = || {
                 props
                     .answered_from
@@ -363,6 +366,7 @@ impl RenderOnce for Question {
                     line = line.on_undo(move |window, cx| {
                         kept.update(cx, |kept, cx| {
                             kept.answered_here = false;
+                            kept.focus_in = false;
                             kept.answer = None;
                             cx.notify();
                         });
@@ -378,6 +382,7 @@ impl RenderOnce for Question {
         }
 
         if let Some(withdrawn) = &props.withdrawn {
+            let focus_in = kept.read(cx).focus_in;
             let mut lines = el(&STYLES, "lines");
             for (i, part) in parts.iter().enumerate() {
                 let mut quiet = el(&STYLES, "quiet")
@@ -398,7 +403,8 @@ impl RenderOnce for Question {
                 lines = lines.element(
                     AskAnswered::new(named(&id, format!("said-{i}")), block)
                         .wrap(true)
-                        .denied(true),
+                        .denied(true)
+                        .focus_on_mount(focus_in && i == 0),
                 );
             }
             return lines;
@@ -502,6 +508,13 @@ impl RenderOnce for Question {
             })
             .collect();
         let focuses = Rc::new(focuses);
+        // Answer's focus, and whether focus is in the form: on a choice, in a field or on Answer.
+        let answer_focus = focus_handle(&named(&id, "answer-focus".into()), window, cx);
+        let focus_in = answer_focus.is_focused(window)
+            || focuses.iter().flatten().any(|h| h.is_focused(window));
+        if kept.read(cx).focus_in != focus_in {
+            kept.update(cx, |kept, _| kept.focus_in = focus_in);
+        }
 
         // Brought here to answer it: its first choice focused, once.
         if props.focus_on_mount && !kept.read(cx).brought {
@@ -870,6 +883,7 @@ impl RenderOnce for Question {
                 .kbd("↵")
                 .busy(answering)
                 .submit(true)
+                .track_focus(&answer_focus)
                 .on_click(move |_, window, cx| send(window, cx))
         };
         let mut foot = AskFoot::new().child(submit);
@@ -1272,8 +1286,8 @@ mod tests {
 
         use super::*;
         use crate::harness::{
-            all, app, find, frame, key, node, open, page, press, press_on, text_of, type_words,
-            with_role,
+            all, app, content, find, focus_drawn, frame, key, node, open, page, press, press_on,
+            text_of, type_words, with_role,
         };
 
         const OVER_LIMIT: &str = r#"{
@@ -1677,6 +1691,53 @@ mod tests {
                 own_words(1, cx).as_deref(),
                 Some("Until the next payout run")
             );
+        }
+
+        /// Withdrawn while focus is in one of its fields, focus goes to its first line, which says why.
+        #[test]
+        fn moves_focus_to_the_first_line_when_it_is_withdrawn_while_you_are_in_it() {
+            let database = part(DATABASE);
+            let mut app = app();
+            let given = props(&[database.clone(), part(WAITING)], "{}");
+            let cx = asked(&mut app, &given, &Log::default());
+            let field = all(Role::TextInput, t().other_field, cx).remove(0);
+            press_on(&field, cx);
+            given.borrow_mut().withdrawn = Some("the lead stopped asking".into());
+            frame(cx);
+            frame(cx);
+            assert!(
+                find(
+                    Role::Form,
+                    &format!("{} · {}", t().kicker, t().count(2.)),
+                    cx
+                )
+                .is_none()
+            );
+            assert!(focus_drawn(cx));
+            assert!(content(cx).starts_with(&format!(
+                "{}{} · the lead stopped asking",
+                database.question,
+                t().not_answered
+            )));
+        }
+
+        /// Answered from elsewhere while focus is on one of its choices, focus goes to the line that says it.
+        #[test]
+        fn moves_focus_to_the_line_when_answered_elsewhere_while_you_are_in_it() {
+            let mut app = app();
+            let given = props(
+                &[part(OVER_LIMIT)],
+                r#"{ "answer": null, "focusOnMount": true }"#,
+            );
+            let cx = asked(&mut app, &given, &Log::default());
+            given.borrow_mut().answer = Some(Some(answer(
+                r#"{ "over-limit": { "optionIds": ["queue"] } }"#,
+            )));
+            frame(cx);
+            frame(cx);
+            assert!(find(Role::Form, t().kicker, cx).is_none());
+            assert!(focus_drawn(cx));
+            assert!(page(cx).contains("Queue it and return 202"));
         }
 
         /// Withdrawn with focus nowhere in it, focus stays nowhere, and no reason is no more than not answered.

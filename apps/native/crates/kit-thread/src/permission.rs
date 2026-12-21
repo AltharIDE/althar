@@ -33,7 +33,7 @@ use althar_kit::{
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, CopyButton,
         Disclosure, DisclosureTrigger, Field, FieldProps, Fold, Form, Model, ModelInfo, OpenWith,
-        Provide, Select, SelectOption, SelectVariant, VisuallyHidden,
+        Provide, Select, SelectOption, SelectVariant, VisuallyHidden, overlaid,
     },
 };
 use althar_tokens as tokens;
@@ -287,7 +287,7 @@ struct Card<'a> {
     pos: usize,
     total: usize,
     phase: Option<Phase>,
-    focus_on_mount: bool,
+    focus_on_mount: Option<FocusOnMount>,
     held: Option<AnyElement>,
     words: PermissionWords,
     on_answer: OnAnswer,
@@ -398,11 +398,16 @@ impl Card<'_> {
                         .on_click(move |_, window, cx| all(window, cx)),
                 );
             }
-            if focus_on_mount {
-                let brought = window.use_keyed_state(named(&id, "brought"), cx, |_, _| false);
-                if !*brought.read(cx) {
-                    brought.update(cx, |b, _| *b = true);
-                    window.defer(cx, move |window, cx| focus.focus(window, cx));
+            // once, as it first shows, by what it was told then
+            let brought = window.use_keyed_state(named(&id, "brought"), cx, |_, _| false);
+            if !*brought.read(cx) {
+                brought.update(cx, |b, _| *b = true);
+                if let Some(how) = focus_on_mount {
+                    window.defer(cx, move |window, cx| {
+                        if how.takes(window, cx) {
+                            focus.focus(window, cx)
+                        }
+                    });
                 }
             }
             return framed(&id, phase, card.child(inside).child(foot));
@@ -522,13 +527,21 @@ impl Card<'_> {
         let handles: Vec<FocusHandle> = (0..offers.len())
             .map(|i| focus_handle(&named(&id, format!("radio-{i}")), window, cx))
             .collect();
-        if focus_on_mount && !kept.read(cx).brought {
+        // once, as it first shows, by what it was told then
+        if !kept.read(cx).brought {
             kept.update(cx, |kept, _| kept.brought = true);
-            if let Some(at) = offers.iter().position(|d| *d == pick) {
+            if let (Some(how), Some(at)) = (focus_on_mount, offers.iter().position(|d| *d == pick))
+            {
                 let handle = handles[at].clone();
-                window.defer(cx, move |window, cx| handle.focus(window, cx));
+                window.defer(cx, move |window, cx| {
+                    if how.takes(window, cx) {
+                        handle.focus(window, cx)
+                    }
+                });
             }
         }
+        // a key that came up from the note: what is typed in it picks no answer
+        let in_note = Rc::new(std::cell::Cell::new(false));
         let options_id = named(&id, "options");
         let mut options = el(&STYLES, "options")
             .tag("fieldset")
@@ -582,6 +595,10 @@ impl Card<'_> {
                             "up" | "left" => (i + count - 1) % count,
                             "space" => i,
                             "enter" => {
+                                // with a modifier it is not the button's key, and gives nothing
+                                if !event.is_held && event.keystroke.modifiers.modified() {
+                                    return;
+                                }
                                 if !event.is_held {
                                     submit(window, cx);
                                 }
@@ -686,21 +703,27 @@ impl Card<'_> {
                     asked.read(cx).set(true);
                 }
                 let asked = asked.read(cx).clone();
+                let in_note = in_note.clone();
 
                 option = option.child(
-                    el(&STYLES, "note").element(
-                        Field::new(field_id)
-                            .props(FieldProps {
-                                placeholder: Some(instead_placeholder.clone()),
-                                aria_label: Some(t.instead.to_owned()),
-                                ..FieldProps::default()
-                            })
-                            .focus_when(asked)
-                            .on_change(move |value, _, cx| {
-                                let value = value.clone();
-                                kept.update(cx, |kept, _| kept.note = value);
-                            }),
-                    ),
+                    el(&STYLES, "note")
+                        .id(named(&id, "note"))
+                        .on(div()
+                            .id(named(&id, "note"))
+                            .on_key_down(move |_: &KeyDownEvent, _, _| in_note.set(true)))
+                        .element(
+                            Field::new(field_id)
+                                .props(FieldProps {
+                                    placeholder: Some(instead_placeholder.clone()),
+                                    aria_label: Some(t.instead.to_owned()),
+                                    ..FieldProps::default()
+                                })
+                                .focus_when(asked)
+                                .on_change(move |value, _, cx| {
+                                    let value = value.clone();
+                                    kept.update(cx, |kept, _| kept.note = value);
+                                }),
+                        ),
                 );
             } else if d == Decision::Deny {
                 let noting = window.use_keyed_state(named(&id, "noting"), cx, |_, _| false);
@@ -723,7 +746,7 @@ impl Card<'_> {
                     let (set_pick, offers) = (set_pick.clone(), offers.clone());
                     move |event: &KeyDownEvent, window, cx| {
                         let keys = &event.keystroke;
-                        if answered || keys.modifiers.modified() {
+                        if in_note.replace(false) || answered || keys.modifiers.modified() {
                             return;
                         }
                         if let Some(d) = keys
@@ -939,6 +962,31 @@ pub enum FocusOnMount {
     Idle(String),
 }
 
+impl FocusOnMount {
+    /// Only while focus is nowhere else.
+    fn idle() -> FocusOnMount {
+        FocusOnMount::Idle("idle".into())
+    }
+
+    /// Whether a card told so takes focus now.
+    fn takes(&self, window: &Window, cx: &App) -> bool {
+        match self {
+            FocusOnMount::Always(always) => *always,
+            FocusOnMount::Idle(_) => focus_is_idle(window, cx),
+        }
+    }
+}
+
+/// Focus is on the window itself, with nothing open over the page: nothing the person is at that a card would take
+/// focus from. Focus left with a part that has gone is on the window, as the web's goes to the page's body. The web
+/// also asks that no text is selected, which a window here has no one selection to ask of.
+fn focus_is_idle(window: &Window, cx: &App) -> bool {
+    window
+        .focused(cx)
+        .is_none_or(|focus| !focus.is_rendered(window))
+        && !overlaid(window, cx)
+}
+
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     de: D,
 ) -> Result<Option<Option<T>>, D::Error> {
@@ -1106,9 +1154,7 @@ impl RenderOnce for Permission {
             pos: 1,
             total: 1,
             phase,
-            focus_on_mount: props.focus_on_mount.as_ref().is_some_and(|v| {
-                matches!(v, FocusOnMount::Always(true)) || matches!(v, FocusOnMount::Idle(_))
-            }),
+            focus_on_mount: props.focus_on_mount.clone(),
             held,
             words: props.text.clone(),
             on_answer: answered,
@@ -1138,6 +1184,7 @@ pub struct Permissions {
     project: SharedString,
     on_answer: Option<OnEach>,
     on_undo: Option<OnEach>,
+    focus_on_mount: Option<FocusOnMount>,
     text: PermissionText,
 }
 
@@ -1153,8 +1200,16 @@ impl Permissions {
             project: project.into(),
             on_answer: None,
             on_undo: None,
+            focus_on_mount: None,
             text: words().kit.thread.permission,
         }
+    }
+
+    /// The first card takes focus as it shows, as a lone card's does; each card after one answered here takes it
+    /// while nothing else has.
+    pub fn focus_on_mount(mut self, focus: FocusOnMount) -> Permissions {
+        self.focus_on_mount = Some(focus);
+        self
     }
 
     pub fn on_answer(
@@ -1182,6 +1237,7 @@ impl RenderOnce for Permissions {
             project,
             on_answer,
             on_undo,
+            focus_on_mount,
             text: t,
         } = self;
         let kept = window.use_keyed_state(named(&id, "stack"), cx, |_, _| StackKept::default());
@@ -1308,7 +1364,11 @@ impl RenderOnce for Permissions {
             } else {
                 None
             },
-            focus_on_mount: false,
+            focus_on_mount: if answered_here {
+                Some(FocusOnMount::idle())
+            } else {
+                focus_on_mount
+            },
             held: None,
             words: PermissionWords::default(),
             on_answer: on_one,
@@ -1566,8 +1626,9 @@ mod tests {
 
     /// The web's cases, pressed and typed as a person does, in GPUI's test window.
     mod window {
-        use std::cell::RefCell;
+        use std::cell::{Cell, RefCell};
 
+        use althar_kit::primitives::Layer;
         use gpui_kit::{Styled as _, TestAppContext, VisualTestContext, px};
 
         use super::*;
@@ -1747,6 +1808,94 @@ mod tests {
             assert!(answers.borrow().is_empty());
             key("enter", cx);
             assert_eq!(answers.borrow().len(), 1);
+        }
+
+        /// Enter on a choice gives it, as the button says; with Shift it gives nothing.
+        #[test]
+        fn answers_with_enter_on_a_choice_as_the_button_says() {
+            let answers = Log::default();
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), FOCUSED), &answers, None);
+            key("shift-enter", cx);
+            assert!(answers.borrow().is_empty());
+            key("enter", cx);
+            assert_eq!(*answers.borrow(), [once()]);
+        }
+
+        /// A window with something else that takes focus, and the permission of `props` once `shown` names it: what
+        /// else takes focus is the second of what it gives back.
+        fn beside<'a>(
+            app: &'a mut TestAppContext,
+            props: PermissionProps,
+            shown: &Rc<Cell<Option<&'static str>>>,
+        ) -> (&'a mut VisualTestContext, FocusHandle) {
+            let elsewhere = Rc::new(RefCell::new(None));
+            let (shown, kept) = (shown.clone(), elsewhere.clone());
+            let cx = open(app, move |window, cx| {
+                let focus = focus_handle(&"elsewhere".into(), window, cx);
+                *kept.borrow_mut() = Some(focus.clone());
+                div()
+                    .w(px(700.))
+                    .child(div().id("elsewhere").track_focus(&focus))
+                    .children(shown.get().map(|id| Permission::new(id, props.clone())))
+                    .into_any_element()
+            });
+            let elsewhere = elsewhere.borrow().clone().unwrap();
+            (cx, elsewhere)
+        }
+
+        /// Told `idle`, it takes no focus while something is open over the page, though nothing has focus.
+        #[test]
+        fn does_not_take_focus_on_idle_while_a_dialog_is_open() {
+            let shown = Rc::new(Cell::new(None));
+            let mut app = app();
+            let (cx, _) = beside(
+                &mut app,
+                props(staging(""), r#"{ "focusOnMount": "idle" }"#),
+                &shown,
+            );
+            let _dialog =
+                cx.update(|window, cx| Layer::open(None, Rc::new(|_, _, _| false), window, cx));
+            shown.set(Some("permission"));
+            frame(cx);
+            assert!(checked(Decision::AllowOnce, cx));
+            assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+        }
+
+        /// Told `idle`, it leaves focus with what has it, and takes it where nothing has.
+        #[test]
+        fn takes_focus_only_while_idle_when_told_so_never_from_a_field_being_typed_in() {
+            let shown = Rc::new(Cell::new(None));
+            let mut app = app();
+            let (cx, field) = beside(
+                &mut app,
+                props(staging(""), r#"{ "focusOnMount": "idle" }"#),
+                &shown,
+            );
+            cx.update(|window, cx| field.focus(window, cx));
+            shown.set(Some("permission"));
+            frame(cx);
+            assert!(checked(Decision::AllowOnce, cx));
+            assert!(cx.update(|window, _| field.is_focused(window)));
+            shown.set(None);
+            frame(cx);
+            cx.update(|window, cx| window.blur(cx));
+            shown.set(Some("permission-again"));
+            frame(cx);
+            assert!(cx.update(|window, cx| window.focused(cx).is_some_and(|focus| focus != field)));
+        }
+
+        /// A digit past the answers picks none, and a digit typed into the note stays there.
+        #[test]
+        fn ignores_keys_that_pick_nothing_and_keys_typed_into_the_note() {
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), FOCUSED), &Log::default(), None);
+            key("9", cx);
+            assert!(checked(Decision::AllowOnce, cx));
+            key("3", cx);
+            assert!(checked(Decision::Deny, cx));
+            key("1", cx);
+            assert!(checked(Decision::Deny, cx));
         }
 
         /// Told to, it shows with focus on the answer picked: Enter answers with it.
@@ -1973,6 +2122,39 @@ mod tests {
             press(Role::Button, t().undo, cx);
             assert_eq!(*undone.borrow(), [("replay-staging".into(), once())]);
             assert!(form(cx));
+        }
+
+        /// Each card after one answered takes focus on its answer, so Enter alone goes through the stack.
+        #[test]
+        fn goes_through_a_stack_with_enter_alone_each_card_after_one_answered_takes_focus() {
+            let answers = Each::default();
+            let mut app = app();
+            let cx = {
+                let answers = answers.clone();
+                open(&mut app, move |_, _| {
+                    let answers = answers.clone();
+                    let stack = Permissions::new("permissions", requests(), PROJECT)
+                        .focus_on_mount(FocusOnMount::Always(true))
+                        .on_answer(move |request, answer, _, _| {
+                            answers
+                                .borrow_mut()
+                                .push((request.id.clone(), answer.clone()))
+                        });
+                    div().w(px(700.)).child(stack).into_any_element()
+                })
+            };
+            frame(cx);
+            let requests = requests();
+            for (i, request) in requests.iter().enumerate() {
+                assert!(content(cx).contains(&t().position((i + 1) as f64, requests.len() as f64)));
+                assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+                key("enter", cx);
+                let (id, answer) = answers.borrow().last().cloned().unwrap();
+                assert_eq!((id, answer.cmd), (request.id.clone(), request.cmd.clone()));
+                assert_eq!(answers.borrow().len(), i + 1);
+                settle(cx);
+            }
+            assert_eq!(answers.borrow().len(), requests.len());
         }
 
         /// Allow all leaves the card in front for its beat, then folds to how many were allowed.
