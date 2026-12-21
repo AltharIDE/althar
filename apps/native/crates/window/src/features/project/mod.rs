@@ -1,0 +1,22 @@
+//! A project's screen (the renderer's `features/project`): its conversation with the coordinator, its asides and the
+//! cards its thread draws, beside its board.
+
+pub mod asides;
+pub mod asked;
+pub mod card;
+pub mod clear_chat;
+pub mod drafting_card;
+pub mod first_connections_view;
+pub mod front;
+pub mod hidden_cards;
+pub mod model;
+pub mod room;
+pub mod rooms;
+pub mod runs_on;
+#[cfg(feature = "views")]
+pub mod screen;
+pub mod search;
+pub mod task_ask_of;
+#[cfg(feature = "views")]
+pub mod view;
+pub mod worker_placement;

@@ -9,7 +9,51 @@ use althar_contract::{
     ThreadSnapshot, calls,
 };
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::cache::{Read, ReadKey};
+
+/// The projects, as they are listed (`['projects']`).
+pub fn projects() -> Read<althar_contract::ProjectList> {
+    Read::call::<calls::ListProjects>(ReadKey::new("projects"), ())
+}
+
+/// Where the home reads what the loop did from, for a window (`homeSince`): while the home is open, from where its
+/// first read started, so nothing goes while the person looks; none once they leave, when it is read from then.
+/// Clones are the same.
+#[derive(Clone, Default)]
+pub struct HomeSince(Rc<RefCell<Option<String>>>);
+
+impl HomeSince {
+    pub fn get(&self) -> Option<String> {
+        self.0.borrow().clone()
+    }
+
+    /// From `since`, where it reads from nowhere yet.
+    pub fn or(&self, since: &str) {
+        self.0.borrow_mut().get_or_insert_with(|| since.to_owned());
+    }
+
+    pub fn clear(&self) {
+        *self.0.borrow_mut() = None;
+    }
+}
+
+/// The home (`['home']`): every project, and what the loop did since the person last left, from where `since` says.
+pub fn home(since: &HomeSince) -> Read<althar_contract::HomeSnapshot> {
+    let since = since.clone();
+    Read::new(ReadKey::new("home"), move |calls, lane| {
+        calls.call_in::<calls::GetHome>(
+            althar_contract::GetHomePayload {
+                since: since.get(),
+                cached: Some(true),
+                ..Default::default()
+            },
+            lane,
+        )
+    })
+}
 
 /// Althar's settings, as Settings shows them.
 pub fn settings() -> Read<AppSettings> {
@@ -121,4 +165,80 @@ pub fn cloud_sign_in_ways() -> Read<althar_contract::CloudSignInWays> {
 /// Where the person is signed in to their Althar account (`['cloudPlaces']`).
 pub fn cloud_places() -> Read<Vec<althar_contract::CloudPlace>> {
     Read::call::<calls::GetCloudPlaces>(ReadKey::new("cloudPlaces"), NoPayload)
+}
+
+/// How long the finder's catalog is fresh, and kept (`catalog.ts`' `freshness`), in milliseconds.
+const SEARCH_FRESH: u64 = 30_000;
+
+/// What the workspace finds for a query (`['searchDocuments', input]`, `catalogKey` and the input): its first answer, from
+/// where an older workspace's pages are told apart (`search_documents_legacy`). The query is sent as given: its text cut to
+/// what the workspace takes is the caller's.
+pub fn search_documents(
+    input: &althar_contract::FinderQuery,
+) -> Read<althar_contract::SearchDocuments> {
+    let key = serde_json::to_string(input).unwrap_or_default();
+    Read::call::<calls::GetSearchDocuments>(
+        ReadKey::new("searchDocuments").and(&key),
+        althar_contract::GetSearchDocumentsPayload {
+            search: Some(input.clone()),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(SEARCH_FRESH))
+    .kept_for(Some(SEARCH_FRESH))
+}
+
+/// An older workspace's whole catalog, page by page, shared while the palette is in use (`['searchDocuments', 'legacy']`).
+pub fn search_documents_legacy() -> Read<Vec<althar_contract::SearchDocument>> {
+    Read::new(
+        ReadKey::new("searchDocuments").and("legacy"),
+        |calls, lane| {
+            let calls = calls.clone();
+            Box::pin(async move {
+                let mut documents = Vec::new();
+                let mut after: Option<String> = None;
+                loop {
+                    let page = calls
+                        .call_in::<calls::GetSearchDocuments>(
+                            althar_contract::GetSearchDocumentsPayload {
+                                after: after.clone(),
+                                ..Default::default()
+                            },
+                            lane,
+                        )
+                        .await?;
+                    documents.extend(page.documents);
+                    match page.next {
+                        Some(next) => after = Some(next),
+                        None => return Ok(documents),
+                    }
+                }
+            })
+        },
+    )
+    .stale_after(Some(SEARCH_FRESH))
+    .kept_for(Some(SEARCH_FRESH))
+}
+
+/// The files of a thread's folder the finder finds by name (`['searchFiles', threadId]`), fresh for half a minute.
+pub fn search_files(thread_id: &str) -> Read<althar_contract::GetSearchFilesSuccess> {
+    Read::call::<calls::GetSearchFiles>(
+        ReadKey::new("searchFiles").of(thread_id.to_owned()),
+        althar_contract::GetSearchFilesPayload {
+            thread_id: thread_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(SEARCH_FRESH))
+}
+
+/// The tasks the person pinned in a project's place, the one pinned last first (`['pins', projectId]`).
+pub fn pins(project_id: &str) -> Read<Vec<String>> {
+    Read::call::<calls::GetPins>(
+        ReadKey::new("pins").of(project_id.to_owned()),
+        althar_contract::GetPinsPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
 }

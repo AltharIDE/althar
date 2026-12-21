@@ -20,6 +20,8 @@ use althar_contract::{
     TaskPhase, calls,
 };
 
+use futures_lite::future::{BoxedLocal, FutureExt};
+
 use crate::model::Scope;
 
 /// How long a merge that went through shows as merging while its pull request still reads open: the runtime asks its
@@ -179,6 +181,13 @@ struct Inner {
     holds: u64,
 }
 
+/// What the runtime answered a merge, for whoever waits on it.
+#[derive(Default)]
+struct Answered {
+    said: Option<Result<(), String>>,
+    waker: Option<std::task::Waker>,
+}
+
 /// The window's merges: every press, wherever it was made, and what each screen reads of them.
 #[derive(Clone)]
 pub struct Merges {
@@ -217,6 +226,13 @@ impl Merges {
     /// Merges a task's pull request, as every screen in the window sees it go: merging at once, and failed as the runtime
     /// said where it refuses.
     pub fn merge(&self, calls: &Calls, merge: Merge) {
+        drop(self.merging_of(calls, merge));
+    }
+
+    /// The same, saying once the runtime answered whether it took the merge, and why where it refused: the merge goes
+    /// on whether or not what this gives is waited on.
+    pub fn merging_of(&self, calls: &Calls, merge: Merge) -> BoxedLocal<Result<(), String>> {
+        let answered: Rc<RefCell<Answered>> = Rc::default();
         let at = self.scope.now();
         let index = {
             let mut inner = self.inner.borrow_mut();
@@ -244,19 +260,29 @@ impl Merges {
             command_id: command_id(),
             ..Default::default()
         });
-        let (merges, scope) = (self.clone(), self.scope.clone());
+        let (merges, scope, said_to) = (self.clone(), self.scope.clone(), answered.clone());
         scope.detach(async move {
             let answer = send.await;
             let answered_at = merges.scope.now();
             {
                 let mut inner = merges.inner.borrow_mut();
                 let one = &mut inner.pressed[index];
-                match answer {
-                    Ok(_) => one.status = Status::Success,
-                    Err(failed) => {
-                        one.status = Status::Error;
-                        one.error = Some(failed.words());
+                let said = match answer {
+                    Ok(_) => {
+                        one.status = Status::Success;
+                        Ok(())
                     }
+                    Err(failed) => {
+                        let why = failed.words();
+                        one.status = Status::Error;
+                        one.error = Some(why.clone());
+                        Err(why)
+                    }
+                };
+                let mut answered = said_to.borrow_mut();
+                answered.said = Some(said);
+                if let Some(waker) = answered.waker.take() {
+                    waker.wake();
                 }
             }
             merges.scope.changed();
@@ -264,6 +290,17 @@ impl Merges {
             let rest = (at + LANDS_WITHIN).saturating_sub(answered_at);
             merges.wake(rest);
         });
+        std::future::poll_fn(move |cx| {
+            let mut answered = answered.borrow_mut();
+            match answered.said.take() {
+                Some(said) => std::task::Poll::Ready(said),
+                None => {
+                    answered.waker = Some(cx.waker().clone());
+                    std::task::Poll::Pending
+                }
+            }
+        })
+        .boxed_local()
     }
 
     /// Tells the screens read again once `ms` have passed.

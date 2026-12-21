@@ -1,10 +1,9 @@
-//! The window's views, on plain GPUI elements, the tokens' colours and the words' words, until the kit's components
-//! take their place: the window, which keeps the screens and moves between them (`window`), and each screen, which
-//! reads its model from the store as it moves and draws it (`home`, `board`, `thread`).
+//! The window's views: the window, which keeps the screens and moves between them (`window`), and each screen, which
+//! reads its model from the store as it moves and draws it. Home and a project's board are their features' own, on
+//! the kit (`features::home::view`, `features::project::screen` with `features::board::screen` in it); the rest are on plain GPUI elements, the tokens'
+//! colours and the words' words, until the kit's components take their place (`thread`, `settings`).
 
-pub mod board;
 pub mod frame;
-pub mod home;
 pub mod live;
 pub mod settings;
 pub mod style;
@@ -21,9 +20,10 @@ use gpui_kit::{
 
 use crate::navigation::Place;
 
-pub use board::BoardScreen;
+pub use crate::features::board::screen::BoardScreen;
+pub use crate::features::home::view::HomeScreen;
+pub use crate::features::project::screen::ProjectScreen;
 pub use frame::Frame;
-pub use home::HomeScreen;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;
 pub use thread::ThreadScreen;
