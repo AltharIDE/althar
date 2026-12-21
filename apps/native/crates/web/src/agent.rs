@@ -55,6 +55,8 @@ const DRIVER_WORLD: &str = "althar-driver";
 const EVAL_WORLD: &str = "althar-evaluate";
 
 const UNREADABLE: &str = "Althar couldn’t read the page’s answer.";
+/// How long a document is waited for to have its root before the driver is asked.
+const ROOTED: Duration = Duration::from_secs(5);
 
 /// That an answer couldn't be read, with what came instead on the error stream where a fault is being found
 /// (`ALTHAR_WEB_DEBUG`).
@@ -161,9 +163,32 @@ impl<'a, C: Cdp> Agent<'a, C> {
         Ok(answer["result"]["value"].clone())
     }
 
+    /// The driver's world, in a document that has its root. One still being made (a page just opened, or loading
+    /// again after its viewport changed) has nothing for the driver to read, so it is waited for a little: sooner
+    /// there on Linux than on Windows. Asked anyway once the wait is over, and the driver says what it can't read.
+    fn rooted_world(&self) -> Result<i64, String> {
+        let started = Instant::now();
+        loop {
+            let rooted = self.world(DRIVER_WORLD).and_then(|context| {
+                self.evaluate_in(
+                    context,
+                    "typeof document === 'object' && document.documentElement !== null && document.body !== null",
+                    false,
+                )
+                .map(|rooted| (context, rooted == Value::Bool(true)))
+            });
+            match rooted {
+                Ok((context, true)) => return Ok(context),
+                Ok((context, false)) if started.elapsed() >= ROOTED => return Ok(context),
+                Err(why) if started.elapsed() >= ROOTED => return Err(why),
+                _ => std::thread::sleep(Duration::from_millis(30)),
+            }
+        }
+    }
+
     /// Asks the in-page driver: its world made and its script run where the document has none yet.
     pub fn ask(&self, method: &str, args: &[Value]) -> Result<Value, String> {
-        let context = self.world(DRIVER_WORLD)?;
+        let context = self.rooted_world()?;
         let installed = self.evaluate_in(
             context,
             "typeof globalThis.__altharDriver === 'object'",
