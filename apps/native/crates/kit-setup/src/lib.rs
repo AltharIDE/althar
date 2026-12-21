@@ -5,4 +5,5 @@
 //! says how one is ported and shown to match.
 
 pub mod repository_files;
+pub mod repository_map;
 pub mod upstream_offer;

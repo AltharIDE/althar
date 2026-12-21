@@ -4,6 +4,7 @@
 //! a story").
 
 pub mod repository_files;
+pub mod repository_map;
 pub mod upstream_offer;
 
 use crate::tree::Registry;
@@ -11,4 +12,5 @@ use crate::tree::Registry;
 pub fn register(registry: &mut Registry) {
     upstream_offer::register(registry);
     repository_files::register(registry);
+    repository_map::register(registry);
 }

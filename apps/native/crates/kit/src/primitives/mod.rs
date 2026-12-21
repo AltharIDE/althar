@@ -112,7 +112,7 @@ pub use overlay::{
     Align, EscapeKey, OWN_ESCAPE, OpenWith, Opener, Opening, Outside, Placement, overlaid,
 };
 pub use panel::Panel;
-pub use path::{Path, visible_path};
+pub use path::{Path, spoken_path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
