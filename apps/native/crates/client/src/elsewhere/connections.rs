@@ -25,10 +25,11 @@ use althar_contract::{ApiError, ClientIdentity};
 use althar_store::sync::{Options as StoreOptions, Runtime};
 use althar_words::words;
 
+use super::controller::FORGOTTEN_FOR;
 use super::controller::{Controller, Owner};
 use super::dialing::{RelayedDials, dialed};
 use super::model::{Reach, RemoteWorkspace, WindowWorkspace};
-use super::ports::{Dial, Keys, Link, Transports};
+use super::ports::{Dial, Keys, Link, Restore, Transports};
 use crate::errors::Failed;
 use crate::workspaces::{Standing, Workspaces};
 
@@ -65,6 +66,8 @@ pub struct Connections {
     live: RefCell<HashMap<String, Live>>,
     dials: RelayedDials,
     launches: Cell<u32>,
+    /// The keys of paired workspaces forgotten a moment ago, by their saved ids, with what puts each back, until when.
+    forgotten_keys: RefCell<HashMap<String, (Restore, u64)>>,
 }
 
 /// Why a connection didn't open, in the words the window shows.
@@ -79,6 +82,7 @@ impl Connections {
             live: RefCell::new(HashMap::new()),
             dials: RelayedDials::default(),
             launches: Cell::new(0),
+            forgotten_keys: RefCell::new(HashMap::new()),
         })
     }
 
@@ -185,6 +189,54 @@ impl Connections {
         if let Some(link) = self.options.workspaces.connected(&id) {
             link.close();
         }
+    }
+
+    /// Forgets a saved workspace, from a window, and a paired one's key with it: kept a moment, so Undo puts the key
+    /// back where it puts the workspace. Where the key can't be forgotten, the workspace is put back.
+    pub async fn forget(&self, owner: Owner, id: &serde_json::Value) -> Result<(), String> {
+        let controller = &self.options.controller;
+        let paired = id.as_str().is_some_and(|id| {
+            controller
+                .list()
+                .map(|saved| {
+                    saved
+                        .iter()
+                        .any(|one| one.id == id && one.https().is_some())
+                })
+                .unwrap_or(false)
+        });
+        controller.forget(owner, id)?;
+        let Some(id) = id.as_str().filter(|_| paired) else {
+            return Ok(());
+        };
+        match self.options.keys.forget(id).await {
+            Ok(Some(restore)) => {
+                let until = self.options.runtime.clock.now() + FORGOTTEN_FOR as u64;
+                self.forgotten_keys
+                    .borrow_mut()
+                    .insert(id.to_owned(), (restore, until));
+                Ok(())
+            }
+            Ok(None) => Ok(()),
+            Err(why) => {
+                let _ = controller.restore(owner, &serde_json::Value::String(id.to_owned()));
+                Err(why)
+            }
+        }
+    }
+
+    /// Undo: a workspace forgotten a moment ago, back where it was, its key first where it had one.
+    pub async fn restore(&self, owner: Owner, id: &serde_json::Value) -> Result<(), String> {
+        let now = self.options.runtime.clock.now();
+        let held = id.as_str().and_then(|id| {
+            let mut kept = self.forgotten_keys.borrow_mut();
+            kept.retain(|_, (_, until)| *until > now);
+            kept.remove(id)
+        });
+        if let Some((restore, _)) = held {
+            restore().await?;
+        }
+        self.options.controller.restore(owner, id)
     }
 
     /// The app closes: no connection is made again, and every one held goes.

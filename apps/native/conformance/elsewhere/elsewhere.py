@@ -185,6 +185,13 @@ def main():
         driver.say(f'pair {code} Paired')
         paired = driver.say('workspaces')['shown']
         driver.until(paired, 'Connected')
+        assert kestrel in driver.say('workspaces')['opened'], 'when each was last opened is kept'
+
+        # Forgotten, its key with it, and put back with Undo.
+        driver.say(f'forget {paired}')
+        assert paired not in [one['id'] for one in driver.say('workspaces')['saved']], 'forgotten'
+        driver.say(f'restore {paired}')
+        assert paired in [one['id'] for one in driver.say('workspaces')['saved']], 'put back'
 
         # The host goes: both drop, saying why, and come back only as the person asks.
         stop(serving)

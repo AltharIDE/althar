@@ -17,6 +17,8 @@
 //! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
 //! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
 //! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
+//! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
+//!   back (Undo), as Manage workspaces does;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
@@ -149,7 +151,13 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
                         })
                     })
                     .collect();
-                json!({ "saved": saved, "windows": overview.windows, "shown": shown, "held": held })
+                json!({
+                    "saved": saved,
+                    "windows": overview.windows,
+                    "opened": overview.opened,
+                    "shown": shown,
+                    "held": held,
+                })
             })
         }),
         ["check", target, rest @ ..] if rest.len() <= 2 => {
@@ -173,6 +181,18 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
             .map(|()| json!({})),
         ["switch", id] => controller
             .open(owner, &json!(id), None, None, None, None)
+            .map(|()| json!({})),
+        ["forget", id] => shell
+            .elsewhere
+            .connections
+            .forget(owner, &json!(id))
+            .await
+            .map(|()| json!({})),
+        ["restore", id] => shell
+            .elsewhere
+            .connections
+            .restore(owner, &json!(id))
+            .await
             .map(|()| json!({})),
         ["reconnect"] => {
             shell.elsewhere.reconnect(&shown);
