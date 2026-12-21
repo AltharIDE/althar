@@ -197,6 +197,9 @@ fn uuid_like() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use std::path::PathBuf;
+
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
@@ -212,7 +215,8 @@ mod tests {
         let Claimed::First(heard) = claim(&folder, &[]).expect("claimed") else {
             panic!("the first launch holds it");
         };
-        // A second launch in this process: flock(2) locks a file opened again apart, as another process's would.
+        // A second launch in this process: flock(2), and Windows' LockFileEx, lock a file opened again apart, as
+        // another process's would.
         let second = claim(&folder, &["althar://threads/thr_1".to_owned()]).expect("handed over");
         assert!(matches!(second, Claimed::Second));
         assert_eq!(

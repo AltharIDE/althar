@@ -95,13 +95,18 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: rustup show
       - run: cargo check --locked --release --workspace
-      # The runtime's launch on Windows, its control channel as the C runtime's fd 3, against the Node the app ships.
+      # The shell on Windows, where no other job runs it: the runtime's launch, its control channel as the C runtime's
+      # fd 3, and its host over that pipe with a stand-in for the runtime, against the Node the app ships.
       - if: runner.os == 'Windows'
         uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
       - if: runner.os == 'Windows'
-        run: cargo test --locked --release -p althar-shell --lib runtime::launch
+        run: cargo test --locked --release -p althar-shell
+      # One Althar for each profile on Windows: a second launch finds the first by the port and the secret it left, and
+      # hands over its arguments (the app's `instance`), which no person has a Windows machine to try.
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked --release -p althar-native instance::
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
