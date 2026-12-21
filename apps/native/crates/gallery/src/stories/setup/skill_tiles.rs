@@ -22,6 +22,8 @@ pub fn register(registry: &mut Registry) {
 }
 
 type Skills = Entity<Vec<SkillTileModel>>;
+/// The way back from a tile's sheet.
+type Back = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Changes one skill of the model.
 fn change(skills: &Skills, id: &str, cx: &mut App, to: impl FnOnce(&mut SkillTileModel)) {
@@ -82,7 +84,7 @@ fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let sheet = {
         let (skills, agents, projects, id) =
             (skills.clone(), agents.clone(), projects.clone(), id.clone());
-        move |skill: &SkillTileModel, back: Rc<dyn Fn(&mut Window, &mut App)>| {
+        move |skill: &SkillTileModel, back: Back| {
             let key: SharedString = skill.id.clone();
             let (on_roles, on_project, on_update, on_remove) = (
                 skills.clone(),

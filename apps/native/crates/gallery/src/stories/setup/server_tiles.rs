@@ -142,6 +142,8 @@ fn tool_count(id: &str) -> Option<u32> {
 }
 
 type Servers = Entity<Vec<ServerTileModel>>;
+/// The way back from a tile's sheet.
+type Back = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Changes one server of the model.
 fn change(servers: &Servers, id: &str, cx: &mut App, to: impl FnOnce(&mut ServerTileModel)) {
@@ -179,7 +181,7 @@ fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             id.clone(),
         );
         let sync_on = now_sync.on;
-        move |server: &ServerTileModel, back: std::rc::Rc<dyn Fn(&mut Window, &mut App)>| {
+        move |server: &ServerTileModel, back: Back| {
             let key: SharedString = server.id.clone();
             let files = files_of(server, &agents);
             let (on_roles, on_project, on_keep_out, on_use_way, on_sign_in, on_remove) = (

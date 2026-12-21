@@ -136,6 +136,9 @@ pub(super) fn said(props: &Props, key: &str) -> Option<Said> {
     props.node(key).map(Said::Element)
 }
 
+/// What sets a value a story keeps ([`kept`]).
+pub(super) type Set<T> = Rc<dyn Fn(T, &mut App)>;
+
 /// What a story's own component keeps of a controlled prop, as its `useState` does: a story gives a part its value
 /// and a handler of its own that keeps what the part tells it (`onChange={(on) => { setOn(on); heard(on) }}`), and
 /// the export has only the first render. Where the handler is the story's own (not a bare mock, which keeps
@@ -148,7 +151,7 @@ pub(super) fn kept<T: Clone + 'static>(
     given: T,
     window: &mut Window,
     cx: &mut App,
-) -> (T, Rc<dyn Fn(T, &mut App)>) {
+) -> (T, Set<T>) {
     let follows = props
         .function(handler)
         .is_some_and(|function| !function.mock);
