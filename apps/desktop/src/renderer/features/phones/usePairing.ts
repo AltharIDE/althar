@@ -1,11 +1,13 @@
-import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient, refusedAs } from '@althar/contracts'
+import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient, refusedAs, touchesAny } from '@althar/contracts'
 import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
-import { datesIn, words } from '@althar/words'
+import { words } from '@althar/words'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { useServices } from '../../data/Services'
+import { useServices, useWatch } from '../../data/Services'
 import { useNow } from '../../shared/words/time'
+import { pairedWords } from './days'
+import { useApprovals } from './useApprovals'
 
 /*
  * Pairing a phone with the window's workspace, wherever the window offers it (the
@@ -39,14 +41,6 @@ const problemOf = (error: unknown) => {
 const refused = (error: unknown) =>
   refusedAs(error, 'Forbidden') || refusedAs(error, 'WorkspaceKeeps') || refusedAs(error, 'WorkspaceLacks')
 
-/** When a device paired, in words: Today, Yesterday, or the day. */
-export const pairedWords = (createdAt: string, now: string) => {
-  const day = (iso: string) => new Date(iso).toDateString()
-  if (day(createdAt) === day(now)) return text.today
-  if (day(createdAt) === day(new Date(Date.parse(now) - 86_400_000).toISOString())) return text.yesterday
-  return new Date(createdAt).toLocaleDateString(datesIn, { day: 'numeric', month: 'short' })
-}
-
 export const phoneOf = (device: RegisteredClient, now: string, fresh: ReadonlySet<string>): PairedPhone => ({
   id: device.deviceId,
   name: device.name,
@@ -58,13 +52,15 @@ export const phoneOf = (device: RegisteredClient, now: string, fresh: ReadonlySe
 const pairedOnly = (page: ClientPage) => page.clients.filter((device) => device.role === 'socket' && device.revokedAt === null)
 
 /**
- * What the window's workspace has paired with a code, kept fresh, with Remove at
+ * What the window's workspace has paired with a code, kept fresh, read again as its devices change, with Remove at
  * once. Each removal is held by its device until a fresh read from the workspace
  * no longer has it, so a read begun before the press can't bring it back, and
  * a refusal puts back only the device it was for. Not read where the window
- * may not pair one (`reads`), whose workspace wouldn't list them for it.
+ * may not pair one (`reads`), whose workspace wouldn't list them for it. Where
+ * the screen says whether each approves (`approving`, as Settings › Computers
+ * does), their approvals too (`useApprovals`).
  */
-export function usePairedPhones(reads = true) {
+export function usePairedPhones(reads = true, approving = false) {
   const { client } = useServices()
   const queries = useQueryClient()
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set())
@@ -84,6 +80,10 @@ export function usePairedPhones(reads = true) {
       }
       return all
     },
+  })
+  // A device paired or taken off from elsewhere, as from the phone itself: a change of the workspace's devices.
+  useWatch((event) => {
+    if (event._tag === 'Changed' && touchesAny(event, 'devices')) void queries.invalidateQueries({ queryKey: DEVICES })
   })
   const settled = (id: string) =>
     setRemoving((was) => {
@@ -118,7 +118,8 @@ export function usePairedPhones(reads = true) {
   const shown = devices.data?.filter((device) => !removing.has(device.deviceId)) ?? null
   // A list that couldn't be read says so, rather than looking like a workspace with no phones.
   const said = problem ?? (devices.isError && devices.data === undefined ? problemOf(devices.error) : null)
-  return { devices: shown, fresh, problem: said, remove: (id: string) => removal.mutate(id), paired }
+  const approvals = useApprovals(reads && approving)
+  return { devices: shown, fresh, problem: said, remove: (id: string) => removal.mutate(id), paired, approvals }
 }
 
 /** One pairing, from opening to Done: what PairPhone shows, and what its presses do. */
