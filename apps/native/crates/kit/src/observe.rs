@@ -30,6 +30,31 @@ pub fn in_layer<R>(f: impl FnOnce() -> R) -> R {
 
 use gpui_kit::base::TestSupportExt;
 
+/// What the kit's CSS engine says of the part it observes next, as the web's element has it: the colours it is
+/// painted in, eased (its background, and its words' where it sets them), which the motion capture samples as the
+/// web's samples `background-color` and `color`; and the attributes it carries (`aria-busy`, `data-status`), which a
+/// play's `toHaveAttribute` reads where the accessibility tree doesn't say them.
+#[derive(Clone, Debug, Default)]
+pub struct Said {
+    pub background: Option<gpui_kit::Hsla>,
+    pub color: Option<gpui_kit::Hsla>,
+    pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+}
+
+/// Says what the part observed next is ([`Said`]).
+pub fn say(said: Said) {
+    #[cfg(feature = "test-support")]
+    recording::SAID.set(Some(said));
+    #[cfg(not(feature = "test-support"))]
+    let _ = said;
+}
+
+/// Forgets what was said for a part that wasn't observed after all.
+pub fn unsay() {
+    #[cfg(feature = "test-support")]
+    recording::SAID.set(None);
+}
+
 /// What `.observe()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type ObservedPart<E> = recording::Observed<gpui_kit::base::ObservedElement<E>>;
@@ -44,6 +69,8 @@ pub trait Observe: TestSupportExt {
             recording::Observed {
                 inner: self.test_support(),
                 part: None,
+                looping: None,
+                said: recording::SAID.take(),
             }
         }
         #[cfg(not(feature = "test-support"))]
@@ -70,11 +97,32 @@ pub trait ObservePart: gpui_kit::Element + Sized {
             recording::Observed {
                 inner: self,
                 part: Some(name),
+                looping: None,
+                said: None,
             }
         }
         #[cfg(not(feature = "test-support"))]
         {
             let _ = name;
+            self
+        }
+    }
+
+    /// A part that goes round for as long as it's shown (`animation: … infinite`), turned `rotate` degrees where it
+    /// turns: the motion capture samples it, and doesn't wait for it to settle.
+    fn looping_part(self, name: &'static str, rotate: Option<f32>) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            recording::Observed {
+                inner: self,
+                part: Some(name),
+                looping: Some(rotate),
+                said: None,
+            }
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = (name, rotate);
             self
         }
     }
@@ -115,14 +163,20 @@ mod recording {
         pub lines: Range<usize>,
         /// The opacity it was painted at: its own times its ancestors'.
         pub opacity: f32,
+        /// What the kit's CSS engine said of it, where it painted it: its colours and its attributes.
+        pub said: Option<super::Said>,
     }
 
     /// A part named with [`super::ObservePart::part`], as a frame drew it.
     #[derive(Clone, Debug)]
     pub struct Part {
         pub name: &'static str,
-        /// Its box as drawn, moved and scaled, in the window's logical pixels.
+        /// Its box as drawn, moved and scaled, in the window's logical pixels: before it is turned.
         pub bounds: Bounds<Pixels>,
+        /// Whether it loops for ever (`ObservePart::looping_part`), so nothing waits for it to settle.
+        pub looping: bool,
+        /// How far it is turned, in degrees, where it turns.
+        pub rotate: Option<f32>,
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
@@ -138,6 +192,9 @@ mod recording {
 
     thread_local! {
         static FRAMES: RefCell<HashMap<u64, Frame>> = RefCell::new(HashMap::new());
+        /// What was said of the part observed next ([`super::say`]).
+        pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
+            const { std::cell::Cell::new(None) };
         /// The overlay being laid out now, and how many the frame has drawn so far.
         static LAYER: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
     }
@@ -255,6 +312,10 @@ mod recording {
         pub(super) inner: E,
         /// Its name, where it is a part named for the motion capture rather than one with a role.
         pub(super) part: Option<&'static str>,
+        /// Where it loops for ever, how far it is turned, in degrees, where it turns.
+        pub(super) looping: Option<Option<f32>>,
+        /// What the CSS engine said of it.
+        pub(super) said: Option<super::Said>,
     }
 
     /// Which of the frame's records is this part's.
@@ -307,6 +368,8 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         bounds: drawn,
+                        looping: self.looping.is_some(),
+                        rotate: self.looping.flatten(),
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,
@@ -329,6 +392,7 @@ mod recording {
                             layer: LAYER.get().0,
                             lines: 0..0,
                             opacity: 1.,
+                            said: self.said.clone(),
                         });
                         Some(Recorded::Node(frame.nodes.len() - 1))
                     })

@@ -12,7 +12,7 @@ use std::{collections::HashMap, rc::Rc, time::Duration};
 
 use althar_kit::Appearance;
 use anyhow::Result;
-use gpui_kit::{AppContext as _, Bounds, Pixels, PlatformInput, Size, TestAppContext};
+use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
 use serde_json::{Value, json};
 
 use crate::{
@@ -35,6 +35,12 @@ const FRAME_NS: u64 = 1_000_000_000 / 60;
 struct Row {
     bounds: Bounds<Pixels>,
     opacity: f32,
+    /// Whether it loops for ever, so the capture doesn't wait for it to settle.
+    looping: bool,
+    /// How far it is turned, in degrees, where it turns: `bounds` is its box before.
+    rotate: Option<f32>,
+    /// Its background and its words' colour, where the kit's CSS engine painted it.
+    colours: Option<(Option<Hsla>, Option<Hsla>)>,
 }
 
 /// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second).
@@ -123,21 +129,34 @@ impl Recorder {
     /// Whether the last two samples read the same, with nothing asking for a frame.
     fn still(&self) -> bool {
         match self.samples.as_slice() {
-            [.., one, two] => self.asked == 0 && one.1 == two.1,
+            // What loops for ever never settles, as on the web, which waits only for the rest.
+            [.., one, two] => {
+                let settling = |read: &HashMap<Key, Row>| -> HashMap<Key, Row> {
+                    read.iter()
+                        .filter(|(_, row)| !row.looping)
+                        .map(|(key, row)| (key.clone(), *row))
+                        .collect()
+                };
+                self.asked == 0 && settling(&one.1) == settling(&two.1)
+            }
             _ => false,
         }
     }
 }
 
-/// What a frame drew of what can move: each node and named part drawn, with its box and opacity.
+/// What a frame drew of what can move: each node and named part drawn, with its box and opacity, in the window or
+/// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
     let mut read = Vec::new();
-    for node in published.nodes.iter().filter(|node| node.visible) {
+    for node in &published.nodes {
         read.push((
             Key::Node(node.id),
             Row {
                 bounds: node.bounds,
                 opacity: node.opacity,
+                looping: false,
+                rotate: None,
+                colours: node.said.as_ref().map(|said| (said.background, said.color)),
             },
         ));
     }
@@ -145,9 +164,6 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
     for part in &published.parts {
         let count = named.entry(part.name).or_default();
         *count += 1;
-        if !part.visible {
-            continue;
-        }
         let name = match *count {
             1 => part.name.to_owned(),
             nth => format!("{}#{nth}", part.name),
@@ -157,6 +173,9 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             Row {
                 bounds: part.bounds,
                 opacity: part.opacity,
+                looping: part.looping,
+                rotate: part.rotate,
+                colours: None,
             },
         ));
     }
@@ -211,6 +230,20 @@ pub fn capture(
     nodes: &[case::Node],
     root: Bounds<Pixels>,
 ) -> Result<Option<Value>> {
+    // Loops run while it samples, as the web's run, without asking for frames: it draws one every 1/60 s itself. A
+    // play presses as the web's motion capture presses, through user-event: no part shows the pointer.
+    struct Sampling;
+    impl Drop for Sampling {
+        fn drop(&mut self) {
+            althar_kit::foundations::loops::sample(false);
+            althar_kit::foundations::loops::hold(true);
+            althar_kit::control::unfelt_pointer(false);
+        }
+    }
+    althar_kit::foundations::loops::hold(false);
+    althar_kit::foundations::loops::sample(true);
+    althar_kit::control::unfelt_pointer(true);
+    let _sampling = Sampling;
     let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
     let mut recorder = Recorder {
         now: Duration::ZERO,
@@ -246,6 +279,10 @@ pub fn capture(
         if recorder.until_sample() <= frame {
             let until = recorder.until_sample();
             recorder.advance(until, &mut tree)?;
+            // A sample well before the frame due draws a frame of its own, and the one due is still drawn.
+            if frame - until >= Duration::from_millis(1) {
+                frames -= 1;
+            }
         } else {
             recorder.advance(frame, &mut tree)?;
             tree.apply(&Op::Frame)?;
@@ -344,11 +381,25 @@ fn file(
                     entry["dx"] = json!(round(here.0 - there.0, 100.));
                     entry["dy"] = json!(round(here.1 - there.1, 100.));
                     entry["scale"] = json!(round(scale, 10000.));
+                    if let Some((background, color)) = row.colours {
+                        entry["background"] = json!(hex(background));
+                        if let Some(color) = color {
+                            entry["color"] = json!(hex(Some(color)));
+                        }
+                    }
+                    // A part turned is boxed as a browser boxes it: the box round its turned corners.
+                    let drawn = match row.rotate {
+                        Some(degrees) => {
+                            entry["rotate"] = json!(round(degrees, 100.));
+                            turned(row.bounds, degrees)
+                        }
+                        None => row.bounds,
+                    };
                     entry["box"] = json!({
-                        "x": round(f32::from(row.bounds.origin.x - root.origin.x), 100.),
-                        "y": round(f32::from(row.bounds.origin.y - root.origin.y), 100.),
-                        "width": round(f32::from(row.bounds.size.width), 100.),
-                        "height": round(f32::from(row.bounds.size.height), 100.),
+                        "x": round(f32::from(drawn.origin.x - root.origin.x), 100.),
+                        "y": round(f32::from(drawn.origin.y - root.origin.y), 100.),
+                        "width": round(f32::from(drawn.size.width), 100.),
+                        "height": round(f32::from(drawn.size.height), 100.),
                     });
                     Some(entry)
                 })
@@ -446,6 +497,45 @@ fn differ(one: &Row, two: &Row) -> bool {
         || !near(one.bounds.origin.y, two.bounds.origin.y)
         || !near(one.bounds.size.width, two.bounds.size.width)
         || !near(one.bounds.size.height, two.bounds.size.height)
+        || one
+            .rotate
+            .zip(two.rotate)
+            .is_some_and(|(a, b)| (a - b).abs() >= 0.005)
+        || one.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))))
+            != two.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))))
+}
+
+/// A colour as the web's capture writes one: `#rrggbb`, or `#rrggbbaa` where it isn't opaque; none is transparent.
+fn hex(colour: Option<Hsla>) -> String {
+    let rgba = colour.map(|colour| colour.to_rgb()).unwrap_or_default();
+    let byte = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+    let a = byte(rgba.a);
+    // Chromium keeps a colour that isn't opaque premultiplied, in bytes, and its computed style unpremultiplies it
+    // again: at a faint alpha its channels come back coarse, and the web's capture reads them so.
+    let channel = |value: f32| match a {
+        255 => byte(value),
+        0 => 0,
+        _ => {
+            let premultiplied = (f32::from(byte(value)) * f32::from(a) / 255.).round();
+            (premultiplied * 255. / f32::from(a)).round().min(255.) as u8
+        }
+    };
+    let (r, g, b) = (channel(rgba.r), channel(rgba.g), channel(rgba.b));
+    match a {
+        255 => format!("#{r:02x}{g:02x}{b:02x}"),
+        _ => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
+    }
+}
+
+/// The box round `bounds` turned `degrees` about its centre.
+fn turned(bounds: Bounds<Pixels>, degrees: f32) -> Bounds<Pixels> {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let size = gpui_kit::size(
+        gpui_kit::px(width * cos.abs() + height * sin.abs()),
+        gpui_kit::px(width * sin.abs() + height * cos.abs()),
+    );
+    Bounds::centered_at(bounds.center(), size)
 }
 
 fn centre(bounds: Bounds<Pixels>) -> (f32, f32) {

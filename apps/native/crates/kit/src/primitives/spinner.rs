@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, Live},
-    observe::Observe,
+    observe::{Observe, ObservePart},
     primitives::{
         VisuallyHidden,
         looping::looping,
@@ -153,13 +153,16 @@ impl RenderOnce for Spinner {
         let side = px(self.props.size.side());
         let mut spin = div().flex_none().size(side);
         spin.style().refine(&self.style);
-        let spin = spin.child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| wheel(bounds, track, head, turn, window),
+        // `.spin`, which the motion capture samples turning.
+        let spin = spin
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| wheel(bounds, track, head, turn, window),
+                )
+                .size_full(),
             )
-            .size_full(),
-        );
+            .looping_part("spin", Some(turn * 360.));
         let Some(label) = self.props.label else {
             return spin.into_any_element();
         };
