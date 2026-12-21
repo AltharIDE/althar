@@ -80,7 +80,9 @@ el(&STYLES, "notice")                                   // <div className={s.not
   `calc()` of a percentage and px in an inset of what is placed absolutely and in a move, `<img>` at its natural size
   and ratio (vendor patch 0011), `transition` (colours, shadows, opacity, `transform`, `translate`, `scale`) and
   `animation` with its `@keyframes`, on the kit's clock, stilled by reduced motion as base.css stills them, and the
-  focus ring (`outline`). Styles are kept by what applied, so a frame that changes nothing resolves nothing anew.
+  focus ring (`outline`). A background eases in Oklab to or from a colour `color-mix()` made (a token's too), as
+  Chromium eases one, and in sRGB between two legacy colours. Styles are kept by what applied, so a frame that
+  changes nothing resolves nothing anew.
 - **What it doesn't draw**, said in `css/el.rs`'s doc: a transition of a size (`width`, `margin`), `@starting-style`,
   a `transform` that rotates, `z-index`, `pointer-events`, a border of more than one colour, and `calc()` of a
   percentage and px in a size, a margin or a padding (GPUI's lengths are one or the other, and Taffy's calc isn't
