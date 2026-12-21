@@ -781,10 +781,6 @@ impl RenderOnce for ConnectField {
             asked.set(true);
         }
         first.update(cx, |shown, _| *shown = true);
-        if self.kind == ConnectFieldType::Password {
-            let line = Field::state(field_id.clone(), window, cx);
-            line.update(cx, |line, cx| line.set_masked(true, window, cx));
-        }
         let name = match &self.submit {
             Some(submit) => format!("{} {submit}", self.label),
             None => self.label.to_string(),
@@ -802,6 +798,7 @@ impl RenderOnce for ConnectField {
         .join(" ");
         let mut field = Field::new(field_id)
             .aria_label(name)
+            .masked(self.kind == ConnectFieldType::Password)
             .default_value(self.value.to_string())
             .invalid(said)
             .focus_when(asked);
