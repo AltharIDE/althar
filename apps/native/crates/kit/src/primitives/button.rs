@@ -111,6 +111,8 @@ pub struct Button {
     forced: Forced,
     /// In a card's strip of next steps (`NextStep`'s `.press`), and whether in violet.
     strip: Option<bool>,
+    /// `aria-disabled` alone ([`Button::aria_disabled`]).
+    aria_disabled: bool,
     /// `type="submit"`: pressed, it submits the form it is in.
     submit: bool,
     /// What a part wrapping it puts on it ([`Slottable`]).
@@ -138,6 +140,7 @@ impl Button {
             focus: None,
             forced: forced::take(Kind::new("button")),
             strip: None,
+            aria_disabled: false,
             submit: false,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
@@ -180,6 +183,14 @@ impl Button {
 
     pub fn kbd(mut self, kbd: impl Into<SharedString>) -> Button {
         self.props.kbd = Some(kbd.into());
+        self
+    }
+
+    /// `aria-disabled` and nothing more, as a consumer of the web's passes it (a way under way on a card, a Ship
+    /// that is going): it reads as one that can't be pressed and keeps its focus, its look and its presses, which
+    /// its consumer answers or doesn't.
+    pub fn aria_disabled(mut self, disabled: bool) -> Button {
+        self.aria_disabled = disabled;
         self
     }
 
@@ -313,6 +324,7 @@ impl RenderOnce for Button {
             disabled,
         } = self.props;
         let small = size == ButtonSize::Small;
+        let aria_disabled = self.aria_disabled;
         let (root, pointer) = Pressable {
             disabled,
             ignores_presses: busy,
@@ -354,6 +366,9 @@ impl RenderOnce for Button {
                     .attr("aria-busy", "true")
                     .attr("aria-disabled", "true")
             })
+            .when(self.aria_disabled && !busy, |button| {
+                button.attr("aria-disabled", "true")
+            })
             .id(id.clone())
             .pointer(pointer)
             .disabled(disabled)
@@ -361,7 +376,7 @@ impl RenderOnce for Button {
             .finish(move |button| {
                 button
                     .aria(Aria {
-                        disabled: disabled || busy,
+                        disabled: disabled || busy || aria_disabled,
                         has_popup,
                         ..Aria::default()
                     })
