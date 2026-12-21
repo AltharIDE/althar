@@ -7,8 +7,8 @@
 //! so the consumer can send the change to the lead without comparing lists. What an answer can be undone to is
 //! remembered here, for the session, not written into the data ([`Findings`]).
 //!
-//! Its line is a step's (`thread/Step`'s `StepRow` and `StepMore`), which isn't in this tree yet: [`step_row`] and
-//! [`step_more`] stand in for them, on Step's own module.
+//! Its line is a step's (`thread/Step`'s `StepRow` and `StepMore`), which isn't in this tree yet: `step_row` and
+//! `step_more` here stand in for them, on Step's own module, until thread-flow's `Step` lands.
 
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
@@ -341,13 +341,39 @@ enum Editing {
     Reason,
 }
 
-/// What a review keeps across frames.
-struct Kept {
-    findings: Findings,
+/// The notes open under the findings, and where focus goes as one is put away.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Notes {
     /// The note open under each finding.
     editing: HashMap<SharedString, Editing>,
     /// The finding whose note was put away: its Say what to do is given focus once it is drawn again.
     refocus: Option<SharedString>,
+}
+
+impl Notes {
+    fn open(&mut self, id: &SharedString, editing: Editing) {
+        self.editing.insert(id.clone(), editing);
+        self.refocus = None;
+    }
+
+    /// Sent: the note goes, and what it said is the finding's.
+    fn sent(&mut self, id: &SharedString) {
+        self.editing.remove(id);
+        self.refocus = None;
+    }
+
+    /// Put away, by Escape or Cancel: focus went with it, so where it was telling the lead, Say what to do takes
+    /// focus again (`useRefocus`).
+    fn put_away(&mut self, id: &SharedString) {
+        let told = self.editing.remove(id) == Some(Editing::Tell);
+        self.refocus = told.then(|| id.clone());
+    }
+}
+
+/// What a review keeps across frames.
+struct Kept {
+    findings: Findings,
+    notes: Notes,
 }
 
 type OnChange = Rc<dyn Fn(&[ReviewFinding], &FindingChange, &mut Window, &mut App)>;
@@ -396,22 +422,9 @@ impl Answers {
         );
     }
 
-    /// Opens a finding's note, or puts it away; put away from telling, Say what to do takes focus again.
-    fn edit(
-        &self,
-        id: &SharedString,
-        editing: Option<Editing>,
-        refocus: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.kept.update(cx, |kept, _| {
-            match editing {
-                Some(editing) => kept.editing.insert(id.clone(), editing),
-                None => kept.editing.remove(id),
-            };
-            kept.refocus = refocus.then(|| id.clone());
-        });
+    /// Opens a finding's note, sends it or puts it away.
+    fn note(&self, change: impl FnOnce(&mut Notes), window: &mut Window, cx: &mut App) {
+        self.kept.update(cx, |kept, _| change(&mut kept.notes));
         window.refresh();
     }
 }
@@ -492,8 +505,7 @@ impl RenderOnce for Review {
         } = self;
         let kept = window.use_keyed_state(named(&id, "kept"), cx, |_, _| Kept {
             findings: Findings::new(props.default_findings.clone()),
-            editing: HashMap::new(),
-            refocus: None,
+            notes: Notes::default(),
         });
         // the consumer's list, where it holds one
         if let Some(given) = &props.findings
@@ -501,10 +513,10 @@ impl RenderOnce for Review {
         {
             kept.update(cx, |kept, _| kept.findings.items = given.clone());
         }
-        let refocus = kept.update(cx, |kept, _| kept.refocus.take());
+        let refocus = kept.update(cx, |kept, _| kept.notes.refocus.take());
         let (findings, editing) = {
             let kept = kept.read(cx);
-            (kept.findings.clone(), kept.editing.clone())
+            (kept.findings.clone(), kept.notes.editing.clone())
         };
         let items = &findings.items;
         let answers = Answers {
@@ -830,7 +842,7 @@ fn finding_row(
     let telling = || {
         let (answers, finding) = (answers.clone(), f.id.clone());
         move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-            answers.edit(&finding, Some(Editing::Tell), false, window, cx)
+            answers.note(|notes| notes.open(&finding, Editing::Tell), window, cx)
         }
     };
     let acts = |pass: bool, tell: &FocusHandle| {
@@ -916,10 +928,10 @@ fn finding_row(
                         cx,
                     ),
                 }
-                sent.edit(&finding, None, false, window, cx);
+                sent.note(|notes| notes.sent(&finding), window, cx);
             },
             // put away, focus went with it: back to Say what to do
-            move |window, cx| away.edit(&gone, None, editing == Editing::Tell, window, cx),
+            move |window, cx| away.note(|notes| notes.put_away(&gone), window, cx),
         )
         .text(match editing {
             Editing::Tell => NoteFormText {
@@ -1015,7 +1027,7 @@ fn settled(
                 dismissed = dismissed.element(
                     LinkButton::new(named(id, "add-reason"), t.add_reason).on_click(
                         move |_, window, cx| {
-                            answers.edit(&finding, Some(Editing::Reason), false, window, cx)
+                            answers.note(|notes| notes.open(&finding, Editing::Reason), window, cx)
                         },
                     ),
                 );
@@ -1278,11 +1290,25 @@ mod tests {
         );
     }
 
-    /// Escape or Cancel puts the note away and changes nothing: the findings hear of an answer only.
+    /// Escape or Cancel puts the note away and changes nothing: the findings hear of an answer only, and Say what to
+    /// do takes focus again.
     #[test]
-    fn closing_the_form_changes_nothing() {
+    fn closes_the_form_with_escape_or_cancel_without_changing_anything() {
         let given = findings(["open", "yours", "open"]);
         let review = Findings::new(given.clone());
+        let (mut notes, finding) = (Notes::default(), SharedString::from("f2"));
+        notes.open(&finding, Editing::Tell);
+        assert_eq!(notes.editing.get(&finding), Some(&Editing::Tell));
+        notes.put_away(&finding);
+        assert_eq!(notes.editing.get(&finding), None);
+        assert_eq!(notes.refocus, Some(finding.clone()));
+        // a reason skipped has no Say what to do to go back to, and a note sent goes with its finding
+        notes.open(&finding, Editing::Reason);
+        notes.put_away(&finding);
+        assert_eq!(notes, Notes::default());
+        notes.open(&finding, Editing::Tell);
+        notes.sent(&finding);
+        assert_eq!(notes, Notes::default());
         assert_eq!(review.items, given);
         assert!(!review.can_undo("f2"));
     }
@@ -1510,6 +1536,197 @@ mod tests {
                 Vec::<String>::new(),
                 "{class}"
             );
+        }
+    }
+
+    /// The web's cases, pressed and typed as a person does, in GPUI's test window.
+    mod window {
+        use std::cell::RefCell;
+
+        use gpui_kit::px;
+
+        use super::*;
+        use crate::harness::{all, app, find, key, open, press, press_on, says, type_words};
+
+        type Log = Rc<RefCell<Vec<(Vec<ReviewFinding>, FindingChange)>>>;
+
+        /// A review of `findings`, open, each answer written in `log`.
+        fn shown(
+            findings: Vec<ReviewFinding>,
+            reach: FindingsReach,
+            log: &Log,
+        ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+            let log = log.clone();
+            move |_, _| {
+                let log = log.clone();
+                let props = ReviewProps {
+                    n: 3,
+                    of: 6,
+                    verdict: Some(Verdict::Changes),
+                    default_findings: findings.clone(),
+                    default_open: Some(true),
+                    reach,
+                    ..ReviewProps::default()
+                };
+                Review::new("review", props)
+                    .on_findings_change(move |findings, change, _, _| {
+                        log.borrow_mut().push((findings.to_vec(), change.clone()))
+                    })
+                    .w(px(700.))
+                    .into_any_element()
+            }
+        }
+
+        fn last_change(log: &Log) -> (FindingState, FindingState, Option<SharedString>) {
+            let log = log.borrow();
+            let (_, change) = log.last().expect("no answer was heard");
+            (change.from, change.to, change.note.clone())
+        }
+
+        fn count(log: &Log, state: FindingState) -> usize {
+            let log = log.borrow();
+            let (findings, _) = log.last().expect("no answer was heard");
+            findings.iter().filter(|f| f.state == state).count()
+        }
+
+        #[test]
+        fn tells_the_lead_what_to_do_instead_of_a_finding_that_waits_on_you() {
+            let t = words().kit.thread.review;
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(
+                    findings(["fixed", "yours", "fixed"]),
+                    FindingsReach::Stuck,
+                    &log,
+                ),
+            );
+            press(Role::Button, t.say_what, cx);
+            assert!(find(Role::TextInput, t.tell_placeholder, cx).is_some());
+            // an empty answer is not sent, and says why
+            press(Role::Button, t.send, cx);
+            assert!(log.borrow().is_empty());
+            assert!(says(t.empty_tell, cx));
+            // the field has focus: what is typed goes to it
+            type_words("keep one bucket", cx);
+            press(Role::Button, t.send, cx);
+            let told = log.borrow().last().and_then(|(findings, _)| {
+                findings
+                    .iter()
+                    .find(|f| f.state == FindingState::Told)
+                    .and_then(|f| f.told.clone())
+            });
+            assert_eq!(told.as_deref(), Some("keep one bucket"));
+            assert_eq!(
+                last_change(&log),
+                (
+                    FindingState::Yours,
+                    FindingState::Told,
+                    Some("keep one bucket".into())
+                )
+            );
+            assert!(says(t.told_lead, cx));
+        }
+
+        #[test]
+        fn closes_the_form_with_escape_or_cancel_without_changing_anything() {
+            let t = words().kit.thread.review;
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(
+                    findings(["fixed", "yours", "fixed"]),
+                    FindingsReach::Stuck,
+                    &log,
+                ),
+            );
+            press(Role::Button, t.say_what, cx);
+            assert!(find(Role::TextInput, t.tell_placeholder, cx).is_some());
+            key("escape", cx);
+            assert!(find(Role::TextInput, t.tell_placeholder, cx).is_none());
+            press(Role::Button, t.say_what, cx);
+            press(Role::Button, t.cancel, cx);
+            assert!(find(Role::TextInput, t.tell_placeholder, cx).is_none());
+            assert!(find(Role::Button, t.say_what, cx).is_some());
+            assert!(log.borrow().is_empty());
+        }
+
+        #[test]
+        fn dismisses_a_finding_that_waits_on_you_and_takes_it_back() {
+            let t = words().kit.thread.review;
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(
+                    findings(["fixed", "yours", "fixed"]),
+                    FindingsReach::Stuck,
+                    &log,
+                ),
+            );
+            press(Role::Button, t.dismiss, cx);
+            assert_eq!(
+                last_change(&log),
+                (FindingState::Yours, FindingState::Dismissed, None)
+            );
+            press(Role::Button, t.undo, cx);
+            assert_eq!(
+                last_change(&log),
+                (FindingState::Dismissed, FindingState::Yours, None)
+            );
+            assert!(says(t.needs_call, cx));
+        }
+
+        #[test]
+        fn in_a_pass_over_every_finding_each_can_be_told_or_fixed() {
+            let t = words().kit.thread.review;
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(findings(["open", "open", "open"]), FindingsReach::All, &log),
+            );
+            let tell = all(Role::Button, t.say_what, cx);
+            assert_eq!(tell.len(), 3);
+            press_on(&tell[0], cx);
+            type_words("do it the other way", cx);
+            press(Role::Button, t.send, cx);
+            assert_eq!(count(&log, FindingState::Told), 1);
+            press(Role::Button, t.have_fixed, cx);
+            assert_eq!(count(&log, FindingState::ToFix), 1);
+        }
+
+        #[test]
+        fn skips_a_dismissal_reason_or_asks_for_one_before_saving() {
+            let t = words().kit.thread.review;
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(
+                    findings(["open", "open", "open"]),
+                    FindingsReach::Stuck,
+                    &log,
+                ),
+            );
+            press(Role::Button, t.dismiss, cx);
+            press(Role::Button, t.add_reason, cx);
+            press(Role::Button, t.skip, cx);
+            assert!(find(Role::TextInput, t.reason_placeholder, cx).is_none());
+            press(Role::Button, t.add_reason, cx);
+            type_words("   ", cx);
+            press(Role::Button, t.save, cx);
+            assert!(says(t.empty_reason, cx));
+            assert_eq!(log.borrow().len(), 1);
+            let reason = log.borrow().last().and_then(|(findings, _)| {
+                findings
+                    .iter()
+                    .find(|f| f.state == FindingState::Dismissed)
+                    .and_then(|f| f.reason.clone())
+            });
+            assert_eq!(reason, None);
         }
     }
 }

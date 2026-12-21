@@ -31,3 +31,6 @@ pub mod run_card;
 pub mod save_to_repo;
 pub mod small_change;
 pub mod table_panel;
+
+#[cfg(test)]
+pub(crate) mod harness;

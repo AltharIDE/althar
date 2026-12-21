@@ -16,7 +16,7 @@ use althar_kit::{
     },
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Menu, MenuItem,
-        MenuSeparator, NoteForm, NoteFormText, OpenWith, Opening, after_frame,
+        MenuSeparator, NoteForm, NoteFormText, OpenWith, Opening, Tooltip, after_frame,
     },
 };
 use althar_words::{types::PermissionAnswersText, words};
@@ -251,9 +251,24 @@ impl RenderOnce for PermissionAnswers {
 
         let chevron =
             IconButton::new(child("more"), IconName::ChevronD, t.more).size(IconButtonSize::Small);
+        let tip = child("tip");
         let trigger = OpenWith(Box::new(move |opening: Opening| {
             *button.borrow_mut() = Some(opening.focus.clone());
-            let mut chevron = chevron.track_focus(&opening.focus);
+            // its tooltip, which the web's icon button draws round itself, on the focus the menu gives it
+            let focus = opening.focus.clone();
+            let mut chevron =
+                chevron
+                    .track_focus(&opening.focus)
+                    .with_tooltip(move |button, props| {
+                        let mut tip = Tooltip::new(tip, button, props.label.clone())
+                            .focus(&focus)
+                            .align(props.tooltip_align)
+                            .shut(props.tooltip_shut);
+                        if let Some(placement) = props.tooltip.placement() {
+                            tip = tip.placement(placement);
+                        }
+                        tip.into_any_element()
+                    });
             if let Some(popup) = opening.popup {
                 chevron = chevron.has_popup(popup);
             }
@@ -430,5 +445,101 @@ mod tests {
     fn its_classes_are_read_whole() {
         assert_eq!(unread(&["answers"]), Vec::<String>::new());
         assert_eq!(unread(&["answers", "noting"]), Vec::<String>::new());
+    }
+
+    /// The web's cases, pressed as a person does, in GPUI's test window.
+    mod window {
+        use std::cell::RefCell;
+
+        use gpui_kit::{AnyElement, Role};
+
+        use super::*;
+        use crate::harness::{app, find, nodes, open, press, says};
+
+        const CMD: &str = "pnpm replay --env staging --from 2026-09-25 refunds";
+
+        type Log = Rc<RefCell<Vec<String>>>;
+
+        /// The answers to `request`, each answer written in `log` as the web writes it.
+        fn shown(
+            request: PermissionRequest,
+            log: &Log,
+        ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+            let log = log.clone();
+            move |_, _| {
+                let log = log.clone();
+                let props = PermissionAnswersProps {
+                    request: request.clone(),
+                    project: "Kestrel".into(),
+                };
+                PermissionAnswers::new("answers", props)
+                    .on_answer(move |answer, _, _| {
+                        log.borrow_mut()
+                            .push(serde_json::to_string(&answer).unwrap())
+                    })
+                    .into_any_element()
+            }
+        }
+
+        #[test]
+        fn denies_without_a_note_from_its_button() {
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(&mut app, shown(staging(""), &log));
+            press(Role::Button, "Deny", cx);
+            assert_eq!(
+                *log.borrow(),
+                [format!(r#"{{"decision":"deny","cmd":"{CMD}","note":""}}"#)]
+            );
+        }
+
+        #[test]
+        fn offers_every_always_and_never_the_request_can_keep_by_its_words() {
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(&mut app, shown(staging(EVERY), &log));
+            press(Role::Button, "More answers", cx);
+            let items: Vec<String> = nodes(cx)
+                .iter()
+                .filter(|node| node.node.role() == Role::MenuItem)
+                .filter_map(|node| node.node.label().map(str::to_owned))
+                .collect();
+            assert_eq!(
+                items,
+                [
+                    "Always allow this exact command",
+                    "Always allow commands starting “pnpm replay”",
+                    "Always allow anything that reaches staging",
+                    "Deny, and say what to do instead",
+                    "Never allow this exact command",
+                    "Never allow commands starting “pnpm replay”",
+                    "Never allow anything that reaches staging",
+                ]
+            );
+            press(Role::MenuItem, "Never allow this exact command", cx);
+            assert_eq!(
+                *log.borrow(),
+                [format!(
+                    r#"{{"decision":"deny_always","cmd":"{CMD}","scope":"exact"}}"#
+                )]
+            );
+        }
+
+        #[test]
+        fn says_what_is_missing_when_the_note_is_sent_empty_and_cancel_puts_it_away() {
+            let log = Log::default();
+            let mut app = app();
+            let cx = open(&mut app, shown(staging(""), &log));
+            press(Role::Button, "More answers", cx);
+            press(Role::MenuItem, "Deny, and say what to do instead", cx);
+            assert!(find(Role::TextInput, "Say what to do instead", cx).is_some());
+            // the note's own Deny, in place of the buttons
+            press(Role::Button, "Deny", cx);
+            assert!(log.borrow().is_empty());
+            assert!(says("Write a note first", cx));
+            press(Role::Button, "Cancel", cx);
+            assert!(find(Role::Button, "Allow once", cx).is_some());
+            assert!(find(Role::TextInput, "Say what to do instead", cx).is_none());
+        }
     }
 }
