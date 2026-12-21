@@ -8,12 +8,14 @@ use crate::tree::Registry;
 pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
+pub mod external;
 pub mod gallery;
-pub mod table_panel;
+pub mod merge_line;
 pub mod push_request;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
+pub mod table_panel;
 
 pub fn register(registry: &mut Registry) {
     checkout_ask::register(registry);
@@ -28,5 +30,3 @@ pub fn register(registry: &mut Registry) {
     merge_line::register(registry);
     external::register(registry);
 }
-pub mod merge_line;
-pub mod external;

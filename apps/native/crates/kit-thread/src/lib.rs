@@ -7,11 +7,11 @@
 pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
+pub mod external;
 pub mod gallery;
+pub mod merge_line;
 pub mod push_request;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
-pub mod merge_line;
-pub mod external;
 pub mod table_panel;
