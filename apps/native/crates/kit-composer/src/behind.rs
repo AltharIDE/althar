@@ -14,7 +14,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Brand, BrandMark, Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         ActionButton, ActionSize, InitialFocus, LinkButton, LiveDot, OpenWith, Placement, Popover,
         Pressable, VisuallyHidden,
@@ -787,6 +787,8 @@ impl RenderOnce for Chip {
                                 el(&STYLES, "name arrived")
                                     .tag("span")
                                     .on(div().id((id.clone(), "arrived")))
+                                    // Comes in as it is first drawn (`@keyframes in`), named as the web names it.
+                                    .finish(|name| name.part("name").into_any_element())
                                     .text(heard.text.clone()),
                             );
                 }

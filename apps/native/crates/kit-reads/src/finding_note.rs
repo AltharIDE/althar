@@ -244,25 +244,15 @@ impl RenderOnce for FindingNote {
         }
         if long && !current {
             let opened = opened.clone();
-            // A button sits in its line as wide as its words; a flex row keeps it so where GPUI would stretch it.
-            // The line is the note's, which reaches further under its baseline than the button's smaller words do.
-            note = note.child(
-                El::new()
-                    .style("display", "flex")
-                    .style("padding-bottom", format!("{}px", under_the_button()))
-                    .child(
-                        el(&STYLES, "more").styling(
-                            LinkButton::new(
-                                child_id("more"),
-                                if is_open { t.less } else { t.more },
-                            )
-                            .on_click(move |_, window, cx| {
-                                opened.update(cx, |opened, _| *opened = !*opened);
-                                window.refresh();
-                            }),
-                        ),
-                    ),
-            );
+            // A button sits in a line of its own, as wide as its words, the line as tall as the note's text's.
+            note = note.child(El::new().child(el(&STYLES, "more").tag("button").styling(
+                LinkButton::new(child_id("more"), if is_open { t.less } else { t.more }).on_click(
+                    move |_, window, cx| {
+                        opened.update(cx, |opened, _| *opened = !*opened);
+                        window.refresh();
+                    },
+                ),
+            )));
         }
         if finding.state != NotedFindingState::Open
             && (finding.reason.is_some() || finding.commit.is_some())
@@ -279,18 +269,6 @@ impl RenderOnce for FindingNote {
         }
         note
     }
-}
-
-/// How much further under the baseline the note's line reaches than the More button in it: the line's strut is the
-/// note's 13 px at 1.45, the button's words 12 px at 1.45, and Chromium gives a line's ascent the whole pixels of
-/// its half-leading, its descent the rest.
-fn under_the_button() -> f32 {
-    // Inter's ascent and descent at each size, as Chromium rounds them to pixels.
-    let under = |size: f32, ascent: f32, descent: f32| {
-        let line = size * 1.45;
-        line - (ascent + ((line - (ascent + descent)) / 2.).floor())
-    };
-    under(13., 13., 3.) - under(12., 12., 3.)
 }
 
 #[cfg(test)]

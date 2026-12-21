@@ -1166,9 +1166,9 @@ impl RenderOnce for WorktreeBody {
                     name,
                     None,
                     Some(target_focus.clone()),
+                    Some(open),
                     toggle,
-                )
-                .when(open, |button| button.attr("aria-expanded", "true"));
+                );
                 button = match &props.target {
                     Some(target) => button
                         .attr("title", target.clone())
@@ -1266,9 +1266,9 @@ impl RenderOnce for WorktreeBody {
                 name,
                 None,
                 None,
+                Some(listed),
                 toggle,
             )
-            .when(listed, |stat| stat.attr("aria-expanded", "true"))
             .child(el(&WT, "statCount").tag("span").text(t.files(count as f64)))
             .child(el(&WT, "add").tag("span").text(format!("+{added}")))
             .child(el(&WT, "del").tag("span").text(format!("−{removed}")))
@@ -1336,6 +1336,7 @@ fn pressed_wt(
     name: impl Into<SharedString>,
     description: Option<SharedString>,
     focus: Option<gpui_kit::FocusHandle>,
+    expanded: Option<bool>,
     on: impl Fn(&mut Window, &mut App) + 'static,
 ) -> El {
     let on: ClickHandler = Rc::new(move |_, window, cx| on(window, cx));
@@ -1343,12 +1344,16 @@ fn pressed_wt(
         on_click: Some(on),
         description,
         focus,
+        expanded,
         ..Pressable::new(id.clone(), name.into(), Default::default())
     }
     .build(window, cx);
     el(&WT, class)
         .tag("button")
         .id(id)
+        .when_some(expanded, |button, expanded| {
+            button.attr("aria-expanded", if expanded { "true" } else { "false" })
+        })
         .pointer(pointer)
         .on(root)
         .finish(|button| button.aria(Aria::default()).observe().into_any_element())
@@ -1464,7 +1469,16 @@ fn toward_form(
                 .on(div()
                     .id((id.clone(), "refused"))
                     .role(gpui_kit::Role::Alert))
-                .observed()
+                // `role="alert"`, which Chromium reads as assertive.
+                .finish(|alert| {
+                    alert
+                        .aria(Aria {
+                            live: Some(althar_kit::aria::Live::Assertive),
+                            ..Aria::default()
+                        })
+                        .observe()
+                        .into_any_element()
+                })
                 .text(why),
         ),
         (None, Some(note)) => form.child(el(&WT, "note").tag("p").text(note)),

@@ -30,4 +30,6 @@ pub mod navigation;
 pub mod shared;
 pub mod state;
 #[cfg(feature = "views")]
+pub mod styles;
+#[cfg(feature = "views")]
 pub mod views;

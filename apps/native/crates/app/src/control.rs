@@ -4,7 +4,8 @@
 //! Most of what main does for the runtime comes in later waves, and is refused until then. Sealing and opening a sign-in
 //! with the system's keyring, usage, crashes and the answers to the app's own asks are the shell's services'
 //! (`althar_shell::services`), which hear every event before the window does. The screenshots the agents' browser tools
-//! take, the pages they drive and the computer they use (wave 5) are refused with a reason the runtime logs.
+//! take and the pages they drive are the app's web content's (pages.rs); the computer they use (wave 5) is refused with
+//! a reason the runtime logs.
 
 use althar_shell::runtime::{Answer, FromRuntime, ToRuntime};
 
@@ -19,8 +20,30 @@ pub enum Heard {
     Ready,
     /// The store can't be served: the window says why, and the runtime is not asked again.
     Stopped(Stop),
+    /// For the pages beside the conversations and the screenshots agents take (pages.rs).
+    Pages(PagesAsk),
     /// Nothing the app does yet.
     Passed,
+}
+
+/// What the runtime asks of the app's web content.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PagesAsk {
+    /// A call of the agents' browser tools on its owner's page.
+    Page {
+        request_id: String,
+        owner: serde_json::Value,
+        call: serde_json::Value,
+    },
+    /// A screenshot of a page, offscreen.
+    Shot {
+        request_id: String,
+        shot: serde_json::Value,
+    },
+    /// The ports Althar's runtime listens on, which no canvas may reach.
+    Listening(Vec<u16>),
+    /// Tasks over and projects removed: their pages close, and what the pages kept goes.
+    Settled(Vec<String>),
 }
 
 /// Why the store isn't served.
@@ -34,14 +57,21 @@ pub fn hear(said: &FromRuntime) -> Heard {
     match said {
         FromRuntime::StartupStage { stage } => Heard::Stage(stage.clone()),
         FromRuntime::RuntimeReady => Heard::Ready,
-        FromRuntime::Screenshot { request_id, .. } => Heard::Answer(ToRuntime::ScreenshotTaken {
+        FromRuntime::Screenshot { request_id, shot } => Heard::Pages(PagesAsk::Shot {
             request_id: request_id.clone(),
-            answer: failed("screenshots (wave 5)"),
+            shot: shot.clone(),
         }),
-        FromRuntime::Page { request_id, .. } => Heard::Answer(ToRuntime::PageDone {
+        FromRuntime::Page {
+            request_id,
+            owner,
+            call,
+        } => Heard::Pages(PagesAsk::Page {
             request_id: request_id.clone(),
-            answer: failed("pages (wave 5)"),
+            owner: owner.clone(),
+            call: call.clone(),
         }),
+        FromRuntime::Listening { ports } => Heard::Pages(PagesAsk::Listening(ports.clone())),
+        FromRuntime::Settled { owners } => Heard::Pages(PagesAsk::Settled(owners.clone())),
         FromRuntime::Computer { id, .. } => Heard::Answer(ToRuntime::ComputerDone {
             request_id: id.clone(),
             answer: failed("the computer (wave 5)"),
@@ -89,15 +119,18 @@ mod tests {
             }),
             Heard::Passed
         );
-        let Heard::Answer(ToRuntime::PageDone { request_id, answer }) = hear(&FromRuntime::Page {
-            request_id: "r2".into(),
-            owner: json!({}),
-            call: json!({}),
-        }) else {
-            panic!("an answer");
-        };
-        assert_eq!(request_id, "r2");
-        assert!(answer.error.is_some());
+        assert_eq!(
+            hear(&FromRuntime::Page {
+                request_id: "r2".into(),
+                owner: json!("task_1"),
+                call: json!({ "op": "state" }),
+            }),
+            Heard::Pages(PagesAsk::Page {
+                request_id: "r2".into(),
+                owner: json!("task_1"),
+                call: json!({ "op": "state" }),
+            })
+        );
         assert!(matches!(
             hear(&FromRuntime::Computer {
                 id: "c".into(),
@@ -121,7 +154,7 @@ mod tests {
         );
         assert_eq!(
             hear(&FromRuntime::Listening { ports: vec![1] }),
-            Heard::Passed
+            Heard::Pages(PagesAsk::Listening(vec![1]))
         );
     }
 }

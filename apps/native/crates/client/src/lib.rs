@@ -20,6 +20,7 @@
 pub mod api;
 pub mod calls;
 pub mod connected;
+pub mod elsewhere;
 pub mod errors;
 pub mod press;
 pub mod pressing;

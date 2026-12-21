@@ -87,4 +87,87 @@ mod tests {
         assert_eq!(columns.widths, vec![4., 7., 40.]);
         assert_eq!(columns.align, vec![None, Some(ColumnAlign::Right), None]);
     }
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    #[test]
+    fn reads_numbers_as_a_table_of_data_writes_them_all_forms() {
+        for one in [
+            "14",
+            "-3",
+            "+2.5",
+            "1,204.50",
+            "$1,204.50",
+            "€12",
+            "12%",
+            "1e-9",
+            ".5",
+            " 42 ",
+        ] {
+            assert!(is_number(one), "{one}");
+        }
+    }
+
+    #[test]
+    fn reads_no_other_values_as_numbers() {
+        for one in [
+            "",
+            "-",
+            "$",
+            "2026-11-02",
+            "12:30",
+            "1,2",
+            "v2",
+            "N/A",
+            "0x1F",
+            "12 KB",
+        ] {
+            assert!(!is_number(one), "{one}");
+        }
+    }
+
+    #[test]
+    fn makes_each_column_as_wide_as_its_longest_value_within_bounds() {
+        let rows = vec![
+            strings(&["1", "requested_by_customer"]),
+            strings(&["2", &"x".repeat(90)]),
+        ];
+        let columns = columns_of(&strings(&["id", "reason"]), &rows, 4, 40);
+        assert_eq!(columns.widths, vec![4., 40.]);
+    }
+
+    #[test]
+    fn puts_a_column_to_the_right_only_where_every_value_is_a_number_blanks_aside() {
+        let rows = vec![
+            strings(&["2026-11-02", "$1,204.50", "14", ""]),
+            strings(&["2026-11-03", "$880.00", "none", ""]),
+            strings(&["2026-11-04", "", "2", ""]),
+        ];
+        let head = strings(&["day", "amount", "refunds", "note"]);
+        let columns = columns_of(&head, &rows, 0, usize::MAX);
+        assert_eq!(
+            columns.align,
+            vec![None, Some(ColumnAlign::Right), None, None]
+        );
+    }
+
+    #[test]
+    fn gives_a_column_of_numbers_a_character_more_than_its_longest() {
+        let rows = vec![strings(&["1234567", "Ada Lovelace"])];
+        let columns = columns_of(&strings(&["n", "name"]), &rows, 4, 40);
+        assert_eq!(columns.widths, vec![8., 12.]);
+    }
+
+    #[test]
+    fn has_as_many_columns_as_its_widest_row_past_its_head() {
+        let rows = vec![strings(&["1", "two", "3"])];
+        let columns = columns_of(&strings(&["a"]), &rows, 0, usize::MAX);
+        assert_eq!(columns.widths.len(), 3);
+        assert_eq!(
+            columns.align,
+            vec![Some(ColumnAlign::Right), None, Some(ColumnAlign::Right)]
+        );
+    }
 }
