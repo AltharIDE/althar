@@ -1,7 +1,7 @@
 import { NEW_PROJECT_DEFAULTS, type ApiHandlers, type ProjectRulesView } from '@althar/contracts'
 import { parseRemote } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
-import type { Commands, Ledger } from '@althar/persistence-sqlite'
+import { type Commands, Database, type Ledger } from '@althar/persistence-sqlite'
 import { Clock, Duration, Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
@@ -88,6 +88,8 @@ export const projectsHandlers = ({ actorId, api, positioned, envelope, personHom
     const elsewhere = yield* Elsewhere
     const instance = yield* Instance
     const sql = yield* SqlClient.SqlClient
+    // What a screen reads, on the store's readers, off the thread that answers the person.
+    const readers = (yield* Database.ReadLane).client
     // What writes a project's notes needs, as the services have it.
     const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     // What bringing a task's removed folder back needs (ADR-056).
@@ -236,9 +238,14 @@ export const projectsHandlers = ({ actorId, api, positioned, envelope, personHom
       })
     /** A list Althar works out that the person hasn't changed. */
     const UNEDITED = { added: [], removed: [] }
-    /** A project's rules as its rules screen shows them, with what each of its repositories says on its default branch. */
+    /**
+     * A project's rules as its rules screen shows them, with what each of its repositories says on its default branch. Read
+     * on the store's readers: a project's tab reads it as it is pointed at, and the window reads every open project's at
+     * start, so none of it may hold the thread that answers the person.
+     */
     const rulesView = (projectId: string, { rules, revision }: { readonly rules: ProjectRules; readonly revision: number }) =>
       Effect.gen(function* () {
+        const sql = readers
         const repositories = yield* sql<{ name: string; path: string; base: string | null }>`
           SELECT b.display_name AS name, l.path, b.default_base_ref AS base FROM repository_bindings b
           JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}

@@ -327,7 +327,11 @@ interface WorkerSetupPlan {
   readonly spec?: WorkerSetupCommands
   /** What undoes what it starts outside the folder, run on the worker just before the folder goes (ADR-023): none where none is recorded. */
   readonly teardown?: WorkerSetupCommands
+  /** Said as its folder opens there, its setup with it: its item in the thread, under way. None where nothing runs. */
+  readonly begin?: Effect.Effect<void>
   readonly record: (result: WorkerSetupOutcome | undefined) => Effect.Effect<void>
+  /** Its folder didn't open after all, as when a stop cut its start short: its item says it stopped. */
+  readonly unfinished?: Effect.Effect<void>
 }
 
 type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | RuntimeConfig
@@ -890,30 +894,69 @@ export class Setups extends Context.Service<
                 return undo.length === 0 ? undefined : { ...teardown, record: () => Effect.void }
               const { commands, copy: missing } = setupPlan
               const command = shownOf(setupPlan)
-              const startedAt = yield* timestamp
+              let startedAt = yield* timestamp
+              const ref = { projectId: folder.projectId, threadId: folder.threadId }
+              const shown = (ended: Shown['ended']): Shown => ({
+                repository: folder.name,
+                command,
+                kept: recorded === null && folder.kept !== null,
+                startedAt,
+                ended,
+              })
+              const logged = { task: taskId, folder: folder.id, repository: folder.name }
+              /*
+               * Its item in the thread, from as it starts there to how it ended: the task's card reads a setup under way from it,
+               * so a lead that waits minutes for its worker's install says so, as one here does, rather than seeming to think.
+               */
+              let item: string | undefined
+              let ended = false
               return {
                 ...(commands.length === 0 ? {} : { spec: { commands, directory } }),
                 ...teardown,
+                begin: provide(
+                  Effect.gen(function* () {
+                    if (item !== undefined || ended) return
+                    startedAt = yield* timestamp
+                    item = yield* addItem(ref, 'setup', shown(null))
+                    yield* Effect.logInfo('Setting up a task’s folder on its worker').pipe(Effect.annotateLogs(logged))
+                  }),
+                ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not say a worker setup began', cause))),
                 record: (result) =>
                   provide(
                     Effect.gen(function* () {
+                      ended = true
                       const last = result === undefined || result.output === '' ? null : lastLinesOf(result.output)
                       const at = yield* timestamp
                       const info = missing.length === 0 ? {} : { missing }
                       const setup: SetUp = { at, command, code: result?.code ?? null, timedOut: result?.timedOut ?? false, last, ...info }
                       yield* kept(folder, setup)
-                      yield* addItem({ projectId: folder.projectId, threadId: folder.threadId }, 'setup', {
-                        repository: folder.name,
-                        command,
-                        kept: recorded === null && folder.kept !== null,
-                        startedAt,
-                        ended: { at, code: setup.code, timedOut: setup.timedOut, stopped: false, last, ...info },
-                      } satisfies Shown)
+                      const done = shown({ at, code: setup.code, timedOut: setup.timedOut, stopped: false, last, ...info })
+                      if (item === undefined) yield* addItem(ref, 'setup', done)
+                      else yield* updateItem(folder.projectId, item, 'setup', done)
+                      yield* Effect.logInfo('Set up a task’s folder on its worker').pipe(
+                        Effect.annotateLogs({ ...logged, code: setup.code ?? 'none', timedOut: setup.timedOut }),
+                      )
                     }),
                   ).pipe(
                     Effect.asVoid,
                     Effect.catchCause((cause) => Effect.logWarning('Could not keep the worker setup result', cause)),
                   ),
+                unfinished: provide(
+                  Effect.gen(function* () {
+                    if (item === undefined || ended) return
+                    ended = true
+                    // Nothing kept on its folder: its next opening there sets it up again.
+                    yield* updateItem(
+                      folder.projectId,
+                      item,
+                      'setup',
+                      shown({ at: yield* timestamp, code: null, timedOut: false, stopped: true, last: null }),
+                    )
+                    yield* Effect.logInfo('A task’s folder on its worker stopped opening as it was set up').pipe(
+                      Effect.annotateLogs(logged),
+                    )
+                  }),
+                ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not close a worker setup', cause))),
               }
             }),
           ),
