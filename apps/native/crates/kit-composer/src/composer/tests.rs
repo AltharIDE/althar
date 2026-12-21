@@ -1100,3 +1100,55 @@ mod picking {
         assert_eq!(log.borrow().submitted, ["fix the handler for /api"]);
     }
 }
+
+mod microphone {
+    use super::*;
+
+    /// `ChoosingTheMicrophone`'s end: Escape shuts the microphones' menu, and focus goes back to its button.
+    #[test]
+    fn escape_shuts_the_microphones_and_focus_goes_back_to_their_button() {
+        let log = log();
+        let mut app = app();
+        let cx = open(
+            &mut app,
+            host(
+                &log,
+                |p, _| {
+                    p.dictation = Some(Dictation {
+                        inputs: Some(Vec::new()),
+                        ..Dictation::default()
+                    })
+                },
+                |c, _| {
+                    c.handlers(ComposerHandlers {
+                        on_choose_input: Some(Rc::new(|_, _, _| {})),
+                        ..ComposerHandlers::default()
+                    })
+                },
+            ),
+        );
+        cx.simulate_accessibility_activation();
+        press("Choose the microphone", cx);
+        crate::harness::after(std::time::Duration::from_millis(400), cx);
+        assert!(with_role(Role::Menu, cx).len() == 1, "the menu opens");
+        keys("escape", cx);
+        crate::harness::after(std::time::Duration::from_millis(400), cx);
+        crate::harness::after(std::time::Duration::from_millis(400), cx);
+        assert!(with_role(Role::Menu, cx).is_empty(), "the menu shuts");
+        let chooser = button("Choose the microphone", cx).unwrap();
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .unwrap_or_default();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap_or_default();
+        let focus = tree["gpui_focus"].as_str().map(str::to_owned);
+        let id = focus
+            .as_deref()
+            .and_then(|key| tree["nodes"][key]["accesskit_id"].as_str())
+            .and_then(|id| id.parse::<u64>().ok());
+        assert_eq!(
+            id,
+            Some(chooser.id),
+            "focus goes back to the button: {focus:?}"
+        );
+    }
+}

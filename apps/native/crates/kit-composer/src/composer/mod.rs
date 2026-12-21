@@ -430,6 +430,7 @@ impl RenderOnce for Composer {
         let state = field.read(cx).state.clone();
         // The words still arriving while dictating: drawn over the field, faint where they will land, with what is
         // written around them, while the field's own text goes clear under them (`.under`).
+        let recording_now = p.dictation.as_ref().is_some_and(|d| d.elapsed.is_some());
         let interim = p
             .dictation
             .as_ref()
@@ -451,7 +452,8 @@ impl RenderOnce for Composer {
                     } else {
                         colour(theme.t_1)
                     },
-                    muted_foreground: colour(theme.t_3),
+                    // `.recording textarea::placeholder`: Listening… in the second ink.
+                    muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
                     ..InputEditorStyle::default()
@@ -601,7 +603,8 @@ impl RenderOnce for Composer {
             state.update(cx, |input, _| {
                 input.set_editor_style(InputEditorStyle {
                     foreground: gpui_kit::transparent_black(),
-                    muted_foreground: colour(theme.t_3),
+                    // `.recording textarea::placeholder`: Listening… in the second ink.
+                    muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
                     ..InputEditorStyle::default()
