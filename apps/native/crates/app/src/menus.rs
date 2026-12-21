@@ -6,14 +6,14 @@
 //! the focus and which the field binds its keys for everywhere, so they are not bound again here.
 //!
 //! Not as Electron's yet, said rather than approximated:
-//! - Text zoom (Cmd/Ctrl + 0, +, −) does nothing: the window has no scale for its text yet (docs/plans/native.md, "What
-//!   Chromium gives for free").
 //! - Reload and the developer tools, kept for a build from source, have no page to act on in a native window.
 //! - Computers opens the workspaces' popover in Electron (`althar:workspaces-open`), and Report a Problem… the report
 //!   dialog; neither is drawn by the native window yet, so each brings the window forward and goes no further.
 
 use althar_shell::windows::menu::{Does, Item, MenuFor, app_menu, keystroke, shortcuts};
 use gpui_kit::component::input;
+
+use crate::zoom::Zoom;
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, actions};
 
 actions!(
@@ -49,6 +49,8 @@ pub trait MenuDoes: 'static {
     /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
     /// display, makes none active).
     fn in_front(&self, cx: &App) -> Option<gpui_kit::AnyWindowHandle>;
+    /// Zooms every window of Althar's (zoom.rs).
+    fn zoom(&self, change: Zoom, cx: &mut App);
 }
 
 /// The item's action, by what it does; none for the edit roles, which are the text field's.
@@ -158,12 +160,15 @@ pub fn install(updates: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
     });
     let on = does.clone();
     cx.on_action(move |_: &Minimize, cx| in_front(&*on, cx, |window| window.minimize_window()));
-    let on = does;
+    let on = does.clone();
     cx.on_action(move |_: &ZoomWindow, cx| in_front(&*on, cx, |window| window.zoom_window()));
+    let on = does.clone();
+    cx.on_action(move |_: &ResetZoom, cx| on.zoom(Zoom::Reset, cx));
+    let on = does.clone();
+    cx.on_action(move |_: &ZoomIn, cx| on.zoom(Zoom::In, cx));
+    let on = does;
+    cx.on_action(move |_: &ZoomOut, cx| on.zoom(Zoom::Out, cx));
     // Nothing yet: see the module's doc.
-    cx.on_action(|_: &ResetZoom, _| {});
-    cx.on_action(|_: &ZoomIn, _| {});
-    cx.on_action(|_: &ZoomOut, _| {});
     cx.on_action(|_: &Reload, _| {});
     cx.on_action(|_: &ToggleDevTools, _| {});
 }

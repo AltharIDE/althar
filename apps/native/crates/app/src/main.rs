@@ -23,6 +23,7 @@ mod quitting;
 #[cfg(unix)]
 mod signals;
 mod tray;
+mod zoom;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -196,6 +197,7 @@ fn main() {
             app_quit,
             quit_testing,
             waiting_ask: RefCell::new(None),
+            zoom: Rc::new(Cell::new(1.0)),
             saved: state::open(&window_folder).saved,
             edge: RefCell::new(None),
             links,
@@ -303,6 +305,8 @@ struct Shell {
     quit_state: Quitting,
     app_quit: Arc<AppQuit>,
     quit_testing: QuitTesting,
+    /// The zoom every window is drawn at, 1 being 100%.
+    zoom: Rc<Cell<f32>>,
     /// Quit's question, waiting for the window it is asked in to open.
     waiting_ask: RefCell<Option<WaitingAsk>>,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
@@ -369,6 +373,14 @@ impl MenuDoes for Act {
     }
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
+    }
+    fn zoom(&self, change: zoom::Zoom, cx: &mut App) {
+        let shell = &self.0;
+        shell.zoom.set(zoom::zoomed(shell.zoom.get(), change));
+        let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+        if let Some(window) = window {
+            let _ = window.update(cx, |_, window, _| window.refresh());
+        }
     }
     fn in_front(&self, cx: &App) -> Option<AnyWindowHandle> {
         cx.active_window()
@@ -449,6 +461,7 @@ impl Shell {
             window.on_next_frame(|_, _| println!("first frame"));
             let workspaces = shell.workspaces.clone();
             let saved = shell.saved.clone();
+            let zoom = shell.zoom.clone();
             let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
             let services = shell.services.clone();
             let asked = shell.clone();
@@ -462,13 +475,15 @@ impl Shell {
             });
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
             // stays alive in it, as GPUI can't hide or move an OS window once open.
-            cx.new(|cx| {
+            let frame = cx.new(|cx| {
                 cx.observe_window_activation(window, move |_: &mut Frame, window, _| {
                     hooks.focused(window.is_window_active().then(|| ATTENTION_HERE.to_owned()));
                 })
                 .detach();
                 Frame::new(HERE, view)
-            })
+            });
+            // Drawn at the zoom the person chose (zoom.rs).
+            cx.new(|_| zoom::Zoomed::new(frame, zoom))
         });
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
@@ -477,7 +492,7 @@ impl Shell {
                 eprintln!("Althar's window didn't open: {error}");
             }
             if let Ok((window, frame)) = opened {
-                let view = cx.update(|cx| frame.read(cx).shown().clone());
+                let view = cx.update(|cx| frame.read(cx).frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
                 shell
                     .app_quit
