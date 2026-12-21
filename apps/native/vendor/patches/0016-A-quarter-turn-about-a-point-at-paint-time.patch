@@ -1,0 +1,299 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 16:46:40 +0000
+Subject: [PATCH 16/16] A quarter turn about a point at paint time
+
+Window::with_paint_turn draws what an element paints a quarter turn clockwise about a
+point, as a line of CSS's writing-mode: vertical-rl is its horizontal line turned. The
+scene turns each primitive as it is inserted: a box where the turn puts it, with its
+corners, borders, shadows and clip; a glyph or an SVG through its sprite's own
+transformation, exact about a pivot at a whole device pixel; an underline as the bar it
+becomes. An emoji and an image keep their way up in their turned box; paths and hitboxes
+aren't turned. A line kept for a test has its turned box, and a test can read where
+glyphs were drawn (Window::painted_glyph_bounds).
+---
+ gpui/src/color.rs  |  12 +++++
+ gpui/src/scene.rs  | 113 +++++++++++++++++++++++++++++++++++++++++++++
+ gpui/src/window.rs |  80 ++++++++++++++++++++++++++++++++
+ 3 files changed, 205 insertions(+)
+
+diff --git a/gpui/src/color.rs b/gpui/src/color.rs
+index 3bd893f..fc5c217 100644
+--- a/gpui/src/color.rs
++++ b/gpui/src/color.rs
+@@ -786,6 +786,18 @@ pub struct Background {
+     pad: u32,
+ }
+ 
++impl Background {
++    /// The background of a box turned `quarters` quarter turns clockwise: a gradient's line
++    /// turns with it.
++    pub(crate) fn turned(mut self, quarters: usize) -> Self {
++        if self.tag == BackgroundTag::LinearGradient {
++            self.gradient_angle_or_pattern_height =
++                (self.gradient_angle_or_pattern_height + 90. * quarters as f32).rem_euclid(360.);
++        }
++        self
++    }
++}
++
+ impl std::fmt::Debug for Background {
+     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+         match self.tag {
+diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
+index b9f2d82..87285e3 100644
+--- a/gpui/src/scene.rs
++++ b/gpui/src/scene.rs
+@@ -65,6 +65,9 @@ pub struct Scene {
+     pub surfaces: Vec<PaintSurface>,
+     pub native_views: Vec<PaintNativeView>,
+     animations: Vec<SpriteAnimation>,
++    /// Quarter turns about a point, in device pixels, that each primitive inserted now is
++    /// drawn through ([`crate::Window::with_paint_turn`]).
++    pub(crate) turn: Option<TransformationMatrix>,
+ }
+ 
+ #[expect(missing_docs)]
+@@ -84,6 +87,7 @@ impl Scene {
+         self.surfaces.clear();
+         self.native_views.clear();
+         self.animations.clear();
++        self.turn = None;
+     }
+ 
+     /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
+@@ -223,6 +227,10 @@ impl Scene {
+ 
+     /// Returns whether the primitive was kept, rather than clipped away.
+     fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
++        let primitive = match &self.turn {
++            Some(turn) => primitive.turned(turn),
++            None => primitive,
++        };
+         let clipped_bounds = primitive.clipped_bounds();
+         if clipped_bounds.is_empty() {
+             return false;
+@@ -284,6 +292,13 @@ impl Scene {
+     }
+ 
+     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
++        // What is replayed was kept as it was drawn: already turned, where it was.
++        let turn = self.turn.take();
++        self.replay_operations(range, prev_scene);
++        self.turn = turn;
++    }
++
++    fn replay_operations(&mut self, range: Range<usize>, prev_scene: &Scene) {
+         for operation in &prev_scene.paint_operations[range] {
+             match operation {
+                 PaintOperation::Primitive(primitive) => {
+@@ -546,6 +561,85 @@ impl Primitive {
+             .intersect(&self.content_mask().bounds)
+     }
+ 
++    /// The primitive as `turn`, quarter turns about a point, draws it: a box where the turn
++    /// puts it, its corners and borders turned with it, and its clip; a glyph or an SVG turned
++    /// by the renderer; an underline as the bar it becomes. An emoji and an image keep their
++    /// own way up in their turned box, and a path, a surface and a native view aren't turned.
++    fn turned(self, turn: &TransformationMatrix) -> Primitive {
++        let quarters = turn.quarter_turns();
++        let bounds = |bounds: Bounds<ScaledPixels>| turn.transform_bounds(bounds);
++        let mask = |mask: ContentMask<ScaledPixels>| ContentMask {
++            bounds: turn.transform_bounds(mask.bounds),
++        };
++        let corners = |mut corners: Corners<ScaledPixels>| {
++            for _ in 0..quarters {
++                corners = Corners {
++                    top_left: corners.bottom_left,
++                    top_right: corners.top_left,
++                    bottom_right: corners.top_right,
++                    bottom_left: corners.bottom_right,
++                };
++            }
++            corners
++        };
++        match self {
++            Primitive::Quad(mut quad) => {
++                quad.bounds = bounds(quad.bounds);
++                quad.content_mask = mask(quad.content_mask);
++                quad.corner_radii = corners(quad.corner_radii);
++                for _ in 0..quarters {
++                    quad.border_widths = Edges {
++                        top: quad.border_widths.left,
++                        right: quad.border_widths.top,
++                        bottom: quad.border_widths.right,
++                        left: quad.border_widths.bottom,
++                    };
++                }
++                quad.background = quad.background.turned(quarters);
++                Primitive::Quad(quad)
++            }
++            Primitive::Shadow(mut shadow) => {
++                shadow.bounds = bounds(shadow.bounds);
++                shadow.shape_bounds = bounds(shadow.shape_bounds);
++                shadow.content_mask = mask(shadow.content_mask);
++                shadow.corner_radii = corners(shadow.corner_radii);
++                shadow.shape_corner_radii = corners(shadow.shape_corner_radii);
++                Primitive::Shadow(shadow)
++            }
++            Primitive::Underline(underline) => {
++                // A wavy one's box is three strokes tall: the bar is its middle one.
++                let mut bar = underline.bounds;
++                if underline.wavy.as_bool() {
++                    bar.origin.y = bar.origin.y + underline.thickness;
++                    bar.size.height = underline.thickness;
++                }
++                Primitive::Quad(Quad {
++                    bounds: bounds(bar),
++                    content_mask: mask(underline.content_mask),
++                    background: underline.color.into(),
++                    ..Quad::default()
++                })
++            }
++            Primitive::MonochromeSprite(mut sprite) => {
++                sprite.transformation = turn.compose(sprite.transformation);
++                sprite.content_mask = mask(sprite.content_mask);
++                Primitive::MonochromeSprite(sprite)
++            }
++            Primitive::SubpixelSprite(mut sprite) => {
++                sprite.transformation = turn.compose(sprite.transformation);
++                sprite.content_mask = mask(sprite.content_mask);
++                Primitive::SubpixelSprite(sprite)
++            }
++            Primitive::PolychromeSprite(mut sprite) => {
++                sprite.bounds = bounds(sprite.bounds);
++                sprite.content_mask = mask(sprite.content_mask);
++                sprite.corner_radii = corners(sprite.corner_radii);
++                Primitive::PolychromeSprite(sprite)
++            }
++            other => other,
++        }
++    }
++
+     pub fn content_mask(&self) -> &ContentMask<ScaledPixels> {
+         match self {
+             Primitive::Shadow(shadow) => &shadow.content_mask,
+@@ -1016,6 +1110,25 @@ impl TransformationMatrix {
+         }
+     }
+ 
++    /// A quarter turn clockwise about `pivot`: what is at `(x, y)` goes to
++    /// `(pivot.x + pivot.y - y, pivot.y - pivot.x + x)`, so what read rightwards reads downwards.
++    pub(crate) fn quarter_turn(pivot: Point<ScaledPixels>) -> Self {
++        Self {
++            rotation_scale: [[0.0, -1.0], [1.0, 0.0]],
++            translation: [pivot.x.0 + pivot.y.0, pivot.y.0 - pivot.x.0],
++        }
++    }
++
++    /// How many quarter turns clockwise a matrix made of [`Self::quarter_turn`]s turns by.
++    pub(crate) fn quarter_turns(&self) -> usize {
++        match self.rotation_scale {
++            [[xx, _], _] if xx > 0.5 => 0,
++            [_, [yx, _]] if yx > 0.5 => 1,
++            [[xx, _], _] if xx < -0.5 => 2,
++            _ => 3,
++        }
++    }
++
+     /// The smallest bounds that contain `bounds` once it is transformed.
+     pub(crate) fn transform_bounds(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+         if *self == Self::unit() {
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 254a259..5f3168e 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -3745,6 +3745,23 @@ impl Window {
+         self.rendered_frame.scene.underlines.clone()
+     }
+ 
++    /// Where each glyph and SVG of the most recently rendered frame's scene is drawn, in scaled
++    /// pixels: its box as its own transformation leaves it, a turn's too
++    /// ([`Self::with_paint_turn`]).
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn painted_glyph_bounds(&self) -> Vec<Bounds<ScaledPixels>> {
++        let scene = &self.rendered_frame.scene;
++        let monochrome = scene
++            .monochrome_sprites
++            .iter()
++            .map(|sprite| sprite.transformation.transform_bounds(sprite.bounds));
++        let subpixel = scene
++            .subpixel_sprites
++            .iter()
++            .map(|sprite| sprite.transformation.transform_bounds(sprite.bounds));
++        monochrome.chain(subpixel).collect()
++    }
++
+     /// Set the content size of the window.
+     pub fn resize(&mut self, size: Size<Pixels>) {
+         self.platform_window.resize(size);
+@@ -5218,6 +5235,69 @@ impl Window {
+         result
+     }
+ 
++    /// Turns what `f` paints a quarter turn clockwise about `pivot` (in the current element
++    /// space), so what would read rightwards reads downwards, as a line of CSS's
++    /// `writing-mode: vertical-rl` is its horizontal line turned: boxes with their corners,
++    /// borders and shadows, glyphs and SVGs, and underlines, each a bar. An emoji and an image
++    /// keep their own way up in their turned box, and paths aren't turned. About a pivot at a
++    /// whole device pixel each pixel of a glyph lands on a pixel, as Skia's turned glyphs do.
++    ///
++    /// Call it around an element's paint alone. Hitboxes aren't turned, so what is turned
++    /// should hear no pointer: prepaint it where its hitboxes can't be hit. A line kept for a
++    /// test ([`Self::keep_painted_text`]) has the box it was drawn in, turned.
++    pub fn with_paint_turn<R>(
++        &mut self,
++        pivot: Point<Pixels>,
++        f: impl FnOnce(&mut Self) -> R,
++    ) -> R {
++        self.invalidator.debug_assert_paint();
++        // Under a scale set outside it, the turn is about where the scale draws the pivot.
++        let pivot = self.paint_scale.map_point(pivot);
++        let turn = TransformationMatrix::quarter_turn(pivot.scale(self.scale_factor()));
++        let outer = self.next_frame.scene.turn;
++        self.next_frame.scene.turn = Some(outer.map_or(turn, |outer| outer.compose(turn)));
++        // Clips set inside are where their elements are before the turn: so is the one around
++        // them, turned back.
++        let mask = self.content_mask().bounds;
++        let unturned = Bounds::from_corners(
++            point(
++                pivot.x - pivot.y + mask.top(),
++                pivot.y + pivot.x - mask.right(),
++            ),
++            point(
++                pivot.x - pivot.y + mask.bottom(),
++                pivot.y + pivot.x - mask.left(),
++            ),
++        );
++        self.content_mask_stack.push(ContentMask { bounds: unturned });
++        #[cfg(any(test, feature = "test-support"))]
++        let kept = self.painted_text.as_ref().map(Vec::len);
++        let result = f(self);
++        self.content_mask_stack.pop();
++        self.next_frame.scene.turn = outer;
++        #[cfg(any(test, feature = "test-support"))]
++        if let (Some(kept), Some(painted)) = (kept, self.painted_text.as_mut()) {
++            let turned = |bounds: Bounds<Pixels>| {
++                Bounds::from_corners(
++                    point(
++                        pivot.x + pivot.y - bounds.bottom(),
++                        pivot.y - pivot.x + bounds.left(),
++                    ),
++                    point(
++                        pivot.x + pivot.y - bounds.top(),
++                        pivot.y - pivot.x + bounds.right(),
++                    ),
++                )
++            };
++            for line in painted.iter_mut().skip(kept) {
++                line.bounds = turned(line.paint_scale.map_bounds(line.bounds));
++                line.content_mask = turned(line.content_mask);
++                line.paint_scale = PaintScale::default();
++            }
++        }
++        result
++    }
++
+     /// Bounds as they're drawn, in device pixels: snapped to them as Chromium snaps a box it
+     /// paints ([`Self::snap_bounds`]), unless they're scaled, when they're drawn where the
+     /// scale puts them, edges antialiased, as Chromium draws a transformed layer.

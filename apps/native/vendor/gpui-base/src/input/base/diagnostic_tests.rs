@@ -168,6 +168,7 @@ fn diagnostic_tags_preserve_syntax_and_severity(cx: &mut TestAppContext) {
                         thickness: px(1.),
                         color: Some(color),
                         wavy: true,
+                        offset: None,
                     });
                 assert_eq!(run.underline, underline, "{severity:?}: {name}");
                 assert_eq!(
@@ -192,6 +193,7 @@ fn overlapping_diagnostic_tags_fade_once_and_keep_other_underlines(cx: &mut Test
         thickness: px(2.),
         color: Some(gpui::green()),
         wavy: false,
+        offset: None,
     };
 
     cx.update(|_, cx| {
@@ -258,6 +260,7 @@ fn overlapping_diagnostic_tags_fade_once_and_keep_other_underlines(cx: &mut Test
                 thickness: px(1.),
                 color: Some(gpui::red()),
                 wavy: true,
+                offset: None,
             }),
         );
         for run in [first, second] {

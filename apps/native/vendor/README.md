@@ -98,6 +98,21 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 13. **An element's given label** (`gpui`). `Interactivity::given_label` reads the accessible label an element was
    given, so the kit names a link by its words only where nothing else has named it, as an accessible name is
    worked out: an `aria-label` first, the content after.
+14. **An underline as far below the baseline as its style says** (`gpui`, and the struct literals of `gpui-base`
+   and `gpui-component`). GPUI drew every underline at a share of the font's descent. `UnderlineStyle::offset`
+   says where its top is, from the baseline the line's glyphs are drawn on, so CSS's `text-underline-offset` is
+   drawn where Chromium draws it; `None` keeps GPUI's own place. The kit gives it and the thickness in whole
+   device pixels, rounded as Chromium rounds them (`Css::underlined`).
+15. **A corner's radius as a share of its box** (`gpui`). A radius was a length alone, so `border-radius: 50%`
+   could only be worked out against a width written in px. `Style::corner_shares` keeps a corner as a share, and
+   `Style::corner_radii_in` works it out against the box as it is painted, whatever sized it: its width, its
+   insets, what it holds. A box's background, border and shadows and an `img`'s corners take it.
+16. **A quarter turn about a point at paint time** (`gpui`). `Window::with_paint_turn(pivot, …)` turns what is
+   painted inside it a quarter clockwise about `pivot`, as `with_paint_scale` scales it: boxes with their corners,
+   borders, shadows and gradients, glyphs and SVGs through their sprite's transformation, an underline as a bar,
+   and the content mask around them. CSS's `writing-mode: vertical-rl` is a line set across the page and turned
+   (the kit's `css/turned.rs`). A line kept for a test has the box it was drawn in, turned, and
+   `Window::painted_glyph_bounds` says where each glyph's sprite lands (`test-support` only).
 
 ### What the patches don't do yet
 
@@ -117,6 +132,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 - Each letter-spacing is a font of its own to the text system, so a glyph drawn at several spacings is rasterised
   once for each.
 - Under a paint scale, canvas paths and underline exclusions aren't scaled.
+- A corner that is a share of its box is a circle's: a share of the box's shorter side. Of a square box that is
+  CSS's percentage; of another, CSS draws an ellipse's corner, which a quad can't.
+- Under a paint turn, hitboxes aren't turned, so what is turned should hear no pointer (the kit prepaints it under
+  an empty content mask); canvas paths and surfaces aren't turned, and an emoji or an image keeps its own way up
+  in its turned box. Lines that go left to right (`vertical-lr`) have no turn of their own.
+- The test platform rasterises no glyphs, so `painted_glyph_bounds` is empty there and no test reads it yet: the
+  turn of a glyph's sprite is checked by eye, on a real renderer.
 
 ## What is pruned
 
