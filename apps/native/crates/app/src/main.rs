@@ -362,6 +362,9 @@ impl Shell {
                         .find(|one| one.id == id)
                 })
                 .flatten();
+            let coming_back = state.as_ref().is_some_and(|state| {
+                state.connection == althar_client::elsewhere::model::ConnectionState::Connecting
+            });
             let dropped = state
                 .filter(|state| {
                     state.connection
@@ -378,6 +381,7 @@ impl Shell {
                 althar_window::features::workspaces::menu_view::WorkspacesMenu {
                     remote,
                     dropped,
+                    connecting: coming_back,
                     overview: host.overview(),
                     now,
                     go: Rc::new(move |id, _, _| going.open(id, None)),

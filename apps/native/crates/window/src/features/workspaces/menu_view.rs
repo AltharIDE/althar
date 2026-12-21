@@ -12,7 +12,9 @@ use std::rc::Rc;
 use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspacesOverview};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
-use althar_kit::primitives::{Align, Menu, MenuGroup, MenuItem, MenuSeparator};
+use althar_kit::primitives::{
+    Align, Button, ButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, SpinnerSize,
+};
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -36,6 +38,8 @@ pub struct WorkspacesMenu {
     pub remote: Option<RemoteWorkspace>,
     /// The window's connection dropped, and why where it says.
     pub dropped: Option<Option<String>>,
+    /// The window's connection is coming back.
+    pub connecting: bool,
     pub overview: Option<WorkspacesOverview>,
     /// Now, in milliseconds since the epoch, for when each was last opened.
     pub now: i64,
@@ -54,7 +58,7 @@ fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
 }
 
 /// The menu, from its stand-in chip.
-pub fn workspaces_menu(given: WorkspacesMenu) -> Menu {
+pub fn workspaces_menu(given: WorkspacesMenu) -> El {
     let text = words().app.connections.workspace_menu;
     let this = words().app.connections.manage_workspaces.this_computer;
     let own = given
@@ -79,6 +83,7 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> Menu {
         None => IconName::Computer,
         Some(remote) => glyph_of(remote),
     };
+    let connecting = given.connecting && !down;
     let chip = el(&STYLES, "chip leading")
         .tag("button")
         .on(div()
@@ -88,10 +93,20 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> Menu {
         .id("workspaces-chip")
         .observed()
         .when(down, |chip| chip.attr("data-down", "true"))
-        .child(El::new().tag("svg").styling(Icon::new(glyph).size(15.)))
+        .map(|chip| match connecting {
+            true => chip.element(
+                Spinner::new("workspaces-chip-spinner")
+                    .size(SpinnerSize::Small)
+                    .into_any_element(),
+            ),
+            false => chip.child(El::new().tag("svg").styling(Icon::new(glyph).size(15.))),
+        })
         .child(el(&STYLES, "chipName").tag("span").text(name.to_owned()))
         .when(down, |chip| {
             chip.child(el(&STYLES, "chipDown").tag("span").text(text.disconnected))
+        })
+        .when(connecting, |chip| {
+            chip.child(el(&STYLES, "chipQuiet").tag("span").text(text.reconnecting))
         })
         .child(
             el(&STYLES, "chev")
@@ -169,5 +184,21 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> Menu {
                 .on_select(move |_, window, cx| manage(window, cx)),
         );
     }
-    menu
+    // Where the window's connection dropped, Reconnect beside the chip.
+    let again = given
+        .remote
+        .is_some()
+        .then_some(())
+        .and(given.dropped.as_ref())
+        .map(|_| {
+            let reconnect = given.reconnect.clone();
+            Button::new("workspaces-reconnect", text.reconnect)
+                .size(ButtonSize::Small)
+                .on_click(move |_, window, cx| reconnect(window, cx))
+                .into_any_element()
+        });
+    el(&STYLES, "chipRow")
+        .tag("span")
+        .element(menu.into_any_element())
+        .when_some(again, |row, again| row.element(again))
 }
