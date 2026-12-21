@@ -176,6 +176,11 @@ fn main() {
             let _ = opened_url.send_blocking(url);
         }
     });
+    // A click on the Dock's icon with no window open opens one, as Electron's `activate` does (a Mac only).
+    let (reopened, reopens) = async_channel::unbounded::<()>();
+    application.on_reopen(move |_| {
+        let _ = reopened.try_send(());
+    });
     application.run(move |cx: &mut App| {
         gpui_kit::base::init(cx);
         althar_window::views::init(cx);
@@ -210,7 +215,7 @@ fn main() {
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
         // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
         if background {
-            shell.services.first_screen();
+            shell.services.launch().first_screen();
             let held = shell.links.borrow_mut().windows_open();
             for does in held {
                 shell.link_does(does, cx);
@@ -223,6 +228,19 @@ fn main() {
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(told) = telling.recv().await {
                     cx.update(|cx| shell.told(told, cx));
+                }
+            })
+            .detach();
+        }
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while reopens.recv().await.is_ok() {
+                    cx.update(|cx| {
+                        if shell.window.borrow().is_none() && !shell.quitting.get() {
+                            shell.open_window(cx);
+                        }
+                    });
                 }
             })
             .detach();
@@ -625,6 +643,8 @@ impl Shell {
         }
         *self.window.borrow_mut() = None;
         self.window_hooks.focused(None);
+        // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
+        self.services.launch().first_screen();
         self.app_quit
             .windows
             .store(0, std::sync::atomic::Ordering::SeqCst);
