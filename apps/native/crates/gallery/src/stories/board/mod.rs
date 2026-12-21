@@ -12,13 +12,13 @@ pub mod board;
 pub mod board_card;
 #[cfg(feature = "wip-cards")]
 pub mod call_card;
+pub mod chips;
 #[cfg(feature = "wip-rows")]
 pub mod folded_row;
 #[cfg(feature = "wip-rows")]
 pub mod kept_row;
 #[cfg(feature = "wip-next")]
 pub mod next_line;
-#[cfg(feature = "wip-next")]
 pub mod next_row;
 #[cfg(feature = "wip-cards")]
 pub mod scratch_shelf;
@@ -33,11 +33,11 @@ use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     board_card::register(registry);
+    chips::register(registry);
     #[cfg(feature = "wip-board")]
     board::register(registry);
     #[cfg(feature = "wip-next")]
     next_line::register(registry);
-    #[cfg(feature = "wip-next")]
     next_row::register(registry);
     #[cfg(feature = "wip-cards")]
     accept_card::register(registry);
