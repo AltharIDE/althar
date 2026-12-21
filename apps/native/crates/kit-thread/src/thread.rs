@@ -4,11 +4,7 @@
 //! belong together sit closer, each saying its rhythm on its root (`data-rhythm`), which the module's selectors read.
 //! What lands in it rises into its place (`althar_kit::motion::arrivals`).
 
-use althar_kit::{
-    aria::{Aria, AriaExt as _},
-    css::{El, Module, el},
-    observe::Observe as _,
-};
+use althar_kit::css::{El, Module, el};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,

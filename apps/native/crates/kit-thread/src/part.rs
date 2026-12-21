@@ -19,6 +19,10 @@ impl IntoEl for El {
 }
 
 /// What a part of the flow holds: another part, or anything else GPUI draws.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a part is what it holds nearly always, and one is made and put in its place at once"
+)]
 pub enum Held {
     El(El),
     Any(AnyElement),

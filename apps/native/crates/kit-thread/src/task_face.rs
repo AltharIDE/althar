@@ -11,7 +11,7 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window, div,
+    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Window, div,
     prelude::FluentBuilder as _,
 };
 

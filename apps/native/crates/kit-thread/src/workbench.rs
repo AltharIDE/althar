@@ -20,6 +20,7 @@ use crate::part::{Held, IntoEl, holding};
 static STYLES: Module = Module::new("thread/Workbench/Workbench.module.css");
 
 type OnWidth = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The conversation's right side.
 #[derive(IntoElement)]
@@ -31,7 +32,7 @@ pub struct Workbench {
     max: f32,
     on_width: Option<OnWidth>,
     on_commit: Option<OnWidth>,
-    on_reset: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_reset: Option<Then>,
     edge: Edge,
     label: Option<SharedString>,
 }
@@ -121,6 +122,10 @@ impl IntoEl for Workbench {
         if let Some(on) = self.on_reset {
             handle = handle.on_reset(move |window, cx| on(window, cx));
         }
-        holding(el(&STYLES, "bench").attr("data-workbench", ""), self.children).element(handle)
+        holding(
+            el(&STYLES, "bench").attr("data-workbench", ""),
+            self.children,
+        )
+        .element(handle)
     }
 }

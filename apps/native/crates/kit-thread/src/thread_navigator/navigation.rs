@@ -73,9 +73,7 @@ pub fn active(stops: &[ThreadStop], top_of: impl Fn(&str) -> Option<f32>) -> Opt
             _ => high = mid - 1,
         }
     }
-    stops
-        .get(found.max(0) as usize)
-        .map(|stop| stop.id.clone())
+    stops.get(found.max(0) as usize).map(|stop| stop.id.clone())
 }
 
 /// The stops whose preview is ready around the navigator's view.
@@ -163,12 +161,7 @@ pub fn key_target(key: &str, at: usize, len: usize) -> Option<usize> {
 
 /// How far to scroll to keep the stop being read in the navigator's own view (`offsetTop`, `offsetHeight`): the
 /// scroll it should have, or none where it shows.
-pub fn keep_in_view(
-    top: f32,
-    height: f32,
-    scroll_top: f32,
-    client_height: f32,
-) -> Option<f32> {
+pub fn keep_in_view(top: f32, height: f32, scroll_top: f32, client_height: f32) -> Option<f32> {
     if top < scroll_top {
         Some(top)
     } else if top + height > scroll_top + client_height {
@@ -225,10 +218,7 @@ mod tests {
         };
         assert_eq!(active(&held, tops).as_deref(), Some("virtual-k2"));
         // None is above it yet: the first.
-        assert_eq!(
-            active(&held, |_| Some(500.)).as_deref(),
-            Some("virtual-k0")
-        );
+        assert_eq!(active(&held, |_| Some(500.)).as_deref(), Some("virtual-k0"));
         // None has a place yet, nor is there any stop.
         assert_eq!(active(&held, |_| None).as_deref(), Some("virtual-k0"));
         assert_eq!(active(&[], |_| Some(0.)), None);
@@ -238,7 +228,13 @@ mod tests {
     fn its_reach_is_its_view_and_a_few_stops_each_way() {
         // 100 stops over 1500px: 15px each, a view of 400 from the top.
         let reach = Reach::of(0., 400., 1500., 100);
-        assert_eq!(reach, Reach { from: 0, to: 27 + AROUND });
+        assert_eq!(
+            reach,
+            Reach {
+                from: 0,
+                to: 27 + AROUND
+            }
+        );
         let reach = Reach::of(900., 400., 1500., 100);
         assert_eq!(reach.from, 60 - AROUND);
         assert_eq!(reach.to, 100);

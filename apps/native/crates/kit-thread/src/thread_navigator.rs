@@ -15,10 +15,10 @@
 use std::{rc::Rc, time::Duration};
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, Module, el},
     forced::{self, Kind},
     observe::Observe as _,
-    control::focus_handle,
     primitives::{Align, HoverCard, HoverCardProvider, OpenWith, Placement, Pressable},
 };
 use althar_words::words;
@@ -36,6 +36,8 @@ use navigation::{Reach, ThreadStop, Touched};
 
 static STYLES: Module = Module::new("thread/ThreadNavigator/ThreadNavigator.module.css");
 
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnKey = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type OnGo = Rc<dyn Fn(&ThreadStop, &mut Window, &mut App)>;
 
 /// A quiet tick per message of the conversation.
@@ -119,9 +121,9 @@ fn tick(
     current: bool,
     focus: FocusHandle,
     opening: Option<(Option<bool>, Option<SharedString>)>,
-    on_key: Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>,
-    on_press: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_click: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_key: OnKey,
+    on_press: Then,
+    on_click: Then,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
@@ -157,7 +159,8 @@ impl IntoEl for ThreadNavigator {
         }
         let id = self.id;
         let count = self.stops.len();
-        let kept: Entity<Kept> = window.use_keyed_state((id.clone(), "navigator"), cx, |_, _| Kept::default());
+        let kept: Entity<Kept> =
+            window.use_keyed_state((id.clone(), "navigator"), cx, |_, _| Kept::default());
         let button_id = |at: usize| -> ElementId { (id.clone(), format!("stop-{at}")).into() };
         let handles: Rc<Vec<FocusHandle>> = Rc::new(
             (0..count)
@@ -196,7 +199,7 @@ impl IntoEl for ThreadNavigator {
             let distance = navigation::distance(at, active_at);
             let current = self.active.as_ref() == Some(&stop.id);
             let focus = handles[at].clone();
-            let on_key: Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)> = {
+            let on_key: OnKey = {
                 let handles = handles.clone();
                 Rc::new(move |event, window, cx| {
                     if event.is_held {
@@ -210,13 +213,13 @@ impl IntoEl for ThreadNavigator {
                     }
                 })
             };
-            let on_press: Rc<dyn Fn(&mut Window, &mut App)> = {
+            let on_press: Then = {
                 let (kept, id) = (kept.clone(), stop.id.clone());
                 Rc::new(move |_, cx| {
                     kept.update(cx, |kept, _| kept.touched.press = Some((id.clone(), ready)));
                 })
             };
-            let on_click: Rc<dyn Fn(&mut Window, &mut App)> = {
+            let on_click: Then = {
                 let (kept, stops, on_go) = (kept.clone(), stops.clone(), on_go.clone());
                 Rc::new(move |window, cx| {
                     kept.update(cx, |kept, _| kept.touched.press = None);
@@ -258,13 +261,17 @@ impl IntoEl for ThreadNavigator {
                 }
             }));
             let card = {
-                let mut card = El::new().child(el(&STYLES, "prompt").tag("span").text(stop.prompt.clone()));
+                let mut card =
+                    El::new().child(el(&STYLES, "prompt").tag("span").text(stop.prompt.clone()));
                 if !stop.reply.is_empty() {
                     card = card.child(el(&STYLES, "reply").tag("span").text(stop.reply.clone()));
                 }
                 card
             };
-            let said: SharedString = format!("{} {}", stop.prompt, stop.reply).trim().to_owned().into();
+            let said: SharedString = format!("{} {}", stop.prompt, stop.reply)
+                .trim()
+                .to_owned()
+                .into();
             let shown = {
                 let (kept, stop) = (kept.clone(), stop.id.clone());
                 move |open: bool, window: &mut Window, cx: &mut App| {

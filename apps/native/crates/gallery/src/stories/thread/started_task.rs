@@ -21,7 +21,9 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let tone = props
         .str("tone")
         .and_then(StartedTone::of)
-        .unwrap_or(StartedTone::Status(althar_kit::foundations::TaskStatus::Running));
+        .unwrap_or(StartedTone::Status(
+            althar_kit::foundations::TaskStatus::Running,
+        ));
     let click = props.handler("onClick");
     StartedTask::new(props.id(), props.text("title"), tone, props.text("word"))
         .detail(props.str("detail").map(str::to_owned))

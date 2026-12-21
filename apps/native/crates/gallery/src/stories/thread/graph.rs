@@ -61,9 +61,7 @@ pub fn changed(props: &Props, window: &mut Window, cx: &mut App) -> El {
         props.f32("rev").unwrap_or_default() as u32,
         props.text("summary"),
         nodes(props),
-        props
-            .get::<Vec<SharedString>>("ops")
-            .unwrap_or_default(),
+        props.get::<Vec<SharedString>>("ops").unwrap_or_default(),
         cause,
         props.text("project"),
     )

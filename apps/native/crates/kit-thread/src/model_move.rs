@@ -203,15 +203,20 @@ mod tests {
 
     use super::{civil_parts, reset_day};
 
-    /// Reads `iso` as now, in UTC, for as long as the test runs.
-    fn now_is(iso: &str) {
+    /// The kit's clock is one for the process: the tests that fix it take turns.
+    static CLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Reads `iso` as now, in UTC, for as long as the guard it gives back is held.
+    fn now_is(iso: &str) -> std::sync::MutexGuard<'static, ()> {
+        let turn = CLOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         clock::fix(iso.parse().unwrap(), clock::zone());
+        turn
     }
 
     #[test]
     fn a_reset_within_the_week_is_said_by_its_weekday_and_a_later_one_by_its_day() {
         // 2026-12-10 is a Thursday: the 12th is a Saturday, and the 20th is past the week.
-        now_is("2026-12-10T12:00:00Z");
+        let _turn = now_is("2026-12-10T12:00:00Z");
         // Without an offset it is the person's own clock, whatever their zone is.
         assert_eq!(reset_day(Some("2026-12-12T09:00:00")), "Saturday");
         assert_eq!(reset_day(Some("2026-12-20T09:00:00")), "December 20");
@@ -220,7 +225,7 @@ mod tests {
 
     #[test]
     fn a_reset_that_has_passed_is_said_by_its_weekday_as_the_web_says_it() {
-        now_is("2026-12-10T12:00:00Z");
+        let _turn = now_is("2026-12-10T12:00:00Z");
         assert_eq!(reset_day(Some("2026-11-12T09:00:00")), "Thursday");
         clock::unfix();
     }

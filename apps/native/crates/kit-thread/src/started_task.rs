@@ -11,11 +11,9 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, TaskStatus},
     observe::Observe as _,
-    primitives::{Model, ModelInfo, Pressable, TaskGlyph, ClickHandler},
+    primitives::{ClickHandler, Model, ModelInfo, Pressable, TaskGlyph},
 };
-use gpui_kit::{
-    App, ElementId, IntoElement, RenderOnce, SharedString, Window,
-};
+use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 
 use crate::part::IntoEl;
 
