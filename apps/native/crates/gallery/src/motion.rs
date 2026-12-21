@@ -246,11 +246,12 @@ impl Recorder {
     /// Whether the last two samples read the same, with nothing asking for a frame.
     fn still(&self) -> bool {
         match self.samples.as_slice() {
-            // What loops for ever never settles, as on the web, which waits only for the rest.
+            // What loops for ever never settles, as on the web, which waits only for the rest: a turn that ends is
+            // of the rest.
             [.., one, two] => {
                 let settling = |read: &HashMap<Key, Row>| -> HashMap<Key, Row> {
                     read.iter()
-                        .filter(|(_, row)| row.looped.is_none())
+                        .filter(|(_, row)| row.looped.is_none_or(|looped| looped.settles))
                         .map(|(key, row)| (key.clone(), *row))
                         .collect()
                 };
@@ -608,7 +609,36 @@ fn file(
                             across * f32::from(row.bounds.size.width),
                             down * f32::from(row.bounds.size.height),
                         ),
-                        None if looped.pseudo => (0., 0.),
+                        // A pseudo-element has no box on the web, which reads only its own transform: how far its
+                        // keyframes have moved it since its round began. Here, where it is in what holds it, against
+                        // where it first was there, whatever moves and scales what holds it meanwhile.
+                        None if looped.pseudo => {
+                            let within = |row: &Row, read: &HashMap<Key, Row>| {
+                                let at = centre(row.bounds);
+                                match recorder
+                                    .parents
+                                    .get(key)
+                                    .and_then(|parent| read.get(parent))
+                                {
+                                    Some(parent) if f32::from(parent.laid.size.width) > 0. => {
+                                        let scale =
+                                            parent.bounds.size.width / parent.laid.size.width;
+                                        (
+                                            (at.0 - f32::from(parent.bounds.origin.x)) / scale,
+                                            (at.1 - f32::from(parent.bounds.origin.y)) / scale,
+                                        )
+                                    }
+                                    _ => at,
+                                }
+                            };
+                            let now = within(row, read);
+                            let first = recorder
+                                .samples
+                                .iter()
+                                .find_map(|(_, read)| read.get(key).map(|row| within(row, read)))
+                                .unwrap_or(now);
+                            (now.0 - first.0, now.1 - first.1)
+                        }
                         None => (here.0 - there.0, here.1 - there.1),
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
@@ -680,12 +710,39 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // What holds it in a frame: the nearest of what it was last drawn in that the frame drew, as a list it is filed
+    // under by the end may not have been there at the start.
+    let holder = |read: &'_ HashMap<Key, Row>| {
+        let mut above = recorder.parents.get(key);
+        for _ in 0..64 {
+            let at = above?;
+            if let Some(row) = read.get(at) {
+                return Some(*row);
+            }
+            above = recorder.parents.get(at);
+        }
+        None
+    };
+    let held: Vec<(&Row, Option<Row>)> = recorder
+        .samples
+        .iter()
+        .filter_map(|(_, read)| Some((read.get(key)?, holder(read))))
+        .collect();
+    // A turn that ends moved where it turned: still, it only goes where what holds it goes.
+    if pairs
+        .iter()
+        .any(|(row, _)| row.looped.is_some_and(|looped| looped.settles))
+    {
+        return pairs
+            .windows(2)
+            .any(|two| two[0].0.looped != two[1].0.looped);
+    }
     // What loops for ever moves of itself, whatever holds it.
     if pairs.iter().any(|(row, _)| row.looped.is_some()) {
         return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
     }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
-    let own: Vec<f32> = pairs
+    let own: Vec<f32> = held
         .iter()
         .filter_map(|(row, parent)| match parent {
             Some(parent) if parent.opacity > 0.001 => Some(row.opacity / parent.opacity),
@@ -748,6 +805,34 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             f32::from(row.bounds.size.height),
         )
     };
+    // Laid out anew while its parent moves (a press opens what's under it as its panel enters), it is still only where
+    // its parent's transform puts it: its box as laid out in each frame, scaled and moved as its parent's was drawn.
+    let laid = |bounds: Bounds<Pixels>| {
+        (
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+        )
+    };
+    let carried = held.iter().all(|(row, parent)| {
+        let Some(parent) = parent else { return false };
+        let (x, y, w, h) = at(row);
+        let (lx, ly, lw, lh) = laid(row.laid);
+        let (qx, qy, qw, _) = at(parent);
+        let (mx, my, mw, _) = laid(parent.laid);
+        if mw <= 0. {
+            return false;
+        }
+        let scale = qw / mw;
+        (x - (qx + (lx - mx) * scale)).abs() <= 0.05
+            && (y - (qy + (ly - my) * scale)).abs() <= 0.05
+            && (w - lw * scale).abs() <= 0.05
+            && (h - lh * scale).abs() <= 0.05
+    });
+    if carried {
+        return false;
+    }
     let (rx, ry, rw, rh) = at(rest);
     let (px, py, pw, _) = at(parent_rest);
     // Whether its own size or offsets ever ran, frame after frame, where it was laid out.

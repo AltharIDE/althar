@@ -97,6 +97,8 @@ pub struct Popover {
     delays: (Duration, Duration),
     /// The class the web's motion capture names its panel by, once it has gone.
     part: &'static str,
+    return_focus: Option<crate::primitives::handlers::Asks>,
+    anchor_only: bool,
     style: StyleRefinement,
 }
 
@@ -119,6 +121,8 @@ impl Popover {
             on_interact_outside: None,
             delays: (HOVER_OPEN, HOVER_CLOSE),
             part: "panel",
+            return_focus: None,
+            anchor_only: false,
             style: StyleRefinement::default(),
         }
     }
@@ -180,6 +184,20 @@ impl Popover {
 
     pub fn hover(mut self, hover: bool) -> Popover {
         self.props.hover = hover;
+        self
+    }
+
+    /// What it stands beside is only that (Radix's `Popover.Anchor`, not its `Trigger`): a press of it, Enter or
+    /// Space neither opens nor shuts the panel, which its consumer opens (`open`) and a hover may.
+    pub fn anchor_only(mut self, anchor_only: bool) -> Popover {
+        self.anchor_only = anchor_only;
+        self
+    }
+
+    /// Whether shutting gives focus back to what opened it (Radix's `onCloseAutoFocus`, its default prevented where
+    /// this says no): asked as the panel goes.
+    pub fn return_focus(mut self, return_focus: impl Fn(&App) -> bool + 'static) -> Popover {
+        self.return_focus = Some(Rc::new(return_focus));
         self
     }
 
@@ -327,8 +345,10 @@ impl RenderOnce for Popover {
             }
         } else if kept.read(cx).giving_back {
             kept.update(cx, |kept, _| kept.giving_back = false);
-            let trigger = trigger_focus.clone();
-            after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+            if self.return_focus.as_ref().is_none_or(|wanted| wanted(cx)) {
+                let trigger = trigger_focus.clone();
+                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+            }
         }
         let (anchor, placed, hovered, pressed) = {
             let kept = kept.read(cx);
@@ -361,11 +381,15 @@ impl RenderOnce for Popover {
         if !shown {
             on_panel.set(false);
         }
+        let presses = !self.anchor_only;
         let trigger = Trigger::new(trigger, anchor.clone())
             .kept(hovered, pressed)
             .on_click({
                 let changer = changer.clone();
                 move |_, window, cx| {
+                    if !presses {
+                        return;
+                    }
                     // Pressed while it shows from pointing, it stays: the press keeps what the pointer opened.
                     let kept = changer.kept.read(cx);
                     if hover && changer.shown(cx) && kept.pointed {
@@ -385,7 +409,8 @@ impl RenderOnce for Popover {
                 let changer = changer.clone();
                 move |event: &KeyDownEvent, window, cx| {
                     // A button's click: Enter as it goes down.
-                    if event.keystroke.key == "enter"
+                    if presses
+                        && event.keystroke.key == "enter"
                         && !event.keystroke.modifiers.modified()
                         && !event.is_held
                     {
@@ -400,7 +425,10 @@ impl RenderOnce for Popover {
                 let changer = changer.clone();
                 move |event, window, cx| {
                     // and Space as it comes up.
-                    if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
+                    if presses
+                        && event.keystroke.key == "space"
+                        && !event.keystroke.modifiers.modified()
+                    {
                         changer.kept.update(cx, |kept, _| kept.pointed = false);
                         let next = !changer.shown(cx);
                         changer.change(next, window, cx);
