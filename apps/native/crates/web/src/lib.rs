@@ -29,8 +29,10 @@
 //!   input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
 //!   own platform, headless where there is no display; on macOS and Windows as Chromium has it) and the guards on a
 //!   page's navigations and pop-ups are here.
-//! - Canvases: the window has no canvas viewer yet (it comes with its canvas screens); [`canvases::shown`] draws one
-//!   in the helper, served from the artifact store, steered as `canvasNavigation` steers it.
+//! - Canvases: [`canvases::shown`] draws one in the helper, served from the artifact store, steered as
+//!   `canvasNavigation` steers it, and `althar-web-view`'s `CanvasPane` shows it in a panel (the kit's `SidePanel`,
+//!   standing in for its `CanvasPanel`). The app doesn't open one beside a conversation yet (it has no read of a
+//!   canvas's versions); versions' steps, comments, the boards' bar and the kinds drawn without a page aren't there.
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).
 //! - A dialog an agent answers goes through the window's protocol, not DevTools: CEF doesn't hand DevTools'
 //!   `Page.handleJavaScriptDialog` to the dialog the helper holds. CEF's Alloy runtime denies notifications and the
