@@ -19,3 +19,4 @@ pub mod services;
 pub mod system;
 pub mod updates;
 pub mod windows;
+pub mod workspaces;
