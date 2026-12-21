@@ -163,6 +163,8 @@ describe('an artifact in the thread that started it', () => {
     })
     drawThread([items.tool({ title: 'start_artifact' }), artifactItem(null), items.says('I’ve started it.')], client)
     expect(await screen.findByText('Drawing')).toBeTruthy()
+    // No elapsed time beside the word.
+    expect(screen.queryByText(/just now|\d+[mhd]\b/)).toBeNull()
     const said = screen.getByText('I’ve started it.')
     const picture = screen.getByRole('button', { name: `Open ${TITLE}` })
     expect(said.compareDocumentPosition(picture) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()

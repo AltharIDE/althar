@@ -56,7 +56,7 @@ export const standsOf = (work: BoardTask, call: BoardCall | undefined, now: stri
     case 'held':
       return { tone: TaskStatus.Stopped, word: startedText.held, detail: startedText.heldWhy }
     case 'running': {
-      const card = runningCardOf(work, now, name)
+      const card = runningCardOf(work, name)
       return {
         tone: card.status ?? TaskStatus.Running,
         word: card.word,

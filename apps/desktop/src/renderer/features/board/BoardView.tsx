@@ -395,7 +395,7 @@ const parentOf = (work: BoardTask, open: (threadId: string) => void): Pick<Board
 }
 
 /** A running task's card: its step and its track, or Working; its branch or pull request; and why it stands still, where it does. */
-export const runningCardOf = (work: BoardTask, now: string, name: (id: string | null) => string, actions?: CardActions): Card => {
+export const runningCardOf = (work: BoardTask, name: (id: string | null) => string, actions?: CardActions): Card => {
   const base = withHanded(work, runningCard(work, name))
   // Merge pressed on its strip in Needs you, it is here at once, merging: it answers that press as it comes (MergeFeel), and goes
   // on into its merge queue just after, the ring it came with still spreading.
@@ -1543,7 +1543,7 @@ export function BoardView({
                 workerId={work.workerId}
                 key={work.taskId}
                 data-move={work.taskId}
-                {...runningCardOf(work, now, name, actions)}
+                {...runningCardOf(work, name, actions)}
                 {...parentOf(work, onOpen)}
                 {...opens(work.threadId)}
                 onOpen={() => onOpen(work.threadId)}

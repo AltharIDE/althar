@@ -71,7 +71,6 @@ export const CHANGE_IN_MERGE_QUEUE: Card = {
   status: TaskStatus.Running,
   word: 'In the merge queue',
   kind: TaskKind.Change,
-  at: '1h 6m',
   title: 'Question cards: a one-line question, not a paragraph',
   track: trackOf(['Implement', 'Review'], 1, 1, true),
   object: <PullChip host={GITHUB} repo="althar" number={482} add={151} del={17} />,

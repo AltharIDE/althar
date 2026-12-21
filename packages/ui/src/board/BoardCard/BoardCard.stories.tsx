@@ -1009,8 +1009,8 @@ export const OneMergeOfTwo: Story = {
       <States
         size="wide"
         cells={[
-          { state: 'both green', node: <BoardCard {...card} word="Merging" at="12m" /> },
-          { state: 'one merged, the other queued', node: <BoardCard {...card} at="16m" /> },
+          { state: 'both green', node: <BoardCard {...card} word="Merging" /> },
+          { state: 'one merged, the other queued', node: <BoardCard {...card} /> },
           { state: 'one refused', node: <BoardCard {...CHANGE_READY} title={title} object={object} onOpen={args.onOpen} /> },
         ]}
       />
