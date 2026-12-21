@@ -9,14 +9,14 @@ use crate::primitives::handlers::On;
 
 /// Which arrows move: Left and Right, or Up and Down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Orientation {
+pub enum Orientation {
     Horizontal,
     Vertical,
 }
 
 /// What every option needs of the group.
 #[derive(Clone)]
-pub(crate) struct Roving {
+pub struct Roving {
     /// Each option's focus, in order.
     pub focuses: Vec<FocusHandle>,
     /// The options that can be chosen, by index.
@@ -26,12 +26,7 @@ pub(crate) struct Roving {
 }
 
 /// Where a key moves from `at` among `count` options that can be chosen, and whether it chooses as it goes.
-pub(crate) fn step(
-    key: &str,
-    orientation: Orientation,
-    at: usize,
-    count: usize,
-) -> Option<(usize, bool)> {
+pub fn step(key: &str, orientation: Orientation, at: usize, count: usize) -> Option<(usize, bool)> {
     let (next, back) = match orientation {
         Orientation::Horizontal => ("right", "left"),
         Orientation::Vertical => ("down", "up"),

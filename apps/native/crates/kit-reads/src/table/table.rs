@@ -1,0 +1,545 @@
+//! `thread/Table/Table.tsx`: a small table the agent wrote, results or a comparison, scrolling sideways rather than
+//! squeezing.
+//!
+//! GPUI has no table layout, so the table's rows are each a grid on the same columns, and the columns are worked out
+//! as Chromium's table layout works them out. A table with no widths (`table-layout: auto`) is first drawn with each
+//! cell as wide as what it holds, then (where its cells wrap) as narrow as it can be, its cells measured as they are
+//! drawn; from the next frame each column takes its share of the width there is, as Chromium shares it: each its
+//! widest where that is all there is room for, more in proportion to its widest where there is room over, and between
+//! its narrowest and its widest where there isn't room for every widest. A table of data's columns (`widths`, `fixed`)
+//! need no measuring: their widths are the ones given. The caption, which the web hides but for a screen reader, names
+//! the table and is not drawn.
+
+use std::{cell::RefCell, hash::Hash, rc::Rc};
+
+use althar_kit::{
+    css::{El, Module, el},
+    fonts::Family,
+};
+use althar_words::{types::TableText, words};
+use gpui_kit::{
+    App, ElementId, Entity, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, font,
+    prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("thread/Table/Table.module.css");
+
+/// How a column's values sit, as markdown says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ColumnAlign {
+    Left,
+    Center,
+    Right,
+}
+
+impl ColumnAlign {
+    fn css(self) -> &'static str {
+        match self {
+            ColumnAlign::Left => "left",
+            ColumnAlign::Center => "center",
+            ColumnAlign::Right => "right",
+        }
+    }
+}
+
+/// A cell: what it holds, and its words, which name it for a screen reader and show whole on hover where it is cut.
+pub struct Cell {
+    words: SharedString,
+    fill: Box<dyn FnOnce(El) -> El>,
+}
+
+impl Cell {
+    /// A cell of words.
+    pub fn words(words: impl Into<SharedString>) -> Cell {
+        let words = words.into();
+        let shown = words.clone();
+        Cell {
+            words,
+            fill: Box::new(move |cell| {
+                if shown.is_empty() {
+                    cell
+                } else {
+                    cell.text(shown)
+                }
+            }),
+        }
+    }
+
+    /// A cell whose words are drawn by `fill`, which adds them to the cell's element: inline elements among words.
+    pub fn drawn(words: impl Into<SharedString>, fill: impl FnOnce(El) -> El + 'static) -> Cell {
+        Cell {
+            words: words.into(),
+            fill: Box::new(fill),
+        }
+    }
+}
+
+impl<S: Into<SharedString>> From<S> for Cell {
+    fn from(words: S) -> Cell {
+        Cell::words(words)
+    }
+}
+
+/// What a story's JSON gives a table beside its cells.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TableProps {
+    pub caption: Option<SharedString>,
+    /// The first cell of each row names it, and is set in mono. On by default.
+    pub row_headers: bool,
+    /// How each column's values sit, as markdown says: left, center or right.
+    pub align: Vec<Option<ColumnAlign>>,
+    /// Cells wrap rather than keep to one line: for sentences in cells, as agents write.
+    pub wrap: bool,
+    /// Rows of words in what is said, with no box around them: for a table in a message.
+    pub flat: bool,
+    /// Each column's width, in characters, for rows of data: the columns keep it as rows come, and a value too long
+    /// for its column is cut short with …, whole on hover.
+    pub widths: Option<Vec<f32>>,
+    /// The columns share the width there is, each in proportion to its width, rather than keep theirs: for a small
+    /// preview.
+    pub fit: bool,
+    /// It fills its box and scrolls both ways, its head in sight: for a long table, as the side panel shows one.
+    pub fill: bool,
+}
+
+impl Default for TableProps {
+    fn default() -> TableProps {
+        TableProps {
+            caption: None,
+            row_headers: true,
+            align: Vec::new(),
+            wrap: false,
+            flat: false,
+            widths: None,
+            fit: false,
+            fill: false,
+        }
+    }
+}
+
+/// A cell's room either side, 24 pixels, in characters, near enough.
+const ROOM: f32 = 3.;
+
+/// What a table without widths has measured of its columns, for the content it was measured with.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Measured {
+    key: u64,
+    /// 0: measuring each column's widest; 1: its narrowest; 2: measured.
+    phase: u8,
+    widest: Vec<f32>,
+    narrowest: Vec<f32>,
+    room: f32,
+}
+
+/// A small table the agent wrote: results, a comparison. It scrolls sideways rather than squeezing.
+#[derive(IntoElement)]
+pub struct Table {
+    id: ElementId,
+    head: Vec<Cell>,
+    rows: Vec<Vec<Cell>>,
+    props: TableProps,
+    text: TableText,
+    style: StyleRefinement,
+}
+
+impl Table {
+    pub fn new(id: impl Into<ElementId>, head: Vec<Cell>, rows: Vec<Vec<Cell>>) -> Table {
+        Table {
+            id: id.into(),
+            head,
+            rows,
+            props: TableProps::default(),
+            text: words().kit.thread.table,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn props(mut self, props: TableProps) -> Table {
+        self.props = props;
+        self
+    }
+
+    pub fn caption(mut self, caption: impl Into<SharedString>) -> Table {
+        self.props.caption = Some(caption.into());
+        self
+    }
+
+    pub fn row_headers(mut self, on: bool) -> Table {
+        self.props.row_headers = on;
+        self
+    }
+
+    pub fn align(mut self, align: Vec<Option<ColumnAlign>>) -> Table {
+        self.props.align = align;
+        self
+    }
+
+    pub fn wrap(mut self, on: bool) -> Table {
+        self.props.wrap = on;
+        self
+    }
+
+    pub fn flat(mut self, on: bool) -> Table {
+        self.props.flat = on;
+        self
+    }
+
+    pub fn text(mut self, text: TableText) -> Table {
+        self.text = text;
+        self
+    }
+}
+
+impl Styled for Table {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// Columns of these widths' share of all of them, as `fr`s: each by its width and its cell's room.
+fn shares(widths: &[f32]) -> String {
+    widths
+        .iter()
+        .map(|w| format!("minmax(0, {}fr)", w + ROOM))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The width of a `0` in the table's type: what `ch` is.
+fn ch(window: &Window) -> f32 {
+    let system = window.text_system();
+    let id = system.resolve_font(&font(Family::Sans.name()));
+    system
+        .advance(id, px(12.5), '0')
+        .map(|size| f32::from(size.width))
+        .unwrap_or(12.5 * 0.6)
+}
+
+/// Each column's width as Chromium's automatic table layout shares `room` among columns with these narrowest and
+/// widest: each its widest and more in proportion to it where there is room over; between its narrowest and its widest
+/// where there isn't room for every widest; its narrowest, the table wider than its room, where there isn't room even
+/// for those.
+pub fn shared(narrowest: &[f32], widest: &[f32], room: f32) -> Vec<f32> {
+    let least: f32 = narrowest.iter().sum();
+    let most: f32 = widest.iter().sum();
+    if room >= most {
+        if most <= 0. {
+            let each = room / widest.len().max(1) as f32;
+            return widest.iter().map(|_| each).collect();
+        }
+        return widest.iter().map(|w| w * room / most).collect();
+    }
+    if room <= least || most <= least {
+        return narrowest.to_vec();
+    }
+    let over = (room - least) / (most - least);
+    narrowest
+        .iter()
+        .zip(widest)
+        .map(|(n, w)| n + (w - n) * over)
+        .collect()
+}
+
+impl RenderOnce for Table {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Table {
+            id,
+            head,
+            rows,
+            props,
+            text,
+            style,
+        } = self;
+        let count = rows
+            .iter()
+            .map(Vec::len)
+            .chain([head.len(), props.widths.as_ref().map_or(0, Vec::len)])
+            .max()
+            .unwrap_or(0);
+        // What it was measured with: its words, and what changes how they are set.
+        let key = {
+            use std::hash::Hasher as _;
+            let mut hasher = std::hash::DefaultHasher::new();
+            for cell in head.iter().chain(rows.iter().flatten()) {
+                cell.words.hash(&mut hasher);
+            }
+            rows.len().hash(&mut hasher);
+            (props.wrap, props.flat, props.row_headers).hash(&mut hasher);
+            hasher.finish()
+        };
+        let measured: Entity<Measured> = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "measured".into()),
+            cx,
+            |_, _| Measured::default(),
+        );
+        if measured.read(cx).key != key {
+            measured.update(cx, |measured, _| {
+                *measured = Measured {
+                    key,
+                    ..Measured::default()
+                }
+            });
+        }
+        let fixed = props.widths.is_some();
+        // Its cells wrap: a column is as narrow as its longest word, and needs measuring so.
+        let wraps = props.wrap || props.flat;
+        let phase = if fixed { 2 } else { measured.read(cx).phase };
+        let tracks = match &props.widths {
+            Some(widths) if props.fit => shares(widths),
+            Some(widths) => {
+                let ch = ch(window);
+                widths
+                    .iter()
+                    .map(|w| format!("minmax(0, {}fr)", w * ch + 24.))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+            None => {
+                let measured = measured.read(cx);
+                let narrowest = if wraps {
+                    &measured.narrowest
+                } else {
+                    &measured.widest
+                };
+                if phase == 0 {
+                    format!("repeat({count}, max-content)")
+                } else if phase == 1 || measured.widest.len() < count || narrowest.len() < count {
+                    format!("repeat({count}, min-content)")
+                } else {
+                    shared(narrowest, &measured.widest, measured.room)
+                        .iter()
+                        .map(|w| format!("{w}px"))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            }
+        };
+        // What the cells measure as they are drawn, this frame.
+        let widths: Rc<RefCell<Vec<f32>>> = Rc::new(RefCell::new(vec![0.; count]));
+        let room: Rc<RefCell<f32>> = Rc::new(RefCell::new(0.));
+
+        let cell_el = |cell: Cell, head: bool, first: bool, j: usize| -> El {
+            let mut el = if first {
+                el(&STYLES, "first").tag("th")
+            } else if head {
+                El::new().tag("th")
+            } else {
+                El::new().tag("td")
+            };
+            el = el
+                .style("display", "flex")
+                .style("flex-direction", "column");
+            el = el.style(
+                "justify-content",
+                if wraps { "flex-start" } else { "center" },
+            );
+            if let Some(Some(align)) = props.align.get(j) {
+                el = el.style("text-align", align.css());
+                if *align == ColumnAlign::Right {
+                    el = el.style("font-variant-numeric", "tabular-nums");
+                }
+            }
+            // A cell's `max-width` bounds what it asks of its column (measured with it), not the column it is given.
+            if phase == 2 {
+                el = el.style("max-width", "none");
+            }
+            // A data cell is a `cell` to a screen reader, which the suite passes over; the native tree has no such
+            // role but a grid's, so it has none.
+            let mut host = div().id(ElementId::NamedChild(
+                std::sync::Arc::new(id.clone()),
+                SharedString::from(format!("cell-{j}")),
+            ));
+            if head {
+                host = host.role(Role::ColumnHeader);
+            } else if first {
+                host = host.role(Role::RowHeader);
+            }
+            if head || first {
+                host = host.aria_label(cell.words.clone());
+            }
+            let mut inner = El::new().style("min-width", "0");
+            if fixed {
+                inner = inner
+                    .style("overflow", "hidden")
+                    .style("text-overflow", "ellipsis");
+            }
+            el = el.on(host).observed().child((cell.fill)(inner));
+            if phase < 2 {
+                let widths = widths.clone();
+                el = el.element(
+                    canvas(
+                        move |bounds, _, _| {
+                            let mut widths = widths.borrow_mut();
+                            if let Some(w) = widths.get_mut(j) {
+                                *w = w.max(f32::from(bounds.size.width));
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
+            el
+        };
+        let row_el = |cells: Vec<El>, at: usize| -> El {
+            let row = El::new().tag("tr").on(div()
+                .id(ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    SharedString::from(format!("row-{at}")),
+                ))
+                .role(Role::Row));
+            row.style("display", "grid")
+                .style("grid-template-columns", tracks.clone())
+                .observed()
+                .children(cells)
+        };
+
+        let head_row = row_el(
+            head.into_iter()
+                .enumerate()
+                .map(|(j, cell)| cell_el(cell, true, false, j))
+                .collect(),
+            0,
+        );
+        let body_rows: Vec<El> =
+            rows.into_iter()
+                .enumerate()
+                .map(|(i, row)| {
+                    let given = row.len();
+                    let mut cells: Vec<El> = row
+                        .into_iter()
+                        .enumerate()
+                        .map(|(j, cell)| cell_el(cell, false, props.row_headers && j == 0, j))
+                        .collect();
+                    // Of columns of data, a cell for each column, empty past its own.
+                    if fixed {
+                        cells.extend((given..count).map(|j| {
+                            cell_el(Cell::words(""), false, props.row_headers && j == 0, j)
+                        }));
+                    }
+                    row_el(cells, i + 1)
+                })
+                .collect();
+
+        let label: SharedString = props.caption.clone().unwrap_or_else(|| text.label.into());
+        let mut table = el(&STYLES, "table")
+            .tag("table")
+            .when(props.wrap, |table| table.class(&STYLES, "wraps"))
+            .when(fixed, |table| table.class(&STYLES, "fixed"))
+            .style("display", "block")
+            .on(div()
+                .id(ElementId::NamedChild(
+                    std::sync::Arc::new(id.clone()),
+                    "table".into(),
+                ))
+                .role(Role::Table)
+                .when_some(props.caption.clone(), |table, caption| {
+                    table.aria_label(caption)
+                }))
+            .observed();
+        if let (Some(widths), false) = (&props.widths, props.fit) {
+            let ch = ch(window);
+            let sum: f32 = widths.iter().sum();
+            table = table.style(
+                "width",
+                format!("{}px", sum * ch + widths.len() as f32 * 24.),
+            );
+        }
+        if phase < 2 {
+            table = table.style("width", "max-content").style("opacity", "0");
+        } else if !fixed {
+            // Columns wider together than the room make the table wider, and it scrolls.
+            let measured = measured.read(cx);
+            let least: f32 = if wraps {
+                &measured.narrowest
+            } else {
+                &measured.widest
+            }
+            .iter()
+            .sum();
+            if least > measured.room {
+                table = table.style("width", format!("{least}px"));
+            }
+        }
+        let table = table
+            .child(El::new().tag("thead").child(head_row))
+            .child(El::new().tag("tbody").children(body_rows));
+
+        let focus = althar_kit::control::focus_handle(&id, window, cx);
+        let mut wrap = el(&STYLES, "wrap")
+            .when(props.flat, |wrap| wrap.class(&STYLES, "flat"))
+            .when(props.fill, |wrap| wrap.class(&STYLES, "fill"))
+            .id(id.clone())
+            .on(div()
+                .id(id.clone())
+                .role(Role::Region)
+                .aria_label(label)
+                .track_focus(&focus)
+                .tab_index(0)
+                .when(props.fill, |wrap| wrap.overflow_scroll())
+                .when(!props.fill, |wrap| wrap.overflow_x_scroll()))
+            .observed()
+            .refine(&style)
+            .child(table);
+        if phase < 2 {
+            let measured = measured.clone();
+            let room_now = room.clone();
+            wrap = wrap.element(
+                canvas(
+                    move |bounds, window, cx| {
+                        *room_now.borrow_mut() = f32::from(bounds.size.width);
+                        let found = widths.borrow().clone();
+                        let room = *room_now.borrow();
+                        measured.update(cx, |measured, _| {
+                            if measured.phase == 0 {
+                                measured.widest = found;
+                                measured.room = room;
+                                measured.phase = if wraps { 1 } else { 2 };
+                            } else {
+                                measured.narrowest = found;
+                                measured.phase = 2;
+                            }
+                        });
+                        window.refresh();
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        wrap
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shares_room_over_in_proportion_to_each_widest() {
+        // Limits, as Chromium lays it out in the thread's 700 px.
+        let widest = [133.36, 64.06, 68.36, 121.77];
+        let got = shared(&widest, &widest, 700.);
+        assert!((got[0] - 240.88).abs() < 0.05, "{got:?}");
+        assert!((got[1] - 115.7).abs() < 0.05, "{got:?}");
+    }
+
+    #[test]
+    fn shares_what_room_there_is_between_narrowest_and_widest() {
+        let got = shared(&[50., 50.], &[150., 350.], 300.);
+        assert_eq!(got, vec![50. + 100. * 0.5, 50. + 300. * 0.5]);
+        // no room even for the narrowest: each its narrowest, wider than the room
+        assert_eq!(shared(&[50., 50.], &[150., 350.], 80.), vec![50., 50.]);
+    }
+
+    #[test]
+    fn a_column_of_data_shares_by_its_width_and_room() {
+        assert_eq!(shares(&[1., 2.]), "minmax(0, 4fr) minmax(0, 5fr)");
+    }
+}

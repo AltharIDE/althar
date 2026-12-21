@@ -1,7 +1,7 @@
 //! `primitives/Field`: one line of text to type (`Field`), several (`FieldArea`), and why what's in one will not do
 //! (`FieldError`).
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
     AnyElement, App, BoxShadow, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement,
@@ -83,8 +83,12 @@ pub struct Field {
     id: ElementId,
     props: FieldProps,
     area: bool,
+    /// Whether it finds in a list it opened, as a `combobox` does.
+    combobox: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
+    on_secondary_enter: Option<Then>,
+    focus_when: Option<Rc<Cell<bool>>>,
     forced: Forced,
     /// What the consumer sets on the root, as a `className` or a `style` does.
     style: StyleRefinement,
@@ -109,11 +113,21 @@ impl Field {
             id,
             props: FieldProps::default(),
             area,
+            combobox: false,
             description: None,
             on_change: None,
+            on_secondary_enter: None,
+            focus_when: None,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A field that finds in the list it opened (`role="combobox"`, `aria-expanded`, `aria-haspopup="listbox"`): a
+    /// select's or a branch picker's search.
+    pub fn combobox(mut self) -> Field {
+        self.combobox = true;
+        self
     }
 
     pub fn props(mut self, props: FieldProps) -> Field {
@@ -165,12 +179,39 @@ impl Field {
         self
     }
 
+    /// The line the field `id` keeps (gpui-base's `InputState`), for a consumer that focuses it, selects what it
+    /// holds, sets it or hears it go, as a `ref` lets the web's: the same one the field draws, made here first if the
+    /// field hasn't been drawn yet.
+    pub fn state(
+        id: impl Into<ElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<InputState> {
+        window.use_keyed_state((id.into(), "line"), cx, |window, cx| {
+            InputState::new(window, cx)
+        })
+    }
+
     /// Called with what it holds each time it changes.
     pub fn on_change(
         mut self,
         on_change: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
     ) -> Field {
         self.on_change = Some(Rc::new(on_change));
+        self
+    }
+
+    /// Called as Cmd+Enter (Ctrl+Enter off macOS) goes down in an area, which sends what it holds where Enter is a new
+    /// line, as a consumer's `onKeyDown` does on the web.
+    pub fn on_secondary_enter(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Field {
+        self.on_secondary_enter = Some(Rc::new(on));
+        self
+    }
+
+    /// Focus goes into it as it is next drawn after `asked` is set, as the web's `ref.current.focus()`; drawing it puts
+    /// `asked` back.
+    pub fn focus_when(mut self, asked: Rc<Cell<bool>>) -> Field {
+        self.focus_when = Some(asked);
         self
     }
 }
@@ -197,9 +238,14 @@ impl Kept {
     }
 
     fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus(cx).is_focused(window)
+    }
+
+    /// The input's focus: what the field takes.
+    fn focus(&self, cx: &App) -> gpui_kit::FocusHandle {
         match self {
-            Kept::Line(state) => state.read(cx).focus_handle(cx).is_focused(window),
-            Kept::Lines(state) => state.read(cx).focus_handle(cx).is_focused(window),
+            Kept::Line(state) => state.read(cx).focus_handle(cx),
+            Kept::Lines(state) => state.read(cx).focus_handle(cx),
         }
     }
 
@@ -223,6 +269,8 @@ struct Listening {
     on_change: Option<ChangeHandler>,
     /// What submits the form the field is in.
     submit: Option<Then>,
+    /// What Cmd/Ctrl+Enter in an area does.
+    secondary: Option<Then>,
     subscription: Option<Subscription>,
 }
 
@@ -295,6 +343,7 @@ impl RenderOnce for Field {
         listening.update(cx, |listening, _| {
             listening.on_change = self.on_change.clone();
             listening.submit = submit;
+            listening.secondary = self.on_secondary_enter.clone();
         });
         if listening.read(cx).subscription.is_none() {
             let handler = listening.downgrade();
@@ -324,10 +373,19 @@ impl RenderOnce for Field {
                     })
                 }
                 Kept::Lines(state) => {
-                    window.subscribe(state, cx, move |state, event, window, cx| {
-                        if matches!(event, InputEvent::Change) {
-                            on_change(state.read(cx).value(), window, cx);
+                    window.subscribe(state, cx, move |state, event, window, cx| match event {
+                        InputEvent::Change => on_change(state.read(cx).value(), window, cx),
+                        InputEvent::PressEnter {
+                            secondary: true, ..
+                        } => {
+                            let secondary = handler
+                                .upgrade()
+                                .and_then(|listening| listening.read(cx).secondary.clone());
+                            if let Some(secondary) = secondary {
+                                secondary(window, cx);
+                            }
                         }
+                        _ => {}
                     })
                 }
             };
@@ -336,6 +394,12 @@ impl RenderOnce for Field {
             });
         }
 
+        if let Some(asked) = &self.focus_when
+            && asked.replace(false)
+            && !disabled
+        {
+            kept.focus(cx).focus(window, cx);
+        }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
         let focused = (kept.focused(window, cx) || self.forced.focus) && !disabled;
@@ -379,11 +443,12 @@ impl RenderOnce for Field {
 
         let mut field = div()
             .id(self.id.clone())
-            .role(if self.area {
-                Role::MultilineTextInput
-            } else {
-                Role::TextInput
+            .role(match (self.combobox, self.area) {
+                (true, _) => Role::ComboBox,
+                (false, true) => Role::MultilineTextInput,
+                (false, false) => Role::TextInput,
             })
+            .when(self.combobox, |field| field.aria_expanded(true))
             .when_some(name, |field, name| field.aria_label(name))
             .when_some(description, |field, description| {
                 field.aria_description(description)
@@ -437,7 +502,7 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
-        field
+        let field = field
             .child(
                 // As wide as twenty letters unless it is given more or less, as a browser sizes an `<input>`.
                 div()
@@ -454,9 +519,16 @@ impl RenderOnce for Field {
             .aria(Aria {
                 disabled,
                 invalid,
+                has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
-            })
-            .observe()
+            });
+        // The input's focus is the textbox's, as on the web's input: GPUI puts it on the input under the frame,
+        // which has no node of its own (and tracking it here too would make the field two tab stops).
+        crate::observe::say(crate::observe::Said {
+            focus: Some(kept.focus(cx)),
+            ..Default::default()
+        });
+        field.observe()
     }
 }
 

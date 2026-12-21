@@ -61,6 +61,8 @@ pub struct Published {
     pub lines: Vec<PaintedText>,
     /// The parts named for the motion capture (`observe::ObservePart`).
     pub parts: Vec<observe::Part>,
+    /// The elements the kit's CSS engine drew, as the web's elements a selector finds (`observe::dom_element`).
+    pub dom: Vec<observe::Dom>,
 }
 
 /// A window in one of the capture's apps, as the driver acts on it.
@@ -118,6 +120,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     nodes: observe::nodes(window),
                     lines: observe::painted_text(window),
                     parts: observe::parts(window),
+                    dom: observe::dom(window),
                 };
                 window.keep_painted_text(false);
             }

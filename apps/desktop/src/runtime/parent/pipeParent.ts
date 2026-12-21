@@ -64,13 +64,11 @@ const giveBack = (env: NodeJS.ProcessEnv, given: string | undefined) => {
 }
 
 /**
- * Whether a descriptor is what the app hands the runtime: one end of a socket pair on Unix, and on Windows a pipe, which
- * is all an inherited handle Node reads as a stream can be there.
+ * Whether a descriptor is what the app hands the runtime, where that can be read before it is opened: one end of a socket
+ * pair on Unix. On Windows the app hands a pipe, and `fstat` reads a pipe there as it reads a file, so the descriptor's
+ * kind is left to the socket `pipeOn` opens on it, which refuses any descriptor but a pipe's or a socket's.
  */
-const isAppsPipe = (fd: number, platform: NodeJS.Platform) => {
-  const stat = fstatSync(fd)
-  return platform === 'win32' ? stat.isFIFO() : stat.isSocket()
-}
+const isAppsPipe = (fd: number, platform: NodeJS.Platform) => platform === 'win32' || fstatSync(fd).isSocket()
 
 /**
  * The descriptor of the pipe the native app started the runtime with: only where the app says it did (`ALTHAR_PARENT`)
