@@ -6,9 +6,14 @@
 use althar_kit::css::Module;
 
 mod rows;
+mod sections;
 mod settings;
 
 pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
+pub use sections::{
+    BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
+    DictationSettingsProps, EditorOption, LinksOpen, Microphone, ModelState, OpenFilesIn,
+};
 pub use settings::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
     NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,

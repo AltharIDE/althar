@@ -89,7 +89,7 @@ fn by_id(
 }
 
 impl RenderOnce for AgentsAway {
-    fn render(self, _: &mut Window, _: &mut App) -> AnyElement {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = words().kit.setup.agents_away;
         let here = device().this;
         if self.agents.is_empty() {
@@ -136,7 +136,7 @@ impl RenderOnce for AgentsAway {
                     span
                 });
             if let Some(failed) = failed {
-                tile = tile.child(el(&STYLES, "failed").tag("span").styling(
+                tile = tile.child(el(&STYLES, "failed").tag("span").element(
                     Problem::new((tile_id.clone(), "problem"), failed).size(ProblemSize::Small),
                 ));
             }
@@ -145,6 +145,7 @@ impl RenderOnce for AgentsAway {
         {
             el(&STYLES, "away")
                 .tag("section")
+                .id(id.clone())
                 .on(div()
                     .id(id.clone())
                     .role(Role::Region)

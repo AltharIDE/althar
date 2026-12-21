@@ -187,25 +187,26 @@ impl RenderOnce for Instructions {
             area = area.on_secondary_enter(move |window, cx| save(window, cx));
         }
         let field = el(&STYLES, "field")
-            .tag("textarea")
             .style("height", format!("{height}px"))
             .styling(area);
-        let cancel = self.on_cancel.clone();
-        let field = match (self.changed, cancel) {
-            (true, Some(cancel)) => El::new().element(
-                div()
-                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                        let key = &event.keystroke;
-                        if key.key == "escape" && !key.modifiers.modified() {
-                            cancel(window, cx);
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(field.into_any_element()),
-            ),
-            _ => field,
-        };
+        // Always the same tree, so focus stays in the field as Save and Cancel come and go.
+        let (cancel, changed) = (self.on_cancel.clone(), self.changed);
+        let field = El::new().element(
+            div()
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if let Some(cancel) = &cancel
+                        && changed
+                        && key.key == "escape"
+                        && !key.modifiers.modified()
+                    {
+                        cancel(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+                .child(field.into_any_element()),
+        );
         let foot = el(&STYLES, "foot")
             .child(el(&STYLES, "length").tag("span").id(length_id).text(length))
             .when(self.changed, |foot| {

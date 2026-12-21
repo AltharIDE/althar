@@ -7,10 +7,12 @@
 mod agent_install;
 #[cfg(feature = "wip-setup-a")]
 mod agent_tabs;
-#[cfg(feature = "wip-setup-b")]
 mod agents_away;
 #[cfg(feature = "wip-setup-a")]
 mod app_version;
+mod connections;
+#[cfg(feature = "wip-setup-a")]
+mod conventions;
 mod empty_state;
 #[cfg(test)]
 mod harness;
@@ -26,13 +28,21 @@ mod settings_nav;
 pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
 #[cfg(feature = "wip-setup-a")]
 pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
-#[cfg(feature = "wip-setup-b")]
 pub use agents_away::AgentsAway;
 #[cfg(feature = "wip-setup-a")]
 pub use app_version::{AppVersion, AppVersionProps};
+pub use connections::{Connections, ServiceConnection, ServiceOption};
+#[cfg(feature = "wip-setup-a")]
+pub use conventions::{
+    Found, NamingRule, NamingRuleText, RepositoryNaming, RepositoryTemplate, TemplateSources,
+};
 pub use empty_state::{EmptyState, EmptyStateVariant};
 #[cfg(feature = "wip-setup-a")]
 pub use instructions::{Instructions, InstructionsShown};
+pub use preferences::{
+    BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
+    DictationSettingsProps, EditorOption, LinksOpen, Microphone, ModelState, OpenFilesIn,
+};
 pub use preferences::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
     NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,

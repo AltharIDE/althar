@@ -153,11 +153,8 @@ pub fn cut_note_at(note: &str, short: usize) -> CutNote {
     // `/^(.+?[.!?])\s+(\S.*)$/su`: the shortest head that ends a sentence, then space, then the rest, which starts
     // with something that isn't space.
     let mut found = None;
-    let mut chars = note.char_indices().peekable();
-    let mut seen = 0;
-    while let Some((at, ch)) = chars.next() {
-        seen += 1;
-        if seen < 2 || !matches!(ch, '.' | '!' | '?') {
+    for (seen, (at, ch)) in note.char_indices().enumerate() {
+        if seen < 1 || !matches!(ch, '.' | '!' | '?') {
             continue;
         }
         let after = at + ch.len_utf8();

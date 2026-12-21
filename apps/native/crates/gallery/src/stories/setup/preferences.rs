@@ -39,6 +39,121 @@ pub fn register(registry: &mut Registry) {
         crash_reports(props, window, cx).into_any_element()
     });
     registry.component(MODULE, "CrashReportsLine", crash_reports_line);
+    {
+        registry.local(
+            "src/setup/Preferences/SystemPermissions.stories.tsx",
+            "Notifications",
+            notifications,
+        );
+        registry.component(MODULE, "OpenFilesIn", sections::open_files_in);
+        registry.component(MODULE, "DictationSettings", sections::dictation_settings);
+        registry.component(MODULE, "BrowserPreferences", sections::browser_preferences);
+    }
+}
+
+/// The sections with a control of their own kind.
+mod sections {
+    use althar_kit_setup::{
+        BrowserPreferences, CookieKeep, DictationSettings, DictationSettingsProps, EditorOption,
+        LinksOpen, OpenFilesIn,
+    };
+    use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+
+    use super::super::{kept, setting_parts::heading_level};
+    use crate::tree::Props;
+
+    pub fn open_files_in(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+        let editors = props
+            .list("editors")
+            .into_iter()
+            .map(|editor| EditorOption {
+                value: editor.text("value"),
+                label: editor.text("label"),
+                picture: editor.node("picture"),
+            })
+            .collect();
+        let given = props.get::<Option<SharedString>>("value").flatten();
+        let (value, set) = kept(props, "value", "onChange", given, window, cx);
+        let mut open = OpenFilesIn::new(props.id(), editors, value).looking(props.bool("looking"));
+        if let Some(level) = props.get::<u8>("headingLevel") {
+            open = open.heading_level(heading_level(level));
+        }
+        if let Some(heard) = props.handler("onChange") {
+            open = open.on_change(move |editor, _, cx| {
+                set(Some(editor.clone()), cx);
+                heard.call(editor.to_string())
+            });
+        }
+        if let Some(heard) = props.handler("onLookAgain") {
+            open = open.on_look_again(move |_, _| heard.call(()));
+        }
+        open.into_any_element()
+    }
+
+    pub fn dictation_settings(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+        let mut given = props.de::<DictationSettingsProps>();
+        let (microphone, set) = kept(
+            props,
+            "microphone",
+            "onMicrophone",
+            given.microphone.clone(),
+            window,
+            cx,
+        );
+        given.microphone = microphone;
+        let mut dictation = DictationSettings::new(props.id(), given);
+        if let Some(heard) = props.handler("onMicrophone") {
+            dictation = dictation.on_microphone(move |id, _, cx| {
+                set(id.clone(), cx);
+                heard.call(id.map(|id| id.to_string()))
+            });
+        }
+        if let Some(heard) = props.handler("onOpenSettings") {
+            dictation = dictation.on_open_settings(move |_, _| heard.call(()));
+        }
+        if let Some(heard) = props.handler("onRemove") {
+            dictation = dictation.on_remove(move |_, _| heard.call(()));
+        }
+        dictation.into_any_element()
+    }
+
+    pub fn browser_preferences(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+        let links = props.get::<LinksOpen>("links").unwrap_or(LinksOpen::Local);
+        let keep = props.get::<CookieKeep>("keep").unwrap_or(CookieKeep::Task);
+        let (links, set_links) = kept(props, "links", "onLinks", links, window, cx);
+        let (keep, set_keep) = kept(props, "keep", "onKeep", keep, window, cx);
+        // The story's own `onClear` says they were cleared.
+        let (cleared, set_cleared) = kept(
+            props,
+            "cleared",
+            "onClear",
+            props.bool("cleared"),
+            window,
+            cx,
+        );
+        let mut browser = BrowserPreferences::new(props.id(), links, keep)
+            .clearing(props.bool("clearing"))
+            .cleared(cleared);
+        if let Some(heard) = props.handler("onLinks") {
+            browser = browser.on_links(move |links, _, cx| {
+                set_links(links, cx);
+                heard.call(links.name())
+            });
+        }
+        if let Some(heard) = props.handler("onKeep") {
+            browser = browser.on_keep(move |keep, _, cx| {
+                set_keep(keep, cx);
+                heard.call(keep.name())
+            });
+        }
+        if let Some(heard) = props.handler("onClear") {
+            browser = browser.on_clear(move |_, cx| {
+                set_cleared(true, cx);
+                heard.call(())
+            });
+        }
+        browser.into_any_element()
+    }
 }
 
 /// A setting of this module as rows of the list or the section it is in, where `node` is one: each of its rows an
@@ -251,4 +366,70 @@ fn crash_reports_line(props: &Props, window: &mut Window, cx: &mut App) -> AnyEl
         });
     }
     crashes.into_any_element()
+}
+
+/// `Notifications` (SystemPermissions.stories.tsx): the Notifications page of Althar's settings, as the Settings tab
+/// lays it out, with notifications as the person keeps them and the permission as the system last said it; a test,
+/// sent, offers another.
+fn notifications(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    use althar_kit_setup::{SettingsLayout, SettingsNav, SettingsNavProps};
+    use gpui_kit::div;
+
+    let id = props.id();
+    let first = props.bool("sent");
+    let sent = window.use_keyed_state((id.clone(), "sent"), cx, |_, _| first);
+    let was_sent = *sent.read(cx);
+    let side: SettingsNavProps = serde_json::from_value(serde_json::json!({
+        "label": "Settings",
+        "groups": [[
+            { "id": "this-mac", "title": "Work on this Mac", "icon": "load" },
+            { "id": "notifications", "title": "Notifications", "icon": "bell" },
+        ]],
+        "value": "notifications",
+    }))
+    .expect("the page's sections read as SettingsNav's props");
+    let sounds = ["Basso", "Blow", "Glass", "Ping", "Pop", "Purr", "Tink"]
+        .into_iter()
+        .map(SharedString::from)
+        .collect();
+    let body = SettingList::new()
+        .rows(NotificationSettings::new(
+            (id.clone(), "choices"),
+            NotifyChoices {
+                calls: true,
+                ready: true,
+                stopped: false,
+                badge: true,
+            },
+        ))
+        .rows(
+            NotificationSound::new((id.clone(), "sound"), sounds, Some("Glass".into()))
+                .on_play(|_, _, _| {}),
+        )
+        .rows(
+            NotificationPermission::new(
+                (id.clone(), "permission"),
+                props
+                    .get::<NotifyPermission>("permission")
+                    .unwrap_or_default(),
+            )
+            .sent(was_sent)
+            .on_open_settings(|_, _| {})
+            .on_test(move |_, cx| {
+                sent.update(cx, |sent, cx| {
+                    *sent = true;
+                    cx.notify();
+                });
+            }),
+        );
+    div()
+        .h(window.viewport_size().height)
+        .child(SettingsLayout::new(
+            id.clone(),
+            "notifications",
+            "Notifications",
+            SettingsNav::new((id, "nav"), side),
+            body,
+        ))
+        .into_any_element()
 }

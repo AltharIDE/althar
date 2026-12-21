@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{El, el},
+    css::{El, Module, el},
     primitives::{Heading, HeadingLevel, Switch},
 };
 use althar_words::words;
@@ -24,6 +24,8 @@ use crate::{
 #[derive(IntoElement)]
 pub struct SettingList {
     children: Vec<Kid>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -38,6 +40,7 @@ impl SettingList {
     pub fn new() -> SettingList {
         SettingList {
             children: Vec::new(),
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -47,6 +50,12 @@ impl SettingList {
     /// Adds a setting that is several rows, each a row of this list ([`SettingRows`]).
     pub fn rows(mut self, rows: impl SettingRows) -> SettingList {
         self.children.push(Kid::Rows(Box::new(rows)));
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.panel}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SettingList {
+        self.classes.push((module, class));
         self
     }
 
@@ -105,11 +114,14 @@ impl Styled for SettingList {
 impl RenderOnce for SettingList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let page = in_settings_page();
-        let list = match page {
+        let mut list = match page {
             true => el(&PARTS, "rows"),
             false => el(&STYLES, "list"),
         }
         .refine(&self.style);
+        for (module, class) in self.classes {
+            list = list.class(module, class);
+        }
         Kid::into(self.children, list, page, window, cx)
     }
 }
