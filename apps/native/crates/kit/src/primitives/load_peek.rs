@@ -181,6 +181,10 @@ fn trace(points: Vec<LoadPoint>, slots: usize, view: f32, cx: &App) -> gpui_kit:
 }
 
 /// A figure, with its bar, and Althar's part under it where it has one.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a row's parts, each a different thing the web's row takes"
+)]
 fn figure_row(
     id: ElementId,
     name: &str,
@@ -551,7 +555,7 @@ fn share(
     centre_mark: bool,
     words: AnyElement,
     end: AnyElement,
-    open: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    open: Option<super::handlers::Then>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

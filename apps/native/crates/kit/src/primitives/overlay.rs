@@ -576,6 +576,9 @@ fn scaled_rect(placed: Placed, scale: f32) -> Bounds<Pixels> {
 /// A handler of what the pointer or a key does to what opens an overlay.
 pub type OnEvent<Event> = Rc<dyn Fn(&Event, &mut Window, &mut App)>;
 
+/// A flag kept across frames and read where it is set.
+type Flag = Rc<Cell<bool>>;
+
 /// What opens an overlay, as drawn: its child as it is, laid out as it would be without it (no box of its own, as
 /// Radix's `asChild` puts the trigger's handlers on the child itself), its border box kept in `anchor` as it is laid
 /// out, for the overlay it opens to be placed beside in the same frame, and the pointer and keys on it heard.
@@ -703,13 +706,11 @@ impl Element for Trigger {
     ) -> Hitbox {
         if let Some(id) = id.filter(|_| !self.kept) {
             let fresh = (self.hovered.clone(), self.pressed.clone());
-            let (hovered, pressed) = window.with_element_state(
-                id,
-                |kept: Option<(Rc<Cell<bool>>, Rc<Cell<bool>>)>, _| {
+            let (hovered, pressed) =
+                window.with_element_state(id, |kept: Option<(Flag, Flag)>, _| {
                     let kept = kept.unwrap_or(fresh);
                     (kept.clone(), kept)
-                },
-            );
+                });
             self.hovered = hovered;
             self.pressed = pressed;
         }

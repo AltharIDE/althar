@@ -174,7 +174,7 @@ pub const FOCUS_OFFSET: f32 = tokens::root::FOCUS_RING_OFFSET;
 /// A colour as CSS interpolates one between two: in sRGB, its channels premultiplied by its alpha, so a fade to
 /// transparent keeps its hue.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Premultiplied([f32; 4]);
+pub(crate) struct Premultiplied(pub(crate) [f32; 4]);
 
 impl From<Hsla> for Premultiplied {
     fn from(colour: Hsla) -> Premultiplied {
