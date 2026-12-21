@@ -15,7 +15,7 @@ use althar_kit::{
     foundations::{BrandChip, Icon, IconName, brands::Brand},
     observe::ObservePart as _,
     primitives::{
-        Align, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener, Popover,
+        Align, EscapeKey, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener, Popover,
         Pressable, Provide, VisuallyHidden, provided,
     },
 };
@@ -58,6 +58,25 @@ impl Opening {
     }
 }
 
+/// Focus to `focus` where it went with what was open (the web's `focusLost`): at once where nothing has it, and
+/// otherwise once this frame is drawn, where what has it wasn't drawn in it. What was pressed to get here still has
+/// the focus while the frame that leaves it out is made.
+fn focus_where_lost(focus: &gpui_kit::FocusHandle, window: &mut Window, cx: &mut App) {
+    if window.focused(cx).is_none() {
+        focus.focus(window, cx);
+        return;
+    }
+    let focus = focus.clone();
+    window.on_next_frame(move |window, cx| {
+        if window
+            .focused(cx)
+            .is_none_or(|focused| !focused.is_rendered(window))
+        {
+            focus.focus(window, cx);
+        }
+    });
+}
+
 /// What opens a page remembers that it did ([`Opening::mark`]), and has the focus again as it comes back, when the
 /// person steps back to all of them and focus went with what was open.
 fn remembered(
@@ -71,9 +90,8 @@ fn remembered(
     let focus = focus_handle(id, window, cx);
     if let Some(opened) = &opened
         && opened.take(title)
-        && window.focused(cx).is_none()
     {
-        focus.focus(window, cx);
+        focus_where_lost(&focus, window, cx);
     }
     let title = title.clone();
     let press = on_click.map(|on_click| -> Press {
@@ -129,6 +147,26 @@ impl ControlCenter {
         on: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> ControlCenter {
         self.popover = self.popover.on_open_change(on);
+        self
+    }
+
+    /// Something in it is under way: a press outside doesn't close it. Escape still does, through
+    /// [`ControlCenter::on_escape_key_down`].
+    pub fn holding(mut self, holding: bool) -> ControlCenter {
+        if holding {
+            self.popover = self
+                .popover
+                .on_interact_outside(|outside, _, _| outside.prevent_default());
+        }
+        self
+    }
+
+    /// Escape, before it closes: prevent the default to step back out of an opened module instead.
+    pub fn on_escape_key_down(
+        mut self,
+        on: impl Fn(&mut EscapeKey, &mut Window, &mut App) + 'static,
+    ) -> ControlCenter {
+        self.popover = self.popover.on_escape_key_down(on);
         self
     }
 }
@@ -846,6 +884,7 @@ pub struct ControlDetail {
     aside: Option<AnyElement>,
     beside: Option<AnyElement>,
     on_back: Option<Press>,
+    back: Option<SharedString>,
     level: HeadingLevel,
     children: Vec<AnyElement>,
     style: StyleRefinement,
@@ -859,6 +898,7 @@ impl ControlDetail {
             aside: None,
             beside: None,
             on_back: None,
+            back: None,
             level: HeadingLevel::H2,
             children: Vec::new(),
             style: StyleRefinement::default(),
@@ -882,6 +922,12 @@ impl ControlDetail {
         on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> ControlDetail {
         self.on_back = Some(Rc::new(on));
+        self
+    }
+
+    /// What Back says where it goes back to something other than all the settings (`text.back`).
+    pub fn back(mut self, back: impl Into<SharedString>) -> ControlDetail {
+        self.back = Some(back.into());
         self
     }
 
@@ -912,14 +958,13 @@ impl RenderOnce for ControlDetail {
         let opened = window.use_keyed_state(sub(&id, "opened"), cx, |_, _| false);
         if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);
-            if window.focused(cx).is_none() {
-                title_focus.focus(window, cx);
-            }
+            focus_where_lost(&title_focus, window, cx);
         }
         let mut back = IconButton::new(
             sub(&id, "back"),
             IconName::Chevron,
-            words().kit.setup.control_detail.back,
+            self.back
+                .unwrap_or_else(|| words().kit.setup.control_detail.back.into()),
         )
         .size(IconButtonSize::Small);
         if let Some(on_back) = self.on_back {
