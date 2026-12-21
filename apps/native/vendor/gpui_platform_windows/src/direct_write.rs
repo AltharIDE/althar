@@ -79,7 +79,9 @@ struct FontInfo {
     letter_spacing: Pixels,
 }
 
-pub(crate) struct DirectWriteTextSystem {
+/// DirectWrite's text system, which the platform makes; made alone where text is shaped without a platform, as
+/// tests do.
+pub struct DirectWriteTextSystem {
     components: DirectWriteComponents,
     state: RwLock<DirectWriteState>,
 }
@@ -118,7 +120,8 @@ struct DirectWriteState {
 }
 
 impl DirectWriteTextSystem {
-    pub(crate) fn new() -> Result<Self> {
+    /// DirectWrite's shared factory and the system's fonts.
+    pub fn new() -> Result<Self> {
         let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
         // The `IDWriteInMemoryFontFileLoader` here is supported starting from
         // Windows 10 Creators Update, which consequently requires the entire

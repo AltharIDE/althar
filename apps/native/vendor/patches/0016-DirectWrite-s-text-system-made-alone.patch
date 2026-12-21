@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 15:34:58 +0000
+Subject: [PATCH] DirectWrite's text system made alone
+
+Exported, as gpui_platform_apple exports CoreText's, for text shaped
+without a platform: a headless Windows platform has no real text system,
+and tests that hold text to Chromium's need DirectWrite's.
+---
+ gpui_platform_windows/src/direct_write.rs          | 7 +++++--
+ gpui_platform_windows/src/gpui_platform_windows.rs | 1 +
+ 2 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
+index 9d70d54..aa584c7 100644
+--- a/gpui_platform_windows/src/direct_write.rs
++++ b/gpui_platform_windows/src/direct_write.rs
+@@ -79,7 +79,9 @@ struct FontInfo {
+     letter_spacing: Pixels,
+ }
+ 
+-pub(crate) struct DirectWriteTextSystem {
++/// DirectWrite's text system, which the platform makes; made alone where text is shaped without a platform, as
++/// tests do.
++pub struct DirectWriteTextSystem {
+     components: DirectWriteComponents,
+     state: RwLock<DirectWriteState>,
+ }
+@@ -118,7 +120,8 @@ struct DirectWriteState {
+ }
+ 
+ impl DirectWriteTextSystem {
+-    pub(crate) fn new() -> Result<Self> {
++    /// DirectWrite's shared factory and the system's fonts.
++    pub fn new() -> Result<Self> {
+         let factory: IDWriteFactory5 = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+         // The `IDWriteInMemoryFontFileLoader` here is supported starting from
+         // Windows 10 Creators Update, which consequently requires the entire
+diff --git a/gpui_platform_windows/src/gpui_platform_windows.rs b/gpui_platform_windows/src/gpui_platform_windows.rs
+index 95dc1fb..ada3710 100644
+--- a/gpui_platform_windows/src/gpui_platform_windows.rs
++++ b/gpui_platform_windows/src/gpui_platform_windows.rs
+@@ -33,6 +33,7 @@ pub(crate) use vsync::*;
+ pub(crate) use window::*;
+ pub(crate) use wrapper::*;
+ 
++pub use direct_write::DirectWriteTextSystem;
+ pub use platform::WindowsPlatform;
+ 
+ pub(crate) use windows::Win32::Foundation::HWND;

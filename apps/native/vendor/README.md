@@ -105,6 +105,12 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 14. **DirectWrite sets letter-spacing** (`gpui_platform_windows`). The crate didn't build against patch 1's `Font`;
    now its letter-spacing is part of the font's identity and added to every cluster's advance, as on Linux. Variable
    weights at their exact `wght` aren't drawn yet: they need axis values on the text format and its layout's runs.
+15. **An editor's description and read-only** (`gpui`, `gpui-base`). Elements gain `aria_readonly`, AccessKit's
+   read-only flag; `InputAccessibility` gains a description (read after the editor's name, role and value) and
+   read-only, which an editor made read-only exposes anyway. The composer needs both.
+16. **DirectWrite's text system made alone** (`gpui_platform_windows`). Exported, as CoreText's is, for text shaped
+   without a platform: Windows' headless platform has no real text system, and the kit's tests that hold text to
+   Chromium's need one.
 
 ### What the patches don't do yet
 

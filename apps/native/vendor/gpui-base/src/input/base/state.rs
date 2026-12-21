@@ -674,6 +674,8 @@ pub struct InputAccessibility {
     accessibility_id: Option<SharedString>,
     expanded: Option<bool>,
     value_exposed: bool,
+    description: Option<SharedString>,
+    read_only: bool,
 }
 
 impl InputAccessibility {
@@ -685,7 +687,31 @@ impl InputAccessibility {
             accessibility_id: None,
             expanded: None,
             value_exposed: true,
+            description: None,
+            read_only: false,
         }
+    }
+
+    /// What assistive technology reads after the editor's name, role and value: a hint, such as what the composer
+    /// sends to.
+    pub fn with_description(mut self, description: Option<SharedString>) -> Self {
+        self.description = description;
+        self
+    }
+
+    /// Exposes the editor as read-only (`aria-readonly`), as one whose words can be read and selected but not changed
+    /// is, though the editor itself takes input. An editor made read-only (`InputState::set_readonly`) says so anyway.
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    pub fn description(&self) -> Option<&SharedString> {
+        self.description.as_ref()
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn with_label(mut self, label: Option<SharedString>) -> Self {
@@ -6219,6 +6245,12 @@ impl<M: InputModeKind> InputBaseState<M> {
                     .when_some(accessibility.expanded, |this, expanded| {
                         this.aria_expanded(expanded)
                     })
+                    .when_some(accessibility.description.clone(), |this, description| {
+                        this.aria_description(description)
+                    })
+                    .when(accessibility.read_only || self.readonly, |this| {
+                        this.aria_readonly(true)
+                    })
                     .when_some(exposed_text, |this, text| this.aria_value(text))
                     .when_some(text_runs, |this, runs| {
                         this.a11y_synthetic_children(move |builder| runs.push(builder))
@@ -6477,6 +6509,38 @@ mod tests {
             });
         });
         assert_eq!(state.read_with(cx, |state, _| state.value()), "masked🦀");
+    }
+
+    #[gpui::test]
+    fn accessibility_projects_a_description_and_read_only(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (state, cx) =
+            cx.add_window_view(|window, cx| crate::input::InputState::new(window, cx));
+        for (read_only, readonly_state, exposed) in [
+            (false, false, None),
+            (true, false, Some(true)),
+            (false, true, Some(true)),
+        ] {
+            cx.update(|window, cx| {
+                state.update(cx, |state, cx| {
+                    state.set_accessibility(
+                        InputAccessibility::new(Some(gpui::Role::MultilineTextInput))
+                            .with_label(Some("Message".into()))
+                            .with_description(Some("Sends to the lead".into()))
+                            .with_read_only(read_only),
+                    );
+                    state.readonly = readonly_state;
+                    cx.notify();
+                });
+                window.draw(cx).clear(cx);
+                let editor = crate::test_support::snapshots(window)
+                    .into_iter()
+                    .find(|node| node.role() == Some(gpui::Role::MultilineTextInput))
+                    .expect("an editor node");
+                assert_eq!(editor.description(), Some("Sends to the lead"));
+                assert_eq!(editor.read_only(), exposed);
+            });
+        }
     }
 
     #[gpui::test]
