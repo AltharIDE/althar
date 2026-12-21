@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -87,6 +87,10 @@ struct Inner {
     next: AtomicU32,
     /// Counts helpers started, so a late end of one isn't taken for the next's.
     started: AtomicU64,
+    /// Whether the helper running said it was ready.
+    ready: AtomicBool,
+    /// A helper that ended before it was ready on the session's own platform: the next starts headless.
+    headless: AtomicBool,
 }
 
 /// The app's web content, shared by every window.
@@ -114,6 +118,8 @@ impl Web {
                 pages: Mutex::new(HashMap::new()),
                 next: AtomicU32::new(1),
                 started: AtomicU64::new(0),
+                ready: AtomicBool::new(false),
+                headless: AtomicBool::new(false),
             }),
         }
     }
@@ -164,6 +170,11 @@ impl Web {
     /// Whether the helper is running, for tests and the memory budget.
     pub fn running(&self) -> bool {
         locked(&self.inner.process).is_some()
+    }
+
+    /// Whether the next helper starts on Chromium's headless platform, the session's own having failed to start.
+    pub fn headless(&self) -> bool {
+        self.inner.headless.load(Ordering::SeqCst)
     }
 
     /// The helper's process id, while it runs.
@@ -264,7 +275,9 @@ impl Web {
             program: self.inner.program.clone(),
             cef,
             cache: self.inner.cache.clone(),
+            headless: self.inner.headless.load(Ordering::SeqCst),
         };
+        self.inner.ready.store(false, Ordering::SeqCst);
         let which = self.inner.started.fetch_add(1, Ordering::SeqCst) + 1;
         let heard: Weak<Inner> = Arc::downgrade(&self.inner);
         let ended: Weak<Inner> = Arc::downgrade(&self.inner);
@@ -324,6 +337,11 @@ impl Web {
         }
         locked(&self.inner.process).take();
         locked(&self.inner.life).gone();
+        // Gone before it was ready: on Linux, the session's own platform (its display) may not have started; the next
+        // helper starts headless, with a clipboard of its own, rather than not at all.
+        if !self.inner.ready.load(Ordering::SeqCst) && cfg!(target_os = "linux") {
+            self.inner.headless.store(true, Ordering::SeqCst);
+        }
         let pages: Vec<(PageId, Page)> = locked(&self.inner.pages).drain().collect();
         for (_, page) in pages {
             page.frames.remove();
@@ -334,7 +352,10 @@ impl Web {
 
     fn heard(&self, line: FromHelper) {
         let page_id = match &line {
-            FromHelper::Ready { .. } => return,
+            FromHelper::Ready { .. } => {
+                self.inner.ready.store(true, Ordering::SeqCst);
+                return;
+            }
             FromHelper::Painted { page, .. }
             | FromHelper::Address { page, .. }
             | FromHelper::Title { page, .. }
@@ -570,6 +591,43 @@ mod tests {
         ));
         assert_eq!(web.pages(), 0);
         assert!(!web.running());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_ends_before_it_is_ready_is_started_headless_next() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let helper = dir.path().join("helper");
+        std::fs::write(&helper, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let web = Web::new(
+            helper,
+            dir.path().into(),
+            format!("headless-{}", std::process::id()),
+        );
+        web.set_cef(dir.path().into());
+        let opening = Opening {
+            url: "about:blank".into(),
+            width: 10,
+            height: 10,
+            scale: 1.0,
+            purpose: Purpose::Beside,
+            profile: None,
+            listening: vec![],
+            allowed: vec![],
+        };
+        let (tell, heard) = mpsc::channel();
+        web.open(opening, move |event| {
+            let _ = tell.send(event);
+        })
+        .unwrap();
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(10)).unwrap(),
+            PageEvent::Gone
+        );
+        assert!(!web.running());
+        assert_eq!(web.headless(), cfg!(target_os = "linux"));
     }
 
     #[test]
