@@ -686,6 +686,31 @@ mod tests {
         assert_eq!(&*css.vars[0].0, "--mark");
     }
 
+    /// A background of a colour the tokens mix (`--live-step`, `color-mix()` there) is said to be mixed, so a change
+    /// to it eases in Oklab; one of a legacy colour (`--ink-fill`) isn't.
+    #[test]
+    fn says_which_backgrounds_are_mixed_colours() {
+        static TRACK: Module = Module::new("primitives/StepTrack/StepTrack.module.css");
+        let media = light();
+        let bar_of = |step: &'static str| {
+            let mut tree = Tree::default();
+            let root = tree.add(None, root());
+            let (_, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+            let track = tree.add(Some(root), node("ol", &TRACK, &["track"]));
+            let (_, vars) = resolve(&tree, track, None, &vars, &media, false);
+            let item = tree.add(Some(track), node("li", &TRACK, &[step]));
+            let (_, vars) = resolve(&tree, item, None, &vars, &media, false);
+            let bar = tree.add(Some(item), Node::new("i"));
+            resolve(&tree, bar, None, &vars, &media, false).0
+        };
+        let now = bar_of("now");
+        assert_eq!(background(&now), colour(media.theme.live_step));
+        assert!(now.background_mixed);
+        let done = bar_of("done");
+        assert_eq!(background(&done), colour(media.theme.ink_fill));
+        assert!(!done.background_mixed);
+    }
+
     #[test]
     fn resolves_states_by_specificity_and_order() {
         let media = light();
