@@ -10,6 +10,7 @@ description = "A web page drawn in a GPUI window: the helper's frames painted as
 [dependencies]
 althar-tokens = { path = "../tokens" }
 althar-web = { path = "../web" }
+althar-words = { path = "../words" }
 async-channel = "=2.5.0"
 gpui-kit.workspace = true
 image = { version = "=0.25.10", default-features = false }

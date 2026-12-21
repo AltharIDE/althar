@@ -42,6 +42,8 @@ struct Standing {
     /// Bumped each time a load ends, so a call can wait for the one it started.
     loads: u64,
     failed: Option<String>,
+    /// The dialog the page shows: its kind and words.
+    dialog: Option<(String, String)>,
 }
 
 struct Held {
@@ -175,12 +177,24 @@ impl Beside {
         let held = locked(&self.pages)
             .get(&owner.id)
             .map(|held| (held.page, held.standing.clone(), held.logs.clone()));
+        // A dialog holds everything in the page until it is answered.
+        let dialog = held
+            .as_ref()
+            .and_then(|(_, standing, _)| locked(standing).dialog.clone());
+        if let (Some((kind, words)), false) = (
+            &dialog,
+            matches!(call, PageCall::State | PageCall::Dialog { .. }),
+        ) {
+            return Err(format!(
+                "The page shows a {kind} (“{words}”), which holds everything in it until it is answered: page_dialog answers it."
+            ));
+        }
         match (call, held) {
             (PageCall::State, None) => Self::said(nothing_open(whose(owner))),
             (PageCall::State, Some((_, standing, _))) => {
                 let standing = locked(&standing);
                 Self::said(format!(
-                    "Open at {}{}{}.",
+                    "Open at {}{}{}{}.",
                     standing.url,
                     if standing.title.is_empty() {
                         String::new()
@@ -191,6 +205,10 @@ impl Beside {
                         ", still loading"
                     } else {
                         ""
+                    },
+                    match &standing.dialog {
+                        Some((kind, words)) => format!(", showing a {kind}: “{words}”"),
+                        None => String::new(),
                     },
                 ))
             }
@@ -208,6 +226,24 @@ impl Beside {
                 self.loaded(page, &standing, None)
             }
             (_, None) => Err(nothing_open(whose(owner))),
+            (PageCall::Dialog { accept, text }, Some((page, standing, _))) => {
+                if locked(&standing).dialog.take().is_none() {
+                    return Err("No dialog is showing.".into());
+                }
+                self.web.send(ToHelper::Answer {
+                    page,
+                    accept: *accept,
+                    text: text.clone(),
+                });
+                Self::said(
+                    if *accept {
+                        "Accepted the dialog."
+                    } else {
+                        "Dismissed the dialog."
+                    }
+                    .into(),
+                )
+            }
             (PageCall::Move { r#move }, Some((page, standing, _))) => {
                 let before = locked(&standing).loads;
                 let to = match r#move {
@@ -308,6 +344,12 @@ impl Beside {
                         }
                         PageEvent::Said(FromHelper::Title { title, .. }) => {
                             locked(&keep).title = title.clone()
+                        }
+                        PageEvent::Said(FromHelper::Dialog { kind, message, .. }) => {
+                            locked(&keep).dialog = Some((kind.clone(), message.clone()));
+                        }
+                        PageEvent::Said(FromHelper::DialogClosed { .. }) => {
+                            locked(&keep).dialog = None
                         }
                         PageEvent::Said(FromHelper::Failed { words, url, .. }) => {
                             locked(&keep).failed = Some(format!("{url} didn’t load: {words}"));

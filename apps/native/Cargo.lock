@@ -575,6 +575,7 @@ version = "0.0.0"
 dependencies = [
  "althar-tokens",
  "althar-web",
+ "althar-words",
  "async-channel",
  "gpui-kit",
  "image",

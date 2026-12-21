@@ -388,22 +388,8 @@ impl<'a, C: Cdp> Agent<'a, C> {
                     other => other.to_string(),
                 })
             }
-            PageCall::Dialog { accept, text } => {
-                let mut params = json!({ "accept": accept });
-                if let Some(text) = text {
-                    params["promptText"] = json!(text);
-                }
-                self.cdp("Page.handleJavaScriptDialog", params)?;
-                said(
-                    if *accept {
-                        "Accepted the dialog."
-                    } else {
-                        "Dismissed the dialog."
-                    }
-                    .into(),
-                )
-            }
             PageCall::State
+            | PageCall::Dialog { .. }
             | PageCall::Open { .. }
             | PageCall::Move { .. }
             | PageCall::Viewport { .. }

@@ -79,7 +79,14 @@ pub struct Shared {
     /// For a shot, the only origins its frames may be at.
     pub allowed: Vec<String>,
     pub view: Mutex<View>,
+    /// The dialog the page shows, held until it is answered.
+    pub dialog: Mutex<Option<Held<JsdialogCallback>>>,
 }
+
+/// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
+pub struct Held<T>(pub T);
+// SAFETY: CEF's ref-counted callbacks are thread-safe; one is only called, never shared mutably.
+unsafe impl<T> Send for Held<T> {}
 
 impl Shared {
     fn view(&self) -> std::sync::MutexGuard<'_, View> {
@@ -347,6 +354,72 @@ wrap_life_span_handler! {
     }
 }
 
+wrap_jsdialog_handler! {
+    struct PageDialogs {
+        shared: Arc<Shared>,
+    }
+
+    impl JsdialogHandler {
+        #[allow(clippy::too_many_arguments)]
+        fn on_jsdialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _origin_url: Option<&CefString>,
+            dialog_type: JsdialogType,
+            message_text: Option<&CefString>,
+            default_prompt_text: Option<&CefString>,
+            callback: Option<&mut JsdialogCallback>,
+            _suppress_message: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            // Windowless, CEF has no dialog of its own to show and dismisses it at once: held here instead until the
+            // person answers it in the window or an agent does (`page_dialog`, over DevTools as Electron's did).
+            let Some(callback) = callback else { return 0 };
+            let raw = dialog_type.get_raw();
+            let kind = if raw == JsdialogType::CONFIRM.get_raw() {
+                "confirm"
+            } else if raw == JsdialogType::PROMPT.get_raw() {
+                "prompt"
+            } else {
+                "alert"
+            };
+            *self.shared.dialog.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(Held(callback.clone()));
+            say(&FromHelper::Dialog {
+                page: self.shared.page,
+                kind: kind.into(),
+                message: string(message_text),
+                default: string(default_prompt_text),
+            });
+            1
+        }
+
+        fn on_before_unload_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            _message_text: Option<&CefString>,
+            _is_reload: ::std::os::raw::c_int,
+            callback: Option<&mut JsdialogCallback>,
+        ) -> ::std::os::raw::c_int {
+            // A leave-page dialog never shows: the page is left, as Electron's pages left it.
+            if let Some(callback) = callback {
+                callback.cont(1, None);
+            }
+            1
+        }
+
+        fn on_reset_dialog_state(&self, _browser: Option<&mut Browser>) {
+            if self.shared.dialog.lock().unwrap_or_else(|poison| poison.into_inner()).take().is_some() {
+                say(&FromHelper::DialogClosed { page: self.shared.page });
+            }
+        }
+
+        fn on_dialog_closed(&self, _browser: Option<&mut Browser>) {
+            if self.shared.dialog.lock().unwrap_or_else(|poison| poison.into_inner()).take().is_some() {
+                say(&FromHelper::DialogClosed { page: self.shared.page });
+            }
+        }
+    }
+}
+
 wrap_client! {
     struct PageClient {
         shared: Arc<Shared>,
@@ -367,6 +440,10 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(PageLife::new(self.shared.clone()))
+        }
+
+        fn jsdialog_handler(&self) -> Option<JsdialogHandler> {
+            Some(PageDialogs::new(self.shared.clone()))
         }
 
         fn request_handler(&self) -> Option<RequestHandler> {

@@ -351,6 +351,8 @@ impl Web {
             | FromHelper::Request { page, .. }
             | FromHelper::Refused { page, .. }
             | FromHelper::Caret { page, .. }
+            | FromHelper::Dialog { page, .. }
+            | FromHelper::DialogClosed { page }
             | FromHelper::Outside { page, .. }
             | FromHelper::Closed { page }
             | FromHelper::Crashed { page, .. } => *page,

@@ -2197,6 +2197,11 @@ pub(crate) const KIT: Kit = Kit {
             cancel: "Cancel",
             remove: "Remove",
         },
+        page_dialog: PageDialogText {
+            label: crate::generated::en::kit::browser::page_dialog_label,
+            ok: "OK",
+            cancel: "Cancel",
+        },
     },
     files: KitFiles {
         file_viewer: FileViewerText {
@@ -4742,6 +4747,11 @@ pub(crate) mod browser {
     /// `kit.browser.commentBox.label`
     pub(crate) fn comment_box_label(element: &str) -> String {
         format!("Comment on {}", element)
+    }
+
+    /// `kit.browser.pageDialog.label`
+    pub(crate) fn page_dialog_label(kind: &str) -> String {
+        String::from((if kind == "alert" { "The page says" } else { if kind == "confirm" { "The page asks" } else { "The page asks for words" } }))
     }
 
     /// `kit.browser.pagePanel.sessionKept`

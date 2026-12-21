@@ -18,12 +18,14 @@ use althar_tokens::{Rgba as TokenRgba, Theme};
 use althar_web::install::{Installer, State};
 use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
 use althar_web::web::{Opening, PageEvent, Web};
+use althar_words::words;
 use gpui_kit::{
     App, Bounds, Context, Corners, CursorStyle, ElementInputHandler, EntityInputHandler,
     FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, RenderImage, Rgba, ScrollDelta, ScrollEvent, SharedString, Styled, Task,
-    UTF16Selection, Window, canvas, div, px,
+    Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
+    px,
 };
 
 /// How the page stands, as its bar shows it.
@@ -54,6 +56,8 @@ pub struct PageView {
     caret: Option<Bounds<Pixels>>,
     /// The pointer the page asks for over itself.
     cursor: CursorStyle,
+    /// The dialog the page shows, until it is answered: its kind, words and a prompt's own answer.
+    dialog: Option<(String, String, String)>,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -116,6 +120,7 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
+            dialog: None,
             standing,
             frame: None,
             stale: Vec::new(),
@@ -156,6 +161,7 @@ impl PageView {
             marked: None,
             caret: None,
             cursor: CursorStyle::Arrow,
+            dialog: None,
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -210,6 +216,25 @@ impl PageView {
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The dialog the page shows: its kind and words.
+    pub fn dialog(&self) -> Option<(&str, &str)> {
+        self.dialog
+            .as_ref()
+            .map(|(kind, message, _)| (kind.as_str(), message.as_str()))
+    }
+
+    /// Answers the dialog the page shows: OK, with a prompt's own answer, or Cancel.
+    pub fn answer(&mut self, accept: bool, cx: &mut Context<Self>) {
+        if let (Some((_, _, default)), Some(page)) = (self.dialog.take(), self.page) {
+            self.web.send(ToHelper::Answer {
+                page,
+                accept,
+                text: accept.then_some(default),
+            });
+            cx.notify();
+        }
     }
 
     pub fn title(&self) -> &str {
@@ -269,6 +294,28 @@ impl PageView {
                         self.loading = loading;
                     }
                     FromHelper::Title { title, .. } => self.title = title,
+                    FromHelper::Dialog {
+                        kind,
+                        message,
+                        default,
+                        ..
+                    } => self.dialog = Some((kind, message, default)),
+                    FromHelper::DialogClosed { .. } => self.dialog = None,
+                    FromHelper::Cursor { cursor, .. } => {
+                        self.cursor = match cursor.as_str() {
+                            "pointer" => CursorStyle::PointingHand,
+                            "text" => CursorStyle::IBeam,
+                            "crosshair" => CursorStyle::Crosshair,
+                            _ => CursorStyle::Arrow,
+                        };
+                    }
+                    // A sign-in, or a canvas's link to the web: the person's own browser opens it.
+                    FromHelper::Outside { url, .. } | FromHelper::Popup { url, .. }
+                        if url.starts_with("https://") || url.starts_with("http://") =>
+                    {
+                        cx.open_url(&url);
+                        return;
+                    }
                     FromHelper::Caret {
                         x,
                         y,
@@ -529,6 +576,58 @@ impl Render for PageView {
         for old in self.stale.drain(..) {
             cx.drop_image(old, Some(window));
         }
+        // A dialog the page shows, over it, until the person or an agent answers it.
+        let dialog = self.dialog.as_ref().map(|(kind, message, _)| {
+            let words = &words().kit.browser.page_dialog;
+            let button =
+                |id: &'static str, label: &'static str, accept: bool, cx: &mut Context<Self>| {
+                    div()
+                        .id(id)
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .px(px(12.))
+                        .py(px(4.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(colour(theme.line_2))
+                        .bg(colour(if accept { theme.ink_fill } else { theme.paper }))
+                        .text_color(colour(if accept { theme.on_ink } else { theme.t_1 }))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.answer(accept, cx)))
+                        .test_support()
+                };
+            let cancel =
+                (kind != "alert").then(|| button("page-dialog-cancel", words.cancel, false, cx));
+            div()
+                .id("page-dialog")
+                .role(Role::AlertDialog)
+                .aria_label(SharedString::from(words.label(kind)))
+                .absolute()
+                .top(px(16.))
+                .left(px(16.))
+                .right(px(16.))
+                .p(px(12.))
+                .rounded(px(6.))
+                .bg(colour(theme.paper))
+                .border_1()
+                .border_color(colour(theme.line_2))
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .text_size(px(13.))
+                .text_color(colour(theme.t_1))
+                .child(SharedString::from(message.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_end()
+                        .gap(px(8.))
+                        .children(cancel)
+                        .child(button("page-dialog-ok", words.ok, true, cx)),
+                )
+        });
         let entity = cx.entity().downgrade();
         let input = cx.entity();
         let focus = self.focus.clone();
@@ -601,6 +700,7 @@ impl Render for PageView {
                 div()
                     .id("page")
                     .flex_1()
+                    .relative()
                     .overflow_hidden()
                     .bg(gpui_kit::white())
                     .track_focus(&self.focus)
@@ -714,7 +814,8 @@ impl Render for PageView {
                             keys::flags(&stroke.modifiers),
                         );
                     }))
-                    .child(surface),
+                    .child(surface)
+                    .children(dialog),
             )
     }
 }
