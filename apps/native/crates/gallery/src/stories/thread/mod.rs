@@ -36,6 +36,10 @@ mod sub_agents;
 mod system_line;
 mod task_face;
 mod terminal;
+#[allow(
+    clippy::module_inception,
+    reason = "each component's stories are a module named after it, Thread's too"
+)]
 mod thread;
 mod thread_navigator;
 mod thread_skeleton;

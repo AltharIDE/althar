@@ -45,7 +45,9 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         });
         match (node.text(), tag) {
             (Some(text), _) => made.push(Piece::Text(text)),
-            (None, Some(tag)) => made.push(Piece::Part(El::new().tag(tag).text(says(&node)))),
+            (None, Some(tag)) => {
+                made.push(Piece::Part(Box::new(El::new().tag(tag).text(says(&node)))))
+            }
             _ => made.extend(pieces(vec![node], window, cx)),
         }
     }

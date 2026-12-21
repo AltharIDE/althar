@@ -15,5 +15,6 @@ pub mod finding_note;
 pub mod inked;
 pub mod lightbox;
 pub mod markdown;
+pub mod save_picture;
 pub mod shell;
 pub mod table;

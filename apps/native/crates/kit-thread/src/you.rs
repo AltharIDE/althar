@@ -1,7 +1,7 @@
 //! `thread/You`: what you said: a short bubble on the right, with the links you pasted unfurled in it, and above it
 //! what you sent with it.
 //!
-//! An image's Download over its chip is the reading parts' `SavePicture`, which `althar-kit-reads` doesn't yet give
+//! An image's Download over its chip is the reading parts' `SavePicture`, which `althar-kit-reads` gives
 //! as a part of its own: until it does, a chip offers none.
 
 use std::rc::Rc;
@@ -20,6 +20,7 @@ use althar_kit::{
 };
 use althar_kit_reads::{
     lightbox::{natural_size, svg_of},
+    save_picture::SavePicture,
     shell::{ImageRef, thread_shell},
 };
 use althar_words::words;
@@ -324,7 +325,8 @@ impl RenderOnce for Chip {
                         .child(el(&STYLES, "name").tag("span").text(a.name.clone()))
                 };
                 let held = el(&STYLES, "held").tag("span");
-                match shell.open_image.clone() {
+                let save = SavePicture::new((id.clone(), "save"), a.image()).into_el(window, cx);
+                let held = match shell.open_image.clone() {
                     Some(open) => {
                         let label: SharedString = t.view(&a.name).into();
                         let forced = forced::take(Kind::new("button").attr("aria-label", &label));
@@ -358,6 +360,10 @@ impl RenderOnce for Chip {
                                 .aria_label(a.alt.clone().unwrap_or(a.name.clone())))
                             .observed(),
                     )),
+                };
+                match save {
+                    Some(save) => held.child(save),
+                    None => held,
                 }
             }
             AttachmentKind::File | AttachmentKind::Folder | AttachmentKind::Paste => {

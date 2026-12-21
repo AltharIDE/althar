@@ -4,8 +4,7 @@
 //! and `WorkShots`, what stands among the steps.
 //!
 //! The chevron turns a quarter as it opens, over `--fold`, on the web; the engine draws no turn, so here it is the
-//! icon's own picture, pointing along or down. `WorkShots` leaves out each picture's Download (`SavePicture`), which
-//! `althar-kit-reads` doesn't give as a part of its own yet. `aria-busy` on the line's button isn't a state a
+//! icon's own picture, pointing along or down. `aria-busy` on the line's button isn't a state a
 //! screen reader gets from the web's, so it is set only where the line is no button.
 
 use std::rc::Rc;
@@ -25,6 +24,7 @@ use althar_kit::{
 use althar_kit_reads::{
     lightbox::ImageView,
     markdown::Markdown,
+    save_picture::SavePicture,
     shell::{ImageRef, thread_shell},
 };
 use althar_words::words;
@@ -341,7 +341,15 @@ impl IntoEl for WorkShots {
             let opens = shell.open_image.clone().filter(|_| {
                 shot.image.status != Some(althar_kit_reads::shell::ImageStatus::Failed)
             });
-            shots = shots.child(match opens {
+            let save = SavePicture::new(
+                (
+                    self.id.clone(),
+                    SharedString::from(format!("save-{}", shot.id)),
+                ),
+                shot.image.clone(),
+            )
+            .into_el(window, cx);
+            let held = match opens {
                 Some(open) => {
                     let id: ElementId = (self.id.clone(), shot.id.clone()).into();
                     let label: SharedString = t.view(&shot.image.name).into();
@@ -362,6 +370,10 @@ impl IntoEl for WorkShots {
                     ))
                 }
                 None => held.child(picture(el(&STYLES, "shot").tag("span"))),
+            };
+            shots = shots.child(match save {
+                Some(save) => held.child(save),
+                None => held,
             });
         }
         if images.is_empty() {
@@ -516,6 +528,98 @@ mod window_tests {
                 vec!["before.png".to_owned(), "after.png".to_owned()]
             )]
         );
+    }
+
+    /// The web's `SavePicture.test.tsx`, over a picture the lead looked at: saving at once from the press, Downloaded
+    /// once kept, and back to Download after; why where it wasn't kept, a press trying again; and no Download without
+    /// a save, or on a picture that is lost.
+    #[test]
+    fn a_picture_is_saved_from_its_download_which_says_how_it_goes() {
+        use std::{cell::Cell, rc::Rc, time::Duration};
+
+        use althar_kit_reads::{
+            save_picture::SAID,
+            shell::{ImageStatus, PictureSaved, ThreadShell, ThreadShellProvider},
+        };
+        use althar_words::words;
+
+        use super::WorkShots;
+        use crate::flow_test::{after, click, frame, named};
+
+        // A press and the frame after it, with no time gone by: the save is still under way.
+        fn tap(name: &str, cx: &mut gpui_kit::VisualTestContext) {
+            let at = named(Role::Button, name, cx).expect(name).bounds.center();
+            click(at, cx);
+            frame(cx);
+        }
+
+        let t = words().kit.thread.save_picture;
+        let fails = Rc::new(Cell::new(false));
+        let shell = {
+            let fails = fails.clone();
+            move || ThreadShell {
+                save_picture: Some(Rc::new({
+                    let fails = fails.clone();
+                    move |_, _, cx| {
+                        let fails = fails.get();
+                        cx.spawn(async move |cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(100))
+                                .await;
+                            match fails {
+                                true => PictureSaved::Failed {
+                                    why: "The disk is full.".into(),
+                                },
+                                false => PictureSaved::Saved,
+                            }
+                        })
+                    }
+                })),
+                ..Default::default()
+            }
+        };
+        let mut app = app();
+        let cx = open(&mut app, {
+            let shell = shell.clone();
+            move |_, _| {
+                ThreadShellProvider::new(
+                    shell(),
+                    WorkShots::new("shots", vec![picture("a", "after.png")]),
+                )
+                .into_any_element()
+            }
+        });
+        tap(t.label, cx);
+        assert!(named(Role::Button, t.busy, cx).is_some());
+        after(Duration::from_millis(150), cx);
+        assert!(named(Role::Button, t.saved, cx).is_some());
+        after(SAID, cx);
+        assert!(named(Role::Button, t.label, cx).is_some());
+
+        fails.set(true);
+        tap(t.label, cx);
+        after(Duration::from_millis(150), cx);
+        let failed = t.failed("The disk is full.");
+        assert!(named(Role::Button, &failed, cx).is_some());
+        // A press tries again.
+        fails.set(false);
+        tap(&failed, cx);
+        assert!(named(Role::Button, t.busy, cx).is_some());
+
+        // Not on one that is lost, nor without a save.
+        let mut app = self::app();
+        let cx = open(&mut app, move |_, _| {
+            let mut gone = picture("g", "gone.png");
+            gone.image.status = Some(ImageStatus::Failed);
+            ThreadShellProvider::new(shell(), WorkShots::new("shots", vec![gone]))
+                .into_any_element()
+        });
+        assert!(named(Role::Button, t.label, cx).is_none());
+        let mut app = self::app();
+        let cx = open(&mut app, |_, _| {
+            WorkShots::new("shots", vec![picture("a", "after.png")]).into_any_element()
+        });
+        assert!(named(Role::Button, t.label, cx).is_none());
     }
 
     #[test]

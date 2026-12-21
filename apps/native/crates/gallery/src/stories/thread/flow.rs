@@ -334,7 +334,7 @@ fn link_span(node: &Node) -> Option<El> {
 /// else sits in it as an inline box, or a block.
 pub enum Piece {
     Text(gpui_kit::SharedString),
-    Part(El),
+    Part(Box<El>),
     Inline(Node),
     Block(Node),
 }
@@ -348,14 +348,14 @@ pub fn pieces(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Piece>
                 return Piece::Text(text);
             }
             if let Some(code) = code_span(&node).or_else(|| link_span(&node)) {
-                return Piece::Part(code);
+                return Piece::Part(Box::new(code));
             }
             let make = PARTS
                 .iter()
                 .find(|(module, export, _)| node.is(module, export))
                 .map(|(_, _, make)| *make);
             match (make, node.props()) {
-                (Some(make), Some(props)) => Piece::Part(make(&props, window, cx)),
+                (Some(make), Some(props)) => Piece::Part(Box::new(make(&props, window, cx))),
                 _ => match node.element() {
                     Some(element) if html::inline_level(element, node.scope()) => {
                         Piece::Inline(node)
@@ -372,7 +372,7 @@ pub fn pieces(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Piece>
 pub fn put(el: El, pieces: Vec<Piece>) -> El {
     pieces.into_iter().fold(el, |el, piece| match piece {
         Piece::Text(text) => el.text(text),
-        Piece::Part(part) => el.child(part),
+        Piece::Part(part) => el.child(*part),
         Piece::Inline(node) => el.inline(node),
         Piece::Block(node) => el.element(node),
     })

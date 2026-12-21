@@ -63,7 +63,7 @@ impl RenderOnce for Playing {
                     .into(),
             display: true,
         };
-        let computer = if phase == ComputerPhase::Asking || answered.is_none() {
+        if phase == ComputerPhase::Asking || answered.is_none() {
             ComputerUse::new(
                 (self.id.clone(), "use"),
                 phase,
@@ -80,8 +80,7 @@ impl RenderOnce for Playing {
             .on_take_over(set(ComputerPhase::Paused, None))
             .on_resume(set(ComputerPhase::Active, None))
             .on_stop(set(ComputerPhase::Stopped, None))
-        };
-        computer
+        }
     }
 }
 

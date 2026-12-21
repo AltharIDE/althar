@@ -18,10 +18,10 @@ pub fn register(registry: &mut Registry) {
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let model = props.get::<ModelInfo>("model").unwrap_or_default();
     let mut round = Round::new(props.id(), model).held(held(props.nodes("children"), window, cx));
-    if let Some(signed) = props.at("signed") {
-        if let Some(mark) = signed.node("mark") {
-            round = round.signed(signed.text("voice"), mark);
-        }
+    if let Some(signed) = props.at("signed")
+        && let Some(mark) = signed.node("mark")
+    {
+        round = round.signed(signed.text("voice"), mark);
     }
     if let Some(at) = props.str("at") {
         round = round.at(at.to_owned());

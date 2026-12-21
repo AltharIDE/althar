@@ -121,14 +121,13 @@ fn prompts_of(nodes: &[Node], prompts: &mut Vec<String>) {
     for node in nodes {
         if node.is("src/thread/You/You.tsx", "You") {
             prompts.push(says(node).to_string());
-        } else if node.is("src/thread/Thread/Thread.tsx", "Thread")
+        } else if (node.is("src/thread/Thread/Thread.tsx", "Thread")
             || node
                 .element()
-                .is_some_and(|element| &*element.name == "Fragment")
+                .is_some_and(|element| &*element.name == "Fragment"))
+            && let Some(props) = node.props()
         {
-            if let Some(props) = node.props() {
-                prompts_of(&props.nodes("children"), prompts);
-            }
+            prompts_of(&props.nodes("children"), prompts);
         }
     }
 }
