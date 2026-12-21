@@ -9,6 +9,7 @@ pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
 pub mod external;
+pub mod file_artifact;
 pub mod gallery;
 pub mod merge_line;
 pub mod push_request;
@@ -16,6 +17,8 @@ pub mod question;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
+pub mod run_card;
+pub mod small_change;
 pub mod table_panel;
 
 pub fn register(registry: &mut Registry) {
@@ -31,4 +34,7 @@ pub fn register(registry: &mut Registry) {
     merge_line::register(registry);
     external::register(registry);
     question::register(registry);
+    small_change::register(registry);
+    run_card::register(registry);
+    file_artifact::register(registry);
 }
