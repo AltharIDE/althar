@@ -231,7 +231,13 @@ impl RenderOnce for ChromeButton {
             let id = self.id.clone();
             let props = self.props.clone();
             let words = self.tip_words();
+            // The focus a menu it opens gave it, or its consumer's: the tooltip opens on that focus too, as Radix's
+            // two triggers on one button both hear it.
+            let focus = self.focus.clone();
             let mut tip = Tooltip::new((id, "tip"), self, words).placement(Placement::Below);
+            if let Some(focus) = &focus {
+                tip = tip.focus(focus);
+            }
             if let Some(mark) = &props.mark {
                 let theme = cx.theme().tokens;
                 tip = tip.content(

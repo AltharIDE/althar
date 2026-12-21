@@ -3,8 +3,9 @@
 //!
 //! The pointer resting on what it describes opens it after `delay` (160 ms); moving on to the next within 300 ms of one
 //! shutting opens that one at once, with no growing (`instant-open`), where a [`HoverCardProvider`] is round them both.
-//! Focus from the keyboard opens it at once. Per WCAG 1.4.13 it can be pointed at without going: the pointer may cross
-//! from what it describes to the card, and it shuts once the pointer is away from both, as Radix's grace area keeps it.
+//! Focus opens it at once, the keyboard's or given by what shut, but not its own press's. Per WCAG 1.4.13 it can be
+//! pointed at without going: the pointer may cross from what it describes to the card, and it shuts once the pointer
+//! is away from both, as Radix's grace area keeps it.
 //! Escape, a press, a press outside or focus leaving shuts it. What it describes is described by it while it shows.
 
 use std::{rc::Rc, time::Duration};
@@ -442,7 +443,9 @@ impl RenderOnce for HoverCard {
                     card_kept.update(cx, |kept, _| kept.escaped = false);
                     Pop::sample((id.clone(), "pop"), true, window, cx);
                 }
-                true if !pressed && window.last_input_was_keyboard() => {
+                // Any focus that isn't its own press's, as Radix's trigger opens on focus unless the pointer went down
+                // on it: the keyboard's, and focus given back to it by a menu or a dialog that shut.
+                true if !pressed => {
                     card_kept.update(cx, |kept, _| kept.delayed = false);
                     let changer = changer.clone();
                     window.defer(cx, move |window, cx| changer.change(true, window, cx));

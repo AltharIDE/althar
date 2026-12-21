@@ -53,6 +53,12 @@ impl Turning {
         }
     }
 
+    /// Its name as a part: the class the web's capture names it by, where that isn't `chev`.
+    pub(crate) fn named(mut self, part: &'static str) -> Turning {
+        self.part = part;
+        self
+    }
+
     pub(crate) fn turned(mut self, turned: bool) -> Turning {
         self.turned = turned;
         self
