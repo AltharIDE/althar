@@ -145,6 +145,16 @@ export const callAccess = {
   ListClientDevices: org('homes.manage'),
   RegisterClientDevice: org('homes.manage'),
   RevokeClientDevice: org('homes.manage'),
+  // A phone's approvals (ADR-119): a challenge, and a device's own approver, are the connection's own; approvers, the workspace's.
+  BeginApproval: open,
+  EnrollApprover: open,
+  GetOwnApprover: open,
+  GetOwnApproverEnrollment: open,
+  RevokeOwnApprover: open,
+  CreateApproverEnrollment: org('homes.manage'),
+  ConfirmApprover: org('homes.manage'),
+  RevokeApprover: org('homes.manage'),
+  ListApprovers: org('homes.manage'),
 
   // The workspace's folders, store, agents and limits.
   ReadFolder: org('homes.manage'),

@@ -31,7 +31,32 @@ type Span = {
   valign?: Valign
 }
 type Node = string | { span: Span; items: Node[] } | { box: { w: number; h: number; valign?: Valign } } | { chip: string } | { br: true }
-type Fixture = { name: string; width: number; align?: string; whiteSpace?: string; indent?: number; overflowWrap?: string; items: Node[] }
+type Fixture = {
+  name: string
+  width: number
+  align?: string
+  whiteSpace?: string
+  indent?: number
+  overflowWrap?: string
+  /** `text-wrap-style`: `balance` or `pretty`. */
+  textWrap?: string
+  /** `text-overflow: ellipsis` on a block that clips. */
+  ellipsis?: boolean
+  /** `-webkit-line-clamp` on a `-webkit-box` that clips. */
+  clamp?: number
+  items: Node[]
+}
+
+/** What a fixture's block sets beyond the kit's root type. */
+const blockStyle = (fixture: Fixture) =>
+  [
+    fixture.textWrap ? `text-wrap-style:${fixture.textWrap}` : '',
+    fixture.ellipsis ? 'overflow:hidden;text-overflow:ellipsis' : '',
+    fixture.clamp ? `display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:${fixture.clamp};overflow:hidden` : '',
+  ]
+    .filter(Boolean)
+    .map((css) => `;${css}`)
+    .join('')
 
 const here = import.meta.dir
 const tests = resolve(here, '../../crates/kit/tests/inline')
@@ -80,7 +105,7 @@ const page_html = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" h
 <body style="margin:0;background:#fff">${fixtures
   .map(
     (fixture) =>
-      `<div class="fixture" style="width:${fixture.width}px;margin:0 0 20px 0;color:#141417;font-family:'Inter Variable';font-size:13px;line-height:1.45;letter-spacing:-0.005em;font-feature-settings:'cv05' 1,'cv11' 1,'ss03' 1;text-rendering:optimizeLegibility;text-align:${fixture.align ?? 'left'};white-space:${fixture.whiteSpace ?? 'normal'};text-indent:${fixture.indent ?? 0}px;overflow-wrap:${fixture.overflowWrap ?? 'normal'}">${fixture.items.map(html).join('')}</div>`,
+      `<div class="fixture" style="width:${fixture.width}px;margin:0 0 20px 0;color:#141417;font-family:'Inter Variable';font-size:13px;line-height:1.45;letter-spacing:-0.005em;font-feature-settings:'cv05' 1,'cv11' 1,'ss03' 1;text-rendering:optimizeLegibility;text-align:${fixture.align ?? 'left'};white-space:${fixture.whiteSpace ?? 'normal'};text-indent:${fixture.indent ?? 0}px;overflow-wrap:${fixture.overflowWrap ?? 'normal'}${blockStyle(fixture)}">${fixture.items.map(html).join('')}</div>`,
   )
   .join('\n')}</body>`
 writeFileSync(join(built, 'inline-fixtures.html'), page_html)
@@ -193,8 +218,48 @@ writeFileSync(
     '\n' +
     table('BREAK_ALL', '`word-break: break-all`.', pairs['break-all']!),
 )
+/*
+ * A line cut short with "…" keeps the boxes of what it hides, so where it ends is read from its pixels: for each line
+ * of a fixture that cuts its lines, the right edge of its rightmost dark pixel, from the block's left.
+ */
+const inks: Record<number, number[]> = {}
+for (const [index, fixture] of fixtures.entries()) {
+  if (!fixture.ellipsis && !fixture.clamp) continue
+  const shot = (await page.locator('.fixture').nth(index).screenshot()).toString('base64')
+  const tops = [...new Set(read[index]!.rects.filter((rect) => rect.kind === 'text').map((rect) => Math.round(rect.y)))]
+  const height = read[index]!.height
+  const bands = tops
+    .sort((one, two) => one - two)
+    // A line's words in another size stand a little lower on it.
+    .filter((top, at, all) => top < height && (at === 0 || top - all[at - 1]! > 6))
+    .map((top, at, all) => [top, Math.min(all[at + 1] ?? height, height)] as const)
+  inks[index] = await page.evaluate(
+    async ({ shot, bands }) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${shot}`)).blob())
+      const canvas = new OffscreenCanvas(image.width, image.height)
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0)
+      const { data, width } = context.getImageData(0, 0, image.width, image.height)
+      return bands.map(([top, bottom]) => {
+        let right = 0
+        for (let y = top; y < bottom; y++)
+          for (let x = width - 1; x >= right; x--) {
+            const at = (y * width + x) * 4
+            if (data[at]! * 0.3 + data[at + 1]! * 0.59 + data[at + 2]! * 0.11 < 100) {
+              right = x + 1
+              break
+            }
+          }
+        return right
+      })
+    },
+    { shot, bands },
+  )
+}
 await browser.close()
 await server.stop()
-const out = Object.fromEntries(fixtures.map((fixture, index) => [fixture.name, read[index]]))
+const out = Object.fromEntries(
+  fixtures.map((fixture, index) => [fixture.name, inks[index] ? { ...read[index], ink: inks[index] } : read[index]]),
+)
 writeFileSync(join(tests, 'chromium.json'), `${JSON.stringify(out, null, 1)}\n`)
 process.stdout.write(`inline fixtures: ${fixtures.length} read from Chromium\n`)

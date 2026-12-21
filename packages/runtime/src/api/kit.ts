@@ -30,7 +30,7 @@ import { Limits } from '../agents/accounts/limits'
 import type { Models } from '../agents/models/models'
 import type { ModelFacts } from '../agents/models/modelFacts'
 import type { Installs } from '../agents/installs/installs'
-import { CurrentClient } from '../store/instance/clientContext'
+import { ApprovedBy, CurrentClient } from '../store/instance/clientContext'
 import { Queries } from '../read/queries/queries'
 import { wirePositions } from '../read/queries/feed'
 import { lagLogged, slowCall } from '../kit/background/lag'
@@ -93,6 +93,16 @@ export const apiKit = Effect.gen(function* () {
   const queryContext = yield* Effect.context<QueryServices>()
   const sender = yield* ConnectionSender
   const answersFrom: DecisionSender = (yield* AnswersFrom) ?? sender
+  /**
+   * Who one call is from, and where its answer comes from, as its decision keeps it: the connection's, or, for a call a
+   * phone approved, that phone, its approver and its challenge (ADR-119), which the middleware gives that call alone.
+   */
+  const callSender: Effect.Effect<MessageSender> = Effect.gen(function* () {
+    return (yield* ApprovedBy) ?? sender
+  })
+  const callAnswersFrom: Effect.Effect<DecisionSender> = Effect.gen(function* () {
+    return (yield* ApprovedBy) ?? answersFrom
+  })
   const artifacts = yield* Artifacts
   const queries = yield* Queries
   const folders = yield* Folders
@@ -328,6 +338,8 @@ export const apiKit = Effect.gen(function* () {
   return {
     sender,
     answersFrom,
+    callSender,
+    callAnswersFrom,
     identity,
     actorId,
     api,

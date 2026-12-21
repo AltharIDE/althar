@@ -434,6 +434,8 @@ export interface Started {
   readonly done?: boolean
   /** Its lead started, or, planned, its copy is ready and its lead waits for its plan; false where it couldn't, which its thread says. */
   readonly leading: boolean
+  /** Its lead was stopped, with its task, as it started: not leading, and nothing failed. */
+  readonly stopped?: boolean
   /** A review of it posts itself once drafted: the person's setting, for their team's pull request. */
   readonly posts: boolean
 }
@@ -865,9 +867,11 @@ export class Reviews extends Context.Service<
               return { ...created, ...words, already: false, leading: false } satisfies Started
             }
             // Planned, its lead waits for the plan to start it; else it starts now.
-            const started =
-              input.planned === true ? true : yield* leadOn(created.threadId, pull.url, name, input.lead, input.envelope.actorId)
-            return { ...created, ...words, already: false, leading: started } satisfies Started
+            const status =
+              input.planned === true
+                ? { leading: true }
+                : yield* leadOn(created.threadId, pull.url, name, input.lead, input.envelope.actorId)
+            return { ...created, ...words, already: false, ...status } satisfies Started
           }),
         )
 
@@ -877,7 +881,7 @@ export class Reviews extends Context.Service<
        */
       const canLead = (agentId: string) => Effect.asVoid(agents.get(agentId).pipe(Effect.mapError(() => refused({ why: 'no_agent' }))))
 
-      /** Its lead, told to start: its brief says the rest. */
+      /** Its lead, told to start. A stop during startup is reported separately from an agent failure. */
       const leadOn = (
         threadId: string,
         url: string,
@@ -901,9 +905,13 @@ export class Reviews extends Context.Service<
               ...(lead.effort == null ? {} : { effort: lead.effort }),
             })
             .pipe(
-              Effect.as(true),
+              Effect.as({ leading: true }),
               // A lead that couldn't start says why in the task's thread, and the person starts another there.
-              Effect.catch((error) => Effect.as(Effect.logWarning('A review’s lead could not start', error), false)),
+              Effect.catch((error) =>
+                error._tag === 'SessionFailed' && error.stopped === true
+                  ? Effect.succeed({ leading: false, stopped: true })
+                  : Effect.as(Effect.logWarning('A review’s lead could not start', error), { leading: false }),
+              ),
             )
         })
 
@@ -916,7 +924,7 @@ export class Reviews extends Context.Service<
             if (thread === undefined || reviewed === null) return yield* new NotFound({ kind: 'task', id: taskId })
             const name = `${reviewed.words.noun} ${reviewed.words.prefix}${reviewed.number}`
             yield* canLead(chosen.agentId)
-            return yield* leadOn(thread.id, reviewed.url, name, chosen, actorId)
+            return (yield* leadOn(thread.id, reviewed.url, name, chosen, actorId)).leading
           }),
         )
 

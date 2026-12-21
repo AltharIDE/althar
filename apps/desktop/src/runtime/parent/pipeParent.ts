@@ -28,7 +28,11 @@ import type { Hearing, Parent, ParentClient } from './parent'
  * revocation checks.
  */
 
-/** The descriptor the native app hands the runtime its end of their pipe on, after stdin, stdout and stderr. */
+/**
+ * The descriptor the native app hands the runtime its end of their pipe on, after stdin, stdout and stderr. On Windows
+ * the app hands an inherited handle as the C runtime's fd 3, as Node hands a child its fourth stdio pipe, and Node reads
+ * that descriptor the same way.
+ */
 export const PARENT_FD = 3
 /** Connections the app may have open at once: its windows, its own, the edge's, with room to spare. */
 const MOST_CONNECTIONS = 64
@@ -60,18 +64,25 @@ const giveBack = (env: NodeJS.ProcessEnv, given: string | undefined) => {
 }
 
 /**
- * The descriptor of the pipe the native app started the runtime with: only where the app says it did (`ALTHAR_PARENT`)
- * and that descriptor is a socket. Nothing else is taken for the app: a Node started any other way refuses to start,
- * whatever its fd 3 is, rather than speak to it. What the app said is taken out of the environment as it is read, so
- * nothing the runtime starts inherits it.
+ * Whether a descriptor is what the app hands the runtime, where that can be read before it is opened: one end of a socket
+ * pair on Unix. On Windows the app hands a pipe, and `fstat` reads a pipe there as it reads a file, so the descriptor's
+ * kind is left to the socket `pipeOn` opens on it, which refuses any descriptor but a pipe's or a socket's.
  */
-export const pipeHere = (env: NodeJS.ProcessEnv = process.env, fd = PARENT_FD): number => {
+const isAppsPipe = (fd: number, platform: NodeJS.Platform) => platform === 'win32' || fstatSync(fd).isSocket()
+
+/**
+ * The descriptor of the pipe the native app started the runtime with: only where the app says it did (`ALTHAR_PARENT`)
+ * and that descriptor is the app's kind of pipe (`isAppsPipe`). Nothing else is taken for the app: a Node started any
+ * other way refuses to start, whatever its fd 3 is, rather than speak to it. What the app said is taken out of the
+ * environment as it is read, so nothing the runtime starts inherits it.
+ */
+export const pipeHere = (env: NodeJS.ProcessEnv = process.env, fd = PARENT_FD, platform = process.platform): number => {
   const parent = env.ALTHAR_PARENT
   const given = env.ALTHAR_GIVE_BACK
   delete env.ALTHAR_PARENT
   delete env.ALTHAR_GIVE_BACK
   if (parent !== 'pipe') throw new Error('Not started by Electron or the native app: no parent to serve')
-  if (!fstatSync(fd).isSocket()) throw new Error(`The native app's pipe isn't on fd ${fd}`)
+  if (!isAppsPipe(fd, platform)) throw new Error(`The native app's pipe isn't on fd ${fd}`)
   giveBack(env, given)
   return fd
 }

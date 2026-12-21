@@ -95,6 +95,11 @@ impl Client {
         self.subscribe::<calls::AttachTerminal>(payload)
     }
 
+    /// `BeginApproval`. A call; a socket may make it.
+    pub fn begin_approval(&self, payload: BeginApprovalPayload) -> Answer<ApprovalChallenge> {
+        self.call::<calls::BeginApproval>(payload)
+    }
+
     /// `BringIn`. A command; a socket may not make it.
     pub fn bring_in(&self, payload: BringInPayload) -> Answer<BroughtIn> {
         self.call::<calls::BringIn>(payload)
@@ -225,6 +230,11 @@ impl Client {
         self.call::<calls::CompactContext>(payload)
     }
 
+    /// `ConfirmApprover`. A command; a socket may make it; only the person's own clients may.
+    pub fn confirm_approver(&self, payload: ConfirmApproverPayload) -> Answer<Approver> {
+        self.call::<calls::ConfirmApprover>(payload)
+    }
+
     /// `ConfirmCloudIdentity`. A command; a socket may not make it; only a window on the workspace's own computer may.
     pub fn confirm_cloud_identity(&self, payload: ConfirmCloudIdentityPayload) -> Answer<ConfirmCloudIdentitySuccess> {
         self.call::<calls::ConfirmCloudIdentity>(payload)
@@ -243,6 +253,11 @@ impl Client {
     /// `CountTableRows`. A call; a socket may make it.
     pub fn count_table_rows(&self, payload: CountTableRowsPayload) -> Answer<CountTableRowsSuccess> {
         self.call::<calls::CountTableRows>(payload)
+    }
+
+    /// `CreateApproverEnrollment`. A call; a socket may make it; only the person's own clients may.
+    pub fn create_approver_enrollment(&self, payload: CreateApproverEnrollmentPayload) -> Answer<ApproverEnrollment> {
+        self.call::<calls::CreateApproverEnrollment>(payload)
     }
 
     /// `CreateBranch`. A command; a socket may make it.
@@ -343,6 +358,11 @@ impl Client {
     /// `EndCloudPlace`. A command; a socket may not make it; only a window on the workspace's own computer may.
     pub fn end_cloud_place(&self, payload: EndCloudPlacePayload) -> Answer<()> {
         self.call::<calls::EndCloudPlace>(payload)
+    }
+
+    /// `EnrollApprover`. A command; a socket may make it.
+    pub fn enroll_approver(&self, payload: EnrollApproverPayload) -> Answer<Approver> {
+        self.call::<calls::EnrollApprover>(payload)
     }
 
     /// `FileIssueDraft`. A command; a socket may not make it.
@@ -523,6 +543,16 @@ impl Client {
     /// `GetOlderSettled`. A call; a socket may make it.
     pub fn get_older_settled(&self, payload: GetOlderSettledPayload) -> Answer<GetOlderSettledSuccess> {
         self.call::<calls::GetOlderSettled>(payload)
+    }
+
+    /// `GetOwnApprover`. A call; a socket may make it.
+    pub fn get_own_approver(&self) -> Answer<GetOwnApproverSuccess> {
+        self.call::<calls::GetOwnApprover>(NoPayload)
+    }
+
+    /// `GetOwnApproverEnrollment`. A call; a socket may make it.
+    pub fn get_own_approver_enrollment(&self) -> Answer<GetOwnApproverEnrollmentSuccess> {
+        self.call::<calls::GetOwnApproverEnrollment>(NoPayload)
     }
 
     /// `GetPairingStatus`. A call; a socket may make it; only the person's own clients may.
@@ -748,6 +778,11 @@ impl Client {
     /// `ListAgentCommands`. A call; a socket may make it.
     pub fn list_agent_commands(&self, payload: ListAgentCommandsPayload) -> Answer<AgentCommands> {
         self.call::<calls::ListAgentCommands>(payload)
+    }
+
+    /// `ListApprovers`. A call; a socket may make it; only the person's own clients may.
+    pub fn list_approvers(&self) -> Answer<ListApproversSuccess> {
+        self.call::<calls::ListApprovers>(NoPayload)
     }
 
     /// `ListArtifactsDrawing`. A call; a socket may make it.
@@ -1235,6 +1270,11 @@ impl Client {
         self.call::<calls::ResumeTask>(payload)
     }
 
+    /// `RevokeApprover`. A command; a socket may make it; only the person's own clients may.
+    pub fn revoke_approver(&self, payload: RevokeApproverPayload) -> Answer<()> {
+        self.call::<calls::RevokeApprover>(payload)
+    }
+
     /// `RevokeClientDevice`. A command; a socket may not make it.
     pub fn revoke_client_device(&self, payload: RevokeClientDevicePayload) -> Answer<()> {
         self.call::<calls::RevokeClientDevice>(payload)
@@ -1243,6 +1283,11 @@ impl Client {
     /// `RevokeConnectionDevice`. A command; a socket may make it; only the person's own clients may.
     pub fn revoke_connection_device(&self, payload: RevokeConnectionDevicePayload) -> Answer<()> {
         self.call::<calls::RevokeConnectionDevice>(payload)
+    }
+
+    /// `RevokeOwnApprover`. A command; a socket may make it.
+    pub fn revoke_own_approver(&self, payload: RevokeOwnApproverPayload) -> Answer<()> {
+        self.call::<calls::RevokeOwnApprover>(payload)
     }
 
     /// `RollBackSkill`. A command; a socket may make it.

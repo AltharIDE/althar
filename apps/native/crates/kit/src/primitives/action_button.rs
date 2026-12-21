@@ -208,6 +208,12 @@ impl ActionButton {
         self
     }
 
+    /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
+    pub fn description(mut self, description: impl Into<SharedString>) -> ActionButton {
+        self.slot.description = Some(description.into());
+        self
+    }
+
     pub fn track_focus(mut self, focus: &FocusHandle) -> ActionButton {
         self.focus = Some(focus.clone());
         self

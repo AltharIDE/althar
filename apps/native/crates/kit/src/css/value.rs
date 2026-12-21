@@ -16,7 +16,7 @@ mod calc;
 mod engine;
 mod layout;
 
-pub use crate::text::inline::{VerticalAlign, WhiteSpace, WordBreak};
+pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 use althar_tokens::{self as tokens, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use gpui_kit::OverflowWrap;
@@ -25,6 +25,30 @@ use gpui_kit::{
     Overflow, Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal,
     linear_color_stop, linear_gradient, point, px, relative,
 };
+
+/// `list-style-type`: what a list item's `::marker` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListType {
+    Disc,
+    Circle,
+    Square,
+    Decimal,
+    None,
+}
+
+impl ListType {
+    /// The marker of the item `ordinal` (from 1), as Chromium's `::marker` sets it outside the item: its words and a
+    /// space after them, which a line doesn't drop.
+    pub fn marker(self, ordinal: usize) -> Option<String> {
+        Some(match self {
+            ListType::Disc => "•\u{a0}".into(),
+            ListType::Circle => "◦\u{a0}".into(),
+            ListType::Square => "▪\u{a0}".into(),
+            ListType::Decimal => format!("{ordinal}.\u{a0}"),
+            ListType::None => return None,
+        })
+    }
+}
 
 /// A length as CSS writes it, before what it is relative to is known.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +61,13 @@ pub enum Len {
     Auto,
     /// `min(560px, 100%)`: a share, no more than a length.
     AtMost(f32, f32),
+    /// `calc(100% + 8px)`: a share of its containing block and so much px. GPUI's lengths are one or the other, so
+    /// it is laid out as its share where nothing below says better: an inset of what is placed absolutely takes the
+    /// px as a margin on its side ([`Css::apply_box`]), and a move (`translate`) both.
+    Calc {
+        px: f32,
+        share: f32,
+    },
     /// So many of the element's line heights and so much px, `calc((1lh - 14px) / 2)`: px once the line height is
     /// known ([`Css::settle`]).
     Lh {
@@ -60,7 +91,7 @@ impl Len {
             Len::Px(px) => gpui_kit::px(px).into(),
             Len::Em(times) => gpui_kit::px(times * em).into(),
             Len::Percent(share) => relative(share).into(),
-            Len::AtMost(_, share) => relative(share).into(),
+            Len::AtMost(_, share) | Len::Calc { share, .. } => relative(share).into(),
             Len::Lh { px, .. } => gpui_kit::px(px).into(),
             Len::Auto => Length::Auto,
         }
@@ -68,7 +99,9 @@ impl Len {
 
     fn definite(self, em: f32) -> DefiniteLength {
         match self {
-            Len::Percent(share) | Len::AtMost(_, share) => relative(share),
+            Len::Percent(share) | Len::AtMost(_, share) | Len::Calc { share, .. } => {
+                relative(share)
+            }
             other => gpui_kit::px(other.px(em).unwrap_or(0.)).into(),
         }
     }
@@ -180,6 +213,8 @@ pub struct Css {
     pub zoom: Option<f32>,
     pub scale: Option<f32>,
     pub list_style: Option<bool>,
+    /// `list-style-type`, which `list_style` says is or isn't `none`; it inherits.
+    pub list_type: Option<ListType>,
     // What inherits.
     pub colour: Option<Hsla>,
     pub fonts: Option<Rc<[SharedString]>>,
@@ -199,6 +234,8 @@ pub struct Css {
     pub white_space: Option<WhiteSpace>,
     /// `word-break: break-all`, or `normal`; it inherits.
     pub word_break: Option<WordBreak>,
+    /// `text-wrap-style` (and `text-wrap`'s): `balance`, `pretty`, or `auto`; it inherits.
+    pub text_wrap: Option<TextWrap>,
     /// `overflow-wrap` (and `word-wrap`): `anywhere` and `break-word`, or `normal`; it inherits.
     pub overflow_wrap: Option<OverflowWrap>,
     /// `text-indent`; it inherits.
@@ -330,11 +367,12 @@ impl Css {
                 self.white_space = None;
             }
             "word-break" => self.word_break = None,
+            "text-wrap" | "text-wrap-style" => self.text_wrap = None,
             "overflow-wrap" => self.overflow_wrap = None,
             "text-indent" => self.text_indent = None,
             "cursor" => self.extra.cursor = None,
             "font-variant-numeric" => self.tabular = None,
-            "list-style" | "list-style-type" => self.list_style = None,
+            "list-style" | "list-style-type" => (self.list_style, self.list_type) = (None, None),
             "visibility" => self.extra.visible = None,
             _ => return false,
         }
@@ -463,6 +501,7 @@ impl Css {
             "grid-auto-flow" => extra.flow_column = None,
             "grid-column" => extra.column = None,
             "grid-row" => extra.row = None,
+            "grid-area" => (extra.row, extra.column) = (None, None),
             "container-type" => extra.container = None,
             "container-name" => extra.container_name = None,
             "container" => (extra.container, extra.container_name) = (None, None),
@@ -647,7 +686,9 @@ impl Css {
                 };
                 self.border = sides.map(|len| len.px(13.));
             }
-            "border-color" => {
+            // One colour for every side, as the engine draws borders: a side's own colour is the border's.
+            "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
+            | "border-left-color" => {
                 let Some(colour) = one().and_then(|term| colour_of(term, reading)) else {
                     return false;
                 };
@@ -771,7 +812,17 @@ impl Css {
             }
             "align-items" | "align-self" | "align-content" | "justify-content"
             | "justify-items" | "justify-self" => {
-                let Some(align) = ident().and_then(align) else {
+                // An overflow position before it (`safe center`) is read past: what overflows is placed as the
+                // alignment says, as `unsafe` would.
+                let named = match terms {
+                    [Term::Ident(position), Term::Ident(one)]
+                        if matches!(position.as_str(), "safe" | "unsafe") =>
+                    {
+                        Some(one.as_str())
+                    }
+                    _ => ident(),
+                };
+                let Some(align) = named.and_then(align) else {
                     return false;
                 };
                 let slot = match name {
@@ -846,7 +897,20 @@ impl Css {
                 }
             }
             "list-style" | "list-style-type" => {
-                self.list_style = Some(ident() != Some("none"));
+                // The shorthand's type, among its position and its picture.
+                let named = terms.iter().find_map(|term| match term {
+                    Term::Ident(word) => match word.as_str() {
+                        "disc" => Some(ListType::Disc),
+                        "circle" => Some(ListType::Circle),
+                        "square" => Some(ListType::Square),
+                        "decimal" => Some(ListType::Decimal),
+                        "none" => Some(ListType::None),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                self.list_style = Some(named != Some(ListType::None));
+                self.list_type = named.or(self.list_type);
             }
             "color" => {
                 let Some(colour) = one().and_then(|term| colour_of(term, reading)) else {
@@ -913,8 +977,8 @@ impl Css {
                     _ => return false,
                 })
             }
-            // `pretty` and `balance` choose among the same breaks: GPUI's lines break where they fill.
-            "text-wrap" if matches!(ident(), Some("pretty" | "balance")) => {}
+            // Its style is the inline formatting context's ([`Css::text_wrap`]).
+            "text-wrap" if matches!(ident(), Some("pretty" | "balance" | "stable")) => {}
             "white-space" | "text-wrap" | "text-wrap-mode" => {
                 self.nowrap = Some(matches!(ident(), Some("nowrap" | "pre")));
             }
@@ -1138,6 +1202,18 @@ impl Css {
                 *slot = Some(len.length(em));
             }
         }
+        // An inset of `calc(100% + 8px)` on what is placed absolutely: its share as the inset, and its px as a margin
+        // on that side, which moves the box as far, a margin there of its own added to it.
+        let placed = matches!(self.position, Some(Position::Absolute));
+        let mut margin = self.margin;
+        for (side, len) in self.inset.iter().enumerate() {
+            if let (true, Some(Len::Calc { px: by, .. })) = (placed, len) {
+                margin[side] = match margin[side] {
+                    None => Some(Len::Px(*by)),
+                    Some(own) => own.px(em).map(|own| Len::Px(own + by)),
+                };
+            }
+        }
         if let Some(width) = self.width {
             style.size.width = Some(width.length(em));
             if let Len::AtMost(most, _) = width
@@ -1159,7 +1235,7 @@ impl Css {
                 *slot = Some(len.length(em));
             }
         }
-        let [top, right, bottom, left] = self.margin;
+        let [top, right, bottom, left] = margin;
         let margin = &mut style.margin;
         for (slot, len) in [
             (&mut margin.top, top),
@@ -1758,10 +1834,15 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
         Term::Function(name, inner) if name == "color-mix" => {
             let parts = expand(terms(inner), reading, 0)?;
             let mut items = parts.split(|term| *term == Term::Comma);
-            match items.next()? {
-                [Term::Ident(within), Term::Ident(space)] if within == "in" && space == "srgb" => {}
+            let oklab = match items.next()? {
+                [Term::Ident(within), Term::Ident(space)] if within == "in" && space == "srgb" => {
+                    false
+                }
+                [Term::Ident(within), Term::Ident(space)] if within == "in" && space == "oklab" => {
+                    true
+                }
                 _ => return None,
-            }
+            };
             let read = |item: &[Term]| -> Option<(tokens::Rgba, Option<f32>)> {
                 let mut found = None;
                 let mut share = None;
@@ -1788,6 +1869,16 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
             }
             let (one, two) = (first_share / whole, second_share / whole);
             let alpha = first.a * one + second.a * two;
+            if oklab {
+                // In OKLab, premultiplied as in sRGB, and back to sRGB.
+                let (a, b) = (to_oklab(first), to_oklab(second));
+                let mix = |x: f32, y: f32| match alpha {
+                    0. => 0.,
+                    alpha => (x * first.a * one + y * second.a * two) / alpha,
+                };
+                let (r, g, bl) = from_oklab([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])]);
+                return Some(colour(tokens::Rgba::new(r, g, bl, alpha * whole.min(1.))));
+            }
             let mix = |a: f32, b: f32| match alpha {
                 0. => 0.,
                 alpha => (a * first.a * one + b * second.a * two) / alpha,
@@ -1801,6 +1892,46 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
         }
         _ => return None,
     })
+}
+
+/// A colour's place in OKLab (CSS Color 4): its L, a and b, from its sRGB channels.
+fn to_oklab(colour: tokens::Rgba) -> [f32; 3] {
+    let linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (linear(colour.r), linear(colour.g), linear(colour.b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// An OKLab colour's sRGB channels, each kept within 0 and 1.
+fn from_oklab([lightness, a, b]: [f32; 3]) -> (f32, f32, f32) {
+    let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let gamma = |c: f32| {
+        let c = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1. / 2.4) - 0.055
+        };
+        c.clamp(0., 1.)
+    };
+    (
+        gamma(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
+        gamma(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
+        gamma(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+    )
 }
 
 fn hex_colour(hex: &str) -> Option<tokens::Rgba> {
@@ -1954,4 +2085,39 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
         }
     }
     (!found.is_empty()).then_some(found)
+}
+
+#[cfg(test)]
+mod oklab_tests {
+    use super::*;
+
+    #[test]
+    fn oklab_goes_there_and_back() {
+        for (r, g, b) in [(1., 0., 0.), (0.2, 0.5, 0.9), (1., 1., 1.), (0., 0., 0.)] {
+            let lab = to_oklab(tokens::Rgba::new(r, g, b, 1.));
+            let (r2, g2, b2) = from_oklab(lab);
+            assert!((r - r2).abs() < 1e-3 && (g - g2).abs() < 1e-3 && (b - b2).abs() < 1e-3);
+        }
+        // white's lightness is 1, with no hue
+        let white = to_oklab(tokens::Rgba::new(1., 1., 1., 1.));
+        assert!((white[0] - 1.).abs() < 1e-3 && white[1].abs() < 1e-3 && white[2].abs() < 1e-3);
+    }
+
+    #[test]
+    fn mixes_in_oklab_as_chromium_does() {
+        // color-mix(in oklab, red 50%, blue): Chromium's oklab(0.5399 0.0962 -0.0906), rgb(140 83 162) near enough
+        let (red, blue) = (
+            to_oklab(tokens::Rgba::new(1., 0., 0., 1.)),
+            to_oklab(tokens::Rgba::new(0., 0., 1., 1.)),
+        );
+        let (r, g, b) = from_oklab([
+            (red[0] + blue[0]) / 2.,
+            (red[1] + blue[1]) / 2.,
+            (red[2] + blue[2]) / 2.,
+        ]);
+        assert_eq!(
+            ((r * 255.).round(), (g * 255.).round(), (b * 255.).round()),
+            (140., 83., 162.)
+        );
+    }
 }

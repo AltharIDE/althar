@@ -3,6 +3,29 @@
 //! classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws a
 //! story").
 
+pub mod chat_list;
+pub mod edge_sheet;
+pub mod ideas;
+pub mod island;
+pub mod need_line;
+pub mod other_workspaces;
+pub mod project_list;
+pub mod project_word;
+pub mod since_row;
+pub mod work_ticks;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    project_word::register(registry);
+    need_line::register(registry);
+    island::register(registry);
+    edge_sheet::register(registry);
+    since_row::register(registry);
+    work_ticks::register(registry);
+    chat_list::register(registry);
+    ideas::register(registry);
+    project_list::register(registry);
+    other_workspaces::register(registry);
+    let _ = registry;
+}
