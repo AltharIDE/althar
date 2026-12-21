@@ -1,11 +1,12 @@
 //! Althar's own windows, as Electron's main keeps them (apps/desktop/src/main/windows): their size, which places they
-//! take turns in, bringing one forward, and the app's menu.
+//! take turns in, bringing one forward, which of their links go to the browser, and the app's menu.
 //!
 //! A window opens at 1280×840, centred on the screen it opens on, and never smaller than 880×600, as Electron's
 //! `BrowserWindow` opens it (`windows.ts`). Like Electron's, its size and place aren't kept from one launch to the next:
 //! each opens centred. A window asked for apart opens a step down and to the right of the one it was asked from
 //! ([`BESIDE`]), so the two don't hide each other.
 
+pub mod external;
 pub mod forward;
 pub mod menu;
 pub mod places;
