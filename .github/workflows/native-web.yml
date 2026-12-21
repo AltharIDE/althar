@@ -36,6 +36,17 @@ jobs:
             cef: macosarm64
           - os: windows-2025
             cef: windows64
+          # The other three platforms the app pins a CEF for, run once to see where they stand: nothing of theirs is
+          # kept between runs.
+          - os: ubuntu-24.04-arm
+            cef: linuxarm64
+            once: true
+          - os: macos-15-intel
+            cef: macosx64
+            once: true
+          - os: windows-11-arm
+            cef: windowsarm64
+            once: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -102,7 +113,7 @@ jobs:
       - id: install
         if: ${{ !cancelled() }}
         run: cargo run --locked --release -p althar-web --example install_cef -- "${{ steps.cef.outputs.data }}"
-      - if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.fetched.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.fetched.outputs.cache-hit != 'true' && !matrix.once }}
         uses: actions/cache/save@v4
         with:
           path: ${{ steps.cef.outputs.data }}/web
@@ -110,7 +121,7 @@ jobs:
       - id: compiled
         if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-web-helper --test live --no-run
-      - if: ${{ !cancelled() && steps.compiled.outcome == 'success' && steps.built.outputs.cache-hit != 'true' }}
+      - if: ${{ !cancelled() && steps.compiled.outcome == 'success' && steps.built.outputs.cache-hit != 'true' && !matrix.once }}
         uses: actions/cache/save@v4
         with:
           path: |
