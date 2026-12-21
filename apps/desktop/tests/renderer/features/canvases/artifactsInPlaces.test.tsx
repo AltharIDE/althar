@@ -163,8 +163,6 @@ describe('an artifact in the thread that started it', () => {
     })
     drawThread([items.tool({ title: 'start_artifact' }), artifactItem(null), items.says('I’ve started it.')], client)
     expect(await screen.findByText('Drawing')).toBeTruthy()
-    // No elapsed time beside the word.
-    expect(screen.queryByText(/just now|\d+[mhd]\b/)).toBeNull()
     const said = screen.getByText('I’ve started it.')
     const picture = screen.getByRole('button', { name: `Open ${TITLE}` })
     expect(said.compareDocumentPosition(picture) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -235,6 +233,8 @@ describe('an artifact’s own chat on the board', () => {
     expect(await screen.findByText('Artifact')).toBeTruthy()
     expect(screen.getByText('Drawing')).toBeTruthy()
     expect(screen.getByText(TITLE)).toBeTruthy()
+    // No time since it started beside the word, in any form `ago` says it (a minute, an hour, an older date).
+    expect(screen.queryByText(/just now|\bago\b|\d+\s?[smhd]\b|\d{4}/)).toBeNull()
   })
 
   it('asks on its tile once drawn, answered there at once and sent to its chat', async () => {
