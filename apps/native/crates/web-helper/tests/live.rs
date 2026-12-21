@@ -792,3 +792,98 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     );
     web.stop();
 }
+
+#[test]
+fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
+    use althar_web::canvases::download::print_to_pdf_params;
+    use althar_web::canvases::manifest::{
+        CanvasFile, CanvasManifest, artifact_path, manifest_bytes,
+    };
+    use althar_web::canvases::shown::Canvases;
+    use althar_web::canvases::views::CanvasTarget;
+    use sha2::{Digest, Sha256};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-store", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let hex = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let store = tempfile::tempdir().unwrap();
+    let keep = |bytes: &[u8]| {
+        let digest = hex(bytes);
+        let path = artifact_path(store.path(), &digest);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        digest
+    };
+    let (_althar, port) = listener();
+    let html = format!(
+        "<!doctype html><html><head><title>Plan</title><link rel=stylesheet href=style.css></head><body>\
+         <h1>The plan</h1><p id=said>drawn</p><script>fetch('http://127.0.0.1:{port}/').then(()=>document.title='reached',()=>document.title='Plan, kept out')</script></body></html>"
+    );
+    let css = b"h1 { color: rgb(200, 30, 30) }";
+    let files = vec![
+        CanvasFile::new(
+            "index.html",
+            &keep(html.as_bytes()),
+            html.len() as u64,
+            "text/html",
+        ),
+        CanvasFile::new("style.css", &keep(css), css.len() as u64, "text/css"),
+    ];
+    let manifest = keep(&manifest_bytes(&CanvasManifest {
+        entry: "index.html".into(),
+        files,
+    }));
+    let canvases = Canvases::new(web.clone(), store.path().into(), String::new());
+    canvases.set_listening(vec![port]);
+    let target = CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: 3,
+        manifest,
+        boards: false,
+    };
+    let (tell, events) = mpsc::channel();
+    let page = canvases
+        .open(&target, 600, 400, 1.0, move |event| {
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    wait_for(
+        &events,
+        "the canvas kept from Althar",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Plan, kept out"),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let colour = devtools
+        .call("Runtime.evaluate", json!({ "expression": "getComputedStyle(document.querySelector('h1')).color", "returnByValue": true }), WAIT)
+        .unwrap();
+    assert_eq!(
+        colour["result"]["value"], "rgb(200, 30, 30)",
+        "its stylesheet came from the store too"
+    );
+    let missing = devtools
+        .call("Runtime.evaluate", json!({ "expression": "fetch('nothing.js').then(r=>r.status)", "returnByValue": true, "awaitPromise": true }), WAIT)
+        .unwrap();
+    assert_eq!(
+        missing["result"]["value"], 404,
+        "anything not in the manifest is a 404"
+    );
+    let pdf = devtools
+        .call("Page.printToPDF", print_to_pdf_params(false), WAIT)
+        .unwrap();
+    let pdf = base64::engine::general_purpose::STANDARD
+        .decode(pdf["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&pdf[0..4], b"%PDF");
+    if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
+        std::fs::write(PathBuf::from(out).join("canvas.pdf"), &pdf).unwrap();
+    }
+    web.stop();
+}
