@@ -12,6 +12,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Logo, ProjectMark},
+    observe::ObservePart as _,
     primitives::{ClickHandler, LiveDot, Pressable, Provide, VisuallyHidden},
 };
 use althar_words::words;
@@ -187,6 +188,12 @@ impl RenderOnce for Island {
                     id.clone(),
                     SharedString::from(format!("said-{}", saying.project.seed)),
                 ))
+                // It comes in (`animation: said`): a part that moves, named as the web's capture names it.
+                .on(div().id((
+                    id.clone(),
+                    SharedString::from(format!("said-{}", saying.project.seed)),
+                )))
+                .finish(|said| said.part("said").into_any_element())
                 .element(
                     ProjectMark::new(saying.project.seed.clone(), saying.project.ink).size(14.),
                 )
@@ -251,6 +258,11 @@ impl RenderOnce for Island {
                             id.clone(),
                             SharedString::from(format!("kind-{}", saying.kind)),
                         ))
+                        .on(div().id((
+                            id.clone(),
+                            SharedString::from(format!("kind-{}", saying.kind)),
+                        )))
+                        .finish(|said| said.part("said").into_any_element())
                         .element(
                             LiveDot::new((id.clone(), "ping"))
                                 .signal(true)
