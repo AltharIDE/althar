@@ -207,21 +207,30 @@ pub fn control_pipe() -> io::Result<(PipeEnd, OwnedHandle)> {
             std::ptr::null_mut(),
         )
     })?;
-    let server = PipeEnd(server);
-    // The client is connected already: ConnectNamedPipe says so, and the one instance is taken.
-    let connected = server.overlapped(|handle, overlapped| {
-        // SAFETY: `overlapped` lives until the wait in `PipeEnd::overlapped`.
-        let started = unsafe { ConnectNamedPipe(handle, overlapped) };
+    // The client is connected already: ConnectNamedPipe says so and queues nothing to wait for, and the one
+    // instance is taken. Were it to pend, it is waited for.
+    // SAFETY: zeroed is a valid OVERLAPPED, alive until the connection is known.
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    // SAFETY: an unnamed manual-reset event, closed as `event` drops.
+    let event = owned(unsafe { CreateEventW(std::ptr::null(), TRUE, FALSE, std::ptr::null()) })?;
+    overlapped.hEvent = raw(&event);
+    // SAFETY: the server end this function owns, and an OVERLAPPED that outlives the call and any wait.
+    if unsafe { ConnectNamedPipe(raw(&server), &mut overlapped) } == 0 {
         // SAFETY: reads this thread's last error.
-        if started == 0 && unsafe { GetLastError() } == ERROR_PIPE_CONNECTED {
-            1
-        } else {
-            started
+        match unsafe { GetLastError() } {
+            ERROR_PIPE_CONNECTED => {}
+            ERROR_IO_PENDING => {
+                let mut moved = 0u32;
+                // SAFETY: waits for the connection started on `overlapped`.
+                if unsafe { GetOverlappedResult(raw(&server), &overlapped, &mut moved, TRUE) } == 0
+                {
+                    return Err(last_error());
+                }
+            }
+            _ => return Err(last_error()),
         }
-    });
-    if let Err(error) = connected {
-        return Err(error);
     }
+    let server = PipeEnd(server);
     Ok((server, client))
 }
 
@@ -519,7 +528,7 @@ socket.on('data', (data) => {
         .unwrap();
         let (mut end, theirs) = control_pipe().unwrap();
         let env: Vec<_> = std::env::vars_os().collect();
-        let spawned = spawn(
+        let mut spawned = spawn(
             &node,
             Launching {
                 args: vec![script.into_os_string()],
@@ -528,12 +537,36 @@ socket.on('data', (data) => {
             theirs,
         )
         .unwrap();
-        write_channel(&mut end, 0, br#"{"hello":"runtime"}"#).unwrap();
-        let (connection, body) = read_channel(&mut end).unwrap().expect("a frame back");
+        assert!(spawned.pid > 0);
+        // On a thread of its own, so a channel that stalls fails the test in a minute rather than hanging it.
+        let mut reader = end.try_clone().unwrap();
+        let (heard, hearing) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            write_channel(&mut end, 0, br#"{"hello":"runtime"}"#).unwrap();
+            let _ = heard.send(read_channel(&mut reader));
+        });
+        let Ok(said) = hearing.recv_timeout(std::time::Duration::from_secs(60)) else {
+            let _ = spawned.kill();
+            let mut said = String::new();
+            if let Some(mut stderr) = spawned.stderr.take() {
+                let _ = stderr.read_to_string(&mut said);
+            }
+            panic!("Node said nothing back on fd 3 within a minute; its stderr: {said}");
+        };
+        let (connection, body) = said.unwrap().expect("a frame back");
         assert_eq!(connection, 0);
         let said: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(said["fifo"], true, "pipeHere finds a pipe on fd 3");
         assert_eq!(said["got"], r#"{"hello":"runtime"}"#);
         assert_eq!(spawned.wait().unwrap(), 0);
+        // Its stdout, for runtime.log: it ends as the runtime does.
+        let mut printed = String::new();
+        spawned
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut printed)
+            .unwrap();
+        assert_eq!(printed, "");
     }
 }
