@@ -405,9 +405,13 @@ impl TestWindow {
 /// `set_focusable`, `set_window_shadow`, `set_window_visible`) recorded, for a test to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanelState {
+    /// The pointer goes through to what is under the window.
     pub mouse_passthrough: bool,
+    /// The window may become the key window.
     pub focusable: bool,
+    /// The system draws the window's shadow.
     pub shadow: bool,
+    /// The window is shown.
     pub visible: bool,
 }
 

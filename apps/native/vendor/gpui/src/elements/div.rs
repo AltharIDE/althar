@@ -1448,7 +1448,6 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
-    /// Set the toggled state for this element.
     /// Set that this element's value can be read and selected but not changed (`aria-readonly`), as a read-only
     /// text field is.
     fn aria_readonly(mut self, read_only: bool) -> Self {
@@ -1456,6 +1455,7 @@ pub trait StatefulInteractiveElement: InteractiveElement {
         self
     }
 
+    /// Set the toggled state for this element.
     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
         self.interactivity().aria.toggled = Some(toggled);
         self
