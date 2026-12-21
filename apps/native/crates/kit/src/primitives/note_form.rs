@@ -218,3 +218,104 @@ impl RenderOnce for NoteForm {
         Provide::new(Rc::new(Form::new(submit)), form)
     }
 }
+
+/// Its stories' plays (`NoteForm.stories.tsx`), as the app's window draws it.
+#[cfg(all(test, feature = "test-support"))]
+mod plays {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{IntoElement as _, SharedString, VisualTestContext, accesskit};
+
+    use super::{NoteForm, NoteFormText};
+    use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
+
+    fn named(
+        role: accesskit::Role,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> crate::observe::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    fn textbox(cx: &mut VisualTestContext) -> accesskit::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == accesskit::Role::TextInput)
+            .expect("its field")
+            .node
+    }
+
+    /// A note form, its sends and its cancels counted.
+    fn form(
+        sent: &Rc<RefCell<Vec<SharedString>>>,
+        cancelled: &Count,
+    ) -> &'static mut VisualTestContext {
+        let app = Box::leak(Box::new(app()));
+        let (sent, cancelled) = (sent.clone(), cancelled.clone());
+        let cx = open(app, move |_, _| {
+            let (sent, cancelled) = (sent.clone(), cancelled.clone());
+            NoteForm::new(
+                "note",
+                move |note, _, _| sent.borrow_mut().push(note),
+                move |_, _| cancelled.bump(),
+            )
+            .text(NoteFormText {
+                placeholder: Some("What should change?".into()),
+                submit: Some("Send to the lead".into()),
+                ..NoteFormText::default()
+            })
+            .into_any_element()
+        });
+        after(Duration::from_millis(100), cx);
+        cx
+    }
+
+    /// `Empty`: sent empty, it says to write a note first, and nothing is sent.
+    #[test]
+    fn sent_empty_it_asks_for_a_note() {
+        let (sent, cancelled) = (Rc::default(), Count::default());
+        let cx = form(&sent, &cancelled);
+        click(
+            named(accesskit::Role::Button, "Send to the lead", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        assert!(sent.borrow().is_empty());
+        let field = textbox(cx);
+        assert_eq!(field.invalid(), Some(accesskit::Invalid::True));
+        assert_eq!(field.description(), Some("Write a note first"));
+    }
+
+    /// `Sends`: focus is in its field as it appears, and what is written there is sent.
+    #[test]
+    fn what_is_written_is_sent() {
+        let (sent, cancelled) = (Rc::default(), Count::default());
+        let cx = form(&sent, &cancelled);
+        cx.simulate_input("Keep the old cache");
+        click(
+            named(accesskit::Role::Button, "Send to the lead", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        assert_eq!(*sent.borrow(), [SharedString::from("Keep the old cache")]);
+    }
+
+    /// `Cancels`: Escape and Cancel each put it away, and nothing is sent.
+    #[test]
+    fn escape_and_cancel_put_it_away() {
+        let (sent, cancelled) = (Rc::default(), Count::default());
+        let cx = form(&sent, &cancelled);
+        keys("escape", cx);
+        click(
+            named(accesskit::Role::Button, "Cancel", cx).bounds.center(),
+            cx,
+        );
+        assert_eq!(cancelled.get(), 2);
+        assert!(sent.borrow().is_empty());
+    }
+}

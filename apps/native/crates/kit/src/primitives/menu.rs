@@ -19,13 +19,15 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, Modifiers, MouseButton, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
-    div, point, prelude::FluentBuilder as _, px,
+    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window,
+    accesskit, div, point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
 use crate::primitives::handlers::{Asks, On};
+use crate::primitives::reveal::{Reveal, Revealed};
+use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
@@ -201,6 +203,8 @@ struct MenuKept {
     forget: Option<Task<()>>,
     /// What had focus as it shut, for focus to go back to what opened it only if nothing has moved it since.
     restore: Option<Option<FocusHandle>>,
+    /// The menu's scroll, which keeps the item a key moved to in sight.
+    reveal: Reveal,
 }
 
 /// What a menu gives the parts inside it as it draws them.
@@ -213,6 +217,7 @@ struct MenuCx {
     /// Going: it takes no pointer, so leaving an item as it goes moves no focus.
     closing: bool,
     entries: RefCell<Vec<Entry>>,
+    reveal: Reveal,
 }
 
 impl MenuCx {
@@ -250,6 +255,7 @@ impl MenuCx {
     fn highlight_first(&self, window: &mut Window, cx: &mut App) {
         if let Some(first) = self.enabled().first() {
             first.focus(window, cx);
+            self.reveal.ask();
         }
     }
 
@@ -257,10 +263,6 @@ impl MenuCx {
     fn key(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
         let key = &event.keystroke;
         let modified = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
-        if key.key == "tab" {
-            cx.stop_propagation();
-            return;
-        }
         if !modified
             && let Some(typed) = key
                 .key_char
@@ -291,6 +293,7 @@ impl MenuCx {
         };
         if let Some(next) = next {
             items[next].focus(window, cx);
+            self.reveal.ask();
             cx.stop_propagation();
         }
     }
@@ -319,6 +322,7 @@ impl MenuCx {
         });
         if let Some(next) = next {
             focuses[next].focus(window, cx);
+            self.reveal.ask();
         }
     }
 
@@ -385,6 +389,7 @@ impl RenderOnce for Menu {
             foot: props.descriptions == Descriptions::Foot,
             closing: !shown,
             entries: RefCell::new(Vec::new()),
+            reveal: menu_kept.read(cx).reveal.clone(),
         });
         match change {
             Change::Opened => {
@@ -427,7 +432,8 @@ impl RenderOnce for Menu {
         let layer = kept.read(cx).layer.clone();
         if let Some(layer) = &layer {
             let (outside_changer, anchor) = (changer.clone(), kept.read(cx).anchor.clone());
-            layer.on_outside(Rc::new(move |at, window, cx| {
+            layer.on_outside(Rc::new(move |event: &MouseDownEvent, window, cx| {
+                let at = event.position;
                 let mut outside = Outside::new(at);
                 // Its button opens and shuts it: pressed as the menu goes, it opens it again.
                 if anchor.get().is_some_and(|anchor| anchor.contains(&at)) {
@@ -506,6 +512,7 @@ impl RenderOnce for Menu {
                 .aria_label(props.label.clone())
                 .when_some(props.note.clone(), |menu, note| menu.aria_description(note))
                 .track_focus(&content)
+                .track_scroll(menu.reveal.scroll())
                 .root_type(cx.theme())
                 .flex()
                 .flex_col()
@@ -525,6 +532,8 @@ impl RenderOnce for Menu {
                     let menu = menu.clone();
                     move |event: &KeyDownEvent, window, cx| menu.key(event, window, cx)
                 })
+                // Tab stays, as Radix's menu content prevents it.
+                .on_tab(|_, _, _| {}, cx)
                 .children(self.children)
                 .when(menu.foot, |content| content.child(Said))
                 .when_some(props.note.clone(), |content, note| {
@@ -973,8 +982,12 @@ fn picked(
                 on(pick, window, cx);
             }
         }
+        // Told only of a change, as Radix's radio group tells it.
         ItemKind::Radio { value } => {
-            if let Some(on) = radio.and_then(|radio| radio.on_change.clone()) {
+            if let Some(on) = radio
+                .filter(|radio| radio.value != *value)
+                .and_then(|radio| radio.on_change.clone())
+            {
                 on(value.clone(), window, cx);
             }
         }
@@ -1185,12 +1198,13 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                 });
         }
     }
-    item.aria(Aria {
-        disabled,
-        ..Aria::default()
-    })
-    .observe()
-    .into_any_element()
+    let item = item
+        .aria(Aria {
+            disabled,
+            ..Aria::default()
+        })
+        .observe();
+    Revealed::new(item, focus.is_focused(window), &menu.reveal).into_any_element()
 }
 
 /// The small heading over a group: `font: 500 10.5px/1 var(--mono)`, spaced and in capitals.
@@ -1395,15 +1409,16 @@ impl RenderOnce for MenuSegments {
                             focus_move.focus(window, cx);
                         }
                     })
+                    // Told only of a change, as a radio group tells it.
                     .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                        if let Some(on) = &on_up {
+                        if let Some(on) = on_up.as_ref().filter(|_| !checked) {
                             on(value_up.clone(), window, cx);
                         }
                         cx.stop_propagation();
                     })
                     .on_key_down(move |event: &KeyDownEvent, window, cx| {
                         if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            if let Some(on) = &on_key {
+                            if let Some(on) = on_key.as_ref().filter(|_| !checked) {
                                 on(value_key.clone(), window, cx);
                             }
                             cx.stop_propagation();
@@ -1687,12 +1702,203 @@ impl RenderOnce for MenuSwitchItem {
                     });
             }
         }
-        item.aria(Aria {
-            disabled: self.disabled,
-            ..Aria::default()
-        })
-        .observe()
-        .into_any_element()
+        // Held without what it opens, it is only shown: disabled, as the web's `disabled || held`.
+        let item = item
+            .aria(Aria {
+                disabled,
+                ..Aria::default()
+            })
+            .observe();
+        Revealed::new(item, focus.is_focused(window), &menu.reveal).into_any_element()
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod plays {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        IntoElement as _, Modifiers, ParentElement as _, Styled as _, VisualTestContext, accesskit,
+        div, px,
+    };
+
+    use super::{Menu, MenuItem, MenuProps};
+    use crate::primitives::{
+        Button,
+        harness::{after, app, click, keys, nodes, open},
+    };
+
+    fn named(
+        role: accesskit::Role,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> crate::observe::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    fn has(role: accesskit::Role, cx: &mut VisualTestContext) -> bool {
+        nodes(cx).iter().any(|node| node.node.role() == role)
+    }
+
+    /// A menu of `n` items, open from the start.
+    fn opened(n: usize) -> &'static mut VisualTestContext {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, move |_, _| {
+            let mut menu =
+                Menu::new("pages", Button::new("pages", "Pages"), "Pages").props(MenuProps {
+                    label: "Pages".into(),
+                    default_open: true,
+                    ..MenuProps::default()
+                });
+            for item in 0..n {
+                menu = menu.child(MenuItem::new(format!("Page {item}")).on_select(|_, _, _| {}));
+            }
+            menu.into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        cx
+    }
+
+    /// Tab stays in an open menu, as Radix's menu content prevents it, in the app's window too.
+    #[test]
+    fn tab_stays_in_the_menu() {
+        let cx = opened(3);
+        keys("down", cx);
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+        let before = focused(cx);
+        keys("tab shift-tab", cx);
+        assert_eq!(focused(cx), before);
+        assert!(has(accesskit::Role::Menu, cx));
+    }
+
+    /// The arrows keep the item they move to in sight.
+    #[test]
+    fn the_arrows_scroll_to_the_item() {
+        let cx = opened(60);
+        let menu = named(accesskit::Role::Menu, "Pages", cx).bounds;
+        keys("end", cx);
+        after(Duration::from_millis(100), cx);
+        let last = named(accesskit::Role::MenuItem, "Page 59", cx).bounds;
+        assert!(menu.contains(&last.center()), "{last:?} in {menu:?}");
+        assert!(
+            !named(accesskit::Role::MenuItem, "Page 0", cx).visible,
+            "the menu scrolled"
+        );
+        keys("home", cx);
+        after(Duration::from_millis(100), cx);
+        let first = named(accesskit::Role::MenuItem, "Page 0", cx).bounds;
+        assert!(menu.contains(&first.center()), "{first:?} in {menu:?}");
+    }
+
+    /// `MenuFocus.test.tsx`: a menu that goes gives focus back to its button.
+    #[test]
+    fn focus_goes_back_to_its_button() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(
+                    Menu::new("pages", Button::new("pages", "Pages"), "Pages")
+                        .child(MenuItem::new("Marks").on_select(|_, _, _| {})),
+                )
+                .child(
+                    Menu::new("download", Button::new("download", "Download"), "Download")
+                        .child(MenuItem::new("PNG").on_select(|_, _, _| {})),
+                )
+                .into_any_element()
+        });
+        click(
+            named(accesskit::Role::Button, "Pages", cx).bounds.center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        click(
+            named(accesskit::Role::MenuItem, "Marks", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        // Focus is on its button: Enter opens it again.
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        named(accesskit::Role::Menu, "Pages", cx);
+        keys("escape", cx);
+        after(Duration::from_secs(1), cx);
+        // Another menu opened as the first goes keeps focus, and stays open.
+        click(
+            named(accesskit::Role::Button, "Pages", cx).bounds.center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        click(
+            named(accesskit::Role::MenuItem, "Marks", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        click(
+            named(accesskit::Role::Button, "Download", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        named(accesskit::Role::Menu, "Download", cx);
+        // Focus is in it: the arrows move in it, and Enter picks its item, which shuts it.
+        keys("down enter", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+    }
+
+    /// `MenuPick.test.tsx`: an item says it was picked apart where ⌘, Ctrl or Shift was held, and forgets it.
+    #[test]
+    fn a_pick_says_whether_it_was_apart() {
+        let picks = Rc::new(RefCell::new(Vec::new()));
+        let app = Box::leak(Box::new(app()));
+        let seen = picks.clone();
+        let cx = open(app, move |_, _| {
+            let seen = seen.clone();
+            Menu::new("spaces", Button::new("spaces", "Workspaces"), "Workspaces")
+                .child(
+                    MenuItem::new("studio")
+                        .on_select(move |pick, _, _| seen.borrow_mut().push(pick.apart)),
+                )
+                .into_any_element()
+        });
+        let pick = |modifiers: Modifiers, cx: &mut VisualTestContext| {
+            click(
+                named(accesskit::Role::Button, "Workspaces", cx)
+                    .bounds
+                    .center(),
+                cx,
+            );
+            after(Duration::from_secs(1), cx);
+            let item = named(accesskit::Role::MenuItem, "studio", cx)
+                .bounds
+                .center();
+            cx.simulate_click(item, modifiers);
+            after(Duration::from_secs(1), cx);
+        };
+        pick(Modifiers::none(), cx);
+        pick(Modifiers::command(), cx);
+        pick(Modifiers::shift(), cx);
+        pick(Modifiers::none(), cx);
+        // From the keyboard, Shift and Enter.
+        click(
+            named(accesskit::Role::Button, "Workspaces", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        keys("down shift-enter", cx);
+        assert_eq!(*picks.borrow(), [false, true, true, false, true]);
     }
 }
 

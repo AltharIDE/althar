@@ -544,10 +544,10 @@ impl LineWrapper {
         (text, Cow::Borrowed(runs))
     }
 
-    /// The byte offsets in `text` at which a line break is allowed.
+    /// The byte offsets in `text` at which a line break is allowed, as Chromium's line breaker
+    /// has them ([`line_break_opportunities`]).
     pub(crate) fn break_indices(text: &str) -> impl Iterator<Item = usize> {
-        icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
-            .segment_str(text)
+        line_break_opportunities(text).into_iter()
     }
 
     #[inline(always)]
@@ -567,6 +567,156 @@ impl LineWrapper {
             .map(|character| self.width_for_char(character))
             .sum()
     }
+}
+
+/// Where Chromium breaks a line between two ASCII characters from `!` to `~`: row
+/// `first - '!'`, bit `second - '!'`. Its line breaker reads these from a table of its own
+/// (`kAsciiLineBreakTable`, text_break_iterator.cc) rather than from UAX #14, "for
+/// compatibility with other browsers": a break before `(`, `<`, `[` and `{`, after `-` and `?`,
+/// and none after `/`. Read from Chromium itself, pair by pair.
+const ASCII_LINE_BREAKS: [u128; 94] = [
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x0,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x0,
+    0x0,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x2fffffffefffffffb9ff96f6,
+    0x40000000400000008000080,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x0,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x2fffffffefffffffb9ff96bc,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x0,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+    0x40000000400000008000080,
+];
+
+/// Whether Chromium breaks a line between `before` and `after`, both from `!` to `~`, by its
+/// table; `earlier` is the character before `before`. `None` where either is outside the
+/// table, and UAX #14 decides.
+pub fn ascii_line_break(earlier: Option<char>, before: char, after: char) -> Option<bool> {
+    let tabled = |character: char| ('!'..='~').contains(&character);
+    if !tabled(before) || !tabled(after) {
+        return None;
+    }
+    // "Don't allow line breaking between '-' and a digit if the '-' may mean a minus sign in
+    // the context, while allow breaking in 'ABCD-1234' and '1234-5678'" (`ShouldBreakAfter`).
+    if before == '-' && after.is_ascii_digit() {
+        return Some(earlier.is_some_and(|earlier| earlier.is_ascii_alphanumeric()));
+    }
+    Some(ASCII_LINE_BREAKS[before as usize - 0x21] >> (after as usize - 0x21) & 1 == 1)
+}
+
+/// The byte offsets in `text` at which a line may break, as Chromium's line breaker has them:
+/// between two ASCII characters by its own table ([`ascii_line_break`]), and anywhere else
+/// where UAX #14 allows. The end of the text is among them.
+pub fn line_break_opportunities(text: &str) -> Vec<usize> {
+    let uax = icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
+        .segment_str(text);
+    if !text.bytes().any(|byte| (b'!'..=b'~').contains(&byte)) {
+        return uax.collect();
+    }
+    let uax: std::collections::HashSet<usize> = uax.collect();
+    let mut breaks = Vec::new();
+    if uax.contains(&0) {
+        breaks.push(0);
+    }
+    let mut earlier = None;
+    let mut characters = text.char_indices().peekable();
+    while let Some((_, before)) = characters.next() {
+        let (offset, after) = match characters.peek() {
+            Some((offset, after)) => (*offset, Some(*after)),
+            None => (text.len(), None),
+        };
+        let breaks_here = after
+            .and_then(|after| ascii_line_break(earlier, before, after))
+            .unwrap_or_else(|| uax.contains(&offset));
+        if breaks_here {
+            breaks.push(offset);
+        }
+        earlier = Some(before);
+    }
+    breaks
 }
 
 fn trim_truncation_end(text: &str) -> &str {

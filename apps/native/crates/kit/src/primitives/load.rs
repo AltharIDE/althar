@@ -2,6 +2,7 @@
 //! consumer (the whole of it, Althar's work's part, and each piece of that work's share), how it is said under load,
 //! and how a meter draws it in steps, held still through small changes.
 
+use althar_words::types::LoadPeekText;
 use serde::Deserialize;
 
 use crate::foundations::{Brand, MemoryPressure};
@@ -109,6 +110,57 @@ pub struct LoadAgents {
     pub on_workers: Option<u32>,
 }
 
+/// Where one of the workspace's workers stands: at work, on as many tasks as its own number lets, free for the next,
+/// not ready for one (its own check found its agents' sandbox, or every agent signed in there, can't start), out of
+/// memory or disk space, not connected, or updating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkerState {
+    Working,
+    Free,
+    Unready,
+    Full,
+    Offline,
+    /// `'updating'`, which a worker's `state` may also be.
+    Updating,
+}
+
+/// How busy a worker is against its own number: the workspace's tasks at work there, and how many it takes at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerAgents {
+    pub running: u32,
+    pub at_once: u32,
+}
+
+/// One of the workspace's workers, as the peek lists it under the workspace's own readings.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadWorker {
+    pub id: String,
+    /// As the person knows it: Linux worker 3f9a2c.
+    pub name: String,
+    pub state: WorkerState,
+    /// How busy it is against its own number, where it says.
+    #[serde(default)]
+    pub agents: Option<WorkerAgents>,
+    /// Its CPU in use, 0 to 1, where it reports it.
+    #[serde(default)]
+    pub cpu: Option<f32>,
+    /// Its memory in use, 0 to 1, where it reports it.
+    #[serde(default)]
+    pub memory: Option<f32>,
+    /// Offline: since when, in words (12m ago).
+    #[serde(default)]
+    pub away: Option<String>,
+    /// Not ready: why, in words (Claude Code couldn’t start).
+    #[serde(default)]
+    pub why: Option<String>,
+    /// An update waits to start there, once its tasks are done: it takes no new task meanwhile.
+    #[serde(default)]
+    pub update_next: bool,
+}
+
 /// Fewer than the number may work for now, and why; none while as many may as it says.
 pub fn fewer_of(agents: &LoadAgents) -> Option<(u32, AgentsWhy)> {
     match agents.why {
@@ -138,6 +190,47 @@ pub fn held_back_words(why: AgentsWhy) -> String {
         .chrome
         .load
         .held_back(why.as_str())
+}
+
+/// Where a worker stands, in a few words at its row's end: offline and since when, full, free, or its agents of its
+/// number; and that an update waits, in place of Free, else beside where it stands.
+pub fn worker_standing(worker: &LoadWorker, t: &LoadPeekText) -> String {
+    let standing = worker_standing_now(worker, t);
+    if !worker.update_next {
+        return standing;
+    }
+    match standing == t.worker_state.free {
+        true => t.worker_update_next.to_owned(),
+        false => t.worker_standing_then(&standing, t.worker_update_next),
+    }
+}
+
+fn worker_standing_now(worker: &LoadWorker, t: &LoadPeekText) -> String {
+    let named = |state: WorkerState| {
+        let names = &t.worker_state;
+        match state {
+            WorkerState::Working => names.working,
+            WorkerState::Free => names.free,
+            WorkerState::Unready => names.unready,
+            WorkerState::Full => names.full,
+            WorkerState::Offline => names.offline,
+            WorkerState::Updating => names.updating,
+        }
+        .to_owned()
+    };
+    match worker.state {
+        WorkerState::Offline => match &worker.away {
+            Some(away) => t.worker_away(away),
+            None => named(WorkerState::Offline),
+        },
+        state @ (WorkerState::Full | WorkerState::Updating | WorkerState::Unready) => named(state),
+        state => match worker.agents {
+            Some(agents) if !(agents.running == 0 && state == WorkerState::Free) => {
+                t.worker_agents(f64::from(agents.running), f64::from(agents.at_once))
+            }
+            _ => named(state),
+        },
+    }
 }
 
 /// Whether memory is short enough to say: a Mac compressing it or moving it to disk.
@@ -173,8 +266,62 @@ pub fn held_steps(share: f32, of: u32, held: Option<u32>) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentsWhy, LoadAgents, fewer_of, fewer_words, held_steps, percent, strained};
+    use super::{
+        AgentsWhy, LoadAgents, LoadWorker, WorkerAgents, WorkerState, fewer_of, fewer_words,
+        held_steps, percent, strained, worker_standing,
+    };
     use crate::foundations::MemoryPressure;
+
+    /// The WithWorkers story's play, its words: offline since when, its agents of its number, Free; and an update
+    /// waiting, in place of Free or beside where it stands.
+    #[test]
+    fn a_worker_says_where_it_stands() {
+        let t = althar_words::words().kit.chrome.load_peek;
+        let worker = |state, agents: Option<(u32, u32)>| LoadWorker {
+            id: "w".into(),
+            name: "Linux worker 3f9a2c".into(),
+            state,
+            agents: agents.map(|(running, at_once)| WorkerAgents { running, at_once }),
+            cpu: None,
+            memory: None,
+            away: None,
+            why: None,
+            update_next: false,
+        };
+        let away = LoadWorker {
+            away: Some("12m ago".into()),
+            ..worker(WorkerState::Offline, None)
+        };
+        assert_eq!(worker_standing(&away, &t), "Offline 12m ago");
+        assert_eq!(
+            worker_standing(&worker(WorkerState::Offline, None), &t),
+            "Offline"
+        );
+        assert_eq!(
+            worker_standing(&worker(WorkerState::Working, Some((2, 6))), &t),
+            "2 of 6"
+        );
+        assert_eq!(
+            worker_standing(&worker(WorkerState::Full, Some((4, 4))), &t),
+            "Full"
+        );
+        assert_eq!(
+            worker_standing(&worker(WorkerState::Free, Some((0, 3))), &t),
+            "Free"
+        );
+        let next = |worker: LoadWorker| LoadWorker {
+            update_next: true,
+            ..worker
+        };
+        assert_eq!(
+            worker_standing(&next(worker(WorkerState::Free, Some((0, 3)))), &t),
+            t.worker_update_next
+        );
+        assert_eq!(
+            worker_standing(&next(worker(WorkerState::Working, Some((2, 3)))), &t),
+            t.worker_standing_then("2 of 3", t.worker_update_next)
+        );
+    }
 
     /// `changes step only once the load is well past the middle between two`.
     #[test]

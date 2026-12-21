@@ -697,7 +697,12 @@ impl RenderOnce for Answer {
 
 /// The check, `share` of its length drawn from its start, in a 15px box of 24 units: a 2.2-unit stroke, its ends and
 /// its corner round.
-fn paint_check(bounds: Bounds<Pixels>, share: f32, ink: gpui_kit::Hsla, window: &mut Window) {
+pub(super) fn paint_check(
+    bounds: Bounds<Pixels>,
+    share: f32,
+    ink: gpui_kit::Hsla,
+    window: &mut Window,
+) {
     let unit = f32::from(bounds.size.width) / 24.;
     let at = |(x, y): (f32, f32)| -> Point<Pixels> {
         point(
@@ -762,5 +767,238 @@ mod tests {
             !take_press(start + ANSWERS_WITHIN + Duration::from_millis(1)),
             "nothing answered it in time"
         );
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod plays {
+    use gpui_kit::{IntoElement, VisualTestContext, accesskit};
+
+    use super::{MergeButton, MergeStanding};
+    use crate::{
+        observe::Node,
+        primitives::{
+            NextSteps,
+            harness::{Count, app, click, nodes, open},
+        },
+    };
+    use gpui_kit::ParentElement as _;
+
+    fn find(role: accesskit::Role, name: &str, cx: &mut VisualTestContext) -> Option<Node> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label().unwrap_or_default() == name)
+    }
+
+    fn any(role: accesskit::Role, cx: &mut VisualTestContext) -> bool {
+        nodes(cx).iter().any(|node| node.node.role() == role)
+    }
+
+    /// `keeps the normal merge primary`: Merge merges; the other way is a menu away, named, and the card under a strip
+    /// hears neither.
+    #[test]
+    fn the_normal_merge_stays_primary() {
+        for strip in [false, true] {
+            let (normal, bypass, card) = (Count::default(), Count::default(), Count::default());
+            let mut app = app();
+            let (n, b, c) = (normal.clone(), bypass.clone(), card.clone());
+            let cx = open(&mut app, move |_, _| {
+                use gpui_kit::{
+                    InteractiveElement as _, StatefulInteractiveElement as _, Styled as _,
+                };
+                let (n, b, c) = (n.clone(), b.clone(), c.clone());
+                gpui_kit::div()
+                    .id("card")
+                    .w(gpui_kit::px(300.))
+                    .on_click(move |_, _, _| c.bump())
+                    .child(
+                        NextSteps::new().child(
+                            MergeButton::new("merge")
+                                .words("Accept and merge")
+                                .strip(strip)
+                                .on_merge(move |_, _| n.bump())
+                                .on_bypass_queue(move |_, _| b.bump()),
+                        ),
+                    )
+                    .into_any_element()
+            });
+            let merge = find(accesskit::Role::Button, "Accept and merge", cx).expect("Merge");
+            click(merge.bounds.center(), cx);
+            assert_eq!((normal.get(), bypass.get()), (1, 0), "strip {strip}");
+            assert!(!strip || card.get() == 0, "merge's press reached the card");
+            let more =
+                find(accesskit::Role::Button, "Other ways to merge", cx).expect("the other ways");
+            click(more.bounds.center(), cx);
+            assert_eq!(normal.get(), 1);
+            assert!(
+                !strip || card.get() == 0,
+                "the chevron's press reached the card"
+            );
+            let item = find(accesskit::Role::MenuItem, "Merge without queue", cx)
+                .expect("the menu's item");
+            click(item.bounds.center(), cx);
+            assert_eq!(bypass.get(), 1, "strip {strip}");
+            // A step's press is its own: the card it sits on doesn't open.
+            if strip {
+                assert_eq!(card.get(), 0);
+            }
+        }
+    }
+
+    /// `offers a normal button without an authorized bypass callback`.
+    #[test]
+    fn without_leave_to_bypass_it_is_one_button() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            MergeButton::new("merge")
+                .words("Merge")
+                .on_merge(|_, _| {})
+                .into_any_element()
+        });
+        assert!(
+            find(accesskit::Role::Button, "Merge", cx)
+                .is_some_and(|merge| !merge.node.is_disabled())
+        );
+        assert!(find(accesskit::Role::Button, "Other ways to merge", cx).is_none());
+    }
+
+    /// `prevents duplicate actions when pending or disabled`.
+    #[test]
+    fn pending_or_disabled_nothing_merges_twice() {
+        for (busy, strip) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (normal, bypass) = (Count::default(), Count::default());
+            let mut app = app();
+            let (n, b) = (normal.clone(), bypass.clone());
+            let cx = open(&mut app, move |_, _| {
+                let (n, b) = (n.clone(), b.clone());
+                NextSteps::new()
+                    .child(
+                        MergeButton::new("merge")
+                            .words("Merging")
+                            .busy(busy)
+                            .disabled(!busy)
+                            .strip(strip)
+                            .on_merge(move |_, _| n.bump())
+                            .on_bypass_queue(move |_, _| b.bump()),
+                    )
+                    .into_any_element()
+            });
+            let merge = find(accesskit::Role::Button, "Merging", cx).expect("Merge");
+            click(merge.bounds.center(), cx);
+            assert!(
+                find(accesskit::Role::Button, "Other ways to merge", cx)
+                    .is_some_and(|more| more.node.is_disabled()),
+                "busy {busy}, strip {strip}"
+            );
+            assert_eq!(
+                (normal.get(), bypass.get()),
+                (0, 0),
+                "busy {busy}, strip {strip}"
+            );
+        }
+    }
+
+    /// `lets an authorized person merge a queued PR directly without offering to queue it again`.
+    #[test]
+    fn queued_it_offers_only_the_bypass() {
+        let (normal, bypass) = (Count::default(), Count::default());
+        let mut app = app();
+        let (n, b) = (normal.clone(), bypass.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (n, b) = (n.clone(), b.clone());
+            MergeButton::new("merge")
+                .words("Merge")
+                .queued(true)
+                .on_merge(move |_, _| n.bump())
+                .on_bypass_queue(move |_, _| b.bump())
+                .into_any_element()
+        });
+        assert!(find(accesskit::Role::Button, "Merge", cx).is_none());
+        click(
+            find(accesskit::Role::Button, "Other ways to merge", cx)
+                .expect("the other ways")
+                .bounds
+                .center(),
+            cx,
+        );
+        click(
+            find(accesskit::Role::MenuItem, "Merge without queue", cx)
+                .expect("the item")
+                .bounds
+                .center(),
+            cx,
+        );
+        assert_eq!((normal.get(), bypass.get()), (0, 1));
+    }
+
+    /// `has no action for a queued PR without bypass permission, or a settled PR`.
+    #[test]
+    fn queued_without_leave_or_settled_it_offers_nothing() {
+        let mut queued = app();
+        let cx = open(&mut queued, |_, _| {
+            MergeButton::new("merge")
+                .words("Merge")
+                .queued(true)
+                .on_merge(|_, _| {})
+                .into_any_element()
+        });
+        assert!(!any(accesskit::Role::Button, cx));
+        let mut settled = app();
+        let cx = open(&mut settled, |_, _| {
+            MergeButton::new("merge").into_any_element()
+        });
+        assert!(!any(accesskit::Role::Button, cx));
+    }
+
+    /// `shows where it stands in its place, with nothing to press again`; in the queue, bypassing it is still a menu
+    /// away.
+    #[test]
+    fn where_it_stands_is_in_its_place() {
+        for standing in [
+            MergeStanding::Merging,
+            MergeStanding::Queued,
+            MergeStanding::Merged,
+        ] {
+            let mut app = app();
+            let cx = open(&mut app, move |_, _| {
+                MergeButton::new("merge")
+                    .words("Merge")
+                    .standing(Some(standing))
+                    .on_merge(|_, _| {})
+                    .into_any_element()
+            });
+            assert!(any(accesskit::Role::Status, cx), "{standing:?}");
+            assert!(
+                find(accesskit::Role::Button, "Merge", cx).is_none(),
+                "{standing:?}"
+            );
+        }
+        let bypass = Count::default();
+        let mut app = app();
+        let b = bypass.clone();
+        let cx = open(&mut app, move |_, _| {
+            let b = b.clone();
+            MergeButton::new("merge")
+                .standing(Some(MergeStanding::Queued))
+                .on_merge(|_, _| {})
+                .on_bypass_queue(move |_, _| b.bump())
+                .into_any_element()
+        });
+        assert!(any(accesskit::Role::Status, cx));
+        click(
+            find(accesskit::Role::Button, "Other ways to merge", cx)
+                .expect("the other ways")
+                .bounds
+                .center(),
+            cx,
+        );
+        click(
+            find(accesskit::Role::MenuItem, "Merge without queue", cx)
+                .expect("the item")
+                .bounds
+                .center(),
+            cx,
+        );
+        assert_eq!(bypass.get(), 1);
     }
 }

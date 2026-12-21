@@ -2,27 +2,34 @@
 //! `html.css` gives it, with base.css's reset of controls under `.ch-root`), the classes registered for it, then its
 //! inline style; its role and name as Chromium's accessibility tree has them.
 //!
-//! GPUI lays out boxes as blocks, flex and grid, and has no inline formatting context: a block's run of text and
-//! inline elements is one text of several looks where it can be (a paragraph's bold word, its code), and otherwise a
-//! wrapping row of its pieces, a word's text beside a chip. A grid whose tracks GPUI's grid can't say (`1fr 640px`)
-//! is a column of rows, each a row of cells sized as its tracks.
+//! GPUI lays out boxes as blocks, flex and grid. A block's run of text and inline elements is one text of several
+//! looks where it can be (a paragraph's bold word), which GPUI cuts with "…" where CSS does, and otherwise the kit's
+//! inline formatting context (`althar_kit::text::inline`): words, inline elements with their own boxes and atomic
+//! boxes, in lines as Chromium breaks and stacks them. A grid whose tracks GPUI's grid can't say (`1fr 640px`) is a
+//! column of rows, each a row of cells sized as its tracks.
 
 use std::rc::Rc;
 
-use althar_kit::{observe::Observe as _, slot::Slotted};
+use althar_kit::{
+    observe::Observe as _,
+    primitives::Code,
+    slot::Slotted,
+    text::inline::{Atom, Inline, Span, VerticalAlign},
+};
 use gpui_kit::{
     AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
     ParentElement, Refineable as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, StyledText, TextRun, TextStyle, Window, div, point, px, relative, scaled,
+    Styled, StyledText, TextRun, TextStyle, Window, div, line_height_normal, point, px, relative,
+    scaled,
 };
 
 use super::{
     Props, Scope,
-    css::{Align, Css, Display, Len, Reading, Track},
+    css::{Align, Css, Display, Len, ReadStyle as _, Reading, Track},
     props::Node,
     registry::{Class, registry},
 };
-use crate::data::{Element, Value};
+use crate::data::{Element, ElementKind, Value};
 
 /// The tags the gallery draws; anything else is a story it can't draw yet.
 pub const TAGS: &[&str] = &[
@@ -233,7 +240,7 @@ pub fn draw(
     }
     let nodes = match tag {
         "svg" | "iframe" | "input" | "textarea" | "br" | "hr" => Vec::new(),
-        _ => Props::new(&element.props, inner.clone()).nodes("children"),
+        _ => Props::new(&element.props, inner.with_placed(true)).nodes("children"),
     };
 
     part = match tag {
@@ -339,7 +346,7 @@ fn accessible(
     let words = || {
         let mut words = String::new();
         if let Some(children) = props.get("children") {
-            words_of(children, &mut words);
+            shown_words_of(children, at, &mut words);
         }
         collapse(&words).trim().to_owned()
     };
@@ -369,7 +376,7 @@ fn accessible(
         (None, "main") => (Role::Main, label.map(str::to_owned), None),
         (None, "figure") => (
             Role::Figure,
-            label.map(str::to_owned).or_else(|| figcaption(props)),
+            label.map(str::to_owned).or_else(|| figcaption(props, at)),
             None,
         ),
         (None, "output") => (Role::Status, label.map(str::to_owned), None),
@@ -393,7 +400,7 @@ fn accessible(
 }
 
 /// A figure's name: its caption's words.
-fn figcaption(props: &Value) -> Option<String> {
+fn figcaption(props: &Value, at: &Scope) -> Option<String> {
     let mut words = String::new();
     let mut find = |value: &Value| {
         let mut stack = vec![value];
@@ -401,9 +408,7 @@ fn figcaption(props: &Value) -> Option<String> {
             match value {
                 Value::Array(items) => stack.extend(items.iter().rev()),
                 Value::Element(element) if &*element.name == "figcaption" => {
-                    if let Some(children) = element.props.get("children") {
-                        words_of(children, &mut words);
-                    }
+                    shown_words_of(value, at, &mut words);
                     return;
                 }
                 _ => {}
@@ -415,7 +420,39 @@ fn figcaption(props: &Value) -> Option<String> {
     (!words.is_empty()).then_some(words)
 }
 
-/// The words of a tree, as a name is computed from content.
+/// The words of a tree as a name computed from content reads them in Chromium: as they are shown, each in the
+/// `text-transform` it has where it is (an `h3` in `uppercase` is named "SURFACES").
+fn shown_words_of(value: &Value, at: &Scope, words: &mut String) {
+    match value {
+        Value::String(text) => match at.case() {
+            Some(case) => words.push_str(&case.of(text)),
+            None => words.push_str(text),
+        },
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| shown_words_of(item, at, words)),
+        Value::Element(element) => {
+            let at = match &element.kind {
+                ElementKind::Html => match read(element, at).css.case {
+                    Some(case) => at.with_case(case),
+                    None => at.clone(),
+                },
+                _ => at.clone(),
+            };
+            match &element.kind {
+                ElementKind::Local(Some(render)) => shown_words_of(render, &at, words),
+                _ => {
+                    if let Some(children) = element.props.get("children") {
+                        shown_words_of(children, &at, words);
+                    }
+                }
+            }
+        }
+        other => words_of(other, words),
+    }
+}
+
+/// The words of a tree, as they are written.
 fn words_of(value: &Value, words: &mut String) {
     match value {
         Value::String(text) => words.push_str(text),
@@ -736,6 +773,61 @@ fn level(node: &Node, among_words: bool, at: &Scope) -> Level {
     }
 }
 
+/// Whether an element is inline-level on the web: an HTML element by its display, a kit component by its root's
+/// ([`is_inline`]). A story's own component is drawn as what it renders, each of which is asked in its turn.
+pub fn inline_level(element: &Element, at: &Scope) -> bool {
+    match &element.kind {
+        ElementKind::Html => read(element, at)
+            .css
+            .display
+            .unwrap_or(Display::Inline)
+            .inline(),
+        ElementKind::Component(_) => is_inline(element),
+        ElementKind::Local(_) => false,
+    }
+}
+
+/// The box an inline-level element sits in where a component lays it out ([`super::draw`]), as wide as it is: with what
+/// of its root's CSS places it among its parent's children (how it grows and aligns in a flex parent, how wide it is),
+/// so a flex parent places it as it would its root. An HTML element's is its own CSS; a kit component's, its root's as
+/// the export found it (`placing`).
+pub fn placing(element: &Element, at: &Scope, window: &Window) -> Div {
+    let css = match &element.kind {
+        ElementKind::Html => read(element, at).css,
+        _ => {
+            let mut css = Css::default();
+            if let Some(placing) = &element.placing {
+                let drawing = at.drawing();
+                let var = |name: &str| at.var(name);
+                css.read_text(
+                    placing,
+                    &Reading {
+                        theme: drawing.appearance.tokens(),
+                        var: &var,
+                        viewport: (
+                            f32::from(drawing.frame.viewport.width),
+                            f32::from(drawing.frame.viewport.height),
+                        ),
+                    },
+                );
+            }
+            css
+        }
+    };
+    let item = Css {
+        grow: css.grow,
+        shrink: css.shrink,
+        basis: css.basis,
+        align_self: css.align_self,
+        width: css.width,
+        min_width: css.min_width,
+        max_width: css.max_width,
+        ..Css::default()
+    };
+    let em = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
+    item.apply_box(div().flex(), em)
+}
+
 /// Whether an element is a kit component whose root is inline-level on the web (`inline-flex`, `inline-block`, an
 /// inline `svg`), so it lies in a line as wide as it is: as the export found its root's display, or, where it
 /// couldn't follow it, as its area registered it (`Registry::inline`).
@@ -781,75 +873,125 @@ fn block(part: Div, css: &Css, nodes: Vec<Node>, at: &Scope, em: f32, window: &m
         if let Some(text) = text_of(&nodes, &own, size) {
             return part.child(text);
         }
-        return part
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .children(nodes);
+        return line(part, css, nodes, size);
     }
     if levels.iter().all(|level| *level != Level::Block) {
-        return line(part, nodes, &levels, &own, size);
+        return line(part, css, nodes, size);
     }
     // Blocks, and runs of inline content between them as lines of their own.
     let mut run: Vec<Node> = Vec::new();
-    let mut run_levels: Vec<Level> = Vec::new();
     let mut children: Vec<AnyElement> = Vec::new();
-    let flush =
-        |run: &mut Vec<Node>, run_levels: &mut Vec<Level>, children: &mut Vec<AnyElement>| {
-            if run.iter().all(blank) {
-                run.clear();
-                run_levels.clear();
-                return;
-            }
-            let nodes = std::mem::take(run);
-            let levels = std::mem::take(run_levels);
-            children.push(line(div(), nodes, &levels, &own, size).into_any_element());
-        };
-    for (node, level) in nodes.into_iter().zip(levels) {
-        if level == Level::Block {
-            flush(&mut run, &mut run_levels, &mut children);
-            children.push(node.into_any_element());
-        } else {
-            run.push(node);
-            run_levels.push(level);
-        }
-    }
-    flush(&mut run, &mut run_levels, &mut children);
-    part.children(children)
-}
-
-/// A line of words and inline boxes: each run of words one text, beside the boxes, wrapping as a row.
-fn line(part: Div, nodes: Vec<Node>, levels: &[Level], own: &TextStyle, size: f32) -> Div {
-    let mut items: Vec<AnyElement> = Vec::new();
-    let mut words: Vec<Node> = Vec::new();
-    let put_words = |words: &mut Vec<Node>, items: &mut Vec<AnyElement>| {
-        if words.is_empty() {
-            return;
-        }
-        let run = std::mem::take(words);
-        // Spaces at a run's ends are the gap to the box beside it: kept, where GPUI would hang them.
-        match text_of_keeping_ends(&run, own, size) {
-            Some(text) => items.push(text),
-            None => items.extend(run.into_iter().map(IntoElement::into_any_element)),
+    let flush = |run: &mut Vec<Node>, children: &mut Vec<AnyElement>| {
+        let nodes = std::mem::take(run);
+        if !nodes.iter().all(blank) {
+            children.push(line(div(), css, nodes, size).into_any_element());
         }
     };
     for (node, level) in nodes.into_iter().zip(levels) {
-        if *level == Level::Text {
-            words.push(node);
+        if level == Level::Block {
+            flush(&mut run, &mut children);
+            children.push(node.into_any_element());
         } else {
-            put_words(&mut words, &mut items);
-            items.push(node.into_any_element());
+            run.push(node);
         }
     }
-    put_words(&mut words, &mut items);
-    // Line boxes stack from the block's top, however tall it is (`min-height`).
-    part.flex()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .content_start()
-        .children(items)
+    flush(&mut run, &mut children);
+    part.children(children)
+}
+
+/// A line of words and inline boxes, as one inline formatting context (`althar_kit::text::inline`): the words and
+/// the inline elements among them flow and break as Chromium's do, each inline element with its own box, and
+/// anything else (an inline block or flex, a component) stands in the line as a box on its baseline.
+fn line(part: Div, css: &Css, nodes: Vec<Node>, size: f32) -> Div {
+    let mut inline = Inline::new();
+    if let Some(indent) = css.text_indent.and_then(|indent| indent.px(size)) {
+        inline = inline.text_indent(px(indent));
+    }
+    if let Some(white_space) = css.white_space {
+        inline = inline.white_space(white_space);
+    }
+    if let Some(word_break) = css.word_break {
+        inline = inline.word_break(word_break);
+    }
+    part.child(flow(inline, nodes, size))
+}
+
+/// Puts nodes into an inline formatting context: words as text, an inline element of words as a span of them, the
+/// rest as boxes.
+fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
+    for node in nodes {
+        if let Some(text) = node.text() {
+            inline = inline.text(match node.scope().case() {
+                Some(case) => case.of(&text).to_string(),
+                None => text.to_string(),
+            });
+            continue;
+        }
+        // The kit's code among words is a span of their lines, its chip on each line it takes.
+        if let Some(element) = (node.element())
+            .filter(|element| !element.is_html() && is_inline(element) && &*element.name == "Code")
+        {
+            let theme = node.scope().drawing().appearance.tokens();
+            let children = Props::new(&element.props, node.scope().clone()).nodes("children");
+            inline = flow(
+                inline.open(Code::span(px(size), theme)),
+                children,
+                size * 0.88,
+            )
+            .close();
+            continue;
+        }
+        let Some(element) = node.element().filter(|element| element.is_html()) else {
+            // A kit component is a box in the line. Its root's `vertical-align` is the component's own on the
+            // web, which a native component can't say to the line it stands in: the one that sets it is said here.
+            let middle = (node.element()).is_some_and(|element| &*element.name == "ProjectMark");
+            inline = inline.atom_with(Atom::new(node).vertical_align(if middle {
+                VerticalAlign::Middle
+            } else {
+                VerticalAlign::Baseline
+            }));
+            continue;
+        };
+        if &*element.name == "br" {
+            inline = inline.line_break();
+            continue;
+        }
+        let read = read(element, node.scope());
+        // An inline element of words is a span of them, with its own box where it has one (a `code`'s ground);
+        // one that answers the pointer or is a link stays a box of its own, with its role.
+        let spans = read.css.display.unwrap_or(Display::Inline) == Display::Inline
+            && read.styles.is_empty()
+            && !(&*element.name == "a" && element.props.get("href").is_some())
+            && words_only(element, node.scope());
+        let own_size = read.css.font_px(size);
+        if !spans {
+            let mut atom = Atom::new(node);
+            if let Some(align) = read.css.vertical_align {
+                atom = atom.vertical_align(align.of(own_size, own_size * 1.2));
+            }
+            inline = inline.atom_with(atom);
+            continue;
+        }
+        let mut span = read
+            .css
+            .apply_text(read.css.apply_box(Span::new(), own_size), own_size);
+        if let Some(align) = read.css.vertical_align {
+            span = span.vertical_align(align.of(own_size, own_size * 1.2));
+        }
+        if let Some(white_space) = read.css.white_space {
+            span = span.white_space(white_space);
+        }
+        if let Some(word_break) = read.css.word_break {
+            span = span.word_break(word_break);
+        }
+        let mut inner = node.scope().clone();
+        if let Some(case) = read.css.case {
+            inner = inner.with_case(case);
+        }
+        let children = Props::new(&element.props, inner).nodes("children");
+        inline = flow(inline.open(span), children, own_size).close();
+    }
+    inline
 }
 
 /// Words and inline elements of words as one text, each piece in its own look; `None` where a piece's size differs
@@ -863,21 +1005,6 @@ fn text_of(nodes: &[Node], own: &TextStyle, size: f32) -> Option<AnyElement> {
     }
     if let Some((last, _)) = pieces.last_mut() {
         *last = last.trim_end().to_owned();
-    }
-    styled(pieces)
-}
-
-fn text_of_keeping_ends(nodes: &[Node], own: &TextStyle, size: f32) -> Option<AnyElement> {
-    let mut pieces = Vec::new();
-    pieces_of(nodes, own, size, &mut pieces)?;
-    for (text, _) in pieces.iter_mut() {
-        if text.starts_with(' ') {
-            text.replace_range(..1, "\u{a0}");
-        }
-        if text.ends_with(' ') {
-            let end = text.len() - 1;
-            text.replace_range(end.., "\u{a0}");
-        }
     }
     styled(pieces)
 }
@@ -1024,7 +1151,7 @@ fn svg(part: Div, element: &Element, at: &Scope) -> Div {
                 .top(px(y - size * 0.97))
                 .text_size(px(size))
                 .whitespace_nowrap()
-                .line_height(px(size * 1.21))
+                .line_height(line_height_normal())
                 .child(words);
             if let Some(fill) = colour(props.get("fill")) {
                 text = text.text_color(fill);

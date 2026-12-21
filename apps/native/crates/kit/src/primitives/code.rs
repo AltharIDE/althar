@@ -1,18 +1,23 @@
 //! `primitives/Code`: code in running text.
 
 use gpui_kit::{
-    AnyElement, App, IntoElement, OverflowWrap, ParentElement, Refineable, RenderOnce,
-    StyleRefinement, Styled, Window, div, px,
+    AnyElement, App, IntoElement, OverflowWrap, ParentElement, Pixels, Refineable, RenderOnce,
+    StyleRefinement, Styled, Window, div, line_height_normal, px,
 };
 
-use crate::{ActiveTheme, fonts::Family, text::Typed as _, theme::colour};
+use crate::{
+    ActiveTheme,
+    fonts::Family,
+    text::{Typed as _, inline::Span},
+    theme::colour,
+};
 
 /// Code in running text: a name, a path, a command. A chip of the mono face at 0.88 of the words around it; a long
 /// path breaks rather than running past the edge.
 ///
-/// CSS draws the chip on each line a code that wraps takes (`box-decoration-break: clone`); a GPUI box is one box, so a
-/// code that wraps has one chip round all its lines, and a code among words sits in the line as a box of its own (the
-/// gallery lays a line's boxes in a row).
+/// Among words it is a span of their lines ([`Code::span`], in an [`crate::text::inline::Inline`]): it breaks
+/// where its line ends and goes on in the next, with its chip on each line it takes, as CSS draws it
+/// (`box-decoration-break: clone`). As an element of its own it is one box, with one chip round all its lines.
 #[derive(IntoElement)]
 pub struct Code {
     children: Vec<AnyElement>,
@@ -26,6 +31,25 @@ impl Code {
             children: Vec::new(),
             style: StyleRefinement::default(),
         }
+    }
+}
+
+impl Code {
+    /// The chip as a span of an inline formatting context, among words of `size`: what it holds is set in the
+    /// words' own lines.
+    pub fn span(size: Pixels, theme: &althar_tokens::Theme) -> Span {
+        Span::new()
+            .px(px(5.))
+            .py(px(1.))
+            .rounded(px(4.))
+            .bg(colour(theme.chip))
+            .family(Family::Mono)
+            .text_size(size * 0.88)
+            // `font: 0.88em var(--mono)`: the shorthand sets the line height back to `normal` too.
+            .line_height(line_height_normal())
+            .text_color(colour(theme.t_1))
+            .overflow_wrap(OverflowWrap::Anywhere)
+            .decoration_cloned()
     }
 }
 

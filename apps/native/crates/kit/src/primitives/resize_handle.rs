@@ -220,17 +220,34 @@ impl RenderOnce for ResizeHandle {
             }
         };
         // While it is dragged, the pointer anywhere moves it and letting go anywhere ends it, as under pointer capture.
-        let follow = dragging.then(|| {
+        // Heard on every frame, so a move made before the press's frame is drawn still moves it; a move with the
+        // button up (let go outside the window) ends it as a release does.
+        let follow = {
             let (kept, on_change, on_commit, said) = (
                 kept.clone(),
                 self.on_change.clone(),
                 self.on_commit.clone(),
                 self.on_resizing.clone(),
             );
+            let moving = kept.clone();
+            let end = Rc::new(move |window: &mut Window, cx: &mut App| {
+                let Some(drag) = kept.update(cx, |kept, _| kept.drag.take()) else {
+                    return;
+                };
+                if let Some(said) = &said {
+                    said(false, cx);
+                }
+                if drag.at != drag.width
+                    && let Some(on) = &on_commit
+                {
+                    on(drag.at, window, cx);
+                }
+                window.refresh();
+            });
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let (moving, on_change) = (kept.clone(), on_change.clone());
+                    let (on_change, ended) = (on_change.clone(), end.clone());
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture {
                             return;
@@ -238,6 +255,9 @@ impl RenderOnce for ResizeHandle {
                         let Some(drag) = moving.read(cx).drag else {
                             return;
                         };
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            return ended(window, cx);
+                        }
                         let at = clamp(
                             drag.width + f32::from(event.position.x - drag.x) * sign,
                             min,
@@ -252,29 +272,16 @@ impl RenderOnce for ResizeHandle {
                             on(at, window, cx);
                         }
                     });
-                    let (ending, on_commit, said) = (kept.clone(), on_commit.clone(), said.clone());
                     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                            return;
+                        if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                            end(window, cx);
                         }
-                        let Some(drag) = ending.update(cx, |kept, _| kept.drag.take()) else {
-                            return;
-                        };
-                        if let Some(said) = &said {
-                            said(false, cx);
-                        }
-                        if drag.at != drag.width
-                            && let Some(on) = &on_commit
-                        {
-                            on(drag.at, window, cx);
-                        }
-                        window.refresh();
                     });
                 },
             )
             .absolute()
             .size_full()
-        });
+        };
 
         let mut handle = div()
             .id(id.clone())
@@ -303,7 +310,7 @@ impl RenderOnce for ResizeHandle {
                     .w(px(3.))
                     .bg(line),
             )
-            .children(follow)
+            .child(follow)
             .on_key_down(key)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 if event.click_count >= 2 {
@@ -453,6 +460,23 @@ mod tests {
         draw(cx);
         assert_eq!(*seen.commits.borrow(), [420.]);
         assert_eq!(*seen.resizing.borrow(), [true, false]);
+    }
+
+    /// A move made before the press's frame is drawn moves it; a move with the button up (let go outside the window)
+    /// ends the drag where it was.
+    #[test]
+    fn a_drag_is_heard_at_once_and_ends_when_the_button_is_up() {
+        let (seen, cx) = column(Edge::End);
+        cx.simulate_mouse_down(at(400.), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(at(420.), Some(MouseButton::Left), Modifiers::none());
+        assert_eq!(*seen.changes.borrow(), [420.]);
+        draw(cx);
+        cx.simulate_mouse_move(at(500.), None, Modifiers::none());
+        draw(cx);
+        assert_eq!(*seen.commits.borrow(), [420.]);
+        assert_eq!(*seen.resizing.borrow(), [true, false]);
+        cx.simulate_mouse_move(at(520.), None, Modifiers::none());
+        assert_eq!(*seen.changes.borrow(), [420.]);
     }
 
     #[test]
