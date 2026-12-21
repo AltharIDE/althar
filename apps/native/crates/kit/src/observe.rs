@@ -270,6 +270,15 @@ mod recording {
         pub said: Option<super::Said>,
         /// Whether the focus said to be its own ([`super::Said::focus`]) is focused.
         pub focused: bool,
+        /// The nearest node or named part it was drawn in.
+        pub above: Option<Above>,
+    }
+
+    /// A node or a named part, by its index in [`nodes`] or [`parts`]: what something was drawn in.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Above {
+        Node(usize),
+        Part(usize),
     }
 
     /// A part named with [`super::ObservePart::part`], as a frame drew it.
@@ -285,6 +294,8 @@ mod recording {
         pub looped: Option<super::Looped>,
         /// The background it is painted in, where the kit's CSS engine says it (a pseudo-element's).
         pub colours: Option<(Option<Hsla>, Option<Hsla>)>,
+        /// The nearest node or named part it was drawn in.
+        pub above: Option<Above>,
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
@@ -328,6 +339,8 @@ mod recording {
 
     thread_local! {
         static FRAMES: RefCell<HashMap<u64, Frame>> = RefCell::new(HashMap::new());
+        /// The nodes and named parts being prepainted now, the innermost last: what a new one is drawn in.
+        static ABOVE: RefCell<Vec<Above>> = const { RefCell::new(Vec::new()) };
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
         /// What was said of the part observed next ([`super::say`]).
@@ -356,6 +369,7 @@ mod recording {
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
+        ABOVE.with(|stack| stack.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 
@@ -536,6 +550,7 @@ mod recording {
                         laid: bounds,
                         looped: self.looping,
                         colours: self.said.as_ref().map(|said| (said.background, said.color)),
+                        above: ABOVE.with(|stack| stack.borrow().last().copied()),
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,
@@ -565,17 +580,29 @@ mod recording {
                                 .as_ref()
                                 .and_then(|said| said.focus.as_ref())
                                 .is_some_and(|focus| focus.is_focused(window)),
+                            above: ABOVE.with(|stack| stack.borrow().last().copied()),
                         });
                         Some(Recorded::Node(frame.nodes.len() - 1))
                     })
                 }
                 _ => None,
             };
-            (
-                self.inner
-                    .prepaint(id, inspector, bounds, layout, window, cx),
-                index,
-            )
+            // What it holds is drawn in it.
+            let above = match index {
+                Some(Recorded::Node(at)) => Some(Above::Node(at)),
+                Some(Recorded::Part(at)) => Some(Above::Part(at)),
+                _ => None,
+            };
+            if let Some(above) = above {
+                ABOVE.with(|stack| stack.borrow_mut().push(above));
+            }
+            let prepainted = self
+                .inner
+                .prepaint(id, inspector, bounds, layout, window, cx);
+            if above.is_some() {
+                ABOVE.with(|stack| stack.borrow_mut().pop());
+            }
+            (prepainted, index)
         }
 
         fn paint(

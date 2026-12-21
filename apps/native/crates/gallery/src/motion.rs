@@ -15,7 +15,7 @@ use anyhow::Result;
 use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
 use serde_json::{Value, json};
 
-use althar_kit::observe::Looped;
+use althar_kit::observe::{self, Looped};
 
 use crate::{
     capture::open_in_tree,
@@ -67,7 +67,7 @@ struct Recorder {
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Each node's nearest recorded ancestor, as last drawn.
-    parents: HashMap<u64, u64>,
+    parents: HashMap<Key, Key>,
 }
 
 impl Recorder {
@@ -96,18 +96,20 @@ impl Recorder {
             }
         }
         let read: HashMap<Key, Row> = drawn.into_iter().collect();
-        // A node's ancestors are the nodes whose paths its own path starts with.
-        let ids: HashMap<_, u64> = published
-            .nodes
-            .iter()
-            .map(|node| (&node.path[..], node.id))
-            .collect();
+        // What each thing was drawn in: the nearest node or named part around it.
+        let part_keys = part_keys(published);
+        let key_of = |above: observe::Above| match above {
+            observe::Above::Node(at) => published.nodes.get(at).map(|node| Key::Node(node.id)),
+            observe::Above::Part(at) => part_keys.get(at).cloned(),
+        };
         for node in &published.nodes {
-            if let Some(&parent) = (1..node.path.len())
-                .rev()
-                .find_map(|end| ids.get(&node.path[..end]))
-            {
-                self.parents.insert(node.id, parent);
+            if let Some(parent) = node.above.and_then(key_of) {
+                self.parents.insert(Key::Node(node.id), parent);
+            }
+        }
+        for (part, key) in published.parts.iter().zip(&part_keys) {
+            if let Some(parent) = part.above.and_then(key_of) {
+                self.parents.insert(key.clone(), parent);
             }
         }
         self.samples.push((at, read));
@@ -149,6 +151,23 @@ impl Recorder {
     }
 }
 
+/// Each named part's key: its name, numbered among those of the same name drawn before it (`indicator#2`).
+fn part_keys(published: &Published) -> Vec<Key> {
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    published
+        .parts
+        .iter()
+        .map(|part| {
+            let count = named.entry(part.name).or_default();
+            *count += 1;
+            Key::Part(match *count {
+                1 => part.name.to_owned(),
+                nth => format!("{}#{nth}", part.name),
+            })
+        })
+        .collect()
+}
+
 /// What a frame drew of what can move: each node and named part drawn, with its box and opacity, in the window or
 /// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
@@ -166,16 +185,9 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             },
         ));
     }
-    let mut named: HashMap<&str, usize> = HashMap::new();
-    for part in &published.parts {
-        let count = named.entry(part.name).or_default();
-        *count += 1;
-        let name = match *count {
-            1 => part.name.to_owned(),
-            nth => format!("{}#{nth}", part.name),
-        };
+    for (part, key) in published.parts.iter().zip(part_keys(published)) {
         read.push((
-            Key::Part(name),
+            key,
             Row {
                 bounds: part.bounds,
                 opacity: part.opacity,
@@ -502,16 +514,17 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         .iter()
         .filter_map(|(_, read)| {
             let row = read.get(key)?;
-            let parent = match key {
-                Key::Node(id) => recorder
-                    .parents
-                    .get(id)
-                    .and_then(|parent| read.get(&Key::Node(*parent))),
-                Key::Part(_) => None,
-            };
+            let parent = recorder
+                .parents
+                .get(key)
+                .and_then(|parent| read.get(parent));
             Some((row, parent))
         })
         .collect();
+    // What loops for ever moves of itself, whatever holds it.
+    if pairs.iter().any(|(row, _)| row.looped.is_some()) {
+        return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
+    }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
     let own: Vec<f32> = pairs
         .iter()
