@@ -4,9 +4,11 @@
 //! a story").
 
 pub mod no_outputs;
+pub mod usage;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     no_outputs::register(registry);
+    usage::register(registry);
 }
