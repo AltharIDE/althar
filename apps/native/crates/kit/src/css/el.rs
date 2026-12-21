@@ -1191,6 +1191,9 @@ impl Build {
         let css = self.styles[at].clone();
         let own = inherited.under(&css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
+        if css.decoration_clone == Some(true) {
+            span = span.decoration_cloned();
+        }
         if let Some(align) = css.vertical_align {
             span = span.vertical_align(align.of(own.font, own.line.px(own.font)));
         }
