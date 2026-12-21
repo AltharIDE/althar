@@ -3,6 +3,7 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+pub mod change_set;
 pub mod merge_needs;
 pub mod no_outputs;
 pub mod usage;
@@ -10,6 +11,7 @@ pub mod usage;
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
+    change_set::register(registry);
     merge_needs::register(registry);
     no_outputs::register(registry);
     usage::register(registry);

@@ -39,6 +39,7 @@ pub struct FileChanges {
     files: Vec<ChangedFile>,
     most: Option<u32>,
     on_open: Option<OpenHandler>,
+    open_words: Option<Rc<dyn Fn(&str) -> String>>,
     style: StyleRefinement,
 }
 
@@ -49,6 +50,7 @@ impl FileChanges {
             files,
             most: None,
             on_open: None,
+            open_words: None,
             style: StyleRefinement::default(),
         }
     }
@@ -66,6 +68,13 @@ impl FileChanges {
         on_open: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     ) -> FileChanges {
         self.on_open = Some(Rc::new(on_open));
+        self
+    }
+
+    /// The window's own words for a file's button (`text.open`), given its path: a list under a folder's heading
+    /// names each by its whole path.
+    pub fn open_words(mut self, words: impl Fn(&str) -> String + 'static) -> FileChanges {
+        self.open_words = Some(Rc::new(words));
         self
     }
 }
@@ -146,7 +155,10 @@ impl RenderOnce for FileChanges {
                         })),
                         ..Pressable::new(
                             (row_id.clone(), "file").into(),
-                            words.open(&file.path).into(),
+                            match &self.open_words {
+                                Some(open) => open(&file.path).into(),
+                                None => words.open(&file.path).into(),
+                            },
                             forced,
                         )
                     }
@@ -337,7 +349,32 @@ impl RenderOnce for DiffStat {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChangedFile, DiffStat, bar_of};
+    use super::{ChangedFile, DiffStat, FileChanges, bar_of};
+
+    /// A file's button says its window's own words where it gives them (`text.open`): its whole path, under a folder.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_files_button_says_the_windows_own_words() {
+        use gpui_kit::{IntoElement, Role};
+
+        use crate::primitives::harness::{app, nodes, open};
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            FileChanges::new(
+                "files",
+                vec![ChangedFile {
+                    path: "create.ts".into(),
+                    add: 3,
+                    del: 1,
+                }],
+            )
+            .on_open(|_, _, _| {})
+            .open_words(|path| format!("Open src/refunds/{path}"))
+            .into_any_element()
+        });
+        assert!(nodes(cx).iter().any(|node| node.node.role() == Role::Button
+            && node.node.label() == Some("Open src/refunds/create.ts")));
+    }
 
     #[test]
     fn a_bar_is_its_change_against_the_largest_and_split_by_its_additions() {
