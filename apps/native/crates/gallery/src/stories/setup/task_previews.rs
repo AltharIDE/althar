@@ -2,7 +2,10 @@
 //! `<RoundsPreview rounds out facts />`, `<PullRequestPreview end screenshots issues seal sample />`,
 //! `<PullRequestCard label title number state?>{children}</PullRequestCard>` and `<SettingPreviews>`.
 
-use althar_kit::foundations::{Icon, IconName};
+use althar_kit::{
+    foundations::{Icon, IconName},
+    primitives::{Segmented, SegmentedOption},
+};
 use althar_kit_setup::task_previews::{
     DifferingProject, DiffersLine, DiffersLineProps, PlanPreview, PlanPreviewProps,
     PullRequestCard, PullRequestPreview, PullRequestPreviewProps, RoundsPreview,
@@ -129,7 +132,51 @@ fn row(props: &Props, line: DiffersLine) -> AnyElement {
         .into_any_element()
 }
 
+/// `Changing`: the choice of how long a plan waits over the preview, which follows it.
+fn changing(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let given = props.de::<PlanPreviewProps>();
+    let countdown = window.use_keyed_state((id.clone(), "countdown"), cx, |_, _| 25u32);
+    let now = *countdown.read(cx);
+    let options = [0u32, 10, 25, 60]
+        .into_iter()
+        .map(|one| {
+            SegmentedOption::new(
+                one.to_string(),
+                match one {
+                    0 => "Right away".to_owned(),
+                    one => format!("{one}s"),
+                },
+            )
+        })
+        .collect();
+    let choice = Segmented::new((id.clone(), "choice"), options, Some(now.to_string().into()))
+        .label("Start a plan after")
+        .on_change(move |value, window, cx| {
+            if let Ok(next) = value.parse::<u32>() {
+                countdown.update(cx, |countdown, _| *countdown = next);
+                window.refresh();
+            }
+        });
+    div()
+        .grid()
+        .gap(px(12.))
+        .child(choice)
+        .child(PlanPreview::new(
+            (id, "plan"),
+            PlanPreviewProps {
+                countdown: now as f32,
+                sample: given.sample,
+            },
+        ))
+        .into_any_element()
+}
+
 pub fn register(registry: &mut Registry) {
+    registry.story(
+        "setup-taskpreviews-planpreview--changing-the-setting",
+        changing,
+    );
     registry.component(PREFERENCES, "SettingRow", |props, _, _| {
         SettingList::new()
             .rows(setting_row(props))
