@@ -205,8 +205,28 @@ impl Page {
                     && block.lines.end <= node.lines.end
                     && block.layer == node.layer
             })
-            .map(|block| block.text.as_str())
-            .collect()
+            .fold(
+                (String::new(), None::<Bounds<Pixels>>),
+                |(mut words, before), block| {
+                    // Words set apart on one line (a name in another face between two words) were the web's words
+                    // with a space between: a gap where nothing was painted, as wide as a space or more.
+                    if let Some(before) = before {
+                        let on_one_line = (block.bounds.center().y - before.center().y).abs()
+                            < before.size.height.min(block.bounds.size.height) / 2.;
+                        let gap = block.bounds.left() - before.right();
+                        if on_one_line
+                            && gap >= px(2.)
+                            && !words.ends_with(char::is_whitespace)
+                            && !block.text.starts_with(char::is_whitespace)
+                        {
+                            words.push(' ');
+                        }
+                    }
+                    words.push_str(&block.text);
+                    (words, Some(block.bounds))
+                },
+            )
+            .0
     }
 
     fn line_of(&self, at: usize, line: &PaintedText) -> Line {

@@ -166,6 +166,8 @@ impl RenderOnce for Spinner {
                 "spin",
                 Looped {
                     rotate: Some(turn * 360.),
+                    // Its own transform turns it and no more, as a pressed button round it scales it.
+                    scale: Some(1.),
                     ..Looped::default()
                 },
             );
