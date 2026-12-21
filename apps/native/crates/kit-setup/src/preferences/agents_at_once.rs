@@ -503,3 +503,302 @@ impl SettingRows for AgentsAtOnce {
         vec![self.row(window, cx).into_el(page, window, cx)]
     }
 }
+
+// Not said here, from `AgentsAtOnce.test.tsx` and `PreferencesEdges.test.tsx`:
+// - "lets go of a drag that is cancelled without sending it": the web's `pointercancel`, which GPUI's windows have
+//   no event for (a press ends where its button is let go).
+// - "keeps the number it has under a press, and sends nothing for it" (before its track is laid out): jsdom's
+//   element with no box; a track GPUI can press has been drawn, and so measured.
+// - "TaskFolders where only the person removes them" is `TaskFolders`' own, beside it.
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{foundations::device::device, observe::Node};
+    use gpui_kit::{
+        IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Role, Styled as _,
+        VisualTestContext, div, point, px,
+    };
+    use serde_json::json;
+
+    use super::{AgentsAtOnce, AgentsAtOnceProps};
+    use crate::harness::{app, click, frame, keys, nodes, open};
+
+    type Heard = Rc<RefCell<Vec<Option<u32>>>>;
+
+    /// The setting for a machine whose default is four, of 16 GB and ten cores, with `more` over a count of four.
+    fn props(more: serde_json::Value) -> AgentsAtOnceProps {
+        let mut props = json!({ "count": 4, "machine": { "count": 4, "memory": 16, "cores": 10 } });
+        for (key, value) in more.as_object().expect("an object") {
+            props[key] = value.clone();
+        }
+        serde_json::from_value(props).expect("the setting's props read")
+    }
+
+    fn shown(
+        app: &mut gpui_kit::TestAppContext,
+        props: AgentsAtOnceProps,
+    ) -> (&mut VisualTestContext, Heard) {
+        // The keys that move focus (Tab) are the kit's own bindings.
+        app.update(gpui_kit::base::init);
+        let heard = Heard::default();
+        let said = heard.clone();
+        let cx = open(app, move |_, _| {
+            let said = said.clone();
+            div()
+                .w(px(420.))
+                .child(
+                    AgentsAtOnce::new("at-once", props.clone())
+                        .on_change(move |count, _, _| said.borrow_mut().push(count)),
+                )
+                .into_any_element()
+        });
+        (cx, heard)
+    }
+
+    fn slider(cx: &mut VisualTestContext) -> Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| {
+                node.node.role() == Role::Slider && node.node.label() == Some("Agents at once")
+            })
+            .expect("the slider")
+    }
+
+    fn now(cx: &mut VisualTestContext) -> Option<f64> {
+        slider(cx).node.numeric_value()
+    }
+
+    /// Where the web's tests press: `x` of a 150px track from 0, so the number is 1 + x/10.
+    fn at(x: f32, cx: &mut VisualTestContext) -> Point<Pixels> {
+        let bounds = slider(cx).bounds;
+        point(
+            bounds.origin.x + bounds.size.width * (x / 150.),
+            bounds.center().y,
+        )
+    }
+
+    fn down(x: f32, cx: &mut VisualTestContext) {
+        let at = at(x, cx);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+    }
+
+    fn drag(x: f32, cx: &mut VisualTestContext) {
+        let at = at(x, cx);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        frame(cx);
+    }
+
+    fn up(cx: &mut VisualTestContext) {
+        let at = at(75., cx);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+    }
+
+    fn button(cx: &mut VisualTestContext, name: &str) -> Option<Node> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.label() == Some(name) && node.node.role() != Role::Slider)
+    }
+
+    /// The words the last frame painted, one line each.
+    fn painted(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        })
+    }
+
+    // "shows the number under the pointer while dragging and sends it once the pointer is let go"
+    // (`AgentsAtOnce.test.tsx`).
+    #[test]
+    fn shows_the_number_under_the_pointer_while_dragging_and_sends_it_once_the_pointer_is_let_go() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({})));
+        down(100., cx);
+        assert_eq!(now(cx), Some(11.));
+        drag(150., cx);
+        assert_eq!(now(cx), Some(16.));
+        assert!(heard.borrow().is_empty());
+        up(cx);
+        assert_eq!(*heard.borrow(), [Some(16)]);
+    }
+
+    // "pulls the thumb into the default as it passes, and sends null for it".
+    #[test]
+    fn pulls_the_thumb_into_the_default_as_it_passes_and_sends_none_for_it() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({ "count": 8 })));
+        down(33., cx);
+        assert_eq!(now(cx), Some(4.));
+        up(cx);
+        assert_eq!(*heard.borrow(), [None]);
+    }
+
+    // "stays within one and the most, and sends nothing when the number did not change". The web's press lands on
+    // the slider wherever it is said to be; here it lands on the track's start, and is dragged out past it.
+    #[test]
+    fn stays_within_one_and_the_most_and_sends_nothing_when_the_number_did_not_change() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({})));
+        down(0., cx);
+        drag(-40., cx);
+        assert_eq!(now(cx), Some(1.));
+        drag(30., cx);
+        drag(400., cx);
+        assert_eq!(now(cx), Some(16.));
+        drag(33., cx);
+        up(cx);
+        assert!(heard.borrow().is_empty());
+    }
+
+    // "offers the way back to the default, and sends null for it", and "says nothing of it when the default is what
+    // is in use".
+    #[test]
+    fn kept_at_the_defaults_own_number_offers_the_way_back_to_the_default_and_sends_none_for_it() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({ "own": true })));
+        let reset = button(cx, "Use the default").expect("the way back");
+        click(reset.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), [None]);
+
+        let mut app = crate::harness::app();
+        let (cx, _) = shown(&mut app, props(json!({ "own": false })));
+        assert!(button(cx, "Use the default").is_none());
+    }
+
+    // "sends null for a release on the same number".
+    #[test]
+    fn sends_none_for_a_release_on_the_same_number() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({ "own": true })));
+        down(33., cx);
+        up(cx);
+        assert_eq!(*heard.borrow(), [None]);
+    }
+
+    // "says one plain line whatever the number, a step for each number, and no scale", and "still says which number
+    // is the default, to a screen reader".
+    #[test]
+    fn compact_says_one_plain_line_whatever_the_number_a_step_for_each_number_and_no_scale() {
+        let mut app = app();
+        let (cx, _) = shown(&mut app, props(json!({ "compact": true, "count": 9 })));
+        let said = painted(cx);
+        assert!(said.iter().any(|line| line == "The rest wait their turn"));
+        assert!(
+            said.iter()
+                .all(|line| !line.contains("well past") && !line.contains("a little more"))
+        );
+        let mark = format!("4 · {}", device().this);
+        assert!(said.iter().all(|line| *line != mark));
+        let classed = |cx: &mut VisualTestContext, class: &str| {
+            cx.update(|window, _| althar_kit::observe::dom(window))
+                .iter()
+                .filter(|element| element.classes.iter().any(|one| one == class))
+                .count()
+        };
+        assert_eq!(classed(cx, "step"), 16);
+        // The steps filled are the ones up to the number.
+        assert_eq!(classed(cx, "stepIn"), 9);
+
+        let mut app = crate::harness::app();
+        let (cx, _) = shown(&mut app, props(json!({ "compact": true })));
+        let said = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .find_map(|element| {
+                element
+                    .attrs
+                    .iter()
+                    .find(|(name, _)| name == "aria-valuetext")
+                    .map(|(_, value)| value.to_string())
+            });
+        assert_eq!(said, Some(format!("4, {}’s default", device().this)));
+    }
+
+    // "offers the way back to the default, after its line".
+    #[test]
+    fn compact_offers_the_way_back_to_the_default_after_its_line() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({ "compact": true, "count": 7 })));
+        let reset = button(cx, "Use the default").expect("the way back");
+        click(reset.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), [None]);
+    }
+
+    // "names the default at an end of the scale once, not that end’s number too".
+    #[test]
+    fn names_the_default_at_an_end_of_the_scale_once_not_that_ends_number_too() {
+        for count in [1, 16] {
+            let mut app = app();
+            let (cx, _) = shown(
+                &mut app,
+                props(
+                    json!({ "count": count, "machine": { "count": count, "memory": 8, "cores": 8 } }),
+                ),
+            );
+            let said = painted(cx);
+            let mark = format!("{count} · {}", device().this);
+            assert_eq!(said.iter().filter(|line| **line == mark).count(), 1);
+            // Only the big number shows it; the scale's end is left empty.
+            let number = count.to_string();
+            assert_eq!(said.iter().filter(|line| **line == number).count(), 1);
+        }
+    }
+
+    // "takes no focus, key or press, and offers no reset, where the machine it is about takes no change from here".
+    #[test]
+    fn unchangeable_takes_no_focus_key_or_press_and_offers_no_reset() {
+        let mut app = app();
+        let (cx, heard) = shown(
+            &mut app,
+            props(json!({ "count": 6, "own": true, "disabled": true })),
+        );
+        let disabled = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .iter()
+            .any(|element| {
+                element
+                    .attrs
+                    .iter()
+                    .any(|(name, value)| name == "aria-disabled" && value == "true")
+            });
+        assert!(disabled);
+        // Neither Tab nor a press gives it the focus an arrow would move it from.
+        keys("tab right", cx);
+        down(100., cx);
+        up(cx);
+        keys("right", cx);
+        assert_eq!(now(cx), Some(6.));
+        assert!(heard.borrow().is_empty());
+        assert!(nodes(cx).iter().all(|node| {
+            !node
+                .node
+                .label()
+                .is_some_and(|name| name.to_lowercase().contains("default"))
+        }));
+    }
+
+    // "takes no move or release that a press didn’t start, and no key that isn’t a step" (`PreferencesEdges.test.tsx`).
+    #[test]
+    fn takes_no_move_or_release_that_a_press_didnt_start_and_no_key_that_isnt_a_step() {
+        let mut app = app();
+        let (cx, heard) = shown(&mut app, props(json!({ "count": 6 })));
+        drag(140., cx);
+        up(cx);
+        // A press let go on the number it has gives it the focus, and sends nothing.
+        down(50., cx);
+        up(cx);
+        keys("pageup", cx);
+        assert_eq!(now(cx), Some(6.));
+        assert!(heard.borrow().is_empty());
+        // A step is taken, so the key before it reached the slider and was passed over.
+        keys("right", cx);
+        assert_eq!(*heard.borrow(), [Some(7)]);
+    }
+}
