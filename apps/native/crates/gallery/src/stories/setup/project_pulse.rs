@@ -3,10 +3,7 @@
 //! width.
 
 use althar_kit_setup::project_pulse::{ProjectPulse, ProjectPulseProps};
-use gpui_kit::{
-    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, Window,
-    div, px,
-};
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div, px};
 
 use crate::tree::{Props, Registry};
 

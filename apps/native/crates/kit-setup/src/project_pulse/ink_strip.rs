@@ -27,8 +27,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, Entity, InteractiveElement as _, IntoElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, accesskit, div,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, relative,
 };
 
 use super::pulse::INK_WHEEL;
@@ -135,7 +135,8 @@ fn later(strip: &Entity<Strip>, after: Duration, window: &mut Window, cx: &mut A
     window
         .spawn(cx, async move |cx| {
             cx.background_executor().timer(after).await;
-            cx.update(|window, cx| settle(&strip, turn, window, cx)).ok();
+            cx.update(|window, cx| settle(&strip, turn, window, cx))
+                .ok();
         })
         .detach();
 }
@@ -210,10 +211,7 @@ impl InkStrip {
     }
 
     /// A roll starts, from the ink it had.
-    pub fn on_roll(
-        mut self,
-        on: impl Fn(ProjectInk, &mut Window, &mut App) + 'static,
-    ) -> InkStrip {
+    pub fn on_roll(mut self, on: impl Fn(ProjectInk, &mut Window, &mut App) + 'static) -> InkStrip {
         self.on_roll = Some(Rc::new(on));
         self
     }
@@ -319,7 +317,11 @@ impl RenderOnce for InkStrip {
             .iter()
             .map(|ink| {
                 match self.taken.iter().find(|(taken, _)| taken == ink) {
-                    Some((_, whose)) => words().kit.primitives.ink_swatches.whose(ink_name(*ink), whose),
+                    Some((_, whose)) => words()
+                        .kit
+                        .primitives
+                        .ink_swatches
+                        .whose(ink_name(*ink), whose),
                     None => ink_name(*ink).to_owned(),
                 }
                 .into()
@@ -355,23 +357,25 @@ impl RenderOnce for InkStrip {
                     let part = el(&STYLES, class)
                         .tag("button")
                         .style("--swatch", swatch.clone());
-                    if taken { part.attr("data-taken", "") } else { part }
+                    if taken {
+                        part.attr("data-taken", "")
+                    } else {
+                        part
+                    }
                 };
                 if copy != 1 {
                     let (pick, point) = (on_pick.clone(), on_point.clone());
                     let dot_id = sub(&id, format!("copy-{copy}-{}", ink.as_str()));
                     dots.push(Dot::Plain(
-                        dot("dot")
-                            .id(dot_id.clone())
-                            .on(div()
-                                .id(dot_id)
-                                .cursor_pointer()
-                                .on_click(move |_, window, cx| pick(ink, window, cx))
-                                .on_hover(move |over, window, cx| {
-                                    if let Some(point) = &point {
-                                        point(over.then_some(ink), window, cx);
-                                    }
-                                })),
+                        dot("dot").id(dot_id.clone()).on(div()
+                            .id(dot_id)
+                            .cursor_pointer()
+                            .on_click(move |_, window, cx| pick(ink, window, cx))
+                            .on_hover(move |over, window, cx| {
+                                if let Some(point) = &point {
+                                    point(over.then_some(ink), window, cx);
+                                }
+                            })),
                     ));
                     continue;
                 }
@@ -431,43 +435,42 @@ impl RenderOnce for InkStrip {
                                 .pointer(pointer)
                                 .on(root)
                                 .observed();
-                            let part = if taken { part.attr("data-taken", "") } else { part };
+                            let part = if taken {
+                                part.attr("data-taken", "")
+                            } else {
+                                part
+                            };
                             part.into_any_element()
                         }));
                         (make.into_any_element(), true)
                     }))
                 };
                 dots.push(Dot::Radio(
-                    Tooltip::new(sub(&id, format!("tip-{}", ink.as_str())), tip, name).focus(&focus),
+                    Tooltip::new(sub(&id, format!("tip-{}", ink.as_str())), tip, name)
+                        .focus(&focus),
                 ));
             }
         }
 
-        let paper = theme.paper;
-        let rgb = |alpha: f32| {
-            format!(
-                "rgba({},{},{},{alpha})",
-                (paper.r * 255.).round(),
-                (paper.g * 255.).round(),
-                (paper.b * 255.).round()
-            )
-        };
+        let paper = althar_kit::theme::colour(theme.paper);
         // Opaque at the window's end, clear a share in.
-        let fade = |side: &'static str, from: f32, to: f32| {
-            el(&STYLES, "")
-                .style("position", "absolute")
-                .style("top", "0")
-                .style("bottom", "0")
-                .style(side, "0")
-                .style("width", "18%")
-                .style(
-                    "background",
-                    format!(
-                        "linear-gradient(90deg, {}, {})",
-                        rgb(from),
-                        rgb(to)
-                    ),
-                )
+        let fade = |right: bool| {
+            let (from, to) = if right {
+                (paper.opacity(0.), paper)
+            } else {
+                (paper, paper.opacity(0.))
+            };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(relative(0.18))
+                .map(|fade| if right { fade.right_0() } else { fade.left_0() })
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(from, 0.),
+                    linear_color_stop(to, 1.),
+                ))
         };
         let before = IconButton::new(sub(&id, "before"), IconName::ChevronL, said.before)
             .size(IconButtonSize::Small)
@@ -484,16 +487,22 @@ impl RenderOnce for InkStrip {
             })
             .tipped(sub(&id, "after-tip"), window, cx);
         let surprise = Button::new(sub(&id, "surprise"), said.surprise)
+            .class(&STYLES, "surprise")
             .variant(ButtonVariant::Quiet)
             .size(ButtonSize::Small)
             .icon(IconName::Reload)
             .on_click(roll);
 
-        let mut notch = el(&STYLES, "notch").tag("span");
+        // The ring is a spread shadow round nothing, which the engine fills in: drawn as an outline instead.
+        let mut notch = el(&STYLES, "notch")
+            .tag("span")
+            .style("box-shadow", "none")
+            .style("outline", "2px solid var(--t-1)");
         if landed > 0 {
             notch = notch.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
         }
         let mut track = el(&STYLES, "track")
+            .id(sub(&id, "track"))
             .on(div()
                 .id(sub(&id, "track"))
                 .role(Role::RadioGroup)
@@ -519,10 +528,10 @@ impl RenderOnce for InkStrip {
                         Dot::Plain(dot) => track.child(dot),
                         Dot::Radio(tip) => track.element(tip),
                     }))
-                    .child(fade("left", 1., 0.))
-                    .child(fade("right", 0., 1.)),
+                    .element(fade(false))
+                    .element(fade(true)),
             )
             .child(el(&STYLES, "step").styling(after))
-            .child(el(&STYLES, "surprise").styling(surprise))
+            .element(surprise)
     }
 }
