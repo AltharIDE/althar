@@ -220,6 +220,8 @@ impl RenderOnce for BackCrumb {
                 let level = props.title_level;
                 let heading = {
                     let id = id.clone();
+                    // Named by its words, as Chromium names a heading.
+                    let name = shown.clone();
                     move |inside: El| match level {
                         None => el(&STYLES, "title").tag("span").child(inside),
                         Some(level) => el(&STYLES, "title")
@@ -234,7 +236,9 @@ impl RenderOnce for BackCrumb {
                             .on(div()
                                 .id((id.clone(), "heading"))
                                 .role(Role::Heading)
-                                .aria_level(level as usize))
+                                .aria_level(level as usize)
+                                .aria_label(name.clone()))
+                            .observed()
                             .child(inside),
                     }
                 };
