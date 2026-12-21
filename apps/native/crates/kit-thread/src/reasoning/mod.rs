@@ -15,7 +15,7 @@ use althar_kit::{
     dom::Rhythm,
     forced::{self, Kind},
     foundations::{Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{Caret, Disclosure, DisclosureTrigger, Fold, OpenWith, Pressable},
 };
 use althar_kit_reads::markdown::Markdown;
@@ -48,7 +48,10 @@ pub fn thinking(
 ) -> El {
     let t = words().kit.thread.reasoning;
     let doing = doing.unwrap_or(t.thinking.into());
+    // Its own key: it comes in after a beat, which is kept from frame to frame by it.
+    let id: ElementId = id.into();
     let mut thinking = el(&STYLES, "thinking")
+        .id(id.clone())
         .on(div().id(id).role(Role::Status))
         .finish(|status| {
             status
@@ -236,7 +239,18 @@ impl IntoEl for Reasoning {
                         let mut says = el(&STYLES, "label")
                             .tag("span")
                             .when(live, |label| label.class(&STYLES, "shimmer"))
-                            .when(watched, |label| label.class(&STYLES, "relabelled"))
+                            // Watched, a new label fades in: keyed by what it says, as the web's is
+                            // (`key={live ? `on:${label}` : 'done'}`), and named as the web's capture names it.
+                            .when(watched, |says| {
+                                let key: SharedString = match live {
+                                    true => format!("on:{label}").into(),
+                                    false => "done".into(),
+                                };
+                                says.class(&STYLES, "relabelled")
+                                    .id(key)
+                                    .on(div().id("label"))
+                                    .finish(|label| label.part("label").into_any_element())
+                            })
                             .text(label.clone());
                         if live {
                             says = says.child(sheen(label));
