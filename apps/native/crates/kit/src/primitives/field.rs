@@ -87,6 +87,10 @@ pub struct Field {
     combobox: bool,
     /// What is typed is hidden, as a password's is.
     masked: bool,
+    /// It can be read and copied, not changed (`readOnly`).
+    read_only: bool,
+    /// It finds in what is under it (`type="search"`).
+    search: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
     on_secondary_enter: Option<Then>,
@@ -117,6 +121,8 @@ impl Field {
             area,
             combobox: false,
             masked: false,
+            read_only: false,
+            search: false,
             description: None,
             on_change: None,
             on_secondary_enter: None,
@@ -147,6 +153,19 @@ impl Field {
     /// reader too.
     pub fn masked(mut self, masked: bool) -> Field {
         self.masked = masked;
+        self
+    }
+
+    /// What it holds can be read and copied, not changed, as an `<input readOnly>`; said from when it is first
+    /// drawn.
+    pub fn read_only(mut self, read_only: bool) -> Field {
+        self.read_only = read_only;
+        self
+    }
+
+    /// A field to find with, as an `<input type="search">`: a searchbox to a screen reader.
+    pub fn search(mut self) -> Field {
+        self.search = true;
         self
     }
 
@@ -312,6 +331,7 @@ impl RenderOnce for Field {
         let placeholder = SharedString::from(self.props.placeholder.clone().unwrap_or_default());
         let default = self.props.default_value.clone();
         let masked = self.masked && !self.area;
+        let read_only = self.read_only && !self.area;
         let kept = if self.area {
             Kept::Lines(
                 window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
@@ -332,6 +352,9 @@ impl RenderOnce for Field {
                         .masked(masked);
                     if let Some(value) = default {
                         input = input.default_value(value);
+                    }
+                    if read_only {
+                        input.set_readonly(true, cx);
                     }
                     input
                 }),
@@ -459,9 +482,11 @@ impl RenderOnce for Field {
             .role(match (self.combobox, self.area) {
                 (true, _) => Role::ComboBox,
                 (false, true) => Role::MultilineTextInput,
+                (false, false) if self.search => Role::SearchInput,
                 (false, false) => Role::TextInput,
             })
             .when(self.combobox, |field| field.aria_expanded(true))
+            .when(read_only, |field| field.aria_readonly(true))
             .when_some(name, |field, name| field.aria_label(name))
             .when_some(description, |field, description| {
                 field.aria_description(description)
