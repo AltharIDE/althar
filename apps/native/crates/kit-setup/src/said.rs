@@ -17,7 +17,7 @@ pub enum Bit {
     Words(SharedString),
     Inline(AnyElement),
     /// A span of the same line with a class of its own, as `<span className={s.ends}>` among the words.
-    Span(El),
+    Span(Box<El>),
 }
 
 impl Said {
@@ -42,7 +42,7 @@ impl Said {
             Said::Line(bits) => bits.into_iter().fold(el, |el, bit| match bit {
                 Bit::Words(words) => el.text(words),
                 Bit::Inline(element) => el.inline(element),
-                Bit::Span(span) => el.child(span),
+                Bit::Span(span) => el.child(*span),
             }),
         }
     }
