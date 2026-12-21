@@ -49,6 +49,7 @@ pub mod charter;
 pub mod cloud;
 pub mod computers;
 pub mod control_center;
+pub mod control_center_settings;
 pub mod edge_mini;
 pub mod new_project_defaults;
 pub mod phones;
@@ -78,6 +79,7 @@ pub fn register(registry: &mut Registry) {
     relay::register(registry);
     project_notes::register(registry);
     control_center::register(registry);
+    control_center_settings::register(registry);
     edge_mini::register(registry);
     cloud::register(registry);
     charter::register(registry);

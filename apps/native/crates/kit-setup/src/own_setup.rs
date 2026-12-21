@@ -130,3 +130,50 @@ impl RenderOnce for OwnSetup {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(why: &str) -> OwnSetupPart {
+        OwnSetupPart {
+            id: "hook".into(),
+            name: "hooks.PreToolUse[0]".into(),
+            place: "~/.claude/settings.json".into(),
+            why: why.to_owned().into(),
+        }
+    }
+
+    /// Everything loads: nothing shows.
+    #[test]
+    fn nothing_shows_while_everything_loads() {
+        assert!(!OwnSetup::new("own", Vec::new()).shows());
+        assert!(OwnSetup::new("own", vec![part("Its frontmatter can’t be read.")]).shows());
+    }
+
+    /// Its first sentence stays under its name; the rest goes under its ⓘ, before the file it is in.
+    #[test]
+    fn the_rest_of_why_goes_under_its_info() {
+        assert_eq!(
+            under_info(
+                "Its matcher “Bashh” matches no tool, so it never runs. Claude Code calls it “Bash”."
+            )
+            .as_deref(),
+            Some("Claude Code calls it “Bash”.")
+        );
+        assert_eq!(
+            under_info("Its frontmatter can’t be read, so Claude Code leaves it out."),
+            None
+        );
+    }
+
+    /// A part reads from what the runtime says of it, its file under `where`.
+    #[test]
+    fn a_part_reads_from_its_json() {
+        let part: OwnSetupPart = serde_json::from_str(
+            r#"{"id":"config","name":"config.toml","where":"~/.codex/config.toml","why":"Invalid configuration; using defaults."}"#,
+        )
+        .expect("a part");
+        assert_eq!(part.place.as_ref(), "~/.codex/config.toml");
+    }
+}
