@@ -69,7 +69,9 @@ fn view() -> View {
     let listed = vec![project(&project_id, "kestrel")];
     let projects = listed.clone();
     opened.calls.answer("GetHome", move |asked| {
-        let since = asked["since"].as_str().unwrap_or("2026-10-07T09:00:00.000Z");
+        let since = asked["since"]
+            .as_str()
+            .unwrap_or("2026-10-07T09:00:00.000Z");
         Ok(home_read(&projects, since))
     });
     opened.calls.answer("ListProjects", move |_| {
@@ -104,8 +106,16 @@ fn shows_nothing_before_it_is_read_then_the_projects_and_the_stores_cards_across
     view.model.set_shown(true);
     assert!(view.model.home().is_none());
     view.settle();
-    let home = view.model.home().unwrap_or_else(|| panic!("the home, read"));
-    let names: Vec<&str> = home.cards.projects.iter().map(|one| one.name.as_str()).collect();
+    let home = view
+        .model
+        .home()
+        .unwrap_or_else(|| panic!("the home, read"));
+    let names: Vec<&str> = home
+        .cards
+        .projects
+        .iter()
+        .map(|one| one.name.as_str())
+        .collect();
     assert_eq!(names, ["kestrel"]);
     // Its tasks are the store's cards, each in its project, not the read's.
     let tasks: Vec<(&str, &str)> = home
@@ -130,13 +140,21 @@ fn holds_every_projects_open_cards_while_it_shows_and_lets_them_go_as_it_hides()
         "the project's open cards are read: {asked:?}"
     );
     // A task made while it shows is on the home as the store hears of it.
-    let later = view.opened.fake.add_task(&view.project, "Fix the limit", none());
+    let later = view
+        .opened
+        .fake
+        .add_task(&view.project, "Fix the limit", none());
     view.opened.fake.deliver();
     view.settle();
     view.opened.runtime.adjust(5_000);
     view.settle();
     let home = view.model.home().unwrap_or_else(|| panic!("the home"));
-    assert!(home.cards.tasks.iter().any(|work| work.task.task_id == later));
+    assert!(
+        home.cards
+            .tasks
+            .iter()
+            .any(|work| work.task.task_id == later)
+    );
     view.model.set_shown(false);
     view.settle();
 }
@@ -149,14 +167,11 @@ fn reads_what_the_loop_did_from_one_moment_while_it_is_open_and_from_when_the_pe
     // The first read names no moment: the runtime says where it starts.
     assert_eq!(view.opened.calls.made_of("GetHome")[0].get("since"), None);
     // Read again while it is open, as a change touches it: from where the first read started.
-    view.opened
-        .workspace
-        .reads()
-        .invalidate(
-            &althar_client::reads::keys::home(&Default::default()).key,
-            althar_client::reads::Again::All,
-            althar_contract::Lane::Immediate,
-        );
+    view.opened.workspace.reads().invalidate(
+        &althar_client::reads::keys::home(&Default::default()).key,
+        althar_client::reads::Again::All,
+        althar_contract::Lane::Immediate,
+    );
     view.settle();
     let made = view.opened.calls.made_of("GetHome");
     assert_eq!(
@@ -170,7 +185,10 @@ fn reads_what_the_loop_did_from_one_moment_while_it_is_open_and_from_when_the_pe
     view.settle();
     assert_eq!(view.opened.calls.made_of("LeftHome").len(), 1);
     let made = view.opened.calls.made_of("GetHome");
-    assert!(made.len() > before, "read again once the runtime has it left");
+    assert!(
+        made.len() > before,
+        "read again once the runtime has it left"
+    );
     assert_eq!(made.last().and_then(|asked| asked.get("since")), None);
 }
 
@@ -180,7 +198,9 @@ fn says_why_it_couldnt_be_read() {
     opened
         .calls
         .refuse("GetHome", ErrorCode::NotFound(ErrorCodeNotFound::default()));
-    opened.calls.answer("ListProjects", |_| Ok(json!({ "cursor": 1, "projects": [] })));
+    opened.calls.answer("ListProjects", |_| {
+        Ok(json!({ "cursor": 1, "projects": [] }))
+    });
     let merges = Merges::new(&opened.scope);
     let mut model = HomeModel::new(opened.workspace.clone(), merges, &opened.scope);
     model.set_shown(true);

@@ -66,10 +66,15 @@ fn view() -> View {
 }
 
 impl View {
-    fn run(&self, went: futures_lite::future::BoxedLocal<bool>) -> Rc<std::cell::Cell<Option<bool>>> {
+    fn run(
+        &self,
+        went: futures_lite::future::BoxedLocal<bool>,
+    ) -> Rc<std::cell::Cell<Option<bool>>> {
         let said = Rc::new(std::cell::Cell::new(None));
         let to = said.clone();
-        self.opened.scope.detach(async move { to.set(Some(went.await)) });
+        self.opened
+            .scope
+            .detach(async move { to.set(Some(went.await)) });
         idle(&self.opened);
         said
     }
@@ -83,8 +88,15 @@ fn shows_nothing_before_its_cards_are_read_then_the_projects_work() {
     view.model.set_shown(true);
     idle(&view.opened);
     view.model.refresh();
-    let board = view.model.board().unwrap_or_else(|| panic!("the board, read"));
-    let tasks: Vec<&str> = board.tasks.iter().map(|task| task.task_id.as_str()).collect();
+    let board = view
+        .model
+        .board()
+        .unwrap_or_else(|| panic!("the board, read"));
+    let tasks: Vec<&str> = board
+        .tasks
+        .iter()
+        .map(|task| task.task_id.as_str())
+        .collect();
     assert_eq!(tasks, [view.task.as_str()]);
     assert!(!view.model.more_settled());
     assert_eq!(view.model.error(), None);
@@ -100,16 +112,14 @@ fn says_why_a_change_to_the_line_failed_on_the_line_until_the_next_is_pressed() 
     let mut view = view();
     view.model.set_shown(true);
     idle(&view.opened);
-    view.opened
-        .calls
-        .refuse("MoveInLine", ErrorCode::NotFound(ErrorCodeNotFound::default()));
+    view.opened.calls.refuse(
+        "MoveInLine",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
     let went = view.run(view.model.move_in_line(&view.task, 0));
     assert_eq!(went.get(), Some(false));
     assert!(view.model.line_failed().is_some_and(|why| !why.is_empty()));
-    assert_eq!(
-        view.opened.calls.made_of("MoveInLine")[0]["to"],
-        json!(0)
-    );
+    assert_eq!(view.opened.calls.made_of("MoveInLine")[0]["to"], json!(0));
     // The next press of the line clears it, from the press.
     view.opened.calls.accept("LineOldestFirst");
     let _next = view.model.oldest_first();
@@ -122,15 +132,18 @@ fn starts_a_task_anyway_from_the_press_and_takes_it_back_quietly_where_nothing_o
     view.model.set_shown(true);
     idle(&view.opened);
     // Nothing of it waited any more: its press goes back, and nothing is said.
-    view.opened.calls.answer("StartAnyway", |_| Ok(json!(false)));
+    view.opened
+        .calls
+        .answer("StartAnyway", |_| Ok(json!(false)));
     let went = view.run(view.model.start_anyway(&view.task));
     assert_eq!(went.get(), Some(true));
     assert_eq!(view.model.line_failed(), None);
     assert!(view.opened.workspace.synced().snapshot().presses.is_empty());
     // Refused, it says why on the line.
-    view.opened
-        .calls
-        .refuse("StartAnyway", ErrorCode::NotFound(ErrorCodeNotFound::default()));
+    view.opened.calls.refuse(
+        "StartAnyway",
+        ErrorCode::NotFound(ErrorCodeNotFound::default()),
+    );
     let went = view.run(view.model.start_anyway(&view.task));
     assert_eq!(went.get(), Some(false));
     assert!(view.model.line_failed().is_some());
