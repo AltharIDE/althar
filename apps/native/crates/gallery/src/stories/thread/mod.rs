@@ -5,4 +5,16 @@
 
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub mod checkout_ask;
+pub mod doc_panel;
+pub mod document;
+pub mod push_request;
+pub mod review_offer;
+
+pub fn register(registry: &mut Registry) {
+    checkout_ask::register(registry);
+    doc_panel::register(registry);
+    document::register(registry);
+    push_request::register(registry);
+    review_offer::register(registry);
+}
