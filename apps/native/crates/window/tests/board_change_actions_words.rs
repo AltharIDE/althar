@@ -1,6 +1,4 @@
 //! Actions on commits held for Ship and findings after merge (the renderer's `changeActionsWords.test.ts`).
-#![cfg(feature = "wip-board")]
-
 mod board_fixtures;
 
 use althar_contract::BoardTaskChangeMarkStands;

@@ -255,7 +255,6 @@ impl Placed for HomeWork {
     }
 }
 
-#[cfg(feature = "wip-board")]
 impl crate::features::board::lanes::InProject for HomeWork {
     fn project_id(&self) -> &str {
         &self.project_id

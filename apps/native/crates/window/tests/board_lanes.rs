@@ -1,7 +1,5 @@
 //! Which lane each task and call goes in (`features/board/lanes.ts`; the renderer's `board.test.tsx`, its cases of
 //! the lanes alone).
-#![cfg(feature = "wip-board")]
-
 mod board_fixtures;
 
 use std::collections::HashSet;

@@ -3,11 +3,9 @@
 //! feature (PORTING.md). Each is ported by its own porter, behind its switch until it compiles, passes clippy and its
 //! tests.
 
-#[cfg(feature = "wip-board")]
 pub mod board;
 #[cfg(feature = "wip-finder")]
 pub mod finder;
-#[cfg(feature = "wip-home")]
 pub mod home;
 #[cfg(feature = "wip-project")]
 pub mod project;

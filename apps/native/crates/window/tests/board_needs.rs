@@ -1,7 +1,5 @@
 //! What waits on the person in a project, as the bar's count previews it (`features/board/needs.ts`; the renderer's
 //! `board.test.tsx` and `boardCards.test.tsx`, their cases of what it lists).
-#![cfg(feature = "wip-board")]
-
 mod board_fixtures;
 
 use std::collections::HashSet;

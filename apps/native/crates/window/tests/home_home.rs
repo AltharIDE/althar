@@ -1,7 +1,5 @@
 //! What the home's screen lists (`features/home/HomeView.tsx`, its part that isn't drawing; the renderer's
 //! `home.test.tsx`, its cases of the lines alone: the screen as it is drawn is the view's).
-#![cfg(feature = "wip-home")]
-
 mod board_fixtures;
 
 use std::collections::HashMap;

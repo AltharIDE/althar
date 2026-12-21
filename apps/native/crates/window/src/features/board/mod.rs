@@ -8,6 +8,8 @@ pub mod lanes;
 pub mod model;
 pub mod needs;
 pub mod running_order;
+#[cfg(feature = "views")]
+pub mod screen;
 pub mod started;
 #[cfg(feature = "views")]
 pub mod view;

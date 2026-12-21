@@ -1,8 +1,6 @@
 //! What the person does from a card (`features/board/useWorkActions.ts`; the renderer's `workActions.test.tsx`). The
 //! workspace in small says a task under way or settled, never kept for later, so Keep's own way through is the
 //! renderer's to hold; every way back, and Done's and Abandon's way through, are here.
-#![cfg(feature = "wip-board")]
-
 mod support;
 
 use std::rc::Rc;
