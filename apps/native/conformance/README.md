@@ -61,7 +61,13 @@ those 100 ms on both sides. States forced on a story (`parameters.pseudo`, a
 `States` cell) land at the same moment, since storybook-addon-pseudo-states
 rewrites the stylesheets when Storybook says the story is rendered: at the
 frame after 100 ms, or after the animations running then (an open popover's
-entrance) have finished, and what they force eases in from there.
+entrance) have finished, and what they force eases in from there. Storybook
+puts focus down the moment the last animation it waited for finishes, before
+that animation's own end is heard, so focus an exit gives back as it ends (a
+menu's, to its trigger) is given after and stays: the story rests with the
+trigger focused. (On the web's still capture, which runs in real time, a
+machine slow enough to end the exit before Storybook looks leaves it not
+focused: a case that differs there differs by that.)
 
 `root` is the union of the border boxes of the story's top-level elements (on
 the web, inside the preview's own `.ch-root` wrapper). The web side also
@@ -261,7 +267,11 @@ carry it or as something that grew before it pushed it along (the rows under a
 fold that opens), and where it settles is where it was last drawn. A node whose
 box changed in one frame alone, or jumped with no box between, was laid out anew,
 not moved (the list a play's press makes narrower), as the web lists a size only
-where something eased it. An element the kit's CSS engine draws is sampled as the
+where something eased it. So is any thing the layout only puts elsewhere at once,
+its size kept (a composer under a panel that opens above it), one laid out
+otherwise for a frame inside what carries it (a popup's rows in its first frame,
+before it is placed), and one whose colours change at once (a box ticked): a
+transition takes a colour through the colours between, frame after frame. An element the kit's CSS engine draws is sampled as the
 element it is, whatever its name becomes as its classes change (a step's bar,
 `now i` then `done i`), its pseudo-element with it; and a loop that moves says its
 own move from where its round starts (`Looped::shift`), where the web has it
