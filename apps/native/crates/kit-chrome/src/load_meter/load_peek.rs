@@ -279,7 +279,7 @@ fn shared<E: ParentElement + Styled>(part: E, content: Vec<AnyElement>) -> E {
 fn share(
     id: ElementId,
     name: SharedString,
-    on: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on: Option<crate::OnPress>,
     content: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,

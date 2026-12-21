@@ -207,7 +207,11 @@ impl RenderOnce for AbandonTask {
             vec![
                 Button::new(
                     (id.clone(), "dismiss"),
-                    if props.abandoned { t.leave_open } else { t.dismiss },
+                    if props.abandoned {
+                        t.leave_open
+                    } else {
+                        t.dismiss
+                    },
                 )
                 .on_click(move |_, window, cx| close(window, cx))
                 .into_any_element(),
@@ -217,7 +221,11 @@ impl RenderOnce for AbandonTask {
                 let close = close.clone();
                 Button::new(
                     (id.clone(), "cancel"),
-                    if props.abandoned { t.leave_open } else { t.cancel },
+                    if props.abandoned {
+                        t.leave_open
+                    } else {
+                        t.cancel
+                    },
                 )
                 .variant(ButtonVariant::Quiet)
                 .on_click(move |_, window, cx| close(window, cx))
@@ -242,7 +250,11 @@ impl RenderOnce for AbandonTask {
             actions.push(
                 Button::new(
                     (id.clone(), "abandon"),
-                    if props.abandoned { t.close_again } else { t.abandon },
+                    if props.abandoned {
+                        t.close_again
+                    } else {
+                        t.abandon
+                    },
                 )
                 .variant(if props.abandoned {
                     ButtonVariant::Default

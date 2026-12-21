@@ -18,23 +18,22 @@ use std::rc::Rc;
 
 use althar_kit::{
     ActiveTheme,
+    aria::{Aria, AriaExt as _, HasPopup},
     fonts::Family,
     foundations::{Icon, IconName},
-    aria::{Aria, AriaExt as _, HasPopup},
     observe::Observe as _,
-    text::Typed as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, HoverCard, IconButton, IconButtonSize,
-        Placement, Popover, Problem, ProblemSize, Spinner, SpinnerSize, VisuallyHidden,
-        branch_nameable,
+        Align, Button, ButtonSize, ButtonVariant, HoverCard, IconButton, IconButtonSize, Placement,
+        Popover, Problem, ProblemSize, Spinner, SpinnerSize, VisuallyHidden, branch_nameable,
     },
+    text::Typed as _,
     theme::colour,
 };
 use althar_words::{types::RunPlaceText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window,
+    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
@@ -323,8 +322,12 @@ impl Listing<'_> {
         let fits = |place: &RunPlace| match &place.choice {
             None => matches(
                 words,
-                &format!("{} {}", place.label, place.detail.as_deref().unwrap_or_default())
-                    .to_lowercase(),
+                &format!(
+                    "{} {}",
+                    place.label,
+                    place.detail.as_deref().unwrap_or_default()
+                )
+                .to_lowercase(),
             ),
             Some(choice) => matches(words, &choice.words()),
         };
@@ -355,9 +358,7 @@ impl Listing<'_> {
             .collect();
         // A name typed that no branch has, where git takes it: offered to be made, last.
         let name = words.trim();
-        let named = |place: &RunPlace| {
-            matches!(&place.choice, Some(BranchChoice::Branch { branch, .. }) if branch == name)
-        };
+        let named = |place: &RunPlace| matches!(&place.choice, Some(BranchChoice::Branch { branch, .. }) if branch == name);
         let made: Vec<RunPlace> = if self.remote.is_none()
             || !branch_nameable(name)
             || self.places.iter().chain(&fresh).chain(&defaults).any(named)
@@ -432,14 +433,22 @@ impl Listing<'_> {
                     })
                     .cloned()
                     .collect();
-                groups.push(group("pulls", Some(t.pulls), of_kind(&loose, PlaceKind::Pull)));
+                groups.push(group(
+                    "pulls",
+                    Some(t.pulls),
+                    of_kind(&loose, PlaceKind::Pull),
+                ));
                 let mut branches = of_kind(&loose, PlaceKind::Branch);
                 branches.extend(made);
                 groups.push(group("branches", Some(t.branches), branches));
             }
             None => {
                 let listed: Vec<RunPlace> = known.iter().chain(&fresh).cloned().collect();
-                groups.push(group("pulls", Some(t.pulls), of_kind(&listed, PlaceKind::Pull)));
+                groups.push(group(
+                    "pulls",
+                    Some(t.pulls),
+                    of_kind(&listed, PlaceKind::Pull),
+                ));
                 let mut branches = of_kind(&listed, PlaceKind::Branch);
                 branches.extend(made);
                 groups.push(group("branches", Some(t.branches), branches));
@@ -686,11 +695,15 @@ impl Places {
         let opening = self.finding.read(cx).opening;
 
         // The field, a fresh one each opening, holding what is typed.
-        let input = window.use_keyed_state((id.clone(), format!("field-{opening}")), cx, |window, cx| {
-            InputState::new(window, cx)
-                .placeholder(t.find)
-                .default_value(props.default_query.clone())
-        });
+        let input = window.use_keyed_state(
+            (id.clone(), format!("field-{opening}")),
+            cx,
+            |window, cx| {
+                InputState::new(window, cx)
+                    .placeholder(t.find)
+                    .default_value(props.default_query.clone())
+            },
+        );
         if let Some(query) = &props.query
             && input.read(cx).value().as_ref() != query.as_str()
         {
@@ -1105,9 +1118,10 @@ impl Places {
             .when(props.remote.is_none(), |results| {
                 results.child(quiet(t.loading.into(), true, "loading"))
             })
-            .when(typed && props.remote.is_some() && props.searching, |results| {
-                results.child(quiet(t.searching.into(), true, "searching"))
-            })
+            .when(
+                typed && props.remote.is_some() && props.searching,
+                |results| results.child(quiet(t.searching.into(), true, "searching")),
+            )
             .when(
                 typed && props.remote.is_some() && !props.searching && rows.is_empty(),
                 |results| results.child(quiet(t.none(words.trim()).into(), false, "none")),
@@ -1289,14 +1303,14 @@ impl Places {
                     .flex()
                     .items_start()
                     .min_w(px(0.))
-                    .child(
-                        title(false)
-                            .child(inline(
-                                vec![(format!("{} ", t.create), false), (place.label.clone(), true)],
-                                13.,
-                                window,
-                            )),
-                    )
+                    .child(title(false).child(inline(
+                        vec![
+                            (format!("{} ", t.create), false),
+                            (place.label.clone(), true),
+                        ],
+                        13.,
+                        window,
+                    )))
                     .into_any_element(),
                 format!("{} {}", t.create, place.label),
             ),
@@ -1319,12 +1333,16 @@ impl Places {
             })
             .collect();
         // Named by its words, as Chromium names an option by what it holds: a space between its blocks.
-        let name = [Some(head_words), Some(meta_words), there.as_ref().map(|(text, _)| text.clone())]
-            .into_iter()
-            .flatten()
-            .filter(|words| !words.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let name = [
+            Some(head_words),
+            Some(meta_words),
+            there.as_ref().map(|(text, _)| text.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|words| !words.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         let main = div()
             .flex_1()
             .min_w(px(0.))
@@ -1341,10 +1359,11 @@ impl Places {
                         _ => (format!(" · {text}"), *mono),
                     })
                     .collect();
-                main.child(
-                    inline(pieces, 12., window)
-                        .text_color(colour(if selected { theme.t_2 } else { theme.t_3 })),
-                )
+                main.child(inline(pieces, 12., window).text_color(colour(if selected {
+                    theme.t_2
+                } else {
+                    theme.t_3
+                })))
             });
 
         let (hover, press) = (self.finding.clone(), pick);
@@ -1440,7 +1459,9 @@ fn inline(pieces: Vec<(String, bool)>, size: f32, window: &Window) -> gpui_kit::
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .when(mono, |run| run.family(Family::Mono).text_size(px(size * MONO)))
+                .when(mono, |run| {
+                    run.family(Family::Mono).text_size(px(size * MONO))
+                })
                 .child(text)
         }))
 }
@@ -1614,7 +1635,10 @@ mod tests {
             .count()
         };
         assert_eq!(listing("release/2.5", &[None]), 1);
-        assert_eq!(listing("release/2.5", &[Some("api".into()), Some("web".into())]), 2);
+        assert_eq!(
+            listing("release/2.5", &[Some("api".into()), Some("web".into())]),
+            2
+        );
         assert_eq!(listing("release/2.4", &[None]), 0);
         assert_eq!(listing("two words", &[None]), 0);
         assert_eq!(listing("release/2.5", &[]), 0);

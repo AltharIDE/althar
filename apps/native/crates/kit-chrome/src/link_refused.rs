@@ -175,9 +175,8 @@ impl RenderOnce for LinkRefused {
             })
             .into_any_element();
         let on_close = self.on_close.clone();
-        let dialog = |title: &'static str| {
-            Dialog::new(id.clone(), title, call(&on_close)).width(WIDTH)
-        };
+        let dialog =
+            |title: &'static str| Dialog::new(id.clone(), title, call(&on_close)).width(WIDTH);
         match self.refusal {
             LinkRefusal::Unknown { project } => {
                 let (said, drawn) = with_code(t.unknown_what(project));

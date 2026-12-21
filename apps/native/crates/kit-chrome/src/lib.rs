@@ -7,62 +7,58 @@
 //! A module still being written is behind its group's switch (`wip-<group>`, crates/kit/PORTING.md, "Rules"), so the
 //! crate everyone builds keeps compiling; the switch comes off a module once it compiles and passes clippy.
 
-pub mod chrome_button;
-pub mod window_buttons;
+pub mod abandon_task;
+pub mod attach_pull_request;
 #[cfg(feature = "wip-bar")]
 pub mod back_crumb;
-#[cfg(feature = "wip-bar")]
-pub mod room_switch;
-#[cfg(feature = "wip-bar")]
-pub mod work_status;
-#[cfg(feature = "wip-bar")]
-pub mod project_switcher;
-#[cfg(feature = "wip-bar")]
-pub mod title_bar;
-#[cfg(feature = "wip-task")]
-pub mod run_button;
-#[cfg(feature = "wip-task")]
-pub mod task_menu;
-#[cfg(feature = "wip-task")]
-pub mod task_waits;
-#[cfg(feature = "wip-task")]
-pub mod task_header;
-#[cfg(feature = "wip-task")]
-pub mod task_parts;
-#[cfg(feature = "wip-meters")]
+pub mod chrome_button;
+#[cfg(feature = "wip-finder")]
+pub mod finder;
+pub mod link_refused;
 pub mod load_meter;
+pub mod offline;
+pub mod pane_layout;
 #[cfg(feature = "wip-meters")]
 pub mod plan_gauge;
-pub mod run_place;
-pub mod pane_layout;
-#[cfg(feature = "wip-project")]
-pub mod project_tabs;
 #[cfg(feature = "wip-project")]
 pub mod project_header;
-#[cfg(feature = "wip-sheets")]
-mod sheet;
-#[cfg(feature = "wip-sheets")]
-pub mod abandon_task;
-#[cfg(feature = "wip-sheets")]
-pub mod attach_pull_request;
-#[cfg(feature = "wip-sheets")]
-pub mod link_refused;
-#[cfg(feature = "wip-sheets")]
+#[cfg(feature = "wip-bar")]
+pub mod project_switcher;
+#[cfg(feature = "wip-project")]
+pub mod project_tabs;
 pub mod quit_work;
-#[cfg(feature = "wip-sheets")]
+pub mod reach_line;
 pub mod remove_project;
 #[cfg(feature = "wip-sheets")]
 pub mod report_problem;
-#[cfg(feature = "wip-sheets")]
-pub mod updates;
-#[cfg(feature = "wip-finder")]
-pub mod finder;
-#[cfg(feature = "wip-finder")]
-pub mod terminal_view;
+#[cfg(feature = "wip-bar")]
+pub mod room_switch;
+pub mod run_button;
+pub mod run_place;
+mod sheet;
+pub mod sign_in_ends;
 #[cfg(feature = "wip-finder")]
 pub mod status_line;
+#[cfg(feature = "wip-task")]
+pub mod task_header;
+#[cfg(feature = "wip-task")]
+pub mod task_menu;
+#[cfg(feature = "wip-task")]
+pub mod task_parts;
+#[cfg(feature = "wip-task")]
+pub mod task_waits;
 #[cfg(feature = "wip-finder")]
-pub mod reach_line;
-pub mod offline;
-pub mod sign_in_ends;
+pub mod terminal_view;
+#[cfg(feature = "wip-bar")]
+pub mod title_bar;
 pub mod update_ready;
+#[cfg(feature = "wip-sheets")]
+pub mod updates;
+pub mod window_buttons;
+#[cfg(feature = "wip-bar")]
+pub mod work_status;
+
+/// A handler told a yes or no: a part opened or closed, a switch turned.
+pub type OnBool = std::rc::Rc<dyn Fn(bool, &mut gpui_kit::Window, &mut gpui_kit::App)>;
+/// A handler told only that it happened.
+pub type OnPress = std::rc::Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;

@@ -7,9 +7,7 @@
 
 use std::rc::Rc;
 
-use althar_kit::primitives::{
-    Button, ButtonVariant, Dialog, Field, FieldError, Problem,
-};
+use althar_kit::primitives::{Button, ButtonVariant, Dialog, Field, FieldError, Problem};
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,

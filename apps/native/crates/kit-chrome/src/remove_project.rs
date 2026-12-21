@@ -94,7 +94,11 @@ impl RenderOnce for RemoveProject {
         };
         let mut items = Vec::new();
         if props.working > 0 {
-            items.push(div().child(t.working(props.working.into())).into_any_element());
+            items.push(
+                div()
+                    .child(t.working(props.working.into()))
+                    .into_any_element(),
+            );
         }
         items.push(
             div()

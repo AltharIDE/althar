@@ -555,7 +555,8 @@ mod tests {
     fn in_each_manner_they_are_named_buttons_that_act() {
         use WindowButtonsLook::*;
         for look in [Dots, Gnome, Kde, Windows] {
-            let (close, minimize, maximize) = (Count::default(), Count::default(), Count::default());
+            let (close, minimize, maximize) =
+                (Count::default(), Count::default(), Count::default());
             let mut app = app();
             let counts = (close.clone(), minimize.clone(), maximize.clone());
             let cx = open(&mut app, move |_, _| {
@@ -572,7 +573,11 @@ mod tests {
                     )
                     .into_any_element()
             });
-            for name in ["Close the window", "Minimize the window", "Maximize the window"] {
+            for name in [
+                "Close the window",
+                "Minimize the window",
+                "Maximize the window",
+            ] {
                 let button = node(cx, Role::Button, name);
                 click(middle(&button), cx);
             }
@@ -615,7 +620,11 @@ mod tests {
         });
         assert_eq!(
             names(cx),
-            ["Close the window", "Minimize the window", "Maximize the window"]
+            [
+                "Close the window",
+                "Minimize the window",
+                "Maximize the window"
+            ]
         );
         let mut app = super::super::chrome_button::harness::app();
         let cx = open(&mut app, |_, _| {
@@ -625,7 +634,11 @@ mod tests {
         });
         assert_eq!(
             names(cx),
-            ["Minimize the window", "Maximize the window", "Close the window"]
+            [
+                "Minimize the window",
+                "Maximize the window",
+                "Close the window"
+            ]
         );
     }
 }
