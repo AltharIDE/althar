@@ -1,42 +1,34 @@
 //! `primitives/StepTrack`: a task's steps as a row of bars.
 
-use std::{
-    f32::consts::PI,
-    time::{Duration, Instant},
-};
+use std::{f32::consts::PI, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, Bounds, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    PathBuilder, Pixels, Point, Refineable, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder as _, px, relative,
+    App, Bounds, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder,
+    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder as _, px, relative,
 };
 use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
-    control::{eased_number_over, eased_over, edge},
+    control::eased_number_over,
+    css::{El, Module, el},
     foundations::{TaskStatus, TrackStep, loops},
-    motion::{self, Transform},
-    observe::Observe as _,
+    observe::{Looped, Observe as _, ObservePart as _},
     primitives::{VisuallyHidden, looping::keyframes},
     theme::colour,
 };
 
-/// `.track i { height: 5px }`.
-const BAR: f32 = 5.;
-/// `transition: background-color 400ms var(--ease), box-shadow 400ms var(--ease)`.
-const CHANGE: Duration = Duration::from_millis(400);
+static STYLES: Module = Module::new("primitives/StepTrack/StepTrack.module.css");
+
 /// `.done i { transition: background-size 620ms var(--ease-fold) }`: a finished step fills with ink from its start.
 const FILL: Duration = Duration::from_millis(620);
 /// `animation: sheen 3.2s cubic-bezier(0.45, 0, 0.35, 1) infinite`, over 70% of it, the rest still.
 const SHEEN: Duration = Duration::from_millis(3200);
 const SHEEN_EASE: tokens::Easing =
     tokens::Easing::CubicBezier(tokens::CubicBezier::new(0.45, 0., 0.35, 1.));
-/// `.fresh li { animation-delay: calc(180ms + var(--i) * 70ms) }`.
-const FRESH_DELAY: Duration = Duration::from_millis(180);
-const FRESH_EACH: Duration = Duration::from_millis(70);
 
 /// One step: its name and where the task stands with it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -123,20 +115,6 @@ impl Styled for StepTrack {
     }
 }
 
-/// How a bar is drawn.
-#[derive(Clone, Copy, PartialEq)]
-enum Fill {
-    /// One colour, with an inset hairline of another.
-    Plain { background: Hsla, edge: Hsla },
-    /// Paused: stripes across it (`repeating-linear-gradient(-45deg, var(--n-5) 0 3px, var(--n-2) 3px 6px)`).
-    Striped,
-}
-
-/// The kit's clock now.
-fn now(cx: &App) -> Instant {
-    motion::now(cx)
-}
-
 impl RenderOnce for StepTrack {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
@@ -144,28 +122,15 @@ impl RenderOnce for StepTrack {
         let reduced = cx.reduce_motion();
         let status = self.status;
         let id = self.id.clone();
-
-        // When the track was first drawn, for the bars that come in one by one.
-        let started = *window
-            .use_keyed_state((id.clone(), "fresh"), cx, |_, cx| now(cx))
-            .read(cx);
-        let since = now(cx).saturating_duration_since(started);
-
-        let mut track = div()
-            .id(self.id.clone())
-            .role(Role::List)
-            .aria_label(SharedString::from(words.label))
-            .flex()
-            .gap(px(4.));
-        track.style().refine(&self.style);
+        let count = self.steps.len();
 
         let steps = self.steps.into_iter().enumerate().map(|(i, step)| {
             let step_id = ElementId::from((id.clone(), format!("step-{i}")));
             let now_step = step.state == TrackStep::Now;
-            let (fill, name_ink, name_weight) = look(step.state, status, theme);
             let done = step.state == TrackStep::Done;
-            // A step that finishes fills with ink from its start, over its own colour, which goes once it's covered;
-            // one drawn done is full at once.
+            // The module draws the bar's colours, their changes and its edge. A step that finishes fills with ink
+            // from its start (`background-size`, which the engine doesn't draw): `covered` is how far; its own
+            // colour goes under it once it's covered, as `.done i` times it.
             let covered = eased_number_over(
                 (step_id.clone(), "fill"),
                 if done { 1. } else { 0. },
@@ -174,44 +139,14 @@ impl RenderOnce for StepTrack {
                 window,
                 cx,
             );
-            let under = window
-                .use_keyed_state((step_id.clone(), "under"), cx, |_, _| fill)
-                .clone();
-            if !done {
-                under.update(cx, |under, _| *under = fill);
-            }
-            let shown = if done && covered < 1. {
-                *under.read(cx)
-            } else {
-                fill
-            };
-            let (background, edge_ink) = match shown {
-                Fill::Plain { background, edge } => (Some(background), edge),
-                Fill::Striped => (None, colour(theme.line_2)),
-            };
-            let background = background.map(|background| {
-                eased_over(
-                    (step_id.clone(), "background"),
-                    background,
-                    CHANGE,
-                    tokens::EASE,
-                    window,
-                    cx,
-                )
-            });
-            let edge_ink = eased_over(
-                (step_id.clone(), "edge"),
-                edge_ink,
-                CHANGE,
-                tokens::EASE,
-                window,
-                cx,
-            );
             let ink = colour(theme.ink_fill);
             let (n5, n2) = (colour(theme.n_5), colour(theme.n_2));
+            // Paused: `repeating-linear-gradient(...)`, which the engine doesn't draw either.
+            let striped = now_step && status == TaskStatus::Paused;
 
-            // The sheen over the step it is on while the task runs: 45% of the bar, from past its start to past its
-            // end over the first 70% of each round.
+            // The sheen over the step it is on while the task runs (`i::after`'s `linear-gradient` and an
+            // animation of a share of its own width, neither of which the engine draws): 45% of the bar, from past
+            // its start to past its end over the first 70% of each round.
             let sheen = (now_step && status == TaskStatus::Running && !reduced).then(|| {
                 let at = loops::phase((step_id.clone(), "sheen"), SHEEN, window, cx);
                 keyframes(at, &[(0., -1.1), (0.7, 2.4), (1., 2.4)], |p| {
@@ -219,18 +154,18 @@ impl RenderOnce for StepTrack {
                 })
             });
 
-            let bar = div()
-                .relative()
-                .h(px(BAR))
-                .rounded_full()
-                .overflow_hidden()
-                .when_some(background, |bar, background| bar.bg(background))
-                .shadow(vec![edge(1., edge_ink)])
-                .child(
+            let bar = El::new()
+                .tag("i")
+                .when(step.state == TrackStep::Next, |bar| {
+                    // `.track i`'s `background: var(--n-3) linear-gradient(…)`, whose colour the engine can't read
+                    // out of it.
+                    bar.style("background-color", "var(--n-3)")
+                })
+                .element(
                     canvas(
                         |_, _, _| {},
                         move |bounds, _, window, _| {
-                            if shown == Fill::Striped {
+                            if striped {
                                 stripes(bounds, n5, n2, window);
                             }
                             if covered > 0. {
@@ -251,7 +186,7 @@ impl RenderOnce for StepTrack {
                         l: 1.,
                         a: alpha,
                     };
-                    bar.child(
+                    bar.element(
                         div()
                             .absolute()
                             .top_0()
@@ -268,7 +203,15 @@ impl RenderOnce for StepTrack {
                                 90.,
                                 linear_color_stop(white(0.5), 0.),
                                 linear_color_stop(white(0.), 1.),
-                            ))),
+                            )))
+                            .looping_part(
+                                "now i::after",
+                                Looped {
+                                    pseudo: true,
+                                    opacity: Some(1.),
+                                    ..Looped::default()
+                                },
+                            ),
                     )
                 });
 
@@ -278,97 +221,49 @@ impl RenderOnce for StepTrack {
                 TrackStep::Seen => words.state.seen,
                 TrackStep::Next => words.state.next,
             };
-            let said = if self.labels {
-                div()
-                    .pr(px(6.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(px(11.5))
-                    .text_color(colour(name_ink))
-                    .font_weight(name_weight)
-                    .child(step.label.clone())
-                    .child(VisuallyHidden::new(format!(", {state_words}")))
-                    .into_any_element()
-            } else {
-                VisuallyHidden::new(format!("{}, {state_words}", step.label)).into_any_element()
-            };
-
-            // `.fresh li`: in from 4px below, faded, one after another.
-            let arrived = match (self.fresh, reduced) {
-                (true, false) => {
-                    let delay = FRESH_DELAY + FRESH_EACH * i as u32;
-                    let progress = motion::ENTER.after(delay, since);
-                    if progress < 1. {
-                        window.request_animation_frame();
-                    }
-                    progress
-                }
-                _ => 1.,
-            };
-
-            div()
+            let item = el(&STYLES, step.state.as_str())
+                .tag("li")
                 .id(step_id.clone())
-                .role(Role::ListItem)
-                .flex_1()
-                .min_w(px(0.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .opacity(arrived)
-                .child(motion::moved(
-                    div().flex().flex_col().gap(px(6.)).child(bar).child(said),
-                    Transform {
-                        dy: 4. * (1. - arrived),
-                        ..Transform::NONE
-                    },
-                ))
-                .observe()
+                .style("--i", i.to_string())
+                .when(self.fresh, |item| {
+                    // `.fresh li`'s `animation-delay: calc(180ms + var(--i) * 70ms)`, worked out.
+                    item.style("animation-delay", format!("{}ms", 180 + 70 * i))
+                })
+                .on(div().id(step_id).role(Role::ListItem))
+                .finish(|item| item.observe().into_any_element())
+                .child(bar);
+            if self.labels {
+                item.child(
+                    el(&STYLES, "name")
+                        .tag("span")
+                        .text(step.label.clone())
+                        .inline(VisuallyHidden::new(format!(", {state_words}"))),
+                )
+            } else {
+                item.element(VisuallyHidden::new(format!(
+                    "{}, {state_words}",
+                    step.label
+                )))
+            }
         });
-        track.children(steps.collect::<Vec<_>>()).observe()
-    }
-}
-
-/// A step's bar and name, for where it stands and where the task does.
-fn look(
-    state: TrackStep,
-    status: TaskStatus,
-    theme: &tokens::Theme,
-) -> (Fill, tokens::Rgba, FontWeight) {
-    let plain = |background: tokens::Rgba, edge: Option<tokens::Rgba>| Fill::Plain {
-        background: colour(background),
-        edge: edge.map_or(Hsla::transparent_black(), colour),
-    };
-    let strong = FontWeight(550.);
-    match state {
-        TrackStep::Next => (
-            plain(theme.n_3, Some(theme.line)),
-            theme.t_3,
-            FontWeight::NORMAL,
-        ),
-        TrackStep::Done => (plain(theme.ink_fill, None), theme.t_2, FontWeight::NORMAL),
-        TrackStep::Seen => (plain(theme.n_5, None), theme.t_3, FontWeight::NORMAL),
-        TrackStep::Now => match status {
-            TaskStatus::Yours => (plain(theme.signal, None), theme.signal, strong),
-            TaskStatus::Queued => (
-                Fill::Plain {
-                    background: Hsla::transparent_black(),
-                    edge: colour(theme.t_3),
-                },
-                theme.t_2,
-                FontWeight::NORMAL,
-            ),
-            TaskStatus::Paused => (Fill::Striped, theme.t_2, strong),
-            TaskStatus::Stopped => (
-                Fill::Plain {
-                    background: Hsla::transparent_black(),
-                    edge: colour(theme.t_3),
-                },
-                theme.t_2,
-                strong,
-            ),
-            _ => (plain(theme.live_step, None), theme.live, strong),
-        },
+        el(&STYLES, "track")
+            .tag("ol")
+            .when(self.fresh, |track| track.class(&STYLES, "fresh"))
+            .attr("data-status", status.as_str())
+            // `grid-template-columns: repeat(var(--n), minmax(0, 1fr))`, which the engine can't read a `var()` count
+            // of: the count written out.
+            .style(
+                "grid-template-columns",
+                format!("repeat({count}, minmax(0, 1fr))"),
+            )
+            .id(id.clone())
+            .on(div()
+                .id(self.id.clone())
+                .role(Role::List)
+                .aria_label(SharedString::from(words.label)))
+            .finish(|track| track.observe().into_any_element())
+            .refine(&self.style)
+            .children(steps.collect::<Vec<_>>())
     }
 }
 

@@ -50,8 +50,8 @@ pub mod provide;
 mod resize_handle;
 mod retheme;
 mod reveal;
-mod ring;
-mod roving;
+pub mod ring;
+pub mod roving;
 mod segmented;
 mod select;
 mod side_panel;
@@ -109,13 +109,15 @@ pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
 pub use notice::{Notice, NoticeProps};
 pub use overlay::{
-    Align, EscapeKey, OWN_ESCAPE, OpenWith, Opener, Opening, Outside, Placement, overlaid,
+    Align, EscapeKey, InLayer, Layer, OWN_ESCAPE, OnEscape, OpenWith, Opener, Opening, Outside,
+    Placement, WithOverlay, after_frame, current_layer, focus_first, loop_tab, overlaid,
 };
 pub use panel::Panel;
 pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
+pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
 pub use select::{Select, SelectOption, SelectProps, SelectVariant};

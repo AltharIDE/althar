@@ -3,7 +3,9 @@
 //! the canvas instead (`.column:has(> [data-states]) { max-width: none }`).
 //!
 //! On the web it also gives the thread a working shell, so a document, a table or an image a story opens shows in a
-//! side panel or the lightbox; those open from a play, and are the thread area's to port with the panels they show.
+//! side panel or the lightbox. Here it gives the same shell (`althar_kit_reads::shell`), so the parts inside offer what
+//! the web's do (a table's Open, a picture's full size); what each opens is the thread area's to show, with the panels
+//! it shows, and until then opening one does nothing.
 
 use std::rc::Rc;
 
@@ -44,7 +46,7 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .and_then(|measure| props.css_px(&measure))
         .unwrap_or(tokens::MEASURE);
     // `.frame`: one column, `minmax(0, 1fr)`, its item centred across it; at least 120px tall.
-    div()
+    let frame = div()
         .flex()
         .flex_col()
         .items_center()
@@ -68,6 +70,24 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         column.children(nodes)
                     }
                 }),
-        )
-        .into_any_element()
+        );
+    shell(frame)
+}
+
+/// The frame inside the thread's working shell: a document, an image and a step's thread open from it.
+#[cfg(feature = "reads")]
+fn shell(frame: impl IntoElement) -> AnyElement {
+    use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
+    let shell = ThreadShell {
+        open_doc: Some(Rc::new(|_, _, _| {})),
+        open_image: Some(Rc::new(|_, _, _, _| {})),
+        open_step: Some(Rc::new(|_, _, _| {})),
+        ..ThreadShell::default()
+    };
+    ThreadShellProvider::new(shell, frame).into_any_element()
+}
+
+#[cfg(not(feature = "reads"))]
+fn shell(frame: impl IntoElement) -> AnyElement {
+    frame.into_any_element()
 }

@@ -738,6 +738,45 @@ mod tests {
         assert_eq!(transitions[0].duration, tokens::FAST);
     }
 
+    /// A part's own module stands before a consumer's even where a part above has a class of it too: the board's
+    /// card title (`Board.module.css`' `.cardTitle`, 13.5px) under its `.card`, given BoardCard's `.title`, which
+    /// composes AcceptCard's (14px), is 14px, as the bundle orders them.
+    #[test]
+    fn a_consumers_class_wins_over_the_parts_own_module_used_above() {
+        static BOARD: Module = Module::new("board/Board/Board.module.css");
+        static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
+        let media = light();
+        let mut tree = Tree::default();
+        let root = tree.add(None, root());
+        let (_, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+        let mut article = node("article", &BOARD, &["card"]);
+        article.class(CARD.sheet(), "card");
+        let article = tree.add(Some(root), article);
+        let (_, vars) = resolve(&tree, article, None, &vars, &media, false);
+        let mut title = node("button", &BOARD, &["cardTitle", "open"]);
+        title.class(CARD.sheet(), "title");
+        let title = tree.add(Some(article), title);
+        let css = resolve(&tree, title, None, &vars, &media, false).0;
+        assert_eq!(css.font_size, Some(Len::Px(14.)));
+    }
+
+    /// An alignment after an overflow position (`justify-content: safe center`, the board's) reads as the alignment.
+    #[test]
+    fn reads_an_alignment_past_its_overflow_position() {
+        let none = |_: &str| None;
+        let mut css = Css::default();
+        css.read_text(
+            "justify-content: safe center; align-items: unsafe end",
+            &crate::css::Reading {
+                theme: tokens::Theme::light(),
+                var: &none,
+                viewport: (900., 700.),
+            },
+        );
+        assert_eq!(css.justify_content, Some(crate::css::Align::Center));
+        assert_eq!(css.align_items, Some(crate::css::Align::End));
+    }
+
     #[test]
     fn notes_the_states_that_matter() {
         let mut tree = Tree::default();
@@ -810,6 +849,29 @@ mod tests {
         let (css, _) = resolve(&tree, mark, None, &vars, &media, false);
         assert_eq!(css.margin[0], Some(Len::Lh { px: -10., lh: 0.5 }));
         assert_eq!(css.shrink, Some(0.));
+    }
+
+    #[test]
+    fn an_element_with_a_class_has_the_attribute() {
+        static MARKDOWN: Module = Module::new("thread/Markdown/Markdown.module.css");
+        static TABLE: Module = Module::new("thread/Table/Table.module.css");
+        let media = light();
+        let padding = |classed: bool| {
+            let mut tree = Tree::default();
+            let root = tree.add(None, root());
+            let (_, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+            let md = tree.add(Some(root), node("div", &MARKDOWN, &["md"]));
+            let table = match classed {
+                true => node("table", &TABLE, &["table"]),
+                false => Node::new("table"),
+            };
+            let table = tree.add(Some(md), table);
+            let cell = tree.add(Some(table), Node::new("td"));
+            resolve(&tree, cell, None, &vars, &media, false).0.padding[0]
+        };
+        // `.md table:not([class]) td` is a bare table's, not the kit's
+        assert_eq!(padding(false), Some(Len::Px(8.)));
+        assert_ne!(padding(true), Some(Len::Px(8.)));
     }
 
     /// A tree of the root and a line of elements, each under the last; each one's style and what it leaves below.

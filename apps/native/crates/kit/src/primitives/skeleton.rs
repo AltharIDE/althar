@@ -12,6 +12,7 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     control::{edge, shadows},
+    observe::{Looped, ObservePart},
     primitives::looping::looping,
     theme::colour,
 };
@@ -123,7 +124,8 @@ impl RenderOnce for Skeleton {
         let theme = cx.theme().tokens;
         // There and back (`alternate`): a round each way, eased on the way it's going, as CSS eases a reversed
         // round's directed progress.
-        let opacity = looping(&self.id, BREATH * 2, window, cx).map_or(1., |at| {
+        let looped = looping(&self.id, BREATH * 2, window, cx);
+        let opacity = looped.map_or(1., |at| {
             let directed = if at < 0.5 { at * 2. } else { 2. - at * 2. };
             1. + (FAINTEST - 1.) * tokens::EASE.sample(directed)
         });
@@ -151,6 +153,14 @@ impl RenderOnce for Skeleton {
                 }
             });
         skeleton.style().refine(&self.style);
-        skeleton
+        // Sampled as the web samples it: a part that breathes for as long as it is shown. Its opacity is the one it is
+        // painted with, which the capture reads from the part itself.
+        let breathing = Looped::default();
+        match looped {
+            Some(_) => skeleton
+                .looping_part("skeleton", breathing)
+                .into_any_element(),
+            None => skeleton.part("skeleton").into_any_element(),
+        }
     }
 }

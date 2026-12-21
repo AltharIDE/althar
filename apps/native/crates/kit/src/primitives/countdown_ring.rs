@@ -2,17 +2,17 @@
 
 use std::time::Duration;
 
-use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, StyleRefinement, Styled,
-    Window, canvas, div, px,
-};
+use gpui_kit::{App, ElementId, IntoElement, RenderOnce, StyleRefinement, Styled, Window, canvas};
 
 use crate::{
     ActiveTheme,
     control::{LINEAR, eased_number_over},
+    css::{El, Module, el},
     primitives::ring,
     theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/CountdownRing/CountdownRing.module.css");
 
 /// The ring's box, its circle's radius and its stroke, in px (`viewBox="0 0 16 16"`, `r="6.5"`, `stroke-width: 2`).
 const SIDE: f32 = 16.;
@@ -59,38 +59,49 @@ impl RenderOnce for CountdownRing {
         };
         let left = eased_number_over((self.id.clone(), "left"), left, MOVE, LINEAR, window, cx);
         let (track, ink) = (colour(theme.n_4), colour(theme.t_2));
-        let mut ring = div().relative().flex_none().size(px(SIDE));
-        ring.style().refine(&self.style);
-        ring.child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let unit = f32::from(bounds.size.width) / SIDE;
-                    let centre = bounds.center();
-                    ring::arc(
-                        centre,
-                        RADIUS * unit,
-                        STROKE * unit,
-                        1.,
-                        false,
-                        track,
-                        window,
-                    );
-                    ring::arc(
-                        centre,
-                        RADIUS * unit,
-                        STROKE * unit,
-                        left,
-                        true,
-                        ink,
-                        window,
-                    );
-                },
+        // `<svg class="ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden focusable="false">` and its two
+        // circles. The engine draws no SVG stroke, nor the ring's `rotate(-90deg)`: the arcs are drawn here, from
+        // twelve o'clock, in the module's inks.
+        el(&STYLES, "ring")
+            .tag("svg")
+            .attr("aria-hidden", "true")
+            .attr("focusable", "false")
+            .style("width", format!("{SIDE}px"))
+            .style("height", format!("{SIDE}px"))
+            .style("position", "relative")
+            .refine(&self.style)
+            .child(El::new().tag("circle").class(&STYLES, "track"))
+            .child(El::new().tag("circle").class(&STYLES, "left"))
+            .element(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let unit = f32::from(bounds.size.width) / SIDE;
+                        let centre = bounds.center();
+                        ring::arc(
+                            centre,
+                            RADIUS * unit,
+                            STROKE * unit,
+                            1.,
+                            false,
+                            track,
+                            window,
+                        );
+                        ring::arc(
+                            centre,
+                            RADIUS * unit,
+                            STROKE * unit,
+                            left,
+                            true,
+                            ink,
+                            window,
+                        );
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
             )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full(),
-        )
     }
 }
