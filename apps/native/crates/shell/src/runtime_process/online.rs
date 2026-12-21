@@ -35,9 +35,8 @@ mod platform {
         }
         let mut online = false;
         let mut at = list;
-        while !at.is_null() {
-            // SAFETY: each entry is getifaddrs', valid until freeifaddrs.
-            let entry = unsafe { &*at };
+        // SAFETY: each entry is getifaddrs', valid until freeifaddrs; `as_ref` stops at the list's null end.
+        while let Some(entry) = unsafe { at.as_ref() } {
             let flags = entry.ifa_flags;
             // SAFETY: an entry's name is a C string of getifaddrs'.
             let name = unsafe { CStr::from_ptr(entry.ifa_name) }.to_string_lossy();
