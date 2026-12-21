@@ -479,6 +479,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
     readonly color?: string | null
   }
   const pieces: Piece[] = []
+  // The blocks with lines clipped away under them, which a line clamp's own count of lines misses.
+  const hiddenBelow = new Set<Element | object>()
   const range = document.createRange()
 
   // A colour as #rrggbb (#rrggbbaa when not opaque), whatever space its style wrote it in: painted, then read back.
@@ -567,7 +569,11 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
       const printed = printedRects().map(ltrb)
       if (printed.length === 0) continue
       const rect = printed.reduce(unite)
-      if (gone(intersect(rect, clip))) continue
+      if (gone(intersect(rect, clip))) {
+        // A line under its block's clip: where a clamp hid it, the line before it is the one cut with "…".
+        if (rect.top >= clip.bottom - 0.5) hiddenBelow.add(block)
+        continue
+      }
       pieces.push({ block, text: transform(text, element), rect, node, start, end, element, color: inkOf(element) })
     }
   }
@@ -746,7 +752,7 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
   for (const [block, lines] of blocks) {
     const own = block instanceof Element ? style(block) : null
     const clamp = own ? Number.parseInt((own as any).webkitLineClamp, 10) : Number.NaN
-    const clamped = !Number.isNaN(clamp) && clamp > 0 && lines.length > clamp
+    const clamped = !Number.isNaN(clamp) && clamp > 0 && (lines.length > clamp || (lines.length === clamp && hiddenBelow.has(block)))
     const overflowing =
       own?.textOverflow === 'ellipsis' && own.overflowX !== 'visible' && (block as Element).scrollWidth > (block as Element).clientWidth
     const kept = clamped ? lines.slice(0, clamp) : lines

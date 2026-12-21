@@ -25,9 +25,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -381,17 +380,24 @@ impl RenderOnce for DictationTray {
                                 el(&STYLES, "head")
                                     .tag("p")
                                     .child(
-                                        el(&STYLES, "live").tag("span").inline(
-                                            div()
+                                        // A span of the head's line, as the web's `<span role="status">` is: its
+                                        // words set with the words after it, its host over them. A status isn't
+                                        // named by what it says.
+                                        el(&STYLES, "live")
+                                            .tag("span")
+                                            .on(div()
                                                 .id((id.clone(), "status"))
                                                 .role(Role::Status)
-                                                .child(SharedString::from(view.head))
-                                                .aria(Aria {
+                                                .aria_label(""))
+                                            .finish(|host| {
+                                                host.aria(Aria {
                                                     live: Some(Live::Polite),
                                                     ..Aria::default()
                                                 })
-                                                .observe(),
-                                        ),
+                                                .observe()
+                                                .into_any_element()
+                                            })
+                                            .text(SharedString::from(view.head)),
                                     )
                                     .when_some(facts, |head, facts| {
                                         head.child(

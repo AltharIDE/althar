@@ -286,13 +286,29 @@ pub fn painted(lines: Vec<PaintedText>, viewport: Bounds<Pixels>) -> Vec<Line> {
             let drawn = line.paint_scale.map_bounds(line.bounds);
             let shows = drawn.intersect(&line.content_mask).intersect(&viewport);
             let (ascent, descent) = (line.ascent.round(), line.descent.round());
-            let glyphs = Bounds::new(
-                point(
-                    line.bounds.origin.x,
-                    line.bounds.origin.y + line.baseline - ascent,
+            // From its ascent to its descent, across its line box: down from the box's top, or, for a line painted
+            // turned (`writing-mode: vertical-rl`, a quarter clockwise), leftwards from the box's right, and so on
+            // round.
+            let (above, tall) = (line.baseline - ascent, ascent + descent);
+            let (bounds, long) = (line.bounds, line.bounds.size);
+            let glyphs = match line.turns % 4 {
+                0 => Bounds::new(
+                    point(bounds.left(), bounds.top() + above),
+                    size(long.width, tall),
                 ),
-                size(line.bounds.size.width, ascent + descent),
-            );
+                1 => Bounds::new(
+                    point(bounds.right() - above - tall, bounds.top()),
+                    size(tall, long.height),
+                ),
+                2 => Bounds::new(
+                    point(bounds.left(), bounds.bottom() - above - tall),
+                    size(long.width, tall),
+                ),
+                _ => Bounds::new(
+                    point(bounds.left() + above, bounds.top()),
+                    size(tall, long.height),
+                ),
+            };
             Line {
                 text: line.text.to_string(),
                 bounds: line.paint_scale.map_bounds(glyphs),
