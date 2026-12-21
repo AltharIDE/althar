@@ -6,9 +6,9 @@
 //! - Windows: `libcef.dll` the same way, through `PATH` (the loader searches it last, after the helper's own folder,
 //!   which holds no CEF).
 //! - macOS: the helper loads `Chromium Embedded Framework.framework` by path (`ALTHAR_CEF_DIR`), as CEF's library
-//!   loader does; its subprocesses must be app bundles of their own (`Althar Web Helper (Renderer).app`, …) inside the
-//!   app's bundle, signed with it, since a framework downloaded later can't be inside the signed bundle. This is
-//!   written, not run: it needs a Mac (see the crate's report).
+//!   loader does. In Althar's bundle it is an app bundle of its own among the bundle's frameworks, with one beside it
+//!   for each kind of subprocess (`crates/web-helper/macos/bundles.sh`), since a program in a bundle must start its
+//!   subprocesses from bundles; as cargo builds it, it is a plain program that starts itself.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::PathBuf;

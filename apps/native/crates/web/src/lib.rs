@@ -37,12 +37,25 @@
 //!
 //! # macOS and Windows
 //!
-//! Written for them, built and run only on Linux here: the helper finds CEF through `PATH` on Windows
-//! ([`process`]) and loads the framework by path on macOS (`althar-web-helper`'s `main`); frames are a mapped file in
-//! the temporary folder on both ([`frames`]). On macOS CEF's subprocesses must be app bundles of their own (helper,
-//! renderer, GPU, plugin) inside Althar's signed bundle, and the downloaded framework is signed by Chromium's
-//! builders, not Althar: whether a hardened runtime loads it needs a Mac. On Windows the helper is built without
-//! CEF's sandbox (it wants the program built as a DLL).
+//! Built, linted and run live on both by CI (`.github/workflows/native-web.yml`, on macOS 15 on Apple silicon and
+//! Windows Server 2025), with CEF fetched as the app fetches it. Nobody has looked at a page on either: what the live
+//! tests assert is what is known.
+//!
+//! - Windows: the helper finds `libcef.dll` through `PATH` ([`process`]), started from a folder that holds no CEF,
+//!   as a package has it. It carries the manifest that says which Windows it was written for (`althar-web-helper`'s
+//!   `build.rs`), and is built without CEF's sandbox (it wants the program built as a DLL). Frames are a mapped file
+//!   in the temporary folder ([`frames`]). A page's first frame can come blank there.
+//! - macOS: the helper loads the framework by path and makes the application CEF asks (`althar-web-helper`'s `main`
+//!   and `application`). As cargo builds it, a plain program in a plain folder, it starts itself for every
+//!   subprocess. Inside an app bundle Chromium starts each kind of subprocess from an app bundle of its own, named
+//!   after the helper's: `Althar.app/Contents/Frameworks/Althar Web Helper.app`, with its `(Renderer)`, `(GPU)`,
+//!   `(Plugin)` and `(Alerts)` beside it, each a copy of the one program (`althar-web-helper/macos/bundles.sh` lays
+//!   them out, and [`process::Launch::beside_this`] finds the first). The framework CEF's CDN serves is signed ad hoc
+//!   by its linker, with no team. CI ran the live tests three ways: the plain program, the bundles signed ad hoc, and
+//!   the bundles signed ad hoc with the hardened runtime and two entitlements (`macos/helper.entitlements`: library
+//!   validation off, since Althar didn't sign the framework, and JIT). What CI can't show: a Developer ID signature
+//!   and notarization, what Gatekeeper makes of a framework the app downloaded, and the helper started from inside
+//!   Althar's own bundle (the packaging isn't written).
 
 pub mod addresses;
 pub mod agent;
@@ -58,6 +71,7 @@ pub mod frames;
 pub mod guards;
 pub mod install;
 pub mod lifetime;
+pub mod mac_keys;
 pub mod picked;
 pub mod process;
 pub mod protocol;

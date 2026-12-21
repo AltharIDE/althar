@@ -42,7 +42,7 @@ cargo test --release -p althar-web-helper --test live    # CEF itself: skipped, 
 The agents' tests need Electron's in-page driver, built from `apps/desktop`
 (`npx vp build --config vite.overlay.config.ts`, giving `dist/overlay/overlay.js`); the app finds it there in
 development, beside its binary in a package (`resources/overlay/overlay.js`), or at `ALTHAR_OVERLAY`. A packaged app
-also needs `althar-web-helper` beside its own binary.
+also needs `althar-web-helper` beside its own binary; on macOS, in app bundles among Althar's frameworks (below).
 
 To see a page with its bar without a runtime, under Xvfb or on a desktop (press its buttons with the mouse, or
 `xdotool`):
@@ -58,7 +58,21 @@ To see a page in the app under Xvfb: build `althar-native` with `--features test
 for the window to draw where there is no GPU. The driver's `screenshot` isn't implemented on X11: take the screen
 (`import -window root`).
 
+## macOS and Windows
+
+`.github/workflows/native-web.yml` builds, lints and runs all of the above on Linux, macOS and Windows, fetching CEF
+with the same example. The live tests take the helper to start from `ALTHAR_WEB_HELPER` where it is set, which is how
+the workflow starts it as a package would:
+
+- Windows: a copy in a folder that holds no CEF (cargo's build leaves CEF beside the binary it built), so `libcef.dll`
+  is found through `PATH`, where the download unpacked it.
+- macOS: `crates/web-helper/macos/bundles.sh <helper> <folder>` lays out `Althar Web Helper.app` and a bundle beside
+  it for each kind of subprocess (`(Renderer)`, `(GPU)`, `(Plugin)`, `(Alerts)`), each a copy of the helper, signed
+  ad hoc; with `hardened`, signed with the hardened runtime and `helper.entitlements`, as a notarized app's are.
+  Althar's package puts them in `Althar.app/Contents/Frameworks` and signs them with its own identity. Without
+  `ALTHAR_WEB_HELPER` the tests run the plain program cargo built, which starts itself for every subprocess.
+
 ## Not here yet
 
 `althar-web`'s crate documentation (`src/lib.rs`) keeps the list of what Electron did that isn't here yet, and of what
-is written for macOS and Windows but only built and run on Linux.
+CI did and didn't show on macOS and Windows.
