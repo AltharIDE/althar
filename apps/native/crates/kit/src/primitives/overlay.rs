@@ -958,6 +958,8 @@ pub struct Kept {
     pub pressed: Rc<Cell<bool>>,
     /// Focus went into it as it opened, so it gives focus back as it shuts.
     pub took_focus: bool,
+    /// It has shut and gives focus back once it has left, as Radix's focus scope does as it unmounts.
+    pub giving_back: bool,
     /// It shut from a press outside, which keeps where focus went.
     pub interacted_outside: bool,
     /// What had focus as it opened.
@@ -981,6 +983,7 @@ impl Kept {
             hovered: Rc::new(Cell::new(false)),
             pressed: Rc::new(Cell::new(false)),
             took_focus: false,
+            giving_back: false,
             interacted_outside: false,
             return_to: None,
             timer: None,
