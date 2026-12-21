@@ -18,6 +18,7 @@ mod hotkey;
 mod instance;
 mod menus;
 mod places;
+mod quitting;
 #[cfg(unix)]
 mod signals;
 mod tray;
@@ -31,7 +32,7 @@ use althar_client::{HERE, Workspaces};
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
-use althar_shell::quit::{LastClosed, last_closed_does};
+use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
 use althar_shell::windows::{OPENS_AT, SMALLEST};
@@ -49,6 +50,7 @@ use heard::{Told, WindowHooks};
 use here::Here;
 use menus::MenuDoes;
 use places::Places;
+use quitting::{AppQuit, QuitTold};
 
 fn main() {
     let started = Instant::now();
@@ -150,6 +152,23 @@ fn main() {
     // Closing the last window does what the shell decides (`Shell::closed`: the tray, keeping on, or quitting once the
     // runtime has stopped), never GPUI's own quitting off a Mac.
     let application = gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit);
+    // Quitting as Electron's main quits (althar_shell::quit): it asks while work runs, says once that Althar went to
+    // the tray, and keeps the person's choice; what it asks of the window comes on `quit_telling`.
+    let in_tray = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (quit_told, quit_telling) = async_channel::unbounded();
+    let app_quit = Arc::new(AppQuit::new(
+        services.clone(),
+        runtime.clone(),
+        in_tray.clone(),
+        quit_told,
+    ));
+    let quit_testing = QuitTesting::from_env(cfg!(feature = "test-hooks"));
+    let quit_state = Quitting::new(
+        app_quit.clone(),
+        services.preferences().clone(),
+        services.log().clone(),
+        quit_testing,
+    );
     let (opened_url, opened_urls) = async_channel::unbounded::<String>();
     application.on_open_urls(move |urls| {
         for url in urls {
@@ -165,8 +184,10 @@ fn main() {
             workspaces,
             window: RefCell::new(None),
             quitting: Cell::new(false),
-            keeping_on: preferences.keep_working_on_close,
             services,
+            quit_state,
+            app_quit,
+            quit_testing,
             saved: state::open(&window_folder).saved,
             edge: RefCell::new(None),
             links,
@@ -174,7 +195,16 @@ fn main() {
             _hotkey: RefCell::new(None),
         });
         menus::install(packaged(), Rc::new(Act(shell.clone())), cx);
-        *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), cx));
+        *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
+        {
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(told) = quit_telling.recv().await {
+                    cx.update(|cx| shell.quit_told(told, cx));
+                }
+            })
+            .detach();
+        }
         shell.hold_stop_key(cx);
         shell.open_window(cx);
         {
@@ -237,9 +267,11 @@ struct Shell {
     window: RefCell<Option<(AnyWindowHandle, Entity<WindowView>)>>,
     /// Quitting: the runtime is stopping, and the app quits once it has.
     quitting: Cell<bool>,
-    /// The person chose to keep Althar working with its windows closed (`keepWorkingOnClose`).
-    keeping_on: bool,
     services: Arc<Services>,
+    /// Quitting, as the shell decides it.
+    quit_state: Quitting,
+    app_quit: Arc<AppQuit>,
+    quit_testing: QuitTesting,
     /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
     /// profile on the first launch (`althar_window::state`).
     saved: Saved,
@@ -275,7 +307,7 @@ struct Act(Rc<Shell>);
 
 impl MenuDoes for Act {
     fn quit(&self, cx: &mut App) {
-        self.0.quit(cx);
+        self.0.ask_quit(cx);
     }
     fn check_for_updates(&self, _cx: &mut App) {
         let services = self.0.services.clone();
@@ -299,11 +331,77 @@ impl EdgeDoes for Act {
         self.0.forward(cx);
     }
     fn quit(&self, cx: &mut App) {
-        self.0.quit(cx);
+        self.0.ask_quit(cx);
     }
 }
 
 impl Shell {
+    /// The person asked to quit (the menu, the tray): asked first while work runs (althar_shell::quit), unless the
+    /// tests quit without asking.
+    fn ask_quit(self: &Rc<Shell>, cx: &mut App) {
+        if self.quitting.get() {
+            return;
+        }
+        if self.quit_testing.without_asking {
+            self.quit(cx);
+        } else {
+            self.quit_state.ask();
+        }
+    }
+
+    /// What quitting asked of the window's thread.
+    fn quit_told(self: &Rc<Shell>, told: QuitTold, cx: &mut App) {
+        match told {
+            QuitTold::Ask(asked, answered) => {
+                self.forward(cx);
+                let (title, detail, answers) = quitting::question(&asked);
+                // Cancel is the prompt's cancel, which Escape takes, as the kit's dialog closes on it.
+                let labels = answers
+                    .iter()
+                    .map(|(label, answer)| match answer {
+                        QuitAnswer::Cancel => gpui_kit::PromptButton::cancel(label.clone()),
+                        _ => gpui_kit::PromptButton::new(label.clone()),
+                    })
+                    .collect::<Vec<_>>();
+                let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+                let prompt = window.and_then(|window| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            window.prompt(
+                                gpui_kit::PromptLevel::Warning,
+                                &title,
+                                Some(&detail),
+                                &labels,
+                                cx,
+                            )
+                        })
+                        .ok()
+                });
+                let Some(prompt) = prompt else {
+                    answered(QuitAnswer::Cancel);
+                    return;
+                };
+                cx.spawn(async move |_: &mut AsyncApp| {
+                    let answer = prompt
+                        .await
+                        .ok()
+                        .and_then(|index| answers.get(index).map(|(_, answer)| *answer))
+                        .unwrap_or(QuitAnswer::Cancel);
+                    answered(answer);
+                })
+                .detach();
+            }
+            QuitTold::BringForward => self.forward(cx),
+            QuitTold::CloseWindows => {
+                let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+                if let Some(window) = window {
+                    let _ = window.update(cx, |_, window, _| window.remove_window());
+                }
+            }
+            QuitTold::Quit => self.quit(cx),
+        }
+    }
+
     fn open_window(self: &Rc<Shell>, cx: &mut App) {
         // 1280×840, centred, never smaller than 880×600, as Electron's opens (althar_shell::windows).
         let (width, height) = window_size().unwrap_or(OPENS_AT);
@@ -354,6 +452,10 @@ impl Shell {
             if let Ok((window, frame)) = opened {
                 let view = cx.update(|cx| frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
+                shell
+                    .app_quit
+                    .windows
+                    .store(1, std::sync::atomic::Ordering::SeqCst);
                 // Links held until there was a window go to it now.
                 let held = shell.links.borrow_mut().windows_open();
                 cx.update(|cx| {
@@ -473,9 +575,9 @@ impl Shell {
         cx.activate(true);
     }
 
-    /// A window closed: the last one does as closing it does in Electron's main (`lastClosedDoes`). Off a Mac it quits,
-    /// unless the person keeps Althar working in the background, or it stays in the tray where its mark is. Saying the
-    /// first time that it went to the tray waits for Quit's question to be drawn (`althar_shell::quit`). Quitting asks first while work runs once Quit's question is drawn (`althar_shell::quit`).
+    /// A window closed: the last one does as closing it does in Electron's main (`althar_shell::quit`): on a Mac
+    /// nothing; elsewhere it stays in the tray where its mark is, saying so the first time, carries on where the person
+    /// keeps Althar working in the background, and otherwise quits, asking first while work runs.
     fn closed(self: &Rc<Shell>, cx: &mut App) {
         // Althar's window still open: what closed was another (the tray's sheet).
         let open = self.window.borrow().as_ref().is_some_and(|(window, _)| {
@@ -488,12 +590,21 @@ impl Shell {
         }
         *self.window.borrow_mut() = None;
         self.window_hooks.focused(None);
+        self.app_quit
+            .windows
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        if !self.quit_testing.without_asking {
+            self.quit_state.last_closed();
+            return;
+        }
+        // The tests' quiet quitting: as a person's, with nothing asked or said.
         let tray = self
             .edge
             .borrow()
             .as_ref()
             .is_some_and(|edge| edge.in_tray());
-        match last_closed_does(cfg!(target_os = "macos"), tray, self.keeping_on) {
+        let keeping_on = self.services.preferences().now().keep_working_on_close;
+        match last_closed_does(cfg!(target_os = "macos"), tray, keeping_on) {
             LastClosed::Quit => self.quit(cx),
             LastClosed::Stay | LastClosed::Tray => {}
         }
@@ -507,6 +618,9 @@ impl Shell {
         if self.quitting.replace(true) {
             return;
         }
+        self.app_quit
+            .quitting
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.here.close();
         let runtime = self.here.runtime().clone();
         let (stopped, waited) = async_channel::bounded(1);
