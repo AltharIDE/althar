@@ -5,8 +5,8 @@
 //! stories use them.
 //!
 //! What GPUI's style can't say is noted where it's read: grid tracks other than equal `1fr`s are laid out by the
-//! element (`html.rs`), per-side border colours take the last side's, and a percentage radius is worked out against
-//! the element's own width when it has one.
+//! element (`html.rs`), per-side border colours take the last side's, and a percentage radius is a share of the
+//! box's shorter side, a circle's corner where CSS draws an ellipse's on a box that isn't square.
 
 use std::{fmt::Write as _, rc::Rc};
 
@@ -226,6 +226,13 @@ pub struct Css {
     pub letter_spacing: Option<Len>,
     pub tabular: Option<bool>,
     pub underline: Option<bool>,
+    /// `text-decoration-color`: a colour, or `None` for `currentColor`, each run's own. It goes with the element's
+    /// own line, as its thickness does: neither inherits.
+    pub decoration_colour: Option<Option<Hsla>>,
+    /// `text-decoration-thickness`: a length, or `None` for `auto` (and `from-font`), a tenth of the font's size.
+    pub decoration_thickness: Option<Option<Len>>,
+    /// `text-underline-offset`: a length, or `None` for `auto`; it inherits.
+    pub underline_offset: Option<Option<Len>>,
     pub case: Option<Option<Case>>,
     pub nowrap: Option<bool>,
     pub text_align: Option<TextAlign>,
@@ -264,6 +271,22 @@ pub struct Reading<'a> {
 
 /// The name [`Reading::var`] is asked the element's colour by.
 pub const CURRENT: &str = "currentcolor";
+
+/// The name [`Reading::var`] is asked the size of the element's container by: the content box of the nearest
+/// element above it with a `container-type`, its width and its height in px (`540 300`), each the viewport's
+/// where no container above has one that way. What the container units are shares of (`cqw`, `cqi`).
+pub const CONTAINER: &str = "container-size";
+
+thread_local! {
+    /// The device pixels to a CSS pixel where what is drawn next is drawn.
+    static DEVICE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+}
+
+/// Says how many device pixels a CSS pixel is in the window being drawn, for what Chromium rounds to them as its
+/// style is made: a line under words ([`Css::underlined`]).
+pub fn drawn_at(scale: f32) {
+    DEVICE.set(scale);
+}
 
 /// What [`Reading::var`] answers for a custom property that is guaranteed-invalid where it is read: set to
 /// `initial`, or to a value whose `var()` couldn't be worked out. A `var()` of it takes its fallback, never a token
@@ -373,10 +396,12 @@ impl Css {
             "text-wrap" | "text-wrap-style" => self.text_wrap = None,
             "overflow-wrap" => self.overflow_wrap = None,
             "text-indent" => self.text_indent = None,
+            "text-underline-offset" => self.underline_offset = None,
             "cursor" => self.extra.cursor = None,
             "font-variant-numeric" => self.tabular = None,
             "list-style" | "list-style-type" => (self.list_style, self.list_type) = (None, None),
             "visibility" => self.extra.visible = None,
+            "writing-mode" => self.extra.vertical = None,
             _ => return false,
         }
         true
@@ -468,7 +493,14 @@ impl Css {
             "grid-template-columns" => (self.columns, extra.template_columns) = (None, None),
             "zoom" => self.zoom = None,
             "scale" => self.scale = None,
-            "text-decoration" | "text-decoration-line" => self.underline = None,
+            "text-decoration" => {
+                self.underline = None;
+                self.decoration_colour = None;
+                self.decoration_thickness = None;
+            }
+            "text-decoration-line" => self.underline = None,
+            "text-decoration-color" => self.decoration_colour = None,
+            "text-decoration-thickness" => self.decoration_thickness = None,
             "text-overflow" => self.ellipsis = None,
             "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
@@ -751,8 +783,9 @@ impl Css {
                 let read = |ident: &str| match ident {
                     "visible" => Some(Overflow::Visible),
                     "clip" => Some(Overflow::Clip),
-                    "hidden" | "auto" => Some(Overflow::Hidden),
-                    "scroll" => Some(Overflow::Scroll),
+                    "hidden" => Some(Overflow::Hidden),
+                    // Both scroll what overflows; neither's bar is drawn.
+                    "auto" | "scroll" => Some(Overflow::Scroll),
                     _ => None,
                 };
                 let idents: Option<Vec<Overflow>> = terms
@@ -983,11 +1016,69 @@ impl Css {
             }
             "font-variant-numeric" => self.tabular = Some(ident() == Some("tabular-nums")),
             "text-decoration" | "text-decoration-line" => {
+                // The shorthand says its line's colour and thickness too: `currentColor` and `auto` where it
+                // doesn't write them. Its style (`dotted`, `wavy`) isn't drawn: the line is solid.
+                let (mut colour, mut thickness) = (None, None);
+                for term in terms {
+                    match term {
+                        Term::Ident(word)
+                            if matches!(
+                                word.as_str(),
+                                "none"
+                                    | "underline"
+                                    | "overline"
+                                    | "line-through"
+                                    | "solid"
+                                    | "double"
+                                    | "dotted"
+                                    | "dashed"
+                                    | "wavy"
+                                    | "auto"
+                                    | "from-font"
+                            ) || word.eq_ignore_ascii_case(CURRENT) => {}
+                        term => match (colour_of(term, reading), length(term, reading)) {
+                            (Some(read), _) => colour = Some(read),
+                            (None, Some(read)) => thickness = Some(read),
+                            (None, None) => return false,
+                        },
+                    }
+                }
+                if name == "text-decoration" {
+                    self.decoration_colour = Some(colour);
+                    self.decoration_thickness = Some(thickness);
+                } else if colour.is_some() || thickness.is_some() {
+                    return false;
+                }
                 self.underline = Some(
                     terms
                         .iter()
                         .any(|term| *term == Term::Ident("underline".into())),
-                )
+                );
+            }
+            "text-decoration-color" => {
+                self.decoration_colour = Some(match one() {
+                    Some(Term::Ident(word)) if word.eq_ignore_ascii_case(CURRENT) => None,
+                    Some(term) => match colour_of(term, reading) {
+                        Some(colour) => Some(colour),
+                        None => return false,
+                    },
+                    None => return false,
+                });
+            }
+            "text-decoration-thickness" | "text-underline-offset" => {
+                let read = match ident() {
+                    Some("auto" | "from-font") => None,
+                    _ => match one_length(reading) {
+                        // A share is of the font's size.
+                        Some(Len::Percent(share)) => Some(Len::Em(share)),
+                        Some(len) => Some(len),
+                        None => return false,
+                    },
+                };
+                match name {
+                    "text-underline-offset" => self.underline_offset = Some(read),
+                    _ => self.decoration_thickness = Some(read),
+                }
             }
             "text-transform" => {
                 self.case = Some(match ident() {
@@ -1311,24 +1402,33 @@ impl Css {
         if let Some(colour) = self.border_colour {
             style.border_color = Some(colour);
         }
-        // A percentage radius is a share of the box's own width and height; GPUI's is a length, so it is worked out
-        // against the width the element sets itself, where it does.
-        let width = self.width.and_then(|width| width.px(em));
+        // A percentage radius is a share of the box as it is drawn, its border box, whatever sizes it: its width,
+        // its insets, what it holds (vendor patch 0015). A length takes the corner back from a share set before it.
         let [top_left, top_right, bottom_right, bottom_left] = self.radius;
-        let corners = &mut style.corner_radii;
-        for (slot, len) in [
-            (&mut corners.top_left, top_left),
-            (&mut corners.top_right, top_right),
-            (&mut corners.bottom_right, bottom_right),
-            (&mut corners.bottom_left, bottom_left),
+        let (corners, shares) = (&mut style.corner_radii, &mut style.corner_shares);
+        for (slot, share, len) in [
+            (&mut corners.top_left, &mut shares.top_left, top_left),
+            (&mut corners.top_right, &mut shares.top_right, top_right),
+            (
+                &mut corners.bottom_right,
+                &mut shares.bottom_right,
+                bottom_right,
+            ),
+            (
+                &mut corners.bottom_left,
+                &mut shares.bottom_left,
+                bottom_left,
+            ),
         ] {
-            let radius = match len {
-                Some(Len::Percent(share)) => width.map(|width| share * width),
-                Some(len) => len.px(em),
-                None => None,
-            };
-            if let Some(radius) = radius {
-                *slot = Some(AbsoluteLength::Pixels(px(radius)));
+            match len {
+                Some(Len::Percent(of)) => *share = Some(Some(of)),
+                Some(len) => {
+                    if let Some(radius) = len.px(em) {
+                        *slot = Some(AbsoluteLength::Pixels(px(radius)));
+                        *share = Some(None);
+                    }
+                }
+                None => {}
             }
         }
         match &self.background {
@@ -1351,7 +1451,7 @@ impl Css {
         if let Some(opacity) = self.opacity {
             style.opacity = Some(opacity);
         }
-        if let Some((x, y)) = self.overflow {
+        if let Some((x, y)) = self.overflows() {
             style.overflow.x = Some(x);
             style.overflow.y = Some(y);
         }
@@ -1375,6 +1475,49 @@ impl Css {
         }
         div = self.apply_text(div, em);
         div
+    }
+
+    /// `overflow`, each way, as it computes: `visible` beside a way that hides or scrolls is `auto`, which scrolls
+    /// what overflows (css-overflow-3, 3.1). `None` where neither is said.
+    pub fn overflows(&self) -> Option<(Overflow, Overflow)> {
+        let contains = |way: Overflow| matches!(way, Overflow::Hidden | Overflow::Scroll);
+        self.overflow.map(|ways| match ways {
+            (Overflow::Visible, y) if contains(y) => (Overflow::Scroll, y),
+            (x, Overflow::Visible) if contains(x) => (x, Overflow::Scroll),
+            ways => ways,
+        })
+    }
+
+    /// The line under its words, of a font `em` px, `offset` being its `text-underline-offset` in px, its own or
+    /// the one it inherits (`None` for `auto`): as thick and as far under the baseline as Chromium draws it, in
+    /// whole device pixels ([`drawn_at`]).
+    ///
+    /// Its thickness is the length rounded, or a tenth of the font's size (`TextDecorationThickness::Resolve`),
+    /// never under a pixel, and what is painted of it rounded down (`RoundDownThickness`,
+    /// decoration_line_painter.cc). Its top is the offset rounded under the baseline; with no offset said, a gap
+    /// of half its thickness, rounded up, and a pixel at least (`ComputeUnderlineOffsetAuto`,
+    /// text_decoration_offset.cc).
+    pub fn underlined(&self, em: f32, offset: Option<f32>) -> gpui_kit::UnderlineStyle {
+        let scale = DEVICE.get();
+        let thickness = match self
+            .decoration_thickness
+            .flatten()
+            .and_then(|len| len.px(em))
+        {
+            Some(length) => (length * scale).round(),
+            None => em * scale / 10.,
+        }
+        .max(1.);
+        let below = match offset {
+            Some(offset) => (offset * scale).round(),
+            None => (thickness / 2.).ceil().max(1.),
+        };
+        gpui_kit::UnderlineStyle {
+            thickness: px(thickness.floor() / scale),
+            color: self.decoration_colour.flatten(),
+            wavy: false,
+            offset: Some(px(below / scale)),
+        }
     }
 
     /// Sets what its text inherits on `div`, `em` being its own font size.
@@ -1435,11 +1578,8 @@ impl Css {
             div = div.font_features(FontFeatures(std::sync::Arc::new(features)));
         }
         if let Some(underline) = self.underline {
-            div.text_style().underline = underline.then(|| gpui_kit::UnderlineStyle {
-                thickness: px(1.),
-                color: None,
-                wavy: false,
-            });
+            let offset = self.underline_offset.flatten().and_then(|len| len.px(em));
+            div.text_style().underline = underline.then(|| self.underlined(em, offset));
         }
         if let Some(nowrap) = self.nowrap {
             div.text_style().white_space = Some(if nowrap {
@@ -1658,6 +1798,13 @@ fn number(term: &Term) -> Option<f32> {
 
 fn length(term: &Term, reading: &Reading) -> Option<Len> {
     let (width, height) = reading.viewport;
+    // A container's size, asked only where a unit is a share of it: the viewport's where nothing says one
+    // (css-contain-3, 6: "the small viewport size for that axis").
+    let container = || {
+        let said = (reading.var)(CONTAINER)?;
+        let (across, down) = said.split_once(' ')?;
+        Some((across.parse::<f32>().ok()?, down.parse::<f32>().ok()?))
+    };
     Some(match term {
         Term::Number(zero) if *zero == 0. => Len::Px(0.),
         Term::Dimension(number, unit) => match unit.as_str() {
@@ -1666,6 +1813,17 @@ fn length(term: &Term, reading: &Reading) -> Option<Len> {
             "rem" => Len::Px(number * 16.),
             "vw" => Len::Px(number * width / 100.),
             "vh" => Len::Px(number * height / 100.),
+            // The kit writes across the page: its inline size is its width.
+            "cqw" | "cqi" | "cqh" | "cqb" | "cqmin" | "cqmax" => {
+                let (across, down) = container().unwrap_or((width, height));
+                let of = match unit.as_str() {
+                    "cqw" | "cqi" => across,
+                    "cqh" | "cqb" => down,
+                    "cqmin" => across.min(down),
+                    _ => across.max(down),
+                };
+                Len::Px(number * of / 100.)
+            }
             "lh" => Len::Lh {
                 px: 0.,
                 lh: *number,
