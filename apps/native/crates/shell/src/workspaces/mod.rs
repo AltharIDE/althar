@@ -12,9 +12,11 @@
 //! - [`wsl`]: WSL's distros on this PC, the keepers that keep one running, and its folders as Windows reaches them.
 //! - [`transports`]: what reaches a workspace elsewhere: OpenSSH's bridge, run off the window's thread.
 //! - [`setup`]: a workspace set up over SSH, or in a WSL distro, one at a time for the whole app.
+//! - [`editors`]: this computer's editors opening a workspace's files over SSH or WSL, by their links.
 //! - [`workers`]: a worker added over SSH from Settings › Computers, and an agent's sign-in there.
 
 pub mod credentials;
+pub mod editors;
 pub mod owner;
 pub mod release;
 pub mod run;

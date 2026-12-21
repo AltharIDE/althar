@@ -74,7 +74,12 @@ pub struct ThreadedKeys {
 }
 
 fn gone() -> String {
-    words().main.app.workspace_connections.could_not_start.to_owned()
+    words()
+        .main
+        .app
+        .workspace_connections
+        .could_not_start
+        .to_owned()
 }
 
 impl ThreadedKeys {
@@ -121,7 +126,8 @@ impl ThreadedKeys {
                             workspace_id,
                             reply,
                         } => {
-                            let _ = reply.try_send(keys.signing_owner(&workspace_id).ok().flatten());
+                            let _ =
+                                reply.try_send(keys.signing_owner(&workspace_id).ok().flatten());
                         }
                     }
                 }
@@ -146,7 +152,12 @@ impl ThreadedKeys {
 }
 
 impl Keys for ThreadedKeys {
-    fn pending(&self, hash: &str, expires_at: i64, used: Vec<String>) -> BoxedLocal<Result<PendingKey, String>> {
+    fn pending(
+        &self,
+        hash: &str,
+        expires_at: i64,
+        used: Vec<String>,
+    ) -> BoxedLocal<Result<PendingKey, String>> {
         let hash = hash.to_owned();
         let asked = self.ask(
             |reply| Ask::Pending {
