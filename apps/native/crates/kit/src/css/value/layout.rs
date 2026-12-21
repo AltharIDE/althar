@@ -53,6 +53,8 @@ fn placement(placed: Placement) -> std::ops::Range<GridPlacement> {
     let line = |line: Option<i16>| line.map_or(GridPlacement::Auto, GridPlacement::Line);
     match (placed.start, placed.end, placed.span) {
         (start, None, Some(span)) => line(start)..GridPlacement::Span(span),
+        // `span 2 / 5`: as many tracks before the line it ends at.
+        (None, end, Some(span)) => GridPlacement::Span(span)..line(end),
         (start, end, _) => line(start)..line(end),
     }
 }

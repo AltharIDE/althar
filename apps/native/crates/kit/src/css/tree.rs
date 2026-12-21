@@ -110,6 +110,17 @@ impl Tree {
         }
     }
 
+    /// A tree drawn inside an element of `outer` that a component stands for (`El::styling`), whose first element
+    /// ([`Tree::hang`]) is under that one.
+    pub fn beneath(outer: Rc<Tree>) -> Tree {
+        Tree {
+            nodes: Vec::new(),
+            base: outer.end(),
+            outer: Some(outer),
+            slot: None,
+        }
+    }
+
     /// The number the next element added would have.
     fn end(&self) -> u32 {
         self.base + self.nodes.len() as u32
@@ -181,6 +192,22 @@ impl Tree {
         self.nodes.push(node);
         // Its own number stays unused: what is above and beside it knows it by the slot's.
         slot
+    }
+
+    /// Adds `node` under `parent`, an element of the tree this one is drawn inside ([`Tree::beneath`]), which
+    /// doesn't know it: selectors see the elements above it, their classes and their custom properties, and it is
+    /// the only child of its parent they see. Its number.
+    pub fn hang(&mut self, parent: u32, mut node: Node) -> u32 {
+        let id = self.end();
+        node.parent = Some(parent);
+        node.scope = self.node(parent).scope.clone();
+        for (sheet, _) in &node.classes {
+            if *sheet != GLOBAL && !node.scope.contains(sheet) {
+                node.scope.push(*sheet);
+            }
+        }
+        self.nodes.push(node);
+        id
     }
 
     /// Keeps what `node`'s resolved style ([`super::resolve::resolve`]) leaves for what is under it: the custom

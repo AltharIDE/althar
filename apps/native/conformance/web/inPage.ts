@@ -692,13 +692,20 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         const step = piece.node.data.codePointAt(index)! > 0xffff ? 2 : 1
         const character = piece.node.data.slice(index, index + step)
         index += step
-        if (!/\S/.test(character)) {
-          text += ' '
-          continue
-        }
         range.setStart(piece.node, index - step)
         range.setEnd(piece.node, index)
         const rect = range.getBoundingClientRect()
+        if (!/\S/.test(character)) {
+          // A space the line keeps is before the "…" as a letter is: Chromium cuts between characters, whatever
+          // they are, and sets the "…" after the last it kept. A collapsed space has no width, and no say.
+          if (rect.width > 0 && rect.right > limit + 0.01) {
+            full = false
+            break
+          }
+          text += ' '
+          if (rect.width > 0) right = Math.max(right, rect.right)
+          continue
+        }
         if (rect.right > limit + 0.01) {
           full = false
           break
