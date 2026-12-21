@@ -6,12 +6,17 @@
 
 use std::rc::Rc;
 
-use althar_kit::primitives::{Button, ButtonVariant, Dialog};
+use althar_kit::{
+    css::{Module, el},
+    primitives::{Button, ButtonVariant, Dialog},
+};
 use althar_words::{types::QuitWorkText, words};
 use gpui_kit::{App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window, div};
 use serde::Deserialize;
 
 use crate::sheet::Then;
+
+static STYLES: Module = Module::new("chrome/QuitWork/QuitWork.module.css");
 
 /// What quitting would stop, counted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -151,8 +156,12 @@ impl RenderOnce for QuitWork {
         .actions(actions)
         // `{update !== undefined && <p>}` is `false` without one, which isn't null: the dialog's body is there, empty.
         .child(match props.update {
-            Some(update) => div().child(t.update(&update)),
-            None => div(),
+            // `<p className={s.update}>`
+            Some(update) => el(&STYLES, "update")
+                .tag("p")
+                .text(t.update(&update))
+                .into_any_element(),
+            None => div().into_any_element(),
         })
     }
 }
