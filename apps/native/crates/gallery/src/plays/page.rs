@@ -49,6 +49,8 @@ pub struct Node {
     pub shortcut: Option<String>,
     pub orientation: Option<String>,
     pub numbers: [Option<f64>; 3],
+    /// The attributes the kit's CSS engine drew it with (`aria-busy`, `data-status`), as the web's element has them.
+    pub attrs: Vec<(String, String)>,
     pub bounds: Bounds<Pixels>,
     pub layer: usize,
     /// The lines painted inside it, as indices into [`Page::lines`].
@@ -317,6 +319,12 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
         url: node.url().map(str::to_owned),
         shortcut: node.keyboard_shortcut().map(str::to_owned),
         orientation: aria["orientation"].as_str().map(str::to_lowercase),
+        attrs: record
+            .said
+            .iter()
+            .flat_map(|said| &said.attrs)
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
         numbers: [
             aria["numeric_value"].as_f64(),
             aria["min_numeric_value"].as_f64(),
@@ -340,8 +348,11 @@ pub fn number_text(number: f64) -> String {
 impl Node {
     /// The attribute an element of the web would carry for what this node publishes, where it publishes it: what a
     /// play's `toHaveAttribute` reads. `None` for an attribute the node doesn't have, and for one native never
-    /// publishes (a class, a `data-*`), which the check says.
+    /// publishes (a class, or a `data-*` the kit's CSS engine didn't draw it with), which the check says.
     pub fn attribute(&self, name: &str) -> Option<String> {
+        if let Some((_, value)) = self.attrs.iter().find(|(attr, _)| attr == name) {
+            return Some(value.clone());
+        }
         let flag = |set: bool| set.then(|| "true".to_owned());
         let [now, min, max] = self.numbers;
         match name {

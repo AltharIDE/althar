@@ -1374,12 +1374,20 @@ impl Build {
                     Some(followed) => follow_pointer(host, followed),
                     None => host,
                 };
+                let said = crate::observe::Said {
+                    background: look.background,
+                    color: look.colour,
+                    attrs: self.tree.node(part.node).attrs.clone(),
+                };
                 let host = dress.on(host);
-                match (part.finish.take(), part.observed) {
+                crate::observe::say(said);
+                let element = match (part.finish.take(), part.observed) {
                     (Some(finish), _) => finish(host),
                     (None, true) => host.observe().into_any_element(),
                     (None, false) => host.into_any_element(),
-                }
+                };
+                crate::observe::unsay();
+                element
             }
             (host, Some(followed), Some(key)) => {
                 let host = match host {
@@ -1447,7 +1455,7 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         move |on: bool, window: &mut Window, cx: &mut App| {
             let before = *followed.read(cx);
             let mut after = before;
-            change(&mut after, on);
+            change(&mut after, on && !crate::control::unfelt());
             if after != before {
                 followed.update(cx, |followed, _| *followed = after);
                 window.refresh();
