@@ -331,9 +331,9 @@ pub struct Bridged {
     pub child: async_process::Child,
 }
 
-/// OpenSSH started with these arguments, its stdio piped and its stderr let go: OpenSSH's diagnostics name hosts and
-/// accounts, and are never shown or logged.
-fn spawn(
+/// OpenSSH (or wsl.exe) started with these arguments, its stdio piped and its stderr let go: its diagnostics name hosts
+/// and accounts, and are never shown or logged.
+pub(crate) fn spawn(
     program: &Path,
     environment: &HashMap<String, String>,
     arguments: &[String],

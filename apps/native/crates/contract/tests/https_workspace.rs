@@ -11,6 +11,7 @@ use std::sync::mpsc;
 
 use althar_contract::transport::device::{ClientChallenge, DeviceKey, verify};
 use althar_contract::transport::https::{self, HttpsTarget, decode_pairing_code, relay_nodes};
+use althar_contract::transport::tls::Dial;
 use althar_contract::transport::tls::key_pin;
 use althar_contract::{API_VERSION, ClientRole, wire};
 use base64::Engine as _;
@@ -136,11 +137,10 @@ fn target(port: u16, key: &DeviceKey) -> HttpsTarget {
 
 /// The workspace: it answers the device's challenge, takes its proof as the WebSocket's, says who it took the
 /// connection for and that it's ready, pings, and tells the test what it heard.
-fn workspace(listener: TcpListener, heard: mpsc::Sender<(serde_json::Value, String, Vec<u8>)>) {
-    let mut tls = accept(&listener);
+fn challenged(listener: &TcpListener) -> serde_json::Value {
+    let mut tls = accept(listener);
     let (lines, body) = request(&mut tls);
     assert_eq!(lines[0], "POST /v1/connections/challenge HTTP/1.1");
-    let asked: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let challenge = serde_json::json!({
         "protocol": 1, "homeId": HOME, "deviceId": DEVICE, "apiVersion": API_VERSION,
         "nonce": "n".repeat(43), "expiresAt": 1_900_000_000_000_i64,
@@ -148,7 +148,29 @@ fn workspace(listener: TcpListener, heard: mpsc::Sender<(serde_json::Value, Stri
     answer_json(&mut tls, &challenge);
     tls.conn.send_close_notify();
     tls.flush().unwrap();
-    drop(tls);
+    serde_json::from_slice(&body).unwrap()
+}
+
+/// Answers one request, as it was asked: what it was sent, and its Authorization.
+fn answers(
+    listener: &TcpListener,
+    asked: &str,
+    answer: &serde_json::Value,
+) -> (serde_json::Value, Option<String>) {
+    let mut tls = accept(listener);
+    let (lines, body) = request(&mut tls);
+    assert_eq!(lines[0], asked);
+    answer_json(&mut tls, answer);
+    tls.conn.send_close_notify();
+    tls.flush().unwrap();
+    (
+        serde_json::from_slice(&body).unwrap_or_default(),
+        header(&lines, "authorization").map(str::to_owned),
+    )
+}
+
+fn workspace(listener: TcpListener, heard: mpsc::Sender<(serde_json::Value, String, Vec<u8>)>) {
+    let asked = challenged(&listener);
     let mut tls = accept(&listener);
     let (lines, _) = request(&mut tls);
     assert_eq!(lines[0], "GET /v1/api HTTP/1.1");
@@ -267,4 +289,105 @@ fn pins_a_certificates_key_as_the_workspace_does_and_reads_a_pairing_code() {
         relay_nodes("h-1.eu.relay.althar.ai").host,
         "eu.relay.althar.ai"
     );
+}
+
+#[test]
+fn prepares_a_security_keys_enrollment_with_the_devices_proof() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let serving = std::thread::spawn(move || {
+        challenged(&listener);
+        let path = format!("/enroll-approval-key#{}", "k".repeat(43));
+        answers(
+            &listener,
+            "POST /v1/approval-keys HTTP/1.1",
+            &serde_json::json!({ "path": path }),
+        )
+    });
+    let key = DeviceKey::create().unwrap();
+    let url = block_on(https::prepare_approval_key_enrollment(
+        &target(port, &key),
+        &key,
+    ))
+    .unwrap();
+    assert_eq!(
+        url,
+        format!(
+            "https://127.0.0.1:{port}/enroll-approval-key#{}",
+            "k".repeat(43)
+        )
+    );
+    let (_, authorization) = serving.join().unwrap();
+    assert!(authorization.unwrap().starts_with("Althar-Device "));
+}
+
+#[test]
+fn prepares_a_permissions_confirmation_and_waits_for_the_persons_answer() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let code = "c".repeat(43);
+    let path = format!("/approve-permission#{code}");
+    let serving = std::thread::spawn(move || {
+        challenged(&listener);
+        let (action, _) = answers(
+            &listener,
+            "POST /v1/permission-approvals HTTP/1.1",
+            &serde_json::json!({ "path": path }),
+        );
+        let result = "POST /v1/permission-approvals/result HTTP/1.1";
+        let (first, _) = answers(
+            &listener,
+            result,
+            &serde_json::json!({ "state": "pending" }),
+        );
+        answers(
+            &listener,
+            result,
+            &serde_json::json!({ "state": "accepted" }),
+        );
+        (action, first)
+    });
+    let key = DeviceKey::create().unwrap();
+    let action = serde_json::json!({ "requestId": "req_1", "decision": "allow" });
+    let workspace = target(port, &key);
+    let (url, given) = block_on(https::prepare_permission_approval(
+        &workspace, &key, &action,
+    ))
+    .unwrap();
+    assert!(url.ends_with(&format!("/approve-permission#{code}")));
+    assert_eq!(given, code);
+    block_on(https::approval_answered(&workspace, &given)).unwrap();
+    let (sent, asked) = serving.join().unwrap();
+    assert_eq!(sent, action);
+    assert_eq!(asked, serde_json::json!({ "code": code }));
+}
+
+#[test]
+fn dials_through_a_relay_name_where_the_workspaces_own_address_doesnt_answer() {
+    // Its own address refuses at once; its relay name's nodes are this test's workspace.
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let own = closed.local_addr().unwrap().port();
+    drop(closed);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay = listener.local_addr().unwrap().port();
+    let (heard, hearing) = mpsc::channel();
+    let serving = std::thread::spawn(move || workspace(listener, heard));
+    let key = DeviceKey::create().unwrap();
+    let mut relayed = target(own, &key);
+    relayed.relays = Some(vec!["w-1.test.relay.example".into()]);
+    let nodes = |name: &str| {
+        assert_eq!(name, "w-1.test.relay.example");
+        Dial {
+            host: "127.0.0.1".into(),
+            port: relay,
+        }
+    };
+    let (connection, driver, identity) =
+        block_on(https::open_with(&relayed, &key, &nodes)).unwrap();
+    let driving = std::thread::spawn(move || block_on(driver));
+    assert_eq!(identity.device_id, DEVICE);
+    hearing.recv().unwrap();
+    serving.join().unwrap();
+    drop(connection);
+    let _ = driving.join();
 }

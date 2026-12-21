@@ -3,8 +3,8 @@
 //! way in, and only this Windows user's wsl.exe reaches their distros.
 //!
 //! What's here first is what every caller of wsl.exe shares: its arguments for a connection, a check, an update, what the
-//! workspace runs, and setup's own commands; its environment; and its output read as text. Opening a connection and
-//! checking a distro are below them.
+//! workspace runs, and setup's own commands; its environment; and its output read as text. Opening a connection
+//! ([`open`]) is below them.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -203,4 +203,29 @@ pub fn wsl_text(output: &[u8]) -> String {
     text.strip_prefix('\u{feff}')
         .unwrap_or(&text)
         .replace('\0', "")
+}
+
+/// Connects to a distro's workspace through wsl.exe (`@althar/transport-node`'s `wsl/`): wsl.exe runs the distro's
+/// `althar-host connect-stdio` as its user, the service started first, and its stdio is the bridge to the workspace's
+/// socket, read as OpenSSH's is (`Handshake::Bridged`), with the socket's authority. Only Windows has wsl.exe; the app
+/// dials it there alone, and a stand-in runs it in the tests elsewhere.
+pub async fn open(
+    program: &Path,
+    environment: &HashMap<String, String>,
+    target: &WslTarget,
+    workspace_id: &str,
+) -> Result<super::ssh::Bridged, Box<ApiError>> {
+    let arguments = wsl_arguments(target, Some(workspace_id))?;
+    let (child, stdin, stdout) = super::ssh::spawn(program, environment, &arguments)?;
+    let handshake = super::Handshake::Bridged {
+        workspace_id: workspace_id.to_owned(),
+    };
+    let (connection, driver, identity) = super::Connection::open(stdout, stdin, handshake).await?;
+    let identity = identity.ok_or_else(ApiError::authentication_failed)?;
+    Ok(super::ssh::Bridged {
+        connection,
+        driver,
+        identity,
+        child,
+    })
 }
