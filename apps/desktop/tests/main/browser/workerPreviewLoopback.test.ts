@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createConnection, type AddressInfo } from 'node:net'
-import { ApiError, workspaceLacks } from '@althar/contracts'
+import { ApiError, codedError, workspaceLacks } from '@althar/contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_HEADER, workerPreviewLoopback } from '../../../src/main/browser/workerPreviewLoopback'
 
@@ -102,6 +102,79 @@ describe('the private worker preview origin', () => {
       for (const socket of upgraded) socket.destroy()
       upstream.closeAllConnections()
       await new Promise<void>((resolve) => upstream.close(() => resolve()))
+    }
+  })
+
+  it('queues a dev server’s module burst on two sockets, reuses them on reload and releases both on close', async () => {
+    const upstream = createServer((req, res) => res.end(req.url))
+    const stop = new AbortController()
+    const opened: Array<ReturnType<typeof createConnection>> = []
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(async () => {
+        const socket = createConnection(port, '127.0.0.1')
+        opened.push(socket)
+        await once(socket, 'connect')
+        return socket
+      }, stop.signal)
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      for (const load of [1, 2]) {
+        const paths = Array.from({ length: 10 }, (_, i) => '/src/module' + i + '.tsx?t=' + load)
+        expect(await Promise.all(paths.map(async (path) => (await fetch(preview.origin + path, { headers })).text()))).toEqual(paths)
+        expect(opened).toHaveLength(2)
+      }
+      stop.abort()
+      await vi.waitFor(() => expect(opened.every((socket) => socket.destroyed)).toBe(true))
+    } finally {
+      stop.abort()
+      upstream.closeAllConnections()
+      upstream.close()
+    }
+  })
+
+  it('retries a read once when the worker is still opening, and shows the port if it stays unavailable', async () => {
+    const stop = new AbortController()
+    const connect = vi.fn(async () => {
+      throw codedError({ _tag: 'LaunchRefused', why: 'preview_unreached', port: 5320 })
+    })
+    try {
+      const preview = await workerPreviewLoopback(connect, stop.signal)
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      const response = await fetch(preview.origin, { headers })
+      expect(response.status).toBe(502)
+      expect(await response.text()).toContain('port 5320')
+      expect(connect).toHaveBeenCalledTimes(2)
+      expect((await fetch(preview.origin, { headers, method: 'POST', body: 'x' })).status).toBe(502)
+      expect(connect).toHaveBeenCalledTimes(3)
+    } finally {
+      stop.abort()
+    }
+  })
+
+  it('retries a module lost on a stale connection, never a write', async () => {
+    const requests: string[] = []
+    const upstream = createServer((req, res) => {
+      requests.push(req.method ?? '')
+      if (requests.length % 2 === 0) req.socket.destroy()
+      else res.end('ok')
+    })
+    const stop = new AbortController()
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(async () => createConnection(port, '127.0.0.1'), stop.signal)
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      expect(await (await fetch(preview.origin, { headers })).text()).toBe('ok')
+      expect(await (await fetch(preview.origin + '/main.js', { headers })).text()).toBe('ok')
+      expect((await fetch(preview.origin, { headers, method: 'POST', body: 'once' })).status).toBe(502)
+      expect(requests).toEqual(['GET', 'GET', 'GET', 'POST'])
+    } finally {
+      stop.abort()
+      upstream.closeAllConnections()
+      upstream.close()
     }
   })
 

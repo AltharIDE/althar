@@ -79,6 +79,8 @@ const electron = vi.hoisted(() => {
     string,
     {
       readonly clearStorageData: ReturnType<typeof vi.fn>
+      readonly completed: Array<(details: unknown) => void>
+      readonly errors: Array<(details: unknown) => void>
       readonly headers: Array<(details: unknown, answer: (said: unknown) => void) => void>
     }
   >()
@@ -86,15 +88,19 @@ const electron = vi.hoisted(() => {
     const found = sessions.get(partition)
     if (found !== undefined) return found
     const headers: Array<(details: unknown, answer: (said: unknown) => void) => void> = []
+    const completed: Array<(details: unknown) => void> = []
+    const errors: Array<(details: unknown) => void> = []
     const made = {
+      completed,
+      errors,
       headers,
       setUserAgent: () => {},
       setPermissionRequestHandler: () => {},
       setPermissionCheckHandler: () => {},
       setDevicePermissionHandler: () => {},
       webRequest: {
-        onErrorOccurred: () => {},
-        onCompleted: () => {},
+        onErrorOccurred: (listener: (details: unknown) => void) => void errors.push(listener),
+        onCompleted: (listener: (details: unknown) => void) => void completed.push(listener),
         onBeforeSendHeaders: (listener: (details: unknown, answer: (said: unknown) => void) => void) => void headers.push(listener),
       },
       on: () => {},
@@ -280,6 +286,40 @@ describe('a run on a worker', () => {
     expect(through.heading).toHaveBeenLastCalledWith(id, `${TUNNEL}/settings`)
     await pages.close(id)
     expect(through.release).toHaveBeenCalledWith(id)
+  })
+
+  it('offers recovery for a failed script on the current worker page and clears it on reload', async () => {
+    const { pages } = started({ tunnels: tunnels(async () => TUNNEL + '/') })
+    const id = owner(902)
+    pages.open(id, ADDRESS)
+    await vi.waitFor(() => expect(viewAt(TUNNEL + '/')).toBeDefined())
+    const session = electron.sessions.get(`persist:${id.replace('task_', 'task-')}`)!
+    const webContents = viewAt(TUNNEL + '/')!.webContents
+    const details = {
+      webContents,
+      webContentsId: webContents.id,
+      url: TUNNEL + '/main.js',
+      method: 'GET',
+      statusCode: 502,
+      statusLine: '502',
+      resourceType: 'script',
+    }
+    const line = () => pages.states().find((state) => state.owner === id)?.line
+    webContents.isLoading = () => true
+    for (let n = 0; n < 10; n++) session.completed[0]!({ ...details, statusCode: 200 })
+    expect(pages.states().find((state) => state.owner === id)?.previewFiles).toBe(10)
+    session.completed[0]!({ ...details, resourceType: 'image' })
+    session.completed[0]!({ ...details, url: 'https://example.com/a.js' })
+    session.errors[0]!({ ...details, error: 'net::ERR_ABORTED' })
+    expect(line()).toBeNull()
+    session.completed[0]!(details)
+    expect(line()).toEqual({ kind: 'preview' })
+    webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url: TUNNEL + '/' })
+    expect(line()).toBeNull()
+    expect(pages.states().find((state) => state.owner === id)?.previewFiles).toBe(0)
+    session.errors[0]!({ ...details, error: 'net::ERR_CONNECTION_RESET' })
+    expect(line()).toEqual({ kind: 'preview' })
+    await pages.close(id)
   })
 
   it('says it didn’t answer where its tunnel can’t be made', async () => {
