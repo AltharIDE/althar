@@ -26,6 +26,9 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+/// What a press does.
+type Do = Rc<dyn Fn(&mut Window, &mut App)>;
+
 static STYLES: Module = Module::new("setup/ProjectNotes/ProjectNotes.module.css");
 static EMPTY: Module = Module::new("setup/EmptyState/EmptyState.module.css");
 
@@ -258,7 +261,7 @@ impl RenderOnce for ProjectNotes {
                                     window.refresh();
                                 })
                             };
-                            let save: Rc<dyn Fn(&mut Window, &mut App)> = {
+                            let save: Do = {
                                 let (editing, on_edit, done) =
                                     (editing.clone(), on_edit.clone(), done.clone());
                                 let (was, of) = (note.body.clone(), note.id.clone());

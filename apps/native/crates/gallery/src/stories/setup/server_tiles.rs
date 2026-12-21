@@ -274,14 +274,14 @@ fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         tiles = tiles.on_retry(move |_, _| on.call(()));
     }
     if let Some(on) = props.handler("onOpenChange") {
-        tiles = tiles.on_open_change(move |open, _, _| on.call(open.map(|id| id.to_string())));
+        tiles = tiles.on_open_change(move |open, _, _| on.call((open.map(|id| id.to_string()),)));
     }
     {
         let (on, servers) = (props.handler("onRoles"), servers.clone());
         tiles = tiles.on_roles(move |server, roles, _, cx| {
             if let Some(on) = &on {
                 on.call((
-                    server.name.to_string(),
+                    serde_json::json!({ "id": server.id, "name": server.name }),
                     roles.iter().map(|role| role.name()).collect::<Vec<_>>(),
                 ));
             }
@@ -304,7 +304,7 @@ fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         let (on, sync) = (props.handler("onUndo"), sync.clone());
         tiles = tiles.on_undo(move |id, _, cx| {
             if let Some(on) = &on {
-                on.call(id.to_string());
+                on.call((id.to_string(),));
             }
             sync.update(cx, |sync, cx| {
                 for one in sync.changes.iter_mut().flatten() {
@@ -320,7 +320,8 @@ fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         let (on, adding) = (props.handler("onAdd"), adding.clone());
         tiles = tiles.on_add(move |start, _, cx| {
             if let Some(on) = &on {
-                on.call(start.map(|start| start.name.to_string()));
+                on.call((start
+                    .map(|start| serde_json::json!({ "name": start.name, "runs": start.runs })),));
             }
             let start = start.cloned();
             adding.update(cx, |adding, cx| {

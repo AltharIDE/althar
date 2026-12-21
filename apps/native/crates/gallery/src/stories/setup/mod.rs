@@ -12,7 +12,6 @@ use crate::tree::{Props, Registry};
 
 mod about_althar;
 mod accounts;
-#[cfg(feature = "wip-setup-b")]
 mod add_server_dialog;
 mod agent_install;
 mod agent_tabs;
@@ -29,14 +28,15 @@ mod instructions;
 mod model_switches;
 mod plans_and_reviews;
 mod preferences;
+mod review_seal;
 mod runtimes;
-#[cfg(feature = "wip-setup-b")]
 mod server_sheet;
-#[cfg(feature = "wip-setup-b")]
 mod server_tiles;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
+mod skill_sheet;
+mod skill_tiles;
 mod skills;
 mod storage;
 mod tracker_binding;
@@ -86,6 +86,7 @@ pub fn register(registry: &mut Registry) {
     task_folder_place::register(registry);
     new_project_defaults::register(registry);
     preferences::register(registry);
+    review_seal::register(registry);
     runtimes::register(registry);
     agent_install::register(registry);
     agents_away::register(registry);
@@ -108,10 +109,10 @@ pub fn register(registry: &mut Registry) {
     task_folders::register(registry);
     project_pulse::register(registry);
     #[cfg(feature = "wip-setup-b")]
+    skill_tiles::register(registry);
+    skill_sheet::register(registry);
     server_tiles::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     server_sheet::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     add_server_dialog::register(registry);
     phones::register(registry);
     add_worker::register(registry);

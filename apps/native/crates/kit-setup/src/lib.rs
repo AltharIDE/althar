@@ -38,6 +38,7 @@ pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
+mod review_seal;
 pub mod runnables;
 mod runtimes;
 mod said;
@@ -100,6 +101,7 @@ pub use preferences::{
     NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
 };
 pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
+pub use review_seal::{ReviewSeal, ReviewSealSample, review_seal_glyph};
 pub use runtimes::{PinnedDownload, RuntimeEntry, Runtimes};
 pub use said::{Bit, Said};
 pub use setting_parts::{
