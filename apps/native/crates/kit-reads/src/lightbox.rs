@@ -262,6 +262,8 @@ struct Kept {
     actual: Option<SharedString>,
     /// The one it was showing, so actual size lasts for one showing.
     seen: Option<SharedString>,
+    /// Those it showed before the one showing: a picture come back to is there already, as a browser has it.
+    had: Vec<SharedString>,
     caption: Option<f32>,
     /// The animated one playing: motion is the person's to start.
     playing: Option<SharedString>,
@@ -467,7 +469,11 @@ impl Lightbox {
         let key = image.src.clone().unwrap_or(image.name.clone());
         if kept.read(cx).seen.as_ref() != Some(&key) {
             kept.update(cx, |kept, _| {
-                kept.seen = Some(key.clone());
+                if let Some(was) = kept.seen.replace(key.clone())
+                    && !kept.had.contains(&was)
+                {
+                    kept.had.push(was);
+                }
                 kept.actual = None;
                 kept.playing = None;
                 kept.saving = Saving::Idle;
@@ -541,8 +547,10 @@ impl Lightbox {
         }
 
         // The picture, in its frame.
-        // Each picture fades in as it comes, kept by its own id: one moved to, and back, comes again.
-        let picture = ImageView::new(image.clone()).loaded(false).el();
+        // Each picture fades in as it first comes; one come back to is complete before it is drawn, as the browser
+        // that has it says (`img.complete`), and is simply there.
+        let had = kept.read(cx).had.contains(&key);
+        let picture = ImageView::new(image.clone()).loaded(had).el();
         let measured = known.is_some() && upfront.is_none() && !zoomed;
         let picture = match (zoomed, measured, known) {
             (true, _, Some((w, h))) => picture
