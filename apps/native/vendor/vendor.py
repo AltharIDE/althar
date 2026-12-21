@@ -90,6 +90,13 @@ CRATES = [
         [],
         [],
     ),
+    (
+        "taffy",
+        "0.16.1",
+        "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b",
+        ["examples"],
+        [],
+    ),
 ]
 
 # What crates.io adds to a published crate, and upstream's own tooling, which nothing here reads.

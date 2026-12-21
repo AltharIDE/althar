@@ -103,7 +103,8 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .on_click(move |_, _, cx| kept.update(cx, |kept, _| kept.open = true))
     };
-    let mut out = div().child(div().flex().child(browse));
+    // The web's is a fragment, whose one element in the page is the button: as wide as it is.
+    let mut out = div().absolute().top_0().left_0().child(browse);
     if now.open {
         let efforts = now.efforts.clone();
         let mut browser = ModelBrowser::new(

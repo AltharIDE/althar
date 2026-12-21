@@ -21,9 +21,9 @@ use althar_tokens::{self as tokens, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use gpui_kit::OverflowWrap;
 use gpui_kit::{
-    AbsoluteLength, BoxShadow, DefiniteLength, FontFeatures, FontStyle, FontWeight, Hsla, Length,
-    Overflow, Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal,
-    linear_color_stop, linear_gradient, point, px, relative,
+    AbsoluteLength, BoxShadow, DefiniteLength, FontStyle, FontWeight, Hsla, Length, Overflow,
+    Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal, linear_color_stop,
+    linear_gradient, point, px, relative,
 };
 
 /// `list-style-type`: what a list item's `::marker` says.
@@ -1672,13 +1672,13 @@ impl Css {
             Some(Len::Px(spacing)) => div = div.letter_spacing(px(spacing)),
             _ => {}
         }
-        if self.tabular == Some(true) {
-            let mut features: Vec<(String, u32)> = althar_tokens::root::FONT_FEATURES
-                .iter()
-                .map(|(tag, value)| (tag.to_string(), *value))
-                .collect();
-            features.push(("tnum".into(), 1));
-            div = div.font_features(FontFeatures(std::sync::Arc::new(features)));
+        // Letters set apart aren't joined; where a module takes the root's spacing off, they are again.
+        let together = matches!(self.letter_spacing, Some(Len::Em(0.) | Len::Px(0.)));
+        if self.tabular == Some(true) || together {
+            div = div.font_features(crate::fonts::features(
+                !together,
+                self.tabular == Some(true),
+            ));
         }
         if let Some(underline) = self.underline {
             let offset = self.underline_offset.flatten().and_then(|len| len.px(em));

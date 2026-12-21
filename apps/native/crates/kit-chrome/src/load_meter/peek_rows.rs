@@ -6,8 +6,8 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, ElementId, FontFeatures, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce,
-    SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
+    App, ElementId, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use althar_kit::{
@@ -25,12 +25,7 @@ use super::{
 
 /// `font-variant-numeric: tabular-nums`, beside the root's own features.
 pub fn tabular<E: Styled>(part: E) -> E {
-    let mut features: Vec<(String, u32)> = tokens::root::FONT_FEATURES
-        .iter()
-        .map(|(tag, value)| (tag.to_string(), *value))
-        .collect();
-    features.push(("tnum".into(), 1));
-    part.font_features(FontFeatures(std::sync::Arc::new(features)))
+    part.font_features(althar_kit::fonts::features(true, true))
 }
 
 fn clamp(share: f32) -> f32 {

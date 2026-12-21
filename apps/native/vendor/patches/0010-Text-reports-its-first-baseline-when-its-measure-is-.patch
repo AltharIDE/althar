@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Mon, 21 Dec 2026 13:55:59 +0000
-Subject: [PATCH 10/32] Text reports its first baseline when its measure is
+Subject: [PATCH 10/34] Text reports its first baseline when its measure is
  cached
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

@@ -20,7 +20,7 @@ use anyhow::Result;
 use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
 use serde_json::{Value, json};
 
-use althar_kit::observe::{self, Looped};
+use althar_kit::observe::{self, Looped, Moves};
 
 use crate::{
     capture::open_in_tree,
@@ -51,6 +51,10 @@ struct Row {
     alias: Option<&'static str>,
     /// Its box as laid out, before any scale it was painted at.
     laid: Bounds<Pixels>,
+    /// What moves it of itself, where the kit's CSS engine draws it.
+    moves: Option<Moves>,
+    /// Whether the engine named it, by its class, and not a component.
+    styled: bool,
 }
 
 /// A thing's background and its words' colour, as `motion.json` writes them.
@@ -252,7 +256,15 @@ impl Recorder {
                 let settling = |read: &HashMap<Key, Row>| -> HashMap<Key, Row> {
                     read.iter()
                         .filter(|(_, row)| row.looped.is_none_or(|looped| looped.settles))
-                        .map(|(key, row)| (key.clone(), *row))
+                        .map(|(key, row)| {
+                            (
+                                key.clone(),
+                                Row {
+                                    moves: None,
+                                    ..*row
+                                },
+                            )
+                        })
                         .collect()
                 };
                 self.asked == 0 && settling(&one.1) == settling(&two.1)
@@ -311,6 +323,8 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 colours: node.said.as_ref().map(|said| (said.background, said.color)),
                 alias: node.said.as_ref().and_then(|said| said.part),
                 laid: node.laid,
+                moves: node.said.as_ref().and_then(|said| said.moves),
+                styled: false,
             },
         ));
     }
@@ -324,6 +338,8 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 colours: part.colours,
                 alias: None,
                 laid: part.laid,
+                moves: part.moves,
+                styled: part.styled,
             },
         ));
     }
@@ -606,6 +622,17 @@ fn file(
                     // keyframes have moved it since its round began. Here, where it is in what holds it, against
                     // where it first was there, whatever moves and scales what holds it meanwhile.
                     let (dx, dy) = match looped.pseudo {
+                        // Where a transition moves it: from where it rests.
+                        true if looped.settles
+                            && let (Some(now), Some(then)) = (row.moves, rest.moves) =>
+                        {
+                            let size = row.laid.size;
+                            let by = |at: usize, of: Pixels| {
+                                now.shift[at] - then.shift[at]
+                                    + (now.shift[at + 2] - then.shift[at + 2]) * f32::from(of)
+                            };
+                            (by(0, size.width), by(1, size.height))
+                        }
                         true => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
                                 let at = centre(row.bounds);
@@ -712,6 +739,14 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             Some((row, parent))
         })
         .collect();
+    // What the kit's CSS engine draws, it says itself, as the web's capture reads an element's own style: its own opacity
+    // and transform changed, or its size or its colours did where an animation or a transition of its own ran.
+    if let Some(own) = moves_as_styled(&pairs) {
+        let styled = pairs.iter().all(|(row, _)| row.styled);
+        if own || styled {
+            return own;
+        }
+    }
     // What holds it in a frame: the nearest of what it was last drawn in that the frame drew, as a list it is filed
     // under by the end may not have been there at the start.
     let holder = |read: &'_ HashMap<Key, Row>| {
@@ -739,8 +774,11 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             .windows(2)
             .any(|two| two[0].0.looped != two[1].0.looped);
     }
-    // What loops for ever moves of itself, whatever holds it.
-    if pairs.iter().any(|(row, _)| row.looped.is_some()) {
+    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it.
+    if pairs
+        .iter()
+        .any(|(row, _)| row.looped.is_some_and(|looped| looped != Looped::default()))
+    {
         return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
     }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
@@ -883,6 +921,39 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         );
         ran || off(as_laid)
     })
+}
+
+/// Whether what the kit's CSS engine draws moved of itself, by what the engine says of it; `None` of anything else.
+fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
+    let said: Vec<(Moves, &Row)> = pairs
+        .iter()
+        .filter_map(|(row, _)| Some((row.moves?, *row)))
+        .collect();
+    let near = |one: f32, two: f32| (one - two).abs() < 0.0005;
+    let ran = said.iter().any(|(moves, _)| moves.ran);
+    // What a press or a first measure changes at once is changed by the web's first sample, as the page lays itself
+    // out before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.
+    let said = match said.len() {
+        0..=2 => &said[..],
+        _ => &said[1..],
+    };
+    let (first, row) = said.first()?;
+    let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
+    let ink = colours(row);
+    Some(said.iter().any(|(moves, other)| {
+        !near(moves.opacity, first.opacity)
+            || !near(moves.scale, first.scale)
+            || !near(moves.turns, first.turns)
+            || (moves.shift.iter().zip(first.shift)).any(|(one, two)| !near(*one, two))
+            || (ran
+                && (!near(
+                    f32::from(other.laid.size.width),
+                    f32::from(row.laid.size.width),
+                ) || !near(
+                    f32::from(other.laid.size.height),
+                    f32::from(row.laid.size.height),
+                ) || colours(other) != ink))
+    }))
 }
 
 /// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as
@@ -1037,6 +1108,8 @@ mod tests {
             colours: None,
             alias: None,
             laid: Bounds::default(),
+            moves: None,
+            styled: false,
         };
         let key = Key::Node(1);
         let recorded = |heights: &[f32]| Recorder {
@@ -1071,6 +1144,8 @@ mod tests {
             colours: None,
             alias: None,
             laid: Bounds::new(gpui_kit::point(px(0.), px(y)), size(px(200.), px(height))),
+            moves: None,
+            styled: false,
         };
         let (fold, under, slid) = (Key::Part("fold".into()), Key::Node(1), Key::Node(2));
         // The fold opens by 112.25 px at once, the row under it goes down by as much; another row slides up 40 px.

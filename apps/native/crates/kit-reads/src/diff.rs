@@ -599,6 +599,11 @@ impl Drawing<'_> {
                 None,
                 Some(ink),
                 None,
+                // Its ink eases as the line's does, whatever the frame.
+                althar_kit::observe::Moves {
+                    ran: true,
+                    ..Default::default()
+                },
             ));
         }
         let mut words = El::new().tag("span");

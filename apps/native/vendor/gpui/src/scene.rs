@@ -1005,6 +1005,8 @@ pub struct Shadow {
     pub color: Hsla,
     pub shape_bounds: Bounds<ScaledPixels>,
     pub shape_corner_radii: Corners<ScaledPixels>,
+    /// The box a drop shadow stands out of, cut out of it with `corner_radii`: CSS paints none of it there.
+    pub element_bounds: Bounds<ScaledPixels>,
     pub inset: PaddedBool32,
     pub pad: u32, // align to 8 bytes
 }

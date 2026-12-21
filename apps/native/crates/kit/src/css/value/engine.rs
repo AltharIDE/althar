@@ -177,6 +177,17 @@ pub struct Extra {
     pub vertical: Option<bool>,
 }
 
+impl Extra {
+    /// Whether an animation of it runs for ever: it loops, and nothing waits for it to settle.
+    pub fn loops(&self) -> bool {
+        self.animations.iter().flatten().any(|animation| {
+            self.animation_count
+                .unwrap_or(animation.count)
+                .is_infinite()
+        })
+    }
+}
+
 const EASE: Easing = Easing::CubicBezier(CubicBezier::new(0.25, 0.1, 0.25, 1.));
 const EASE_IN: Easing = Easing::CubicBezier(CubicBezier::new(0.42, 0., 1., 1.));
 const EASE_OUT: Easing = Easing::CubicBezier(CubicBezier::new(0., 0., 0.58, 1.));

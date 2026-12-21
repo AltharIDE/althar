@@ -1114,7 +1114,13 @@ impl PinButton {
             .pointer(pointer)
             .on(root)
             .observed()
-            .child(El::new().tag("svg").styling(Icon::new(self.icon).size(13.)))
+            .child(
+                El::new().tag("svg").styling(
+                    Icon::new(self.icon)
+                        .size(13.)
+                        .filled(self.pressed && !self.blocking),
+                ),
+            )
             .into_any_element();
         let mut tip = Tooltip::new((self.id.clone(), "tip"), button, self.tip)
             .align(Align::End)

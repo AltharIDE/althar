@@ -288,6 +288,7 @@ struct Card<'a> {
     total: usize,
     phase: Option<Phase>,
     focus_on_mount: Option<FocusOnMount>,
+    waited: Option<SharedString>,
     held: Option<AnyElement>,
     words: PermissionWords,
     on_answer: OnAnswer,
@@ -307,6 +308,7 @@ impl Card<'_> {
             total,
             phase,
             focus_on_mount,
+            waited,
             held,
             words: given,
             on_answer,
@@ -343,6 +345,16 @@ impl Card<'_> {
             who
         });
         let answered = phase.is_some();
+        let waited = waited.filter(|waited| !waited.is_empty()).map(|waited| {
+            el(&STYLES, "waited")
+                .tag("p")
+                .child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Clock).size(12.)),
+                )
+                .child(El::new().tag("span").text(waited))
+        });
 
         if let Some(words) = &request.irreversible {
             let focus = focus_handle(&named(&id, "act"), window, cx);
@@ -361,6 +373,7 @@ impl Card<'_> {
                     .tag("p")
                     .child(through(&id, &words.through)),
             );
+            inside = inside.when_some(waited, |inside, waited| inside.child(waited));
             let (deny, allow) = (on_answer.clone(), on_answer.clone());
             let (cmd_no, cmd_yes) = (request.cmd.clone(), request.cmd.clone());
             let mut foot = AskFoot::new()
@@ -766,6 +779,7 @@ impl Card<'_> {
                 }))
             .observed()
             .element(Provide::new(Rc::new(Form::new(submit.clone())), options));
+        form = form.when_some(waited, |form, waited| form.child(waited));
         if let Some(held) = held {
             form = form.child(el(&STYLES, "why").tag("p").element(held));
         }
@@ -946,6 +960,8 @@ pub struct PermissionProps {
     pub default_scope: Option<PermissionScope>,
     /// Take focus as it first shows (`true` or `"idle"`).
     pub focus_on_mount: Option<FocusOnMount>,
+    /// How long it has waited, and where else it reached the person: "Waiting 40 min · sent to your iPhone at 13:20".
+    pub waited: Option<SharedString>,
     /// Its words, in place of the kit's, where given.
     pub text: PermissionWords,
 }
@@ -1158,6 +1174,7 @@ impl RenderOnce for Permission {
             total: 1,
             phase,
             focus_on_mount: props.focus_on_mount.clone(),
+            waited: props.waited.clone(),
             held,
             words: props.text.clone(),
             on_answer: answered,
@@ -1372,6 +1389,7 @@ impl RenderOnce for Permissions {
             } else {
                 focus_on_mount
             },
+            waited: None,
             held: None,
             words: PermissionWords::default(),
             on_answer: on_one,

@@ -50,9 +50,11 @@ thread_local! {
 
 /// Said by a button of a card's own (a strip's next step, a corner's Done) as it takes a press, so the card doesn't
 /// open too: the press goes on up, so whatever else hears it (the button's own release of `:active`) still does,
-/// where stopping it would leave the button held.
-pub fn own_press() {
+/// where stopping it would leave the button held. It says so of this press alone: one from the keyboard goes up to no
+/// card, and the next press of one is its own.
+pub fn own_press(cx: &mut App) {
     OWN.with(|own| own.set(true));
+    cx.defer(|_| OWN.with(|own| own.set(false)));
 }
 
 /// A card or row of the board: an `article`, ringed while `current`, opening its task on a press anywhere on it where
@@ -107,7 +109,7 @@ pub fn card_title(
         on_click: Some(Rc::new(
             move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
                 if event.is_keyboard() {
-                    own_press();
+                    own_press(cx);
                     open(window, cx);
                 }
             },

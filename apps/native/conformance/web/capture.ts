@@ -466,11 +466,13 @@ const readExtras = async (cdp: CDPSession, marked: ReturnType<typeof markForDevT
     }
   }
   const pieces: ExtraPiece[] = []
-  for (const { mark, where, text, color } of marked.generated) {
+  for (const { mark, where, text, color, ink } of marked.generated) {
     const pseudo = dom.byMark.get(mark)?.pseudoElements?.find((one) => one.pseudoType === where)
     if (!pseudo) continue
     const rects = union(await quadsOf(pseudo.backendNodeId))
-    if (rects) pieces.push({ mark, where, text, color, rects: [ltrb(rects)] })
+    if (!rects) continue
+    const words = ink ? { x: rects.x + ink.left, y: rects.y + ink.top, width: ink.width, height: ink.height } : rects
+    pieces.push({ mark, where, text, color, rects: [ltrb(words)] })
   }
   for (const { mark, password } of marked.fields) {
     const texts: { node: DomNode; placeholder: boolean }[] = []
@@ -638,6 +640,9 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
     const { settled, infinite, looping } = await page.evaluate(settle, { rounds: 8, scriptWait: 1000 })
     const moved = options.motion && (await page.evaluate(movedSoFar)) > 0
     await page.evaluate(loaded, 2000)
+    // The page a play left scrolled (focus moved to what is further down it) is read from its top: a native window's
+    // page is the window, which never scrolls.
+    await page.evaluate(() => scrollTo({ left: 0, top: 0, behavior: 'instant' }))
     const shot = await page.screenshot({ type: 'png', caret: 'hide' })
     const story = await page.evaluate(describeStory)
     const marked = await page.evaluate(markForDevTools)

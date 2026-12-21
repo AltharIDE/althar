@@ -5750,17 +5750,39 @@ impl Window {
     /// after the element's background so they layer on top of the fill.
     ///
     /// This method should only be called as part of the paint phase of element drawing.
+    ///
+    /// As in CSS, none of a shadow is painted inside `bounds`, so a translucent background isn't darkened by it.
     pub fn paint_drop_shadows(
         &mut self,
         bounds: Bounds<Pixels>,
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.paint_drop_shadows_under(bounds, corner_radii, shadows, false);
+    }
+
+    /// [`Self::paint_drop_shadows`], for a box whose background is `opaque`: the shadow runs a pixel under its edge, as
+    /// Chromium paints it, so no seam of what is behind shows between the two.
+    pub(crate) fn paint_drop_shadows_under(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        opaque: bool,
+    ) {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.painted_scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let under = match opaque && opacity >= 1. {
+            true => ScaledPixels(1.),
+            false => ScaledPixels(0.),
+        };
+        let element_bounds = self.painted_bounds(bounds).dilate(-under);
+        let element_corner_radii = corner_radii
+            .scale(scale_factor)
+            .map(|radius| (*radius - under).max(ScaledPixels(0.)));
         for shadow in shadows {
             if shadow.inset {
                 continue;
@@ -5777,10 +5799,13 @@ impl Window {
                 // Leave room for the tail of the blur.
                 bounds: shape_bounds.dilate(blur_radius * 3.),
                 content_mask,
-                corner_radii: Corners::default(),
+                corner_radii: element_corner_radii,
                 color: shadow.color.opacity(opacity),
                 shape_bounds,
-                shape_corner_radii: corner_radii.scale(scale_factor),
+                shape_corner_radii: corner_radii
+                    .map(|radius| spread_radius(*radius, shadow.spread_radius))
+                    .scale(scale_factor),
+                element_bounds,
                 inset: false.into(),
                 pad: 0,
             });
@@ -5829,6 +5854,7 @@ impl Window {
                     -shadow.spread_radius,
                 ),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
+                element_bounds,
                 inset: true.into(),
                 pad: 0,
             });
@@ -9350,6 +9376,20 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
     } else {
         ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
     }
+}
+
+/// A corner's radius in a shadow spread by `spread`, as CSS Backgrounds rounds it: grown by it, but less where the
+/// corner is sharper than the spread, so a square corner stays square.
+/// <https://drafts.csswg.org/css-backgrounds/#shadow-shape>
+fn spread_radius(radius: Pixels, spread: Pixels) -> Pixels {
+    if radius <= Pixels::ZERO || radius >= spread {
+        return match radius <= Pixels::ZERO {
+            true => Pixels::ZERO,
+            false => (radius + spread).max(Pixels::ZERO),
+        };
+    }
+    let short = f32::from(radius) / f32::from(spread) - 1.;
+    radius + spread * (1. + short.powi(3))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Mon, 21 Dec 2026 13:56:00 +0000
-Subject: [PATCH 11/32] Images take their natural size as CSS gives it
+Subject: [PATCH 11/34] Images take their natural size as CSS gives it
 
 An image with neither width nor height was given both its natural width and height, so a
 max-width narrowed it and left it as tall, and one given a share of its parent's width kept its

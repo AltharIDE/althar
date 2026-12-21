@@ -103,7 +103,7 @@ impl RenderOnce for KeptRow {
                         .tag("span")
                         .on(div()
                             .id((id.clone(), "above"))
-                            .on_click(|_, _, _| crate::own_press()))
+                            .on_click(|_, _, cx| crate::own_press(cx)))
                         .element(Tooltip::new((id.clone(), "done-tip"), button, tip)),
                 )
             })
