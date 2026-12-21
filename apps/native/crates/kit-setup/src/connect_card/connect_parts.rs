@@ -828,10 +828,14 @@ impl RenderOnce for ConnectField {
         let row = el(&STYLES, "fieldRow")
             .tag("span")
             .child(
-                El::new()
-                    .styling(field)
-                    .style("flex", "1")
-                    .style("min-width", "0"),
+                // `.mono` is the field's own class where it is asked for: its face and its 12px.
+                match self.mono {
+                    true => el(&STYLES, "mono"),
+                    false => El::new(),
+                }
+                .styling(field)
+                .style("flex", "1")
+                .style("min-width", "0"),
             )
             .when_some(press, |row, press| row.element(press));
         let form = el(&STYLES, "field")
