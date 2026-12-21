@@ -3,3 +3,6 @@
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
+
+pub mod repository_files;
+pub mod upstream_offer;
