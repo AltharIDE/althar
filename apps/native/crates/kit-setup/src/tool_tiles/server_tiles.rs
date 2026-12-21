@@ -404,7 +404,9 @@ impl RenderOnce for ServerTiles {
             match waits {
                 Some((tone, words)) => {
                     let needs = match tone {
-                        TileTone::Yours => format!(" , {}", althar_words::words().kit.setup.control_line.yours),
+                        TileTone::Yours => {
+                            format!(" , {}", althar_words::words().kit.setup.control_line.yours)
+                        }
                         TileTone::Failed => String::new(),
                     };
                     tile = tile
