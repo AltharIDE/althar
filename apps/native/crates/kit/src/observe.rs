@@ -128,6 +128,10 @@ pub struct DomSaid {
     pub text: gpui_kit::SharedString,
     /// The elements set as spans in its line of text, which draw no element of their own.
     pub spans: Vec<DomSpan>,
+    /// Its inline style (`style="…"`), property by property.
+    pub style: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// What of its computed style a play reads (`toHaveStyle`), as `getComputedStyle` says it.
+    pub computed: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
 }
 
 /// An element the engine sets in a line of text as a span (`<code>` in a sentence): it draws no element of its own,
@@ -369,6 +373,10 @@ mod recording {
         pub text: gpui_kit::SharedString,
         /// The spans in its line of text ([`super::DomSaid::spans`]).
         pub spans: Vec<super::DomSpan>,
+        /// Its inline style ([`super::DomSaid::style`]).
+        pub style: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+        /// What of its computed style is kept ([`super::DomSaid::computed`]).
+        pub computed: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
     }
 
     /// The elements of the kit's CSS engine the window drew since [`begin_frame`], each after what it stands in.
@@ -586,6 +594,8 @@ mod recording {
                         visible: false,
                         text: said.text.clone(),
                         spans: said.spans.clone(),
+                        style: said.style.clone(),
+                        computed: said.computed.clone(),
                     });
                     frame.dom.len() - 1
                 });

@@ -8,6 +8,51 @@ use crate::tree::{Props, Registry};
 pub fn register(registry: &mut Registry) {
     registry.component("src/primitives/Dialog/Dialog.tsx", "Dialog", dialog);
     registry.story("primitives-dialog--handing-on", handing_on);
+    registry.story("primitives-dialog--stepping-back", stepping_back);
+}
+
+/// `SteppingBack`: two pages of one dialog, its render's `useState` keeping which; on the second, Back and Escape
+/// step back to the first, and a press outside leaves it open (`holding`).
+fn stepping_back(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let page = window.use_keyed_state((id.clone(), "page"), cx, |_, _| 0usize);
+    let at = *page.read(cx);
+    let to = |next: usize| {
+        let page = page.clone();
+        move |window: &mut Window, cx: &mut App| {
+            page.update(cx, |page, _| *page = next);
+            window.refresh();
+        }
+    };
+    let on_close = props.handler("onClose");
+    let mut dialog = Dialog::new(id.clone(), props.text("title"), move |_, _| {
+        if let Some(on) = &on_close {
+            on.call(());
+        }
+    })
+    .props(DialogProps {
+        width: 480.,
+        holding: at > 0,
+        ..props.de::<DialogProps>()
+    });
+    if at > 0 {
+        let back = to(at - 1);
+        dialog = dialog.on_back(move |window, cx| back(window, cx));
+    }
+    let words = if at == 0 {
+        "Make a token on GitHub"
+    } else {
+        "Paste the token"
+    };
+    dialog = dialog.child(div().child(words));
+    if at == 0 {
+        let next = to(1);
+        dialog = dialog.child(
+            Button::new((id, "continue"), "Continue")
+                .on_click(move |_, window, cx| next(window, cx)),
+        );
+    }
+    dialog.into_any_element()
 }
 
 /// Which of `HandingOn`'s dialogs shows.
