@@ -122,6 +122,7 @@ impl SettingRows for KeepAwake {
         }
         let well = el(&STYLES, "well")
             .when(!self.on, |well| well.class(&STYLES, "wellOff"))
+            .id((id.clone(), "well"))
             .on(div().id((id.clone(), "well")))
             // Named as the web's motion names it, by its class: it dims while keeping awake is off.
             .finish(|well| well.part("well").into_any_element())

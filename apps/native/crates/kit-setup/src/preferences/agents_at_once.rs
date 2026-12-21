@@ -1,20 +1,23 @@
 //! `AgentsAtOnce`: how many tasks' agents work at once on this machine, and why.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use althar_kit::{
     control::{Pointer, focus_handle},
     css::{El, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, device::device},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{AgentsWhy, LinkButton, fewer_words},
 };
+use althar_tokens as tokens;
 use althar_words::{args::Machine, words};
 use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    base::{Transition, transition},
+    canvas, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -119,6 +122,12 @@ impl AgentsAtOnce {
 }
 
 /// A number as JavaScript writes it into a style: the shortest that reads back the same.
+/// `120ms`, the fill's and the thumb's way to a new number.
+const GLIDE: Duration = Duration::from_millis(120);
+
+/// CSS's `ease-out`.
+const EASE_OUT: tokens::CubicBezier = tokens::CubicBezier::new(0., 0., 0.58, 1.);
+
 fn js(number: f64) -> String {
     format!("{number}")
 }
@@ -230,6 +239,9 @@ impl AgentsAtOnce {
                     Bit::Inline(
                         el(&STYLES, "reset")
                             .tag("button")
+                            // `.reset { font-size: inherit }`: the line's own size (`.rowLine`'s 12px), which a
+                            // style given to a component can't say, as it only sets what it names.
+                            .style("font-size", "12px")
                             .styling(
                                 LinkButton::new((id.clone(), "reset"), t.reset.clone()).on_click(
                                     move |_, window, cx| {
@@ -263,6 +275,18 @@ impl AgentsAtOnce {
                 "1px solid color-mix(in srgb, var(--warm) {}%, var(--line-3))",
                 js(heat * 100.)
             ),
+        };
+        // `.fill`'s `transition: width 120ms ease-out` and `.thumb`'s `left 120ms ease-out`, between shares of the
+        // track: the engine eases neither a share of a width nor an inset, so where they are on the way to the
+        // number is worked out here, on the kit's clock (and at once with less motion).
+        let glided = {
+            let share = (f64::from(n) - 1.) / f64::from(most.saturating_sub(1).max(1)) * 100.;
+            let policy = Transition::new(GLIDE).ease(|progress| EASE_OUT.sample(progress));
+            let shown = transition((id.clone(), "glide"), share as f32, policy, window, cx);
+            match (f64::from(shown) - share).abs() < 1e-4 {
+                true => at(n),
+                false => format!("{}%", js(f64::from(shown))),
+            }
         };
         let track_id: ElementId = (id.clone(), "track").into();
         let focus = focus_handle(&track_id, window, cx);
@@ -348,6 +372,8 @@ impl AgentsAtOnce {
         }
         let mut track = el(&STYLES, "track")
             .attr("role", "slider")
+            // What the web says of its value beside the number: read by what asks for the attribute.
+            .attr("aria-valuetext", t.value(f64::from(n), &words_machine))
             .when(disabled, |track| {
                 track
                     .attr("aria-disabled", "true")
@@ -360,7 +386,10 @@ impl AgentsAtOnce {
             .child(
                 el(&STYLES, "rail").child(
                     el(&STYLES, "fill")
-                        .style("width", at(n))
+                        .on(div().id((id.clone(), "fill")))
+                        // Named as the web's motion names it, by its class: it grows and shrinks to the number.
+                        .finish(|fill| fill.part("fill").into_any_element())
+                        .style("width", glided.clone())
                         .style("background", fill),
                 ),
             );
@@ -389,8 +418,9 @@ impl AgentsAtOnce {
                     .tag("span")
                     .when(held.is_some(), |thumb| thumb.class(&STYLES, "held"))
                     .when(!own && clicks > 0, |thumb| thumb.class(&STYLES, "clicked"))
-                    .id((id.clone(), SharedString::from(format!("thumb-{clicks}"))))
-                    .style("left", at(n))
+                    .on(div().id((id.clone(), SharedString::from(format!("thumb-{clicks}")))))
+                    .finish(|thumb| thumb.part("thumb").into_any_element())
+                    .style("left", glided)
                     .style("border", edge),
             )
             .element(follow);
@@ -423,13 +453,31 @@ impl AgentsAtOnce {
         }
         let glyph = el(&STYLES, "breathe")
             .tag("span")
-            .id((id.clone(), "breathe"))
+            .on(div().id((id.clone(), "breathe")))
+            // Named as the web's motion names it, by its class: its colour warms and cools with the number.
+            .finish(|glyph| glyph.part("breathe").into_any_element())
             .style("--heat", heat_style.clone())
             .style("--speed", format!("{}s", js(2.8 - heat * 2.1)))
+            // At the default and under it the breath draws nothing (a shadow no wider than 0, of no colour), so it
+            // isn't run: an animation that never ends asks for a frame for ever.
+            .when(heat <= 0., |glyph| glyph.style("animation", "none"))
             .element(Icon::new(IconName::Agents).size(15.));
         let value: AnyElement = el(&STYLES, "value")
             .tag("span")
             .style("--heat", heat_style)
+            // `.value { min-width: 2ch }`: the engine reads no `ch`, so the same measure in px (2 × the 0 of its
+            // font at 22px, semibold, as "11" is wide).
+            .style("min-width", "28.34px")
+            // `.value`'s colour, mixed by the heat as the fill's and the thumb's edge are.
+            .when(heat > 0., |value| {
+                value.style(
+                    "color",
+                    format!(
+                        "color-mix(in srgb, var(--warm) {}%, var(--t-1))",
+                        js(heat * 100.)
+                    ),
+                )
+            })
             .attr("aria-hidden", "true")
             .text(n.to_string())
             .into_any_element();

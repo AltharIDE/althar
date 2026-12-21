@@ -109,6 +109,7 @@ pub use preferences::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
     NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
 };
+pub use preferences::{EdgeHere, EdgePlaceOption, EdgePlaces, EdgeScene};
 pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
 pub use review_seal::{ReviewSeal, ReviewSealSample, review_seal_glyph};
 pub use runtimes::{PinnedDownload, RuntimeEntry, Runtimes};
