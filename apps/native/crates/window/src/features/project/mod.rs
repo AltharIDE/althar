@@ -10,6 +10,7 @@ pub mod first_connections_view;
 pub mod front;
 pub mod hidden_cards;
 pub mod model;
+pub mod room;
 pub mod rooms;
 pub mod runs_on;
 #[cfg(feature = "views")]

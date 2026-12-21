@@ -231,3 +231,14 @@ pub fn search_files(thread_id: &str) -> Read<althar_contract::GetSearchFilesSucc
     )
     .stale_after(Some(SEARCH_FRESH))
 }
+
+/// The tasks the person pinned in a project's place, the one pinned last first (`['pins', projectId]`).
+pub fn pins(project_id: &str) -> Read<Vec<String>> {
+    Read::call::<calls::GetPins>(
+        ReadKey::new("pins").of(project_id.to_owned()),
+        althar_contract::GetPinsPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}

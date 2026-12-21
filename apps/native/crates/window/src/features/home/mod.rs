@@ -2,6 +2,7 @@
 //! the loop did since they last left.
 pub mod ask;
 pub mod asked;
+pub mod chats;
 pub mod glance;
 pub mod hand_off;
 pub mod ideas;
