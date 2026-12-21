@@ -48,6 +48,8 @@ pub struct LinkButton {
     row: Option<SharedString>,
     on_click: Option<ClickHandler>,
     focus: Option<FocusHandle>,
+    /// `aria-expanded`: what it shows more or less of is open.
+    expanded: Option<bool>,
     forced: Forced,
     /// What a part wrapping it puts on it ([`Slottable`]).
     slot: Slotted,
@@ -64,10 +66,17 @@ impl LinkButton {
             row: None,
             on_click: None,
             focus: None,
+            expanded: None,
             forced: forced::take(Kind::new("button")),
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// `aria-expanded`: a link that shows more of a list, or less, says whether it shows all of it.
+    pub fn expanded(mut self, expanded: bool) -> LinkButton {
+        self.expanded = Some(expanded);
+        self
     }
 
     /// Everything a story's JSON gives it at once.
@@ -134,6 +143,7 @@ impl RenderOnce for LinkButton {
             disabled,
             on_click: self.on_click,
             focus: self.focus,
+            expanded: self.expanded,
             slot,
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
@@ -206,5 +216,30 @@ impl RenderOnce for LinkButton {
                 ..Aria::default()
             })
             .observe()
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{IntoElement, Role};
+
+    use super::LinkButton;
+    use crate::primitives::harness::{app, nodes, open};
+
+    /// A link that shows more of a list says whether it shows all of it (`aria-expanded`).
+    #[test]
+    fn a_link_that_shows_more_says_whether_it_does() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            LinkButton::new("more", "Fewer folders")
+                .expanded(true)
+                .into_any_element()
+        });
+        let nodes = nodes(cx);
+        let link = nodes
+            .iter()
+            .find(|node| node.node.role() == Role::Button)
+            .expect("the link");
+        assert_eq!(link.node.is_expanded(), Some(true));
     }
 }
