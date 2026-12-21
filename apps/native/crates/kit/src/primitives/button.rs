@@ -96,6 +96,8 @@ pub struct Button {
     content: Option<AnyElement>,
     /// What its words run on into, in the same line: an icon the web puts in its label after them.
     inline: Vec<AnyElement>,
+    /// The classes a part made of it gives it, as `className` does (a split button's halves).
+    classes: Vec<(&'static Module, &'static str)>,
     props: ButtonProps,
     on_click: Option<ClickHandler>,
     aria_label: Option<SharedString>,
@@ -124,6 +126,7 @@ impl Button {
             label: label.into(),
             content: None,
             inline: Vec::new(),
+            classes: Vec::new(),
             props: ButtonProps::default(),
             on_click: None,
             aria_label: None,
@@ -191,6 +194,12 @@ impl Button {
     }
 
     /// What it shows in place of its words: its name is still its words.
+    /// A class of the module of a part made of it, as a `className` it is given (`.split .main`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Button {
+        self.classes.push((module, class));
+        self
+    }
+
     /// Something its words run on into, in their line (`<Button>Effort: High <Icon …/></Button>`).
     pub fn inline(mut self, element: impl IntoElement) -> Button {
         self.inline.push(element.into_any_element());
@@ -327,6 +336,18 @@ impl RenderOnce for Button {
             .tag("button")
             .class(&STYLES, variant.class())
             .when(small, |button| button.class(&STYLES, "small"))
+            .map(|button| {
+                self.classes.iter().fold(button, |button, (module, class)| {
+                    button.class(module, class)
+                })
+            })
+            // What a selector of a part made of it reads (`.split .more[aria-expanded='true']`).
+            .when_some(self.expanded, |button, on| {
+                button.attr("aria-expanded", if on { "true" } else { "false" })
+            })
+            .when_some(self.pressed, |button, on| {
+                button.attr("aria-pressed", if on { "true" } else { "false" })
+            })
             .when(busy, |button| {
                 button
                     .class(&STYLES, "busy")
