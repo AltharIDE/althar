@@ -16,5 +16,6 @@ jiff.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
 serde_json.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }

@@ -47,6 +47,10 @@ pub struct SplitButton {
     props: SplitButtonProps,
     on_click: Option<ClickHandler>,
     menu: Option<MakeMenu>,
+    /// What its words run on into, in their line: a model after "Continue with".
+    inline: Vec<AnyElement>,
+    /// What names it, where what it holds says more than its words (a model's name in `inline`).
+    name: Option<SharedString>,
     around: Option<Around>,
     /// In a card's strip of next steps, and whether in violet (`NextStep`'s `mainClassName`, `moreClassName`).
     strip: Option<bool>,
@@ -75,6 +79,8 @@ impl SplitButton {
             },
             on_click: None,
             menu: None,
+            inline: Vec::new(),
+            name: None,
             around: None,
             strip: None,
             content: None,
@@ -162,6 +168,18 @@ impl SplitButton {
         self
     }
 
+    /// Something its words run on into, in their line, as `<SplitButton>Continue with <Model/></SplitButton>` has it.
+    pub fn inline(mut self, element: impl IntoElement) -> SplitButton {
+        self.inline.push(element.into_any_element());
+        self
+    }
+
+    /// What names the main button, where the words and what runs on from them say it together.
+    pub fn name(mut self, name: impl Into<SharedString>) -> SplitButton {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Draws the main button inside something of the consumer's, such as a hover card that says what it does.
     pub fn around(
         mut self,
@@ -200,6 +218,12 @@ impl RenderOnce for SplitButton {
                 .rounded_br(px(0.))
                 .flex_basis(px(0.))
                 .min_w(px(0.));
+        }
+        for element in self.inline {
+            main = main.inline(element);
+        }
+        if let Some(name) = self.name {
+            main = main.aria_label(name);
         }
         if let Some(on) = self.on_click.clone() {
             main = main.on_click(move |event, window, cx| on(event, window, cx));
