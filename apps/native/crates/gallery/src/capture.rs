@@ -117,6 +117,8 @@ pub fn run(options: Options) -> Result<()> {
                 });
                 match drawn {
                     Ok(()) => {
+                        // what an earlier capture of the case left when it failed is not this one's
+                        let _ = std::fs::remove_file(dir.join("error.txt"));
                         println!("{key}");
                         captured += 1;
                     }
@@ -384,6 +386,8 @@ fn settle(window: &mut impl Drive) -> Result<bool> {
 /// Writes `case.json` and `shot.png`: the frame opaque, in sRGB, as the README asks.
 fn write(dir: &Path, case: &Case, shot: image::RgbaImage) -> Result<()> {
     std::fs::create_dir_all(dir)?;
+    // What an earlier capture of the case failed with is no longer so.
+    let _ = std::fs::remove_file(dir.join("error.txt"));
     std::fs::write(
         dir.join("case.json"),
         serde_json::to_string_pretty(case)? + "\n",

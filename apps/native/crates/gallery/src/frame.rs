@@ -3,19 +3,29 @@
 //! preview's decorator's `.ch-root`, whose type everything inherits; the story's decorators around it, and what is
 //! forced across the whole story (`parameters.pseudo` with no `[data-force]`) put around it all.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
-use althar_kit::{ActiveTheme, forced, text::Typed, theme::colour};
+use althar_kit::{
+    ActiveTheme, forced,
+    text::{Typed, inline::Inline},
+    theme::colour,
+};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div, px,
 };
 
 use crate::{
     data::Layout,
     tree::{CellForcer, Drawing, Node, Scope, html},
 };
+
+/// How long after the story's first frame the forced states apply: the seventh frame, at 1/60 s each.
+const PSEUDO_AFTER: Duration = Duration::from_micros(116_666);
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
 pub const PADDING: f32 = 16.;
@@ -34,6 +44,8 @@ pub struct StoryView {
     layout: Layout,
     /// Where the story's top-level elements were laid out, together, in the last frame.
     root: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// When its first frame was drawn, on the app's clock.
+    opened: Option<Instant>,
 }
 
 impl StoryView {
@@ -46,13 +58,24 @@ impl StoryView {
             drawing,
             layout,
             root,
+            opened: None,
         }
     }
 }
 
 impl Render for StoryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        // storybook-addon-pseudo-states forces its states from a timer the story's first effects set, after the
+        // story is drawn: on the conformance's clock they are styled at the frame after 100 ms, and what they force
+        // eases in from there, as on the web.
+        let now = cx.background_executor().now();
+        let opened = *self.opened.get_or_insert(now);
+        let held = now.duration_since(opened) < PSEUDO_AFTER;
+        self.drawing.pseudo.held.set(held);
+        if held && !self.drawing.pseudo.rules.is_empty() {
+            window.request_animation_frame();
+        }
         let padding = match self.layout {
             Layout::Padded | Layout::Centered => px(PADDING),
             Layout::Fullscreen => px(0.),
@@ -72,12 +95,12 @@ impl Render for StoryView {
             union: self.root.clone(),
         });
         // The decorator: `<div className="ch-root"><Story /></div>`.
-        let ch_root = div()
-            .root_type(&theme)
-            .when(inline, |root| {
-                root.flex().flex_row().flex_wrap().items_center()
-            })
-            .children(story);
+        // Inline-level, they are atoms of a line on the root's strut, on its baseline as Chromium sets them.
+        let ch_root = div().root_type(&theme);
+        let ch_root = match inline {
+            true => ch_root.child(story.fold(Inline::new(), |line, node| line.atom(node))),
+            false => ch_root.children(story),
+        };
         let rules = self.drawing.pseudo.for_cell(None);
         let ch_root: AnyElement = match rules.is_empty() {
             true => ch_root.into_any_element(),
@@ -99,11 +122,17 @@ impl Render for StoryView {
         match self.layout {
             Layout::Padded => page.p(padding).child(ch_root),
             // `.sb-main-centered`: a flex column filling the frame, `#storybook-root` in its middle by `margin: auto`.
-            Layout::Centered => page
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().p(padding).child(ch_root)),
+            // Auto margins, not centring: a story taller or wider than the frame starts at its top and left, as
+            // Chromium gives an auto margin no room where there is none.
+            Layout::Centered => {
+                let mut root = div().p(padding).child(ch_root);
+                let margin = &mut root.style().margin;
+                margin.top = Some(gpui_kit::Length::Auto);
+                margin.bottom = Some(gpui_kit::Length::Auto);
+                margin.left = Some(gpui_kit::Length::Auto);
+                margin.right = Some(gpui_kit::Length::Auto);
+                page.flex().flex_col().child(root)
+            }
             Layout::Fullscreen => page.child(ch_root),
         }
     }
