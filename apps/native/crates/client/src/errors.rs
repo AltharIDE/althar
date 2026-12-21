@@ -285,7 +285,7 @@ pub fn code_words(code: &ErrorCode) -> Option<String> {
 }
 
 /// What a client says of a workspace of another major version than its own: which of the two to update.
-fn version_words(home: i64, client: i64) -> &'static str {
+pub(crate) fn version_words(home: i64, client: i64) -> &'static str {
     let version = words().errors.general.version;
     match home.cmp(&client) {
         std::cmp::Ordering::Equal => version.split,

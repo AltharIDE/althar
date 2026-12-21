@@ -515,4 +515,142 @@ mod tests {
         assert_eq!(panel_mode(&page), CodeMode::Change);
         assert_eq!(copy_of(&page), "README.md");
     }
+
+    /// The web's `thread/code` fixtures, as exported for the gallery.
+    fn fixture(name: &str) -> FoundCode {
+        static FIXTURES: &str = include_str!("../../../gallery/data/fixtures/thread/code.json");
+        let all: serde_json::Value = serde_json::from_str(FIXTURES).expect("the fixtures");
+        serde_json::from_value(all[name].clone()).expect("a found code")
+    }
+
+    fn found_file(found: &FoundCode) -> &FoundFile {
+        let FoundCode::File(file) = found else {
+            panic!("a file")
+        };
+        file
+    }
+
+    #[test]
+    fn asks_about_a_path_a_files_name_its_lines_and_a_name_in_code() {
+        for name in [
+            "packages/runtime/src/Runs.ts:359",
+            "Runs.ts",
+            "src/a.ts#L3-L9",
+            "listEditors()",
+            "CodeHost",
+            "DOCUMENT_READ",
+            "default_base_ref",
+            ".gitignore",
+            "apps/desktop",
+        ] {
+            assert!(may_be_code(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn never_asks_about_a_command_a_value_or_a_word() {
+        for word in [
+            "npm test",
+            "main",
+            "API",
+            "1.2.3",
+            "--force",
+            "https://github.com/a/b.ts",
+            "\"quoted\"",
+            "{a: 1}",
+            "void()",
+            "x",
+        ] {
+            assert!(!may_be_code(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn finds_paths_in_the_words_with_their_lines() {
+        assert_eq!(
+            plain_paths("See packages/ui/src/index.ts:12 and README.md, then retry.ts."),
+            vec!["packages/ui/src/index.ts:12", "README.md", "retry.ts"]
+        );
+    }
+
+    #[test]
+    fn finds_no_path_inside_an_address_or_a_word_that_is_not_one() {
+        assert!(
+            plain_paths("It is at https://github.com/althar/althar/blob/main/a.ts today")
+                .is_empty()
+        );
+        assert!(plain_paths("Node.js, e.g. this, or 1.2.3 and ~/notes/a.md").is_empty());
+    }
+
+    #[test]
+    fn marks_the_lines_named_where_they_are_now_as_they_were_when_rewritten_and_none_past_the_end()
+    {
+        let (found, moved, rewritten) = (
+            fixture("limitsFound"),
+            fixture("limitsMoved"),
+            fixture("limitsRewritten"),
+        );
+        assert_eq!(mark_of(found_file(&found), CodeMode::Now), Some((22, 33)));
+        assert_eq!(mark_of(found_file(&moved), CodeMode::Now), Some((17, 17)));
+        assert_eq!(mark_of(found_file(&moved), CodeMode::Then), Some((13, 13)));
+        assert_eq!(mark_of(found_file(&rewritten), CodeMode::Now), None);
+        assert_eq!(
+            mark_of(found_file(&rewritten), CodeMode::Then),
+            Some((30, 30))
+        );
+        let mut past = found_file(&found).clone();
+        past.line = Some(400);
+        assert_eq!(mark_of(&past, CodeMode::Now), None);
+        // no lines named, none marked
+        assert_eq!(
+            mark_of(found_file(&fixture("decisionFound")), CodeMode::Now),
+            None
+        );
+    }
+
+    #[test]
+    fn opens_a_file_first_as_it_was_where_the_lines_named_were_rewritten() {
+        assert_eq!(first_mode(&fixture("limitsRewritten")), CodeMode::Then);
+        assert_eq!(first_mode(&fixture("limitsMoved")), CodeMode::Now);
+        assert_eq!(first_mode(&fixture("modelSeveral")), CodeMode::Now);
+    }
+
+    #[test]
+    fn opens_and_copies_a_file_at_the_line_named_where_it_is_now() {
+        let found = fixture("limitsFound");
+        let mut past = found_file(&found).clone();
+        past.line = Some(400);
+        assert_eq!(line_to_open(found_file(&found)), Some(22));
+        assert_eq!(line_to_open(found_file(&fixture("limitsMoved"))), Some(17));
+        assert_eq!(
+            line_to_open(found_file(&fixture("limitsRewritten"))),
+            Some(30)
+        );
+        assert_eq!(line_to_open(&past), None);
+        assert_eq!(copy_of(&fixture("limitsMoved")), "src/refunds/limits.ts:17");
+        assert_eq!(copy_of(&fixture("limitsMissing")), "src/refund/limit.ts");
+        assert_eq!(copy_of(&fixture("modelSeveral")), "model.ts");
+        assert_eq!(
+            copy_of(&fixture("decisionFound")),
+            "docs/decisions/012-refund-limits.md"
+        );
+    }
+
+    #[test]
+    fn keeps_what_comes_before_the_lines_a_name_gives_however_it_gives_them() {
+        assert_eq!(without_lines("src/runs/Runs.ts:359"), "src/runs/Runs.ts");
+        assert_eq!(without_lines("model.ts:12-30"), "model.ts");
+        assert_eq!(without_lines("model.ts#L12-L30"), "model.ts");
+        assert_eq!(without_lines("model.ts"), "model.ts");
+    }
+
+    #[test]
+    fn reads_a_long_run_of_what_looks_like_lines() {
+        let run = format!("a{}\n!", ":9".repeat(40_000));
+        assert_eq!(without_lines(&run), "a");
+        let colons = format!("a{}", ":".repeat(100_000));
+        assert_eq!(without_lines(&colons), colons);
+        let hashes = format!("a{}", "#".repeat(100_000));
+        assert_eq!(without_lines(&hashes), hashes);
+    }
 }

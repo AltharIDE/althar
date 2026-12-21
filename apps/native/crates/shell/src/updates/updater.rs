@@ -360,6 +360,7 @@ pub fn install_appimage(
 mod tests {
     use std::io::BufRead;
     use std::net::TcpListener;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Arc;
 
@@ -434,6 +435,8 @@ mod tests {
         format!("http://127.0.0.1:{port}/feed/")
     }
 
+    // An AppImage is Linux's: its permissions are Unix's.
+    #[cfg(unix)]
     #[test]
     fn finds_downloads_checks_and_installs_a_newer_appimage_from_a_test_feed() {
         let home = tempfile::tempdir().unwrap();
