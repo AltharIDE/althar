@@ -1,0 +1,137 @@
+//! CEF's first-use download against a server of the test's own: progress told, a download cut short resumed with a
+//! range, an archive that isn't the one pinned thrown away, and what is unpacked kept for the next launch.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+use althar_web::install::{Installer, Pin, State, Why};
+use sha2::{Digest, Sha256};
+
+/// A CEF archive in miniature: what is under `Release` and `Resources`, and a header that must be left out.
+fn archive() -> Vec<u8> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (path, body) in [
+        ("cef_binary_x/Release/libcef.so", &b"the library"[..]),
+        ("cef_binary_x/Resources/locales/en-US.pak", &b"words"[..]),
+        ("cef_binary_x/include/cef_app.h", &b"header"[..]),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        tar.append_data(&mut header, path, body).unwrap();
+    }
+    let tar = tar.into_inner().unwrap();
+    let mut out = Vec::new();
+    let mut encoder = bzip2::read::BzEncoder::new(&tar[..], bzip2::Compression::best());
+    encoder.read_to_end(&mut out).unwrap();
+    // Long enough that a cut part way is part way.
+    out
+}
+
+/// Serves `body` at any path, honouring a range; the first `cut` answers stop after half the body.
+fn serve(body: Vec<u8>, cut: usize) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let served = Arc::new(AtomicUsize::new(0));
+    let ranges = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (count, seen) = (served.clone(), ranges.clone());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut from = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(range) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                    seen.lock().unwrap().push(range.trim().to_owned());
+                    from = range.trim().trim_end_matches('-').parse().unwrap();
+                }
+            }
+            let n = count.fetch_add(1, Ordering::SeqCst);
+            let rest = &body[from.min(body.len())..];
+            let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
+            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
+            let _ = stream.write_all(head.as_bytes());
+            let send = if n < cut { &rest[..rest.len() / 2] } else { rest };
+            let _ = stream.write_all(send);
+            let _ = stream.flush();
+        }
+    });
+    (address, served, ranges)
+}
+
+fn installer(data: &Path, cdn: String, body: &[u8], sha256: Option<&str>) -> Installer {
+    let sha = sha256.map(str::to_owned).unwrap_or_else(|| {
+        Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect()
+    });
+    Installer {
+        data: data.to_owned(),
+        pin: Pin { platform: "linux64", size: body.len() as u64, sha256: Box::leak(sha.into_boxed_str()) },
+        cdn,
+        agent: ureq::Agent::new_with_defaults(),
+    }
+}
+
+#[test]
+fn a_download_cut_short_is_resumed_and_what_is_unpacked_is_kept() {
+    let body = archive();
+    let (cdn, served, ranges) = serve(body.clone(), 1);
+    let data = tempfile::tempdir().unwrap();
+    let installer = installer(data.path(), cdn, &body, None);
+    let mut states = Vec::new();
+    let first = installer.install(&mut |state| states.push(state));
+    assert!(matches!(first, Err(Why::Network(_))), "{first:?}");
+    assert!(matches!(states.last(), Some(State::Failed(Why::Network(_)))));
+    assert!(states.iter().any(|state| matches!(state, State::Downloading { got, .. } if *got > 0)));
+
+    let mut states = Vec::new();
+    let dir = installer.install(&mut |state| states.push(state)).unwrap();
+    assert_eq!(ranges.lock().unwrap().as_slice(), [format!("{}-", body.len() / 2)], "the second asks for the rest");
+    let resumed = states.iter().find_map(|state| match state {
+        State::Downloading { got, .. } => Some(*got),
+        _ => None,
+    });
+    assert_eq!(resumed, Some(body.len() as u64 / 2), "starts where it stopped");
+    assert!(states.contains(&State::Checking) && states.contains(&State::Unpacking));
+    assert_eq!(states.last(), Some(&State::Ready { dir: dir.clone() }));
+    assert_eq!(std::fs::read(dir.join("libcef.so")).unwrap(), b"the library");
+    assert_eq!(std::fs::read(dir.join("locales/en-US.pak")).unwrap(), b"words");
+    assert!(!dir.join("cef_app.h").exists() && !dir.join("include").exists());
+
+    // Kept: the next launch fetches nothing.
+    let before = served.load(Ordering::SeqCst);
+    assert_eq!(installer.install(&mut |_| ()).unwrap(), dir);
+    assert_eq!(served.load(Ordering::SeqCst), before);
+    assert_eq!(installer.installed(), Some(dir));
+}
+
+#[test]
+fn an_archive_that_is_not_the_one_pinned_is_thrown_away() {
+    let body = archive();
+    let (cdn, served, _) = serve(body.clone(), 0);
+    let data = tempfile::tempdir().unwrap();
+    let wrong = "0".repeat(64);
+    let installer = installer(data.path(), cdn, &body, Some(&wrong));
+    let mut states = Vec::new();
+    assert_eq!(installer.install(&mut |state| states.push(state)), Err(Why::Checksum));
+    assert_eq!(states.last(), Some(&State::Failed(Why::Checksum)));
+    assert_eq!(installer.installed(), None);
+    // Nothing kept to resume from: the next try fetches it whole.
+    assert_eq!(installer.install(&mut |_| ()), Err(Why::Checksum));
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_server_that_cannot_be_reached_is_said() {
+    let data = tempfile::tempdir().unwrap();
+    let installer = installer(data.path(), "http://127.0.0.1:9".into(), b"x", None);
+    assert!(matches!(installer.install(&mut |_| ()), Err(Why::Network(_))));
+}

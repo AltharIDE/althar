@@ -1,0 +1,295 @@
+//! What the window and the web content helper say to each other: one JSON object a line, the window's on the helper's
+//! stdin and the helper's on its stdout. A page's pixels never travel here; they go over shared memory
+//! ([`crate::frames`]), and a line only says which slot of which mapping holds the newest frame.
+//!
+//! Every line is read as untrusted, as anything crossing a process is: a line that doesn't parse is dropped and said,
+//! never a reason to stop.
+
+use serde::{Deserialize, Serialize};
+
+/// A page as both ends name it: the window picks the number, once per page, and never reuses it while the helper runs.
+pub type PageId = u32;
+
+/// What a page is for, which decides what it may reach and what it keeps (Electron's sessions in `browser/main.ts`,
+/// `screenshotWindow.ts` and `canvases/views.ts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Purpose {
+    /// A page beside a conversation: its owner's cookies and storage, kept on disk under the owner's folder.
+    Beside,
+    /// An offscreen screenshot: nothing kept, nothing granted, nothing downloaded; no frame of it goes where `allowed`
+    /// doesn't.
+    Shot,
+    /// An HTML canvas (`althar-canvas://`): no request reaches one of Althar's own listeners.
+    Canvas,
+}
+
+/// Which mouse button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Button {
+    Left,
+    Middle,
+    Right,
+}
+
+/// What a mouse did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MouseKind {
+    Move,
+    Down,
+    Up,
+    Leave,
+}
+
+/// What a key did: pressed, let go, or the character it typed (Chromium's `RawKeyDown`, `KeyUp` and `Char`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyKind {
+    Down,
+    Up,
+    Char,
+}
+
+/// The modifiers held, as bits Chromium's `EVENTFLAG_*` uses, so the helper passes them on as they are.
+pub mod modifiers {
+    pub const SHIFT: u32 = 1 << 1;
+    pub const CONTROL: u32 = 1 << 2;
+    pub const ALT: u32 = 1 << 3;
+    pub const LEFT_BUTTON: u32 = 1 << 4;
+    pub const MIDDLE_BUTTON: u32 = 1 << 5;
+    pub const RIGHT_BUTTON: u32 = 1 << 6;
+    pub const COMMAND: u32 = 1 << 7;
+}
+
+/// What the window asks of the helper.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "camelCase")]
+pub enum ToHelper {
+    /// Opens a page at an address, `width` by `height` points at `scale`, drawing into the mapping at `frames`.
+    #[serde(rename_all = "camelCase")]
+    Open {
+        page: PageId,
+        url: String,
+        width: u32,
+        height: u32,
+        scale: f32,
+        purpose: Purpose,
+        /// Where the page's frames go (a file the window made, [`crate::frames::Frames::create`]).
+        frames: String,
+        /// For a page beside a conversation, where its owner's cookies and storage are kept; none keeps nothing.
+        #[serde(default)]
+        profile: Option<String>,
+        /// Hosts and ports a request may never reach: Althar's own listeners (`127.0.0.1:<port>`).
+        #[serde(default)]
+        blocked: Vec<String>,
+        /// For a shot, the only origins a frame of it may be at; empty is any.
+        #[serde(default)]
+        allowed: Vec<String>,
+    },
+    /// A new size; where the frames outgrow their mapping, the window made a larger one at `frames`.
+    Resize {
+        page: PageId,
+        width: u32,
+        height: u32,
+        scale: f32,
+        #[serde(default)]
+        frames: Option<String>,
+    },
+    Navigate {
+        page: PageId,
+        url: String,
+    },
+    /// `back`, `forward`, `reload` or `stop`.
+    Move {
+        page: PageId,
+        to: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Mouse {
+        page: PageId,
+        kind: MouseKind,
+        x: f32,
+        y: f32,
+        #[serde(default)]
+        button: Option<Button>,
+        #[serde(default)]
+        clicks: u32,
+        #[serde(default)]
+        modifiers: u32,
+    },
+    Wheel {
+        page: PageId,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        #[serde(default)]
+        modifiers: u32,
+    },
+    /// A key, by its Windows key code (what Chromium reads on every platform), the platform's own code where known,
+    /// and the character it typed.
+    #[serde(rename_all = "camelCase")]
+    Key {
+        page: PageId,
+        kind: KeyKind,
+        key_code: i32,
+        #[serde(default)]
+        native: i32,
+        #[serde(default)]
+        character: Option<char>,
+        #[serde(default)]
+        modifiers: u32,
+    },
+    /// Text an input method committed.
+    Text {
+        page: PageId,
+        text: String,
+    },
+    Focus {
+        page: PageId,
+        focused: bool,
+    },
+    /// Shown or hidden: a hidden page draws nothing and its timers slow, as a hidden tab's do.
+    Shown {
+        page: PageId,
+        shown: bool,
+    },
+    /// A DevTools protocol message for the page (`{"id":…,"method":…,"params":…}`), as Electron's
+    /// `webContents.debugger.sendCommand` sends one.
+    Devtools {
+        page: PageId,
+        message: String,
+    },
+    /// The answer to a request the helper passed on ([`FromHelper::Request`]).
+    Respond {
+        request: u64,
+        status: u16,
+        #[serde(default)]
+        headers: Vec<(String, String)>,
+        /// The body as base64.
+        #[serde(default)]
+        body: String,
+    },
+    Close {
+        page: PageId,
+    },
+    /// Closes every page and ends the helper.
+    Quit,
+}
+
+/// What the helper tells the window.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "camelCase")]
+pub enum FromHelper {
+    /// CEF started; the helper takes pages.
+    Ready { version: String },
+    /// A frame is in slot `slot` of the page's mapping, `width` by `height` pixels.
+    Painted {
+        page: PageId,
+        slot: u32,
+        width: u32,
+        height: u32,
+    },
+    /// Where the page is and how it stands.
+    #[serde(rename_all = "camelCase")]
+    Address {
+        page: PageId,
+        url: String,
+        can_back: bool,
+        can_forward: bool,
+        loading: bool,
+    },
+    Title {
+        page: PageId,
+        title: String,
+    },
+    /// The cursor the page asks for, by CSS's name (`pointer`, `text`, `default`, …).
+    Cursor {
+        page: PageId,
+        cursor: String,
+    },
+    /// A load failed: Chromium's error code and its words.
+    Failed {
+        page: PageId,
+        url: String,
+        code: i32,
+        words: String,
+    },
+    /// A DevTools protocol answer or event from the page.
+    Devtools {
+        page: PageId,
+        message: String,
+    },
+    /// The page asked to open another window: it is never opened; the window decides what to do with the address.
+    Popup {
+        page: PageId,
+        url: String,
+    },
+    /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
+    Request {
+        page: PageId,
+        request: u64,
+        url: String,
+    },
+    /// A request the page made that was refused, and why (blocked, not allowed).
+    Refused {
+        page: PageId,
+        url: String,
+        why: String,
+    },
+    Closed {
+        page: PageId,
+    },
+    /// The page's renderer went (a crash, killed, out of memory).
+    Crashed {
+        page: PageId,
+        why: String,
+    },
+}
+
+/// One line of a message, with its newline.
+pub fn line<T: Serialize>(message: &T) -> String {
+    let mut text = serde_json::to_string(message).unwrap_or_default();
+    text.push('\n');
+    text
+}
+
+/// A message read from a line, or why it can't be read.
+pub fn read<'a, T: Deserialize<'a>>(line: &'a str) -> Result<T, String> {
+    serde_json::from_str(line.trim_end()).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_goes_and_comes_back_the_same() {
+        let open = ToHelper::Open {
+            page: 3,
+            url: "https://example.com/".into(),
+            width: 800,
+            height: 600,
+            scale: 2.0,
+            purpose: Purpose::Beside,
+            frames: "/dev/shm/x".into(),
+            profile: None,
+            blocked: vec!["127.0.0.1:4000".into()],
+            allowed: vec![],
+        };
+        let text = line(&open);
+        assert!(text.ends_with('\n'));
+        assert!(text.contains("\"do\":\"open\""));
+        assert_eq!(read::<ToHelper>(&text).unwrap(), open);
+        let painted = FromHelper::Painted { page: 3, slot: 1, width: 1600, height: 1200 };
+        assert_eq!(read::<FromHelper>(&line(&painted)).unwrap(), painted);
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_says_why() {
+        assert!(read::<ToHelper>("{\"do\":\"explode\"}").is_err());
+        assert!(read::<FromHelper>("not json").is_err());
+    }
+}
