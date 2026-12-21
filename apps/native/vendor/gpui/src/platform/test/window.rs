@@ -25,6 +25,7 @@ pub(crate) struct TestWindowState {
     display: Rc<dyn PlatformDisplay>,
     pub(crate) title: Option<String>,
     pub(crate) edited: bool,
+    pub(crate) panel: PanelState,
     pub(crate) document_path: Option<std::path::PathBuf>,
     pub(crate) previewed_file: Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)>,
     platform: Weak<TestPlatform>,
@@ -129,6 +130,7 @@ impl TestWindow {
             renderer,
             title: Default::default(),
             edited: false,
+            panel: PanelState::default(),
             document_path: None,
             previewed_file: None,
             should_close_handler: None,
@@ -399,7 +401,44 @@ impl TestWindow {
     }
 }
 
+/// How a test window was asked to stand: what the platform calls of a panel (`Window::set_mouse_passthrough`,
+/// `set_focusable`, `set_window_shadow`, `set_window_visible`) recorded, for a test to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelState {
+    pub mouse_passthrough: bool,
+    pub focusable: bool,
+    pub shadow: bool,
+    pub visible: bool,
+}
+
+impl Default for PanelState {
+    fn default() -> Self {
+        Self {
+            mouse_passthrough: false,
+            focusable: true,
+            shadow: true,
+            visible: true,
+        }
+    }
+}
+
 impl PlatformWindow for TestWindow {
+    fn set_mouse_passthrough(&self, through: bool) {
+        self.0.lock().panel.mouse_passthrough = through;
+    }
+
+    fn set_focusable(&self, focusable: bool) {
+        self.0.lock().panel.focusable = focusable;
+    }
+
+    fn set_shadow(&self, shadow: bool) {
+        self.0.lock().panel.shadow = shadow;
+    }
+
+    fn set_visible(&self, visible: bool) {
+        self.0.lock().panel.visible = visible;
+    }
+
     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
         self.0.lock().a11y_callbacks = Some(callbacks);
     }

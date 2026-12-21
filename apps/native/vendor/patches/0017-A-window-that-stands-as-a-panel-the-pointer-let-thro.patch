@@ -1,0 +1,354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 15:43:52 +0000
+Subject: [PATCH] A window that stands as a panel: the pointer let through,
+ never key, no shadow, hidden and shown without closing
+
+PlatformWindow gains set_mouse_passthrough, set_focusable, set_shadow and
+set_visible, nothing where a platform can't; Window calls them. macOS:
+setIgnoresMouseEvents:, canBecomeKeyWindow answering an ivar the window
+holds, setHasShadow:, orderOut: and orderFront:. Windows: WS_EX_NOACTIVATE,
+SW_HIDE and SW_SHOWNOACTIVATE; letting the pointer through waits for a
+layered window's drawing through DirectComposition to be confirmed. The test
+window records what it was asked, for a test.
+---
+ gpui/src/app/test_app.rs            | 39 +++++++++++++++++++
+ gpui/src/platform.rs                | 15 +++++++-
+ gpui/src/platform/test.rs           |  2 +
+ gpui/src/platform/test/window.rs    | 39 +++++++++++++++++++
+ gpui/src/window.rs                  | 23 +++++++++++
+ gpui_platform_macos/src/window.rs   | 59 ++++++++++++++++++++++++++++-
+ gpui_platform_windows/src/window.rs | 23 +++++++++++
+ 7 files changed, 198 insertions(+), 2 deletions(-)
+
+diff --git a/gpui/src/app/test_app.rs b/gpui/src/app/test_app.rs
+index 56a0835..85342a0 100644
+--- a/gpui/src/app/test_app.rs
++++ b/gpui/src/app/test_app.rs
+@@ -475,6 +475,19 @@ impl<V: 'static + Render> TestAppWindow<V> {
+         self.background_executor.run_until_parked();
+     }
+ 
++    /// How the window was asked to stand as a panel: letting the pointer through, focusable, with a shadow,
++    /// visible.
++    pub fn panel_state(&mut self) -> crate::PanelState {
++        let window_id = self.handle.window_id();
++        let mut app = self.app.borrow_mut();
++        app.windows
++            .get_mut(window_id)
++            .and_then(|window| window.as_mut())
++            .and_then(|window| window.platform_window.as_test())
++            .map(|window| window.0.lock().panel)
++            .unwrap_or_default()
++    }
++
+     /// Simulate resizing the window.
+     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
+         let window_id = self.handle.window_id();
+@@ -582,6 +595,32 @@ mod tests {
+         app.update(|cx| cx.shutdown());
+     }
+ 
++    #[test]
++    fn a_window_stands_as_a_panel_as_it_is_asked() {
++        let mut app = TestApp::new();
++        let mut window = app.open_window(Counter::new);
++        assert_eq!(window.panel_state(), crate::PanelState::default());
++        window.update(|_, window, _| {
++            window.set_mouse_passthrough(true);
++            window.set_focusable(false);
++            window.set_window_shadow(false);
++            window.set_window_visible(false);
++        });
++        assert_eq!(
++            window.panel_state(),
++            crate::PanelState {
++                mouse_passthrough: true,
++                focusable: false,
++                shadow: false,
++                visible: false,
++            }
++        );
++        window.update(|_, window, _| window.set_window_visible(true));
++        assert!(window.panel_state().visible);
++        drop(window);
++        app.update(|cx| cx.shutdown());
++    }
++
+     #[test]
+     fn test_simulate_scale_factor_change() {
+         let mut app = TestApp::new();
+diff --git a/gpui/src/platform.rs b/gpui/src/platform.rs
+index 5607135..6382b3b 100644
+--- a/gpui/src/platform.rs
++++ b/gpui/src/platform.rs
+@@ -178,7 +178,7 @@ pub enum ActivationPolicy {
+ pub(crate) use test::*;
+ 
+ #[cfg(any(test, feature = "test-support"))]
+-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
++pub use test::{PanelState, TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
+ 
+ #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+ pub use threaded_dispatcher::ThreadedDispatcher;
+@@ -1345,6 +1345,19 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
+     fn set_title(&mut self, title: &str);
+     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
+     fn minimize(&self);
++    /// Lets the pointer through the window to what is under it, or takes it again: macOS's
++    /// `setIgnoresMouseEvents:`, Windows' `WS_EX_TRANSPARENT`. Where a platform can't, nothing.
++    fn set_mouse_passthrough(&self, _through: bool) {}
++    /// Whether the window may become the key window and take the keyboard: macOS's
++    /// `canBecomeKeyWindow`, Windows' `WS_EX_NOACTIVATE`. Where a platform can't, nothing.
++    fn set_focusable(&self, _focusable: bool) {}
++    /// Whether the system draws the window's shadow: macOS's `setHasShadow:`. Where a platform
++    /// can't, nothing.
++    fn set_shadow(&self, _shadow: bool) {}
++    /// Hides the window without closing it, or shows it again without activating it: macOS's
++    /// `orderOut:` and `orderFront:`, Windows' `SW_HIDE` and `SW_SHOWNOACTIVATE`. Where a platform
++    /// can't, nothing.
++    fn set_visible(&self, _visible: bool) {}
+     fn zoom(&self);
+     fn toggle_fullscreen(&self);
+     fn is_fullscreen(&self) -> bool;
+diff --git a/gpui/src/platform/test.rs b/gpui/src/platform/test.rs
+index a327d8f..10a6794 100644
+--- a/gpui/src/platform/test.rs
++++ b/gpui/src/platform/test.rs
+@@ -10,3 +10,5 @@ pub(crate) use window::*;
+ 
+ #[cfg(any(test, feature = "test-support"))]
+ pub use platform::{TestScreenCaptureSource, TestScreenCaptureStream};
++#[cfg(any(test, feature = "test-support"))]
++pub use window::PanelState;
+diff --git a/gpui/src/platform/test/window.rs b/gpui/src/platform/test/window.rs
+index 23603da..8d8ff3a 100644
+--- a/gpui/src/platform/test/window.rs
++++ b/gpui/src/platform/test/window.rs
+@@ -25,6 +25,7 @@ pub(crate) struct TestWindowState {
+     display: Rc<dyn PlatformDisplay>,
+     pub(crate) title: Option<String>,
+     pub(crate) edited: bool,
++    pub(crate) panel: PanelState,
+     pub(crate) document_path: Option<std::path::PathBuf>,
+     pub(crate) previewed_file: Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)>,
+     platform: Weak<TestPlatform>,
+@@ -129,6 +130,7 @@ impl TestWindow {
+             renderer,
+             title: Default::default(),
+             edited: false,
++            panel: PanelState::default(),
+             document_path: None,
+             previewed_file: None,
+             should_close_handler: None,
+@@ -399,7 +401,44 @@ impl TestWindow {
+     }
+ }
+ 
++/// How a test window was asked to stand: what the platform calls of a panel (`Window::set_mouse_passthrough`,
++/// `set_focusable`, `set_window_shadow`, `set_window_visible`) recorded, for a test to read.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PanelState {
++    pub mouse_passthrough: bool,
++    pub focusable: bool,
++    pub shadow: bool,
++    pub visible: bool,
++}
++
++impl Default for PanelState {
++    fn default() -> Self {
++        Self {
++            mouse_passthrough: false,
++            focusable: true,
++            shadow: true,
++            visible: true,
++        }
++    }
++}
++
+ impl PlatformWindow for TestWindow {
++    fn set_mouse_passthrough(&self, through: bool) {
++        self.0.lock().panel.mouse_passthrough = through;
++    }
++
++    fn set_focusable(&self, focusable: bool) {
++        self.0.lock().panel.focusable = focusable;
++    }
++
++    fn set_shadow(&self, shadow: bool) {
++        self.0.lock().panel.shadow = shadow;
++    }
++
++    fn set_visible(&self, visible: bool) {
++        self.0.lock().panel.visible = visible;
++    }
++
+     fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+         self.0.lock().a11y_callbacks = Some(callbacks);
+     }
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 56a5898..a467988 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -8011,6 +8011,29 @@ impl Window {
+         self.platform_window.minimize();
+     }
+ 
++    /// Lets the pointer through the window to what is under it, or takes it again, as a panel
++    /// that draws only part of itself does where it draws nothing.
++    pub fn set_mouse_passthrough(&self, through: bool) {
++        self.platform_window.set_mouse_passthrough(through);
++    }
++
++    /// Whether the window may become the key window: one that isn't leaves the keyboard with the
++    /// app the person is in, though it takes clicks.
++    pub fn set_focusable(&self, focusable: bool) {
++        self.platform_window.set_focusable(focusable);
++    }
++
++    /// Whether the system draws the window's shadow.
++    pub fn set_window_shadow(&self, shadow: bool) {
++        self.platform_window.set_shadow(shadow);
++    }
++
++    /// Hides the window without closing it, or shows it again without activating it: its view,
++    /// its state and its place are kept.
++    pub fn set_window_visible(&self, visible: bool) {
++        self.platform_window.set_visible(visible);
++    }
++
+     /// Toggle full screen status on the current window at the platform level.
+     pub fn toggle_fullscreen(&self) {
+         self.platform_window.toggle_fullscreen();
+diff --git a/gpui_platform_macos/src/window.rs b/gpui_platform_macos/src/window.rs
+index 17d89df..e059073 100644
+--- a/gpui_platform_macos/src/window.rs
++++ b/gpui_platform_macos/src/window.rs
+@@ -77,6 +77,9 @@ use std::{
+ mod native_views;
+ 
+ const WINDOW_STATE_IVAR: &CStr = c"windowState";
++/// Whether a window has been made unfocusable (`PlatformWindow::set_focusable`): a byte, zero (focusable) as the
++/// window is made, read by `canBecomeKeyWindow` without the window's state, which may be locked as AppKit asks.
++const NOT_FOCUSABLE_IVAR: &CStr = c"notFocusable";
+ 
+ static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
+ 
+@@ -417,6 +420,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
+     unsafe {
+         let mut decl = ClassBuilder::new(name, superclass).unwrap();
+         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
++        decl.add_ivar::<u8>(NOT_FOCUSABLE_IVAR);
+         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(_, Sel));
+         native_views::add_window_methods(&mut decl);
+ 
+@@ -426,7 +430,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
+         );
+         decl.add_method(
+             sel!(canBecomeKeyWindow),
+-            yes as extern "C" fn(_, Sel) -> Bool,
++            can_become_key_window as extern "C" fn(_, Sel) -> Bool,
+         );
+         decl.add_method(
+             sel!(windowDidResize:),
+@@ -2080,6 +2084,49 @@ impl PlatformWindow for MacWindow {
+         }
+     }
+ 
++    fn set_mouse_passthrough(&self, through: bool) {
++        let window = self.0.lock().native_window;
++        unsafe {
++            let _: () = msg_send![window, setIgnoresMouseEvents: Bool::new(through)];
++        }
++    }
++
++    fn set_focusable(&self, focusable: bool) {
++        let window = self.0.lock().native_window;
++        unsafe {
++            let object = &*window;
++            if let Some(ivar) = object.class().instance_variable(NOT_FOCUSABLE_IVAR) {
++                *ivar.load_ptr::<u8>(object) = u8::from(!focusable);
++            }
++            // Made unfocusable while key, it gives the keyboard back.
++            if !focusable {
++                let key: Bool = msg_send![window, isKeyWindow];
++                if key.as_bool() {
++                    let _: () = msg_send![window, resignKeyWindow];
++                }
++            }
++        }
++    }
++
++    fn set_shadow(&self, shadow: bool) {
++        let window = self.0.lock().native_window;
++        unsafe {
++            let _: () = msg_send![window, setHasShadow: Bool::new(shadow)];
++        }
++    }
++
++    fn set_visible(&self, visible: bool) {
++        let window = self.0.lock().native_window;
++        unsafe {
++            if visible {
++                // In front, without becoming the key window or activating the app.
++                let _: () = msg_send![window, orderFront: ptr::null_mut::<AnyObject>()];
++            } else {
++                let _: () = msg_send![window, orderOut: ptr::null_mut::<AnyObject>()];
++            }
++        }
++    }
++
+     fn zoom(&self) {
+         let this = self.0.lock();
+         let window = this.native_window;
+@@ -2785,6 +2832,16 @@ extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
+     Bool::YES
+ }
+ 
++/// YES, unless the window was made unfocusable.
++extern "C" fn can_become_key_window(this: &AnyObject, _: Sel) -> Bool {
++    let not_focusable = this
++        .class()
++        .instance_variable(NOT_FOCUSABLE_IVAR)
++        // SAFETY: the byte this class declares, read on the main thread AppKit asks on.
++        .is_some_and(|ivar| unsafe { *ivar.load::<u8>(this) } != 0);
++    Bool::new(!not_focusable)
++}
++
+ extern "C" fn dealloc_window(this: &AnyObject, _: Sel) {
+     unsafe {
+         drop_window_state(this);
+diff --git a/gpui_platform_windows/src/window.rs b/gpui_platform_windows/src/window.rs
+index 24677fa..9758790 100644
+--- a/gpui_platform_windows/src/window.rs
++++ b/gpui_platform_windows/src/window.rs
+@@ -965,6 +965,29 @@ impl PlatformWindow for WindowsWindow {
+         unsafe { ShowWindowAsync(self.inner.hwnd, SW_MINIMIZE).ok().log_err() };
+     }
+ 
++    // Letting the pointer through takes `WS_EX_LAYERED | WS_EX_TRANSPARENT`, and a layered window's
++    // drawing through DirectComposition isn't confirmed here: it stays the trait's nothing until it is.
++
++    fn set_focusable(&self, focusable: bool) {
++        let hwnd = self.inner.hwnd;
++        unsafe {
++            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
++            let next = if focusable {
++                style & !WS_EX_NOACTIVATE
++            } else {
++                style | WS_EX_NOACTIVATE
++            };
++            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next.0 as isize);
++        }
++    }
++
++    fn set_visible(&self, visible: bool) {
++        let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
++        unsafe {
++            let _ = ShowWindow(self.inner.hwnd, command);
++        }
++    }
++
+     fn zoom(&self) {
+         unsafe {
+             if IsWindowVisible(self.inner.hwnd).as_bool() {

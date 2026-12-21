@@ -178,7 +178,7 @@ pub enum ActivationPolicy {
 pub(crate) use test::*;
 
 #[cfg(any(test, feature = "test-support"))]
-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
+pub use test::{PanelState, TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
 
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 pub use threaded_dispatcher::ThreadedDispatcher;
@@ -1345,6 +1345,19 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_title(&mut self, title: &str);
     fn set_background_appearance(&self, background_appearance: WindowBackgroundAppearance);
     fn minimize(&self);
+    /// Lets the pointer through the window to what is under it, or takes it again: macOS's
+    /// `setIgnoresMouseEvents:`, Windows' `WS_EX_TRANSPARENT`. Where a platform can't, nothing.
+    fn set_mouse_passthrough(&self, _through: bool) {}
+    /// Whether the window may become the key window and take the keyboard: macOS's
+    /// `canBecomeKeyWindow`, Windows' `WS_EX_NOACTIVATE`. Where a platform can't, nothing.
+    fn set_focusable(&self, _focusable: bool) {}
+    /// Whether the system draws the window's shadow: macOS's `setHasShadow:`. Where a platform
+    /// can't, nothing.
+    fn set_shadow(&self, _shadow: bool) {}
+    /// Hides the window without closing it, or shows it again without activating it: macOS's
+    /// `orderOut:` and `orderFront:`, Windows' `SW_HIDE` and `SW_SHOWNOACTIVATE`. Where a platform
+    /// can't, nothing.
+    fn set_visible(&self, _visible: bool) {}
     fn zoom(&self);
     fn toggle_fullscreen(&self);
     fn is_fullscreen(&self) -> bool;

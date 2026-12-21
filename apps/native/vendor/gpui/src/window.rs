@@ -8011,6 +8011,29 @@ impl Window {
         self.platform_window.minimize();
     }
 
+    /// Lets the pointer through the window to what is under it, or takes it again, as a panel
+    /// that draws only part of itself does where it draws nothing.
+    pub fn set_mouse_passthrough(&self, through: bool) {
+        self.platform_window.set_mouse_passthrough(through);
+    }
+
+    /// Whether the window may become the key window: one that isn't leaves the keyboard with the
+    /// app the person is in, though it takes clicks.
+    pub fn set_focusable(&self, focusable: bool) {
+        self.platform_window.set_focusable(focusable);
+    }
+
+    /// Whether the system draws the window's shadow.
+    pub fn set_window_shadow(&self, shadow: bool) {
+        self.platform_window.set_shadow(shadow);
+    }
+
+    /// Hides the window without closing it, or shows it again without activating it: its view,
+    /// its state and its place are kept.
+    pub fn set_window_visible(&self, visible: bool) {
+        self.platform_window.set_visible(visible);
+    }
+
     /// Toggle full screen status on the current window at the platform level.
     pub fn toggle_fullscreen(&self) {
         self.platform_window.toggle_fullscreen();

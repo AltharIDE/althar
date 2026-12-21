@@ -475,6 +475,19 @@ impl<V: 'static + Render> TestAppWindow<V> {
         self.background_executor.run_until_parked();
     }
 
+    /// How the window was asked to stand as a panel: letting the pointer through, focusable, with a shadow,
+    /// visible.
+    pub fn panel_state(&mut self) -> crate::PanelState {
+        let window_id = self.handle.window_id();
+        let mut app = self.app.borrow_mut();
+        app.windows
+            .get_mut(window_id)
+            .and_then(|window| window.as_mut())
+            .and_then(|window| window.platform_window.as_test())
+            .map(|window| window.0.lock().panel)
+            .unwrap_or_default()
+    }
+
     /// Simulate resizing the window.
     pub fn simulate_resize(&mut self, size: Size<Pixels>) {
         let window_id = self.handle.window_id();
@@ -578,6 +591,32 @@ mod tests {
             assert_eq!(counter.count, 1);
         });
 
+        drop(window);
+        app.update(|cx| cx.shutdown());
+    }
+
+    #[test]
+    fn a_window_stands_as_a_panel_as_it_is_asked() {
+        let mut app = TestApp::new();
+        let mut window = app.open_window(Counter::new);
+        assert_eq!(window.panel_state(), crate::PanelState::default());
+        window.update(|_, window, _| {
+            window.set_mouse_passthrough(true);
+            window.set_focusable(false);
+            window.set_window_shadow(false);
+            window.set_window_visible(false);
+        });
+        assert_eq!(
+            window.panel_state(),
+            crate::PanelState {
+                mouse_passthrough: true,
+                focusable: false,
+                shadow: false,
+                visible: false,
+            }
+        );
+        window.update(|_, window, _| window.set_window_visible(true));
+        assert!(window.panel_state().visible);
         drop(window);
         app.update(|cx| cx.shutdown());
     }
