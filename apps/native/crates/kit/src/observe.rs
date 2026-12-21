@@ -115,6 +115,9 @@ pub struct Looped {
     pub opacity: Option<f32>,
     /// Whether it is a pseudo-element on the web (`::after`), whose box the web's capture can't read.
     pub pseudo: bool,
+    /// Whether it ends: a turn a transition makes (a chevron's quarter over `--fast`), not a round that goes on. The
+    /// capture waits for one that ends, as it waits for anything else that moves.
+    pub settles: bool,
 }
 
 /// What a web element the kit's CSS engine draws is, for a play's `querySelector`: its tag, its module's classes (by
