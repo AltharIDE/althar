@@ -5,6 +5,7 @@
 
 pub mod change_set;
 pub mod change_track;
+pub mod checks_wait;
 pub mod line_comments;
 pub mod merge_needs;
 pub mod no_outputs;
@@ -21,4 +22,5 @@ pub fn register(registry: &mut Registry) {
     no_outputs::register(registry);
     ship_button::register(registry);
     usage::register(registry);
+    checks_wait::register(registry);
 }
