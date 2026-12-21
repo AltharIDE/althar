@@ -119,7 +119,7 @@ pub struct AccountsSignIn {
 pub struct Removed {
     pub name: SharedString,
     pub at: usize,
-    pub on_undo: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub on_undo: Do,
 }
 
 type OfAccount = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -418,7 +418,9 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> SettingItem {
         match (&account.ends, &who) {
             (None, who) => who.clone().map(Said::Words),
             (Some(ends), who) => {
-                let ends = Bit::Span(el(&STYLES, "ends").tag("span").text(t.ends(&ends.at)));
+                let ends = Bit::Span(Box::new(
+                    el(&STYLES, "ends").tag("span").text(t.ends(&ends.at)),
+                ));
                 Some(Said::Line(match who {
                     Some(who) => vec![ends, Bit::Words(format!(" · {who}").into())],
                     None => vec![ends],

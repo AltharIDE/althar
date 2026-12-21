@@ -19,7 +19,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, KeyDownEvent, RenderOnce, SharedString, Window,
+    AnyElement, App, ElementId, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce,
+    SharedString, Window,
 };
 
 use super::{
@@ -28,9 +29,14 @@ use super::{
         AddTile, TileGrid, TileLine, TileTone, TilesFailed, TilesLoading, ToolGroup, ToolPlace,
         ToolTile, ToolsEmpty, project_name, reach_of,
     },
-    tools::{SkillTileModel, TOOL_ROLES, ToolAgentView, ToolProjectView, ToolRoleId, ToolSyncModel},
+    tools::{
+        SkillTileModel, TOOL_ROLES, ToolAgentView, ToolProjectView, ToolRoleId, ToolSyncModel,
+    },
 };
-use crate::{control_center::ControlToggle, said::Said};
+use crate::{
+    control_center::ControlToggle,
+    said::{Bit, Said},
+};
 
 /// Where a repository keeps its own skills.
 const SKILLS_FOLDER: &str = ".claude/skills";
@@ -167,7 +173,10 @@ impl SkillTiles {
     }
 
     /// Same skills everywhere, on; or off, with its links left in or taken back out.
-    pub fn on_sync(mut self, on: impl Fn(bool, bool, &mut Window, &mut App) + 'static) -> SkillTiles {
+    pub fn on_sync(
+        mut self,
+        on: impl Fn(bool, bool, &mut Window, &mut App) + 'static,
+    ) -> SkillTiles {
         self.on_sync = Some(Rc::new(on));
         self
     }
@@ -237,32 +246,42 @@ impl RenderOnce for SkillTiles {
         }
 
         let tile = |skill: &SkillTileModel| -> AnyElement {
-            let line: AnyElement = match &skill.failed {
-                Some(failed) => TileLine::new(
-                    Some(TileTone::Failed),
-                    if failed.loads == Some(true) {
-                        t.front_ignored
-                    } else {
-                        t.didnt_load
-                    },
-                )
-                .into_any_element(),
-                None if skill.update => {
-                    TileLine::new(Some(TileTone::Yours), t.update_ready).into_any_element()
-                }
-                None => TileLine::new(None, reach_of(skill, &self.projects, tw))
-                    .into_any_element(),
-            };
             let mut tile = ToolTile::new(
-                (
-                    id.clone(),
-                    SharedString::from(format!("tile-{}", skill.id)),
-                ),
+                (id.clone(), SharedString::from(format!("tile-{}", skill.id))),
                 skill.id.clone(),
                 skill.name.clone(),
                 !skill.roles.is_empty(),
-            )
-            .line(line);
+            );
+            match &skill.failed {
+                Some(failed) => {
+                    let words = if failed.loads == Some(true) {
+                        t.front_ignored
+                    } else {
+                        t.didnt_load
+                    };
+                    tile = tile
+                        .opens_name(format!("{} {words}", skill.name))
+                        .line(TileLine::new(Some(TileTone::Failed), words));
+                }
+                None if skill.update => {
+                    tile = tile
+                        .opens_name(format!(
+                            "{} {} , {}",
+                            skill.name,
+                            t.update_ready,
+                            words().kit.setup.control_line.yours
+                        ))
+                        .line(TileLine::new(Some(TileTone::Yours), t.update_ready));
+                }
+                None => {
+                    let line = reach_of(skill, &self.projects, tw);
+                    if !line.is_empty() {
+                        tile = tile
+                            .opens_name(format!("{} {line}", skill.name))
+                            .line(SharedString::from(line));
+                    }
+                }
+            }
             if let Some(on_roles) = self.on_roles.clone() {
                 let model = skill.clone();
                 tile = tile.on_change(move |on, window, cx| {
@@ -287,7 +306,11 @@ impl RenderOnce for SkillTiles {
             list.into_iter().map(&tile).collect()
         };
 
-        let names: Vec<&str> = self.agents.iter().map(|agent| agent.name.as_ref()).collect();
+        let names: Vec<&str> = self
+            .agents
+            .iter()
+            .map(|agent| agent.name.as_ref())
+            .collect();
         let same = {
             let (asking, on_sync) = (asking.clone(), self.on_sync.clone());
             el(&STYLES, "cell").element(
@@ -318,8 +341,7 @@ impl RenderOnce for SkillTiles {
             )
         };
         let add = self.on_add.clone().map(|on_add| {
-            AddTile::new((id.clone(), "add"), t.add)
-                .on_click(move |window, cx| on_add(window, cx))
+            AddTile::new((id.clone(), "add"), t.add).on_click(move |window, cx| on_add(window, cx))
         });
         let linked: usize = self
             .sync
@@ -402,9 +424,10 @@ impl RenderOnce for SkillTiles {
                     tw.in_repository(&project_name(&self.projects, &project)),
                     level,
                 )
-                .note(Said::element(
+                // Among the note's words, as the web's `<code>` is in its line: the line is as tall as the two faces make it.
+                .note(Said::Line(vec![Bit::Span(Box::new(
                     el(&STYLES, "code").tag("code").text(SKILLS_FOLDER),
-                ))
+                ))]))
                 .child(grid),
             );
         }

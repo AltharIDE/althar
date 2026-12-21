@@ -6,9 +6,7 @@ use std::rc::Rc;
 
 use althar_kit::primitives::{Dialog, Problem};
 use althar_words::words;
-use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window,
-};
+use gpui_kit::{App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window};
 
 use crate::skills::{SkillInstall, SkillReview, SkillReviewModel, SkillsFound};
 
