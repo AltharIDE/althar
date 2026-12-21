@@ -18,3 +18,5 @@ serde.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
+# The window tests read what a frame drew as the gallery reads it (`althar_kit::observe`).
+althar-kit = { path = "../kit", features = ["test-support"] }
