@@ -41,8 +41,10 @@ use super::{
     },
 };
 use crate::{
-    control_center::ControlDetail, control_center::ControlLine, control_center::ControlToggle,
-    said::Said,
+    control_center::ControlDetail,
+    control_center::ControlLine,
+    control_center::ControlToggle,
+    said::{Bit, Said},
 };
 
 /// `ControlCenter.module.css`, whose module the What it changed tile is drawn as.
@@ -549,9 +551,10 @@ impl RenderOnce for ServerTiles {
                     tw.in_repository(&project_name(&self.projects, &project)),
                     level,
                 )
-                .note(Said::element(
+                // Among the note's words, as the web's `<code>` is in its line: the line is as tall as the two faces make it.
+                .note(Said::Line(vec![Bit::Span(Box::new(
                     el(&STYLES, "code").tag("code").text(MCP_FILE),
-                ))
+                ))]))
                 .child(grid),
             );
         }
@@ -673,6 +676,10 @@ fn sync_tiles(
                 .tag("button")
                 .class(&STYLES, "changes")
                 .attr("data-tile", CHANGES)
+                // `.opens`' `padding-inline: min(14px, 12%)` is read by the kit's CSS as its 12%. This tile is never
+                // under 117px wide (four columns of the grid, or all of them where it is narrow), so its sides are
+                // always the 14px, said here until the engine reads `min()`.
+                .style("padding-inline", "14px")
                 .id(module_id)
                 .pointer(pointer)
                 .on(root)
