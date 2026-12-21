@@ -37,6 +37,10 @@ mod server_tiles;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
+#[cfg(feature = "wip-setup-a")]
+mod skill_sheet;
+#[cfg(feature = "wip-setup-a")]
+mod skill_tiles;
 mod skills;
 mod storage;
 mod tracker_binding;
@@ -93,6 +97,10 @@ pub fn register(registry: &mut Registry) {
     conventions::register(registry);
     instructions::register(registry);
     task_folders::register(registry);
+    #[cfg(feature = "wip-setup-a")]
+    skill_tiles::register(registry);
+    #[cfg(feature = "wip-setup-a")]
+    skill_sheet::register(registry);
     #[cfg(feature = "wip-setup-b")]
     server_tiles::register(registry);
     #[cfg(feature = "wip-setup-b")]

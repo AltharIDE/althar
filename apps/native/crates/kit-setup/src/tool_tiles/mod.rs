@@ -6,16 +6,18 @@ use althar_kit::css::Module;
 mod tool_parts;
 mod tools;
 
-#[cfg(feature = "wip-setup-a")]
-mod add_skill_dialog;
-#[cfg(feature = "wip-setup-a")]
-mod skill_tiles;
 #[cfg(feature = "wip-setup-b")]
 mod add_server_dialog;
+#[cfg(feature = "wip-setup-a")]
+mod add_skill_dialog;
 #[cfg(feature = "wip-setup-b")]
 mod server_sheet;
 #[cfg(feature = "wip-setup-b")]
 mod server_tiles;
+#[cfg(feature = "wip-setup-a")]
+mod skill_sheet;
+#[cfg(feature = "wip-setup-a")]
+mod skill_tiles;
 #[cfg(feature = "wip-setup-b")]
 mod starters;
 
@@ -44,5 +46,7 @@ pub use starters::server_starters;
 
 #[cfg(feature = "wip-setup-a")]
 pub use add_skill_dialog::AddSkillDialog;
+#[cfg(feature = "wip-setup-a")]
+pub use skill_sheet::SkillSheet;
 #[cfg(feature = "wip-setup-a")]
 pub use skill_tiles::SkillTiles;

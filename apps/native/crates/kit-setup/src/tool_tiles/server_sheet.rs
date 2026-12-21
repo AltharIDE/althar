@@ -463,7 +463,7 @@ struct NamedLink {
     id: ElementId,
     name: SharedString,
     words: SharedString,
-    on_click: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_click: Do,
 }
 
 impl RenderOnce for NamedLink {
