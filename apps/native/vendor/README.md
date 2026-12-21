@@ -122,7 +122,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    `kCTFontVariationAttribute`), not the nearest named instance. Unverified on a Mac but by CI's build and tests.
 18. **DirectWrite sets letter-spacing** (`gpui_platform_windows`). The crate didn't build against patch 1's `Font`;
    now its letter-spacing is part of the font's identity and added to every cluster's advance, as on Linux. Variable
-   weights at their exact `wght` aren't drawn yet: they need axis values on the text format and its layout's runs.
+   weights at their exact `wght` come with patch 24.
 19. **An editor's description and read-only** (`gpui`, `gpui-base`). Elements gain `aria_readonly`, AccessKit's
    read-only flag; `InputAccessibility` gains a description (read after the editor's name, role and value) and
    read-only, which an editor made read-only exposes anyway. The composer needs both.
@@ -150,11 +150,19 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    from a collection of its own (`AddFontFaceReference`, `CreateFontCollectionFromFontSet`), under the name, weight,
    style and stretch it has there, so a layout is handed that face and simulates nothing; and a face the renderer
    is handed as another object is known for the font it equals (`IDWriteFontFace5::Equals`).
+24. **DirectWrite draws a font variable on `wght` at the weight asked for** (`gpui_platform_windows`). A family
+   lists a variable font's named instances, so a weight between two was drawn at the nearer: Bahnschrift at 450 as
+   at 400. The font's resource makes a reference at any value of its axes
+   (`IDWriteFontResource::CreateFontFaceReference`), and the face is laid out from a collection of that one
+   reference, by patch 23's route, so the layout hands back the same instance; one of the app's own fonts that
+   varies in weight answers for every weight of its axis. The kit's `tests/directwrite.rs` holds both patches on
+   Windows: the kit's fonts by their own metrics, each weight wider than the one before, and Bahnschrift wider at
+   each of seven weights its family names three of.
 
 ### What the patches don't do yet
 
-- **DirectWrite draws variable weights at named instances**: patch 18 sets letter-spacing, but exact `wght` needs
-  axis values on the text format and its layout's runs.
+- **DirectWrite varies a font on `wght` alone**: patch 24 draws the weight asked for; a font's other axes (`opsz`,
+  `wdth`, `slnt`) stay at the matched instance's.
 - **CoreText is checked by CI alone**: patch 17 is built and tested on macOS runners, not by eye on a Mac.
 - **Letting the pointer through a window on Windows** waits for a layered window's drawing through DirectComposition
   to be confirmed, and Windows draws no window shadow switch yet (patch 21).

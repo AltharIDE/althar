@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 18:04:38 +0000
+Subject: [PATCH 24/24] DirectWrite draws a font variable on wght at the weight
+ asked for
+
+A family lists a variable font's named instances, so a weight between two
+of them was drawn at the nearer: Bahnschrift at 450 as at 400. The font's
+resource makes a reference at any value of its axes
+(IDWriteFontResource::CreateFontFaceReference), and the face is laid out
+from a collection of that one reference, as the app's own fonts are, so
+the layout hands back the same instance. One of the app's fonts that
+varies in weight answers for every weight of its axis.
+---
+ gpui_platform_windows/src/direct_write.rs | 115 ++++++++++++++++++----
+ 1 file changed, 96 insertions(+), 19 deletions(-)
+
+diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
+index a1d22fe..9981c0b 100644
+--- a/gpui_platform_windows/src/direct_write.rs
++++ b/gpui_platform_windows/src/direct_write.rs
+@@ -93,7 +93,8 @@ struct OwnFont {
+     /// The families it answers to, lowercased: its typographic family (name ID 16), DirectWrite's
+     /// weight-stretch-style family and Win32's (name ID 1), in every language it names them in.
+     families: Vec<String>,
+-    weight: f32,
++    /// The weights it can be drawn at: one, or the range of its `wght` axis.
++    weights: (f32, f32),
+     style: DWRITE_FONT_STYLE,
+ }
+ 
+@@ -286,6 +287,7 @@ impl DirectWriteState {
+                         &components.factory,
+                         &this.system_font_collection,
+                         &components.system_ui_font_name,
++                        &components.locale,
+                     )
+                 })
+             }?;
+@@ -375,7 +377,10 @@ impl DirectWriteState {
+                 let rank = |own: &OwnFont| {
+                     (
+                         style_rank(font_style_to_dwrite(font.style), own.style),
+-                        weight_rank(font.weight.0, own.weight),
++                        weight_rank(
++                            font.weight.0,
++                            font.weight.0.clamp(own.weights.0, own.weights.1),
++                        ),
+                     )
+                 };
+                 rank(a)
+@@ -384,7 +389,14 @@ impl DirectWriteState {
+             })?;
+         let factory = &components.factory;
+         let font_face = unsafe { own.reference.CreateFontFace().log_err()? };
+-        let alone = collection_of_one(factory, &own.reference, &components.locale).log_err()?;
++        let (font_face, alone) =
++            match at_weight(factory, &font_face, font.weight.0, &components.locale) {
++                Some(varied) => varied,
++                None => (
++                    font_face,
++                    collection_of_one(factory, &own.reference, &components.locale).log_err()?,
++                ),
++            };
+         let features = unsafe { Self::generate_font_features(factory, &font.features).log_err()? };
+         let fallbacks = font.fallbacks.as_ref().and_then(|fallbacks| {
+             Self::generate_font_fallbacks(fallbacks, factory, &self.system_font_collection)
+@@ -484,6 +496,7 @@ impl DirectWriteState {
+         factory: &IDWriteFactory5,
+         system_font_collection: &IDWriteFontCollection1,
+         system_ui_font_name: &SharedString,
++        locale: &HSTRING,
+     ) -> Option<FontInfo> {
+         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
+         let family = if family == SYSTEM_UI_FONT_NAME {
+@@ -507,11 +520,6 @@ impl DirectWriteState {
+         for index in 0..total_number {
+             let res = maybe!({
+                 let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
+-                // TODO: a variable font's face is made at the matched instance's weight, not at
+-                // the exact `wght` asked for. That takes `IDWriteFontResource::CreateFontFace`
+-                // with a `DWRITE_FONT_AXIS_VALUE`, and the same value set on the layout's format
+-                // and runs (`IDWriteTextFormat3`/`IDWriteTextLayout4::SetFontAxisValues`), so
+-                // that the faces the renderer is handed come back to this `FontInfo`.
+                 let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
+                 let direct_write_features =
+                     unsafe { Self::generate_font_features(factory, features).log_err()? };
+@@ -520,16 +528,31 @@ impl DirectWriteState {
+                         .log_err()
+                         .flatten()
+                 });
+-                let font_info = FontInfo {
+-                    font_family_h: font_family_h.clone(),
+-                    weight: unsafe { font_face.GetWeight() },
+-                    style: unsafe { font_face.GetStyle() },
+-                    stretch: DWRITE_FONT_STRETCH_NORMAL,
+-                    font_face,
+-                    features: direct_write_features,
+-                    fallbacks,
+-                    font_collection: collection.clone(),
+-                    letter_spacing,
++                // A face variable on `wght` is the matched instance, at a weight the family names: drawn at the
++                // weight asked for, from a collection of its own, as the app's fonts are.
++                let font_info = match at_weight(factory, &font_face, weight.0, locale) {
++                    Some((font_face, alone)) => FontInfo {
++                        font_family_h: alone.family,
++                        weight: alone.weight,
++                        style: alone.style,
++                        stretch: alone.stretch,
++                        font_face,
++                        features: direct_write_features,
++                        fallbacks,
++                        font_collection: alone.collection,
++                        letter_spacing,
++                    },
++                    None => FontInfo {
++                        font_family_h: font_family_h.clone(),
++                        weight: unsafe { font_face.GetWeight() },
++                        style: unsafe { font_face.GetStyle() },
++                        stretch: DWRITE_FONT_STRETCH_NORMAL,
++                        font_face,
++                        features: direct_write_features,
++                        fallbacks,
++                        font_collection: collection.clone(),
++                        letter_spacing,
++                    },
+                 };
+                 Some(font_info)
+             });
+@@ -1862,10 +1885,11 @@ fn own_fonts(set: &IDWriteFontSet) -> Vec<OwnFont> {
+                     every_name(&names, &mut families);
+                 }
+             }
++            let weight = unsafe { face.GetWeight() }.0 as f32;
+             Some(OwnFont {
+                 reference,
+                 families,
+-                weight: unsafe { face.GetWeight() }.0 as f32,
++                weights: weight_range(&face).unwrap_or((weight, weight)),
+                 style: unsafe { face.GetStyle() },
+             })
+         })
+@@ -1926,6 +1950,59 @@ fn collection_of_one(
+     }
+ }
+ 
++/// The range of a face's `wght` axis and the font it is an instance of, where it has one that varies.
++fn weight_range(face: &IDWriteFontFace3) -> Option<(f32, f32)> {
++    let face = face.cast::<IDWriteFontFace5>().ok()?;
++    if !unsafe { face.HasVariations() }.as_bool() {
++        return None;
++    }
++    let resource = unsafe { face.GetFontResource().log_err()? };
++    let mut ranges =
++        vec![DWRITE_FONT_AXIS_RANGE::default(); unsafe { resource.GetFontAxisCount() } as usize];
++    unsafe { resource.GetFontAxisRanges(&mut ranges).log_err()? };
++    let range = ranges
++        .iter()
++        .find(|range| range.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)?;
++    (range.minValue < range.maxValue).then_some((range.minValue, range.maxValue))
++}
++
++/// A face variable on `wght`, at the weight asked for and in a collection of its own: the font's resource makes a
++/// reference at any value of its axes (`IDWriteFontResource::CreateFontFaceReference`), where a family lists only
++/// its named instances. None where the face doesn't vary in weight, or is at that weight already.
++fn at_weight(
++    factory: &IDWriteFactory5,
++    face: &IDWriteFontFace3,
++    weight: f32,
++    locale: &HSTRING,
++) -> Option<(IDWriteFontFace3, Alone)> {
++    let (lightest, heaviest) = weight_range(face)?;
++    let weight = weight.clamp(lightest, heaviest);
++    let face5 = face.cast::<IDWriteFontFace5>().ok()?;
++    let mut values =
++        vec![DWRITE_FONT_AXIS_VALUE::default(); unsafe { face5.GetFontAxisValueCount() } as usize];
++    unsafe { face5.GetFontAxisValues(&mut values).log_err()? };
++    let value = values
++        .iter_mut()
++        .find(|value| value.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)?;
++    if value.value == weight {
++        return None;
++    }
++    value.value = weight;
++    // The axis is the weight, so nothing is emboldened; a slant the family simulates stays.
++    let simulations = unsafe { face.GetSimulations() } & DWRITE_FONT_SIMULATIONS_OBLIQUE;
++    let resource = unsafe { face5.GetFontResource().log_err()? };
++    let reference: IDWriteFontFaceReference = unsafe {
++        resource
++            .CreateFontFaceReference(simulations, &values)
++            .log_err()?
++    }
++    .cast()
++    .ok()?;
++    let alone = collection_of_one(factory, &reference, locale).log_err()?;
++    let face = unsafe { reference.CreateFontFace().log_err()? };
++    Some((face, alone))
++}
++
+ /// How far a face's style is from the one asked for: itself, then the other slanted one, then upright.
+ fn style_rank(asked: DWRITE_FONT_STYLE, has: DWRITE_FONT_STYLE) -> u8 {
+     if asked == has {
