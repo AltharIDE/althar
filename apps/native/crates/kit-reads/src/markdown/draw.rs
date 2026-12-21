@@ -1,0 +1,425 @@
+//! Markdown's blocks and inline parts as `thread/Markdown/Markdown.tsx` draws them, each on Markdown.module.css: the
+//! source read as GitHub-flavoured markdown (`markdown`'s parser in place of marked's lexer, the same blocks), and
+//! drawn as the kit's own elements. Nothing is drawn as HTML: raw HTML shows as its text, and a link is a link only
+//! when it is http or https.
+//!
+//! Not yet drawn as the web draws them: a ```mermaid block's drawing (its source shows, as before it is drawn), the
+//! names in code a thread's host finds, a link's own press, and the list's markers.
+
+use std::sync::{Arc, LazyLock};
+
+use althar_kit::{
+    css::{El, Module, el},
+    primitives::{CopyButton, VisuallyHidden},
+};
+use althar_words::types::MarkdownText;
+use gpui_kit::{
+    AnyElement, ElementId, InteractiveElement as _, IntoElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, div,
+};
+use markdown::mdast::{AlignKind, Node};
+use regex::Regex;
+
+use crate::table::{Cell, ColumnAlign, Table};
+
+static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
+static CODE: Module = Module::new("primitives/Code/Code.module.css");
+
+/// The source's top-level blocks, without the definitions links are read with.
+pub fn blocks_of(source: &str) -> Vec<Node> {
+    let options = markdown::ParseOptions::gfm();
+    match markdown::to_mdast(source, &options) {
+        Ok(Node::Root(root)) => root
+            .children
+            .into_iter()
+            .filter(|node| !matches!(node, Node::Definition(_)))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A node's words, as a screen reader names what holds them.
+pub fn words_of(node: &Node) -> String {
+    match node {
+        Node::Text(text) => text.value.clone(),
+        Node::InlineCode(code) => code.value.clone(),
+        Node::Html(html) => html.value.clone(),
+        Node::Image(image) => image.alt.clone(),
+        Node::Break(_) => " ".into(),
+        node => node
+            .children()
+            .map(|children| children.iter().map(words_of).collect())
+            .unwrap_or_default(),
+    }
+}
+
+/// A block as drawn: an element of the tree, or a component.
+pub enum Drawn {
+    El(Box<El>),
+    Any(AnyElement),
+}
+
+impl Drawn {
+    /// Adds it to `parent`.
+    pub fn add_to(self, parent: El) -> El {
+        match self {
+            Drawn::El(el) => parent.child(*el),
+            Drawn::Any(element) => parent.element(element),
+        }
+    }
+}
+
+/// What every block of one text is drawn with.
+pub struct Drawing<'a> {
+    pub id: &'a ElementId,
+    /// The rank a `#` heading takes.
+    pub base: u8,
+    pub text: &'a MarkdownText,
+    /// How many elements that need an id it has made, for the next one's.
+    pub made: usize,
+    /// Drawing inside a quote or a loose list's item, where a paragraph keeps the browser's own margins: the module
+    /// sets those only of the text's own blocks.
+    pub nested: bool,
+}
+
+impl Drawing<'_> {
+    fn next_id(&mut self, what: &str) -> ElementId {
+        self.made += 1;
+        ElementId::NamedChild(
+            Arc::new(self.id.clone()),
+            SharedString::from(format!("{what}-{}", self.made)),
+        )
+    }
+
+    /// A block.
+    pub fn block(&mut self, node: &Node) -> Drawn {
+        Drawn::El(Box::new(match node {
+            Node::Heading(heading) => {
+                let level = (self.base + heading.depth).saturating_sub(1).clamp(1, 6);
+                let tag = ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(level - 1)];
+                let class = match heading.depth {
+                    1 => "title",
+                    2 => "heading section",
+                    _ => "heading",
+                };
+                let id = self.next_id("heading");
+                let name = words_of(node);
+                let el = el(&STYLES, class)
+                    .tag(tag)
+                    .on(div()
+                        .id(id)
+                        .role(Role::Heading)
+                        .aria_level(usize::from(level))
+                        .aria_label(SharedString::from(name)))
+                    .observed();
+                self.inline(el, &heading.children)
+            }
+            Node::Paragraph(paragraph) => {
+                let p = El::new().tag("p");
+                let p = if self.nested {
+                    p.style("margin", "1em 0")
+                } else {
+                    p
+                };
+                self.inline(p, &paragraph.children)
+            }
+            Node::List(list) => {
+                let loose = list.spread
+                    || list
+                        .children
+                        .iter()
+                        .any(|item| matches!(item, Node::ListItem(item) if item.spread));
+                let id = self.next_id("list");
+                let mut out = El::new()
+                    .tag(if list.ordered { "ol" } else { "ul" })
+                    .on(div().id(id).role(Role::List))
+                    .observed();
+                for item in &list.children {
+                    let Node::ListItem(item) = item else { continue };
+                    let id = self.next_id("item");
+                    let mut li = El::new()
+                        .tag("li")
+                        .on(div().id(id).role(Role::ListItem))
+                        .observed();
+                    if let Some(checked) = item.checked {
+                        li = li.class(&STYLES, "task");
+                        let said = if checked {
+                            self.text.done
+                        } else {
+                            self.text.not_done
+                        };
+                        let mut tick = el(&STYLES, "box").tag("span");
+                        if checked {
+                            tick = tick.attr("data-checked", "true");
+                        }
+                        li = li.child(tick.element(VisuallyHidden::new(format!("{said}: "))));
+                    }
+                    for child in &item.children {
+                        li = match child {
+                            // A tight list's items hold their words, not paragraphs.
+                            Node::Paragraph(paragraph) if !loose => {
+                                li.child(self.inline(El::new().tag("span"), &paragraph.children))
+                            }
+                            child => {
+                                let nested = std::mem::replace(&mut self.nested, true);
+                                let li = self.block(child).add_to(li);
+                                self.nested = nested;
+                                li
+                            }
+                        };
+                    }
+                    out = out.child(li);
+                }
+                if let (true, Some(start)) = (list.ordered, list.start)
+                    && start != 1
+                {
+                    out = out.attr("start", start.to_string());
+                }
+                out
+            }
+            Node::Code(code) => self.code_block(&code.value),
+            Node::Blockquote(quote) => {
+                if let Some((kind, rest)) = alert_of(&quote.children) {
+                    let name: SharedString = alert_name(kind, self.text).into();
+                    let id = self.next_id("alert");
+                    let mut alert = el(&STYLES, "alert")
+                        .attr("data-alert", kind)
+                        .on(div().id(id).role(Role::Note).aria_label(name.clone()))
+                        .observed()
+                        .child(el(&STYLES, "alertName").tag("p").text(name));
+                    let nested = std::mem::replace(&mut self.nested, false);
+                    for child in &rest {
+                        alert = self.block(child).add_to(alert);
+                    }
+                    self.nested = nested;
+                    return Drawn::El(Box::new(alert));
+                }
+                let mut out = El::new().tag("blockquote");
+                let nested = std::mem::replace(&mut self.nested, true);
+                for child in &quote.children {
+                    out = self.block(child).add_to(out);
+                }
+                self.nested = nested;
+                out
+            }
+            Node::Table(table) => {
+                let mut rows = table.children.iter().filter_map(|row| match row {
+                    Node::TableRow(row) => Some(&row.children),
+                    _ => None,
+                });
+                let head = rows
+                    .next()
+                    .map(|cells| self.cells(cells))
+                    .unwrap_or_default();
+                let body: Vec<Vec<Cell>> = rows.map(|cells| self.cells(cells)).collect();
+                let align = table
+                    .align
+                    .iter()
+                    .map(|align| match align {
+                        AlignKind::Left => Some(ColumnAlign::Left),
+                        AlignKind::Center => Some(ColumnAlign::Center),
+                        AlignKind::Right => Some(ColumnAlign::Right),
+                        AlignKind::None => None,
+                    })
+                    .collect();
+                let id = self.next_id("table");
+                return Drawn::Any(
+                    Table::new(id, head, body)
+                        .align(align)
+                        .row_headers(false)
+                        .wrap(true)
+                        .flat(true)
+                        .into_any_element(),
+                );
+            }
+            Node::ThematicBreak(_) => El::new()
+                .tag("hr")
+                .style("height", "0")
+                .style("border-style", "inset")
+                .style("border-width", "1px")
+                .style("border-color", "gray"),
+            // HTML in what is said is shown, never run.
+            Node::Html(html) => El::new().tag("p").text(html.value.clone()),
+            node => self.inline(El::new().tag("p"), std::slice::from_ref(node)),
+        }))
+    }
+
+    fn cells(&mut self, cells: &[Node]) -> Vec<Cell> {
+        cells
+            .iter()
+            .map(|cell| {
+                let children = cell.children().cloned().unwrap_or_default();
+                let (id, base, text, made) = (self.id.clone(), self.base, *self.text, self.made);
+                // the ids a cell's parts take, apart from the rest
+                self.made += 1000;
+                Cell::drawn(words_of(cell), move |el| {
+                    Drawing {
+                        id: &id,
+                        base,
+                        text: &text,
+                        made,
+                        nested: false,
+                    }
+                    .inline(el, &children)
+                })
+            })
+            .collect()
+    }
+
+    /// A fenced block: its code, and its copy waiting in the corner over a band the code keeps clear of; beside a
+    /// single line instead.
+    fn code_block(&mut self, text: &str) -> El {
+        let id = self.next_id("copy");
+        let mut block = el(&STYLES, "block");
+        if !text.contains('\n') {
+            block = block.class(&STYLES, "oneLine");
+        }
+        block
+            .child(
+                El::new()
+                    .tag("pre")
+                    .child(El::new().tag("code").text(text.to_owned())),
+            )
+            .child(
+                el(&STYLES, "copy")
+                    .tag("span")
+                    .element(CopyButton::new(id, text.to_owned()).ghost(true))
+                    // the web's CopyButton says what it did in a span beside it, which the corner's gap spaces
+                    .child(El::new().tag("span").attr("aria-live", "polite")),
+            )
+    }
+
+    /// Inline parts, added to `parent`.
+    pub fn inline(&mut self, mut parent: El, nodes: &[Node]) -> El {
+        for node in nodes {
+            parent = match node {
+                Node::Text(text) => parent.text(text.value.clone()),
+                Node::Strong(strong) => {
+                    parent.child(self.inline(El::new().tag("strong"), &strong.children))
+                }
+                Node::Emphasis(em) => parent.child(self.inline(
+                    El::new().tag("em").style("font-style", "italic"),
+                    &em.children,
+                )),
+                Node::Delete(del) => parent.child(
+                    self.inline(
+                        El::new()
+                            .tag("del")
+                            .style("text-decoration", "line-through"),
+                        &del.children,
+                    ),
+                ),
+                Node::InlineCode(code) => {
+                    parent.child(el(&CODE, "code").tag("code").text(code.value.clone()))
+                }
+                Node::Break(_) => parent.text("\n"),
+                Node::Link(link) if safe_href(&link.url) => {
+                    let link_el = self.inline(El::new().tag("a"), &link.children);
+                    parent.child(
+                        link_el.element(VisuallyHidden::new(format!(" {}", self.text.new_tab))),
+                    )
+                }
+                Node::Link(link) => self.inline(parent, &link.children),
+                Node::LinkReference(link) => self.inline(parent, &link.children),
+                Node::Image(image) => parent.text(image.alt.clone()),
+                Node::ImageReference(image) => parent.text(image.alt.clone()),
+                Node::Html(html) => parent.text(html.value.clone()),
+                node => match node.children() {
+                    Some(children) => self.inline(parent, children),
+                    None => parent.text(node.to_string()),
+                },
+            };
+        }
+        parent
+    }
+}
+
+/// Whether a link may be one: http or https.
+pub fn safe_href(href: &str) -> bool {
+    let lower = href.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// A GitHub alert (`> [!NOTE]` and what follows it): its kind, and the blocks in it.
+fn alert_of(children: &[Node]) -> Option<(&'static str, Vec<Node>)> {
+    static ALERT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\[!(note|tip|important|warning|caution)\][ \t]*(?:\n|$)")
+            .expect("an alert's pattern")
+    });
+    let Some(Node::Paragraph(first)) = children.first() else {
+        return None;
+    };
+    let Some(Node::Text(text)) = first.children.first() else {
+        return None;
+    };
+    let found = ALERT.captures(&text.value)?;
+    let kind = match found[1].to_ascii_lowercase().as_str() {
+        "note" => "note",
+        "tip" => "tip",
+        "important" => "important",
+        "warning" => "warning",
+        _ => "caution",
+    };
+    let mut first = first.clone();
+    let rest_text = text.value[found[0].len()..].to_owned();
+    if rest_text.is_empty() {
+        first.children.remove(0);
+    } else if let Some(Node::Text(text)) = first.children.first_mut() {
+        text.value = rest_text;
+    }
+    let mut rest = Vec::new();
+    if !first.children.is_empty() {
+        rest.push(Node::Paragraph(first));
+    }
+    rest.extend(children[1..].iter().cloned());
+    Some((kind, rest))
+}
+
+fn alert_name(kind: &str, _text: &MarkdownText) -> String {
+    let alerts = althar_words::words().kit.thread.markdown_alerts;
+    match kind {
+        "note" => alerts.note,
+        "tip" => alerts.tip,
+        "important" => alerts.important,
+        "warning" => alerts.warning,
+        _ => alerts.caution,
+    }
+    .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_blocks_without_their_definitions() {
+        let blocks = blocks_of("# A\n\nWords [x][1].\n\n[1]: https://example.com\n\n- one\n- two");
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(blocks[0], Node::Heading(_)));
+        assert!(matches!(blocks[2], Node::List(_)));
+    }
+
+    #[test]
+    fn a_link_is_one_only_when_http() {
+        assert!(safe_href("https://docs.example.com"));
+        assert!(!safe_href("javascript:alert(1)"));
+        assert!(!safe_href("./notes.md"));
+    }
+
+    #[test]
+    fn reads_an_alert() {
+        let blocks = blocks_of("> [!WARNING]\n> Mind the budget.");
+        let Node::Blockquote(quote) = &blocks[0] else {
+            panic!("a blockquote")
+        };
+        let (kind, rest) = alert_of(&quote.children).expect("an alert");
+        assert_eq!(kind, "warning");
+        assert_eq!(words_of(&rest[0]), "Mind the budget.");
+    }
+
+    #[test]
+    fn names_a_block_by_its_words() {
+        let blocks = blocks_of("## Over the `limit`");
+        assert_eq!(words_of(&blocks[0]), "Over the limit");
+    }
+}
