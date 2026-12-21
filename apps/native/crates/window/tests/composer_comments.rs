@@ -290,6 +290,7 @@ fn comments_waiting_in_a_draft_are_taken_as_their_message_goes_and_come_back_fir
     assert_eq!(ids(&s.comments.comments_of("task:t")), ["a", "b"]);
 }
 
+#[allow(clippy::too_many_arguments)] // each of a line comment's facts, as the TS test's helper takes them
 fn diff_line(
     id: &str,
     note: &str,
