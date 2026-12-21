@@ -1,0 +1,263 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 15:10:47 +0000
+Subject: [PATCH 13/14] CoreText sets letter-spacing and draws variable weights
+ at their exact wght
+
+As patch 0001 does on Linux: a font's letter-spacing is part of its FontId
+and is added to every cluster's advance as a line is laid out, the last
+one's too; a face variable on wght is drawn at the weight asked for, a copy
+of it carrying kCTFontVariationAttribute, not the nearest named instance.
+---
+ gpui_platform_apple/src/text_system.rs | 120 +++++++++++++++++++++++--
+ 1 file changed, 115 insertions(+), 5 deletions(-)
+
+diff --git a/gpui_platform_apple/src/text_system.rs b/gpui_platform_apple/src/text_system.rs
+index 6df45cc..b76e12e 100644
+--- a/gpui_platform_apple/src/text_system.rs
++++ b/gpui_platform_apple/src/text_system.rs
+@@ -3,6 +3,7 @@ use core_foundation::{
+     array::{CFArray, CFArrayRef},
+     attributed_string::CFMutableAttributedString,
+     base::{CFRange, CFType, TCFType},
++    dictionary::CFDictionary,
+     number::CFNumber,
+     string::CFString,
+ };
+@@ -16,7 +17,7 @@ use core_text::{
+     font::CTFont,
+     font_collection::CTFontCollectionRef,
+     font_descriptor::{
+-        CTFontDescriptor, kCTFontSlantTrait, kCTFontSymbolicTrait, kCTFontWeightTrait,
++        CTFontDescriptor, kCTFontSlantTrait, kCTFontVariationAttribute, kCTFontSymbolicTrait, kCTFontWeightTrait,
+         kCTFontWidthTrait,
+     },
+     line::CTLine,
+@@ -59,6 +60,11 @@ use crate::open_type::apply_features_and_fallbacks;
+ #[allow(non_upper_case_globals)]
+ const kCGImageAlphaOnly: u32 = 7;
+ 
++#[link(name = "CoreText", kind = "framework")]
++unsafe extern "C" {
++    static kCTFontVariationAxisIdentifierKey: core_foundation::string::CFStringRef;
++}
++
+ /// Apple text system using CoreText for font shaping.
+ pub struct AppleTextSystem(RwLock<AppleTextSystemState>);
+ 
+@@ -67,6 +73,7 @@ struct FontKey {
+     font_family: SharedString,
+     font_features: FontFeatures,
+     font_fallbacks: Option<FontFallbacks>,
++    letter_spacing: Pixels,
+ }
+ 
+ struct TabParagraphStyle(CFType);
+@@ -80,6 +87,10 @@ struct AppleTextSystemState {
+     memory_source: MemSource,
+     system_source: SystemSource,
+     fonts: Vec<FontKitFont>,
++    /// Each font's letter spacing, parallel to `fonts`.
++    letter_spacings: Vec<Pixels>,
++    /// A variable font's face made at an exact `wght`, by the face it was made from.
++    weight_variants: FxHashMap<(FontId, u32), FontId>,
+     font_selections: FxHashMap<Font, FontId>,
+     font_ids_by_postscript_name: FxHashMap<String, FontId>,
+     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+@@ -101,6 +112,8 @@ impl AppleTextSystem {
+             system_source: SystemSource::new(),
+             fonts: Vec::new(),
+             font_selections: FxHashMap::default(),
++            letter_spacings: Vec::new(),
++            weight_variants: FxHashMap::default(),
+             font_ids_by_postscript_name: FxHashMap::default(),
+             font_ids_by_font_key: FxHashMap::default(),
+             has_color_glyphs: Vec::new(),
+@@ -165,12 +178,17 @@ impl PlatformTextSystem for AppleTextSystem {
+                 font_family: font.family.clone(),
+                 font_features: font.features.clone(),
+                 font_fallbacks: font.fallbacks.clone(),
++                letter_spacing: font.letter_spacing,
+             };
+             let candidates = if let Some(font_ids) = lock.font_ids_by_font_key.get(&font_key) {
+                 font_ids.as_slice()
+             } else {
+-                let font_ids =
+-                    lock.load_family(&font.family, &font.features, font.fallbacks.as_ref())?;
++                let font_ids = lock.load_family(
++                    &font.family,
++                    &font.features,
++                    font.fallbacks.as_ref(),
++                    font.letter_spacing,
++                )?;
+                 lock.font_ids_by_font_key.insert(font_key.clone(), font_ids);
+                 lock.font_ids_by_font_key[&font_key].as_ref()
+             };
+@@ -190,6 +208,7 @@ impl PlatformTextSystem for AppleTextSystem {
+             )?;
+ 
+             let font_id = candidates[ix];
++            let font_id = lock.variable_weight_font(font_id, font.weight);
+             lock.font_selections.insert(font.clone(), font_id);
+             Ok(font_id)
+         }
+@@ -302,6 +321,7 @@ impl AppleTextSystemState {
+         name: &str,
+         features: &FontFeatures,
+         fallbacks: Option<&FontFallbacks>,
++        letter_spacing: Pixels,
+     ) -> Result<SmallVec<[FontId; 4]>> {
+         let name = gpui::font_name_with_fallbacks(name, ".AppleSystemUIFont");
+ 
+@@ -400,11 +420,72 @@ impl AppleTextSystemState {
+             self.font_ids_by_postscript_name
+                 .insert(postscript_name, font_id);
+             self.has_color_glyphs.push(has_color_glyphs(&font));
++            self.letter_spacings.push(letter_spacing);
+             self.fonts.push(font);
+         }
+         Ok(font_ids)
+     }
+ 
++    /// The face `font_id` at exactly `weight` if it is variable on `wght`, so 450 draws at 450
++    /// rather than at the nearest named instance; `font_id` itself if it isn't.
++    fn variable_weight_font(&mut self, font_id: FontId, weight: FontWeight) -> FontId {
++        const WGHT: i64 = 0x77676874;
++        let key = (font_id, weight.0.to_bits());
++        if let Some(variant) = self.weight_variants.get(&key) {
++            return *variant;
++        }
++        let native = self.fonts[font_id.0].native_font();
++        let is_variable = native.get_variation_axes().is_some_and(|axes| {
++            axes.iter().any(|axis| {
++                axis.find(unsafe { kCTFontVariationAxisIdentifierKey })
++                    .and_then(|tag| tag.downcast::<CFNumber>())
++                    .and_then(|tag| tag.to_i64())
++                    == Some(WGHT)
++            })
++        });
++        if !is_variable {
++            return font_id;
++        }
++        let variations = CFDictionary::from_CFType_pairs(&[(
++            CFNumber::from(WGHT),
++            CFNumber::from(f64::from(weight.0)),
++        )]);
++        let variation_attribute =
++            unsafe { CFString::wrap_under_get_rule(kCTFontVariationAttribute) };
++        let attributes = CFDictionary::from_CFType_pairs(&[(variation_attribute, variations)]);
++        let Ok(descriptor) = native
++            .copy_descriptor()
++            .create_copy_with_attributes(attributes.to_untyped())
++        else {
++            return font_id;
++        };
++        // font-kit uses the older core-text wrappers. Borrow the same CF objects for the
++        // generated API, then transfer its create-rule ownership back.
++        let variant = unsafe {
++            let generated_font = &*native.as_concrete_TypeRef().cast::<objc2_core_text::CTFont>();
++            let descriptor = &*descriptor
++                .as_concrete_TypeRef()
++                .cast::<objc2_core_text::CTFontDescriptor>();
++            let copy = generated_font.copy_with_attributes(
++                0.0,
++                std::ptr::null(),
++                Some(descriptor),
++            );
++            CTFont::wrap_under_create_rule(
++                objc2_core_foundation::CFRetained::into_raw(copy)
++                    .as_ptr()
++                    .cast(),
++            )
++        };
++        let font = unsafe { FontKitFont::from_native_font(&variant) };
++        let variant_id = FontId(self.fonts.len());
++        self.has_color_glyphs.push(has_color_glyphs(&font));
++        self.letter_spacings.push(self.letter_spacings[font_id.0]);
++        self.fonts.push(font);
++        self.weight_variants.insert(key, variant_id);
++        variant_id
++    }
++
+     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {
+         Ok(size_from_vector2f(
+             self.fonts[font_id.0].advance(glyph_id.0)?,
+@@ -426,6 +507,7 @@ impl AppleTextSystemState {
+             let font =
+                 font_kit::font::Font::from_core_graphics_font(requested_font.copy_to_CGFont());
+             self.has_color_glyphs.push(has_color_glyphs(&font));
++            self.letter_spacings.push(Pixels::ZERO);
+             self.fonts.push(font);
+             font_id
+         }
+@@ -569,6 +651,8 @@ impl AppleTextSystemState {
+         let mut string = CFMutableAttributedString::new();
+         let mut max_ascent = 0.0f32;
+         let mut max_descent = 0.0f32;
++        // Where each run's text ends in UTF-16, with the run font's letter spacing.
++        let mut spacings: Vec<(usize, f32)> = Vec::new();
+ 
+         {
+             let mut text = text;
+@@ -590,6 +674,10 @@ impl AppleTextSystemState {
+                 let length = utf16_end - utf16_start;
+                 let cf_range = CFRange::init(utf16_start, length);
+                 let font = &self.fonts[run.font_id.0];
++                spacings.push((
++                    utf16_end as usize,
++                    f32::from(self.letter_spacings[run.font_id.0]),
++                ));
+ 
+                 let font_metrics = font.metrics();
+                 let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
+@@ -665,6 +753,15 @@ impl AppleTextSystemState {
+         let glyph_runs = line.glyph_runs();
+         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
+         let mut ix_converter = StringIndexConverter::new(text);
++        // Letter spacing follows every cluster, the last one's too: a glyph whose string index
++        // is the previous glyph's is of the same cluster.
++        let has_spacing = spacings.iter().any(|&(_, spacing)| spacing != 0.0);
++        let spacing_at = |utf16_ix: usize| {
++            let run_ix = spacings.partition_point(|&(end, _)| end <= utf16_ix);
++            spacings.get(run_ix).map_or(0.0, |&(_, spacing)| spacing)
++        };
++        let mut spacing_offset = 0.0f32;
++        let mut previous_cluster: Option<(usize, f32)> = None;
+         for run in glyph_runs.into_iter() {
+             let attributes = run.attributes().unwrap();
+             let font = unsafe {
+@@ -699,19 +796,32 @@ impl AppleTextSystemState {
+                     ix_converter = StringIndexConverter::new(text);
+                 }
+                 ix_converter.advance_to_utf16_ix(glyph_utf16_ix);
++                if has_spacing {
++                    match previous_cluster {
++                        Some((ix, _)) if ix == glyph_utf16_ix => {}
++                        _ => {
++                            if let Some((_, spacing)) = previous_cluster {
++                                spacing_offset += spacing;
++                            }
++                            previous_cluster = Some((glyph_utf16_ix, spacing_at(glyph_utf16_ix)));
++                        }
++                    }
++                }
+                 glyphs.push(ShapedGlyph {
+                     id: GlyphId(glyph_id as u32),
+-                    position: point(position.x as f32, position.y as f32).map(px),
++                    position: point(position.x as f32 + spacing_offset, position.y as f32)
++                        .map(px),
+                     index: ix_converter.utf8_ix,
+                     is_emoji: self.is_emoji(font_id),
+                 });
+             }
+         }
+         let typographic_bounds = line.get_typographic_bounds();
++        let spacing_total = spacing_offset + previous_cluster.map_or(0.0, |(_, spacing)| spacing);
+         LineLayout {
+             runs,
+             font_size,
+-            width: typographic_bounds.width.into(),
++            width: (typographic_bounds.width as f32 + spacing_total).into(),
+             ascent: max_ascent.into(),
+             descent: max_descent.into(),
+             len: text.len(),

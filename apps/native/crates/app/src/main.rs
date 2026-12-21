@@ -7,11 +7,17 @@
 //! read their selectors and draw. A press goes back the other way: it shows in the store at once, its command goes on
 //! the connection, and the store holds it until the change that names its command arrives.
 
+// The app runs where the runtime's host does: on Unix for now. Windows starts the runtime as libuv would
+// (althar_shell::runtime::launch), but the host's window connections are Unix socket pairs, not yet ported; the parts
+// that build there are checked there all the same.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+
 mod control;
 mod dock;
 mod edge;
 mod executor;
 mod heard;
+#[cfg(unix)]
 mod here;
 #[cfg(feature = "test-hooks")]
 mod hooks;
@@ -20,41 +26,66 @@ mod instance;
 mod link_drafts;
 mod menus;
 mod places;
+#[cfg(unix)]
 mod quitting;
 #[cfg(unix)]
 mod signals;
 mod tray;
 mod zoom;
 
+#[cfg(unix)]
 use std::cell::{Cell, RefCell};
+#[cfg(unix)]
 use std::rc::Rc;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::time::Instant;
 
+#[cfg(unix)]
 use althar_client::{HERE, Workspaces};
+#[cfg(unix)]
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
+#[cfg(unix)]
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
+#[cfg(unix)]
 use althar_shell::preferences::read_app_preferences;
+#[cfg(unix)]
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
+#[cfg(unix)]
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
+#[cfg(unix)]
 use althar_shell::services::{Services, ServicesOptions, packaged};
+#[cfg(unix)]
 use althar_shell::windows::{OPENS_AT, SMALLEST};
+#[cfg(unix)]
 use althar_window::navigation::place::{At, Place};
+#[cfg(unix)]
 use althar_window::state::{self, Saved};
+#[cfg(unix)]
 use althar_window::views::{Ask, Frame, WindowView};
+#[cfg(unix)]
 use althar_words::words;
+#[cfg(unix)]
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
 
+#[cfg(unix)]
 use edge::{Edge, EdgeDoes};
+#[cfg(unix)]
 use heard::{Told, WindowHooks};
+#[cfg(unix)]
 use here::Here;
+#[cfg(unix)]
 use menus::MenuDoes;
+#[cfg(unix)]
 use places::Places;
+#[cfg(unix)]
 use quitting::{AppQuit, QuitTold};
 
+#[cfg(unix)]
 fn main() {
     let started = Instant::now();
     let places = Places::here();
@@ -205,7 +236,7 @@ fn main() {
             window_hooks,
             _hotkey: RefCell::new(None),
         });
-        menus::install(packaged(), Rc::new(Act(shell.clone())), cx);
+        menus::install(packaged(), !packaged(), Rc::new(Act(shell.clone())), cx);
         *shell.edge.borrow_mut() = Some(Edge::start(Rc::new(Act(shell.clone())), in_tray, cx));
         {
             let shell = shell.clone();
@@ -296,6 +327,7 @@ fn main() {
 }
 
 /// The app's own state: the workspaces, this computer's among them, and the window.
+#[cfg(unix)]
 struct Shell {
     here: Rc<Here>,
     workspaces: Rc<Workspaces>,
@@ -327,8 +359,10 @@ struct Shell {
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
 /// installed; on Windows a packaged Althar names itself the opener as it starts, in the person's registry classes
 /// (`althar_shell::links::RegistryLinks`), as Electron's does for an install from before its installer named it.
+#[cfg(unix)]
 struct SystemLinks;
 
+#[cfg(unix)]
 impl LinkApp for SystemLinks {
     fn is_packaged(&self) -> bool {
         packaged()
@@ -359,8 +393,10 @@ impl LinkApp for SystemLinks {
 }
 
 /// The shell, as the menus and the edge reach it.
+#[cfg(unix)]
 struct Act(Rc<Shell>);
 
+#[cfg(unix)]
 impl MenuDoes for Act {
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
@@ -390,6 +426,7 @@ impl MenuDoes for Act {
     }
 }
 
+#[cfg(unix)]
 impl EdgeDoes for Act {
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
@@ -399,6 +436,7 @@ impl EdgeDoes for Act {
     }
 }
 
+#[cfg(unix)]
 impl Shell {
     /// The person asked to quit (the menu, the tray): asked first while work runs (althar_shell::quit), unless the
     /// tests quit without asking.
@@ -771,12 +809,14 @@ impl Shell {
 /// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
 /// pseudo-locale, so one asked for is the system's.
 /// Quit's question and where its answer goes.
+#[cfg(unix)]
 type WaitingAsk = (
     althar_shell::quit::QuitQuestion,
     Box<dyn FnOnce(QuitAnswer) + Send>,
 );
 
 /// Asks Quit's question in `window`, its answer to `answered` once; a window that can't ask is a Cancel.
+#[cfg(unix)]
 fn ask_quit_in(
     window: AnyWindowHandle,
     asked: &althar_shell::quit::QuitQuestion,
@@ -817,8 +857,10 @@ fn ask_quit_in(
 }
 
 /// This computer's workspace, as attention names it.
+#[cfg(unix)]
 const ATTENTION_HERE: &str = "local";
 
+#[cfg(unix)]
 fn language(places: &Places) -> &'static str {
     let setting = saved_language(&places.profile);
     #[cfg(feature = "test-hooks")]
@@ -835,6 +877,7 @@ fn language(places: &Places) -> &'static str {
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window
 /// with none, as Electron's main found.
+#[cfg(unix)]
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
     let bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -851,12 +894,14 @@ fn window_icon() -> Option<Arc<image::RgbaImage>> {
 }
 
 /// The window's size, where `ALTHAR_WINDOW_SIZE` says one (`1280x800`), as the specs and the budget ask.
+#[cfg(unix)]
 fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
 }
 
+#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     #[test]
@@ -864,4 +909,13 @@ mod tests {
         let icon = super::window_icon().expect("an icon");
         assert_eq!(icon.dimensions(), (128, 128));
     }
+}
+
+/// Off Unix the app doesn't run yet: its runtime's host isn't ported (see the top of this file).
+#[cfg(not(unix))]
+fn main() {
+    eprintln!(
+        "Althar's native app runs on macOS and Linux for now: its runtime's host isn't ported to this system yet."
+    );
+    std::process::exit(1);
 }

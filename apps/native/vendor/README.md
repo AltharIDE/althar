@@ -13,6 +13,9 @@ goes ([the plan](../../../docs/plans/native.md), "What GPUI lacks"; [the gates](
 | `cosmic-text` | 0.19.0 | [pop-os/cosmic-text](https://github.com/pop-os/cosmic-text) `c24886c2471e5606587c46090cd25dbbf209186b` | MIT OR Apache-2.0 |
 | `gpui-base` | 1.0.0 | [longbridge/gpui-component](https://github.com/longbridge/gpui-component) `9c586e3a6ee147841a75aed97a33dcc8f47a870f`, `crates/base` | Apache-2.0 |
 | `gpui-component` | 1.0.0 | the same commit, `crates/component` | Apache-2.0 |
+| `gpui_platform_apple` | 0.3.0 | `gpui`'s commit, `crates/gpui_platform_apple` | Apache-2.0 |
+| `gpui_platform_macos` | 0.3.0 | the same, `crates/gpui_platform_macos` | Apache-2.0 |
+| `gpui_platform_windows` | 0.3.0 | the same, `crates/gpui_platform_windows` | Apache-2.0 |
 
 The commit is the one each `.crate` names in its `.cargo_vcs_info.json`. Each crate keeps its licence files.
 
@@ -95,6 +98,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    "…", was set by its `text-align`, so a right-aligned table cell's cut words stood off its left edge by what the
    cut left over. CSS sets a line that overflows at its start, and so does Chromium; a clamped paragraph's last
    line keeps its alignment, as Chromium's does.
+13. **CoreText sets letter-spacing and draws variable weights exactly** (`gpui_platform_apple`). Patch 1's
+   `Font::letter_spacing` is part of a font's `FontId` and is added to every cluster's advance as a line is laid out,
+   the last one's too; a face variable on `wght` is drawn at the weight asked for (a copy carrying
+   `kCTFontVariationAttribute`), not the nearest named instance. Unverified on a Mac but by CI's build and tests.
+14. **DirectWrite sets letter-spacing** (`gpui_platform_windows`). The crate didn't build against patch 1's `Font`;
+   now its letter-spacing is part of the font's identity and added to every cluster's advance, as on Linux. Variable
+   weights at their exact `wght` aren't drawn yet: they need axis values on the text format and its layout's runs.
 
 ### What the patches don't do yet
 
