@@ -111,6 +111,13 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 16. **DirectWrite's text system made alone** (`gpui_platform_windows`). Exported, as CoreText's is, for text shaped
    without a platform: Windows' headless platform has no real text system, and the kit's tests that hold text to
    Chromium's need one.
+17. **A window that stands as a panel** (`gpui`, `gpui_platform_macos`, `gpui_platform_windows`). `PlatformWindow`
+   gains `set_mouse_passthrough`, `set_focusable`, `set_shadow` and `set_visible`, nothing where a platform can't,
+   and `Window` calls them: on macOS `setIgnoresMouseEvents:`, `canBecomeKeyWindow` answering an ivar the window holds,
+   `setHasShadow:`, `orderOut:` and `orderFront:`; on Windows `WS_EX_NOACTIVATE`, `SW_HIDE` and `SW_SHOWNOACTIVATE`
+   (letting the pointer through waits for a layered window's drawing through DirectComposition to be confirmed). The
+   edge's island round a Mac's notch needs them ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's
+   sheet kept hidden between clicks.
 
 ### What the patches don't do yet
 

@@ -965,6 +965,29 @@ impl PlatformWindow for WindowsWindow {
         unsafe { ShowWindowAsync(self.inner.hwnd, SW_MINIMIZE).ok().log_err() };
     }
 
+    // Letting the pointer through takes `WS_EX_LAYERED | WS_EX_TRANSPARENT`, and a layered window's
+    // drawing through DirectComposition isn't confirmed here: it stays the trait's nothing until it is.
+
+    fn set_focusable(&self, focusable: bool) {
+        let hwnd = self.inner.hwnd;
+        unsafe {
+            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+            let next = if focusable {
+                style & !WS_EX_NOACTIVATE
+            } else {
+                style | WS_EX_NOACTIVATE
+            };
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next.0 as isize);
+        }
+    }
+
+    fn set_visible(&self, visible: bool) {
+        let command = if visible { SW_SHOWNOACTIVATE } else { SW_HIDE };
+        unsafe {
+            let _ = ShowWindow(self.inner.hwnd, command);
+        }
+    }
+
     fn zoom(&self) {
         unsafe {
             if IsWindowVisible(self.inner.hwnd).as_bool() {

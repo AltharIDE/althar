@@ -77,6 +77,9 @@ use std::{
 mod native_views;
 
 const WINDOW_STATE_IVAR: &CStr = c"windowState";
+/// Whether a window has been made unfocusable (`PlatformWindow::set_focusable`): a byte, zero (focusable) as the
+/// window is made, read by `canBecomeKeyWindow` without the window's state, which may be locked as AppKit asks.
+const NOT_FOCUSABLE_IVAR: &CStr = c"notFocusable";
 
 static RESTORES_WORKSPACE_AT_LAUNCH_DEFAULT: Once = Once::new();
 
@@ -417,6 +420,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
     unsafe {
         let mut decl = ClassBuilder::new(name, superclass).unwrap();
         decl.add_ivar::<*mut c_void>(WINDOW_STATE_IVAR);
+        decl.add_ivar::<u8>(NOT_FOCUSABLE_IVAR);
         decl.add_method(sel!(dealloc), dealloc_window as extern "C" fn(_, Sel));
         native_views::add_window_methods(&mut decl);
 
@@ -426,7 +430,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
         );
         decl.add_method(
             sel!(canBecomeKeyWindow),
-            yes as extern "C" fn(_, Sel) -> Bool,
+            can_become_key_window as extern "C" fn(_, Sel) -> Bool,
         );
         decl.add_method(
             sel!(windowDidResize:),
@@ -2080,6 +2084,49 @@ impl PlatformWindow for MacWindow {
         }
     }
 
+    fn set_mouse_passthrough(&self, through: bool) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            let _: () = msg_send![window, setIgnoresMouseEvents: Bool::new(through)];
+        }
+    }
+
+    fn set_focusable(&self, focusable: bool) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            let object = &*window;
+            if let Some(ivar) = object.class().instance_variable(NOT_FOCUSABLE_IVAR) {
+                *ivar.load_ptr::<u8>(object) = u8::from(!focusable);
+            }
+            // Made unfocusable while key, it gives the keyboard back.
+            if !focusable {
+                let key: Bool = msg_send![window, isKeyWindow];
+                if key.as_bool() {
+                    let _: () = msg_send![window, resignKeyWindow];
+                }
+            }
+        }
+    }
+
+    fn set_shadow(&self, shadow: bool) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            let _: () = msg_send![window, setHasShadow: Bool::new(shadow)];
+        }
+    }
+
+    fn set_visible(&self, visible: bool) {
+        let window = self.0.lock().native_window;
+        unsafe {
+            if visible {
+                // In front, without becoming the key window or activating the app.
+                let _: () = msg_send![window, orderFront: ptr::null_mut::<AnyObject>()];
+            } else {
+                let _: () = msg_send![window, orderOut: ptr::null_mut::<AnyObject>()];
+            }
+        }
+    }
+
     fn zoom(&self) {
         let this = self.0.lock();
         let window = this.native_window;
@@ -2783,6 +2830,16 @@ unsafe fn drop_window_state(object: &AnyObject) {
 
 extern "C" fn yes(_: &AnyObject, _: Sel) -> Bool {
     Bool::YES
+}
+
+/// YES, unless the window was made unfocusable.
+extern "C" fn can_become_key_window(this: &AnyObject, _: Sel) -> Bool {
+    let not_focusable = this
+        .class()
+        .instance_variable(NOT_FOCUSABLE_IVAR)
+        // SAFETY: the byte this class declares, read on the main thread AppKit asks on.
+        .is_some_and(|ivar| unsafe { *ivar.load::<u8>(this) } != 0);
+    Bool::new(!not_focusable)
 }
 
 extern "C" fn dealloc_window(this: &AnyObject, _: Sel) {
