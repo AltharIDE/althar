@@ -142,6 +142,32 @@ pub struct ReadyTask<'a> {
     pub after_merge: Option<(&'a str, f64)>,
 }
 
+impl<'a> ReadyTask<'a> {
+    /// What a board's card says of it.
+    pub fn of(task: &'a BoardTask) -> ReadyTask<'a> {
+        ReadyTask {
+            kind: Some(task.kind.as_str()),
+            change: task.change.as_ref(),
+            reviewing: task.reviewing.as_ref().map(|reviewing| Reviewing {
+                posted: reviewing.posted.is_some(),
+                waiting: reviewing.waiting,
+                drafted: reviewing.drafted,
+            }),
+            handed_back: task.handed_back.as_deref(),
+            conflict_unsent: task.conflict_unsent.as_deref(),
+            not_in_workspace: task.not_in_workspace.as_deref(),
+            unshipped: task.unshipped.is_some(),
+            nothing_built: task.nothing_built == Some(true),
+            held: task.held.is_some(),
+            replied: task.replied.is_some(),
+            after_merge: task
+                .after_merge
+                .as_ref()
+                .map(|after| (after.state.as_str(), after.findings.into())),
+        }
+    }
+}
+
 /// Whether a ready task's Ship or Merge waits for its lead's last work on its worker to come back.
 pub fn waits_to_come_back(task: &ReadyTask<'_>) -> bool {
     task.not_in_workspace.is_some()
