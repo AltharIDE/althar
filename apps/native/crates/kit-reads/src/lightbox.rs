@@ -361,7 +361,9 @@ pub fn frame_size(
         Some((w, h)) if h > 0. => (w, w / h),
         _ => (1280., 16. / 9.),
     };
-    let shown = w.min(width - 80.).min(tall * ratio);
+    // A length is a whole number of Chromium's layout units, 64ths of a pixel, cut down to one: the height the
+    // ratio makes of the width is of the width so cut.
+    let shown = (w.min(width - 80.).min(tall * ratio) * 64.).floor() / 64.;
     (shown, shown / ratio)
 }
 
@@ -421,6 +423,14 @@ impl RenderOnce for Measure {
 
 impl RenderOnce for Lightbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // All of it is over the page, as the web's is in a portal: no state forced on a story reaches its parts,
+        // which are made here, before the layer that holds them is laid out.
+        althar_kit::forced::outside(|| self.draw(window, cx))
+    }
+}
+
+impl Lightbox {
+    fn draw(self, window: &mut Window, cx: &mut App) -> WithOverlay {
         let Lightbox {
             id,
             images,
@@ -766,7 +776,14 @@ impl RenderOnce for Lightbox {
                 .aria_label(name.clone())
                 .track_focus(&content)
                 .on_key_down(keys))
-            .observed()
+            // A modal dialog: the page under it is hidden from the tree, as Radix hides it on the web.
+            .finish(|dialog| {
+                althar_kit::observe::say(althar_kit::observe::Said {
+                    modal: true,
+                    ..Default::default()
+                });
+                dialog.observe().into_any_element()
+            })
             .child(figure);
         // another one showing is said, by name and place
         if several {
@@ -863,7 +880,13 @@ mod tests {
         assert!((w / h - 16. / 9.).abs() < 1e-4);
         // a tall picture is held to the height the caption leaves
         let (w, h) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
-        assert!((h - (900. - 40. - 12. - 80.)).abs() < 1e-3 && w < 390.);
+        assert!((h - (900. - 40. - 12. - 80.)).abs() < 0.05 && w < 390.);
+        // its width a whole number of 64ths of a pixel, cut down, and its height that width's: Portrait's
+        // 250.89 × 771.97 where the height left is 772, as Chromium lays it out
+        let (w, h) = frame_size((900., 900.), 36., Some((390., 1200.)), false);
+        assert_eq!(w * 64., (w * 64.).floor());
+        assert!((w - 250.89).abs() < 0.005, "{w}");
+        assert!((h - 771.97).abs() < 0.005, "{h}");
         // at actual size, its own size within the window
         assert_eq!(
             frame_size((900., 900.), 40., Some((240., 120.)), true),

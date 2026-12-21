@@ -65,8 +65,11 @@ export const AllStates: Story = {
         {
           state: 'narrow: stacks',
           node: (
+            // A field of its own id: two with one id, and the first label would name only the first of them.
             <div style={{ width: 420, containerType: 'inline-size' }}>
-              <FormRow {...args} />
+              <FormRow {...args} htmlFor="name-narrow">
+                <Field id="name-narrow" defaultValue="Refunds v2" />
+              </FormRow>
             </div>
           ),
         },

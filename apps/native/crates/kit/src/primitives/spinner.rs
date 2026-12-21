@@ -137,6 +137,10 @@ fn wheel(bounds: Bounds<Pixels>, track: Hsla, head: Hsla, turn: f32, window: &mu
     );
 }
 
+/// Inter's content area and its ascent, in ems, as Chromium sets a line of it: where a line's baseline is.
+const CONTENT: f32 = 1.2102;
+const ASCENT: f32 = 0.9574;
+
 impl RenderOnce for Spinner {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
@@ -176,9 +180,18 @@ impl RenderOnce for Spinner {
         };
         // `<span role="status">`: Chromium names a status by nothing but an aria-label, so its words are read as what
         // it holds, not as its name.
+        // Its box is the line the wheel sits in, as tall as the line height where it stands, the wheel on its
+        // baseline: an item of a flex or a grid, as it is wherever the kit puts one, is a block of that one line.
+        let style = window.text_style();
+        let font = f32::from(style.font_size.to_pixels(window.rem_size()));
+        let line = f32::from(style.line_height_in_pixels(window.rem_size()));
+        let baseline = (line - CONTENT * font) / 2. + ASCENT * font;
         div()
             .id(self.id)
             .flex()
+            .flex_none()
+            .h(px(line))
+            .pt(px((baseline - self.props.size.side()).max(0.)))
             .role(Role::Status)
             .child(spin)
             .child(VisuallyHidden::new(label))

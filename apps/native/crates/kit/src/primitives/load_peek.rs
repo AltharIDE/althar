@@ -56,7 +56,7 @@ fn clamp(share: f32) -> f32 {
 }
 
 /// `font-variant-numeric: tabular-nums`, on the root's features.
-fn tabular() -> FontFeatures {
+pub(crate) fn tabular() -> FontFeatures {
     let mut features: Vec<(String, u32)> = fonts::root_features().0.as_ref().clone();
     features.push(("tnum".into(), 1));
     FontFeatures(std::sync::Arc::new(features))
