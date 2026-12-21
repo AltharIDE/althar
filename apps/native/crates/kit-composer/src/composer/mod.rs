@@ -1252,6 +1252,12 @@ impl RenderOnce for Composer {
         });
 
         // What is attached: comments, images, then files.
+        // An attachment taken off: the composer takes the focus its button had, so Undo is a key away, without going
+        // to the field (which can start a chat). Only where the consumer keeps a history.
+        let form_focus = self
+            .history
+            .as_ref()
+            .map(|_| focus_handle(&(id.clone(), "form").into(), window, cx));
         let attachments = (attached > 0).then(|| {
             let list = el(&STYLES, "images")
                 .tag("ul")
@@ -1321,8 +1327,14 @@ impl RenderOnce for Composer {
                                     t.remove_image(&image.name),
                                 )
                                 .size(IconButtonSize::Small)
-                                .on_click(move |_, window, cx| {
-                                    remove(image_id.clone(), window, cx)
+                                .on_click({
+                                    let form_focus = form_focus.clone();
+                                    move |_, window, cx| {
+                                        remove(image_id.clone(), window, cx);
+                                        if let Some(form) = &form_focus {
+                                            form.focus(window, cx);
+                                        }
+                                    }
                                 }),
                             ),
                         )
@@ -1372,7 +1384,15 @@ impl RenderOnce for Composer {
                                     t.remove_image(&file.name),
                                 )
                                 .size(IconButtonSize::Small)
-                                .on_click(move |_, window, cx| remove(file_id.clone(), window, cx)),
+                                .on_click({
+                                    let form_focus = form_focus.clone();
+                                    move |_, window, cx| {
+                                        remove(file_id.clone(), window, cx);
+                                        if let Some(form) = &form_focus {
+                                            form.focus(window, cx);
+                                        }
+                                    }
+                                }),
                             ),
                         )
                     })
@@ -1409,6 +1429,45 @@ impl RenderOnce for Composer {
                 )
             })
             .id((id.clone(), "form"))
+            .when_some(
+                form_focus.zip(self.history.clone()),
+                |form, (focus, history)| {
+                    // `tabIndex: -1`: it takes the focus it is given, and no Tab stops on it. Undo and Redo there are
+                    // the history's, as they are in the field.
+                    let (redo_history, undo_field, redo_field) =
+                        (history.clone(), field.clone(), field.clone());
+                    let (key_history, key_field, own) =
+                        (history.clone(), field.clone(), focus.clone());
+                    form.on(div()
+                        .id((id.clone(), "form"))
+                        .track_focus(&focus)
+                        // The keys themselves, where the focus is the form's own: the field has its own bound.
+                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                            if !own.is_focused(window) {
+                                return;
+                            }
+                            if let Some(back) = history_key(event, cx) {
+                                cx.stop_propagation();
+                                step_history(&key_history, &key_field, back, window, cx);
+                            }
+                        })
+                        // From the menu too, where the focus is the form's own: the field takes its own first.
+                        .on_action({
+                            let own = focus.clone();
+                            move |_: &Undo, window, cx| match own.is_focused(window) {
+                                true => step_history(&history, &undo_field, true, window, cx),
+                                false => cx.propagate(),
+                            }
+                        })
+                        .on_action({
+                            let own = focus.clone();
+                            move |_: &Redo, window, cx| match own.is_focused(window) {
+                                true => step_history(&redo_history, &redo_field, false, window, cx),
+                                false => cx.propagate(),
+                            }
+                        }))
+                },
+            )
             .when_some(queue, |form, queue| form.child(queue))
             .when_some(problem, |form, problem| form.child(problem))
             .when_some(arrived, |form, arrived| form.child(arrived))
@@ -1637,6 +1696,20 @@ fn percent_decoded(text: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Whether a key is Undo (`Some(true)`) or Redo (`Some(false)`), as the web's `historyKey` reads one: ⌘Z and ⇧⌘Z,
+/// or Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y.
+fn history_key(event: &KeyDownEvent, cx: &App) -> Option<bool> {
+    let keys = &event.keystroke;
+    if !keys.modifiers.secondary(cx) || keys.modifiers.alt {
+        return None;
+    }
+    match keys.key.as_str() {
+        "z" => Some(!keys.modifiers.shift),
+        "y" if !cfg!(target_os = "macos") && !keys.modifiers.shift => Some(false),
+        _ => None,
+    }
 }
 
 /// Undo or Redo, as the composer's history has them: the words put back in the field, the caret where it was, and the
