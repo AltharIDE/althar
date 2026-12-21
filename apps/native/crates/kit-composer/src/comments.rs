@@ -16,7 +16,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::IconName,
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         HoverCard, IconButton, IconButtonSize, KeyValues, OpenWith, Placement, Pressable,
     },
@@ -148,9 +148,14 @@ impl CommentChip {
 }
 
 impl RenderOnce for CommentChip {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let comment = self.comment;
+        // `.chip:has(.open:active)`: the open button is made inside the hover card, where the chip's `:has()` doesn't
+        // see its press, so the button says it here and the chip scales by the module's own declaration, set inline.
+        // A press forced on a story's cell is known as the chip is made; the pointer's, the frame after it lands.
+        let held = window.use_keyed_state((id.clone(), "held"), cx, |_, _| false);
+        let pressed = self.forced.pressed || *held.read(cx);
         let open = {
             let (id, comment, name, forced, on_open) = (
                 id.clone(),
@@ -167,6 +172,7 @@ impl RenderOnce for CommentChip {
                     focus: opening.focus,
                     description: opening.description,
                     forced,
+                    held: held.clone(),
                     on_open,
                 };
                 (button.into_any_element(), true)
@@ -188,6 +194,12 @@ impl RenderOnce for CommentChip {
         el(&STYLES, "chip")
             .tag("span")
             .id(id.clone())
+            .when(pressed, |chip| {
+                chip.style("transform", "scale(var(--scale-press))")
+            })
+            // It moves by its own transform: named for the motion capture as the web names it, by its class.
+            .on(div().id((id.clone(), "chip")))
+            .finish(|chip| chip.part("chip").into_any_element())
             .element(
                 HoverCard::new(
                     (id.clone(), "card"),
@@ -211,6 +223,8 @@ struct ChipButton {
     focus: gpui_kit::FocusHandle,
     description: Option<SharedString>,
     forced: althar_kit::forced::Forced,
+    /// Whether it is held down, for its chip.
+    held: gpui_kit::Entity<bool>,
     on_open: Option<On>,
 }
 
@@ -227,6 +241,10 @@ impl RenderOnce for ChipButton {
             ..Pressable::new(self.id.clone(), self.name, self.forced)
         }
         .build(window, cx);
+        if *self.held.read(cx) != pointer.held {
+            self.held.update(cx, |held, _| *held = pointer.held);
+            window.refresh();
+        }
         let comment = self.comment;
         let thumb = el(&STYLES, "thumb")
             .tag("span")
