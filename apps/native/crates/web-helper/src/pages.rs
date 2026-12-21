@@ -1,0 +1,254 @@
+//! The helper's pages, each a windowless CEF browser, all on CEF's UI thread: what the window's lines do to them.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use althar_web::frames::Frames;
+use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
+use cef::*;
+
+use crate::cef_page::{self, Shared, View};
+use crate::say;
+
+/// A page as the UI thread holds it.
+struct Page {
+    browser: Browser,
+    shared: Arc<Shared>,
+    /// Held while the page lives: its DevTools messages come back through it.
+    _devtools: Option<Registration>,
+}
+
+thread_local! {
+    static PAGES: RefCell<HashMap<PageId, Page>> = RefCell::new(HashMap::new());
+    static QUITTING: Cell<bool> = const { Cell::new(false) };
+}
+
+static CACHE: OnceLock<PathBuf> = OnceLock::new();
+
+/// The root every profile goes under, as CEF was started with it.
+pub fn set_cache(cache: PathBuf) {
+    let _ = CACHE.set(cache);
+}
+
+wrap_task! {
+    struct Run {
+        message: ToHelper,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            handle(self.message.clone());
+        }
+    }
+}
+
+/// Hands a line of the window's to CEF's UI thread.
+pub fn post(message: ToHelper) {
+    let mut task = Run::new(message);
+    post_task(ThreadId::UI, Some(&mut task));
+}
+
+/// A page closed: forget it, and end the helper if it was told to and this was the last.
+pub fn closed(page: PageId) {
+    let left = PAGES.with(|pages| {
+        let mut pages = pages.borrow_mut();
+        if let Some(gone) = pages.remove(&page) {
+            crate::schemes::page_is(gone.browser.identifier(), None);
+        }
+        pages.len()
+    });
+    say(&FromHelper::Closed { page });
+    if left == 0 && QUITTING.with(Cell::get) {
+        quit_message_loop();
+    }
+}
+
+/// Acts on a page, if it is open. The page is taken out of the table first: what CEF does with it may call back into
+/// the table at once (closing a page tells `on_before_close` before `close_browser` returns).
+fn with_page(page: PageId, act: impl FnOnce(&Browser, &Arc<Shared>)) {
+    let found = PAGES.with(|pages| pages.borrow().get(&page).map(|found| (found.browser.clone(), found.shared.clone())));
+    if let Some((browser, shared)) = found {
+        act(&browser, &shared);
+    }
+}
+
+fn host(page: PageId, act: impl FnOnce(&BrowserHost)) {
+    with_page(page, |browser, _| {
+        if let Some(host) = browser.host() {
+            act(&host);
+        }
+    });
+}
+
+fn text(value: &str) -> CefString {
+    CefString::from(value)
+}
+
+/// Where a page's cookies and storage go: a profile folder under the cache root, or nowhere (kept in memory) for one
+/// that keeps nothing.
+fn context_for(purpose: Purpose, profile: Option<&str>) -> Option<RequestContext> {
+    let cache_path = match (purpose, profile, CACHE.get()) {
+        (Purpose::Beside, Some(profile), Some(root)) => {
+            let path = Path::new(profile);
+            // CEF keeps a profile only under its root; anything else is kept in memory.
+            path.starts_with(root).then(|| CefString::from(path.to_string_lossy().as_ref()))
+        }
+        _ => None,
+    };
+    let settings = RequestContextSettings {
+        cache_path: cache_path.unwrap_or_default(),
+        persist_session_cookies: 1,
+        ..Default::default()
+    };
+    request_context_create_context(Some(&settings), None)
+}
+
+fn handle(message: ToHelper) {
+    match message {
+        ToHelper::Open { page, url, width, height, scale, purpose, frames, profile, listening, allowed } => {
+            if QUITTING.with(Cell::get) || PAGES.with(|pages| pages.borrow().contains_key(&page)) {
+                return;
+            }
+            let frames = match Frames::open(Path::new(&frames)) {
+                Ok(frames) => frames,
+                Err(why) => {
+                    say(&FromHelper::Crashed { page, why: format!("its frames can't be opened: {why}") });
+                    return;
+                }
+            };
+            let shared = Arc::new(Shared {
+                page,
+                purpose,
+                listening,
+                allowed,
+                view: Mutex::new(View { width, height, scale, frames: Some(frames), slot: 0 }),
+            });
+            let mut client = cef_page::client(shared.clone());
+            let window = WindowInfo {
+                windowless_rendering_enabled: 1,
+                runtime_style: RuntimeStyle::ALLOY,
+                ..Default::default()
+            };
+            let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
+            let mut context = context_for(purpose, profile.as_deref());
+            let Some(browser) = browser_host_create_browser_sync(
+                Some(&window),
+                Some(&mut client),
+                Some(&text(&url)),
+                Some(&settings),
+                None,
+                context.as_mut(),
+            ) else {
+                say(&FromHelper::Crashed { page, why: "CEF didn't make the page".into() });
+                return;
+            };
+            let devtools = browser.host().and_then(|host| {
+                let mut observer = cef_page::devtools_observer(page);
+                host.add_dev_tools_message_observer(Some(&mut observer))
+            });
+            crate::schemes::page_is(browser.identifier(), Some(page));
+            PAGES.with(|pages| {
+                pages.borrow_mut().insert(page, Page { browser, shared, _devtools: devtools });
+            });
+        }
+        ToHelper::Resize { page, width, height, scale, frames } => {
+            with_page(page, |browser, shared| {
+                {
+                    let mut view = shared.view.lock().unwrap_or_else(|poison| poison.into_inner());
+                    let scale_changed = (view.scale - scale).abs() > f32::EPSILON;
+                    view.width = width;
+                    view.height = height;
+                    view.scale = scale;
+                    if let Some(frames) = frames.and_then(|path| Frames::open(Path::new(&path)).ok()) {
+                        view.frames = Some(frames);
+                    }
+                    drop(view);
+                    if let Some(host) = browser.host() {
+                        if scale_changed {
+                            host.notify_screen_info_changed();
+                        }
+                        host.was_resized();
+                    }
+                }
+            });
+        }
+        ToHelper::Navigate { page, url } => with_page(page, |browser, _| {
+            if let Some(frame) = browser.main_frame() {
+                frame.load_url(Some(&text(&url)));
+            }
+        }),
+        ToHelper::Move { page, to } => with_page(page, |browser, _| match to.as_str() {
+            "back" => browser.go_back(),
+            "forward" => browser.go_forward(),
+            "reload" => browser.reload(),
+            "stop" => browser.stop_load(),
+            _ => {}
+        }),
+        ToHelper::Mouse { page, kind, x, y, button, clicks, modifiers } => host(page, |host| {
+            let event = MouseEvent { x: x.round() as i32, y: y.round() as i32, modifiers };
+            match kind {
+                MouseKind::Move => host.send_mouse_move_event(Some(&event), 0),
+                MouseKind::Leave => host.send_mouse_move_event(Some(&event), 1),
+                MouseKind::Down | MouseKind::Up => {
+                    let button = match button.unwrap_or(Button::Left) {
+                        Button::Left => MouseButtonType::LEFT,
+                        Button::Middle => MouseButtonType::MIDDLE,
+                        Button::Right => MouseButtonType::RIGHT,
+                    };
+                    let up = i32::from(kind == MouseKind::Up);
+                    host.send_mouse_click_event(Some(&event), button, up, clicks.clamp(1, 3) as i32);
+                }
+            }
+        }),
+        ToHelper::Wheel { page, x, y, dx, dy, modifiers } => host(page, |host| {
+            let event = MouseEvent { x: x.round() as i32, y: y.round() as i32, modifiers };
+            host.send_mouse_wheel_event(Some(&event), dx.round() as i32, dy.round() as i32);
+        }),
+        ToHelper::Key { page, kind, key_code, native, character, modifiers } => host(page, |host| {
+            let unit = character.map(|c| {
+                let mut units = [0u16; 2];
+                c.encode_utf16(&mut units);
+                units[0]
+            });
+            let event = KeyEvent {
+                type_: match kind {
+                    KeyKind::Down => KeyEventType::RAWKEYDOWN,
+                    KeyKind::Up => KeyEventType::KEYUP,
+                    KeyKind::Char => KeyEventType::CHAR,
+                },
+                modifiers,
+                windows_key_code: if kind == KeyKind::Char { i32::from(unit.unwrap_or(0)) } else { key_code },
+                native_key_code: native,
+                character: unit.unwrap_or(0),
+                unmodified_character: unit.unwrap_or(0),
+                ..Default::default()
+            };
+            host.send_key_event(Some(&event));
+        }),
+        ToHelper::Text { page, text: words } => host(page, |host| {
+            host.ime_commit_text(Some(&text(&words)), None, 0);
+        }),
+        ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
+        ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),
+        ToHelper::Devtools { page, message } => host(page, |host| {
+            host.send_dev_tools_message(Some(message.as_bytes()));
+        }),
+        ToHelper::Respond { request, status, headers, body } => {
+            crate::schemes::respond(request, status, headers, body);
+        }
+        ToHelper::Close { page } => host(page, |host| host.close_browser(1)),
+        ToHelper::Quit => {
+            QUITTING.with(|quitting| quitting.set(true));
+            let hosts: Vec<BrowserHost> =
+                PAGES.with(|pages| pages.borrow().values().filter_map(|page| page.browser.host()).collect());
+            if hosts.is_empty() {
+                quit_message_loop();
+            }
+            for host in hosts {
+                host.close_browser(1);
+            }
+        }
+    }
+}

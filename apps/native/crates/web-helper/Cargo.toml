@@ -14,4 +14,9 @@ path = "src/main.rs"
 [dependencies]
 althar-web = { path = "../web" }
 cef = { version = "=158.1.1", default-features = false }
+base64 = "=0.22.1"
 serde_json.workspace = true
+
+[dev-dependencies]
+base64 = "=0.22.1"
+tempfile = "=3.27.0"

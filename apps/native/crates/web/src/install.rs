@@ -271,7 +271,7 @@ impl Installer {
     /// its resources beside its library), then throws the archive away.
     fn unpack(&self, archive: &Path) -> Result<PathBuf, Why> {
         let dir = self.dir();
-        let unpacking = dir.with_extension("unpacking");
+        let unpacking = dir.with_file_name(format!("cef-{}-{}.unpacking", short_version(), self.pin.platform));
         let _ = fs::remove_dir_all(&unpacking);
         fs::create_dir_all(&unpacking).map_err(disk)?;
         let file = File::open(archive).map_err(disk)?;
