@@ -364,6 +364,8 @@ fn preview(
         })
         // `className={s.preview}`, `OPEN_DELAY` and `CLOSE_DELAY`, and `onCloseAutoFocus`: back to the count only where
         // the keyboard asked for it.
+        // `<P.Anchor>`: the count is where the preview stands, and a press of it is the count's own (`onYours`).
+        .anchor_only(true)
         .part("preview")
         .hover_delays(Duration::from_millis(180), Duration::from_millis(160))
         .return_focus(move |_| by_keyboard.replace(false))
@@ -558,6 +560,75 @@ mod tests {
 
     fn has(cx: &mut gpui_kit::VisualTestContext, role: Role) -> bool {
         harness::nodes(cx).iter().any(|n| n.node.role() == role)
+    }
+
+    /// The count, as the pointer finds it.
+    fn count(cx: &mut gpui_kit::VisualTestContext) -> gpui_kit::Point<gpui_kit::Pixels> {
+        let count = harness::nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::Button)
+            .expect("the count is a button");
+        harness::middle(&count)
+    }
+
+    /// Opens once the pointer rests on the count, after its own 180 ms, leaving the focus where it was.
+    #[test]
+    fn opens_once_the_pointer_rests_on_the_count() {
+        let opened = Opened::default();
+        let mut app = harness::app();
+        let cx = harness::open(
+            &mut app,
+            shown(props(0, 3), Some(Rc::new(Cell::new(0))), needs(&opened)),
+        );
+        let at = count(cx);
+        crate::chrome_button::harness::hover(at, cx);
+        harness::after(Duration::from_millis(170), cx);
+        assert!(!has(cx, Role::List));
+        harness::after(Duration::from_millis(10), cx);
+        harness::after(tokens::ENTER, cx);
+        assert!(has(cx, Role::List));
+        // Pointed at, it opened beside what has focus: nothing in it took it.
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    }
+
+    /// Stays while the pointer goes from the count onto it, or presses the count, and goes 160 ms after the pointer
+    /// leaves.
+    #[test]
+    fn stays_while_pointed_at_and_goes_once_the_pointer_leaves() {
+        let opened = Opened::default();
+        let yours = Rc::new(Cell::new(0));
+        let mut app = harness::app();
+        let cx = harness::open(
+            &mut app,
+            shown(props(0, 3), Some(yours.clone()), needs(&opened)),
+        );
+        let at = count(cx);
+        crate::chrome_button::harness::hover(at, cx);
+        harness::after(Duration::from_millis(180), cx);
+        harness::after(tokens::ENTER, cx);
+        let list = harness::nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::List)
+            .expect("the preview lists what needs you");
+        // Off the count, then onto the preview, within the 160 ms it lingers.
+        let away = gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.));
+        crate::chrome_button::harness::hover(away, cx);
+        crate::chrome_button::harness::hover(harness::middle(&list), cx);
+        harness::after(Duration::from_millis(500), cx);
+        assert!(has(cx, Role::List));
+        // Pressing the count is not pressing outside it.
+        harness::click(at, cx);
+        assert_eq!(yours.get(), 1);
+        assert!(has(cx, Role::List));
+        crate::chrome_button::harness::hover(
+            gpui_kit::point(gpui_kit::px(700.), gpui_kit::px(500.)),
+            cx,
+        );
+        harness::after(Duration::from_millis(150), cx);
+        assert!(has(cx, Role::List));
+        harness::after(Duration::from_millis(10), cx);
+        harness::after(tokens::EXIT, cx);
+        assert!(!has(cx, Role::List));
     }
 
     /// It is words, not a way in, without somewhere to go.
