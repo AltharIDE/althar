@@ -812,6 +812,29 @@ mod tests {
         assert_eq!(css.shrink, Some(0.));
     }
 
+    #[test]
+    fn an_element_with_a_class_has_the_attribute() {
+        static MARKDOWN: Module = Module::new("thread/Markdown/Markdown.module.css");
+        static TABLE: Module = Module::new("thread/Table/Table.module.css");
+        let media = light();
+        let padding = |classed: bool| {
+            let mut tree = Tree::default();
+            let root = tree.add(None, root());
+            let (_, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+            let md = tree.add(Some(root), node("div", &MARKDOWN, &["md"]));
+            let table = match classed {
+                true => node("table", &TABLE, &["table"]),
+                false => Node::new("table"),
+            };
+            let table = tree.add(Some(md), table);
+            let cell = tree.add(Some(table), Node::new("td"));
+            resolve(&tree, cell, None, &vars, &media, false).0.padding[0]
+        };
+        // `.md table:not([class]) td` is a bare table's, not the kit's
+        assert_eq!(padding(false), Some(Len::Px(8.)));
+        assert_ne!(padding(true), Some(Len::Px(8.)));
+    }
+
     /// A tree of the root and a line of elements, each under the last; each one's style and what it leaves below.
     fn line_of(elements: Vec<Node>, media: &Media) -> Vec<(Rc<Css>, Vars)> {
         let mut tree = Tree::default();
