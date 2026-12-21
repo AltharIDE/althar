@@ -7,14 +7,15 @@ use althar_kit_setup::Said;
 
 use crate::tree::{Props, Registry};
 
+mod preferences;
 mod setting_parts;
+mod settings_layout;
 mod settings_nav;
 
 #[cfg(feature = "wip-a")]
 pub mod charter;
 pub mod repository_files;
 pub mod repository_map;
-#[cfg(feature = "wip-b")]
 pub mod repository_pick;
 pub mod setup_timeline;
 pub mod upstream_offer;
@@ -28,8 +29,9 @@ pub fn register(registry: &mut Registry) {
     #[cfg(feature = "wip-a")]
     charter::register(registry);
     setup_timeline::register(registry);
-    #[cfg(feature = "wip-b")]
     repository_pick::register(registry);
+    settings_layout::register(registry);
+    preferences::register(registry);
 }
 
 /// A `ReactNode` prop as a part takes one that is most often words: its words where it is only words (a string, a

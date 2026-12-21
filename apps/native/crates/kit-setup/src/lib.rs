@@ -8,8 +8,10 @@
 pub mod charter;
 pub mod repository_files;
 pub mod repository_map;
-#[cfg(feature = "wip-b")]
 pub mod repository_pick;
+#[cfg(test)]
+mod harness;
+mod preferences;
 mod said;
 mod setting_parts;
 mod settings_layout;
@@ -17,6 +19,7 @@ mod settings_nav;
 pub mod setup_timeline;
 pub mod upstream_offer;
 
+pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};
 pub use said::Said;
 pub use setting_parts::{
     CutNote, InSettingsPage, PARTS, SettingDrill, SettingFigure, SettingFigures,
