@@ -70,6 +70,32 @@ pub fn may_draw(address: &str, allowed: &[String]) -> bool {
     }
 }
 
+/// Where a navigation of a canvas's page goes (`canvasNavigation`, `main/canvases/views.ts`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steer {
+    /// On: within the version the view was opened at.
+    Go,
+    /// Out, to the person's browser: an HTTP page.
+    Outside,
+    /// Nowhere.
+    Refuse,
+}
+
+/// Steers a canvas page's navigation to `address`: on where it is under one of `within` (the version's own address,
+/// `althar-canvas://<host>/v<n>/`), out where it is an HTTP page, else nowhere.
+pub fn steer_canvas(address: &str, within: &[String]) -> Steer {
+    if within
+        .iter()
+        .any(|prefix| address.starts_with(prefix.as_str()))
+    {
+        return Steer::Go;
+    }
+    match Url::parse(address) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => Steer::Outside,
+        _ => Steer::Refuse,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +121,32 @@ mod tests {
         assert!(!reaches_althar("https://example.com:4100/", &listening));
         assert!(!reaches_althar("althar-canvas://c1/v1/", &listening));
         assert!(!reaches_althar("not an address", &listening));
+    }
+
+    // Ported from apps/desktop/tests/main/canvases/canvases.test.ts, "canvasNavigation".
+    #[test]
+    fn a_canvas_goes_on_within_its_version_out_to_the_web_and_nowhere_else() {
+        let within = vec!["althar-canvas://c1/v3/".to_owned()];
+        assert_eq!(
+            steer_canvas("althar-canvas://c1/v3/page.html", &within),
+            Steer::Go
+        );
+        assert_eq!(
+            steer_canvas("althar-canvas://c1/v2/", &within),
+            Steer::Refuse,
+            "another version"
+        );
+        assert_eq!(
+            steer_canvas("althar-canvas://c2/v3/", &within),
+            Steer::Refuse,
+            "another canvas"
+        );
+        assert_eq!(
+            steer_canvas("https://example.com/", &within),
+            Steer::Outside
+        );
+        assert_eq!(steer_canvas("file:///etc/passwd", &within), Steer::Refuse);
+        assert_eq!(steer_canvas("javascript:alert(1)", &within), Steer::Refuse);
     }
 
     #[test]

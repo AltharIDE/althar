@@ -875,6 +875,36 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
         missing["result"]["value"], 404,
         "anything not in the manifest is a 404"
     );
+    // Its navigations are steered as canvasNavigation steers them: another version nowhere, the web to the browser.
+    let go = |to: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": format!("location.href = {}", json!(to)) }),
+                WAIT,
+            )
+            .unwrap();
+    };
+    go("althar-canvas://cnv_0123456789abcdef0123456789abcdef/v2/");
+    wait_for(
+        &events,
+        "another version refused",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains("/v2/")),
+    );
+    go("https://example.com/elsewhere");
+    wait_for(
+        &events,
+        "the web sent to the browser",
+        |event| matches!(event, PageEvent::Said(FromHelper::Popup { url, .. }) if url == "https://example.com/elsewhere"),
+    );
+    let still = devtools
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "location.pathname", "returnByValue": true }),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(still["result"]["value"], "/v3/", "still at its version");
     let pdf = devtools
         .call("Page.printToPDF", print_to_pdf_params(false), WAIT)
         .unwrap();

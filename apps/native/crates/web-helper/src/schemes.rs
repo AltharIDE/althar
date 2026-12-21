@@ -228,6 +228,35 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        fn on_before_browse(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+            _user_gesture: ::std::os::raw::c_int,
+            _is_redirect: ::std::os::raw::c_int,
+        ) -> ::std::os::raw::c_int {
+            // A canvas's page goes on within its version alone (`canvasNavigation`): an HTTP page goes to the person's
+            // browser instead, through the window; anything else nowhere. 1 cancels.
+            let main = frame.map(|frame| frame.is_main() != 0).unwrap_or(true);
+            if self.shared.purpose != Purpose::Canvas || self.shared.allowed.is_empty() || !main {
+                return 0;
+            }
+            let Some(request) = request else { return 0 };
+            let url = CefString::from(&request.url()).to_string();
+            match rules::steer_canvas(&url, &self.shared.allowed) {
+                rules::Steer::Go => 0,
+                rules::Steer::Outside => {
+                    say(&FromHelper::Popup { page: self.shared.page, url });
+                    1
+                }
+                rules::Steer::Refuse => {
+                    say(&FromHelper::Refused { page: self.shared.page, url, why: "a canvas stays within its own version".into() });
+                    1
+                }
+            }
+        }
+
         fn resource_request_handler(
             &self,
             _browser: Option<&mut Browser>,
