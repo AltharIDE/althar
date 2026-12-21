@@ -501,6 +501,7 @@ impl Css {
             "grid-auto-flow" => extra.flow_column = None,
             "grid-column" => extra.column = None,
             "grid-row" => extra.row = None,
+            "grid-area" => (extra.row, extra.column) = (None, None),
             "container-type" => extra.container = None,
             "container-name" => extra.container_name = None,
             "container" => (extra.container, extra.container_name) = (None, None),
