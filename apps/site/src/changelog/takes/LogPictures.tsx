@@ -1353,7 +1353,7 @@ function Design() {
  */
 const THROUGH: Timeline = { beats: [0, 1500, 3000, 4500, 6000, 7500, 11500], loop: 12300, rest: 5 }
 
-type Mark = 'live' | 'held' | 'ok'
+type Mark = 'live' | 'held' | 'found' | 'ok'
 interface Step {
   at: number
   mark: Mark
@@ -1434,32 +1434,139 @@ function Steady() {
   )
 }
 
-/* ---- 0.13.0: an automation runs when a pull request opens ---- */
+/* ---- 0.13.0: automations, supercharged: events come in, and each starts its automation ---- */
 
-const PULL_REQUEST_OPENS: Timeline = { beats: [0, 1700, 3600, 5700], loop: 9200, rest: 3 }
-const AUTOMATION_RUN = ['Watching', 'Pull request opened', 'Running', 'Done'] as const
+/*
+ * The beats: three automations watch; a pull request opens and the review
+ * starts; main fails its checks and the fix starts; a bug is filed and triage
+ * starts, as the review lands its findings; new commits come to the pull
+ * request and it is reviewed again, as main goes green; the bug is triaged;
+ * the pull request has nothing left. Then it holds, and clears.
+ */
+const EVENTFUL: Timeline = { beats: [0, 1100, 2700, 4300, 5900, 7500, 8900, 13400], loop: 14200, rest: 6 }
+
+/** What comes in, by the beat it lands on, and the automation it starts. */
+const EVENTS = [
+  { at: 1, to: 0, icon: 'pr', what: '#412 opened', more: 'Add partner refund limits' },
+  { at: 2, to: 1, icon: 'problem', what: 'main failed its checks', more: 'ci / test at 8c1e2d0' },
+  { at: 3, to: 2, icon: 'issues', what: 'ALT-88 labelled bug', more: 'Refund webhook fires twice' },
+  { at: 4, to: 0, icon: 'commit', what: '3 new commits on #412', more: 'Since its review at a41f9c2' },
+] as const
+
+/** The automations, each with what starts it and its run's line, beat by beat. */
+const WATCHERS: readonly { name: string; when: string; steps: readonly Step[] }[] = [
+  {
+    name: 'Review each pull request',
+    when: 'On new pull requests and commits',
+    steps: [
+      { at: 0, mark: 'held', text: 'Watching' },
+      { at: 1, mark: 'live', text: 'Reviewing #412' },
+      { at: 3, mark: 'found', text: '2 findings on #412' },
+      { at: 4, mark: 'live', text: 'Reviewing what changed' },
+      { at: 6, mark: 'ok', text: 'Nothing left to change' },
+    ],
+  },
+  {
+    name: 'Get main green again',
+    when: 'When main fails its checks',
+    steps: [
+      { at: 0, mark: 'held', text: 'Watching' },
+      { at: 2, mark: 'live', text: 'Finding why ci / test fails' },
+      { at: 4, mark: 'ok', text: 'Fixed in #415' },
+    ],
+  },
+  {
+    name: 'Triage new bugs',
+    when: 'When an issue is labelled bug',
+    steps: [
+      { at: 0, mark: 'held', text: 'Watching' },
+      { at: 3, mark: 'live', text: 'Triaging ALT-88' },
+      { at: 5, mark: 'ok', text: 'P2, to Payments' },
+    ],
+  },
+]
+
+/** The wires, from where the newest event lands to each automation, in tenths of an em. */
+const WIRES = ['M0 38 C30 38 20 44 50 44', 'M0 38 C30 38 20 94 50 94', 'M0 38 C30 38 20 144 50 144'] as const
 
 function EventAutomations() {
   const ref = useRef<HTMLDivElement>(null)
-  const beat = useBeat(ref, PULL_REQUEST_OPENS)
-
+  const beat = useBeat(ref, EVENTFUL)
+  const out = beat === EVENTFUL.beats.length - 1
+  const came = out ? EVENTS.length : EVENTS.filter((event) => event.at <= beat).length
+  const landing = EVENTS.find((event) => event.at === beat)
   return (
-    <Frame label="The review automation watches for new pull requests, starts a run when one opens, and finishes the review" w={48} n={29}>
+    <Frame
+      label="Automations, supercharged: events come in from the code host and tracker, and each starts its automation. A pull request opens and its review starts; main fails its checks and a fix starts; a bug is labelled and triage starts; new commits on the pull request start a second review. Main is fixed in #415, the bug goes to Payments as P2, and the pull request has nothing left to change."
+      w={64}
+      n={30}
+    >
       <div ref={ref} className={p.win}>
         <Bar>
-          <Tab name="Tally" ink="#2f6f7a" on />
+          <Tabs />
         </Bar>
-        <div className={p.stList} data-out={false}>
-          <div className={p.stTask}>
-            <b>Review new pull requests</b>
-            <span>When a pull request opens</span>
-          </div>
-          <div className={p.stTask}>
-            <b>Latest run</b>
-            <span key={beat} className={p.stLine} data-mark={beat === 3 ? 'ok' : 'live'}>
-              <i />
-              {AUTOMATION_RUN[beat]}
+        <div className={p.auBody} data-out={out}>
+          <div className={p.auFeed}>
+            <span className={p.auHead}>
+              <span>Events</span>
             </span>
+            <div className={p.auSlots}>
+              {EVENTS.map((event, i) => {
+                const slot = event.at <= beat || out ? came - 1 - i : -1
+                return (
+                  <div
+                    key={event.what}
+                    className={p.auEvent}
+                    data-slot={slot}
+                    data-new={event === landing}
+                    style={{ '--slot': slot } as CSSProperties}
+                  >
+                    <Icon name={event.icon} size={14} />
+                    <span>
+                      <b>{event.what}</b>
+                      <span>{event.more}</span>
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          <svg className={p.auWires} viewBox="0 0 50 166" aria-hidden="true">
+            {WIRES.map((d, i) => {
+              const live = WATCHERS[i]!.steps.findLast((step) => step.at <= beat)?.mark === 'live' && !out
+              return (
+                <g key={d}>
+                  <path d={d} className={p.auWire} data-live={live} />
+                  {landing?.to === i && <path key={beat} d={d} pathLength={100} className={p.auPulse} />}
+                  <circle cx={50} cy={d.split(' ').at(-1)} r={1.6} className={p.auEnd} data-live={live} />
+                </g>
+              )
+            })}
+            <circle cx={0} cy={38} r={2} className={p.auEnd} data-live={landing !== undefined} />
+          </svg>
+          <div className={p.auCards}>
+            <span className={p.auHead}>
+              <span>Automations · on events</span>
+            </span>
+            {WATCHERS.map((watcher, i) => {
+              const step = watcher.steps.findLast((one) => one.at <= beat) ?? watcher.steps[0]!
+              return (
+                <div key={watcher.name} className={p.auCard}>
+                  {landing?.to === i && <i key={beat} className={p.auHit} />}
+                  <span className={p.auName}>
+                    <Icon name="automation" size={14} />
+                    <span>
+                      <b>{watcher.name}</b>
+                      <span>{watcher.when}</span>
+                    </span>
+                  </span>
+                  <span key={step.text} className={p.stLine} data-mark={step.mark}>
+                    <i />
+                    {step.text}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </div>
       </div>

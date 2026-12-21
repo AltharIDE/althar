@@ -45,10 +45,10 @@ export interface Highlight {
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
   '0.13.0': [
     {
-      title: 'A pull request opens. A review starts.',
-      why: 'Review a pull request when it opens, investigate a failing default branch, or triage a new issue when it arrives.',
+      title: 'Automations, supercharged',
+      why: 'An automation no longer waits for a time of day. A pull request opens, new commits land, main goes red, a bug is filed: sixteen events on your code host and tracker each start one, and it gets to work before you’ve looked.',
       picture: 'eventAutomations',
-      covers: [0],
+      covers: [0, 1, 6],
     },
   ],
   // A quieter release: its headline is the polish, and it stands for no one line.
