@@ -526,8 +526,12 @@ fn file(
                     };
                     let looped = row.looped.unwrap_or_default();
                     // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
+                    // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
+                    // the part it is in (a panel's entrance) isn't its move.
                     let (scale, opacity) = (
-                        looped.scale.unwrap_or(scale),
+                        looped
+                            .scale
+                            .unwrap_or(if looped.pseudo { 1. } else { scale }),
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
                     // A loop's own move is its keyframes' too, from where its round starts: where the web has it
@@ -537,6 +541,7 @@ fn file(
                             across * f32::from(row.bounds.size.width),
                             down * f32::from(row.bounds.size.height),
                         ),
+                        None if looped.pseudo => (0., 0.),
                         None => (here.0 - there.0, here.1 - there.1),
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
@@ -901,11 +906,21 @@ mod tests {
             parents: Default::default(),
             names: Default::default(),
             steps: Default::default(),
-            runs: Default::default(),
+            // The row that slides changed frame after frame; the others at once.
+            runs: [(slid.clone(), (std::time::Duration::from_millis(33), true))]
+                .into_iter()
+                .collect(),
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));
         assert!(moves_itself(&recorder, &slid));
+        // A row the layout puts elsewhere at once, with nothing recorded growing before it (a panel no part names
+        // opened above it), didn't move of itself either.
+        let put = Recorder {
+            runs: Default::default(),
+            ..recorder
+        };
+        assert!(!moves_itself(&put, &slid));
     }
 
     /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
