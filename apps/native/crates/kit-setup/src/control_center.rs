@@ -243,7 +243,16 @@ impl ParentElement for ControlGrid {
 
 impl RenderOnce for ControlGrid {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut grid = el(&STYLES, "grid").style("--columns", self.columns.to_string());
+        // The module's own `grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr))` isn't read by the kit's
+        // CSS yet (a `var()` with a fallback inside `repeat()`), which leaves the grid one column: the same columns
+        // are said here, on the element. Being its own style, it also stands over a consumer's narrower columns in
+        // a container query (the tools' tiles under 560px), until the engine reads the module's.
+        let mut grid = el(&STYLES, "grid")
+            .style("--columns", self.columns.to_string())
+            .style(
+                "grid-template-columns",
+                format!("repeat({}, minmax(0, 1fr))", self.columns),
+            );
         for (module, class) in self.classes {
             grid = grid.class(module, class);
         }
@@ -908,10 +917,15 @@ impl RenderOnce for ControlDetail {
         let mut detail = el(&STYLES, "detail").refine(&self.style).child(
             el(&STYLES, "detailHead")
                 .tag("header")
-                // A `<header>` outside any section or article: a banner, as Chromium's tree has it.
-                .on(gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
-                    .role(Role::Banner))
-                .observed()
+                // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a settings
+                // page it is inside the page's section, and isn't one.
+                .when(!crate::setting_parts::in_settings_page(), |head| {
+                    head.on(
+                        gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
+                            .role(Role::Banner),
+                    )
+                    .observed()
+                })
                 .child(el(&STYLES, "back").styling(back))
                 .child(el(&STYLES, "detailTitle").styling(Heading::new(
                     sub(&id, "title"),

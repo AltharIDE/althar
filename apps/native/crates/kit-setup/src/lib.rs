@@ -12,17 +12,17 @@ mod agent_tabs;
 mod agents_away;
 mod app_version;
 pub mod charter;
+pub mod cloud;
 mod co_author;
+#[cfg(feature = "wip-b")]
+pub mod computers;
 mod connect_card;
 mod connections;
 pub mod control_center;
 mod conventions;
+pub mod edge_mini;
 mod empty_state;
 mod first_connections;
-pub mod cloud;
-#[cfg(feature = "wip-b")]
-pub mod computers;
-pub mod edge_mini;
 #[cfg(test)]
 mod harness;
 mod instructions;
@@ -39,9 +39,9 @@ pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
-mod runtimes;
 #[cfg(feature = "wip-a")]
 pub mod runnables;
+mod runtimes;
 mod said;
 mod setting_parts;
 mod settings_layout;
@@ -52,9 +52,9 @@ mod skills;
 mod storage;
 pub mod task_folder_place;
 pub mod task_folders;
+pub mod task_previews;
 pub mod tool_tiles;
 mod tracker_binding;
-pub mod task_previews;
 pub mod upstream_offer;
 
 pub use about_althar::{AboutHeader, HelpImprove};

@@ -251,22 +251,31 @@ impl RenderOnce for SkillTiles {
             );
             match &skill.failed {
                 Some(failed) => {
-                    tile = tile.line(TileLine::new(
-                        Some(TileTone::Failed),
-                        if failed.loads == Some(true) {
-                            t.front_ignored
-                        } else {
-                            t.didnt_load
-                        },
-                    ));
+                    let words = if failed.loads == Some(true) {
+                        t.front_ignored
+                    } else {
+                        t.didnt_load
+                    };
+                    tile = tile
+                        .opens_name(format!("{} {words}", skill.name))
+                        .line(TileLine::new(Some(TileTone::Failed), words));
                 }
                 None if skill.update => {
-                    tile = tile.line(TileLine::new(Some(TileTone::Yours), t.update_ready));
+                    tile = tile
+                        .opens_name(format!(
+                            "{} {} , {}",
+                            skill.name,
+                            t.update_ready,
+                            words().kit.setup.control_line.yours
+                        ))
+                        .line(TileLine::new(Some(TileTone::Yours), t.update_ready));
                 }
                 None => {
                     let line = reach_of(skill, &self.projects, tw);
                     if !line.is_empty() {
-                        tile = tile.line(SharedString::from(line));
+                        tile = tile
+                            .opens_name(format!("{} {line}", skill.name))
+                            .line(SharedString::from(line));
                     }
                 }
             }
