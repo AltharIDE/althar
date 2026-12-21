@@ -188,6 +188,7 @@ impl RenderOnce for DisclosureTrigger {
             disclosure.toggle.clone(),
         );
         Trigger::new(trigger, Rc::new(std::cell::Cell::new(None)))
+            .id((disclosure.id.clone(), "press"))
             .on_click(move |_, window, cx| click(window, cx))
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
@@ -211,23 +212,26 @@ impl RenderOnce for DisclosureTrigger {
 #[derive(Default)]
 struct FoldKept {
     height: Option<Pixels>,
-    /// Open or shut, and since when: never, for what was drawn so from the start.
-    since: Option<(bool, Option<Instant>)>,
+    /// Open or shut, and since when and from what opacity: never, for what was drawn so from the start.
+    since: Option<(bool, Option<(Instant, f32)>)>,
 }
 
-/// The inner's opacity `elapsed` after it opened or shut: in over `--enter` 60 ms late, out over `--exit`.
-fn faded(open: bool, elapsed: std::time::Duration) -> (f32, bool) {
-    let (delay, duration) = match open {
-        true => (std::time::Duration::from_millis(60), tokens::ENTER),
-        false => (std::time::Duration::ZERO, tokens::EXIT),
+/// The inner's opacity `elapsed` after it opened or shut at opacity `from`: in over `--enter` 60 ms late, out over
+/// `--exit`. Turned back part way, it goes on from where it was, over as much of its time as it has left to go, as a
+/// CSS transition reversed part way is shortened.
+fn faded(open: bool, elapsed: std::time::Duration, from: f32) -> (f32, bool) {
+    let (delay, duration, to) = match open {
+        true => (std::time::Duration::from_millis(60), tokens::ENTER, 1.),
+        false => (std::time::Duration::ZERO, tokens::EXIT, 0.),
     };
+    let duration = duration.mul_f32((to - from).abs());
     let run = elapsed.saturating_sub(delay);
     let done = run >= duration;
     let t = match done {
         true => 1.,
         false => tokens::EASE_OUT.sample(run.as_secs_f32() / duration.as_secs_f32()),
     };
-    (if open { t } else { 1. - t }, done)
+    (from + (to - from) * t, done)
 }
 
 /// Draws a fold of `children`, open as `open` says, its height and fade eased from where they were.
@@ -266,9 +270,22 @@ fn fold(
     };
     let since = match kept.read(cx).since {
         Some((was, since)) if was == open => since,
-        Some(_) => {
-            kept.update(cx, |kept, _| kept.since = Some((open, Some(now))));
-            Some(now)
+        Some((was, since)) => {
+            // From where the fade it turns back from had got to.
+            let from = match (reduced, since) {
+                (true, _) | (_, None) => {
+                    if was {
+                        1.
+                    } else {
+                        0.
+                    }
+                }
+                (false, Some((since, from))) => {
+                    faded(was, now.saturating_duration_since(since), from).0
+                }
+            };
+            kept.update(cx, |kept, _| kept.since = Some((open, Some((now, from)))));
+            Some((now, from))
         }
         None => {
             // First drawn as it is: nothing fades.
@@ -278,7 +295,7 @@ fn fold(
     };
     let (opacity, faded_done) = match (reduced, since) {
         (true, _) | (_, None) => (if open { 1. } else { 0. }, true),
-        (false, Some(since)) => faded(open, now.saturating_duration_since(since)),
+        (false, Some((since, from))) => faded(open, now.saturating_duration_since(since), from),
     };
     if !faded_done {
         window.request_animation_frame();
@@ -319,9 +336,11 @@ fn fold(
         });
     outer.style().refine(&style);
     match gone {
-        // Folded away: laid out but not drawn (`display: none`), so what it holds keeps its state, as the web keeps it
+        // Folded away: laid out but not drawn, so what it holds keeps its state and its width, as the web keeps it
         // mounted, and is out of the tab order and the accessibility tree, as the web's inert content is.
-        true => outer.child(inner.hidden()).into_any_element(),
+        true => outer
+            .child(Unpainted(inner.into_any_element()))
+            .into_any_element(),
         false => outer
             .child(moved(
                 inner,
@@ -332,6 +351,56 @@ fn fold(
                 },
             ))
             .into_any_element(),
+    }
+}
+
+/// What a fold holds once it has folded away: laid out, so its parts keep their state across frames and it is as wide
+/// as it was, and neither prepainted nor painted, so nothing of it is drawn, hit, focused or read.
+struct Unpainted(AnyElement);
+
+impl gpui_kit::Element for Unpainted {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui_kit::LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: gpui_kit::Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui_kit::GlobalElementId>,
+        _: Option<&gpui_kit::InspectorElementId>,
+        _: gpui_kit::Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
     }
 }
 
@@ -568,17 +637,28 @@ mod tests {
     #[test]
     fn content_fades_in_late_and_out_at_once() {
         // Opening, it waits 60 ms, then fades in over --enter.
-        assert_eq!(faded(true, Duration::from_millis(30)), (0., false));
-        let (partway, _) = faded(true, Duration::from_millis(60) + tokens::ENTER / 2);
+        assert_eq!(faded(true, Duration::from_millis(30), 0.), (0., false));
+        let (partway, _) = faded(true, Duration::from_millis(60) + tokens::ENTER / 2, 0.);
         assert!(0. < partway && partway < 1.);
         assert_eq!(
-            faded(true, Duration::from_millis(60) + tokens::ENTER),
+            faded(true, Duration::from_millis(60) + tokens::ENTER, 0.),
             (1., true)
         );
         // Shutting, it fades out over --exit straight away.
-        let (going, _) = faded(false, tokens::EXIT / 2);
+        let (going, _) = faded(false, tokens::EXIT / 2, 1.);
         assert!(0. < going && going < 1.);
-        assert_eq!(faded(false, tokens::EXIT), (0., true));
+        assert_eq!(faded(false, tokens::EXIT, 1.), (0., true));
+    }
+
+    /// Turned back part way, it goes on from where it had got to, and takes only the time left of its way.
+    #[test]
+    fn a_fade_turned_back_goes_on_from_where_it_was() {
+        assert_eq!(faded(false, Duration::ZERO, 0.4), (0.4, false));
+        let (going, _) = faded(false, tokens::EXIT.mul_f32(0.2), 0.4);
+        assert!(0. < going && going < 0.4);
+        assert_eq!(faded(false, tokens::EXIT.mul_f32(0.4), 0.4), (0., true));
+        // Opening again, it waits its 60 ms first, as a transition's delay isn't shortened.
+        assert_eq!(faded(true, Duration::from_millis(30), 0.4), (0.4, false));
     }
 }
 
@@ -619,8 +699,16 @@ mod kept {
         let button = node(accesskit::Role::Button, cx).expect("its trigger");
         click(button.bounds.center(), cx);
         after(Duration::from_secs(1), cx);
+        after(Duration::from_secs(1), cx);
+        assert_eq!(
+            node(accesskit::Role::Button, cx).and_then(|button| button.node.is_expanded()),
+            Some(false)
+        );
         assert!(node(accesskit::Role::TextInput, cx).is_none());
-        click(button.bounds.center(), cx);
+        // Still as wide as the field it holds.
+        let shut = node(accesskit::Role::Button, cx).expect("its trigger");
+        assert_eq!(shut.bounds, button.bounds);
+        click(shut.bounds.center(), cx);
         after(Duration::from_secs(1), cx);
         let field = node(accesskit::Role::TextInput, cx).expect("a field");
         assert_eq!(field.node.value(), Some("kept"));

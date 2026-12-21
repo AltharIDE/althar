@@ -12,6 +12,9 @@
     "tokens": "bun scripts/tokens.ts",
     "tokens:check": "bun scripts/tokens.ts --check",
     "tokens:golden": "bun scripts/tokensGolden.ts",
+    "css": "bun scripts/css.ts",
+    "css:check": "bun scripts/css.ts --check",
+    "css:golden": "bun scripts/cssGolden.ts",
     "words": "bun scripts/words.ts",
     "words:check": "bun scripts/words.ts --check",
     "contract": "bun scripts/contract.ts",
@@ -23,6 +26,7 @@
     "plays:check": "bun scripts/plays.ts --check",
     "capture": "bun conformance/web/capture.ts",
     "compare": "bun conformance/compare/compare.ts",
+    "ledger": "bun conformance/ledger/ledger.ts",
     "store-vectors": "bun scripts/storeVectors.ts"
   },
   "devDependencies": {

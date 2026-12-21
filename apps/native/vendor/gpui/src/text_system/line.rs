@@ -2,6 +2,7 @@ use crate::{
     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
     SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
     WrappedLineLayout, baseline_in_line, black, fill, point, px, size, underline_y_offset,
+    util::snap_to_pixel,
 };
 use derive_more::{Deref, DerefMut};
 use smallvec::SmallVec;
@@ -468,6 +469,50 @@ impl WrappedLine {
         self.layout.len()
     }
 
+    /// The advance of its widest row, without the spaces that end a row, which hang past
+    /// it in CSS (`white-space: normal`). Wider than the width it was wrapped at where a
+    /// word that can't break overflows it, as a text's min-content width is.
+    pub fn widest_row(&self) -> Pixels {
+        let layout = &self.layout.unwrapped_layout;
+        let glyphs: Vec<&crate::ShapedGlyph> = layout
+            .runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .collect();
+        let x_after = |ordinal: usize| {
+            glyphs
+                .get(ordinal + 1)
+                .map_or(layout.width, |glyph| glyph.position.x)
+        };
+        let mut row_starts: SmallVec<[usize; 4]> = SmallVec::new();
+        row_starts.push(0);
+        for boundary in &self.layout.wrap_boundaries {
+            let ordinal = layout.runs[..boundary.run_ix]
+                .iter()
+                .map(|run| run.glyphs.len())
+                .sum::<usize>()
+                + boundary.glyph_ix;
+            row_starts.push(ordinal);
+        }
+        let mut widest = Pixels::ZERO;
+        for (row, &start) in row_starts.iter().enumerate() {
+            let end = row_starts.get(row + 1).copied().unwrap_or(glyphs.len());
+            let Some(start_x) = glyphs.get(start).map(|glyph| glyph.position.x) else {
+                continue;
+            };
+            let last_ink = (start..end).rev().find(|&ordinal| {
+                !self.text[glyphs[ordinal].index..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_whitespace)
+            });
+            if let Some(last_ink) = last_ink {
+                widest = widest.max(x_after(last_ink) - start_x);
+            }
+        }
+        widest
+    }
+
     /// Paint this line of text to the window.
     pub fn paint(
         &self,
@@ -561,11 +606,26 @@ fn paint_line(
     ),
 ) -> Result<()> {
     window.paint_layer(|window| {
+        // Chromium draws a line's glyphs from its top rounded to a whole pixel, a half up
+        // (`TextFragmentPainter`, "Round the physical y-axis to ensure the actual text glyphs
+        // are drawn at a whole-pixel y-offset"), however fractional the line's box, and its
+        // baseline a whole number of pixels below that, from the ascent and descent of the font
+        // at the size the device draws it; its decorations sit the same way on every line.
+        let scale_factor = window.scale_factor();
+        let drawn_top = |top: Pixels| px(snap_to_pixel(top.0 * scale_factor) / scale_factor);
         let baseline_offset = point(
             px(0.),
-            baseline_in_line(line_height, layout.ascent, layout.descent),
+            baseline_in_line(
+                line_height * scale_factor,
+                layout.ascent * scale_factor,
+                layout.descent * scale_factor,
+            ) / scale_factor,
         );
-        let underline_y_offset = underline_y_offset(line_height, layout.ascent, layout.descent);
+        let underline_y_offset = underline_y_offset(
+            line_height * scale_factor,
+            layout.ascent * scale_factor,
+            layout.descent * scale_factor,
+        ) / scale_factor;
         let mut decoration_runs = decoration_runs.iter();
         let mut wraps = wrap_boundaries.iter().peekable();
         let mut run_end = 0;
@@ -582,8 +642,9 @@ fn paint_line(
                 layout,
                 wraps.peek(),
             ),
-            origin.y,
+            drawn_top(origin.y),
         );
+        let mut row_top = origin.y;
         // Each glyph is placed from an anchor, not by adding up the steps from the start of
         // the line: in f32 the sum drifts by whole pixels over thousands of glyphs.
         let mut anchor_x = glyph_origin.x;
@@ -648,7 +709,8 @@ fn paint_line(
                         layout,
                         wraps.peek(),
                     );
-                    glyph_origin.y += line_height;
+                    row_top += line_height;
+                    glyph_origin.y = drawn_top(row_top);
                     anchor_x = glyph_origin.x;
                     anchor_position = glyph.position.x;
                 }
@@ -1025,9 +1087,18 @@ fn keep_painted_rows(
         if printed.is_empty() {
             continue;
         }
+        // Its printed characters, from the first that isn't a space, as a browser measures a
+        // range of a text's words: a space before them, after an element on the same line,
+        // is that line's but not theirs.
+        let printed_start = start_byte + printed.len() - printed.trim_start().len();
+        let printed = printed.trim_start();
+        let first_x = (start..end)
+            .map(at)
+            .find(|(byte, _)| *byte >= printed_start)
+            .map_or(start_x, |(_, x)| x);
         // Where the glyph after its last character starts: its last character's advance and
         // spacing are the line's.
-        let printed_end = start_byte + printed.len();
+        let printed_end = printed_start + printed.len();
         let end_x = (start..end)
             .map(at)
             .find(|(byte, _)| *byte >= printed_end)
@@ -1041,20 +1112,20 @@ fn keep_painted_rows(
             &align,
             layout,
             wrap_boundaries.get(row).as_ref(),
-        ) + (start_x - row_x);
+        ) + (first_x - row_x);
         let mut run_end = 0;
         let color = decoration_runs
             .iter()
             .find(|run| {
                 run_end += run.len as usize;
-                start_byte < run_end
+                printed_start < run_end
             })
             .map_or(black(), |run| run.color);
         let line = crate::PaintedText {
             text: printed.to_owned().into(),
             bounds: Bounds::new(
                 point(left, origin.y + line_height * row as f32),
-                size(end_x - start_x, line_height),
+                size(end_x - first_x, line_height),
             ),
             baseline,
             ascent: layout.ascent,
@@ -1099,6 +1170,20 @@ mod tests {
         ShapedRun, Styled, TestAppContext, TextRun, Underline, canvas, font, hsla,
     };
     use std::rc::Rc;
+
+    /// Where a row's underline is drawn: from the row's top rounded to a device pixel, a half
+    /// up, as Chromium draws the text it decorates, at the offset the device's metrics give.
+    fn underline_y(
+        window: &Window,
+        top: Pixels,
+        line_height: Pixels,
+        ascent: Pixels,
+        descent: Pixels,
+    ) -> Pixels {
+        let scale = window.scale_factor();
+        px((top.0 * scale + 0.5).floor() / scale)
+            + underline_y_offset(line_height * scale, ascent * scale, descent * scale) / scale
+    }
 
     /// Helper: build a ShapedLine from glyph descriptors without the platform text system.
     /// Each glyph is described as (byte_index, x_position).
@@ -1236,7 +1321,7 @@ mod tests {
                     )
                     .unwrap();
                     let start = px(origin_x + offset);
-                    let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
+                    let y = underline_y(window, origin.y, line_height, line.ascent, line.descent);
                     assert_eq!(
                         strokes,
                         [
@@ -1322,7 +1407,7 @@ mod tests {
                 / 2.;
             let origin = point(px(40.25), px(10.25));
             let line_height = px(20.);
-            let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
+            let y = underline_y(window, origin.y, line_height, line.ascent, line.descent);
             for (align, offset) in [
                 (TextAlign::Left, 0.),
                 (TextAlign::Center, 16.),
@@ -1391,7 +1476,7 @@ mod tests {
                     / 2.;
                 let origin = point(px(40.25), px(10.25));
                 let line_height = px(20.);
-                let y = origin.y + underline_y_offset(line_height, line.ascent, line.descent);
+                let y = underline_y(window, origin.y, line_height, line.ascent, line.descent);
                 let wrapped = WrappedLine {
                     layout: Arc::new(WrappedLineLayout {
                         unwrapped_layout: line.layout,

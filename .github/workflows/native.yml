@@ -49,6 +49,8 @@ jobs:
         working-directory: apps/native
       - run: bun run tokens:check
         working-directory: apps/native
+      - run: bun run css:check
+        working-directory: apps/native
       - run: bun run words:check
         working-directory: apps/native
       - run: bun run contract:check
