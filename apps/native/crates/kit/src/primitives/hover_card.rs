@@ -545,11 +545,14 @@ impl RenderOnce for HoverCard {
                 changer.clone(),
                 !shown,
             ));
-            Anchored::new(
-                anchor,
-                Placing::new(props.placement, props.align),
-                card.observe(),
-            )
+            Anchored::new(anchor, Placing::new(props.placement, props.align), {
+                // `.card`, as the web's motion capture names it once it has gone.
+                crate::observe::say(crate::observe::Said {
+                    part: Some("card"),
+                    ..Default::default()
+                });
+                card.observe()
+            })
             .scale(scale)
             .placed(placed)
             .layer(kept.read(cx).layer.clone())
