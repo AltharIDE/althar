@@ -90,13 +90,46 @@ pub fn code_title(id: &ElementId, found: &FoundCode, folder: bool) -> El {
 }
 
 /// A word over the lines, where what shows isn't simply the file as it is.
-fn notes(
+pub(super) fn notes(
     found: &FoundFile,
     mode: CodeMode,
     read: Option<&Option<CodeRead>>,
     t: &CodeViewText,
 ) -> Vec<El> {
+    notes_with(found, mode, read, None, t)
+}
+
+/// Shows another way of the file: the panel's.
+pub type OnMode = Rc<dyn Fn(CodeMode, &mut Window, &mut App)>;
+
+/// The notes, each with a press to the other version where `on_mode` is given and the note offers one.
+pub(super) fn notes_with(
+    found: &FoundFile,
+    mode: CodeMode,
+    read: Option<&Option<CodeRead>>,
+    on_mode: Option<(&ElementId, &OnMode)>,
+    t: &CodeViewText,
+) -> Vec<El> {
     let note = |said: String| el(&STYLES, "note").child(El::new().tag("span").text(said));
+    let way = |note: El, label: &'static str, to: CodeMode| match on_mode {
+        None => note,
+        Some((id, on_mode)) => {
+            let on_mode = on_mode.clone();
+            let press = ElementId::NamedChild(Arc::new(id.clone()), format!("note-{label}").into());
+            note.child(
+                El::new()
+                    .tag("button")
+                    .id(press.clone())
+                    .on(div()
+                        .id(press)
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(SharedString::from(label))
+                        .on_click(move |_, window, cx| on_mode(to, window, cx)))
+                    .observed()
+                    .text(label),
+            )
+        }
+    };
     let mut out = Vec::new();
     let rewritten = matches!(
         found.since.as_ref().and_then(|since| since.now.as_ref()),
@@ -108,9 +141,9 @@ fn notes(
         .and_then(|since| since.now.flatten())
         .map(|now| now.line);
     if rewritten && mode == CodeMode::Then {
-        out.push(note(t.rewritten.to_owned()));
+        out.push(way(note(t.rewritten.to_owned()), t.see_now, CodeMode::Now));
     } else if rewritten && mode == CodeMode::Now && found.line.is_some() {
-        out.push(note(t.gone.to_owned()));
+        out.push(way(note(t.gone.to_owned()), t.as_they, CodeMode::Then));
     } else if let (CodeMode::Now, Some(line), Some(now)) = (mode, found.line, now_line)
         && now != line
     {
@@ -141,7 +174,7 @@ fn notes(
 }
 
 /// Files of a name, or of nearly the name of one that isn't there, each a press away in the panel.
-fn choices(
+pub(super) fn choices(
     id: &ElementId,
     paths: &[SharedString],
     suffix: &str,
@@ -199,7 +232,7 @@ fn choices(
 }
 
 /// Lines still being read.
-fn reading(id: &ElementId) -> El {
+pub(super) fn reading(id: &ElementId) -> El {
     let mut reading = el(&STYLES, "reading").attr("aria-busy", "true");
     for (i, share) in [0.62, 0.48, 0.71, 0.30, 0.55].into_iter().enumerate() {
         reading = reading.element(
@@ -215,7 +248,7 @@ fn reading(id: &ElementId) -> El {
 
 /// What shows in place of a file's lines, or its lines.
 #[allow(clippy::too_many_arguments)]
-fn body(
+pub(super) fn body(
     id: &ElementId,
     found: &FoundCode,
     place: Option<&CodeWhere>,

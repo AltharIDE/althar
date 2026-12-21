@@ -2,13 +2,17 @@
 
 use std::rc::Rc;
 
-use althar_kit_reads::code::{CodePeek, CodeRead, CodeWhere, Editor, FoundCode};
+use althar_kit_reads::{
+    code::{CodeMode, CodePanel, CodePeek, CodeRead, CodeWhere, Editor, FoundCode},
+    diff::DiffLine,
+};
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
 
 use crate::tree::{Props, Registry};
 
 pub fn register(registry: &mut Registry) {
     registry.component("src/thread/Code/CodeView.tsx", "CodePeek", peek);
+    registry.component("src/thread/Code/CodeView.tsx", "CodePanel", panel);
 }
 
 fn peek(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
@@ -38,4 +42,47 @@ fn peek(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         });
     }
     peek.into_any_element()
+}
+
+/// `<CodePanel found where? mode onMode read? change? compact? onGo onClose onBack? />`.
+fn panel(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let found: FoundCode = props.get("found").expect("a panel's found code");
+    let mode = props.get::<CodeMode>("mode").unwrap_or(CodeMode::Now);
+    let (on_mode, go, close) = (
+        props.handler("onMode"),
+        props.handler("onGo"),
+        props.handler("onClose"),
+    );
+    let mut panel = CodePanel::new(
+        props.id(),
+        found,
+        mode,
+        move |mode, _, _| {
+            if let Some(on_mode) = &on_mode {
+                on_mode.call((mode.value(),));
+            }
+        },
+        move |path, _, _| {
+            if let Some(go) = &go {
+                go.call((path.to_owned(),));
+            }
+        },
+        move |_, _| {
+            if let Some(close) = &close {
+                close.call(());
+            }
+        },
+    )
+    .place(props.get::<CodeWhere>("where"))
+    .compact(props.bool("compact"));
+    if props.raw("read").is_some() {
+        panel = panel.read(props.get::<Option<CodeRead>>("read").flatten());
+    }
+    if props.raw("change").is_some() {
+        panel = panel.change(props.get::<Option<Vec<DiffLine>>>("change").flatten());
+    }
+    if let Some(back) = props.handler("onBack") {
+        panel = panel.on_back(move |_, _| back.call(()));
+    }
+    panel.into_any_element()
 }

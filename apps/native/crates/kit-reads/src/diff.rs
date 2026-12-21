@@ -100,6 +100,11 @@ impl DiffLine {
         }
     }
 
+    /// Whether it is a line the change added or took out.
+    pub fn is_change(&self) -> bool {
+        matches!(self, DiffLine::Added { .. } | DiffLine::Removed { .. })
+    }
+
     fn changed(&self) -> &[String] {
         match self {
             DiffLine::Added { changed, .. } | DiffLine::Removed { changed, .. } => changed,
