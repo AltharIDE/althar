@@ -255,7 +255,15 @@ impl RenderOnce for AgentTabList {
                 .pointer(pointer)
                 .on(root)
                 .finish(|tab| tab.aria(Aria::default()).observe().into_any_element())
-                .child(el(&STYLES, "chip").styling(BrandChip::new(agent.brand).size(18.)))
+                // The chip takes `.chip` as its own class. Its mark stays in its middle, as the chip's own module
+                // has it on the web: said with the class, whose box would otherwise lay the chip out as a block.
+                .child(
+                    el(&STYLES, "chip")
+                        .style("display", "flex")
+                        .style("align-items", "center")
+                        .style("justify-content", "center")
+                        .styling(BrandChip::new(agent.brand).size(18.)),
+                )
                 .child(El::new().tag("span").text(agent.name.clone()))
                 .when(agent.away, |tab| {
                     tab.element(VisuallyHidden::new(format!(", {}", text.away)))
