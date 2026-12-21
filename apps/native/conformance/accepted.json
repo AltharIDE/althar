@@ -145,5 +145,19 @@
     "rules": ["play"],
     "reason": "The play finds 'as it was when said, yesterday' by its DOM text, which leaves out the '\u00b7' its ::before paints; the native play runner reads the line as painted, the '\u00b7' in it",
     "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-findingnote--fixed/*@*",
+    "component": "FindingNote",
+    "rules": ["play"],
+    "reason": "The play finds the commit by its <code>'s own words; the native play runner finds words by the blocks painted, and an inline <code> is words in its paragraph's line, not a block of its own",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-findingnote--open/*@*",
+    "component": "FindingNote",
+    "rules": ["motion"],
+    "reason": "The play's press opens the claim, which grows the note at once; the native motion capture counts any box that changes size, the web's only what an animation or a transition moves, and nothing here eases",
+    "by": "native-kit-reads"
   }
 ]
