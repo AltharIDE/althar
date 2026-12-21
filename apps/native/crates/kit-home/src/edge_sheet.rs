@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use althar_kit::{
     css::{Module, el},
-    primitives::{LinkButton, LiveDot, Problem, ProblemSize},
+    primitives::{LinkButton, LiveDot, Problem, ProblemSize, provided},
 };
 use althar_words::{args::KitHomeEdgeSheetWorkWork, words};
 use gpui_kit::{
@@ -21,6 +21,9 @@ use serde::Deserialize;
 use crate::NeedList;
 
 static STYLES: Module = Module::new("home/EdgeSheet/EdgeSheet.module.css");
+
+/// Given by a part that is a section (the island), whose header and footer aren't the page's banner and contentinfo.
+pub struct InSection;
 
 /// The work in progress, counted for the foot: how many, and of those, how many are held.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
@@ -111,10 +114,14 @@ impl RenderOnce for EdgeSheet {
             true => text.waiting(waiting as f64),
             false => text.rest.to_owned(),
         };
+        // A header and a footer are the page's banner and contentinfo, but not inside a section.
+        let landmarks = provided::<InSection>().is_none();
         let head = el(&STYLES, "head")
             .tag("header")
-            .on(div().id((id.clone(), "head")).role(Role::Banner))
-            .observed()
+            .when(landmarks, |head| {
+                head.on(div().id((id.clone(), "head")).role(Role::Banner))
+                    .observed()
+            })
             .child(
                 el(&STYLES, "title")
                     .tag("h2")
@@ -169,8 +176,10 @@ impl RenderOnce for EdgeSheet {
         .child(
             el(&STYLES, "foot")
                 .tag("footer")
-                .on(div().id((id.clone(), "foot")).role(Role::ContentInfo))
-                .observed()
+                .when(landmarks, |foot| {
+                    foot.on(div().id((id.clone(), "foot")).role(Role::ContentInfo))
+                        .observed()
+                })
                 .text(foot),
         )
     }

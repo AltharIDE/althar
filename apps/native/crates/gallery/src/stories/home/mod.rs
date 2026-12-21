@@ -6,7 +6,6 @@
 pub mod chat_list;
 pub mod edge_sheet;
 pub mod ideas;
-#[cfg(feature = "wip-need")]
 pub mod island;
 pub mod need_line;
 pub mod other_workspaces;
@@ -20,7 +19,6 @@ use crate::tree::Registry;
 pub fn register(registry: &mut Registry) {
     project_word::register(registry);
     need_line::register(registry);
-    #[cfg(feature = "wip-need")]
     island::register(registry);
     edge_sheet::register(registry);
     since_row::register(registry);
