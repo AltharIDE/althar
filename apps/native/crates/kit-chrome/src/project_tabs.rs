@@ -872,8 +872,8 @@ impl RenderOnce for ProjectTabs {
         if dragging.is_some() {
             tabs = tabs.class(&STYLES, "sorting");
             // Held at an edge, the tabs scroll under it, the tab going with them.
-            if let Some(list) = more.list {
-                let by = drag.read(cx).edge(list);
+            {
+                let by = drag.read(cx).edge(scroll.bounds());
                 if by != 0. {
                     let at = scroll.offset();
                     let most = f32::from(scroll.max_offset().x);
@@ -888,19 +888,12 @@ impl RenderOnce for ProjectTabs {
             if !sorts {
                 return None;
             }
-            let (drag, places, state, scroll, tab) = (
-                drag.clone(),
-                places.clone(),
-                state.clone(),
-                scroll.clone(),
-                tab.clone(),
-            );
+            let (drag, places, scroll, tab) =
+                (drag.clone(), places.clone(), scroll.clone(), tab.clone());
             let ids: Vec<SharedString> = props.tabs.iter().map(|tab| tab.id.clone()).collect();
             Some(Rc::new(
                 move |event: &gpui_kit::MouseDownEvent, _: &mut Window, cx: &mut App| {
-                    let Some(list) = state.read(cx).list else {
-                        return;
-                    };
+                    let list = scroll.bounds();
                     let items: Option<Vec<gpui_kit::Bounds<Pixels>>> = {
                         let places = places.borrow();
                         ids.iter().map(|id| places.get(id).copied()).collect()
@@ -1342,10 +1335,14 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                 // that has moved.
                 let pad = 3.;
                 let left: f32 = first.left().into();
-                let scrolled = f32::from(list.left()) + pad - left;
+                // How far the list is scrolled and what of it shows are its scroller's to say: the box measured
+                // inside it goes with what it scrolls.
+                let _ = list;
+                let view = kept.scroll.bounds();
+                let scrolled = -f32::from(kept.scroll.offset().x);
                 let end = f32::from(last.right()) - left + pad;
-                let width: f32 = list.size.width.into();
-                now.after = f32::from(last.right()) > f32::from(list.right()) + 1.;
+                let width: f32 = view.size.width.into();
+                now.after = f32::from(last.right()) > f32::from(view.right()) + 1.;
                 now.before = scrolled > 1.;
                 let (tab, tab_width) = now.current.map_or((None, 0.), |tab| {
                     (
@@ -1353,7 +1350,10 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                         f32::from(tab.size.width),
                     )
                 });
-                if let (Some(tab), true) = (tab, now.seen != Some(kept.key)) {
+                // Once the list itself is drawn, after every tab in it: the tab that has the window now has said
+                // where it is, not the one that had it the frame before.
+                let all_said = matches!(edge, Edge::List);
+                if let (Some(tab), true) = (tab, all_said && now.seen != Some(kept.key)) {
                     let clear = 32.;
                     let from = (tab - clear).max(0.);
                     let to = (end - width).min(tab + tab_width + clear - width);
@@ -1368,7 +1368,7 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                         kept.scroll.set_offset(point(px(-x), px(0.)));
                     }
                 }
-                if now.current.is_none() {
+                if all_said && now.current.is_none() {
                     now.seen = Some(kept.key);
                 }
             }
@@ -1934,6 +1934,15 @@ mod tests {
         tabs: Vec<ProjectTab>,
         width: f32,
     ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+        narrow_on(tabs, width, Rc::new(RefCell::new("kestrel".to_owned())))
+    }
+
+    /// The same, the tab with the window being whichever `current` names as it is drawn.
+    fn narrow_on(
+        tabs: Vec<ProjectTab>,
+        width: f32,
+        current: Rc<RefCell<String>>,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
         move |_, _| {
             div()
                 .w(px(width))
@@ -1942,7 +1951,7 @@ mod tests {
                         "tabs",
                         ProjectTabsProps {
                             tabs: tabs.clone(),
-                            current: Some("kestrel".into()),
+                            current: Some(current.borrow().clone().into()),
                             lights: Lights::None,
                             ..ProjectTabsProps::default()
                         },
@@ -1951,6 +1960,60 @@ mod tests {
                 )
                 .into_any_element()
         }
+    }
+
+    /// Keeps the tab with the window in sight where more are open than fit, and offers every open project in a menu
+    /// once they scroll.
+    #[test]
+    fn keeps_the_tab_with_the_window_in_sight() {
+        let mut app = harness::app();
+        let mut many = four();
+        many.push(tab("ledger", "Ledger", false, 0));
+        many.push(tab("infra", "Infra", false, 0));
+        let current = Rc::new(RefCell::new("kestrel".to_owned()));
+        let cx = harness::open(&mut app, narrow_on(many, 300., current.clone()));
+        harness::frame(cx);
+        let list = |cx: &mut VisualTestContext| {
+            harness::nodes(cx)
+                .into_iter()
+                .rfind(|node| node.node.role() == Role::List)
+                .expect("the projects' tabs are a list")
+                .bounds
+        };
+        let shown = list(cx);
+        assert!(at("Kestrel", cx).left() >= shown.left());
+        assert!(at("Infra", cx).left() >= shown.right());
+        // More than fit: every open project is in a menu.
+        harness::node(cx, Role::Button, "All open projects");
+        *current.borrow_mut() = "infra".to_owned();
+        cx.update(|window, _| window.refresh());
+        harness::frame(cx);
+        harness::frame(cx);
+        harness::frame(cx);
+        let shown = list(cx);
+        let infra = at("Infra", cx);
+        assert!(infra.left() >= shown.left() && infra.right() <= shown.right());
+        *current.borrow_mut() = "kestrel".to_owned();
+        cx.update(|window, _| window.refresh());
+        harness::frame(cx);
+        harness::frame(cx);
+        harness::frame(cx);
+        let shown = list(cx);
+        let kestrel = at("Kestrel", cx);
+        assert!(kestrel.left() >= shown.left() && kestrel.right() <= shown.right());
+    }
+
+    /// Tabs that all fit offer no menu of them.
+    #[test]
+    fn tabs_that_all_fit_offer_no_menu() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, narrow(four(), 900.));
+        harness::frame(cx);
+        assert!(
+            harness::nodes(cx)
+                .iter()
+                .all(|node| node.node.label() != Some("All open projects"))
+        );
     }
 
     /// Where a tab starts, across the window.
