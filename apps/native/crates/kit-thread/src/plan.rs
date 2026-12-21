@@ -58,7 +58,11 @@ impl RenderOnce for Plan {
 impl IntoEl for Plan {
     fn into_el(self, _: &mut Window, _: &mut App) -> El {
         let t = words().kit.thread.plan;
-        let done = self.steps.iter().filter(|x| x.state == PlanState::Done).count();
+        let done = self
+            .steps
+            .iter()
+            .filter(|x| x.state == PlanState::Done)
+            .count();
         let mut progress = t.progress(done as f64, self.steps.len() as f64);
         if let Some(updated) = self.updated.as_ref().filter(|updated| !updated.is_empty()) {
             progress.push_str(&format!(" · {}", t.updated(updated)));
@@ -97,7 +101,9 @@ impl IntoEl for Plan {
             list = list.child(
                 el(&STYLES, state.1)
                     .tag("li")
-                    .on(div().id((self.id.clone(), format!("item-{at}"))).role(Role::ListItem))
+                    .on(div()
+                        .id((self.id.clone(), format!("item-{at}")))
+                        .role(Role::ListItem))
                     .observed()
                     .child(mark)
                     .child(el(&STYLES, "text").tag("span").text(step.label.clone()))

@@ -4,7 +4,7 @@ use althar_kit::{css::El, foundations::Brand};
 use althar_kit_thread::{arrived::Arrived, part::IntoEl as _};
 use gpui_kit::{App, IntoElement, Window};
 
-use super::flow::fill;
+use super::flow::{pieces, put};
 use crate::tree::{Props, Registry};
 
 pub fn register(registry: &mut Registry) {
@@ -27,11 +27,13 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     }
     let body = props.nodes("children");
     if !body.is_empty() {
-        arrived = arrived.body(move |quote| fill(quote, body));
+        let made = pieces(body, window, cx);
+        arrived = arrived.body(move |quote| put(quote, made));
     }
     let foot = props.nodes("foot");
     if !foot.is_empty() {
-        arrived = arrived.foot(move |foot_el| fill(foot_el, foot));
+        let made = pieces(foot, window, cx);
+        arrived = arrived.foot(move |foot_el| put(foot_el, made));
     }
     arrived.into_el(window, cx)
 }

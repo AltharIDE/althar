@@ -86,6 +86,7 @@ impl IntoEl for Thread {
                 .id(self.id)
                 .role(Role::Region)
                 .aria_label(self.label))
+            .observed()
             .refine(&self.style)
             .finish(move |host| {
                 host.aria(Aria {

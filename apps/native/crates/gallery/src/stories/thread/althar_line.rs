@@ -7,7 +7,7 @@ use althar_kit_thread::{
 };
 use gpui_kit::{App, IntoElement, Window};
 
-use super::flow::fill;
+use super::flow::{pieces, put};
 use crate::tree::{Props, Registry};
 
 pub const ALTHAR_LINE: &str = "src/thread/AltharLine/AltharLine.tsx";
@@ -19,8 +19,8 @@ pub fn register(registry: &mut Registry) {
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
-    let nodes = props.nodes("children");
-    AltharLine::new(props.id(), move |words| fill(words, nodes))
+    let made = pieces(props.nodes("children"), window, cx);
+    AltharLine::new(props.id(), move |words| put(words, made))
         .tone(match props.str("tone") {
             Some("warning") => Tone::Warning,
             _ => Tone::Info,

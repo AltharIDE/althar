@@ -8,17 +8,16 @@
 use std::{collections::HashSet, rc::Rc};
 
 use althar_kit::{
+    ActiveTheme as _,
     css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{ActionButton, CopyButton, Path, VisuallyHidden},
     theme::colour,
-    ActiveTheme as _,
 };
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Window,
-    div,
+    StatefulInteractiveElement as _, Window, div,
 };
 
 use crate::part::{IntoEl, lazy};
@@ -52,11 +51,44 @@ impl Kind {
 }
 
 const KEYWORDS: &[&str] = &[
-    "import", "export", "from", "const", "let", "var", "function", "return", "if", "else", "for", "while", "await",
-    "async", "new", "class", "extends", "type", "interface", "default", "of", "in", "as", "throw", "try", "catch",
+    "import",
+    "export",
+    "from",
+    "const",
+    "let",
+    "var",
+    "function",
+    "return",
+    "if",
+    "else",
+    "for",
+    "while",
+    "await",
+    "async",
+    "new",
+    "class",
+    "extends",
+    "type",
+    "interface",
+    "default",
+    "of",
+    "in",
+    "as",
+    "throw",
+    "try",
+    "catch",
 ];
 
-const SCRIPT: &[&str] = &["ts", "tsx", "typescript", "js", "jsx", "javascript", "mjs", "cjs"];
+const SCRIPT: &[&str] = &[
+    "ts",
+    "tsx",
+    "typescript",
+    "js",
+    "jsx",
+    "javascript",
+    "mjs",
+    "cjs",
+];
 
 /// Whether the built-in colouring knows the language.
 pub fn script_like(lang: &str) -> bool {
@@ -331,10 +363,12 @@ impl IntoEl for CodeBlock {
                             .tag("svg")
                             .styling(Icon::new(IconName::File).size(12.)),
                     )
-                    .child(el(&STYLES, "file").tag("span").element(
-                        Path::new((self.id.clone(), "path"), file.clone())
-                            .dir_color(colour(theme.t_3)),
-                    ))
+                    .child(
+                        el(&STYLES, "file").tag("span").element(
+                            Path::new((self.id.clone(), "path"), file.clone())
+                                .dir_color(colour(theme.t_3)),
+                        ),
+                    )
                     .child(lang);
             }
             _ => {
@@ -342,9 +376,9 @@ impl IntoEl for CodeBlock {
             }
         }
         let (id, code) = (self.id.clone(), self.code.clone());
-        let mut actions = el(&STYLES, "actions").tag("span").element(lazy(move |_, _| {
-            CopyButton::new((id, "copy"), code)
-        }));
+        let mut actions = el(&STYLES, "actions")
+            .tag("span")
+            .element(lazy(move |_, _| CopyButton::new((id, "copy"), code)));
         // The copy button's live region, which the web draws after it as a flex item of its own.
         actions = actions.child(El::new().tag("span"));
         if let (Some(_), Some(on_open)) = (&self.file, self.on_open.clone()) {
@@ -402,11 +436,11 @@ mod tests {
     use super::{Kind::*, script_tokens};
 
     /// Each piece of a coloured line, with its kind, or none where it is plain.
-    fn pieces(line: &str) -> Vec<(Option<super::Kind>, String)> {
+    fn pieces(line: &str) -> Vec<(Option<super::Kind>, std::string::String)> {
         script_tokens(line)
     }
 
-    fn p(kind: Option<super::Kind>, text: &str) -> (Option<super::Kind>, String) {
+    fn p(kind: Option<super::Kind>, text: &str) -> (Option<super::Kind>, std::string::String) {
         (kind, text.to_owned())
     }
 
@@ -462,7 +496,11 @@ mod tests {
     fn it_takes_a_comment_to_the_lines_end_a_carriage_return_and_all() {
         assert_eq!(
             pieces("x // a comment\r"),
-            vec![p(None, "x"), p(None, " "), p(Some(Comment), "// a comment\r")]
+            vec![
+                p(None, "x"),
+                p(None, " "),
+                p(Some(Comment), "// a comment\r")
+            ]
         );
     }
 

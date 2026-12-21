@@ -27,11 +27,17 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(open) = props.handler("onOpen") {
         block = block.on_open(move |_, _| open.call(()));
     }
-    if let Some(open) = props.at("text").and_then(|text| text.str("open").map(str::to_owned)) {
+    if let Some(open) = props
+        .at("text")
+        .and_then(|text| text.str("open").map(str::to_owned))
+    {
         block = block.open_text(open);
     }
     // `(line) => <span style={{ color: 'var(--t-1)' }}>{line}</span>`, the story's host highlighter.
-    if props.function("highlight").is_some_and(|f| &*f.name == "highlight") {
+    if props
+        .function("highlight")
+        .is_some_and(|f| &*f.name == "highlight")
+    {
         block = block.highlight(|line, _| {
             vec![
                 El::new()
