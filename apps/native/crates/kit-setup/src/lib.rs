@@ -3,3 +3,20 @@
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
+
+mod said;
+mod setting_parts;
+mod settings_layout;
+mod settings_nav;
+
+pub use said::Said;
+pub use setting_parts::{
+    CutNote, InSettingsPage, PARTS, SettingDrill, SettingFigure, SettingFigures,
+    SettingFiguresProps, SettingInfo, SettingItem, SettingItemProps, SettingItems, SettingMore,
+    SettingNote, SettingNoteTone, cut_note, in_settings_page,
+};
+pub use settings_layout::SettingsLayout;
+pub use settings_nav::{
+    SettingsGroup, SettingsNav, SettingsNavAction, SettingsNavProps, SettingsNavText,
+    SettingsSection,
+};
