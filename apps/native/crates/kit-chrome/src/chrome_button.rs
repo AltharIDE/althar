@@ -263,8 +263,12 @@ impl ChromeButton {
         let name = self.name();
         let props = self.props;
         let disabled = props.disabled;
-        let expanded = props.expanded == Some(true);
         let opening = self.opening;
+        // Its own `expanded`, or what opened it says: a menu it triggers sets it itself.
+        let expanded_state = props
+            .expanded
+            .or_else(|| opening.as_ref().and_then(|opening| opening.expanded));
+        let expanded = expanded_state == Some(true);
         let description = props.mark.clone().or_else(|| {
             opening
                 .as_ref()
@@ -274,7 +278,7 @@ impl ChromeButton {
             disabled,
             on_click: self.on_click.clone(),
             focus: self.focus.clone(),
-            expanded: props.expanded,
+            expanded: expanded_state,
             description,
             ..Pressable::new(id.clone(), name, self.forced)
         }

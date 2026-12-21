@@ -451,18 +451,16 @@ fn close_button(
     let mut button =
         IconButton::new(id.clone(), IconName::Close, label).size(IconButtonSize::Small);
     if let Some(on_click) = on_click {
-        button = button.on_click(move |_, window, cx| on_click(window, cx));
+        // Over the tab's own button, which it doesn't also press.
+        button = button.on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx)
+        });
     }
     let button = button.tipped((id.clone(), "tip"), window, cx);
     // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's.
     let _ = &ICON_BUTTON;
     el(&STYLES, "close").tag("button").styling(button)
-}
-
-/// A `<ul>` or `<li>` with its role, so the tree has the list the web's does.
-#[allow(dead_code)]
-fn listed(el: El, id: gpui_kit::ElementId, role: Role) -> El {
-    el.on(div().id(id).role(role)).observed()
 }
 
 fn once(on: &Option<OnPress>) -> Option<OnPress> {
@@ -736,9 +734,7 @@ impl RenderOnce for ProjectTabs {
         // The projects' tabs, which scroll where more are open than fit.
         let scroll = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new());
         let scroll = scroll.read(cx).clone();
-        let mut tabs = el(&STYLES, "tabs")
-            .tag("ul")
-            .style("overflow-x", "scroll");
+        let mut tabs = el(&STYLES, "tabs").tag("ul").style("overflow-x", "scroll");
         if more.before {
             tabs = tabs.class(&STYLES, "moreBefore");
         }
@@ -846,7 +842,10 @@ impl RenderOnce for ProjectTabs {
             let mut pages = el(&STYLES, "pinned pages")
                 .tag("ul")
                 .id(tab_id("pages"))
-                .on(div().id(tab_id("pages")).role(Role::List))
+                .on(div()
+                    .id(tab_id("pages"))
+                    .role(Role::List)
+                    .aria_label(t.pages))
                 .observed()
                 .attr("aria-label", t.pages);
             for page in &props.pages {
@@ -906,7 +905,9 @@ impl RenderOnce for ProjectTabs {
         if more.before || more.after {
             let mut menu = Menu::new(
                 tab_id("all"),
-                Trigger(ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true)),
+                Trigger(
+                    ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
+                ),
                 t.all,
             )
             .align(Align::End)
@@ -932,8 +933,8 @@ impl RenderOnce for ProjectTabs {
         }
 
         // Home dismissed: its mark comes back to reopen it, with the dot while anything waits in any project.
-        if !props.home {
-            if let Some(reopen) = self.on_open_home.clone() {
+        if let (false, Some(reopen)) = (props.home, self.on_open_home.clone()) {
+            {
                 let button_id = tab_id("reopen-home");
                 let forced = forced::take(Kind::new("button"));
                 let (root, pointer) = Pressable {
@@ -988,7 +989,9 @@ impl RenderOnce for ProjectTabs {
         } else {
             let mut menu = Menu::new(
                 tab_id("open"),
-                Trigger(ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true)),
+                Trigger(
+                    ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
+                ),
                 t.open,
             )
             .align(Align::Start)
@@ -1083,7 +1086,10 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
                 now.after = f32::from(last.right()) > f32::from(list.right()) + 1.;
                 now.before = scrolled > 1.;
                 let (tab, tab_width) = now.current.map_or((None, 0.), |tab| {
-                    (Some(f32::from(tab.left()) - left + pad), f32::from(tab.size.width))
+                    (
+                        Some(f32::from(tab.left()) - left + pad),
+                        f32::from(tab.size.width),
+                    )
                 });
                 if let (Some(tab), true) = (tab, now.seen != Some(kept.key)) {
                     let clear = 32.;
@@ -1127,7 +1133,7 @@ impl althar_kit::primitives::Opener for ElOpener {
 }
 
 /// A menu's trigger, which says what it opened as the web's `aria-expanded` does.
-struct Trigger(ChromeButton);
+pub(crate) struct Trigger(pub(crate) ChromeButton);
 
 impl althar_kit::primitives::Opener for Trigger {
     fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
@@ -1148,5 +1154,223 @@ fn forced_hover(tab: El, forced: forced::Forced) -> El {
         })
     } else {
         tab
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use althar_kit::foundations::ProjectInk;
+    use gpui_kit::Role;
+
+    use super::*;
+    use crate::offline::harness;
+
+    fn tab(id: &str, name: &str, running: bool, yours: u32) -> ProjectTab {
+        ProjectTab {
+            id: id.to_owned().into(),
+            name: name.to_owned().into(),
+            seed: id.to_owned().into(),
+            ink: ProjectInk::Teal,
+            running,
+            yours,
+            fixed: false,
+        }
+    }
+
+    fn open() -> Vec<ProjectTab> {
+        vec![
+            tab("kestrel", "Kestrel", true, 0),
+            tab("halyard", "Halyard", true, 0),
+        ]
+    }
+
+    fn props(current: Option<&str>) -> ProjectTabsProps {
+        ProjectTabsProps {
+            tabs: open(),
+            current: current.map(|id| id.to_owned().into()),
+            lights: Lights::Drawn,
+            ..ProjectTabsProps::default()
+        }
+    }
+
+    /// Draws the window's own buttons where the system draws none, and hands each press on.
+    #[test]
+    fn draws_the_windows_own_buttons_and_hands_each_press_on() {
+        let pressed = Rc::new(Cell::new((0, 0, 0)));
+        let mut app = harness::app();
+        let seen = pressed.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let (close, minimize, maximize) = (seen.clone(), seen.clone(), seen.clone());
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .on_select(|_, _, _| {})
+                .on_close(|_, _, _| {})
+                .on_close_window(move |_, _, _| {
+                    let at = close.get();
+                    close.set((at.0 + 1, at.1, at.2));
+                })
+                .on_minimize(move |_, _, _| {
+                    let at = minimize.get();
+                    minimize.set((at.0, at.1 + 1, at.2));
+                })
+                .on_toggle_maximize(move |_, _, _| {
+                    let at = maximize.get();
+                    maximize.set((at.0, at.1, at.2 + 1));
+                })
+                .into_any_element()
+        });
+        for name in [
+            "Close the window",
+            "Minimize the window",
+            "Maximize the window",
+        ] {
+            let button = harness::node(cx, Role::Button, name);
+            harness::click(harness::middle(&button), cx);
+        }
+        assert_eq!(pressed.get(), (1, 1, 1));
+    }
+
+    /// Keeps only the system's place where macOS draws the lights: no button before the tabs.
+    #[test]
+    fn keeps_only_the_systems_place_where_macos_draws_the_lights() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let mut shown = props(Some("kestrel"));
+            shown.lights = Lights::Space;
+            ProjectTabs::new("tabs", shown).into_any_element()
+        });
+        let names: Vec<String> = harness::nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert!(
+            names.iter().all(|name| !name.ends_with("the window")),
+            "{names:?}"
+        );
+    }
+
+    /// What the tabs belong to is before them, after the window's buttons.
+    #[test]
+    fn puts_what_the_tabs_belong_to_before_them() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .start(
+                    div()
+                        .id("studio")
+                        .role(Role::Button)
+                        .aria_label("studio")
+                        .child("studio")
+                        .observe(),
+                )
+                .into_any_element()
+        });
+        let studio = harness::node(cx, Role::Button, "studio");
+        let home = harness::node(cx, Role::Button, "Home");
+        let lights = harness::node(cx, Role::Button, "Close the window");
+        assert!(lights.bounds.origin.x < studio.bounds.origin.x);
+        assert!(studio.bounds.origin.x < home.bounds.origin.x);
+    }
+
+    /// A tab is named by its words, and then what is said after them; the one with the window says so.
+    #[test]
+    fn names_a_tab_by_its_words_and_what_waits_there() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, |_, _| {
+            let mut shown = props(Some("kestrel"));
+            shown.tabs[1].yours = 2;
+            shown.yours = 2;
+            ProjectTabs::new("tabs", shown).into_any_element()
+        });
+        let names: Vec<String> = harness::nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert!(
+            names.contains(&"Home , 2 calls wait on you".to_owned()),
+            "{names:?}"
+        );
+        assert!(names.contains(&"Kestrel , work running".to_owned()));
+        assert!(names.contains(&"Halyard , work running , 2 calls wait on you".to_owned()));
+        assert!(names.contains(&"Close Kestrel".to_owned()));
+    }
+
+    /// The settings' tab is beside the home's and has the window alone while it does; pressing it and its × are handed on.
+    #[test]
+    fn settings_tab_has_the_window_alone_and_hands_on_its_press_and_close() {
+        let log = Rc::new(RefCell::new(Vec::<&'static str>::new()));
+        let mut app = harness::app();
+        let seen = log.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let (select, close) = (seen.clone(), seen.clone());
+            let mut shown = props(Some("kestrel"));
+            shown.settings = Some(SettingsTab { current: false });
+            ProjectTabs::new("tabs", shown)
+                .on_select_settings(move |_, _| select.borrow_mut().push("select"))
+                .on_close_settings(move |_, _| close.borrow_mut().push("close"))
+                .into_any_element()
+        });
+        let settings = harness::node(cx, Role::Button, "Settings");
+        harness::click(harness::middle(&settings), cx);
+        let close = harness::node(cx, Role::Button, "Close Settings");
+        harness::click(harness::middle(&close), cx);
+        assert_eq!(*log.borrow(), vec!["select", "close"]);
+    }
+
+    /// A tab pointed at is told before it is pressed, so what it shows can be read ahead; the home's with no id.
+    #[test]
+    fn says_a_tab_is_pointed_at_before_it_is_pressed() {
+        let log = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+        let pressed = Rc::new(Cell::new(0));
+        let mut app = harness::app();
+        let (seen, presses) = (log.clone(), pressed.clone());
+        let cx = harness::open(&mut app, move |_, _| {
+            let (seen, presses) = (seen.clone(), presses.clone());
+            ProjectTabs::new("tabs", props(None))
+                .on_preview(move |tab, _, _| seen.borrow_mut().push(tab.map(|id| id.to_string())))
+                .on_select(move |_, _, _| presses.set(presses.get() + 1))
+                .into_any_element()
+        });
+        let kestrel = harness::node(cx, Role::Button, "Kestrel , work running");
+        cx.simulate_mouse_move(
+            harness::middle(&kestrel),
+            None,
+            gpui_kit::Modifiers::default(),
+        );
+        let home = harness::node(cx, Role::Button, "Home");
+        cx.simulate_mouse_move(harness::middle(&home), None, gpui_kit::Modifiers::default());
+        assert_eq!(
+            *log.borrow(),
+            vec![Some("kestrel".to_owned()), None],
+            "pointed at, in order"
+        );
+        assert_eq!(pressed.get(), 0);
+    }
+
+    /// The tab with the window says so; pressing a tab hands its id on.
+    #[test]
+    fn marks_the_tab_with_the_window_and_hands_a_press_on() {
+        let log = Rc::new(RefCell::new(Vec::<Option<String>>::new()));
+        let mut app = harness::app();
+        let seen = log.clone();
+        let cx = harness::open(&mut app, move |_, _| {
+            let seen = seen.clone();
+            ProjectTabs::new("tabs", props(Some("kestrel")))
+                .on_select(move |tab, _, _| seen.borrow_mut().push(tab.map(|id| id.to_string())))
+                .into_any_element()
+        });
+        let current = harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter(|node| node.node.aria_current().is_some())
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect::<Vec<_>>();
+        assert_eq!(current, vec!["Kestrel , work running".to_owned()]);
+        let halyard = harness::node(cx, Role::Button, "Halyard , work running");
+        harness::click(harness::middle(&halyard), cx);
+        assert_eq!(*log.borrow(), vec![Some("halyard".to_owned())]);
     }
 }
