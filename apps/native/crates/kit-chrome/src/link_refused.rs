@@ -172,7 +172,7 @@ impl RenderOnce for LinkRefused {
             |title: &'static str| Dialog::new(id.clone(), title, call(&on_close)).width(WIDTH);
         match self.refusal {
             LinkRefusal::Unknown { project } => {
-                let (said, drawn) = with_code(t.unknown_what(project), &cx.theme().tokens);
+                let (said, drawn) = with_code(t.unknown_what(project), cx.theme().tokens);
                 let mut actions = vec![close];
                 if let Some(on) = self.on_new_project.clone() {
                     actions.push(
@@ -187,7 +187,7 @@ impl RenderOnce for LinkRefused {
                     .into_any_element()
             }
             LinkRefusal::Several { project, projects } => {
-                let (said, drawn) = with_code(t.several_what(project), &cx.theme().tokens);
+                let (said, drawn) = with_code(t.several_what(project), cx.theme().tokens);
                 let rows = projects
                     .into_iter()
                     .enumerate()

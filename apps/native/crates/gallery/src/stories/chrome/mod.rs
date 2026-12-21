@@ -25,7 +25,6 @@ pub mod project_tabs;
 pub mod quit_work;
 pub mod reach_line;
 pub mod remove_project;
-#[cfg(feature = "chrome-wip-sheets")]
 pub mod report_problem;
 #[cfg(feature = "chrome-wip-bar")]
 pub mod room_switch;
@@ -47,7 +46,6 @@ pub mod terminal_view;
 #[cfg(feature = "chrome-wip-bar")]
 pub mod title_bar;
 pub mod update_ready;
-#[cfg(feature = "chrome-wip-sheets")]
 pub mod updates;
 pub mod window_buttons;
 #[cfg(feature = "chrome-wip-bar")]
@@ -91,10 +89,8 @@ pub fn register(registry: &mut Registry) {
     link_refused::register(registry);
     quit_work::register(registry);
     remove_project::register(registry);
-    #[cfg(feature = "chrome-wip-sheets")]
-    report_problem::register(registry);
-    #[cfg(feature = "chrome-wip-sheets")]
-    updates::register(registry);
+        report_problem::register(registry);
+        updates::register(registry);
     #[cfg(feature = "chrome-wip-finder")]
     finder::register(registry);
     #[cfg(feature = "chrome-wip-finder")]

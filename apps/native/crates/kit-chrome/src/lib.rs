@@ -29,7 +29,6 @@ pub mod project_tabs;
 pub mod quit_work;
 pub mod reach_line;
 pub mod remove_project;
-#[cfg(feature = "wip-sheets")]
 pub mod report_problem;
 #[cfg(feature = "wip-bar")]
 pub mod room_switch;
@@ -52,7 +51,6 @@ pub mod terminal_view;
 #[cfg(feature = "wip-bar")]
 pub mod title_bar;
 pub mod update_ready;
-#[cfg(feature = "wip-sheets")]
 pub mod updates;
 pub mod window_buttons;
 #[cfg(feature = "wip-bar")]
