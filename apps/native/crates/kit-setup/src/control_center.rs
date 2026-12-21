@@ -903,8 +903,18 @@ impl Styled for ControlDetail {
 }
 
 impl RenderOnce for ControlDetail {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        // Opened out from a module, which went with the focus: it lands on the title, so a screen reader says where
+        // it is. Once, as it is first drawn, and only where focus is on nothing.
+        let title_focus = focus_handle(&sub(&id, "title-focus"), window, cx);
+        let opened = window.use_keyed_state(sub(&id, "opened"), cx, |_, _| false);
+        if !*opened.read(cx) {
+            opened.update(cx, |opened, _| *opened = true);
+            if window.focused(cx).is_none() {
+                title_focus.focus(window, cx);
+            }
+        }
         let mut back = IconButton::new(
             sub(&id, "back"),
             IconName::Chevron,
@@ -927,11 +937,9 @@ impl RenderOnce for ControlDetail {
                     .observed()
                 })
                 .child(el(&STYLES, "back").styling(back))
-                .child(el(&STYLES, "detailTitle").styling(Heading::new(
-                    sub(&id, "title"),
-                    self.level,
-                    self.title,
-                )))
+                .child(el(&STYLES, "detailTitle").styling(
+                    Heading::new(sub(&id, "title"), self.level, self.title).focus(&title_focus),
+                ))
                 .when_some(self.beside, |head, beside| {
                     head.child(el(&STYLES, "beside").tag("span").element(beside))
                 })

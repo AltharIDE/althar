@@ -131,6 +131,37 @@ impl DiffersLine {
         self.on_use_everywhere = Some(std::rc::Rc::new(on));
         self
     }
+
+    /// All it says, as a control it is the note of is described by it (`aria-describedby` reads the note's text):
+    /// the line, what went wrong, and its button's words.
+    pub fn said(&self) -> String {
+        let t = &words().kit.setup.differs_line;
+        let DiffersLineProps {
+            projects,
+            busy,
+            error,
+        } = &self.props;
+        if projects.is_empty() {
+            return String::new();
+        }
+        let mut said = vec![differs_line(projects)];
+        if let Some(error) = error.as_ref().filter(|_| !busy) {
+            said.push(error.to_string());
+        }
+        if self.on_use_everywhere.is_some() {
+            said.push(
+                if *busy {
+                    t.using
+                } else if error.is_some() {
+                    t.retry
+                } else {
+                    t.r#use
+                }
+                .to_string(),
+            );
+        }
+        said.join(" ")
+    }
 }
 
 impl RenderOnce for DiffersLine {
@@ -185,6 +216,7 @@ impl RenderOnce for DiffersLine {
                         t.r#use
                     },
                 );
+                link = link.busy(busy);
                 if !busy {
                     link = link.on_click(move |event, window, cx| on(event, window, cx));
                 }
