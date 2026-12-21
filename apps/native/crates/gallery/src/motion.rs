@@ -149,6 +149,25 @@ impl Recorder {
     }
 }
 
+/// The names of the parts that move, in order, numbered among themselves: each is its name as a frame numbered it
+/// among all the parts drawn (`knob`, `knob#2`), and goes by its name alone where it is the first of that name to
+/// move, `#2` where the second, as the web's capture counts only what moved.
+fn numbered_among_moved(moved: &[&str]) -> Vec<String> {
+    let mut counted: HashMap<&str, usize> = HashMap::new();
+    moved
+        .iter()
+        .map(|name| {
+            let base = name.split('#').next().unwrap_or(name);
+            let count = counted.entry(base).or_default();
+            *count += 1;
+            match *count {
+                1 => base.to_owned(),
+                nth => format!("{base}#{nth}"),
+            }
+        })
+        .collect()
+}
+
 /// What a frame drew of what can move: each node and named part drawn, with its box and opacity, in the window or
 /// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
@@ -346,6 +365,27 @@ fn file(
             .iter()
             .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
     };
+    // The parts that move, named as the web names them: a second of one name is `#2` among those that move, where a
+    // frame numbers it among all it drew (the second switch's knob, alone in moving, is `knob`).
+    let moved_parts: Vec<&str> = recorder
+        .seen
+        .iter()
+        .filter_map(|key| match key {
+            Key::Part(name) if moves_itself(recorder, key) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let renamed: HashMap<&str, String> = moved_parts
+        .iter()
+        .copied()
+        .zip(numbered_among_moved(&moved_parts))
+        .collect();
+    let part = |name: &String| {
+        renamed
+            .get(name.as_str())
+            .cloned()
+            .unwrap_or_else(|| name.clone())
+    };
     let mut items = Vec::new();
     let mut moving = Vec::new();
     for key in &recorder.seen {
@@ -372,6 +412,7 @@ fn file(
                 (None, None) => continue,
             },
             Key::Part(name) => {
+                let name = part(name);
                 let mut item = json!({ "part": name, "what": name });
                 if !stays {
                     item["gone"] = json!(true);
@@ -396,7 +437,7 @@ fn file(
             Some(at) => json!({ "index": at }),
             None => json!({ "part": alias(key) }),
         },
-        Key::Part(name) => json!({ "part": name }),
+        Key::Part(name) => json!({ "part": part(name) }),
     };
     let samples: Vec<Value> = recorder
         .samples
@@ -478,19 +519,45 @@ fn file(
 /// Whether a thing moved by its own opacity or transform, not only with a node around it, as the web lists what moves:
 /// its opacity against its parent's changed, or its box did, other than where its parent's move and scale took it.
 fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
+    let parent = match key {
+        Key::Node(id) => recorder.parents.get(id).map(|parent| Key::Node(*parent)),
+        Key::Part(_) => None,
+    };
+    if !moves_against(recorder, key, parent.as_ref()) {
+        return false;
+    }
+    // A node inside a named part that moves is carried by it, as by a node around it: the web lists the part alone
+    // (a sheet's `under`, which slides in with the buttons it holds).
+    let Key::Node(_) = key else { return true };
+    let Some(rest) = recorder.samples.last().and_then(|(_, read)| read.get(key)) else {
+        return true;
+    };
+    let inside = |part: &Row| {
+        let (part, node) = (part.bounds, rest.bounds);
+        part.origin.x <= node.origin.x
+            && part.origin.y <= node.origin.y
+            && part.origin.x + part.size.width >= node.origin.x + node.size.width
+            && part.origin.y + part.size.height >= node.origin.y + node.size.height
+    };
+    !recorder.seen.iter().any(|carrier| {
+        matches!(carrier, Key::Part(_))
+            && recorder
+                .samples
+                .last()
+                .and_then(|(_, read)| read.get(carrier))
+                .is_some_and(inside)
+            && !moves_against(recorder, key, Some(carrier))
+    })
+}
+
+/// [`moves_itself`], against one thing around it: `parent`, a node or a named part, or nothing.
+fn moves_against(recorder: &Recorder, key: &Key, parent: Option<&Key>) -> bool {
     let pairs: Vec<(&Row, Option<&Row>)> = recorder
         .samples
         .iter()
         .filter_map(|(_, read)| {
             let row = read.get(key)?;
-            let parent = match key {
-                Key::Node(id) => recorder
-                    .parents
-                    .get(id)
-                    .and_then(|parent| read.get(&Key::Node(*parent))),
-                Key::Part(_) => None,
-            };
-            Some((row, parent))
+            Some((row, parent.and_then(|parent| read.get(parent))))
         })
         .collect();
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
@@ -606,6 +673,69 @@ fn round(value: f32, by: f32) -> f64 {
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
+
+    /// The second switch's knob, alone in moving, is `knob` as the web names it; two that move are `knob` and
+    /// `knob#2`, whatever a frame numbered them among all it drew.
+    #[test]
+    fn parts_are_numbered_among_those_that_move() {
+        assert_eq!(super::numbered_among_moved(&["knob#2"]), ["knob"]);
+        assert_eq!(
+            super::numbered_among_moved(&["knob", "indicator", "knob#3"]),
+            ["knob", "indicator", "knob#2"]
+        );
+    }
+
+    /// A button inside a named part that slides in moves only as the part carries it: the part is what moves, as the
+    /// web lists it; a button that moves beside a part that stands still moves itself.
+    #[test]
+    fn a_node_a_moving_part_carries_doesnt_move_itself() {
+        use std::{collections::HashMap, time::Duration};
+
+        use gpui_kit::{point, px, size};
+
+        use super::{Key, Recorder, Row, moves_itself};
+
+        let row = |x: f32, y: f32, w: f32, h: f32, opacity: f32| {
+            let bounds = gpui_kit::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+            Row {
+                bounds,
+                opacity,
+                looped: None,
+                colours: None,
+                alias: None,
+                laid: bounds,
+            }
+        };
+        let (part, button) = (Key::Part("under".into()), Key::Node(7));
+        let sample = |dy: f32, opacity: f32, button_dy: f32| {
+            HashMap::from([
+                (part.clone(), row(0., 40. + dy, 300., 60., opacity)),
+                (button.clone(), row(10., 50. + button_dy, 80., 24., opacity)),
+            ])
+        };
+        let recorder = |samples: Vec<HashMap<Key, Row>>| Recorder {
+            now: Duration::ZERO,
+            samples: samples
+                .into_iter()
+                .enumerate()
+                .map(|(at, read)| (at as u64, read))
+                .collect(),
+            seen: vec![part.clone(), button.clone()],
+            interactions: Vec::new(),
+            asked: 0,
+            parents: HashMap::new(),
+        };
+        let carried = recorder(vec![
+            sample(-4., 0.2, -4.),
+            sample(-2., 0.6, -2.),
+            sample(0., 1., 0.),
+        ]);
+        assert!(moves_itself(&carried, &part));
+        assert!(!moves_itself(&carried, &button));
+        let own = recorder(vec![sample(0., 1., -4.), sample(0., 1., 0.)]);
+        assert!(!moves_itself(&own, &part));
+        assert!(moves_itself(&own, &button));
+    }
 
     use althar_kit::{Appearance, observe};
     use gpui_kit::{AppContext as _, Bounds, TestAppContext, TestDispatcher, px, size};

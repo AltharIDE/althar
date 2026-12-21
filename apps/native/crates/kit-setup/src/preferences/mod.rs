@@ -5,9 +5,21 @@
 
 use althar_kit::css::Module;
 
+mod agents_at_once;
 mod rows;
+mod sections;
+mod settings;
 
-pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};
+pub use agents_at_once::{AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNow};
+pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
+pub use sections::{
+    BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
+    DictationSettingsProps, EditorOption, LinksOpen, Microphone, ModelState, OpenFilesIn,
+};
+pub use settings::{
+    CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
+    NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
+};
 
 /// `Preferences.module.css`.
 pub(crate) static STYLES: Module = Module::new("setup/Preferences/Preferences.module.css");
