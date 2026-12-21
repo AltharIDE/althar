@@ -1336,3 +1336,211 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
     );
     web.stop();
 }
+
+/// The system's clipboard, as X11 has it, where `xclip` and a display are there.
+fn system_clipboard(set: Option<&str>) -> Option<String> {
+    std::env::var_os("DISPLAY")?;
+    match set {
+        Some(text) => {
+            use std::io::Write;
+            let mut child = std::process::Command::new("timeout")
+                .args(["5", "xclip", "-selection", "clipboard"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()?;
+            child.stdin.take()?.write_all(text.as_bytes()).ok()?;
+            child.wait().ok()?;
+            Some(text.to_owned())
+        }
+        None => {
+            let out = std::process::Command::new("timeout")
+                .args(["2", "xclip", "-selection", "clipboard", "-o"])
+                .output()
+                .ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+    }
+}
+
+#[test]
+fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into_it() {
+    if system_clipboard(None).is_none() {
+        eprintln!("skipped: no display or no xclip");
+        return;
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("clipboard", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url =
+        serve("<html><body><p id=words>Copied from the page</p><input id=field></body></html>");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the load",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "userGesture": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    // Selected and copied with the keys a person presses: Control+C, through the protocol.
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    evaluate("getSelection().selectAllChildren(document.getElementById('words'))");
+    let control = althar_web::protocol::modifiers::CONTROL;
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code: 0x43,
+            native: 0,
+            character: None,
+            modifiers: control,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while system_clipboard(None).as_deref() != Some("Copied from the page")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        system_clipboard(None).as_deref(),
+        Some("Copied from the page"),
+        "on the system's clipboard"
+    );
+    // And what another app copied pastes in with Control+V.
+    system_clipboard(Some("From another app"));
+    evaluate("document.getElementById('field').focus()");
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code: 0x56,
+            native: 0,
+            character: None,
+            modifiers: control,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value") != "From another app"
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value"),
+        "From another app"
+    );
+    web.stop();
+}
+
+#[test]
+fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("profile", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><body>kept</body></html>");
+    let open = |web: &Web, profile: &str| {
+        let (tell, events) = mpsc::channel();
+        let page = web
+            .open(
+                Opening {
+                    url: url.clone(),
+                    width: 200,
+                    height: 100,
+                    scale: 1.0,
+                    purpose: Purpose::Beside,
+                    profile: Some(profile.into()),
+                    listening: vec![],
+                    allowed: vec![],
+                },
+                move |event| {
+                    let _ = tell.send(event);
+                },
+            )
+            .unwrap();
+        wait_for(
+            &events,
+            "the load",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+        );
+        (page, events)
+    };
+    let cookie = |web: &Web, page| {
+        web.devtools(page)
+            .unwrap()
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": "document.cookie", "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let (page, events) = open(&web, "task-0123456789abcdef0123456789abcdef");
+    web.devtools(page)
+        .unwrap()
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "document.cookie = 'kept=yes; max-age=3600'" }),
+            WAIT,
+        )
+        .unwrap();
+    web.close(page);
+    wait_for(&events, "the close", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Closed { .. }))
+    });
+    // A helper started again, as after the last page lingered out: the owner's cookie is still there, and another's
+    // profile hasn't it.
+    web.stop();
+    let deadline = Instant::now() + WAIT;
+    while web.running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let (again, _events) = open(&web, "task-0123456789abcdef0123456789abcdef");
+    assert_eq!(cookie(&web, again), "kept=yes");
+    let (other, _other_events) = open(&web, "task-ffffffffffffffffffffffffffffffff");
+    assert_eq!(cookie(&web, other), "");
+    assert!(
+        cache
+            .path()
+            .join("task-0123456789abcdef0123456789abcdef")
+            .is_dir()
+    );
+    web.stop();
+}
