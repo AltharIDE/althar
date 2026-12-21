@@ -602,17 +602,11 @@ fn file(
                             .unwrap_or(if looped.pseudo { 1. } else { scale }),
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
-                    // A loop's own move is its keyframes' too, from where its round starts: where the web has it
-                    // settle, paused at its start.
-                    let (dx, dy) = match looped.shift {
-                        Some((across, down)) => (
-                            across * f32::from(row.bounds.size.width),
-                            down * f32::from(row.bounds.size.height),
-                        ),
-                        // A pseudo-element has no box on the web, which reads only its own transform: how far its
-                        // keyframes have moved it since its round began. Here, where it is in what holds it, against
-                        // where it first was there, whatever moves and scales what holds it meanwhile.
-                        None if looped.pseudo => {
+                    // A pseudo-element has no box on the web, which reads only its own transform: how far its
+                    // keyframes have moved it since its round began. Here, where it is in what holds it, against
+                    // where it first was there, whatever moves and scales what holds it meanwhile.
+                    let (dx, dy) = match looped.pseudo {
+                        true => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
                                 let at = centre(row.bounds);
                                 match recorder
@@ -639,7 +633,15 @@ fn file(
                                 .unwrap_or(now);
                             (now.0 - first.0, now.1 - first.1)
                         }
-                        None => (here.0 - there.0, here.1 - there.1),
+                        // A loop's own move is its keyframes' too, from where its round starts: where the web has it
+                        // settle, paused at its start.
+                        false => match looped.shift {
+                            Some((across, down)) => (
+                                across * f32::from(row.bounds.size.width),
+                                down * f32::from(row.bounds.size.height),
+                            ),
+                            None => (here.0 - there.0, here.1 - there.1),
+                        },
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
                     entry["dx"] = json!(round(dx, 100.));

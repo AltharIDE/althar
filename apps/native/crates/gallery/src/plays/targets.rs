@@ -574,18 +574,14 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             // The innermost: of those holding the same lines, the last, which is inside the others.
             .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
             .is_some_and(|(at, element)| {
-                // Its own words, or one of the lines they are set in, as they are painted: in another case
-                // (`text-transform`), broken over lines wherever they wrap, and cut with "…" where a clamp cuts them.
-                let letters = |words: &str| -> String {
-                    words
-                        .chars()
-                        .filter(|letter| !letter.is_whitespace())
-                        .flat_map(char::to_lowercase)
-                        .collect()
-                };
-                let own = letters(&element.text);
-                let painted = letters(&block.text);
-                let painted = painted.trim_end_matches('…');
+                let own = super::script::collapse(&element.text);
+                let own = own.trim();
+                // Cut with "…", the block shows the start of the element's words.
+                let cut = block.cut
+                    && block
+                        .text
+                        .strip_suffix('…')
+                        .is_some_and(|kept| own.starts_with(kept.trim_end()));
                 // With no words of its own, the words are its spans': found by the span that says them.
                 let spans = || {
                     (0..page.dom.len()).any(|span| {
@@ -597,8 +593,27 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                                 .contains(super::script::collapse(&page.dom[span].text).trim())
                     })
                 };
+                // Painted in capitals by a `text-transform`, they are the element's words all the same.
+                let capitals = block.text.contains(&own.to_uppercase());
+                // Or the block is one of the lines its own words are set in.
+                let line = super::script::collapse(&block.text);
+                let line = line.trim();
+                let within = !line.is_empty() && line != "…" && own.contains(line);
+                // Or they are painted otherwise than written: in another case, broken over lines wherever they
+                // wrap, cut with "…" where a clamp cuts them.
+                let letters = |words: &str| -> String {
+                    words
+                        .chars()
+                        .filter(|letter| !letter.is_whitespace())
+                        .flat_map(char::to_lowercase)
+                        .collect()
+                };
+                let (written, painted) = (letters(own), letters(&block.text));
+                let painted = painted.trim_end_matches('…');
+                let same = !painted.is_empty()
+                    && (painted.contains(&written) || written.contains(painted));
                 match owned[at] {
-                    true => painted.contains(&own) || own.contains(painted),
+                    true => block.text.contains(own) || cut || capitals || within || same,
                     false => spans(),
                 }
             })
