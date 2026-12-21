@@ -123,10 +123,10 @@ interface WorkerSeat {
   readonly updating: boolean
   /**
    * Asked to update and not yet told, as something there keeps it from being told: it updates before its next task, so
-   * a live session or a lead joining its task's open folder can go on while new tasks wait.
+   * a live session or a lead returning to a folder it ran in can go on while new tasks wait.
    */
   readonly updateAsked: boolean
-  /** Tasks whose shared folders are among the runs holding the update open. */
+  /** Tasks that ran here before, including those whose shared folders are still open. */
   readonly joining: ReadonlySet<string>
   readonly holds: string | null | undefined
   readonly capacity: EnrolledWorkerState['capacity']
@@ -495,13 +495,19 @@ export class Busy extends Context.Service<
        */
       /** The most memory each worker has said free since this workspace started, by id (`WorkerSeat.seenFreeMib`). */
       const seenFree = new Map<string, number>()
-      const occupiedOn = (sql: SqlClient.SqlClient) =>
+      const occupiedOn = (sql: SqlClient.SqlClient, candidates: ReadonlyArray<string> = []) =>
         Effect.gen(function* () {
           const enrolled = config.workers?.enrolled?.() ?? []
           if (enrolled.length === 0) return new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>
-          // Resolve the task holding an older worker and every task that can rejoin a shared folder during a pending update.
+          // Only look up the folders of tasks asking for a place, and only while an update is pending.
+          const folders =
+            candidates.length === 0 || !enrolled.some((worker) => worker.sideBySide && updatePending(worker.update))
+              ? []
+              : yield* sql<{ id: string; taskId: string }>`
+                  SELECT id, task_id FROM folders WHERE access = 'write' AND task_id IN (SELECT value FROM json_each(${JSON.stringify(candidates)}))`
+          // An older worker holds a single task's folder.
           const held = enrolled.flatMap((worker) =>
-            worker.sideBySide !== true && worker.busy && worker.folderId !== undefined ? [worker.folderId] : (worker.joinableFolders ?? []),
+            worker.sideBySide !== true && worker.busy && worker.folderId !== undefined ? [worker.folderId] : [],
           )
           const rows =
             held.length === 0
@@ -524,7 +530,11 @@ export class Busy extends Context.Service<
                 sideBySide,
                 updating: worker.updating === true && !asked,
                 updateAsked: asked,
-                joining: new Set((worker.joinableFolders ?? []).flatMap((id) => taskOf.get(id) ?? [])),
+                joining: new Set(
+                  asked && sideBySide
+                    ? folders.flatMap(({ id, taskId }) => (config.workers?.resumeOf?.(worker.workerId, id) === 'ready' ? [taskId] : []))
+                    : [],
+                ),
                 holds:
                   sideBySide || !worker.busy ? undefined : worker.folderId === undefined ? null : (taskOf.get(worker.folderId) ?? null),
                 capacity: worker.capacity,
@@ -542,7 +552,6 @@ export class Busy extends Context.Service<
             ),
           ),
         )
-      const occupied = occupiedOn(sql)
       /** A worker's number: its own, else its default; one for an older release. */
       const seatAtOnce = (seat: WorkerSeat) =>
         workerAtOnceOf(
@@ -1143,7 +1152,7 @@ export class Busy extends Context.Service<
           if (order === 'person') {
             const placed = yield* placedWith(work, [agent])
             const worker = workerOf(agent, placed)
-            return worker === undefined || !workerTaken(worker, agent.taskId, at, placed, yield* occupied, live)
+            return worker === undefined || !workerTaken(worker, agent.taskId, at, placed, yield* occupiedOn(sql, [agent.taskId]), live)
           }
           // Offline, it waits for the computer to be back rather than start into a dead connection.
           if (!(yield* connectivity.online)) return false
@@ -1167,7 +1176,7 @@ export class Busy extends Context.Service<
           if (worker !== undefined) {
             // On the home's worker its plan placed it on: none of this computer's places, nor its memory or CPU, holds it, only
             // its worker having no room for it, and the work that waits for that worker before it.
-            if (workerTaken(worker, agent.taskId, at, placed, yield* occupied, live)) return false
+            if (workerTaken(worker, agent.taskId, at, placed, yield* occupiedOn(sql, [agent.taskId]), live)) return false
             const queue = yield* rank([...others, asking])
             const mine = standing(queue)
             return !queue.some((one) => one.waiter.taskId !== agent.taskId && workerOf(one.waiter, placed) === worker && before(one, mine))
@@ -1230,7 +1239,10 @@ export class Busy extends Context.Service<
           )
           // What the workspace's workers run, read only where something waits for one.
           const onWorkers = queue.some(({ waiter }) => workerOf(waiter, on) !== undefined)
-            ? yield* occupied
+            ? yield* occupiedOn(
+                sql,
+                queue.map(({ waiter }) => waiter.taskId),
+              )
             : (new Map() as ReadonlyMap<string, WorkerSeat>)
           const settings = yield* atOnce
           const most = capacity(settings)
@@ -1669,7 +1681,7 @@ export class Busy extends Context.Service<
                 const placed = yield* placedWith(work, [{ taskId }])
                 const worker = workerOf({ taskId }, placed)
                 if (worker === undefined) return Effect.void
-                const onWorker = yield* occupied
+                const onWorker = yield* occupiedOn(sql, [taskId])
                 if (!workerTaken(worker, taskId, work.at, placed, onWorker)) {
                   const claimed = claims.get(worker) ?? new Set<string>()
                   // Its own start already under way there: this one takes nothing more.

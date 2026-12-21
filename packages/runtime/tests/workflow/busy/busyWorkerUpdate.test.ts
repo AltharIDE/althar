@@ -22,7 +22,7 @@ import { onTestClock, repository, runtime, until } from '../../support/support'
 
 /*
  * A worker asked to update updates before its next task, and waits for nothing that can't end on its own: a lead at rest
- * there lets its session go. If its shared folder is still holding the update, the lead can rejoin it. A new task
+ * there lets its session go. Its next message can reopen the folder while another task holds the update. A new task
  * waits until the update is over.
  */
 
@@ -111,9 +111,8 @@ const readiness = {
 } as const
 
 describe('a worker asked to update', () => {
-  it.effect('delivers a queued reply to an idle task whose open folder holds the update, keeping new tasks off the worker', () => {
-    // Where its update stands, as its home's pool says it: waiting while something holds it there, as the folder of a lead
-    // at rest does, and taking no new task meanwhile.
+  it.effect('resumes an idle task after its stream closed while another task’s terminal holds the update', () => {
+    // The pool reports a pending update while another task's terminal stays open.
     let update: WorkerUpdate | undefined
     const asked = () => update?.state === 'asked' || update?.state === 'waiting'
     const opened: Array<string> = []
@@ -127,13 +126,15 @@ describe('a worker asked to update', () => {
           connected: true,
           sideBySide: true,
           busy: asked(),
-          ...(asked() ? { updating: true, joinableFolders: opened.slice(0, 1) } : {}),
+          ...(asked() ? { updating: true, updateWaitsFor: [{ worktree: 'another-task', why: 'commands' as const }] } : {}),
           ...(update === undefined ? {} : { update }),
           capacity,
           providers: ['codex'],
           projectIds: [],
         },
       ],
+      // The release task ran here before. Its stream is gone, only the other task's terminal remains.
+      resumeOf: (id, folder) => (id === workerId && opened.includes(folder) ? 'ready' : undefined),
       open: (request) =>
         Effect.gen(function* () {
           opened.push(request.folderId)
@@ -169,7 +170,7 @@ describe('a worker asked to update', () => {
         yield* until(busy.waitsForWorker, (now) => now.get(second.taskId) === workerId)
         assert.lengthOf(opened, 1, 'nothing new opens there while it waits to update')
 
-        // The release task's agent is gone but its shared folder is still open. The update waits for it.
+        // No stream of this task remains. The other task's terminal could be open indefinitely.
         // A message must reach a fresh session in that same folder without a second update request.
         const body = 'Include the ACP bump in this release too.'
         yield* sessions.send({

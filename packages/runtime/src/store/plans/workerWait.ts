@@ -37,8 +37,13 @@ export const holdOn = (
     // At work on other tasks, one that runs them side by side takes this one too, up to its number, which Busy keeps
     // (`gateStarts`); it holds a start here only while it updates.
     if (enrolled.sideBySide === true) {
-      // An update waiting for this shared folder can't be the reason its own lead waits to rejoin it.
-      if (updatePending(enrolled.update) && folderId !== undefined && enrolled.joinableFolders?.includes(folderId)) return undefined
+      if (enrolled.update?.state === 'started') return { kind: 'updating' }
+      if (folderId !== undefined && enrolled.update !== undefined) {
+        const resume = platform.resumeOf?.(workerId, folderId)
+        // The worker can report the result before its kept folder's stream comes back.
+        if (resume === 'away') return { kind: 'away' }
+        if (updatePending(enrolled.update) && resume === 'ready') return undefined
+      }
       return platform.list(projectId).find((one) => one.workerId === workerId)?.busy === true ? { kind: 'updating' } : undefined
     }
     return enrolled.busy ? { kind: 'busy', ...holding } : undefined

@@ -156,6 +156,7 @@ export const openWorkerStore = async (profile: string, workspaceId: string, now:
         exit_code INTEGER CHECK(exit_code IS NULL OR exit_code BETWEEN 0 AND 255)
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS agent_workspace_active ON agent_worker_run(workspace_id) WHERE state = 'active';
+      CREATE INDEX IF NOT EXISTS agent_worker_previous ON agent_worker_run(worker_id, workspace_id) WHERE state IN ('exited', 'stopped');
       CREATE INDEX IF NOT EXISTS agent_worker_running ON agent_worker_run(worker_id) WHERE state = 'active';
       CREATE TABLE IF NOT EXISTS agent_worker_withdrawn (
         run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id)
@@ -290,6 +291,9 @@ export const openWorkerStore = async (profile: string, workspaceId: string, now:
       WHERE agent_worker_journal.journal_id = excluded.journal_id
       RETURNING worker_id
     `)
+    const previous = db.prepare(`
+      SELECT 1 FROM agent_worker_run WHERE worker_id = ? AND workspace_id = ? AND state IN ('exited', 'stopped') LIMIT 1
+    `)
     const runningAgent = db.prepare(`
       SELECT id AS runId, project_id AS projectId, provider_id AS providerId, workspace_id AS folderId
       FROM agent_worker_run WHERE worker_id = ? AND state = 'active' ORDER BY rowid
@@ -342,6 +346,7 @@ export const openWorkerStore = async (profile: string, workspaceId: string, now:
       WHERE r.worker_id = ? AND r.id = ? AND r.state = 'active' AND w.revoked = 0
         AND NOT EXISTS (SELECT 1 FROM agent_worker_withdrawn WHERE run_id = r.id)`)
     const agents: AgentRunLedger = {
+      ranHere: (workerId, folderId) => previous.get(workerId, folderId) !== undefined,
       bind: (workerId, journalId) => written(journal, journalId, workerId) !== undefined,
       permits: (workerId, projectId) => permits.get(workerId, projectId) !== undefined,
       permitsRun: (workerId, runId) => permitsRun.get(workerId, runId) !== undefined,

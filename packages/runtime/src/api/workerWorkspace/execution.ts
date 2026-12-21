@@ -537,6 +537,7 @@ export const workerExecution = (
     )
   const forget = (hold: Hold) => {
     for (const entry of hold.entries) if (openFolders.get(entry.worktree)?.hold === hold) openFolders.delete(entry.worktree)
+    releaseIdle(hold.workerId)
   }
   /** Keeps what taking a kept folder up again needs, as its last sync left it: nothing for one the worker doesn't keep. */
   const save = (hold: Hold) => {
@@ -871,7 +872,7 @@ export const workerExecution = (
     if (hold.unpushed && hold.settled !== true) {
       // The update may have been requested before this last agent, command or push finished.
       // Give up only the stream. Stopping the run could discard the task's only copy of its work.
-      if (hold.starting === 0 && !reserved.get(hold.workerId)?.has(hold.folderId) && updateAsked(hold.workerId)) hold.agent.release?.()
+      releaseIdle(hold.workerId)
       return
     }
     hold.closing = true
@@ -1372,12 +1373,26 @@ export const workerExecution = (
     [...new Set([...openFolders.values()].map(({ hold }) => hold))].filter((one) => one.workerId === workerId && !one.closed)
   /** Whether a worker was asked to update, and not yet told: it updates before its next task. */
   const updateAsked = (workerId: string) => updatePending(active()?.updateOf(workerId))
+  const inUse = (hold: Hold) =>
+    !hold.shared ||
+    hold.agents + hold.commands + hold.pushing + hold.starting > 0 ||
+    reserved.get(hold.workerId)?.has(hold.folderId) === true
+  // Let idle streams go together. While another task has a terminal or agent, detaching just
+  // one folder can't start the update and would strand that task until a stream takes it up.
+  const releaseIdle = (workerId: string) => {
+    if (!updateAsked(workerId)) return
+    const holds = holdsOn(workerId)
+    if (holds.some(inUse)) return
+    for (const hold of holds) {
+      if (!hold.closing && hold.settled !== true && hold.unpushed && hold.agent.ownsRun()) hold.agent.release?.()
+    }
+  }
   /**
    * What an update asked of a worker waits for of this workspace's, by the task folder's worktree: the work of an agent there
    * (`work`), a command the person runs there (`commands`), or its last changes there, which haven't come back (`unsent`).
    */
   const updateWaitsFor = (holds: ReadonlyArray<Hold>) =>
-    holds.map((hold) => ({
+    holds.filter(inUse).map((hold) => ({
       worktree: taskOf(hold),
       why: hold.commands > 0 ? ('commands' as const) : ('work' as const),
     }))
@@ -1924,6 +1939,13 @@ export const workerExecution = (
         }
   return {
     ...(admin === undefined ? {} : { admin }),
+    resumeOf: (workerId, folderId) => {
+      const open = holdsOn(workerId).find((hold) => hold.folderId === folderId)
+      // A detached run must reattach before it can take a helper. Never open a second copy over it.
+      if (open?.agent.away?.() === true) return 'away'
+      if (open !== undefined) return open.shared && !open.closing && open.agent.ownsRun() ? 'ready' : undefined
+      return active()?.ranHere?.(workerId, folderId) ? 'ready' : undefined
+    },
     reserve: (workerId, folderId) => {
       // An older release runs one task at a time; one that runs them side by side is held only in this folder.
       if (!sideBySide(workerId) && working(workerId)) return
@@ -1936,10 +1958,7 @@ export const workerExecution = (
         if (reserved.get(workerId)?.size === 0) reserved.delete(workerId)
         // A lead joining a shared folder reserves it until its start ends. If the last command
         // finished meanwhile and the lead didn't start, the idle folder can now let the update go.
-        if (updateAsked(workerId)) {
-          const hold = holdsOn(workerId).find((one) => one.folderId === folderId && one.shared && one.unpushed)
-          if (hold !== undefined) letGo(hold)
-        }
+        releaseIdle(workerId)
         // Held no longer, and not run after all: an update asked meanwhile goes now.
         if (readying(workerId).length === 0) active()?.retryUpdate(workerId)
       }
@@ -1995,14 +2014,11 @@ export const workerExecution = (
         const holding = folderId === undefined ? {} : { folderId }
         const update = active()?.updateOf(workerId)
         const codes = joinedWith(workerId) ?? []
-        const holds = updatePending(update) ? holdsOn(workerId).filter((hold) => hold.agent.ownsRun()) : []
-        const waitsFor = update?.state === 'waiting' ? updateWaitsFor(holds) : []
-        const joinableFolders = holds.flatMap((hold) => (hold.shared && !hold.closing ? [hold.folderId] : []))
+        const waitsFor = update?.state === 'waiting' ? updateWaitsFor(holdsOn(workerId).filter((hold) => hold.agent.ownsRun())) : []
         const known = {
           ...(name === undefined ? {} : { name }),
           ...(ssh === undefined ? {} : { ssh }),
           ...(update === undefined ? {} : { update }),
-          ...(joinableFolders.length === 0 ? {} : { joinableFolders }),
           ...(waitsFor.length === 0 ? {} : { updateWaitsFor: waitsFor }),
           ...(seen === undefined ? {} : { seen }),
           ...(codes.length === 0 ? {} : { joinedWith: codes }),
@@ -2068,10 +2084,8 @@ export const workerExecution = (
           if (!workers.update(workerId, undefined, updateHeld, anyway)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
           // It updates before its next task: a folder taken up again after a restart, held there only in case its lead or a
           // command joins it, is let go now, its work brought back first, so the update doesn't wait out that time.
-          for (const hold of holdsOn(workerId)) {
-            if (hold.lingering === true) endLinger(hold)
-            else if (hold.shared && hold.unpushed) letGo(hold)
-          }
+          for (const hold of holdsOn(workerId)) endLinger(hold)
+          releaseIdle(workerId)
         },
         catch: (error) => (error instanceof Error ? error.message : 'Could not ask the worker to update.'),
       }),
