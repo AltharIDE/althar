@@ -14,7 +14,6 @@ pub mod cards;
 pub mod code;
 #[cfg(feature = "wip-composer")]
 pub mod composer;
-#[cfg(feature = "wip-conversation")]
 pub mod conversation;
 #[cfg(feature = "wip-files")]
 pub mod files;
@@ -23,7 +22,6 @@ pub mod instructions;
 pub mod items;
 #[cfg(feature = "wip-merges")]
 pub mod merges;
-#[cfg(feature = "wip-models")]
 pub mod models;
 #[cfg(feature = "wip-repositories")]
 pub mod repositories;
