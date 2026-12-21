@@ -155,6 +155,7 @@ impl RenderOnce for PushRequest {
                 let on = on.clone();
                 el(&STYLES, "where").tag("button").styling(
                     LinkButton::new(child("open"), wher.clone())
+                        .aria_label(t.open_label(&wher))
                         .on_click(move |_, window, cx| on(window, cx)),
                 )
             }
