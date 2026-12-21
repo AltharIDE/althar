@@ -10,15 +10,17 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _},
     css::{El, Module, el},
     foundations::IconName,
+    observe::Observe as _,
     primitives::{Button, ButtonSize, ButtonVariant, CopyButton, CopyText, Field, HeadingLevel},
 };
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, transparent_black,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use serde::Deserialize;
 
@@ -258,6 +260,8 @@ impl RenderOnce for Storage {
                 .size(ButtonSize::Small)
                 .icon(IconName::Folder)
                 .class(&STYLES, "show")
+                // The web hides the empty label (`.show > span:empty`) and its gap: 30px wide, not 36.
+                .w(px(30.))
                 .disabled(place.figure == StorageFigure::Missing)
                 .aria_label(t.show_label(t.show, &title))
                 .description(show_title)
@@ -267,8 +271,11 @@ impl RenderOnce for Storage {
                     }
                 });
             item = item.actions(
+                // 2px of `.itemActions`' gap, and the 2px the web's copy button keeps beside itself.
                 div()
                     .flex()
+                    .items_center()
+                    .gap(px(4.))
                     .when(!path.is_empty(), |actions| actions.child(copy))
                     .child(show),
             );
@@ -298,7 +305,12 @@ impl RenderOnce for Storage {
                         el(&STYLES, "problem")
                             .tag("span")
                             .on(div().id((item_id.clone(), "problem")).role(Role::Alert))
-                            .observed()
+                            .finish(|alert| {
+                                alert
+                                    .aria(live(Live::Assertive))
+                                    .observe()
+                                    .into_any_element()
+                            })
                             .text(t.couldnt_open(problem)),
                     );
                 }
@@ -327,6 +339,13 @@ impl RenderOnce for Storage {
     }
 }
 
+fn live(live: Live) -> Aria {
+    Aria {
+        live: Some(live),
+        ..Aria::default()
+    }
+}
+
 /// A place's size, or why it has none.
 fn figure(figure: &StorageFigure, id: &ElementId) -> El {
     let t = &words().kit.setup.storage;
@@ -335,7 +354,7 @@ fn figure(figure: &StorageFigure, id: &ElementId) -> El {
         StorageFigure::Measuring => el(&STYLES, "figure quiet")
             .tag("span")
             .on(div().id((id.clone(), "measuring")).role(Role::Status))
-            .observed()
+            .finish(|status| status.aria(live(Live::Polite)).observe().into_any_element())
             .text(t.measuring),
         StorageFigure::Missing => quiet(t.missing),
         StorageFigure::Failed => quiet(t.failed),

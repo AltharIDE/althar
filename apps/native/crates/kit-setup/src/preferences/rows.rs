@@ -292,6 +292,8 @@ pub struct SettingRow {
     classes: Vec<(&'static Module, &'static str)>,
     /// What its note says, where the note isn't plain words: what describes the control.
     described: Option<SharedString>,
+    /// What stands after the control, in its place: a link beside a button.
+    beside: Vec<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -314,6 +316,7 @@ impl SettingRow {
             under: None,
             classes: Vec::new(),
             described: None,
+            beside: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -342,6 +345,13 @@ impl SettingRow {
     /// the web's `aria-describedby` reads the note's text.
     pub fn described(mut self, words: impl Into<SharedString>) -> SettingRow {
         self.described = Some(words.into());
+        self
+    }
+
+    /// Something more at the row's end, after its control and beside it, as the web's control is a fragment of two:
+    /// a link beside a button.
+    pub fn beside(mut self, element: impl IntoElement) -> SettingRow {
+        self.beside.push(element.into_any_element());
         self
     }
 
@@ -430,7 +440,11 @@ impl SettingRow {
                             words.child(line.into(el(&PARTS, "rowLine").tag("span")))
                         }),
                 )
-                .child(el(&PARTS, "rowControl").element(control))
+                .child(
+                    self.beside
+                        .into_iter()
+                        .fold(el(&PARTS, "rowControl").element(control), El::element),
+                )
                 .when_some(self.under, |row, under| {
                     row.child(el(&PARTS, "rowUnder").element(under))
                 });
@@ -468,7 +482,10 @@ impl SettingRow {
                         words.child(note.into(el(&STYLES, "note").tag("span")))
                     }),
             )
-            .child(el(&STYLES, "control").tag("span").element(control))
+            .child(self.beside.into_iter().fold(
+                el(&STYLES, "control").tag("span").element(control),
+                El::element,
+            ))
             .when_some(self.under, |row, under| {
                 row.child(el(&STYLES, "under").element(under))
             })
