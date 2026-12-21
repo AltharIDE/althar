@@ -584,8 +584,8 @@ impl<H: Host> Driver<'_, H> {
     }
 
     /// `fireEvent[event](target, init)`, as the input that makes the event: a press, the pointer over it or off it,
-    /// the wheel, a key, focus, files dragged over it and dropped. An animation or a transition said to have ended
-    /// is let end.
+    /// the wheel, a key, focus, files dragged over it and dropped, or copied and pasted into it. An animation or a
+    /// transition said to have ended is let end.
     fn fire(&mut self, event: &str, target: &Target, init: &Value) -> Run<()> {
         let element = self.one(target)?;
         match event {
@@ -646,9 +646,26 @@ impl<H: Host> Driver<'_, H> {
                 Ok(())
             }
             "dragEnter" | "dragOver" | "drop" | "dragLeave" => self.drag(event, &element, init),
-            "paste" => fails(
-                "native can't paste files: GPUI's clipboard holds text, and a person's paste of a file is the system's",
-            ),
+            // A paste of files, as a person makes it: the files copied, the element given focus, and the shortcut.
+            // One that carries no files and no text pastes nothing a play can read back, so it is words of none.
+            "paste" => {
+                let carried = &init["clipboardData"];
+                if carried.get("getData").is_some() {
+                    return fails(
+                        "native can't paste what a play's own getData answers: the clipboard holds text or files",
+                    );
+                }
+                let paths =
+                    files(&carried["files"]).map_err(|error| Stop::Play(format!("{error:#}")))?;
+                self.focus(&element)?;
+                self.op(match paths.is_empty() {
+                    true => Op::Clipboard(String::new()),
+                    false => Op::ClipboardFiles(paths),
+                })?;
+                self.key_down("v", secondary())?;
+                self.key_up("v")?;
+                self.settle_input()
+            }
             other => fails(format!(
                 "native can't fire {other}: no input a person makes is that event alone"
             )),
@@ -659,7 +676,8 @@ impl<H: Host> Driver<'_, H> {
     fn drag(&mut self, event: &str, element: &Element, init: &Value) -> Run<()> {
         let at = self.spot(element)?;
         if !self.dragging && event != "dragLeave" {
-            let paths = files(init).map_err(|error| Stop::Play(format!("{error:#}")))?;
+            let paths = files(&init["dataTransfer"]["files"])
+                .map_err(|error| Stop::Play(format!("{error:#}")))?;
             self.op(Op::Input(PlatformInput::FileDrop(FileDropEvent::Entered {
                 position: at,
                 paths: ExternalPaths(paths.into()),
@@ -703,12 +721,12 @@ fn typed_by(name: &str) -> Option<char> {
     }
 }
 
-/// The files a drag carries (`dataTransfer.files`), each made on disk with its name and size, as a person drags real
-/// files from the system's.
-fn files(init: &Value) -> anyhow::Result<Vec<PathBuf>> {
+/// The files a drag or a paste carries (`dataTransfer.files`, `clipboardData.files`), each made on disk with its
+/// name and size, as a person drags or copies real files from the system's.
+fn files(carried: &Value) -> anyhow::Result<Vec<PathBuf>> {
     let folder = std::env::temp_dir().join("althar-gallery-drops");
     std::fs::create_dir_all(&folder)?;
-    let Some(files) = init["dataTransfer"]["files"].as_array() else {
+    let Some(files) = carried.as_array() else {
         return Ok(Vec::new());
     };
     files
