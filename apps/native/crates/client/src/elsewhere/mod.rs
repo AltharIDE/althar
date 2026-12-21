@@ -6,13 +6,19 @@
 //! shell, which hands a connection only something that signs.
 //!
 //! - [`model`]: what the window and the shell share, in the JSON shape Electron's Althar kept.
+//! - [`connections`]: one connection for each saved workspace a window follows, and what each window is told of it.
+//! - [`dialing`]: a workspace as it is dialed, through Althar's relay only while the account is on.
 //! - [`controller`]: which workspace each window follows, and how its connection stands.
 //! - [`cancel`]: a cancel the work hears.
+//! - [`glances`]: what Manage workspaces draws each workspace by, kept across launches.
 //! - [`store`]: the workspaces saved on this computer, in homes.json.
 //! - [`ports`]: what it needs from outside the client: the shell's keys, the contract's transports, the system.
 
 pub mod cancel;
+pub mod connections;
 pub mod controller;
+pub mod dialing;
+pub mod glances;
 pub mod model;
 pub mod ports;
 pub mod store;

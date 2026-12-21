@@ -5,13 +5,13 @@
 use std::rc::Rc;
 
 use althar_contract::ApiError;
-use althar_contract::transport::Opened;
 use althar_contract::transport::device::Sign;
 use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::transport::ssh::SshTarget;
 use althar_contract::transport::stdio::HostStatus;
 use althar_contract::transport::wsl::WslTarget;
+use althar_contract::{Client, ClientIdentity};
 use futures_lite::future::BoxedLocal;
 
 use super::model::SetupTarget;
@@ -75,6 +75,14 @@ pub enum Dial {
     Https { target: HttpsTarget, signer: Signer },
 }
 
+/// A connection open to a workspace elsewhere: its client, who the workspace took it for, and what says it ended.
+pub struct Link {
+    pub client: Client,
+    pub identity: ClientIdentity,
+    /// Done once the connection ends, from either end.
+    pub ended: BoxedLocal<()>,
+}
+
 /// A security-key confirmation opened in the browser: its page, and what waits for the person's answer there.
 pub struct ApprovalPage {
     pub url: String,
@@ -94,8 +102,9 @@ pub trait Transports {
         signer: Signer,
         name: &str,
     ) -> BoxedLocal<Result<HttpsTarget, Box<ApiError>>>;
-    /// A connection to a saved workspace, as dialed.
-    fn open(&self, dial: Dial) -> BoxedLocal<Result<Opened, Box<ApiError>>>;
+    /// A connection to a saved workspace, as dialed: its client once the workspace said who it took it for and what
+    /// calls it has, its connection run off the thread that answers the person.
+    fn open(&self, dial: Dial) -> BoxedLocal<Result<Link, Box<ApiError>>>;
     /// A security-key confirmation of a permission answer, prepared on a paired workspace (`/v1/permission-approvals`).
     fn approve_permission(
         &self,

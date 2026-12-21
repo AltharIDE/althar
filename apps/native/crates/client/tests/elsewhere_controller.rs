@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::controller::{
-    CHECK_KEPT, ConnectionOutcome, Controller, FORGOTTEN_FOR, Opening, Options, Outcome, UsageEvent,
+    CHECK_KEPT, ConnectionOutcome, WslFolder, Controller, FORGOTTEN_FOR, Opening, Options, Outcome, UsageEvent,
 };
 use althar_client::elsewhere::model::{
     ConnectionState, HostStatus, RemoteWorkspace, SetupTarget, WindowWorkspace, WorkspaceKind,
@@ -80,7 +80,7 @@ fn answering(status: impl Fn() -> HostStatus + 'static) -> Inspected {
 
 fn fixture_with(
     inspect: Inspected,
-    wsl_folder: Option<Rc<dyn Fn(&Value, &str) -> Option<String>>>,
+    wsl_folder: Option<WslFolder>,
 ) -> At {
     let profile = tempfile::tempdir().unwrap();
     let opened = Rc::new(RefCell::new(Vec::new()));

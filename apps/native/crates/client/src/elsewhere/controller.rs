@@ -42,6 +42,10 @@ const AT_ONCE: usize = 8;
 
 /// A window, by the id the app gives it.
 pub type Owner = u64;
+/// Hears a window's state change.
+pub type Changed = Rc<dyn Fn(Owner, &WorkspaceState)>;
+/// The path in its distro of a WSL folder a window picked, by the id the app gave it, where it is in the distro named.
+pub type WslFolder = Rc<dyn Fn(&Value, &str) -> Option<String>>;
 
 /// What was done, as Althar's usage counts it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,13 +115,13 @@ pub struct Options {
     pub pair: Option<Pair>,
     pub open: Rc<dyn Fn(Opening)>,
     /// A window's state changed.
-    pub changed: Rc<dyn Fn(Owner, &WorkspaceState)>,
+    pub changed: Changed,
     /// What the chip's menu and Manage workspaces show changed.
     pub overview_changed: Rc<dyn Fn()>,
     pub usage: Rc<dyn Fn(UsageEvent)>,
     pub glances: Option<Rc<dyn Glances>>,
     /// The path in its distro of a WSL folder a window picked, by the id the app gave it, where it is in `distro`.
-    pub wsl_folder: Rc<dyn Fn(&Value, &str) -> Option<String>>,
+    pub wsl_folder: WslFolder,
     pub now: Rc<dyn Fn() -> i64>,
 }
 
