@@ -13,7 +13,7 @@ use std::{
 use althar_kit::{
     code::{
         Run,
-        chunks::{CHUNK, chunk_of, width_of},
+        chunks::{CHUNK, Near, chunk_of, width_of},
         syntax::{TokenLines, tokens},
     },
     css::{El, Module, el},
@@ -23,9 +23,9 @@ use althar_kit::{
 };
 use althar_words::{types::DiffText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
+    point, prelude::FluentBuilder as _, px,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -368,6 +368,16 @@ pub fn paint(text: &str, runs: Option<&[Run]>, changed: &[String]) -> Vec<Painte
         at += bytes;
     }
     painted
+}
+
+/// The width of a `0` in the diff's type (11.5 px of the mono face): what `ch` is.
+fn mono_ch(window: &Window) -> f32 {
+    let system = window.text_system();
+    let id = system.resolve_font(&gpui_kit::font(althar_kit::fonts::Family::Mono.name()));
+    system
+        .advance(id, px(11.5), '0')
+        .map(|size| f32::from(size.width))
+        .unwrap_or(11.5 * 0.6)
 }
 
 /// The file's own lines in their colours, with the changed words inside a line marked more strongly, so the eye lands
@@ -729,7 +739,7 @@ impl RenderOnce for Diff {
             for row in rows {
                 chunks.entry(chunk_of(row.place())).or_default().push(row);
             }
-            for chunk in chunks.values() {
+            for (i, (k, chunk)) in chunks.iter().enumerate() {
                 let mut widest = 0;
                 let mut folds = 0;
                 let mut notes = 0;
@@ -743,14 +753,53 @@ impl RenderOnce for Diff {
                         Row::Gap { .. } => {}
                     }
                 }
-                root = root.child(
-                    el(&STYLES, "chunk")
-                        .style("--rows", (chunk.len() - folds).to_string())
-                        .style("--folds", folds.to_string())
-                        .style("--notes", notes.to_string())
-                        .style("--cols", widest.to_string())
-                        .children(drawing.rows(chunk, &mut under, &opened, window, cx)),
+                let rows = chunk.len() - folds;
+                // A chunk is laid out only once it comes near the screen, held until then at the size its rows take
+                // (`content-visibility: auto`, `contain-intrinsic-size`) and out of the tree, as the web's is; the
+                // first from the start, so a diff that opens on screen is drawn from its first frame.
+                let near = Near::new(
+                    ElementId::NamedChild(
+                        std::sync::Arc::new(id.clone()),
+                        format!("chunk-{k}").into(),
+                    ),
+                    i == 0,
+                    window,
+                    cx,
                 );
+                let held = el(&STYLES, "chunk")
+                    .style("--rows", rows.to_string())
+                    .style("--folds", folds.to_string())
+                    .style("--notes", notes.to_string())
+                    .style("--cols", widest.to_string());
+                root = root.child(match near.is_near(cx) {
+                    true => held.children(drawing.rows(chunk, &mut under, &opened, window, cx)),
+                    false => {
+                        // a line is 1.75em of 11.5 px; a fold its line and its padding; a note a guess
+                        let line = 11.5 * 1.75;
+                        let height =
+                            rows as f32 * line + folds as f32 * (line + 6.) + notes as f32 * 48.;
+                        // as wide as its longest line with its numbers and sign, so the lines' width is right
+                        // before it is drawn
+                        let gutter = if props.old_numbers { 102. } else { 60. };
+                        let width = widest as f32 * mono_ch(window) + gutter;
+                        held.style("height", format!("{height}px"))
+                            .style("width", format!("{width}px"))
+                            .element(
+                                canvas(
+                                    move |bounds, window, cx| {
+                                        let view = Bounds::new(
+                                            point(px(0.), px(0.)),
+                                            window.viewport_size(),
+                                        );
+                                        near.saw(bounds, view, window, cx);
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            )
+                    }
+                });
             }
         }
         root
