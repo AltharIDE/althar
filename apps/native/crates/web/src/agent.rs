@@ -6,20 +6,21 @@
 //! What is the window's to do (opening a page beside the conversation, moving it, its viewport, its line) stays with
 //! the caller: [`Agent::run`] carries out the calls that read or drive an open page, and says so for the others.
 //!
-//! Not yet ported from pages.ts: yielding to the person mid-action (`personUsed`), the comment overlay's marks, and
-//! the console and network logs, which need the page's events kept from the moment it opens (`Runtime.enable`,
-//! `Network.enable`) by whoever holds the page.
+//! An action that the person interrupts (a press, a key or a wheel turn of theirs in the page while it acts) stops
+//! there, as pages.ts's `yielded` stops it. Not yet ported from pages.ts: the comment overlay's marks, and what an
+//! action set going (`aftermath`).
 
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::bridge::{Button, PageCall, PageTarget, ScrollTo};
-use crate::drive::keys::{chord_of, key_events};
+use crate::drive::keys::{chord_of, key_events, keydowns};
 use crate::drive::read::{
-    chosen_of, done_of, filled_of, layout_of, located_of, scrolled_of, snapshot_of,
+    chosen_of, done_of, filled_of, input_of, layout_of, located_of, scrolled_of, snapshot_of,
 };
-use crate::drive::{LONGEST_ANSWER, PACE, TALLEST};
+use crate::drive::words::yielded;
+use crate::drive::{Hand, LONGEST_ANSWER, PACE, TALLEST, person_used};
 use crate::driving::{Done, Failed, Layout, Located, Target};
 use crate::web::Devtools;
 
@@ -189,6 +190,28 @@ impl<'a, C: Cdp> Agent<'a, C> {
         )
     }
 
+    /// How many presses, keys and wheel turns the page has had from a real device since its document began.
+    fn input_now(&self) -> Option<f64> {
+        self.ask("input", &[]).ok().as_ref().and_then(input_of)
+    }
+
+    /// The person's hand on the page as an action begins.
+    fn hand(&self) -> Hand {
+        Hand {
+            baseline: self.input_now().unwrap_or(0.0),
+            injected: 0.0,
+        }
+    }
+
+    /// Stops the action where the person used the page since it began (pages.ts's `yielded`), saying how far it went.
+    fn yielded(&self, hand: &mut Hand, done: &str) -> Result<(), String> {
+        if person_used(hand, self.input_now()) {
+            Err(yielded(done))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Finds an element, scrolled into view, or why not.
     pub fn locate(&self, target: &Target) -> Located {
         let value = self
@@ -206,13 +229,14 @@ impl<'a, C: Cdp> Agent<'a, C> {
         done_of(&value).unwrap_or_else(|| Err(failed(UNREADABLE)))
     }
 
-    fn strike(&self, key: &str) -> Result<(), String> {
+    /// Presses a key or a chord, as real keys; how many keydowns that was, as the page counts them.
+    fn strike(&self, key: &str) -> Result<usize, String> {
         let chord = chord_of(key, self.mac);
         let strokes = chord?;
         for event in key_events(&strokes, self.mac) {
             self.cdp("Input.dispatchKeyEvent", event)?;
         }
-        Ok(())
+        Ok(keydowns(&strokes))
     }
 
     /// Carries out a call on the open page, in words for the agent; one that is the window's says so.
@@ -244,7 +268,9 @@ impl<'a, C: Cdp> Agent<'a, C> {
                 button,
                 double,
             } => {
+                let mut hand = self.hand();
                 let found = self.locate(&target_of(target)).map_err(|why| why.why)?;
+                self.yielded(&mut hand, "")?;
                 let button = match button {
                     Button::Left => "left",
                     Button::Right => "right",
@@ -256,7 +282,9 @@ impl<'a, C: Cdp> Agent<'a, C> {
                 for count in 1..=times {
                     self.mouse("mousePressed", x, y, button, count)?;
                     self.mouse("mouseReleased", x, y, button, count)?;
+                    hand.injected += 1.0;
                 }
+                self.yielded(&mut hand, "the press had been made")?;
                 said(format!("Clicked {} “{}”.", found.role, found.name))
             }
             PageCall::Hover { target } => {
@@ -271,7 +299,9 @@ impl<'a, C: Cdp> Agent<'a, C> {
                 submit,
             } => {
                 let target = target_of(target);
+                let mut hand = self.hand();
                 self.done("focus", &target).map_err(|why| why.why)?;
+                self.yielded(&mut hand, "")?;
                 if *replace {
                     self.done("selectAll", &target).map_err(|why| why.why)?;
                 }
@@ -289,6 +319,7 @@ impl<'a, C: Cdp> Agent<'a, C> {
                         .map_err(|why| why.why)?;
                 }
                 if *submit {
+                    self.yielded(&mut hand, "it was typed")?;
                     self.strike("Enter")?;
                 }
                 said(format!(
@@ -298,10 +329,12 @@ impl<'a, C: Cdp> Agent<'a, C> {
                 ))
             }
             PageCall::Press { key, target } => {
+                let mut hand = self.hand();
                 if let Some(target) = target {
                     self.done("focus", &target_of(target))
                         .map_err(|why| why.why)?;
                 }
+                self.yielded(&mut hand, "")?;
                 self.strike(key)?;
                 said(format!("Pressed {key}."))
             }
@@ -427,5 +460,101 @@ impl<'a, C: Cdp> Agent<'a, C> {
             text: format!("A screenshot, {width} by {height}."),
             picture: Some(Picture { png, width, height }),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// DevTools as a page answers them: the in-page driver's answers by the method asked, the person's presses
+    /// counted as the test says.
+    struct Page {
+        input: RefCell<Vec<f64>>,
+        sent: RefCell<Vec<String>>,
+    }
+
+    impl Cdp for Page {
+        fn call(&self, method: &str, params: Value, _: Duration) -> Result<Value, String> {
+            self.sent.borrow_mut().push(method.to_owned());
+            Ok(match method {
+                "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "f" } } }),
+                "Page.createIsolatedWorld" => json!({ "executionContextId": 1 }),
+                "Runtime.evaluate" => {
+                    let script = params["expression"].as_str().unwrap_or("");
+                    let value = if script.starts_with("typeof") {
+                        json!(true)
+                    } else if script.contains(".input(") {
+                        let mut input = self.input.borrow_mut();
+                        json!(if input.len() > 1 {
+                            input.remove(0)
+                        } else {
+                            input[0]
+                        })
+                    } else if script.contains(".locate(") {
+                        json!({
+                            "ok": true, "ref": "e1", "role": "button", "name": "Save",
+                            "rect": { "x": 0, "y": 0, "width": 10, "height": 10 }, "at": { "x": 5, "y": 5 },
+                            "picked": {
+                                "selector": "button", "label": "button", "text": "Save",
+                                "rect": { "x": 0, "y": 0, "width": 10, "height": 10 }, "font": "14px", "colour": "#000000",
+                                "background": "#ffffff", "page": { "width": 100, "height": 100 }
+                            },
+                            "covered": null, "disabled": false, "editable": false, "inView": true
+                        })
+                    } else {
+                        Value::Null
+                    };
+                    json!({ "result": { "value": value } })
+                }
+                _ => json!({}),
+            })
+        }
+    }
+
+    fn click() -> PageCall {
+        crate::bridge::call_of(&json!({ "op": "click", "target": { "selector": "#save" }, "button": "left", "double": false }))
+            .unwrap()
+    }
+
+    #[test]
+    fn an_action_the_person_interrupts_stops_there() {
+        // The person pressed in the page as the element was found: nothing is pressed.
+        let page = Page {
+            input: RefCell::new(vec![3.0, 4.0]),
+            sent: RefCell::default(),
+        };
+        let stopped = Agent::new(&page, "", false).run(&click()).unwrap_err();
+        assert!(
+            stopped.starts_with("The person clicked, typed or scrolled in the page"),
+            "{stopped}"
+        );
+        assert!(
+            !page
+                .sent
+                .borrow()
+                .iter()
+                .any(|sent| sent == "Input.dispatchMouseEvent")
+        );
+    }
+
+    #[test]
+    fn the_agent_s_own_presses_are_not_taken_for_the_person_s() {
+        // Its own press counted once: the page's count goes up by exactly that.
+        let page = Page {
+            input: RefCell::new(vec![3.0, 3.0, 4.0]),
+            sent: RefCell::default(),
+        };
+        let done = Agent::new(&page, "", false).run(&click()).unwrap();
+        assert_eq!(done.text, "Clicked button “Save”.");
+        // And one the person adds after the press stops it, saying the press was made.
+        let page = Page {
+            input: RefCell::new(vec![3.0, 3.0, 5.0]),
+            sent: RefCell::default(),
+        };
+        let stopped = Agent::new(&page, "", false).run(&click()).unwrap_err();
+        assert!(stopped.contains("(the press had been made)"), "{stopped}");
     }
 }
