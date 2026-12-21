@@ -32,6 +32,7 @@ pub use window::{Ask, Screen, WindowView};
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
 pub fn init(cx: &mut App) {
     althar_kit::init(cx);
+    crate::styles::register();
 }
 
 /// What a screen tells the window: where to go, and how the person reaches for a place before they get there, for
