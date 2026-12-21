@@ -4,7 +4,7 @@
 //!
 //! Its width eases to what it holds on the web (`transition: width`) and its sheet unfolds (`grid-template-rows`);
 //! the kit's engine draws neither transition yet, so here they change at once. It is centred over the notch by
-//! `translateX(-50%)`, a move by a share of itself, which the engine doesn't draw yet either.
+//! `translateX(-50%)`, a move by a share of itself, at the top of what holds it.
 
 use std::{rc::Rc, time::Duration};
 
@@ -309,10 +309,59 @@ impl RenderOnce for Island {
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::{IntoElement, Role};
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::{IntoElement, ParentElement as _, Role, Styled as _, div, px};
 
     use super::{Island, IslandProps, NotchSize};
     use crate::harness::{app, nodes, open};
+
+    /// What holds the island measures the island, not itself, and the island is drawn centred at its top: what the
+    /// app's island window watches the pointer against (apps/native/crates/app/src/island.rs).
+    #[test]
+    fn is_measured_as_itself_and_drawn_centred_at_the_top_of_what_holds_it() {
+        let mut app = app();
+        let measured = Rc::new(Cell::new(None));
+        let cx = open(&mut app, {
+            let measured = measured.clone();
+            move |_, _| {
+                let measured = measured.clone();
+                div()
+                    .relative()
+                    .w(px(600.))
+                    .h(px(640.))
+                    .on_children_prepainted(move |children, _, _| {
+                        measured.set(children.first().copied());
+                    })
+                    .child(Island::new(
+                        "island",
+                        IslandProps {
+                            notch: NotchSize {
+                                width: 190.,
+                                height: 32.,
+                            },
+                            waiting: 1,
+                            open: Some(false),
+                            ..IslandProps::default()
+                        },
+                    ))
+                    .into_any_element()
+            }
+        });
+        // The notch and a wing either side of it.
+        let size = measured.get().expect("measured").size;
+        assert_eq!((f32::from(size.width), f32::from(size.height)), (262., 32.));
+        // The harness draws 16 px in from its window's corner.
+        let drawn = nodes(cx)
+            .iter()
+            .find(|node| node.node.role() == Role::Region)
+            .expect("the island's region")
+            .bounds;
+        assert_eq!(
+            (f32::from(drawn.origin.x), f32::from(drawn.origin.y)),
+            (16. + (600. - 262.) / 2., 16.)
+        );
+    }
 
     #[test]
     fn says_one_call_needs_you_in_the_island_with_its_mark_only_a_picture_where_nothing_opens_the_app()

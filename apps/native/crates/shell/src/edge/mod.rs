@@ -74,6 +74,129 @@ pub fn pointer_on(drawn: Rect, window: Rect, pointer: Point) -> bool {
         && pointer.y < top + drawn.height
 }
 
+/// The island's window: room for it open, and for a call said beside the notch. Clicks go through what it doesn't draw.
+pub const ISLAND: Size = Size {
+    width: 600.0,
+    height: 640.0,
+};
+
+/// How often the pointer is looked at, while there is an island: often enough to feel at once, rarely enough to cost
+/// nothing.
+pub const POINTER: Duration = Duration::from_millis(80);
+
+/// How long focus settles, moving between Althar's windows, before the edge hears whether Althar is in front.
+pub const FOCUS_SETTLE: Duration = Duration::from_millis(120);
+
+/// Where the island's window goes: centred on the notch, from its top, which is in the menu bar.
+pub fn island_bounds(notch: &Notch) -> Rect {
+    Rect {
+        x: round(notch.x + notch.width / 2.0 - ISLAND.width / 2.0),
+        y: round(notch.y),
+        width: ISLAND.width,
+        height: ISLAND.height,
+    }
+}
+
+/// The notch's size as the island is drawn for it, in whole points: moved, the island keeps what it draws, and a
+/// notch of another size (the screen scaled) is drawn afresh.
+pub fn drawn_for(notch: &Notch) -> Size {
+    Size {
+        width: round(notch.width),
+        height: round(notch.height),
+    }
+}
+
+/// Where the island's window goes on the primary screen, from that screen's own top left; none where the notch is on
+/// another screen. For a toolkit that places a window from its screen's corner and doesn't say where a screen is among
+/// the others (GPUI's Mac displays all say they start at nothing), so only the primary's notch, which the screens'
+/// points are counted from, can be gone round.
+pub fn island_on_primary(notch: &Notch, primary: Size) -> Option<Rect> {
+    let on = notch.x >= 0.0
+        && notch.x + notch.width <= primary.width
+        && notch.y >= 0.0
+        && notch.y + notch.height <= primary.height;
+    on.then(|| island_bounds(notch))
+}
+
+/// Where the island draws in its window, from how large it draws: centred at the top, as its own style puts it over
+/// the notch its window is centred on.
+pub fn island_drawn(size: Size) -> Rect {
+    Rect {
+        x: (ISLAND.width - size.width) / 2.0,
+        y: 0.0,
+        width: size.width,
+        height: size.height,
+    }
+}
+
+/// Whether Althar is in front, as the edge hears it: what its windows say, once they have said the same for
+/// [`FOCUS_SETTLE`]. Moving between Althar's windows blurs one before the other has focus, so it settles first.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Front {
+    /// What the edge goes by.
+    settled: bool,
+    /// What the windows last said, and since when.
+    said: bool,
+    since: Duration,
+}
+
+impl Front {
+    /// Starts settled: what the windows say as the island is made, which it is shown or hidden by.
+    pub fn starting(front: bool) -> Front {
+        Front {
+            settled: front,
+            said: front,
+            since: Duration::ZERO,
+        }
+    }
+
+    /// What the windows say at `now` (counted from any one moment): whether Althar is in front, settled.
+    pub fn hear(&mut self, front: bool, now: Duration) -> bool {
+        if front != self.said {
+            self.said = front;
+            self.since = now;
+        }
+        if now.saturating_sub(self.since) >= FOCUS_SETTLE {
+            self.settled = self.said;
+        }
+        self.settled
+    }
+}
+
+/// How the island's window stands: whether it shows, and whether the pointer is on what it draws, when clicks land on
+/// it rather than go through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct IslandStands {
+    /// Shown; hidden while one of Althar's windows is in front.
+    pub visible: bool,
+    /// The pointer is on what it draws: clicks land on it. Off it, they go through.
+    pub pointed: bool,
+}
+
+/// How the island's window stands after a look: hidden, with clicks going through again so it comes back at rest,
+/// while Althar is in front (`front`, settled); shown otherwise, and pointed at where the pointer is on what it draws
+/// (`drawn` in its window, `window` where that is now), once it has shown for a look and says where it draws. Until
+/// then it stays as it was.
+pub fn island_after(
+    was: IslandStands,
+    front: bool,
+    drawn: Option<Rect>,
+    window: Rect,
+    pointer: Point,
+) -> IslandStands {
+    if front {
+        return IslandStands::default();
+    }
+    let pointed = match drawn {
+        Some(drawn) if was.visible => pointer_on(drawn, window, pointer),
+        _ => was.pointed,
+    };
+    IslandStands {
+        visible: true,
+        pointed,
+    }
+}
+
 /// What decides where the menu bar's sheet goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SheetInput {
@@ -452,6 +575,132 @@ mod tests {
         let moved = rect(1906.0, -983.0, 600.0, 640.0);
         assert!(!pointer_on(drawn, moved, at(735.0, 12.0)));
         assert!(pointer_on(drawn, moved, at(2205.0, -970.0)));
+    }
+
+    const AIR: Notch = Notch {
+        x: 646.0,
+        y: 0.0,
+        width: 179.0,
+        height: 32.0,
+    };
+
+    #[test]
+    fn the_islands_window_is_centred_on_the_notch_from_its_top() {
+        assert_eq!(island_bounds(&AIR), rect(436.0, 0.0, 600.0, 640.0));
+        // A notch between points: the window goes to the nearest whole one, halves up, as Math.round does.
+        let between = Notch {
+            x: 645.5,
+            width: 180.0,
+            ..AIR
+        };
+        assert_eq!(island_bounds(&between).x, 436.0);
+        assert_eq!(
+            drawn_for(&Notch {
+                width: 178.5,
+                height: 31.4,
+                ..AIR
+            }),
+            Size {
+                width: 179.0,
+                height: 31.0
+            }
+        );
+    }
+
+    #[test]
+    fn the_island_goes_on_the_primary_screen_only_where_its_notch_is() {
+        let primary = Size {
+            width: 1470.0,
+            height: 956.0,
+        };
+        assert_eq!(
+            island_on_primary(&AIR, primary),
+            Some(rect(436.0, 0.0, 600.0, 640.0))
+        );
+        // The notched screen under a larger primary one: its points are below the primary's.
+        let below = Notch { y: 1440.0, ..AIR };
+        assert_eq!(
+            island_on_primary(
+                &below,
+                Size {
+                    width: 2560.0,
+                    height: 1440.0
+                }
+            ),
+            None
+        );
+        let beside = Notch { x: -824.0, ..AIR };
+        assert_eq!(island_on_primary(&beside, primary), None);
+    }
+
+    #[test]
+    fn the_island_draws_centred_at_the_top_of_its_window() {
+        let drawn = island_drawn(Size {
+            width: 251.0,
+            height: 32.0,
+        });
+        assert_eq!(drawn, rect(174.5, 0.0, 251.0, 32.0));
+        // Over the notch its window is centred on (to the whole point the window goes to).
+        let notch = Notch {
+            width: 180.0,
+            ..AIR
+        };
+        let window = island_bounds(&notch);
+        assert_eq!(
+            window.x + drawn.x + drawn.width / 2.0,
+            notch.x + notch.width / 2.0
+        );
+    }
+
+    #[test]
+    fn althar_is_in_front_once_its_windows_have_said_so_for_the_settle() {
+        let ms = Duration::from_millis;
+        let mut front = Front::default();
+        assert!(!front.hear(false, ms(0)));
+        // A window takes focus: heard once it has held.
+        assert!(!front.hear(true, ms(80)));
+        assert!(!front.hear(true, ms(160)));
+        assert!(front.hear(true, ms(240)));
+        // Moving between Althar's windows blurs one before the other has focus: never heard as leaving.
+        assert!(front.hear(false, ms(320)));
+        assert!(front.hear(true, ms(400)));
+        assert!(front.hear(true, ms(480)));
+        assert!(front.hear(true, ms(560)));
+        // The person goes to another app.
+        assert!(front.hear(false, ms(640)));
+        assert!(!front.hear(false, ms(760)));
+        // Made while Althar is in front, it starts there.
+        let mut made = Front::starting(true);
+        assert!(made.hear(true, ms(0)));
+        assert!(made.hear(false, ms(80)));
+        assert!(!made.hear(false, ms(200)));
+    }
+
+    #[test]
+    fn the_island_hides_while_althar_is_in_front_and_takes_clicks_only_under_the_pointer() {
+        let drawn = Some(rect(61.0, 0.0, 478.0, 32.0));
+        let window = rect(436.0, 0.0, 600.0, 640.0);
+        let on = Point { x: 735.0, y: 12.0 };
+        let off = Point { x: 735.0, y: 40.0 };
+        let hidden = IslandStands::default();
+        // Shown as Althar leaves the front; pointed at only from the next look, once it shows.
+        let shown = island_after(hidden, false, drawn, window, on);
+        assert_eq!(
+            shown,
+            IslandStands {
+                visible: true,
+                pointed: false
+            }
+        );
+        let pointed = island_after(shown, false, drawn, window, on);
+        assert!(pointed.visible && pointed.pointed);
+        // Off what it draws, clicks go through again.
+        assert_eq!(island_after(pointed, false, drawn, window, off), shown);
+        // Until it says where it draws, it stays as it was.
+        assert_eq!(island_after(shown, false, None, window, on), shown);
+        assert_eq!(island_after(pointed, false, None, window, off), pointed);
+        // Althar comes to the front: hidden, and at rest, wherever the pointer is.
+        assert_eq!(island_after(pointed, true, drawn, window, on), hidden);
     }
 
     fn sheet(mark: Option<Rect>, work_area: Rect, size: Size, mac: bool) -> Rect {

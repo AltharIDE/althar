@@ -11,7 +11,6 @@ license.workspace = true
 [dependencies]
 # Futures alone, so the client runs on whatever executor its app has: GPUI's, or a thread of its own.
 async-io = "=2.7.0"
-async-net = "=2.0.0"
 base64 = "=0.22.1"
 futures-channel = "=0.3.34"
 futures-lite.workspace = true
@@ -29,6 +28,8 @@ ring = "=0.17.14"
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
+# A profile's private socket (transport/local.rs): a Unix socket, where this client opens one.
+async-net = "=2.0.0"
 libc = "=0.2.192"
 
 [dev-dependencies]

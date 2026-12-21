@@ -327,6 +327,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -509,6 +510,7 @@ dependencies = [
  "althar-client",
  "althar-contract",
  "althar-kit",
+ "althar-kit-home",
  "althar-shell",
  "althar-store",
  "althar-web",
@@ -530,6 +532,7 @@ dependencies = [
  "png",
  "serde_json",
  "tray-icon",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

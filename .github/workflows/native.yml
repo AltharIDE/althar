@@ -95,15 +95,59 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: rustup show
       - run: cargo check --locked --release --workspace
-      # The runtime's launch on Windows, its control channel as the C runtime's fd 3, against the Node the app ships.
+      # The shell on Windows, where no other job runs it: the runtime's launch, its control channel as the C runtime's
+      # fd 3, and its host over that pipe with a stand-in for the runtime, against the Node the app ships.
       - if: runner.os == 'Windows'
         uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
       - if: runner.os == 'Windows'
-        run: cargo test --locked --release -p althar-shell --lib runtime::launch
+        run: cargo test --locked --release -p althar-shell --no-fail-fast
+      # One Althar for each profile on Windows: a second launch finds the first by the port and the secret it left, and
+      # hands over its arguments (the app's `instance`), which no person has a Windows machine to try.
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked --release -p althar-native instance
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
+
+  # The app and a real window on Windows, beside the suites above rather than after them: each builds what it needs,
+  # and a person waiting on Windows' answer waits for the longer of the two, not their sum.
+  windows-app:
+    name: Native app on Windows
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - run: rustup show
+      # The app itself on Windows, with Althar's real runtime, not a stand-in: its bundle built here as apps/desktop
+      # builds it, the built app started on it, and the app's own driver (a build with the tests' hooks, on its stdin)
+      # asked what only the app can say: that its window is connected to the runtime and its first screen has what it
+      # read from it, with a frame drawn (`ready`), that the window has a size and the frame its parts and lines of
+      # text, and to quit, which must end it with 0 and its runtime with 0 (crates/app/tests/launch.rs). Built first,
+      # so the run's five minutes are the app's alone: a hang fails there rather than stalling the job.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - run: bunx vp build --config vite.node.config.ts
+        working-directory: apps/desktop
+      - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
+      - timeout-minutes: 5
+        run: cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
+      # A window as a panel on Windows, asked of the system itself: the pointer let through it (the window under a
+      # point), drawn all the same (the screen's pixel), and its shadow off and on. Real windows, so by name and last.
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --release -p althar-kit --features test-support --test panel -- --ignored --nocapture
