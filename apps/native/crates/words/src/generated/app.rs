@@ -2728,6 +2728,7 @@ impl AppConversationThreadBlocksSetup {
         crate::js::Whole::whole((self.failed)(setup))
     }
 
+    /// Cut short before it ended: as Althar quit, or as a stop cut its lead's start short. It runs again as the folder next opens.
     pub fn stopped(&self, setup: &WorkerCantFetchItem<'_>) -> String {
         crate::js::Whole::whole((self.stopped)(setup))
     }
@@ -5598,6 +5599,7 @@ pub struct AppConnections {
     pub wsl: AppConnectionsWsl,
     pub pairing: AppConnectionsPairing,
     pub phones_dialog: AppConnectionsPhonesDialog,
+    pub approvals: AppConnectionsApprovals,
     pub elsewhere: AppConnectionsElsewhere,
     pub unsent_bring_in: AppConnectionsUnsentBringIn,
     pub repository_page: AppConnectionsRepositoryPage,
@@ -6078,6 +6080,37 @@ impl AppConnectionsPhonesDialog {
 pub struct AppConnectionsPhonesDialogSoon {
     pub title: &'static str,
     pub body: &'static str,
+}
+
+/// A phone's approvals (useApprovals, ADR-119): where its approval key is kept, as enrollment proved it, and what each
+/// approval asks for on it, as they sit in a sentence ("Kept in the Secure Enclave", "asking for Face ID or Touch ID").
+///
+/// `app.connections.approvals`
+#[derive(Clone, Copy)]
+pub struct AppConnectionsApprovals {
+    pub kept: AppConnectionsApprovalsKept,
+    pub unlock: AppConnectionsApprovalsUnlock,
+}
+
+/// `app.connections.approvals.kept`
+#[derive(Clone, Copy)]
+pub struct AppConnectionsApprovalsKept {
+    pub secure_enclave: &'static str,
+    pub strongbox: &'static str,
+    pub tee: &'static str,
+    pub software: &'static str,
+    pub unknown: &'static str,
+}
+
+/// `app.connections.approvals.unlock`
+#[derive(Clone, Copy)]
+pub struct AppConnectionsApprovalsUnlock {
+    /// An iPhone's face or finger.
+    pub biometric_ios: &'static str,
+    pub biometric_android: &'static str,
+    pub biometric: &'static str,
+    pub passcode: &'static str,
+    pub unknown: &'static str,
 }
 
 /// What other tools left, on the kit's tiles (tiles, useElsewhere).
