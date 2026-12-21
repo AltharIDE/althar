@@ -899,7 +899,14 @@ impl RenderOnce for ModelBrowser {
                         .flex()
                         .items_center()
                         .min_w(px(0.)))
-                    .observed()
+                    .finish({
+                        // The input's focus is the search's: gpui-base's input has no node of its own.
+                        let focus = search_focus.clone();
+                        move |host| {
+                            althar_kit::observe::say_focus(focus);
+                            host.observe().into_any_element()
+                        }
+                    })
                     .element(Input::new(&search)),
             )
             .element(Kbd::new(base.keys.escape.clone()));
