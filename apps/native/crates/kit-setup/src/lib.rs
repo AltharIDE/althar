@@ -15,7 +15,6 @@ mod app_version;
 pub mod charter;
 pub mod cloud;
 mod co_author;
-#[cfg(feature = "wip-b")]
 pub mod computers;
 mod connect_card;
 mod connections;
@@ -42,7 +41,6 @@ pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
 mod review_seal;
-#[cfg(feature = "wip-a")]
 pub mod runnables;
 mod runtimes;
 mod said;

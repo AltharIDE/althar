@@ -13,6 +13,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{BrandChip, Icon, IconName, brands::Brand},
+    observe::ObservePart as _,
     primitives::{
         Align, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener, Popover,
         Pressable, Provide, VisuallyHidden, provided,
@@ -903,8 +904,18 @@ impl Styled for ControlDetail {
 }
 
 impl RenderOnce for ControlDetail {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
+        // Opened out from a module, which went with the focus: it lands on the title, so a screen reader says where
+        // it is. Once, as it is first drawn, and only where focus is on nothing.
+        let title_focus = focus_handle(&sub(&id, "title-focus"), window, cx);
+        let opened = window.use_keyed_state(sub(&id, "opened"), cx, |_, _| false);
+        if !*opened.read(cx) {
+            opened.update(cx, |opened, _| *opened = true);
+            if window.focused(cx).is_none() {
+                title_focus.focus(window, cx);
+            }
+        }
         let mut back = IconButton::new(
             sub(&id, "back"),
             IconName::Chevron,
@@ -914,31 +925,39 @@ impl RenderOnce for ControlDetail {
         if let Some(on_back) = self.on_back {
             back = back.on_click(move |event, window, cx| on_back(event, window, cx));
         }
-        let mut detail = el(&STYLES, "detail").refine(&self.style).child(
-            el(&STYLES, "detailHead")
-                .tag("header")
-                // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a settings
-                // page it is inside the page's section, and isn't one.
-                .when(!crate::setting_parts::in_settings_page(), |head| {
-                    head.on(
-                        gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
-                            .role(Role::Banner),
-                    )
-                    .observed()
-                })
-                .child(el(&STYLES, "back").styling(back))
-                .child(el(&STYLES, "detailTitle").styling(Heading::new(
-                    sub(&id, "title"),
-                    self.level,
-                    self.title,
-                )))
-                .when_some(self.beside, |head, beside| {
-                    head.child(el(&STYLES, "beside").tag("span").element(beside))
-                })
-                .when_some(self.aside, |head, aside| {
-                    head.child(el(&STYLES, "detailAside").tag("span").element(aside))
-                }),
-        );
+        let mut detail = el(&STYLES, "detail")
+            // Its identity across frames, which its growing in is kept by.
+            .id(sub(&id, "opened-out"))
+            .on(gpui_kit::InteractiveElement::id(
+                gpui_kit::div(),
+                sub(&id, "detail"),
+            ))
+            // Named as the web's motion names it, by its class: it grows in as it opens, and is gone on Back.
+            .finish(|detail| detail.part("detail").into_any_element())
+            .refine(&self.style)
+            .child(
+                el(&STYLES, "detailHead")
+                    .tag("header")
+                    // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a settings
+                    // page it is inside the page's section, and isn't one.
+                    .when(!crate::setting_parts::in_settings_page(), |head| {
+                        head.on(
+                            gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
+                                .role(Role::Banner),
+                        )
+                        .observed()
+                    })
+                    .child(el(&STYLES, "back").styling(back))
+                    .child(el(&STYLES, "detailTitle").styling(
+                        Heading::new(sub(&id, "title"), self.level, self.title).focus(&title_focus),
+                    ))
+                    .when_some(self.beside, |head, beside| {
+                        head.child(el(&STYLES, "beside").tag("span").element(beside))
+                    })
+                    .when_some(self.aside, |head, aside| {
+                        head.child(el(&STYLES, "detailAside").tag("span").element(aside))
+                    }),
+            );
         for child in self.children {
             detail = detail.element(child);
         }

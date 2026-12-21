@@ -38,6 +38,9 @@ static EMPTY: Module = Module::new("setup/EmptyState/EmptyState.module.css");
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Named = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+type OnTyped = Rc<dyn Fn(&Typed, &mut Window, &mut App)>;
+type OnIds = Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>;
+type OnChanged = Rc<dyn Fn(&Changed, &mut Window, &mut App)>;
 
 /// An id under `id`.
 fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
@@ -356,8 +359,8 @@ pub fn named(typed: &str) -> Option<String> {
 pub struct AddRunnable {
     id: ElementId,
     props: AddRunnableProps,
-    on_add: Option<Rc<dyn Fn(&Typed, &mut Window, &mut App)>>,
-    on_add_scripts: Option<Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>>,
+    on_add: Option<OnTyped>,
+    on_add_scripts: Option<OnIds>,
     on_ask: Option<Then>,
     on_close: Option<Then>,
 }
@@ -709,7 +712,7 @@ pub fn kept_command(own: bool, command: &str, running: &str) -> Option<String> {
 pub struct EditRunnable {
     id: ElementId,
     props: EditRunnableProps,
-    on_save: Option<Rc<dyn Fn(&Changed, &mut Window, &mut App)>>,
+    on_save: Option<OnChanged>,
     on_remove: Option<Then>,
     on_close: Option<Then>,
 }
@@ -991,7 +994,7 @@ pub struct RunnableList {
     id: ElementId,
     props: RunnableListProps,
     words: ListWords,
-    on_order: Option<Rc<dyn Fn(&[SharedString], &mut Window, &mut App)>>,
+    on_order: Option<OnIds>,
     on_default: Option<Named>,
     on_edit: Option<Named>,
     on_remove: Option<Named>,

@@ -54,6 +54,8 @@ pub struct LinkButton {
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
+    /// `aria-busy`, where what it started is still under way: said, and nothing else of it changes.
+    busy: bool,
 }
 
 impl LinkButton {
@@ -71,7 +73,14 @@ impl LinkButton {
             underline_offset: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
+            busy: false,
         }
+    }
+
+    /// `aria-busy`: what it started is still under way. Only said; the consumer leaves its press out meanwhile.
+    pub fn busy(mut self, busy: bool) -> LinkButton {
+        self.busy = busy;
+        self
     }
 
     /// Everything a story's JSON gives it at once.
@@ -192,6 +201,7 @@ impl RenderOnce for LinkButton {
         el(&STYLES, "link")
             .tag("button")
             .when(self.props.reveal, |link| link.class(&STYLES, "reveal"))
+            .when(self.busy, |link| link.attr("aria-busy", "true"))
             .id(id)
             .pointer(pointer)
             .disabled(disabled)
@@ -233,4 +243,30 @@ fn css_colour(colour: Hsla) -> String {
         (g * 255.).round(),
         (b * 255.).round()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::IntoElement;
+
+    use super::LinkButton;
+    use crate::primitives::harness::{Count, app, click, inside, open};
+
+    /// `aria-busy` is only said: the web's link is still a button a press reaches, and its consumer leaves the press
+    /// out while it is busy.
+    #[test]
+    fn busy_it_is_still_pressed() {
+        let presses = Count::default();
+        let pressed = presses.clone();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            let pressed = pressed.clone();
+            LinkButton::new("use", "Using it in every project…")
+                .busy(true)
+                .on_click(move |_, _, _| pressed.bump())
+                .into_any_element()
+        });
+        click(inside(10., 6.), cx);
+        assert_eq!(presses.get(), 1);
+    }
 }

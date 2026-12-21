@@ -26,6 +26,9 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
+/// What a press does.
+type Do = Rc<dyn Fn(&mut Window, &mut App)>;
+
 static STYLES: Module = Module::new("setup/ProjectNotes/ProjectNotes.module.css");
 static EMPTY: Module = Module::new("setup/EmptyState/EmptyState.module.css");
 
@@ -258,7 +261,7 @@ impl RenderOnce for ProjectNotes {
                                     window.refresh();
                                 })
                             };
-                            let save: Rc<dyn Fn(&mut Window, &mut App)> = {
+                            let save: Do = {
                                 let (editing, on_edit, done) =
                                     (editing.clone(), on_edit.clone(), done.clone());
                                 let (was, of) = (note.body.clone(), note.id.clone());
@@ -425,7 +428,106 @@ impl RenderOnce for ProjectNotes {
 
 #[cfg(test)]
 mod tests {
-    use super::said;
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement as _, Role, TestAppContext, VisualTestContext};
+
+    use super::{KeptNote, ProjectNotes, ProjectNotesProps, said};
+    use crate::harness::{app, click, frame, keys, nodes, open};
+
+    const DRAFTS: &str = "Issue drafts need an approval card, on every tracker.";
+    const SETUP: &str = "Dependency setup runs outside the sandbox.";
+
+    fn note(id: &str, body: &str) -> KeptNote {
+        KeptNote {
+            id: id.to_owned().into(),
+            body: body.to_owned().into(),
+            kept: None,
+        }
+    }
+
+    type Log = Rc<RefCell<Vec<(String, String)>>>;
+
+    /// The notes kept by what holds them, as the web's `Kept` keeps them: one changed or taken out is so when next
+    /// drawn. A test app whose fields take keys.
+    fn kept<'a>(
+        app: &'a mut TestAppContext,
+        removed: &Log,
+        edited: &Log,
+    ) -> &'a mut VisualTestContext {
+        app.update(gpui_kit::base::init);
+        let notes = Rc::new(RefCell::new(vec![
+            note("note_1", DRAFTS),
+            note("note_2", SETUP),
+        ]));
+        let (removed, edited) = (removed.clone(), edited.clone());
+        open(app, move |_, _| {
+            let (removed, edited) = (removed.clone(), edited.clone());
+            let (changing, taking) = (notes.clone(), notes.clone());
+            let props = ProjectNotesProps {
+                notes: notes.borrow().clone(),
+                limit: Some(80),
+                ..ProjectNotesProps::default()
+            };
+            ProjectNotes::new("notes", props)
+                .on_edit(move |id, body, _, _| {
+                    for note in changing.borrow_mut().iter_mut() {
+                        if note.id == *id {
+                            note.body = body.clone();
+                        }
+                    }
+                    edited.borrow_mut().push((id.to_string(), body.to_string()));
+                })
+                .on_remove(move |id, _, _| {
+                    taking.borrow_mut().retain(|note| note.id != *id);
+                    removed.borrow_mut().push((id.to_string(), String::new()));
+                })
+                .into_any_element()
+        })
+    }
+
+    fn of_role(cx: &mut VisualTestContext, role: Role) -> Vec<Node> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == role)
+            .collect()
+    }
+
+    fn button(cx: &mut VisualTestContext, name: &str) -> Node {
+        of_role(cx, Role::Button)
+            .into_iter()
+            .find(|node| node.node.label().is_some_and(|said| said.starts_with(name)))
+            .unwrap_or_else(|| panic!("no button whose name starts {name:?}"))
+    }
+
+    /// The fields open, by their role: a note's is an area.
+    fn fields(cx: &mut VisualTestContext) -> Vec<Node> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| matches!(node.node.role(), Role::TextInput | Role::MultilineTextInput))
+            .collect()
+    }
+
+    fn press(cx: &mut VisualTestContext, name: &str) {
+        let at = button(cx, name).bounds.center();
+        click(at, cx);
+        // What it opens, and where the focus goes after it, is so as it is next drawn.
+        frame(cx);
+        frame(cx);
+    }
+
+    fn painted(cx: &mut VisualTestContext) -> String {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
 
     #[test]
     fn a_note_is_kept_with_its_room_cut() {
@@ -434,5 +536,79 @@ mod tests {
             "Refunds share the budget."
         );
         assert_eq!(said("   "), "");
+    }
+
+    #[test]
+    fn take_one_out_by_its_x_and_give_focus_to_the_next_then_to_what_says_none_is_left() {
+        let removed = Log::default();
+        let mut app = app();
+        let cx = kept(&mut app, &removed, &Default::default());
+        press(cx, &format!("Remove “{DRAFTS}”"));
+        assert_eq!(removed.borrow().len(), 1);
+        assert_eq!(removed.borrow()[0].0, "note_1");
+        // The next note's × has the focus: Return, let go, presses it.
+        assert!(button(cx, &format!("Remove “{SETUP}”")).visible);
+        keys("enter", cx);
+        frame(cx);
+        frame(cx);
+        assert_eq!(removed.borrow().len(), 2);
+        assert_eq!(removed.borrow()[1].0, "note_2");
+        assert!(of_role(cx, Role::List).is_empty());
+        let none = of_role(cx, Role::Region);
+        assert_eq!(none.len(), 1);
+        assert_eq!(none[0].node.label(), Some("No notes yet"));
+        assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+    }
+
+    #[test]
+    fn say_one_in_other_words_where_it_is_enter_keeps_them_on_one_line_escape_puts_them_back_and_focus_goes_back_to_its_pencil()
+     {
+        let edited = Log::default();
+        let mut app = app();
+        let cx = kept(&mut app, &Default::default(), &edited);
+        press(cx, &format!("Edit “{SETUP}”"));
+        let field = fields(cx);
+        assert_eq!(field.len(), 1);
+        assert_eq!(field[0].node.label(), Some("Note"));
+        // The field has the focus: what is typed goes in it, after what it held.
+        keys("down down down end backspace", cx);
+        cx.simulate_input(",   always. ");
+        frame(cx);
+        keys("enter", cx);
+        frame(cx);
+        frame(cx);
+        assert_eq!(
+            *edited.borrow(),
+            [(
+                "note_2".to_owned(),
+                "Dependency setup runs outside the sandbox, always.".to_owned()
+            )]
+        );
+        // The focus is back on its pencil: Return, let go, opens it again, and Escape shuts it.
+        assert!(fields(cx).is_empty());
+        assert!(
+            button(
+                cx,
+                "Edit “Dependency setup runs outside the sandbox, always.”"
+            )
+            .visible
+        );
+        keys("enter", cx);
+        frame(cx);
+        assert_eq!(fields(cx).len(), 1);
+        keys("escape", cx);
+        frame(cx);
+        // Escape puts back what was typed; the same words again change nothing.
+        press(cx, "Edit “Issue drafts");
+        cx.simulate_input("Gone.");
+        frame(cx);
+        keys("escape", cx);
+        frame(cx);
+        assert!(fields(cx).is_empty());
+        assert!(painted(cx).contains(DRAFTS));
+        press(cx, "Edit “Issue drafts");
+        keys("enter", cx);
+        frame(cx);
+        assert_eq!(edited.borrow().len(), 1);
     }
 }

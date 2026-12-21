@@ -704,3 +704,256 @@ impl RenderOnce for SetupTimeline {
             .child(foot)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement as _, Role, SharedString, TestAppContext, VisualTestContext};
+
+    use super::{FolderSetup, SetupBy, SetupLines, SetupTimeline};
+    use crate::harness::{Count, app, click, frame, keys, nodes, open};
+
+    const COMMANDS: &str = "Then it runs, in order";
+    const FILES: &str = "Copied in from your checkout";
+
+    fn strings(of: &[&str]) -> Vec<SharedString> {
+        of.iter().map(|one| (*one).into()).collect()
+    }
+
+    fn setup() -> FolderSetup {
+        FolderSetup {
+            by: Some(SetupBy::Agent),
+            copy: strings(&[".env"]),
+            commands: strings(&["bun install", "bun run build"]),
+            teardown: Some(Vec::new()),
+        }
+    }
+
+    fn lines(copy: &[&str], commands: &[&str], teardown: &[&str]) -> SetupLines {
+        SetupLines {
+            copy: strings(copy),
+            commands: strings(commands),
+            teardown: strings(teardown),
+        }
+    }
+
+    type Changes = Rc<RefCell<Vec<SetupLines>>>;
+
+    /// A test app whose fields take keys, as the plays' harness makes one.
+    fn typing_app() -> TestAppContext {
+        let app = app();
+        app.update(gpui_kit::base::init);
+        app
+    }
+
+    fn show<'a>(
+        app: &'a mut TestAppContext,
+        setup: Option<FolderSetup>,
+        error: Option<&'static str>,
+        changes: &Changes,
+        cleared: &Count,
+    ) -> &'a mut VisualTestContext {
+        let (changes, cleared) = (changes.clone(), cleared.clone());
+        open(app, move |_, _| {
+            let (changes, cleared) = (changes.clone(), cleared.clone());
+            let mut timeline = SetupTimeline::new("setup", setup.clone())
+                .on_change(move |lines, _, _| changes.borrow_mut().push(lines.clone()))
+                .on_clear(move |_, _| cleared.bump());
+            if let Some(error) = error {
+                timeline = timeline.error(error);
+            }
+            timeline.into_any_element()
+        })
+    }
+
+    fn painted(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        })
+    }
+
+    fn step(cx: &mut VisualTestContext, name: &str) -> Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::Region && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no step named {name:?}"))
+    }
+
+    /// The buttons in a step, or in the whole of it.
+    fn buttons(cx: &mut VisualTestContext, within: Option<&str>) -> Vec<Node> {
+        let within = within.map(|name| step(cx, name).bounds);
+        nodes(cx)
+            .into_iter()
+            .filter(|node| {
+                node.node.role() == Role::Button
+                    && within.is_none_or(|step| step.contains(&node.bounds.center()))
+            })
+            .collect()
+    }
+
+    fn button(cx: &mut VisualTestContext, within: Option<&str>, name: &str) -> Option<Node> {
+        buttons(cx, within)
+            .into_iter()
+            .find(|node| node.node.label() == Some(name))
+    }
+
+    fn press(cx: &mut VisualTestContext, within: Option<&str>, name: &str) {
+        let button = button(cx, within, name).unwrap_or_else(|| panic!("no button named {name:?}"));
+        click(button.bounds.center(), cx);
+        // A field it opens takes the focus as it is next drawn.
+        frame(cx);
+        frame(cx);
+    }
+
+    fn typed(cx: &mut VisualTestContext, words: &str) {
+        cx.simulate_input(words);
+        frame(cx);
+    }
+
+    #[test]
+    fn leaves_a_line_as_it_was_with_escape_and_the_blur_as_its_field_goes_keeps_nothing() {
+        let changes = Changes::default();
+        let mut app = typing_app();
+        let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
+        press(cx, Some(FILES), ".env");
+        typed(cx, ".local");
+        // Escape shuts the field, and the focus leaves it as it goes.
+        keys("escape", cx);
+        frame(cx);
+        assert!(changes.borrow().is_empty());
+        assert!(button(cx, Some(FILES), ".env").is_some());
+    }
+
+    #[test]
+    fn takes_a_line_emptied_out() {
+        let changes = Changes::default();
+        let mut app = typing_app();
+        let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
+        press(cx, Some(COMMANDS), "bun run build");
+        keys("end", cx);
+        for _ in "bun run build".chars() {
+            keys("backspace", cx);
+        }
+        keys("enter", cx);
+        assert_eq!(
+            changes.borrow().last(),
+            Some(&lines(&[".env"], &["bun install"], &[]))
+        );
+    }
+
+    #[test]
+    fn moves_a_command_up_and_takes_one_out_a_file_has_no_order_to_move_in() {
+        let changes = Changes::default();
+        let mut app = app();
+        let cx = show(&mut app, Some(setup()), None, &changes, &Default::default());
+        assert!(button(cx, Some(COMMANDS), "Run bun install earlier").is_none());
+        press(cx, Some(COMMANDS), "Run bun run build earlier");
+        assert_eq!(
+            changes.borrow().last(),
+            Some(&lines(&[".env"], &["bun run build", "bun install"], &[]))
+        );
+        press(cx, Some(COMMANDS), "Run bun install no more");
+        assert_eq!(
+            changes.borrow().last(),
+            Some(&lines(&[".env"], &["bun run build"], &[]))
+        );
+        assert!(!buttons(cx, Some(FILES)).iter().any(|button| {
+            button
+                .node
+                .label()
+                .is_some_and(|name| name.ends_with("earlier"))
+        }));
+        press(cx, Some(FILES), "Copy .env no more");
+        assert_eq!(
+            changes.borrow().last(),
+            Some(&lines(&[], &["bun install", "bun run build"], &[]))
+        );
+    }
+
+    #[test]
+    fn says_whose_it_is_why_the_last_change_didnt_hold_and_hands_it_back_for_an_agent_to_record_again()
+     {
+        let cleared = Count::default();
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            Some(setup()),
+            Some("Couldn’t keep the setup."),
+            &Default::default(),
+            &cleared,
+        );
+        let said = painted(cx);
+        assert!(
+            said.join(" ")
+                .contains("Recorded by an agent as it set a task up; yours once you change it"),
+            "{said:?}"
+        );
+        let alert = nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::Alert)
+            .expect("the alert");
+        assert!(
+            said[alert.lines.clone()]
+                .join(" ")
+                .contains("Couldn’t keep the setup.")
+        );
+        // Asked first: Keep it, or Escape, leaves it as it is.
+        press(cx, None, "Let an agent record it again");
+        let said = painted(cx).join(" ");
+        assert!(
+            said.contains("Clear this setup? The next task’s agent records it again."),
+            "{said}"
+        );
+        press(cx, None, "Keep it");
+        press(cx, None, "Let an agent record it again");
+        keys("escape", cx);
+        assert!(button(cx, None, "Clear it").is_none());
+        assert_eq!(cleared.get(), 0);
+        press(cx, None, "Let an agent record it again");
+        press(cx, None, "Clear it");
+        assert_eq!(cleared.get(), 1);
+    }
+
+    #[test]
+    fn says_the_persons_is_theirs_and_none_recorded_has_nothing_to_hand_back() {
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            Some(FolderSetup {
+                by: Some(SetupBy::Person),
+                ..setup()
+            }),
+            None,
+            &Default::default(),
+            &Default::default(),
+        );
+        let said = painted(cx).join(" ");
+        assert!(
+            said.contains("Yours: an agent asks before it changes it"),
+            "{said}"
+        );
+        let mut app = crate::harness::app();
+        let cx = show(
+            &mut app,
+            None,
+            None,
+            &Default::default(),
+            &Default::default(),
+        );
+        let said = painted(cx);
+        assert!(
+            said.join(" ")
+                .contains("An agent records one as it first sets a task up"),
+            "{said:?}"
+        );
+        assert!(said.iter().any(|line| line == "Nothing run"), "{said:?}");
+        assert!(button(cx, None, "Let an agent record it again").is_none());
+    }
+}
