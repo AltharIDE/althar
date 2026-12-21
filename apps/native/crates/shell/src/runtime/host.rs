@@ -488,7 +488,7 @@ impl Launch {
         let Some(window) = self.open().windows.remove(&c) else {
             return false;
         };
-        let _ = window.end.shutdown(Shutdown::Both);
+        let _ = stream::end(&window.end);
         true
     }
 
@@ -508,7 +508,7 @@ impl Launch {
             )
         };
         for window in windows.into_values() {
-            let _ = window.end.shutdown(Shutdown::Both);
+            let _ = stream::end(&window.end);
         }
         for (request_id, ask) in asks {
             let _ = shared.events.send(RuntimeEvent::Said(ask.gone(request_id)));

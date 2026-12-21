@@ -112,32 +112,51 @@ fn the_kits_fonts_are_found_by_their_family_each_weight_its_own_face() {
 fn a_font_variable_on_weight_is_drawn_at_the_weight_asked_for() {
     let system = DirectWriteTextSystem::new().expect("DirectWrite");
     let names = system.all_font_names();
-    // Windows' own variable fonts: Bahnschrift since Windows 10 1709, Segoe UI Variable since Windows 11.
-    let family = ["Bahnschrift", "Segoe UI Variable Text", "Segoe UI Variable"]
-        .into_iter()
-        .find(|family| names.iter().any(|name| name == family))
-        .unwrap_or_else(|| {
-            let variable: Vec<&String> = names
-                .iter()
-                .filter(|name| name.contains("Variable") || name.contains("Bahn"))
-                .collect();
-            panic!("no variable font of Windows' is installed here: {variable:?}")
-        });
-    // Both name 400, 600 and 700 and nothing between: a face drawn at the nearest named weight would be as wide at
-    // 450 as at 400, or at 650 as at 600 or 700.
+    let installed = |family: &str| names.iter().any(|name| name == family);
+    // Measuring tells one weight from another at all: Segoe UI's bold, a file of its own, is wider than its regular.
+    let (regular, bold) = (
+        width(&system, &at("Segoe UI", 400.)),
+        width(&system, &at("Segoe UI", 700.)),
+    );
+    assert!(
+        regular < bold,
+        "Segoe UI is {regular} px at 400 and {bold} at 700"
+    );
+    // Windows' own variable fonts: Segoe UI Variable since Windows 11, Bahnschrift since Windows 10 1709. Each family
+    // names a few weights and nothing between them: a face drawn at the nearest named weight is as wide at 450 as at
+    // 400. Every one installed is measured and said, so a run says what this Windows has; one whose letters are as
+    // wide at every weight (as a face drawn for signs may be) proves nothing either way, and one that widens with
+    // each step is the weight asked for, drawn.
     let weights = [400., 450., 500., 550., 600., 650., 700.];
-    let widths: Vec<f32> = weights
-        .iter()
-        .map(|&weight| width(&system, &at(family, weight)))
-        .collect();
-    for (pair, weights) in widths.windows(2).zip(weights.windows(2)) {
-        assert!(
-            pair[0] < pair[1],
-            "{family} at {} is {} px wide and at {} is {}: {widths:?}",
-            weights[0],
-            pair[0],
-            weights[1],
-            pair[1]
-        );
+    let mut widened = Vec::new();
+    let mut said = Vec::new();
+    for family in [
+        "Segoe UI Variable Text",
+        "Segoe UI Variable Display",
+        "Segoe UI Variable Small",
+        "Segoe UI Variable",
+        "Bahnschrift",
+    ] {
+        if !installed(family) {
+            continue;
+        }
+        let widths: Vec<f32> = weights
+            .iter()
+            .map(|&weight| width(&system, &at(family, weight)))
+            .collect();
+        if widths.windows(2).all(|pair| pair[0] < pair[1]) {
+            widened.push(family);
+        }
+        said.push(format!("{family}: {widths:?}"));
     }
+    let variable: Vec<&String> = names
+        .iter()
+        .filter(|name| name.contains("Variable") || name.contains("Bahn"))
+        .collect();
+    println!("variable fonts here: {variable:?}\n{}", said.join("\n"));
+    assert!(
+        !widened.is_empty(),
+        "no variable font of Windows' was wider at each of {weights:?} (installed: {variable:?}):\n{}",
+        said.join("\n")
+    );
 }

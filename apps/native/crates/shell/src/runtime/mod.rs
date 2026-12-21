@@ -42,7 +42,7 @@ pub use control::{Answer, FromRuntime, Hidden, Sealed, ToRuntime};
 pub use host::{Runtime, Stopped};
 pub use launch::{find_bundle, find_node};
 pub use restarts::{AfterExit, RESTARTS_PER_MINUTE};
-pub use stream::Stream;
+pub use stream::{Stream, end as end_stream};
 
 /// What a runtime is started with: where Electron's main says today, in the same variables. The app gives the shell a way
 /// to make them ([`Runtime::start`]), read again for each launch, as main reads the language, the folder for tasks and
