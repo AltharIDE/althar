@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Mon, 21 Dec 2026 16:43:23 +0000
-Subject: [PATCH 14/28] An underline as far below the baseline as its style
+Subject: [PATCH 14/32] An underline as far below the baseline as its style
  says
 
 UnderlineStyle gains offset: how far below the baseline the glyphs are drawn on

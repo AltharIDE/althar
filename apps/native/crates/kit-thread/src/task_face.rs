@@ -1,0 +1,228 @@
+//! `thread/TaskFace`: a task's face: its thread in a scroller that keeps to its bottom while an answer streams in,
+//! the composer under it on the same measure, and a panel beside them where one is open. Scrolled away from the
+//! bottom, a pill takes the person back to the latest.
+//!
+//! `.fades`' mask (the thread fading under a bar that floats over it) is the browser's; the engine draws no mask,
+//! so here the thread runs under the bar unfaded, with `.edge`'s shadow where it has scrolled.
+
+use althar_kit::{
+    css::{El, Module, el},
+    dom::stick::{SLACK, stick_to_bottom},
+};
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, ScrollHandle, StatefulInteractiveElement as _, Window, div,
+    prelude::FluentBuilder as _,
+};
+
+use crate::{
+    furniture::JumpToLatest,
+    part::{Held, IntoEl, holding},
+    thread::ThreadMeasure,
+    thread_navigator::ThreadNavigator,
+};
+
+static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
+
+/// A task's face.
+#[derive(IntoElement)]
+pub struct TaskFace {
+    id: ElementId,
+    children: Vec<Held>,
+    composer: Option<AnyElement>,
+    panel: Option<AnyElement>,
+    panel_width: Option<f32>,
+    unseen: Option<u32>,
+    under: bool,
+    navigator: Option<ThreadNavigator>,
+}
+
+impl TaskFace {
+    pub fn new(id: impl Into<ElementId>) -> TaskFace {
+        TaskFace {
+            id: id.into(),
+            children: Vec::new(),
+            composer: None,
+            panel: None,
+            panel_width: None,
+            unseen: None,
+            under: false,
+            navigator: None,
+        }
+    }
+
+    /// The thread, in the scroller, on the measure.
+    pub fn held(mut self, held: impl IntoIterator<Item = Held>) -> TaskFace {
+        self.children.extend(held);
+        self
+    }
+
+    /// The composer, under the thread on the same measure.
+    pub fn composer(mut self, composer: impl IntoElement) -> TaskFace {
+        self.composer = Some(composer.into_any_element());
+        self
+    }
+
+    /// What is open beside the thread: a document, a table, a step's own thread.
+    pub fn panel(mut self, panel: impl IntoElement) -> TaskFace {
+        self.panel = Some(panel.into_any_element());
+        self
+    }
+
+    /// How wide the panel is, where the person has dragged it.
+    pub fn panel_width(mut self, width: f32) -> TaskFace {
+        self.panel_width = Some(width);
+        self
+    }
+
+    /// How many things arrived below while the person was scrolled up.
+    pub fn unseen(mut self, unseen: u32) -> TaskFace {
+        self.unseen = Some(unseen);
+        self
+    }
+
+    /// A bar floats over the thread's top: the thread runs under it.
+    pub fn under(mut self, under: bool) -> TaskFace {
+        self.under = under;
+        self
+    }
+
+    /// The thread's navigator, over the scroller's edge: the host gives it the scroller it walks.
+    pub fn navigator(mut self, navigator: ThreadNavigator) -> TaskFace {
+        self.navigator = Some(navigator);
+        self
+    }
+}
+
+impl RenderOnce for TaskFace {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl IntoEl for TaskFace {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
+        let id = self.id.clone();
+        let scroll = window
+            .use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let stick = stick_to_bottom((id.clone(), "stick"), &scroll, SLACK, window, cx);
+        let scrolled = self.under && scroll.offset().y < gpui_kit::px(0.);
+
+        let mut area =
+            el(&STYLES, "scrollArea").when(scrolled, |area| area.attr("data-scrolled", ""));
+        if self.under {
+            area = area.child(el(&STYLES, "edge").attr("aria-hidden", "true"));
+        }
+        let thread = holding(El::new(), self.children);
+        area = area.child(
+            el(&STYLES, if self.under { "scroll fades" } else { "scroll" })
+                .on(div()
+                    .id((id.clone(), "scroller"))
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll))
+                .element(ThreadMeasure::new().child(thread))
+                // Room for what floats on the composer's edge; a child of the scroller, so growing it is followed
+                // like the thread growing.
+                .child(el(&STYLES, "clear").attr("aria-hidden", "true")),
+        );
+        if let Some(navigator) = self.navigator {
+            area = area.child(navigator.into_el(window, cx));
+        }
+        if !stick.at_bottom {
+            let jump = JumpToLatest::new((id.clone(), "jump"), move |window, cx| {
+                stick.to_bottom(window, cx)
+            })
+            .count(self.unseen);
+            area = area.child(jump.into_el(window, cx).class(&STYLES, "jump"));
+        }
+        let mut main = el(&STYLES, "main")
+            .attr("data-floats-host", "")
+            .id((id.clone(), "main"))
+            .child(area);
+        if let Some(composer) = self.composer {
+            main =
+                main.child(el(&STYLES, "composer").element(ThreadMeasure::new().child(composer)));
+        }
+        let has_panel = self.panel.is_some();
+        let mut face = el(&STYLES, if has_panel { "face hasPanel" } else { "face" }).child(main);
+        if let (true, Some(width)) = (has_panel, self.panel_width) {
+            face = face.style("--panel-width", format!("{width}px"));
+        }
+        if let Some(panel) = self.panel {
+            face = face.element(panel);
+        }
+        face
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    //! The one case of the web's `TaskFaceEdge.test.tsx`: the end of a thread beside what floats on the composer. The
+    //! web stubs `ResizeObserver` and `scrollHeight` (jsdom measures nothing); here the thread is laid out, so the
+    //! composer's edge grows for real and where the thread's last line stands is read from what is painted.
+    //!
+    //! The second half of the web's case, a reader who scrolled away keeping their place, is not ported: the test
+    //! window's wheel events don't reach the scroller (its `ScrollHandle` is the face's own, and out of reach), so no
+    //! reader can be made to scroll away.
+
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, VisualTestContext, div, px};
+
+    use super::TaskFace;
+    use crate::{
+        flow_test::{after, app, frame, open},
+        part::Held,
+    };
+
+    /// Where the line that says `words` stands: its top, as painted, if it is painted.
+    fn top(words: &str, cx: &mut VisualTestContext) -> Option<f32> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .find(|line| line.text.contains(words))
+                .map(|line| f32::from(line.bounds.top()))
+        })
+    }
+
+    #[test]
+    fn it_follows_the_bottom_when_the_floating_edge_grows() {
+        let mut app = app();
+        let edge = Rc::new(Cell::new(60.));
+        let cx = open(&mut app, {
+            let edge = edge.clone();
+            move |_, _| {
+                let thread = div()
+                    .h(px(1500.))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .child("last message");
+                div()
+                    .w(px(700.))
+                    .h(px(400.))
+                    .child(
+                        TaskFace::new("face")
+                            .held([Held::any(thread)])
+                            .composer(div().h(px(edge.get())).child("Tell the lead")),
+                    )
+                    .into_any_element()
+            }
+        });
+        after(std::time::Duration::from_millis(600), cx);
+        // At the bottom, the edge grows: the reader stays at the bottom, the last line in sight above the composer.
+        let composer = top("Tell the lead", cx).expect("the composer");
+        let last = top("last message", cx).expect("the last line is in sight at the bottom");
+        assert!(last < composer, "{last} {composer}");
+        edge.set(160.);
+        frame(cx);
+        after(std::time::Duration::from_millis(600), cx);
+        let composer = top("Tell the lead", cx).expect("the composer");
+        let last = top("last message", cx).expect("the last line follows the bottom");
+        assert!(last < composer, "{last} {composer}");
+    }
+}

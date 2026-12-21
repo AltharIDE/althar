@@ -267,8 +267,11 @@ impl RenderOnce for BackCrumb {
                             };
                             let (root, pointer) = rename.build(window, cx);
                             heading(
+                                // A button is an `inline-block` by the browser's own sheet: its box is its
+                                // line's height, not its words' own, in the heading's line.
                                 el(&STYLES, "rename")
                                     .tag("button")
+                                    .style("display", "inline-block")
                                     .id((id.clone(), "rename-button"))
                                     .pointer(pointer)
                                     .on(root)

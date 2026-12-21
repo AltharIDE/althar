@@ -1,0 +1,1929 @@
+//! The helper, live: a page opened through the app's end ([`althar_web::web::Web`]), drawn into shared memory, clicked
+//! and typed into through the protocol, driven over CEF's DevTools API as the runtime's tools drive a page, and shot
+//! and printed offscreen. It needs CEF unpacked where `ALTHAR_CEF_DIR` says (the `install_cef` example puts it there),
+//! and is skipped, saying so, where it isn't.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, Purpose, ToHelper};
+use althar_web::web::{Opening, PageEvent, Web};
+use base64::Engine;
+use serde_json::json;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+fn cef() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("ALTHAR_CEF_DIR")?);
+    dir.join(if cfg!(windows) {
+        "libcef.dll"
+    } else if cfg!(target_os = "macos") {
+        "Chromium Embedded Framework.framework/Chromium Embedded Framework"
+    } else {
+        "libcef.so"
+    })
+    .exists()
+    .then_some(dir)
+}
+
+/// The helper: the one cargo built, or the copy `ALTHAR_WEB_HELPER` names, laid out as a package lays it out (in a
+/// folder that holds no CEF on Windows, in its app bundles on macOS).
+fn helper() -> PathBuf {
+    std::env::var_os("ALTHAR_WEB_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")))
+}
+
+const PAGE: &str = "<html><head><title>Before</title></head><body style='margin:0;background:#e8f0ff'>\
+<input id=field style='position:absolute;left:20px;top:20px;width:200px;height:30px;font-size:18px'>\
+<button id=go style='position:absolute;left:20px;top:80px;width:120px;height:40px' \
+onclick=\"document.title='Clicked '+document.getElementById('field').value\">Go</button>\
+<p style='position:absolute;top:140px;left:20px;font:24px sans-serif'>A page beside a conversation</p></body></html>";
+
+fn wait_for(
+    events: &mpsc::Receiver<PageEvent>,
+    what: &str,
+    mut found: impl FnMut(&PageEvent) -> bool,
+) -> PageEvent {
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if let Ok(event) = events.recv_timeout(Duration::from_millis(100)) {
+            if std::env::var_os("ALTHAR_WEB_DEBUG").is_some()
+                && !matches!(event, PageEvent::Frame { .. })
+            {
+                eprintln!("heard {event:?}");
+            }
+            if found(&event) {
+                return event;
+            }
+        }
+    }
+    panic!("no {what} within {WAIT:?}");
+}
+
+/// Waits until the page takes a press: one sent before the page has drawn what it hit-tests against lands nowhere
+/// (sooner on Linux than on macOS and Windows). An empty place is pressed until the page counts it.
+fn until_it_takes_a_press(web: &Web, page: althar_web::protocol::PageId, x: f32, y: f32) {
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .map(|answer| answer["result"]["value"].clone())
+    };
+    let _ = evaluate(
+        "window.__pressed = 0; addEventListener('mousedown', () => window.__pressed++, true)",
+    );
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if evaluate("window.__pressed")
+            .ok()
+            .and_then(|pressed| pressed.as_u64())
+            .is_some_and(|pressed| pressed > 0)
+        {
+            return;
+        }
+    }
+    panic!("the page took no press within {WAIT:?}");
+}
+
+#[test]
+fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("live-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (tell, events) = mpsc::channel();
+    let started = Instant::now();
+    let url = format!(
+        "data:text/html,{}",
+        PAGE.replace('#', "%23").replace(' ', "%20")
+    );
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 400,
+                height: 240,
+                scale: 2.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-live".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    assert!(web.running());
+    let PageEvent::Frame {
+        width,
+        height,
+        pixels,
+    } = wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    })
+    else {
+        unreachable!()
+    };
+    eprintln!("first frame after {:?}", started.elapsed());
+    assert_eq!((width, height), (800, 480), "drawn at scale 2");
+    assert_eq!(pixels.len(), 800 * 480 * 4);
+
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .map(|answer| answer["result"]["value"].clone())
+    };
+    // Wait for the page's own content, then click the field and type into it as a person would, through the protocol.
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.readyState").unwrap() != "complete" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let click = |x: f32, y: f32| {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+    };
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    // A click before the page has drawn what it hit-tests against lands nowhere: clicked until the field has focus.
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.activeElement && document.activeElement.id").unwrap() != "field"
+        && Instant::now() < deadline
+    {
+        click(100.0, 35.0);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for character in "hi".chars() {
+        let key_code = character.to_ascii_uppercase() as i32;
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Down,
+            key_code,
+            native: 0,
+            character: Some(character),
+            modifiers: 0,
+        });
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Char,
+            key_code,
+            native: 0,
+            character: Some(character),
+            modifiers: 0,
+        });
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Up,
+            key_code,
+            native: 0,
+            character: Some(character),
+            modifiers: 0,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value").unwrap() != "hi"
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value").unwrap(),
+        "hi",
+        "typed through the protocol"
+    );
+    click(80.0, 100.0);
+    wait_for(
+        &events,
+        "title",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Clicked hi"),
+    );
+
+    // A wheel and the page scrolls (a page taller than its view).
+    evaluate("document.body.style.height='3000px'").unwrap();
+    // Scrolling is hit-tested against what was last drawn: the pointer goes there first, and the wheel turns until it
+    // takes (the taller page's first frame may not be drawn yet).
+    web.send(ToHelper::Mouse {
+        page,
+        kind: MouseKind::Move,
+        x: 200.0,
+        y: 200.0,
+        button: None,
+        clicks: 0,
+        modifiers: 0,
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("window.scrollY").unwrap().as_f64().unwrap_or(0.0) <= 0.0
+        && Instant::now() < deadline
+    {
+        web.send(ToHelper::Wheel {
+            page,
+            x: 200.0,
+            y: 200.0,
+            dx: 0.0,
+            dy: -120.0,
+            modifiers: 0,
+        });
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(
+        evaluate("window.scrollY").unwrap().as_f64().unwrap() > 0.0,
+        "the wheel scrolled it"
+    );
+    evaluate("window.scrollTo(0,0)").unwrap();
+
+    // Shot and printed as the runtime asks: a PNG and a PDF, over DevTools, with no window shown.
+    let shot = devtools
+        .call("Page.captureScreenshot", json!({ "format": "png" }), WAIT)
+        .unwrap();
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(shot["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&png[1..4], b"PNG");
+    let pdf = devtools
+        .call("Page.printToPDF", json!({ "printBackground": true }), WAIT)
+        .unwrap();
+    let pdf = base64::engine::general_purpose::STANDARD
+        .decode(pdf["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&pdf[0..4], b"%PDF");
+    if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
+        let out = PathBuf::from(out);
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("live-page.png"), &png).unwrap();
+        std::fs::write(out.join("live-page.pdf"), &pdf).unwrap();
+    }
+
+    // Closed, and the helper goes a little after its last page (here, at once).
+    web.close(page);
+    wait_for(&events, "close", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Closed { .. }))
+    });
+    assert_eq!(web.pages(), 0);
+    web.stop();
+    let deadline = Instant::now() + WAIT;
+    while web.running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!web.running());
+}
+
+/// A local listener standing in for one of Althar's own, and its port.
+fn listener() -> (std::net::TcpListener, u16) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}
+
+#[test]
+fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printed() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("canvas-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (_althar, port) = listener();
+    // The canvas's page tries to reach Althar's listener, and says in its title whether it could.
+    let html = format!(
+        "<html><head><title>Loading</title></head><body><h1>A canvas</h1><script>\
+         fetch('http://127.0.0.1:{port}/api').then(()=>document.title='reached',()=>document.title='kept out')\
+         </script></body></html>"
+    );
+    let (tell, events) = mpsc::channel();
+    let answering = web.clone();
+    let page = web
+        .open(
+            Opening {
+                url: "althar-canvas://c1/v1/".into(),
+                width: 600,
+                height: 400,
+                scale: 1.0,
+                purpose: Purpose::Canvas,
+                profile: None,
+                listening: vec![port],
+                allowed: vec![],
+            },
+            move |event| {
+                // The window answers the canvas's requests, as main served `althar-canvas://`.
+                if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
+                    let found = url == "althar-canvas://c1/v1/";
+                    answering.send(ToHelper::Respond {
+                        request: *request,
+                        status: if found { 200 } else { 404 },
+                        headers: vec![
+                            ("content-type".into(), "text/html; charset=utf-8".into()),
+                            ("x-content-type-options".into(), "nosniff".into()),
+                        ],
+                        body: if found {
+                            base64::engine::general_purpose::STANDARD.encode(&html)
+                        } else {
+                            String::new()
+                        },
+                    });
+                }
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "a refused request",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains(&port.to_string())),
+    );
+    wait_for(
+        &events,
+        "the canvas's title",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "kept out"),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let origin = devtools
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "location.origin", "returnByValue": true }),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(
+        origin["result"]["value"], "althar-canvas://c1",
+        "the canvas is its own origin"
+    );
+    // Exported as a PDF, as a canvas's download prints it.
+    let pdf = devtools
+        .call(
+            "Page.printToPDF",
+            json!({ "printBackground": true, "preferCSSPageSize": true }),
+            WAIT,
+        )
+        .unwrap();
+    let pdf = base64::engine::general_purpose::STANDARD
+        .decode(pdf["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&pdf[0..4], b"%PDF");
+    web.stop();
+}
+
+#[test]
+fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("shot-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    // A page on this computer that sends itself elsewhere as it loads.
+    let (server, port) = listener();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            use std::io::{Read, Write};
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 2048];
+            let _ = stream.read(&mut buffer);
+            let body = "<html><head><title>Here</title></head><body>here<script>\
+                        setTimeout(()=>location='http://127.0.0.2:9/elsewhere',50)</script></body></html>";
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    let here = format!("http://127.0.0.1:{port}/");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: here.clone(),
+                width: 500,
+                height: 300,
+                scale: 1.0,
+                purpose: Purpose::Shot,
+                profile: None,
+                listening: vec![],
+                allowed: vec![here.clone()],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the refused navigation",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains("elsewhere")),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let at = devtools
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "location.href", "returnByValue": true }),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(
+        at["result"]["value"],
+        here.as_str(),
+        "still where it was asked to be"
+    );
+    let shot = devtools
+        .call("Page.captureScreenshot", json!({ "format": "png" }), WAIT)
+        .unwrap();
+    assert!(shot["data"].as_str().unwrap().len() > 100);
+    web.stop();
+}
+
+#[test]
+fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    // The in-page driver, as Electron's build makes it (`vp build --config vite.overlay.config.ts` in apps/desktop).
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    use althar_web::agent::Agent;
+    use althar_web::bridge::{PageCall, call_of};
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        helper(),
+        cache.path().into(),
+        format!("agent-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let form = "<html><head><title>Sign up</title></head><body><h1>Sign up</h1>\
+        <label>Name <input id=name></label> <button id=go onclick=\"document.getElementById('said').textContent='Hello, '+document.getElementById('name').value\">Sign up</button>\
+        <p id=said></p></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: format!(
+                    "data:text/html,{}",
+                    form.replace('#', "%23").replace(' ', "%20")
+                ),
+                width: 600,
+                height: 400,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let devtools = web.devtools(page).unwrap();
+    let agent = Agent::new(&devtools, &overlay, false);
+    // Each call read as the runtime's tools send it, every field checked (bridge.rs), then carried out.
+    let run = |call: serde_json::Value| {
+        let call: PageCall = call_of(&call).unwrap_or_else(|why| panic!("{why}"));
+        agent.run(&call)
+    };
+    let snapshot = run(json!({ "op": "snapshot" })).unwrap().text;
+    eprintln!("{snapshot}");
+    assert!(snapshot.contains("Sign up"), "{snapshot}");
+    assert!(snapshot.contains("textbox"), "{snapshot}");
+    let typed = run(json!({ "op": "type", "target": { "selector": "#name" }, "text": "Grace", "replace": true, "submit": false })).unwrap();
+    assert!(typed.text.starts_with("Typed 5"), "{}", typed.text);
+    run(json!({ "op": "click", "target": { "selector": "#go" }, "button": "left", "double": false })).unwrap();
+    let waited = run(json!({ "op": "wait", "text": "Hello, Grace", "seconds": 10 })).unwrap();
+    assert_eq!(waited.text, "It came about.");
+    let read =
+        run(json!({ "op": "evaluate", "script": "document.getElementById('said').textContent" }))
+            .unwrap();
+    assert_eq!(read.text, "Hello, Grace");
+    run(json!({ "op": "press", "key": "ControlOrMeta+A", "target": { "selector": "#name" } }))
+        .unwrap();
+    let shot =
+        run(json!({ "op": "screenshot", "target": { "selector": "#go" }, "fullPage": false }))
+            .unwrap();
+    let picture = shot.picture.unwrap();
+    assert!(
+        picture.width > 20 && picture.width < 200 && picture.height < 80,
+        "the button alone: {picture:?}"
+    );
+    let whole = run(json!({ "op": "screenshot", "fullPage": true }))
+        .unwrap()
+        .picture
+        .unwrap();
+    assert_eq!(whole.width, 600);
+    assert!(
+        run(json!({ "op": "open", "url": "https://example.com/" })).is_err(),
+        "the window's to do"
+    );
+    web.stop();
+}
+
+/// A server of the test's own on this computer, answering every request with `body`. Each connection is answered on a
+/// thread of its own: Chromium opens connections it sends nothing on, and one of those mustn't hold the next up.
+fn serve(body: &'static str) -> String {
+    let (server, port) = listener();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let mut buffer = [0u8; 4096];
+                if !matches!(stream.read(&mut buffer), Ok(read) if read > 0) {
+                    return;
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}/")
+}
+
+fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
+    let cef = cef()?;
+    let web = Web::new(
+        helper(),
+        cache.into(),
+        format!("{name}-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    Some(web)
+}
+
+#[test]
+fn a_screenshot_is_taken_offscreen_as_the_runtime_asks_for_it() {
+    use althar_web::shots::{Shot, WITHIN, take};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("shots", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Long page</title></head><body style='margin:0'>\
+         <div id=box style='margin:40px;width:120px;height:60px;background:#36c'></div>\
+         <div style='height:2000px'></div></body></html>",
+    );
+    let shot = |value: serde_json::Value| -> Shot { serde_json::from_value(value).unwrap() };
+    let viewport = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": false, "selector": null, "origins": [] })), &[], WITHIN).unwrap();
+    assert_eq!((viewport.width, viewport.height), (400, 300));
+    assert_eq!(viewport.title, "Long page");
+    let whole = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": true, "selector": null, "origins": [] })), &[], WITHIN).unwrap();
+    assert_eq!(whole.width, 400);
+    assert!(whole.height > 2000, "the whole length: {}", whole.height);
+    let element = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": false, "selector": "#box", "origins": [] })), &[], WITHIN).unwrap();
+    assert_eq!((element.width, element.height), (120, 60));
+    let fitted = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": false, "selector": null, "origins": [], "fit": { "width": 200, "height": 200 } })), &[], WITHIN).unwrap();
+    assert_eq!(
+        (fitted.width, fitted.height),
+        (200, 150),
+        "scaled down whole"
+    );
+    let missing = take(
+        &web,
+        &shot(
+            json!({ "url": url, "width": 400, "height": 300, "selector": "#nothing", "origins": [] }),
+        ),
+        &[],
+        WITHIN,
+    );
+    assert_eq!(missing.unwrap_err(), "nothing on the page matches #nothing");
+    let refused = take(
+        &web,
+        &shot(json!({ "url": "http://127.0.0.1:9/", "width": 400, "height": 300, "origins": [] })),
+        &[],
+        WITHIN,
+    );
+    assert!(
+        refused
+            .unwrap_err()
+            .starts_with("the page didn't load: ERR_"),
+        "Chromium's code"
+    );
+    web.stop();
+}
+
+#[test]
+fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
+    use althar_web::beside::Beside;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("beside", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Notes</title></head><body><h1>Notes</h1><input id=note aria-label=Note>\
+         <script>console.log('page ready', 42); console.error('a warning to read')</script></body></html>",
+    );
+    let beside = Beside::new(web.clone(), overlay);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let keep = told.clone();
+    beside.on_change(Arc::new(move |owner: &str, page| {
+        keep.lock().unwrap().push((owner.to_owned(), page))
+    }));
+    let owner = json!("task_0123456789abcdef0123456789abcdef");
+    let call = |call: serde_json::Value| beside.call(&owner, &call);
+    let nothing = call(json!({ "op": "state" })).unwrap();
+    assert!(
+        nothing["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nothing is open"),
+        "{nothing}"
+    );
+    let opened = call(json!({ "op": "open", "url": url })).unwrap();
+    assert_eq!(opened["text"], format!("Opened {url}, “Notes”."));
+    assert_eq!(told.lock().unwrap().len(), 1, "the window is told");
+    let snapshot = call(json!({ "op": "snapshot" })).unwrap();
+    assert!(
+        snapshot["text"]
+            .as_str()
+            .unwrap()
+            .contains("textbox \"Note\""),
+        "{snapshot}"
+    );
+    call(json!({ "op": "type", "target": { "ref": "e2" }, "text": "milk", "replace": false, "submit": false })).unwrap();
+    let value =
+        call(json!({ "op": "evaluate", "script": "document.getElementById('note').value" }))
+            .unwrap();
+    assert_eq!(value["text"], "milk");
+    let logs = call(json!({ "op": "logs", "since": 0, "kind": "console" })).unwrap();
+    let logs = logs["text"].as_str().unwrap();
+    assert!(
+        logs.contains("page ready 42") && logs.contains("a warning to read"),
+        "{logs}"
+    );
+    let phone = call(json!({ "op": "viewport", "viewport": "phone" })).unwrap();
+    assert!(phone["text"].as_str().unwrap().starts_with("The page is"));
+    let shot = call(json!({ "op": "screenshot", "fullPage": false })).unwrap();
+    assert!(
+        shot["picture"]["width"].as_u64().unwrap() < 600,
+        "at the phone's width: {}",
+        shot["picture"]["width"]
+    );
+    let mobile = call(json!({ "op": "evaluate", "script": "screen.width + ' ' + navigator.userAgent.includes('Mobile')" })).unwrap();
+    assert!(
+        mobile["text"].as_str().unwrap().ends_with(" true"),
+        "a phone's browser: {mobile}"
+    );
+    let width: u32 = mobile["text"]
+        .as_str()
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(width < 600, "at the phone's width: {width}");
+    let fit = call(json!({ "op": "viewport", "viewport": "fit" })).unwrap();
+    assert_eq!(fit["text"], "The page fits the view again.");
+    let desktop = call(json!({ "op": "evaluate", "script": "screen.width + ' ' + navigator.userAgent.includes('Mobile')" })).unwrap();
+    assert_eq!(
+        desktop["text"], "1280 false",
+        "the view's size and a desktop browser again"
+    );
+    let state = call(json!({ "op": "state" })).unwrap();
+    assert_eq!(state["text"], format!("Open at {url}, “Notes”."));
+    // A dialog holds the page: the agent hears it in what is open, is told to answer it first, and answers it.
+    call(json!({ "op": "evaluate", "script": "setTimeout(() => { document.title = confirm('Save the note?') ? 'Saved' : 'Not saved' }, 10); 'asked'" })).unwrap();
+    let deadline = Instant::now() + WAIT;
+    let mut state = call(json!({ "op": "state" })).unwrap();
+    while !state["text"]
+        .as_str()
+        .unwrap()
+        .contains("showing a confirm")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+        state = call(json!({ "op": "state" })).unwrap();
+    }
+    assert!(
+        state["text"]
+            .as_str()
+            .unwrap()
+            .contains("showing a confirm: “Save the note?”"),
+        "{state}"
+    );
+    let held = call(json!({ "op": "snapshot" })).unwrap_err();
+    assert!(held.contains("page_dialog answers it"), "{held}");
+    let answered = call(json!({ "op": "dialog", "accept": true })).unwrap();
+    assert_eq!(answered["text"], "Accepted the dialog.");
+    let deadline = Instant::now() + WAIT;
+    while call(json!({ "op": "evaluate", "script": "document.title" }))
+        .map(|done| done["text"] != "Saved")
+        .unwrap_or(true)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(
+        call(json!({ "op": "evaluate", "script": "document.title" })).unwrap()["text"],
+        "Saved"
+    );
+    assert_eq!(
+        call(json!({ "op": "dialog", "accept": true })).unwrap_err(),
+        "No dialog is showing."
+    );
+    // Its conversation shown and then hidden: hidden, it draws nothing, yet an agent's screenshot of it still comes.
+    beside.shown("task_0123456789abcdef0123456789abcdef", true);
+    beside.shown("task_0123456789abcdef0123456789abcdef", false);
+    let hidden_shot = call(json!({ "op": "screenshot", "fullPage": false })).unwrap();
+    assert!(hidden_shot["picture"]["width"].as_u64().unwrap() > 0);
+    let (_, watching) = beside
+        .watch("task_0123456789abcdef0123456789abcdef")
+        .unwrap();
+    assert!(
+        matches!(
+            watching.recv_timeout(WAIT).unwrap(),
+            PageEvent::Frame { .. }
+        ),
+        "a watcher gets the newest frame"
+    );
+    beside.settle(&["task_0123456789abcdef0123456789abcdef".to_owned()]);
+    assert_eq!(
+        beside.page_of("task_0123456789abcdef0123456789abcdef"),
+        None
+    );
+    web.stop();
+}
+
+#[test]
+fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("select", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let page_html = "<html><body style='margin:0;background:#fff'>\
+        <select id=pick style='position:absolute;left:20px;top:20px;width:160px;height:28px;font-size:16px'>\
+        <option>Apple</option><option>Banana</option><option>Cherry</option></select></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: format!(
+                    "data:text/html,{}",
+                    page_html.replace(' ', "%20").replace('#', "%23")
+                ),
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Below the select, where its list opens, nothing is drawn before it does: how many pixels there aren't the page's
+    // white (a list's own ground is white on macOS and Windows; its words never are). Waited for, since a first frame
+    // can come before the page's own paint (blank, on Windows).
+    let below = |pixels: &[u8]| {
+        (56..120usize)
+            .flat_map(|y| (24..176usize).map(move |x| (y * 300 + x) * 4))
+            .filter(|&at| pixels[at..at + 3] != [255, 255, 255])
+            .count()
+    };
+    wait_for(
+        &events,
+        "the page drawn",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == 0),
+    );
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    // A click before the page has drawn what it hit-tests against lands nowhere: clicked until the select has focus,
+    // which the click that opens its list gives it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 60.0,
+                y: 34.0,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        if evaluate("document.activeElement && document.activeElement.id") == "pick"
+            || Instant::now() >= deadline
+        {
+            break;
+        }
+    }
+    // Its list is drawn into the page's frame, where white was.
+    wait_for(
+        &events,
+        "the list drawn",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) > 0),
+    );
+    // Chosen from with the keys a person would press.
+    for key_code in [0x28, 0x28, 0x0d] {
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Down,
+            key_code,
+            native: 0,
+            character: None,
+            modifiers: 0,
+        });
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Up,
+            key_code,
+            native: 0,
+            character: None,
+            modifiers: 0,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('pick').value") != "Cherry" && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(evaluate("document.getElementById('pick').value"), "Cherry");
+    // And the list goes from the frame once chosen.
+    wait_for(
+        &events,
+        "the list gone",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == 0),
+    );
+    web.stop();
+}
+
+#[test]
+fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
+    use althar_web::canvases::download::print_to_pdf_params;
+    use althar_web::canvases::manifest::{
+        CanvasFile, CanvasManifest, artifact_path, manifest_bytes,
+    };
+    use althar_web::canvases::shown::Canvases;
+    use althar_web::canvases::views::CanvasTarget;
+    use sha2::{Digest, Sha256};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-store", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let hex = |bytes: &[u8]| {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    let store = tempfile::tempdir().unwrap();
+    let keep = |bytes: &[u8]| {
+        let digest = hex(bytes);
+        let path = artifact_path(store.path(), &digest);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+        digest
+    };
+    let (_althar, port) = listener();
+    let html = format!(
+        "<!doctype html><html><head><title>Plan</title><link rel=stylesheet href=style.css></head><body>\
+         <h1>The plan</h1><p id=said>drawn</p><script>fetch('http://127.0.0.1:{port}/').then(()=>document.title='reached',()=>document.title='Plan, kept out')</script></body></html>"
+    );
+    let css = b"h1 { color: rgb(200, 30, 30) }";
+    let files = vec![
+        CanvasFile::new(
+            "index.html",
+            &keep(html.as_bytes()),
+            html.len() as u64,
+            "text/html",
+        ),
+        CanvasFile::new("style.css", &keep(css), css.len() as u64, "text/css"),
+    ];
+    let manifest = keep(&manifest_bytes(&CanvasManifest {
+        entry: "index.html".into(),
+        files,
+    }));
+    let canvases = Canvases::new(web.clone(), store.path().into(), String::new());
+    canvases.set_listening(vec![port]);
+    let target = CanvasTarget {
+        project_id: "proj_0123456789abcdef0123456789abcdef".into(),
+        canvas_id: "cnv_0123456789abcdef0123456789abcdef".into(),
+        version: 3,
+        manifest,
+        boards: false,
+    };
+    let (tell, events) = mpsc::channel();
+    let page = canvases
+        .open(&target, 600, 400, 1.0, move |event| {
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    wait_for(
+        &events,
+        "the canvas kept from Althar",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Plan, kept out"),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let colour = devtools
+        .call("Runtime.evaluate", json!({ "expression": "getComputedStyle(document.querySelector('h1')).color", "returnByValue": true }), WAIT)
+        .unwrap();
+    assert_eq!(
+        colour["result"]["value"], "rgb(200, 30, 30)",
+        "its stylesheet came from the store too"
+    );
+    let missing = devtools
+        .call("Runtime.evaluate", json!({ "expression": "fetch('nothing.js').then(r=>r.status)", "returnByValue": true, "awaitPromise": true }), WAIT)
+        .unwrap();
+    assert_eq!(
+        missing["result"]["value"], 404,
+        "anything not in the manifest is a 404"
+    );
+    // Its navigations are steered as canvasNavigation steers them: another version nowhere, the web to the browser.
+    let go = |to: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": format!("location.href = {}", json!(to)) }),
+                WAIT,
+            )
+            .ok();
+    };
+    go("althar-canvas://cnv_0123456789abcdef0123456789abcdef/v2/");
+    wait_for(
+        &events,
+        "another version refused",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains("/v2/")),
+    );
+    go("https://example.com/elsewhere");
+    wait_for(
+        &events,
+        "the web sent to the browser",
+        |event| matches!(event, PageEvent::Said(FromHelper::Popup { url, .. }) if url == "https://example.com/elsewhere"),
+    );
+    let still = devtools
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "location.pathname", "returnByValue": true }),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(still["result"]["value"], "/v3/", "still at its version");
+    let pdf = devtools
+        .call("Page.printToPDF", print_to_pdf_params(false), WAIT)
+        .unwrap();
+    let pdf = base64::engine::general_purpose::STANDARD
+        .decode(pdf["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(&pdf[0..4], b"%PDF");
+    if let Some(out) = std::env::var_os("ALTHAR_WEB_SHOTS") {
+        std::fs::write(PathBuf::from(out).join("canvas.pdf"), &pdf).unwrap();
+    }
+    web.stop();
+}
+
+#[test]
+fn an_input_method_s_composition_shows_in_the_page_and_its_commit_is_typed() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("ime", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let html = "<html><body><input id=field style='position:absolute;left:10px;top:10px;width:200px;height:30px'></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: format!(
+                    "data:text/html,{}",
+                    html.replace(' ', "%20").replace('#', "%23")
+                ),
+                width: 300,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    wait_for(&events, "a frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.activeElement && document.activeElement.id") != "field"
+        && Instant::now() < deadline
+    {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 60.0,
+                y: 25.0,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    evaluate(
+        "window.composing = []; field.addEventListener('compositionupdate', e => composing.push(e.data))",
+    );
+    web.send(ToHelper::Compose {
+        page,
+        text: "にほ".into(),
+        from: 2,
+        to: 2,
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value") != "にほ" && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value"),
+        "にほ",
+        "composing shows in the field"
+    );
+    // The page says where the composition is, for the candidate window.
+    wait_for(
+        &events,
+        "the caret",
+        |event| matches!(event, PageEvent::Said(FromHelper::Caret { width, .. }) if *width > 0),
+    );
+    web.send(ToHelper::Text {
+        page,
+        text: "日本".into(),
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value") != "日本" && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value"),
+        "日本",
+        "the commit replaces the composition"
+    );
+    assert_eq!(
+        evaluate("composing[0]"),
+        "にほ",
+        "the page heard the composition as one"
+    );
+    web.stop();
+}
+
+#[test]
+fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("guards", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><head><title>Start</title></head><body>start</body></html>");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: url.clone(),
+                width: 400,
+                height: 300,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the first load",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let run = |script: &str| {
+        // A script that sends the page elsewhere may lose its context before it answers: what it did is what counts.
+        let _ = devtools.call(
+            "Runtime.evaluate",
+            json!({ "expression": script, "returnByValue": true, "userGesture": true }),
+            WAIT,
+        );
+    };
+    // A page sending itself to anything but a web page is refused where it is. (A `file:` address Chromium refuses
+    // itself, before the guards are asked.)
+    run("location.href = 'althar-canvas://c1/v1/'");
+    wait_for(
+        &events,
+        "the scheme refused",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, why, .. }) if url.starts_with("althar-canvas:") && why == "scheme"),
+    );
+    // A sign-in of Althar's own service goes to the person's browser.
+    run("location.href = 'https://claude.ai/login'");
+    wait_for(
+        &events,
+        "the sign-in sent outside",
+        |event| matches!(event, PageEvent::Said(FromHelper::Outside { url, .. }) if url == "https://claude.ai/login"),
+    );
+    // A download is never kept here: refused, and offered to the person's browser.
+    run(
+        "const a = document.createElement('a'); a.href = '/report.pdf'; a.download = 'report.pdf'; document.body.append(a); a.click()",
+    );
+    wait_for(
+        &events,
+        "the download refused",
+        |event| matches!(event, PageEvent::Said(FromHelper::Download { name, offered: Some(offered), .. }) if name == "report.pdf" && offered.ends_with("/report.pdf")),
+    );
+    // No page gets notifications or its location. (CEF's Alloy runtime denies them itself, before its prompt handler
+    // is asked; the camera and the screen go through the helper's handler, refused and said, on a computer that has
+    // them; this one has none.)
+    let asked = devtools
+        .call(
+            "Runtime.evaluate",
+            json!({
+                "expression": "Promise.all([Notification.requestPermission(), new Promise(done => navigator.geolocation.getCurrentPosition(() => done('granted'), e => done('denied ' + e.code)))]).then(all => all.join(', '))",
+                "returnByValue": true, "awaitPromise": true, "userGesture": true,
+            }),
+            WAIT,
+        )
+        .unwrap();
+    assert_eq!(asked["result"]["value"], "denied, denied 1");
+    // A pop-up opens in the same view.
+    run(&format!("window.open({})", json!(format!("{url}next"))));
+    wait_for(
+        &events,
+        "the pop-up in the same view",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { url: at, loading: false, .. }) if at.ends_with("/next")),
+    );
+    web.stop();
+}
+
+#[test]
+fn a_dialog_holds_the_page_until_the_agent_answers_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("dialog", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><head><title>Ask</title></head><body>ask</body></html>");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the load",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    let devtools = web.devtools(page).unwrap();
+    // A confirm, asked as the page runs, which holds it until answered.
+    devtools
+        .call("Runtime.evaluate", json!({ "expression": "setTimeout(() => { document.title = confirm('Go on?') ? 'yes' : 'no' }, 10)" }), WAIT)
+        .unwrap();
+    wait_for(
+        &events,
+        "the dialog",
+        |event| matches!(event, PageEvent::Said(FromHelper::Dialog { kind, message, .. }) if kind == "confirm" && message == "Go on?"),
+    );
+    // Held: the page waits on it (a script would run only after it), until it is answered.
+    std::thread::sleep(Duration::from_millis(300));
+    web.send(ToHelper::Answer {
+        page,
+        accept: true,
+        text: None,
+    });
+    wait_for(&events, "the dialog closed", |event| {
+        matches!(event, PageEvent::Said(FromHelper::DialogClosed { .. }))
+    });
+    wait_for(
+        &events,
+        "the page going on",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "yes"),
+    );
+    // A prompt answered with words.
+    devtools
+        .call("Runtime.evaluate", json!({ "expression": "setTimeout(() => { document.title = 'name ' + prompt('Name?', 'x') }, 10)" }), WAIT)
+        .unwrap();
+    wait_for(
+        &events,
+        "the prompt",
+        |event| matches!(event, PageEvent::Said(FromHelper::Dialog { kind, default, .. }) if kind == "prompt" && default == "x"),
+    );
+    web.send(ToHelper::Answer {
+        page,
+        accept: true,
+        text: Some("Ada".into()),
+    });
+    wait_for(
+        &events,
+        "the prompt's answer",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "name Ada"),
+    );
+    web.stop();
+}
+
+#[test]
+fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
+    use althar_web::beside::{Beside, KEPT_HIDDEN};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("sleep", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve("<html><head><title>Kept</title></head><body><h1>Kept</h1></body></html>");
+    let beside = Beside::new(web.clone(), overlay);
+    let owners: Vec<String> = (0..5).map(|n| format!("task_{n:032x}")).collect();
+    for owner in &owners {
+        let opened = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "open", "url": format!("{url}{owner}") }),
+            )
+            .unwrap();
+        assert!(
+            opened["text"].as_str().unwrap().starts_with("Opened"),
+            "{opened}"
+        );
+    }
+    // None is on show: past the few kept, those hidden longest sleep.
+    let awake = owners
+        .iter()
+        .filter(|owner| beside.page_of(owner).is_some())
+        .count();
+    assert_eq!(awake, KEPT_HIDDEN);
+    assert!(beside.is_asleep(&owners[0]) && beside.is_asleep(&owners[1]));
+    let deadline = Instant::now() + WAIT;
+    while web.pages() > KEPT_HIDDEN && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(web.pages(), KEPT_HIDDEN, "their pages closed in the helper");
+    let state = beside
+        .call(&json!(owners[0]), &json!({ "op": "state" }))
+        .unwrap();
+    assert_eq!(
+        state["text"],
+        format!(
+            "At {url}{}, “Kept”, asleep; it wakes where it was when a tool needs it.",
+            owners[0]
+        )
+    );
+    // A tool wakes it where it was.
+    let woke = beside
+        .call(
+            &json!(owners[0]),
+            &json!({ "op": "evaluate", "script": "location.pathname" }),
+        )
+        .unwrap();
+    assert_eq!(woke["text"], format!("/{}", owners[0]));
+    assert!(!beside.is_asleep(&owners[0]));
+    // Its conversation on show keeps it awake, and shows one asleep awake again.
+    beside.shown(&owners[0], true);
+    beside.shown(&owners[1], true);
+    assert!(
+        beside.page_of(&owners[1]).is_some(),
+        "woken as its conversation shows"
+    );
+    web.stop();
+}
+
+/// The system's clipboard, read or set as another app would: through `xclip` on X11, where it and a display are
+/// there, `pbcopy` and `pbpaste` on macOS, PowerShell on Windows.
+fn system_clipboard(set: Option<&str>) -> Option<String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let (mut write, mut read) = if cfg!(target_os = "macos") {
+        (Command::new("pbcopy"), Command::new("pbpaste"))
+    } else if cfg!(windows) {
+        let powershell = |script: &str| {
+            let mut command = Command::new("powershell");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+            command
+        };
+        (
+            powershell("Set-Clipboard -Value ([Console]::In.ReadToEnd())"),
+            powershell("[Console]::Out.Write((Get-Clipboard -Raw))"),
+        )
+    } else {
+        std::env::var_os("DISPLAY")?;
+        let xclip = |more: &[&str], within: &str| {
+            let mut command = Command::new("timeout");
+            command.args([within, "xclip", "-selection", "clipboard"]);
+            command.args(more);
+            command
+        };
+        (xclip(&[], "5"), xclip(&["-o"], "2"))
+    };
+    match set {
+        Some(text) => {
+            let mut child = write
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()?;
+            child.stdin.take()?.write_all(text.as_bytes()).ok()?;
+            child.wait().ok()?;
+            Some(text.to_owned())
+        }
+        None => {
+            let out = read.stdin(Stdio::null()).output().ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        }
+    }
+}
+
+#[test]
+fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into_it() {
+    if system_clipboard(None).is_none() {
+        eprintln!("skipped: no clipboard to read (no display, or no xclip)");
+        return;
+    }
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("clipboard", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url =
+        serve("<html><body><p id=words>Copied from the page</p><input id=field></body></html>");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the load",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "userGesture": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    // Selected and copied with the keys a person presses: Control+C, Command+C on a Mac, through the protocol.
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    evaluate("getSelection().selectAllChildren(document.getElementById('words'))");
+    let control = if cfg!(target_os = "macos") {
+        althar_web::protocol::modifiers::COMMAND
+    } else {
+        althar_web::protocol::modifiers::CONTROL
+    };
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code: 0x43,
+            native: 0,
+            character: None,
+            modifiers: control,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while system_clipboard(None).as_deref() != Some("Copied from the page")
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        system_clipboard(None).as_deref(),
+        Some("Copied from the page"),
+        "on the system's clipboard"
+    );
+    // And what another app copied pastes in with Control+V.
+    system_clipboard(Some("From another app"));
+    evaluate("document.getElementById('field').focus()");
+    for kind in [KeyKind::Down, KeyKind::Up] {
+        web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code: 0x56,
+            native: 0,
+            character: None,
+            modifiers: control,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value") != "From another app"
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value"),
+        "From another app"
+    );
+    web.stop();
+}
+
+#[test]
+fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("profile", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><body>kept</body></html>");
+    let open = |web: &Web, profile: &str| {
+        let (tell, events) = mpsc::channel();
+        let page = web
+            .open(
+                Opening {
+                    url: url.clone(),
+                    width: 200,
+                    height: 100,
+                    scale: 1.0,
+                    purpose: Purpose::Beside,
+                    profile: Some(profile.into()),
+                    listening: vec![],
+                    allowed: vec![],
+                },
+                move |event| {
+                    let _ = tell.send(event);
+                },
+            )
+            .unwrap();
+        wait_for(
+            &events,
+            "the load",
+            |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+        );
+        (page, events)
+    };
+    let cookie = |web: &Web, page| {
+        web.devtools(page)
+            .unwrap()
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": "document.cookie", "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let (page, events) = open(&web, "task-0123456789abcdef0123456789abcdef");
+    web.devtools(page)
+        .unwrap()
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "document.cookie = 'kept=yes; max-age=3600'" }),
+            WAIT,
+        )
+        .unwrap();
+    web.close(page);
+    wait_for(&events, "the close", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Closed { .. }))
+    });
+    // A helper started again, as after the last page lingered out: the owner's cookie is still there, and another's
+    // profile hasn't it.
+    web.stop();
+    let deadline = Instant::now() + WAIT;
+    while web.running() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let (again, _events) = open(&web, "task-0123456789abcdef0123456789abcdef");
+    assert_eq!(cookie(&web, again), "kept=yes");
+    let (other, _other_events) = open(&web, "task-ffffffffffffffffffffffffffffffff");
+    assert_eq!(cookie(&web, other), "");
+    assert!(
+        cache
+            .path()
+            .join("task-0123456789abcdef0123456789abcdef")
+            .is_dir()
+    );
+    web.stop();
+}
+
+#[test]
+fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
+    use althar_web::addresses::{Refusal, SignInService};
+    use althar_web::beside::{Beside, Line, PageMove, PageState};
+    use althar_web::devices::Viewport;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("bar", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Shop</title><meta name=viewport content='width=device-width'></head>\
+         <body><h1>Shop</h1><a id=file href='file:///etc/hostname'>a file</a></body></html>",
+    );
+    let beside = Beside::new(web.clone(), overlay);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let keep = told.clone();
+    beside.on_change(Arc::new(move |owner: &str, page| {
+        keep.lock().unwrap().push((owner.to_owned(), page))
+    }));
+    let owner = "task_00000000000000000000000000000ba5";
+    let until = |what: &str, holds: &dyn Fn(&PageState) -> bool| -> PageState {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let state = beside.state(owner).expect("the page is open");
+            if holds(&state) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "waited for {what}: {state:?}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let evaluate = |script: &str| -> String {
+        let answer = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "evaluate", "script": script }),
+            )
+            .unwrap();
+        answer["text"].as_str().unwrap_or("").to_owned()
+    };
+
+    assert_eq!(beside.state(owner), None, "nothing is open yet");
+    assert!(!beside.person_open("someone", &url).unwrap(), "no owner");
+
+    // Words that aren't an address: the page opens with nothing in it, and its line says why.
+    assert!(beside.person_open(owner, "not an address").unwrap());
+    let state = until("the refusal", &|state| state.line.is_some());
+    assert_eq!(state.address, "");
+    assert_eq!(state.line, Some(Line::Refused(Refusal::Address)));
+    assert_eq!(
+        told.lock().unwrap().len(),
+        1,
+        "the window is told it opened"
+    );
+
+    // An address typed: the page goes there, and what was said of the last is gone.
+    beside.person_open(owner, &url).unwrap();
+    let state = until("the first page", &|state| {
+        state.address == url && !state.loading && state.title == "Shop"
+    });
+    assert_eq!(
+        (state.line, state.back, state.forward),
+        (None, false, false)
+    );
+    let second = format!("{url}second");
+    beside.person_open(owner, &second).unwrap();
+    until("the second page", &|state| {
+        state.address == second && !state.loading && state.back
+    });
+    beside.person_move(owner, PageMove::Back);
+    until("back", &|state| {
+        state.address == url && !state.loading && state.forward && !state.back
+    });
+    beside.person_move(owner, PageMove::Forward);
+    until("forward", &|state| {
+        state.address == second && !state.loading
+    });
+
+    // A phone's size, drawn at half: the page lays out at the phone's width as a mobile browser's, and at the view's
+    // own again after.
+    beside.set_viewport(owner, Viewport::Phone, 0.5);
+    assert_eq!(beside.state(owner).unwrap().viewport, Viewport::Phone);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + /Mobile/.test(navigator.userAgent)") != "390 true" {
+        assert!(
+            Instant::now() < deadline,
+            "the page never became a phone's: {}",
+            evaluate("innerWidth + ' ' + navigator.userAgent")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    beside.set_viewport(owner, Viewport::Fit, 1.0);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + /Mobile/.test(navigator.userAgent)") != "1280 false" {
+        assert!(
+            Instant::now() < deadline,
+            "the page never fitted the view again"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // While an agent's call acts on the page, the window says who is at work on it.
+    let (acting, owned) = (beside.clone(), owner.to_owned());
+    let slow = std::thread::spawn(move || {
+        acting.call(
+            &json!(owned),
+            &json!({ "op": "evaluate", "script": "new Promise(done => setTimeout(() => done('done'), 800))" }),
+        )
+    });
+    until("the agent at work", &|state| state.working);
+    slow.join().unwrap().unwrap();
+    until("the agent done", &|state| !state.working);
+
+    // A link to a file on this computer, pressed in the page: refused, and said.
+    until("the page settled", &|state| !state.loading);
+    evaluate("document.getElementById('file').click()");
+    let state = until("the file refused", &|state| state.line.is_some());
+    assert_eq!(state.line, Some(Line::Refused(Refusal::File)));
+    assert_eq!(state.address, second, "the page stays where it was");
+    beside.dismiss(owner);
+    assert_eq!(beside.state(owner).unwrap().line, None);
+
+    // A sign-in to one of Althar's services stays in the person's browser; the page stays where it was.
+    beside
+        .person_open(owner, "https://claude.ai/login")
+        .unwrap();
+    assert_eq!(
+        beside.state(owner).unwrap().line,
+        Some(Line::SignIn(SignInService::Claude))
+    );
+    assert_eq!(
+        Beside::sign_in("https://claude.ai/login").as_deref(),
+        Some("https://claude.ai/login")
+    );
+    assert_eq!(
+        beside.outside(owner, false).as_deref(),
+        Some(second.as_str())
+    );
+
+    // An address nothing answers at: said, with its host, until the person takes the line away or loads again.
+    let (_, dead) = listener();
+    let nowhere = format!("http://127.0.0.1:{dead}/");
+    beside.person_open(owner, &nowhere).unwrap();
+    let state = until("the failure", &|state| {
+        matches!(state.line, Some(Line::Failed { .. }))
+    });
+    assert_eq!(
+        state.line,
+        Some(Line::Failed {
+            host: format!("127.0.0.1:{dead}")
+        })
+    );
+
+    // Closed at the person's word: gone, and the window is told.
+    beside.close(owner);
+    assert_eq!(beside.state(owner), None);
+    assert_eq!(told.lock().unwrap().last(), Some(&(owner.to_owned(), None)));
+    web.stop();
+}
+
+#[test]
+fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("files", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Upload</title></head><body style='margin:0'>\
+         <input type=file id=one style='position:absolute;left:20px;top:20px;width:300px;height:30px'>\
+         <input type=file id=many multiple style='position:absolute;left:20px;top:80px;width:300px;height:30px'>\
+         <script>for (const input of document.querySelectorAll('input')) input.addEventListener('change', async () => {\
+           const said = [];\
+           for (const file of input.files) said.push(file.name + '=' + await file.text());\
+           document.title = input.id + ': ' + said.join(', ');\
+         })</script></body></html>",
+    );
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 400,
+                height: 240,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-files".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Upload"),
+    );
+    wait_for(&events, "a frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    // A real press, as the person's: a page opens a picker only from one.
+    let press = |x: f32, y: f32| {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: (kind != MouseKind::Move).then_some(Button::Left),
+                clicks: u32::from(kind != MouseKind::Move),
+                modifiers: 0,
+            });
+        }
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, words: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, words).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+
+    until_it_takes_a_press(&web, page, 380.0, 220.0);
+
+    // One file: the window is asked for one, and the page reads what was chosen.
+    press(60.0, 35.0);
+    let asked = wait_for(&events, "the picker asked for", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "open"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![file("notes.txt", "milk")],
+    });
+    wait_for(
+        &events,
+        "the file read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "one: notes.txt=milk"),
+    );
+
+    // Nothing chosen leaves the input as it was, and the next press asks again; several, where the input takes them.
+    press(60.0, 95.0);
+    let asked = wait_for(&events, "the picker asked for again", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "openMultiple"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![],
+    });
+    press(60.0, 95.0);
+    wait_for(&events, "the picker asked for a third time", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![file("a.txt", "one"), file("b.txt", "two")],
+    });
+    wait_for(
+        &events,
+        "the files read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "many: a.txt=one, b.txt=two"),
+    );
+    web.stop();
+}

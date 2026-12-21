@@ -75,8 +75,27 @@ struct FontInfo {
     features: IDWriteTypography,
     fallbacks: Option<IDWriteFontFallback>,
     font_collection: IDWriteFontCollection1,
+    /// What `font_collection` lists the face as, by `font_family_h`: what a layout asks the collection for, so that
+    /// it is handed this face and simulates nothing.
+    weight: DWRITE_FONT_WEIGHT,
+    style: DWRITE_FONT_STYLE,
+    stretch: DWRITE_FONT_STRETCH,
     /// CSS's letter-spacing for this font: extra advance after every cluster, the last too.
     letter_spacing: Pixels,
+}
+
+/// One of the app's own fonts, as `add_fonts` read it. A font set finds a family by DirectWrite's weight-stretch-style
+/// name for it, which for a face whose subfamily is a weight that model has no word for ("450") is a family of its
+/// own ("Inter Variable 450"): asked for "Inter Variable", the set had nothing and the system's fallback was drawn. So
+/// the app's fonts are matched here, by every family name their name tables give them, as CoreText and fontconfig do.
+struct OwnFont {
+    reference: IDWriteFontFaceReference,
+    /// The families it answers to, lowercased: its typographic family (name ID 16), DirectWrite's
+    /// weight-stretch-style family and Win32's (name ID 1), in every language it names them in.
+    families: Vec<String>,
+    /// The weights it can be drawn at: one, or the range of its `wght` axis.
+    weights: (f32, f32),
+    style: DWRITE_FONT_STYLE,
 }
 
 /// DirectWrite's text system, which the platform makes; made alone where text is shaped without a platform, as
@@ -109,6 +128,7 @@ impl Drop for DirectWriteComponents {
 struct DirectWriteState {
     system_font_collection: IDWriteFontCollection1,
     custom_font_collection: IDWriteFontCollection1,
+    own_fonts: Vec<OwnFont>,
     fonts: Vec<FontInfo>,
     font_to_font_id: FxHashMap<Font, FontId>,
     font_info_cache: FxHashMap<usize, FontId>,
@@ -161,6 +181,7 @@ impl DirectWriteTextSystem {
             state: RwLock::new(DirectWriteState {
                 system_font_collection,
                 custom_font_collection,
+                own_fonts: Vec::new(),
                 fonts: Vec::new(),
                 font_to_font_id: FxHashMap::default(),
                 font_info_cache: FxHashMap::default(),
@@ -258,17 +279,18 @@ impl DirectWriteState {
         font: &Font,
     ) -> Option<FontId> {
         let select_font = |this: &mut DirectWriteState, font: &Font| -> Option<FontId> {
-            let info = [&this.custom_font_collection, &this.system_font_collection]
-                .into_iter()
-                .find_map(|font_collection| unsafe {
+            let info = unsafe {
+                this.make_font_from_own_fonts(font, components).or_else(|| {
                     DirectWriteState::make_font_from_font_collection(
                         font,
-                        font_collection,
+                        &this.system_font_collection,
                         &components.factory,
                         &this.system_font_collection,
                         &components.system_ui_font_name,
+                        &components.locale,
                     )
-                })?;
+                })
+            }?;
 
             let font_id = FontId(this.fonts.len());
             let font_face_key = info.font_face.cast::<IUnknown>().unwrap().as_raw().addr();
@@ -331,8 +353,67 @@ impl DirectWriteState {
         }
         let set = unsafe { components.builder.CreateFontSet()? };
         self.custom_font_collection = typographic_collection(&components.factory, &set)?;
+        self.own_fonts = own_fonts(&set);
 
         Ok(())
+    }
+
+    /// The app's own font for `font`: of the faces whose family is the one asked for, the nearest in style and then
+    /// in weight, as CSS matches them. It is laid out from a collection of its own, under the name it has there, so
+    /// that however DirectWrite groups and names families a layout is handed this face.
+    unsafe fn make_font_from_own_fonts(
+        &self,
+        font: &Font,
+        components: &DirectWriteComponents,
+    ) -> Option<FontInfo> {
+        let family =
+            gpui::font_name_with_fallbacks_shared(&font.family, &components.system_ui_font_name)
+                .to_lowercase();
+        let own = self
+            .own_fonts
+            .iter()
+            .filter(|own| own.families.iter().any(|name| *name == family))
+            .min_by(|a, b| {
+                let rank = |own: &OwnFont| {
+                    (
+                        style_rank(font_style_to_dwrite(font.style), own.style),
+                        weight_rank(
+                            font.weight.0,
+                            font.weight.0.clamp(own.weights.0, own.weights.1),
+                        ),
+                    )
+                };
+                rank(a)
+                    .partial_cmp(&rank(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })?;
+        let factory = &components.factory;
+        let font_face = unsafe { own.reference.CreateFontFace().log_err()? };
+        let (font_face, alone) =
+            match at_weight(factory, &font_face, font.weight.0, &components.locale) {
+                Some(varied) => varied,
+                None => (
+                    font_face,
+                    collection_of_one(factory, &own.reference, &components.locale).log_err()?,
+                ),
+            };
+        let features = unsafe { Self::generate_font_features(factory, &font.features).log_err()? };
+        let fallbacks = font.fallbacks.as_ref().and_then(|fallbacks| {
+            Self::generate_font_fallbacks(fallbacks, factory, &self.system_font_collection)
+                .log_err()
+                .flatten()
+        });
+        Some(FontInfo {
+            font_family_h: alone.family,
+            font_face,
+            features,
+            fallbacks,
+            font_collection: alone.collection,
+            weight: alone.weight,
+            style: alone.style,
+            stretch: alone.stretch,
+            letter_spacing: font.letter_spacing,
+        })
     }
 
     fn generate_font_fallbacks(
@@ -415,6 +496,7 @@ impl DirectWriteState {
         factory: &IDWriteFactory5,
         system_font_collection: &IDWriteFontCollection1,
         system_ui_font_name: &SharedString,
+        locale: &HSTRING,
     ) -> Option<FontInfo> {
         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
         let family = if family == SYSTEM_UI_FONT_NAME {
@@ -438,11 +520,6 @@ impl DirectWriteState {
         for index in 0..total_number {
             let res = maybe!({
                 let font_face_ref = unsafe { font.GetFontFaceReference(index).log_err()? };
-                // TODO: a variable font's face is made at the matched instance's weight, not at
-                // the exact `wght` asked for. That takes `IDWriteFontResource::CreateFontFace`
-                // with a `DWRITE_FONT_AXIS_VALUE`, and the same value set on the layout's format
-                // and runs (`IDWriteTextFormat3`/`IDWriteTextLayout4::SetFontAxisValues`), so
-                // that the faces the renderer is handed come back to this `FontInfo`.
                 let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
                 let direct_write_features =
                     unsafe { Self::generate_font_features(factory, features).log_err()? };
@@ -451,13 +528,31 @@ impl DirectWriteState {
                         .log_err()
                         .flatten()
                 });
-                let font_info = FontInfo {
-                    font_family_h: font_family_h.clone(),
-                    font_face,
-                    features: direct_write_features,
-                    fallbacks,
-                    font_collection: collection.clone(),
-                    letter_spacing,
+                // A face variable on `wght` is the matched instance, at a weight the family names: drawn at the
+                // weight asked for, from a collection of its own, as the app's fonts are.
+                let font_info = match at_weight(factory, &font_face, weight.0, locale) {
+                    Some((font_face, alone)) => FontInfo {
+                        font_family_h: alone.family,
+                        weight: alone.weight,
+                        style: alone.style,
+                        stretch: alone.stretch,
+                        font_face,
+                        features: direct_write_features,
+                        fallbacks,
+                        font_collection: alone.collection,
+                        letter_spacing,
+                    },
+                    None => FontInfo {
+                        font_family_h: font_family_h.clone(),
+                        weight: unsafe { font_face.GetWeight() },
+                        style: unsafe { font_face.GetStyle() },
+                        stretch: DWRITE_FONT_STRETCH_NORMAL,
+                        font_face,
+                        features: direct_write_features,
+                        fallbacks,
+                        font_collection: collection.clone(),
+                        letter_spacing,
+                    },
                 };
                 Some(font_info)
             });
@@ -592,9 +687,9 @@ impl DirectWriteState {
                     .CreateTextFormat(
                         &font_info.font_family_h,
                         collection,
-                        font_info.font_face.GetWeight(),
-                        font_info.font_face.GetStyle(),
-                        DWRITE_FONT_STRETCH_NORMAL,
+                        font_info.weight,
+                        font_info.style,
+                        font_info.stretch,
                         font_size.as_f32(),
                         &components.locale,
                     )?
@@ -655,8 +750,9 @@ impl DirectWriteState {
                     font_size.as_f32()
                 };
                 text_layout.SetFontSize(font_size, text_range)?;
-                text_layout.SetFontStyle(font_info.font_face.GetStyle(), text_range)?;
-                text_layout.SetFontWeight(font_info.font_face.GetWeight(), text_range)?;
+                text_layout.SetFontStyle(font_info.style, text_range)?;
+                text_layout.SetFontWeight(font_info.weight, text_range)?;
+                text_layout.SetFontStretch(font_info.stretch, text_range)?;
                 text_layout.SetTypography(&font_info.features, text_range)?;
 
                 break_ligatures = !break_ligatures;
@@ -1458,6 +1554,20 @@ impl IDWriteTextRenderer_Impl for TextRenderer_Impl {
             .copied()
             // in some circumstances, we might be getting served a FontFace that we did not create ourselves
             // so create a new font from it and cache it accordingly. The usual culprit here seems to be Segoe UI Symbol
+            .or_else(|| {
+                // A face of a font already made, as another object: the same font all the same.
+                let face = font_face.cast::<IDWriteFontFace5>().ok()?;
+                let known = context
+                    .text_system
+                    .fonts
+                    .iter()
+                    .position(|info| unsafe { face.Equals(&info.font_face) }.as_bool())?;
+                context
+                    .text_system
+                    .font_info_cache
+                    .insert(font_face_key, FontId(known));
+                Some(FontId(known))
+            })
             .map_or_else(
                 || {
                     let font = font_face_to_font(font_face, &self.locale)
@@ -1750,6 +1860,183 @@ fn font_style_from_dwrite(value: DWRITE_FONT_STYLE) -> FontStyle {
     }
 }
 
+/// The app's own fonts in a set, each with the families it answers to, its weight and its style.
+fn own_fonts(set: &IDWriteFontSet) -> Vec<OwnFont> {
+    let count = unsafe { set.GetFontCount() };
+    (0..count)
+        .filter_map(|index| {
+            let reference = unsafe { set.GetFontFaceReference(index).log_err()? };
+            let face = unsafe { reference.CreateFontFace().log_err()? };
+            let mut families = Vec::new();
+            if let Some(names) = unsafe { face.GetFamilyNames().log_err() } {
+                every_name(&names, &mut families);
+            }
+            for id in [
+                DWRITE_INFORMATIONAL_STRING_TYPOGRAPHIC_FAMILY_NAMES,
+                DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES,
+            ] {
+                let mut names = None;
+                let mut exists = BOOL(0);
+                unsafe {
+                    face.GetInformationalStrings(id, &mut names, &mut exists)
+                        .log_err()
+                };
+                if let Some(names) = names.filter(|_| exists.as_bool()) {
+                    every_name(&names, &mut families);
+                }
+            }
+            let weight = unsafe { face.GetWeight() }.0 as f32;
+            Some(OwnFont {
+                reference,
+                families,
+                weights: weight_range(&face).unwrap_or((weight, weight)),
+                style: unsafe { face.GetStyle() },
+            })
+        })
+        .collect()
+}
+
+/// Every string of a localized name, lowercased, added to `into` where it isn't there.
+fn every_name(names: &IDWriteLocalizedStrings, into: &mut Vec<String>) {
+    for index in 0..unsafe { names.GetCount() } {
+        let Some(length) = (unsafe { names.GetStringLength(index) }).log_err() else {
+            continue;
+        };
+        let mut name = vec![0u16; length as usize + 1];
+        if unsafe { names.GetString(index, &mut name) }
+            .log_err()
+            .is_none()
+        {
+            continue;
+        }
+        let name = String::from_utf16_lossy(&name[..length as usize]).to_lowercase();
+        if !into.contains(&name) {
+            into.push(name);
+        }
+    }
+}
+
+/// A font in a collection of its own, and what the collection lists it as.
+struct Alone {
+    collection: IDWriteFontCollection1,
+    family: HSTRING,
+    weight: DWRITE_FONT_WEIGHT,
+    style: DWRITE_FONT_STYLE,
+    stretch: DWRITE_FONT_STRETCH,
+}
+
+/// A collection of the one font `reference` names. A layout finds its fonts by a collection, a family's name in it
+/// and a weight, style and stretch: with one font, under the name and the three the collection itself gives it,
+/// what the layout finds is that font, as it is.
+fn collection_of_one(
+    factory: &IDWriteFactory5,
+    reference: &IDWriteFontFaceReference,
+    locale: &HSTRING,
+) -> Result<Alone> {
+    unsafe {
+        let builder = factory.CreateFontSetBuilder()?;
+        builder.AddFontFaceReference2(reference)?;
+        let set = builder.CreateFontSet()?;
+        let collection = factory.CreateFontCollectionFromFontSet(&set)?;
+        let family = collection.GetFontFamily(0)?;
+        let font = family.GetFont(0)?;
+        Ok(Alone {
+            family: HSTRING::from(get_name(family.GetFamilyNames()?, locale)?),
+            weight: font.GetWeight(),
+            style: font.GetStyle(),
+            stretch: font.GetStretch(),
+            collection,
+        })
+    }
+}
+
+/// The range of a face's `wght` axis and the font it is an instance of, where it has one that varies.
+fn weight_range(face: &IDWriteFontFace3) -> Option<(f32, f32)> {
+    let face = face.cast::<IDWriteFontFace5>().ok()?;
+    if !unsafe { face.HasVariations() }.as_bool() {
+        return None;
+    }
+    let resource = unsafe { face.GetFontResource().log_err()? };
+    let mut ranges =
+        vec![DWRITE_FONT_AXIS_RANGE::default(); unsafe { resource.GetFontAxisCount() } as usize];
+    unsafe { resource.GetFontAxisRanges(&mut ranges).log_err()? };
+    let range = ranges
+        .iter()
+        .find(|range| range.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)?;
+    (range.minValue < range.maxValue).then_some((range.minValue, range.maxValue))
+}
+
+/// A face variable on `wght`, at the weight asked for and in a collection of its own: the font's resource makes a
+/// reference at any value of its axes (`IDWriteFontResource::CreateFontFaceReference`), where a family lists only
+/// its named instances. None where the face doesn't vary in weight, or is at that weight already.
+fn at_weight(
+    factory: &IDWriteFactory5,
+    face: &IDWriteFontFace3,
+    weight: f32,
+    locale: &HSTRING,
+) -> Option<(IDWriteFontFace3, Alone)> {
+    let (lightest, heaviest) = weight_range(face)?;
+    let weight = weight.clamp(lightest, heaviest);
+    let face5 = face.cast::<IDWriteFontFace5>().ok()?;
+    let mut values =
+        vec![DWRITE_FONT_AXIS_VALUE::default(); unsafe { face5.GetFontAxisValueCount() } as usize];
+    unsafe { face5.GetFontAxisValues(&mut values).log_err()? };
+    let value = values
+        .iter_mut()
+        .find(|value| value.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)?;
+    if value.value == weight {
+        return None;
+    }
+    value.value = weight;
+    // The axis is the weight, so nothing is emboldened; a slant the family simulates stays.
+    let simulations = unsafe { face.GetSimulations() } & DWRITE_FONT_SIMULATIONS_OBLIQUE;
+    let resource = unsafe { face5.GetFontResource().log_err()? };
+    let reference: IDWriteFontFaceReference = unsafe {
+        resource
+            .CreateFontFaceReference(simulations, &values)
+            .log_err()?
+    }
+    .cast()
+    .ok()?;
+    let alone = collection_of_one(factory, &reference, locale).log_err()?;
+    let face = unsafe { reference.CreateFontFace().log_err()? };
+    Some((face, alone))
+}
+
+/// How far a face's style is from the one asked for: itself, then the other slanted one, then upright.
+fn style_rank(asked: DWRITE_FONT_STYLE, has: DWRITE_FONT_STYLE) -> u8 {
+    if asked == has {
+        0
+    } else if asked != DWRITE_FONT_STYLE_NORMAL && has != DWRITE_FONT_STYLE_NORMAL {
+        1
+    } else {
+        2
+    }
+}
+
+/// How far a face's weight is from the one asked for, as CSS orders them (css-fonts-4, 5.2): the weight itself;
+/// for 400 to 500, the heavier up to 500, then the lighter, then the rest; below 400 the lighter first, above 500
+/// the heavier first; and in each, the nearest.
+fn weight_rank(asked: f32, has: f32) -> (u8, f32) {
+    let away = (has - asked).abs();
+    let tier = if has == asked {
+        0
+    } else if (400.0..=500.0).contains(&asked) {
+        if has > asked && has <= 500. {
+            1
+        } else if has < asked {
+            2
+        } else {
+            3
+        }
+    } else if (asked < 400.) == (has < asked) {
+        1
+    } else {
+        2
+    };
+    (tier, away)
+}
+
 /// The app's own fonts as a collection whose families are their typographic families (name IDs 16 and 17), as
 /// CoreText and fontconfig group them: a family's faces at weights other than the four a weight-stretch-style family
 /// names (one face per weight, its subfamily "450") stay one family, where DirectWrite's default model would give
@@ -1826,11 +2113,18 @@ fn apply_font_features(
 
     // All of these features are enabled by default by DirectWrite.
     // If you want to (and can) peek into the source of DirectWrite
+    // Kerning is one of them: a range given a typography has its features alone, so one that left `kern` out set
+    // every pair unkerned (the kit's "Reads ana's branch", 1.3 px wider at 12.5 px than HarfBuzz sets it).
+    let mut feature_kern = make_direct_write_feature("kern", 1);
     let mut feature_liga = make_direct_write_feature("liga", 1);
     let mut feature_clig = make_direct_write_feature("clig", 1);
     let mut feature_calt = make_direct_write_feature("calt", 1);
 
     for (tag, value) in tag_values {
+        if tag.as_str() == "kern" && *value == 0 {
+            feature_kern.parameter = 0;
+            continue;
+        }
         if tag.as_str() == "liga" && *value == 0 {
             feature_liga.parameter = 0;
             continue;
@@ -1849,6 +2143,7 @@ fn apply_font_features(
         }
     }
     unsafe {
+        direct_write_features.AddFontFeature(feature_kern)?;
         direct_write_features.AddFontFeature(feature_liga)?;
         direct_write_features.AddFontFeature(feature_clig)?;
         direct_write_features.AddFontFeature(feature_calt)?;

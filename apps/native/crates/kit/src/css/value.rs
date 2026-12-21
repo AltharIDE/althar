@@ -254,7 +254,13 @@ pub struct Css {
     pub nowrap: Option<bool>,
     pub text_align: Option<TextAlign>,
     pub ellipsis: Option<bool>,
+    /// `box-decoration-break: clone`: an inline element's border, padding and corners on every line it takes.
+    pub decoration_clone: Option<bool>,
     pub line_clamp: Option<usize>,
+    /// Whether its background's colour is one `color-mix()` made, a token's or one written so: not one of CSS's
+    /// legacy colours (hex, `rgb()`), so a change to or from it is drawn in Oklab, as Chromium draws it (CSS Color
+    /// 4), where one between two legacy colours is drawn in sRGB.
+    pub background_mixed: bool,
     /// `white-space`, whole (`nowrap` above is whether it is `nowrap` or `pre`); it inherits.
     pub white_space: Option<WhiteSpace>,
     /// `word-break: break-all`, or `normal`; it inherits.
@@ -473,7 +479,10 @@ impl Css {
             "border-width" => self.border = [None; 4],
             "border-color" => self.border_colour = None,
             "border-radius" => self.radius = [None; 4],
-            "background" | "background-color" => self.background = None,
+            "background" | "background-color" => {
+                self.background = None;
+                self.background_mixed = false;
+            }
             "box-shadow" => self.shadows = None,
             "opacity" => self.opacity = None,
             "overflow" => self.overflow = None,
@@ -520,6 +529,7 @@ impl Css {
             "text-decoration-color" => self.decoration_colour = None,
             "text-decoration-thickness" => self.decoration_thickness = None,
             "text-overflow" => self.ellipsis = None,
+            "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
             "transition" => (extra.transitions, extra.transition_duration) = (None, None),
@@ -776,6 +786,7 @@ impl Css {
                 self.radius = sides.map(Some);
             }
             "background" | "background-color" => {
+                self.background_mixed = one().is_some_and(mixed_colour);
                 self.background = Some(match one() {
                     Some(Term::Token(Token::Gradient(gradient))) => Paint::Gradient(*gradient),
                     Some(Term::Ident(none)) if none == "none" => {
@@ -1153,6 +1164,9 @@ impl Css {
                 })
             }
             "text-overflow" => self.ellipsis = Some(ident() == Some("ellipsis")),
+            "box-decoration-break" | "-webkit-box-decoration-break" => {
+                self.decoration_clone = Some(ident() == Some("clone"))
+            }
             "-webkit-line-clamp" | "line-clamp" => {
                 let Some(lines) = one().and_then(number) else {
                     return false;
@@ -2078,6 +2092,16 @@ fn families(terms: &[Term]) -> Option<Rc<[SharedString]>> {
         names.push(name.into());
     }
     (!names.is_empty()).then(|| names.into())
+}
+
+/// Whether a colour is one `color-mix()` made, as the tokens mix one or as it is written here, and so not one of
+/// CSS's legacy colours.
+fn mixed_colour(term: &Term) -> bool {
+    match term {
+        Term::Token(Token::Colour(rgba)) => !rgba.legacy,
+        Term::Function(name, _) => name == "color-mix",
+        _ => false,
+    }
 }
 
 /// A colour as CSS writes one, or a token's.

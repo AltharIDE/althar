@@ -5,8 +5,7 @@
 //! they said; pointed at, its [`CommentCard`] says the rest, as the lead will get it; pressed, it opens again where it
 //! was made; ✕ takes it off.
 //!
-//! Where the web leans on CSS the engine doesn't draw, it is done by hand here: the ✕ is centred by its own height
-//! (`top: 50%; transform: translateY(-50%)`), and a picture is placed at its top left, scaled to cover its box
+//! Where the web leans on CSS the engine doesn't draw, it is done by hand here: a picture is placed at its top left, scaled to cover its box
 //! (`object-fit: cover; object-position: left top`), by the size the comment gives it. The web's `text` prop, which
 //! overrides the chip's words, is not ported: the words are the kit's.
 
@@ -17,7 +16,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::IconName,
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         HoverCard, IconButton, IconButtonSize, KeyValues, OpenWith, Placement, Pressable,
     },
@@ -26,7 +25,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -149,9 +148,14 @@ impl CommentChip {
 }
 
 impl RenderOnce for CommentChip {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let comment = self.comment;
+        // `.chip:has(.open:active)`: the open button is made inside the hover card, where the chip's `:has()` doesn't
+        // see its press, so the button says it here and the chip scales by the module's own declaration, set inline.
+        // A press forced on a story's cell is known as the chip is made; the pointer's, the frame after it lands.
+        let held = window.use_keyed_state((id.clone(), "held"), cx, |_, _| false);
+        let pressed = self.forced.pressed || *held.read(cx);
         let open = {
             let (id, comment, name, forced, on_open) = (
                 id.clone(),
@@ -168,27 +172,34 @@ impl RenderOnce for CommentChip {
                     focus: opening.focus,
                     description: opening.description,
                     forced,
+                    held: held.clone(),
                     on_open,
                 };
                 (button.into_any_element(), true)
             }))
         };
         let card_words = card_words(&comment);
-        // `top: 50%; transform: translateY(-50%)` in the chip's 56px, and `right: 6px`. It sits over the open button,
-        // which would hear its press too, so it keeps the press to itself.
+        // `.remove`, the IconButton's class. It sits over the open button, which would hear its press too, so it keeps
+        // the press to itself.
         let remove = self.on_remove.map(|button| {
-            div()
-                .absolute()
-                .top(px((CHIP_HEIGHT - REMOVE_SIDE) / 2.))
-                .right(px(6.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(button)
+            el(&STYLES, "remove")
+                .on_div(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                )
+                .element(button)
         });
 
         el(&STYLES, "chip")
             .tag("span")
             .id(id.clone())
+            .when(pressed, |chip| {
+                chip.style("transform", "scale(var(--scale-press))")
+            })
+            // It moves by its own transform: named for the motion capture as the web names it, by its class.
+            .on(div().id((id.clone(), "chip")))
+            .finish(|chip| chip.part("chip").into_any_element())
             .element(
                 HoverCard::new(
                     (id.clone(), "card"),
@@ -199,13 +210,9 @@ impl RenderOnce for CommentChip {
                 .placement(Placement::Above)
                 .width(316.),
             )
-            .when_some(remove, |chip, remove| chip.element(remove))
+            .when_some(remove, |chip, remove| chip.child(remove))
     }
 }
-
-/// `.chip { height: 56px }`, and a small icon button's side.
-const CHIP_HEIGHT: f32 = 56.;
-const REMOVE_SIDE: f32 = 24.;
 
 /// The chip's own button: `.open`, its thumb and its words in it.
 #[derive(IntoElement)]
@@ -216,6 +223,8 @@ struct ChipButton {
     focus: gpui_kit::FocusHandle,
     description: Option<SharedString>,
     forced: althar_kit::forced::Forced,
+    /// Whether it is held down, for its chip.
+    held: gpui_kit::Entity<bool>,
     on_open: Option<On>,
 }
 
@@ -232,6 +241,10 @@ impl RenderOnce for ChipButton {
             ..Pressable::new(self.id.clone(), self.name, self.forced)
         }
         .build(window, cx);
+        if *self.held.read(cx) != pointer.held {
+            self.held.update(cx, |held, _| *held = pointer.held);
+            window.refresh();
+        }
         let comment = self.comment;
         let thumb = el(&STYLES, "thumb")
             .tag("span")

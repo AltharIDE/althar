@@ -145,9 +145,6 @@ impl Pseudo {
 
     /// The rules for the cells forcing `cell`, or with `None` for the whole story.
     pub fn for_cell(&self, cell: Option<&str>) -> Vec<(usize, Rule)> {
-        if self.held.get() {
-            return Vec::new();
-        }
         self.rules
             .iter()
             .enumerate()
@@ -180,6 +177,9 @@ pub struct CellForcer {
     pub counts: Rc<RefCell<Counts>>,
     /// How many parts each rule has picked so far, this frame.
     taken: RefCell<Vec<usize>>,
+    /// Not yet: the rules pick their parts and count them, so the last is known the frame they first force, and
+    /// force nothing.
+    held: bool,
 }
 
 impl CellForcer {
@@ -192,7 +192,14 @@ impl CellForcer {
             rules,
             counts,
             taken,
+            held: false,
         }
+    }
+
+    /// Whether its states are held back yet ([`Pseudo::held`]): its rules still count the parts they pick.
+    pub fn held(mut self, held: bool) -> CellForcer {
+        self.held = held;
+        self
     }
 }
 
@@ -214,7 +221,7 @@ impl Forcer for CellForcer {
                 Some(Place::Nth(nth)) => ordinal == nth,
                 Some(Place::Last) => counts.before.get(&key) == Some(&ordinal),
             };
-            if here {
+            if here && !self.held {
                 forced = forced.or(rule.state.forced());
             }
         }

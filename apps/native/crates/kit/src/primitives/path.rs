@@ -27,6 +27,8 @@ pub struct Path {
     dir: Option<Hsla>,
     /// The end's ink, where it isn't the line's.
     name: Option<Hsla>,
+    /// Where it says how many folders gave way.
+    told: Option<Rc<Cell<usize>>>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -40,8 +42,16 @@ impl Path {
             path: path.into(),
             dir: None,
             name: None,
+            told: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Tells `out` how many folders gave way each time it is drawn, for a part that names itself by the path as the
+    /// web does ([`spoken_path`]); the window is drawn again when that changes.
+    pub fn telling(mut self, out: Rc<Cell<usize>>) -> Path {
+        self.told = Some(out);
+        self
     }
 
     /// The folders in front, in this ink (`dirClassName`).
@@ -83,6 +93,29 @@ pub fn visible_path(path: &str, dropped: usize) -> String {
     shown
 }
 
+/// The path as a part that holds it is named by it on the web: whole, with a space after each folder that gave way,
+/// as Chromium reads a name's parts that are out of the flow (`.out` is placed absolutely) apart from those around
+/// them: "~/ Projects/ northwind/services/payments". `out` is how many gave way, as [`Path::telling`] tells it.
+pub fn spoken_path(path: &str, out: usize) -> String {
+    spoken(path, out)
+}
+
+/// [`spoken_path`], given how many folders gave way.
+fn spoken(path: &str, dropped: usize) -> String {
+    let parts = parts_of(path);
+    let out = dropped.min(parts.folders.len());
+    let mut said = String::new();
+    for folder in &parts.folders[..out] {
+        said.push_str(folder);
+        said.push(' ');
+    }
+    for folder in &parts.folders[out..] {
+        said.push_str(folder);
+    }
+    said.push_str(&parts.end);
+    said
+}
+
 impl RenderOnce for Path {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let parts = parts_of(&self.path);
@@ -106,7 +139,8 @@ impl RenderOnce for Path {
         let folders: Vec<f32> = parts.folders.iter().map(|folder| width(folder)).collect();
         let end = width(&parts.end);
         let ellipsis = width(&mark);
-        let whole = end + folders.iter().sum::<f32>();
+        // The hidden copy holds its mark too, as the web's does, so the room it asks for has the mark's width in it.
+        let whole = ellipsis + end + folders.iter().sum::<f32>();
 
         // The room as it was last laid out: shortened again on the next frame where it changed, as an observer of its
         // size would.
@@ -123,6 +157,12 @@ impl RenderOnce for Path {
             _ => 0,
         };
         let out = dropped.min(parts.folders.len());
+        // How many gave way, told to whoever names itself by the path ([`spoken_path`]).
+        if let Some(told) = &self.told
+            && told.replace(out) != out
+        {
+            window.refresh();
+        }
 
         // The words shown, with the folders' and the end's inks where they're given.
         let mut text = String::new();
@@ -172,14 +212,29 @@ impl RenderOnce for Path {
                 .text_ellipsis()
                 .child(words),
         )
-        // Whole, after it and not seen: the room the path asks for stays the same as it shortens.
+        // Whole, after it and not seen: the room the path asks for stays the same as it shortens. Its mark is in it,
+        // as the web's hidden copy holds its "…/" beside every folder and its end.
         .child(div().h(px(0.)).w(px(whole)).max_w_full())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::visible_path as shown;
+    use super::{spoken, visible_path as shown};
+
+    #[test]
+    fn it_is_said_whole_with_a_space_after_each_folder_out_of_sight() {
+        let path = "~/Projects/northwind/platform/services/payments-service";
+        assert_eq!(spoken(path, 0), path);
+        assert_eq!(
+            spoken(path, 3),
+            "~/ Projects/ northwind/ platform/services/payments-service"
+        );
+        assert_eq!(
+            spoken(path, 9),
+            "~/ Projects/ northwind/ platform/ services/ payments-service"
+        );
+    }
 
     #[test]
     fn it_shows_the_folders_that_fit_after_its_mark() {

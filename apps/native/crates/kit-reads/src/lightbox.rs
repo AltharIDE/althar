@@ -94,6 +94,8 @@ pub struct ImageView {
     thumb: bool,
     /// Its picture is there already; else it fades in as it is first drawn.
     loaded: bool,
+    /// How it fills a frame of another shape: whole (`contain`), or covering it from its top (`cover`).
+    fit: Fit,
     text: ImageViewText,
 }
 
@@ -104,6 +106,7 @@ impl ImageView {
             class: None,
             thumb: false,
             loaded: true,
+            fit: Fit::Contain,
             text: words().kit.thread.image_view,
         }
     }
@@ -116,6 +119,11 @@ impl ImageView {
 
     pub fn thumb(mut self, thumb: bool) -> ImageView {
         self.thumb = thumb;
+        self
+    }
+
+    pub fn fit(mut self, fit: Fit) -> ImageView {
+        self.fit = fit;
         self
     }
 
@@ -134,6 +142,7 @@ impl ImageView {
             class,
             thumb,
             loaded,
+            fit,
             text,
         } = self;
         let classed = |el: El| match class {
@@ -174,6 +183,7 @@ impl ImageView {
                 classed(
                     el(&STYLES, "img")
                         .tag("img")
+                        .when(fit == Fit::Cover, |img| img.class(&STYLES, "cover"))
                         .attr("data-state", "loaded")
                         // A browser decodes it the frame it is drawn and fades it in over `--fast` from there, as
                         // `.img[data-state='loaded']`'s transition does: here, as one animation from its first frame.
@@ -351,7 +361,9 @@ pub fn frame_size(
         Some((w, h)) if h > 0. => (w, w / h),
         _ => (1280., 16. / 9.),
     };
-    let shown = w.min(width - 80.).min(tall * ratio);
+    // A length is a whole number of Chromium's layout units, 64ths of a pixel, cut down to one: the height the
+    // ratio makes of the width is of the width so cut.
+    let shown = (w.min(width - 80.).min(tall * ratio) * 64.).floor() / 64.;
     (shown, shown / ratio)
 }
 
@@ -411,6 +423,14 @@ impl RenderOnce for Measure {
 
 impl RenderOnce for Lightbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // All of it is over the page, as the web's is in a portal: no state forced on a story reaches its parts,
+        // which are made here, before the layer that holds them is laid out.
+        althar_kit::forced::outside(|| self.draw(window, cx))
+    }
+}
+
+impl Lightbox {
+    fn draw(self, window: &mut Window, cx: &mut App) -> WithOverlay {
         let Lightbox {
             id,
             images,
@@ -756,7 +776,14 @@ impl RenderOnce for Lightbox {
                 .aria_label(name.clone())
                 .track_focus(&content)
                 .on_key_down(keys))
-            .observed()
+            // A modal dialog: the page under it is hidden from the tree, as Radix hides it on the web.
+            .finish(|dialog| {
+                althar_kit::observe::say(althar_kit::observe::Said {
+                    modal: true,
+                    ..Default::default()
+                });
+                dialog.observe().into_any_element()
+            })
             .child(figure);
         // another one showing is said, by name and place
         if several {
@@ -853,11 +880,214 @@ mod tests {
         assert!((w / h - 16. / 9.).abs() < 1e-4);
         // a tall picture is held to the height the caption leaves
         let (w, h) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
-        assert!((h - (900. - 40. - 12. - 80.)).abs() < 1e-3 && w < 390.);
+        assert!((h - (900. - 40. - 12. - 80.)).abs() < 0.05 && w < 390.);
+        // its width a whole number of 64ths of a pixel, cut down, and its height that width's: Portrait's
+        // 250.89 × 771.97 where the height left is 772, as Chromium lays it out
+        let (w, h) = frame_size((900., 900.), 36., Some((390., 1200.)), false);
+        assert_eq!(w * 64., (w * 64.).floor());
+        assert!((w - 250.89).abs() < 0.005, "{w}");
+        assert!((h - 771.97).abs() < 0.005, "{h}");
         // at actual size, its own size within the window
         assert_eq!(
             frame_size((900., 900.), 40., Some((240., 120.)), true),
             (240., 120.)
         );
+    }
+
+    #[test]
+    fn gives_a_tall_picture_the_height_its_caption_leaves() {
+        let (_, small) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
+        let (_, big) = frame_size((900., 900.), 96., Some((390., 1200.)), false);
+        // the window less the caption, its room and the most the window's share of it takes, under it by no more than
+        // the layout unit the width is cut by makes of the height
+        let unit = 1200. / 390. / 64. + 1e-3;
+        assert!((big - (900. - 96. - 12. - 80.)).abs() < unit, "{big}");
+        assert!((small - big - 56.).abs() < unit, "{small} {big}");
+        // never less than 120 px tall, whatever the caption
+        let (_, least) = frame_size((900., 300.), 400., Some((100., 1200.)), false);
+        assert!(least >= 120. * 100. / 1200. - 1e-3);
+    }
+
+    #[test]
+    fn reads_a_data_address_that_is_not_an_svg_document_as_none() {
+        assert_eq!(svg_of("/a.png"), None);
+        assert_eq!(svg_of("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="), None);
+        // as it is, not percent-encoded
+        assert_eq!(
+            svg_of("data:image/svg+xml,<svg width=\"4\" height=\"2\"></svg>").as_deref(),
+            Some("<svg width=\"4\" height=\"2\"></svg>")
+        );
+        assert_eq!(natural_size("<svg viewBox=\"0 0 4 2\"></svg>"), None);
+        assert_eq!(
+            natural_size("<svg width=\"12px\" height=\"6px\"></svg>"),
+            Some((12., 6.))
+        );
+    }
+
+    #[test]
+    fn offers_a_save_on_a_picture_with_an_address_but_not_one_lost_or_still_coming() {
+        let sent = ImageRef {
+            name: "Screenshot.png".into(),
+            src: Some("/a.png".into()),
+            ..ImageRef::default()
+        };
+        assert!(savable(&sent));
+        let failed = ImageRef {
+            status: Some(ImageStatus::Failed),
+            ..sent.clone()
+        };
+        let coming = ImageRef {
+            status: Some(ImageStatus::Loading),
+            ..sent.clone()
+        };
+        let addressless = ImageRef { src: None, ..sent };
+        assert!(!savable(&failed));
+        assert!(!savable(&coming));
+        assert!(!savable(&addressless));
+    }
+
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+        time::Duration,
+    };
+
+    use gpui_kit::{VisualTestContext, accesskit};
+
+    use crate::harness::{after, app, click, keys, nodes, open};
+
+    fn shot(label: &'static str) -> ImageRef {
+        ImageRef {
+            name: format!("{}.png", label.to_lowercase()).into(),
+            label: Some(label.into()),
+            ..ImageRef::default()
+        }
+    }
+
+    /// The name of the dialog showing.
+    fn showing(cx: &mut VisualTestContext) -> String {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == accesskit::Role::Dialog)
+            .and_then(|node| node.node.label().map(str::to_owned))
+            .expect("the lightbox")
+    }
+
+    fn button(name: &str, cx: &mut VisualTestContext) -> Option<althar_kit::observe::Node> {
+        nodes(cx).into_iter().find(|node| {
+            node.node.role() == accesskit::Role::Button && node.node.label() == Some(name)
+        })
+    }
+
+    /// Once it has come and taken the focus.
+    fn settle(cx: &mut VisualTestContext) {
+        after(Duration::from_millis(300), cx);
+        after(Duration::from_millis(300), cx);
+    }
+
+    /// It moves between shots with the arrows, round the ends, and with Home and End.
+    #[test]
+    fn the_arrows_move_between_shots_round_the_ends() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Lightbox::new(
+                "shots",
+                vec![shot("Before"), shot("After"), shot("Empty")],
+                |_, _| {},
+            )
+            .into_any_element()
+        });
+        settle(cx);
+        assert_eq!(showing(cx), "Before");
+        keys("left", cx);
+        assert_eq!(showing(cx), "Empty");
+        keys("right", cx);
+        assert_eq!(showing(cx), "Before");
+        keys("end", cx);
+        assert_eq!(showing(cx), "Empty");
+        keys("home", cx);
+        assert_eq!(showing(cx), "Before");
+    }
+
+    /// One image has no arrows, and the arrow keys do nothing.
+    #[test]
+    fn one_image_has_no_arrows() {
+        let t = words().kit.thread.lightbox;
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Lightbox::new("shots", vec![shot("After")], |_, _| {}).into_any_element()
+        });
+        settle(cx);
+        assert_eq!(showing(cx), "After");
+        assert!(button(t.next, cx).is_none());
+        assert!(
+            !nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == accesskit::Role::Status)
+        );
+        keys("right", cx);
+        assert_eq!(showing(cx), "After");
+    }
+
+    /// Its parent can drive it: told which one is asked for, it shows the one its parent says.
+    #[test]
+    fn its_parent_can_drive_it() {
+        let t = words().kit.thread.lightbox;
+        let (at, seen) = (Rc::new(Cell::new(0)), Rc::new(RefCell::new(Vec::new())));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (at, seen) = (at.clone(), seen.clone());
+            move |_, _| {
+                let (set, seen) = (at.clone(), seen.clone());
+                Lightbox::new("shots", vec![shot("Before"), shot("After")], |_, _| {})
+                    .index(at.get())
+                    .on_index_change(move |next, window, _| {
+                        seen.borrow_mut().push(next);
+                        set.set(next);
+                        window.refresh();
+                    })
+                    .into_any_element()
+            }
+        });
+        settle(cx);
+        let next = button(t.next, cx).expect("the way on").bounds.center();
+        click(next, cx);
+        settle(cx);
+        assert_eq!(showing(cx), "After");
+        assert_eq!(*seen.borrow(), [1]);
+    }
+
+    /// An index past the end is kept inside the set.
+    #[test]
+    fn an_index_past_the_end_stays_inside_the_set() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Lightbox::new("shots", vec![shot("Before"), shot("After")], |_, _| {})
+                .index(9)
+                .on_index_change(|_, _, _| {})
+                .into_any_element()
+        });
+        settle(cx);
+        assert_eq!(showing(cx), "After");
+    }
+
+    /// Escape closes it.
+    #[test]
+    fn escape_closes_it() {
+        let closed = Rc::new(Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let closed = closed.clone();
+            move |_, _| {
+                let closed = closed.clone();
+                Lightbox::new("shots", vec![shot("After")], move |_, _| {
+                    closed.set(closed.get() + 1)
+                })
+                .into_any_element()
+            }
+        });
+        settle(cx);
+        keys("escape", cx);
+        assert_eq!(closed.get(), 1);
     }
 }

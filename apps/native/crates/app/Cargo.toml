@@ -9,11 +9,16 @@ license.workspace = true
 [dependencies]
 althar-client = { path = "../client" }
 althar-contract = { path = "../contract" }
-# The theme the driver shows the window in (`appearance light`), as the kit's parts read it.
-althar-kit = { path = "../kit", optional = true }
+# The theme the driver shows the window in (`appearance light`), as the kit's parts read it, and the kit's root type,
+# which the island is drawn in (island.rs).
+althar-kit = { path = "../kit" }
+# The island round a Mac's notch (island.rs) draws the kit's `Island`.
+althar-kit-home = { path = "../kit-home" }
 althar-shell = { path = "../shell" }
 althar-store = { path = "../store" }
 althar-window = { path = "../window" }
+althar-web = { path = "../web" }
+althar-web-view = { path = "../web-view" }
 althar-words = { path = "../words" }
 async-channel = "=2.5.0"
 # The window's connection is a socket the shell hands over: read on the contract's executor-free futures.
@@ -52,6 +57,10 @@ objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
 ] }
 objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSString"] }
 
+# The console's Ctrl+C and closing, heard as Unix's signals are (signals.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Console"] }
+
 # The tray's mark on a Mac and Windows (tray.rs): tray-icon without its Linux default (libappindicator).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tray-icon = { version = "=0.28.0", default-features = false }
@@ -59,7 +68,7 @@ tray-icon = { version = "=0.28.0", default-features = false }
 [features]
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
-test-hooks = ["gpui-kit/driver", "althar-window/test-hooks", "dep:althar-kit"]
+test-hooks = ["gpui-kit/driver", "althar-window/test-hooks"]
 
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]

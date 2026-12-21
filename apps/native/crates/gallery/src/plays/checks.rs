@@ -6,6 +6,7 @@ use gpui_kit::{Bounds, Pixels};
 use serde_json::Value;
 
 use super::{
+    actions::Mock,
     driver::{Driver, Run, Stop, fails},
     host::Host,
     page::{Node, Page},
@@ -13,6 +14,14 @@ use super::{
     targets::{self, Element, Found},
     values,
 };
+
+/// What a `called` step is told of its mock's calls.
+pub(super) enum Told {
+    Holds,
+    /// The gallery can't read the mock's calls, or can't tell them from another's.
+    Unread,
+    Fails(String),
+}
 
 impl<H: Host> Driver<'_, H> {
     /// A check: `None` where it holds, else why not. Finding its target is part of it, as `expect(getBy…())` is.
@@ -135,9 +144,20 @@ impl<H: Host> Driver<'_, H> {
                 };
                 holds(empty, "it holds something")
             }
-            Assert::Text { text, equals } => {
+            Assert::Text {
+                text,
+                equals,
+                times,
+            } => {
                 let element = self.one(&target()?)?;
                 let content = targets::text_of(self.page()?, &element);
+                if let (Some(text), Some(times)) = (text, times) {
+                    let found = text.times_in(&content);
+                    return holds(
+                        found == *times,
+                        &format!("it is found {found} times in “{content}”"),
+                    );
+                }
                 match (text, equals) {
                     (_, Some(exactly)) => holds(
                         collapse(&content) == collapse(exactly),
@@ -148,6 +168,32 @@ impl<H: Host> Driver<'_, H> {
                     }
                     (None, None) => holds(!content.trim().is_empty(), "it has no text"),
                 }
+            }
+            Assert::Style {
+                property,
+                value,
+                inline,
+            } => {
+                let element = self.one(&target()?)?;
+                let page = self.page()?;
+                let Some(at) = targets::dom_of(page, &element) else {
+                    return fails("native has no style for it: the CSS engine didn't draw it");
+                };
+                let dom = &page.dom[at];
+                let kept = if *inline { &dom.style } else { &dom.computed };
+                let has = kept
+                    .iter()
+                    .find(|(name, _)| name.as_ref() == property)
+                    .map(|(_, value)| value.trim().to_owned());
+                // Inline, a property not set reads as nothing (`''`); computed, one not kept can't be checked.
+                let has = match (has, inline) {
+                    (Some(has), _) => has,
+                    (None, true) => String::new(),
+                    (None, false) => {
+                        return fails(format!("native keeps no computed {property}"));
+                    }
+                };
+                holds(has == *value, &format!("its {property} is “{has}”"))
             }
             Assert::Attribute { name, value } => {
                 // An element found by a selector has its attributes as the CSS engine drew it with.
@@ -179,11 +225,13 @@ impl<H: Host> Driver<'_, H> {
                         ),
                     };
                 }
+                // One the CSS engine drew it with is read whatever it is (an `img`'s `src`, a `data-*`); of the rest,
+                // only what a node publishes.
                 let node = self.node_of(&target()?)?;
-                if !Node::publishes(name) {
+                let has = node.attribute(name);
+                if has.is_none() && !Node::publishes(name) {
                     return fails(format!("native publishes no {name} attribute"));
                 }
-                let has = node.attribute(name);
                 match value {
                     None => holds(has.is_some(), &format!("it has no {name}")),
                     Some(value) => holds(
@@ -335,14 +383,15 @@ impl<H: Host> Driver<'_, H> {
         }
     }
 
-    /// Whether a mock handler was called as a `called` step says: `None` where it was, or where the gallery can't
-    /// reach the mock (the story's own, `local`); else why not.
-    pub(super) fn called(&mut self, called: &Called) -> Run<Option<String>> {
-        if called.local {
-            return Ok(None);
-        }
-        let Some(name) = self.mock(&called.path) else {
-            return Ok(Some(format!("the story has no mock {}", called.path)));
+    /// Whether a mock handler was called as a `called` step says. One read among other functions' calls (`Among`) is
+    /// answered only where every way of telling whose call was whose answers alike, and is unread otherwise.
+    pub(super) fn called(&mut self, called: &Called) -> Run<Told> {
+        let path = &called.spy.path;
+        let (name, among) = match self.mock(&called.spy) {
+            Mock::Own(name) => (name, false),
+            Mock::Among(name) => (name, true),
+            Mock::Unreached => return Ok(Told::Unread),
+            Mock::Missing => return Ok(Told::Fails(format!("the story has no mock {path}"))),
         };
         let forgotten = self.cleared.get(&name).copied().unwrap_or(0);
         let calls: Vec<Vec<Value>> = self
@@ -361,35 +410,63 @@ impl<H: Host> Driver<'_, H> {
                 .join(", ")
         };
         let (holds, why) = match (&called.with, called.nth, called.times) {
+            // Its own calls are some of these: none of them so, none of its own; any, and it can't be told.
+            (Some(with), _, _) if among => (
+                match calls.iter().any(|args| values::arguments(with, args)) {
+                    true => None,
+                    false => Some(false),
+                },
+                format!("the calls of every {name} were [{}]", made(&calls)),
+            ),
+            (None, _, Some(times)) if among => (
+                match calls.len() {
+                    0 if times == 0 => Some(true),
+                    made if made < times => Some(false),
+                    _ => None,
+                },
+                format!("every {name} together was called {} times", calls.len()),
+            ),
+            (None, _, None) if among => (
+                match calls.is_empty() {
+                    true => Some(false),
+                    false => None,
+                },
+                format!("no {name} was called"),
+            ),
             (Some(with), _, _) if called.last => (
-                calls
-                    .last()
-                    .is_some_and(|args| values::arguments(with, args)),
+                Some(
+                    calls
+                        .last()
+                        .is_some_and(|args| values::arguments(with, args)),
+                ),
                 format!(
                     "its last call was {}",
                     made(&calls[calls.len().saturating_sub(1)..])
                 ),
             ),
             (Some(with), Some(nth), _) => (
-                calls
-                    .get(nth.saturating_sub(1))
-                    .is_some_and(|args| values::arguments(with, args)),
+                Some(
+                    calls
+                        .get(nth.saturating_sub(1))
+                        .is_some_and(|args| values::arguments(with, args)),
+                ),
                 format!("its calls were {}", made(&calls)),
             ),
             (Some(with), None, _) => (
-                calls.iter().any(|args| values::arguments(with, args)),
+                Some(calls.iter().any(|args| values::arguments(with, args))),
                 format!("its calls were [{}]", made(&calls)),
             ),
             (None, _, Some(times)) => (
-                calls.len() == times,
+                Some(calls.len() == times),
                 format!("it was called {} times", calls.len()),
             ),
-            (None, _, None) => (!calls.is_empty(), "it wasn't called".into()),
+            (None, _, None) => (Some(!calls.is_empty()), "it wasn't called".into()),
         };
-        Ok(match holds != called.not {
-            true => None,
-            false if called.not => Some(format!("{} was called so: {why}", called.path)),
-            false => Some(format!("{}: {why}", called.path)),
+        Ok(match holds {
+            None => Told::Unread,
+            Some(holds) if holds != called.not => Told::Holds,
+            Some(_) if called.not => Told::Fails(format!("{path} was called so: {why}")),
+            Some(_) => Told::Fails(format!("{path}: {why}")),
         })
     }
 

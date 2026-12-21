@@ -17,6 +17,7 @@ use althar_kit::{
         Icon, IconName,
         vocabulary::{TaskKind, TaskStatus},
     },
+    observe::ObservePart as _,
     primitives::{
         LinkButton, LiveDot, MergeFeel, MergeFeelStage, NextSteps, Problem, ProblemSize, StepTrack,
         TaskGlyph, TrackItem, VisuallyHidden,
@@ -247,7 +248,7 @@ pub fn started_by(id: &ElementId, task: SharedString, on_open: Option<Open>) -> 
 }
 
 /// The worker a card's task runs on, in its tag: said whole to a screen reader, its name alone on screen.
-fn runs_on(runs_on: BoardRunsOn) -> El {
+fn runs_on(id: ElementId, runs_on: BoardRunsOn) -> El {
     let text = &words().kit.board.board_card;
     let said = match runs_on.offline {
         true => text.runs_on_offline(&runs_on.name),
@@ -262,6 +263,10 @@ fn runs_on(runs_on: BoardRunsOn) -> El {
         },
     )
     .tag("p")
+    // Shown as the card is hovered or has the focus: a part that moves, named as the web's capture names it.
+    .id(id.clone())
+    .on(div().id(id))
+    .finish(|tag| tag.part("runsOn").into_any_element())
     .element(
         Icon::new(if runs_on.offline {
             IconName::Offline
@@ -408,7 +413,9 @@ impl RenderOnce for BoardCard {
                 .child(el(&STYLES, "fromTask").tag("span").text(text.from(&from)))
         });
         shell
-            .when_some(props.runs_on, |shell, on| shell.child(runs_on(on)))
+            .when_some(props.runs_on, |shell, on| {
+                shell.child(runs_on((id.clone(), "runs-on").into(), on))
+            })
             .child(top)
             .child(title)
             .when_some(said, |shell, said| shell.child(said))

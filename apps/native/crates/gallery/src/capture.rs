@@ -270,8 +270,9 @@ fn read_tree(
         (
             window.debug_a11y_tree_json(),
             observe::nodes(window),
-            // Each part takes the lines painted inside it as it paints: the frame's lines are all of them, in order.
-            case::painted(observe::painted_text(window), viewport),
+            // Each part takes the lines painted inside it as it paints: the frame's lines are all of them, in order,
+            // of which the page's text is what the web reads (a list's markers are none of it).
+            case::painted(observe::page_text(window), viewport),
         )
     })?;
     tree.clone()
@@ -328,6 +329,7 @@ trait Drive {
 /// Runs what the window asked to do on its next frame and draws it; how many things asked.
 fn next_frame(window: &mut Window, cx: &mut App) -> usize {
     let asked = window.simulate_next_frame(cx);
+    crate::frame::frame_asked(asked);
     window.refresh();
     window.draw(cx).clear(cx);
     asked

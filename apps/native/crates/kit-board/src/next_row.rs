@@ -10,12 +10,13 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::Wait},
+    observe::ObservePart as _,
     primitives::{ClickHandler, Pressable},
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, RenderOnce, SharedString, StyleRefinement,
-    Styled, Window, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -246,7 +247,15 @@ impl RenderOnce for NextRow {
             ))
         })
         .when_some(self.menu, |line, menu| {
-            line.child(el(&STYLES, "menu").tag("span").element(menu))
+            // Shown as the row is hovered or has the focus: a part that moves, named as the web's capture names it.
+            line.child(
+                el(&STYLES, "menu")
+                    .tag("span")
+                    .id((id.clone(), "menu"))
+                    .on(div().id((id.clone(), "menu")))
+                    .finish(|menu| menu.part("menu").into_any_element())
+                    .element(menu),
+            )
         });
         row.child(line).when_some(self.foot, |row, foot| {
             row.child(el(&crate::BOARD, "foot").element(foot))

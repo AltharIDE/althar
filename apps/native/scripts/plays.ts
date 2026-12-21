@@ -152,6 +152,7 @@ const { toId, storyNameFromExport } = (await import(fromKit('storybook/internal/
 interface Annotations {
   readonly args?: Readonly<Record<string, unknown>>
   readonly play?: unknown
+  readonly render?: unknown
 }
 const preview = ((await import(join(kit, '.storybook/preview.tsx'))) as { default: Annotations }).default
 const React: unknown = await import(fromKit('react'))
@@ -196,11 +197,15 @@ interface Target {
   readonly root?: true
   /** The document's body, where focus is when nothing has it. */
   readonly body?: true
-  /** The nearest element with this role that holds `of`, or is it (`of.closest('li')`). */
-  readonly closest?: string
+  /** The nearest element with this role, or matching this selector, that holds `of`, or is it (`of.closest('li')`). */
+  readonly closest?: string | { readonly selector: string }
+  /** An element next to `of` in the document: its parent, the element before or after it, or its children (all). */
+  readonly walk?: 'parent' | 'previous' | 'next' | 'children'
   readonly of?: Target
   /** The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew. */
   readonly selector?: string
+  /** getByText's `selector`: only the elements matching it are found by their text. */
+  readonly matching?: string
   /** Where it is looked for: the story's root when left out, the whole document (what floats over it), or in an element. */
   readonly in?: 'document' | Target
   /** Every match (getAll…); with `index`, the one at that place, from the end when negative. */
@@ -237,6 +242,9 @@ type V =
       readonly prop: 'text' | 'value' | 'checked' | 'disabled' | 'focused' | 'focusWithin' | 'tag'
       readonly attribute?: never
     }
+  /** An element's inline style (`el.style`), and one property of it (`el.style.width`, `el.style.getPropertyValue('--w')`). */
+  | { readonly k: 'style'; readonly t: Target }
+  | { readonly k: 'prop'; readonly t: Target; readonly prop: 'style'; readonly attribute: string }
   /** An element's box, as getBoundingClientRect gives it: measured when read, or as it was when the play kept it. */
   | { readonly k: 'rect'; readonly t: Target; readonly measured?: string }
   /** A number measured from the page: a box's edge or size, a scroll, and sums of them (README, "Plays", measures). */
@@ -246,8 +254,17 @@ type V =
   | { readonly k: 'prop'; readonly t: Target; readonly prop: 'attribute' | 'hasAttribute'; readonly attribute: string }
   /** The text of each of several elements: `items.map((item) => item.textContent)`. */
   | { readonly k: 'texts'; readonly t: Target }
-  /** A mock handler (`fn()`), by the arg it is (its path in the args), or by its own name where it isn't one. */
-  | { readonly k: 'spy'; readonly name: string; readonly local?: boolean }
+  /**
+   * A mock handler (`fn()`), by the arg it is (its path in the args), or by its own name where it isn't one (`local`),
+   * and then by the prop the story hands it to a component as, where it hands it to one alone (`prop`).
+   */
+  | { readonly k: 'spy'; readonly name: string; readonly local?: boolean; readonly prop?: string }
+  /** An element's text with the space at an end of it taken off: `text.trimStart()`, `.trim()`. */
+  | { readonly k: 'trimmed'; readonly t: Target; readonly ends: 'start' | 'end' | 'both' }
+  /** Whether an element's text says something: `text.includes('·')`, `text.trimStart().startsWith('·')`. */
+  | { readonly k: 'says'; readonly t: Target; readonly text: Text }
+  /** What of an element's text a pattern finds: `text.match(/done/g)`. */
+  | { readonly k: 'found'; readonly t: Target; readonly text: Text }
   /** How many elements a query finds, as a number: `items.length`. */
   | { readonly k: 'count'; readonly t: Target }
   /** An object the play makes, its members worked out when read: a story a function makes, a context passed on. */
@@ -313,6 +330,12 @@ interface StoryPlay {
   readonly args: Readonly<Record<string, unknown>>
   /** Each mock handler among the args, by the arg it is. */
   readonly spies: ReadonlyMap<unknown, string>
+  /** The mocks among them that share their key with another function of the args: a log kept by key can't tell them apart. */
+  readonly shared: ReadonlySet<unknown>
+  /** Whether the story has a render of its own, so its meta's draws nothing. */
+  readonly ownRender: boolean
+  /** Whether its args are on the page: its component is drawn from them, or its render takes them. */
+  readonly drawsArgs: boolean
 }
 
 /** The modules whose names a play uses to drive and check: none of them is a value the translator works out. */
@@ -658,7 +681,8 @@ const query = (
       // A heading's text (`{ selector: 'h2' }`) is its name: found as the heading it is.
       const { text, ...rest } = target
       target = { ...rest, role: 'heading', level: Number(setting.slice(1)), ...(text === undefined ? {} : { name: text }) }
-    } else return unported(`${method}'s option ${option}`)
+    } else if (by === 'Text' && option === 'selector' && typeof setting === 'string') target = { ...target, matching: setting }
+    else return unported(`${method}'s option ${option}`)
   }
   if (kind.startsWith('find')) {
     const waitOptions = args[2] ? evaluate(args[2], env, run, out) : undefined
@@ -750,6 +774,15 @@ const roleOfSelector = (selector: string): string | undefined => {
   }
   const explicit = /^\[role=["']?([a-z]+)["']?\]$/.exec(selector.trim())
   return explicit ? explicit[1] : byTag[selector.trim()]
+}
+
+/** `Node`'s answers to compareDocumentPosition. */
+const DOCUMENT_POSITION: Record<string, number> = {
+  DOCUMENT_POSITION_DISCONNECTED: 1,
+  DOCUMENT_POSITION_PRECEDING: 2,
+  DOCUMENT_POSITION_FOLLOWING: 4,
+  DOCUMENT_POSITION_CONTAINS: 8,
+  DOCUMENT_POSITION_CONTAINED_BY: 16,
 }
 
 /** expect's matchers on a measure, as the comparison a `measure` check makes. */
@@ -876,7 +909,7 @@ const callFunction = (fn: Extract<V, { k: 'fn' }>, given: readonly V[], run: Run
     const body = fn.node.body
     if (!body) return unported('a function with no body')
     if (!ts.isBlock(body)) return evaluate(body, env, run, out)
-    const ended = statements(body.statements, env, run, out)
+    const ended = statements(body.statements, env, run, out, true)
     return ended ?? { k: 'static', v: undefined }
   } finally {
     run.depth -= 1
@@ -1090,7 +1123,7 @@ const assertion = (
   }
   // A mock handler's calls: by the arg it is, or, `local`, by its own name where the story makes it for itself.
   const spy = subject.k === 'spy' ? subject.name : undefined
-  const local = subject.k === 'spy' && subject.local ? { local: true } : {}
+  const local = subject.k === 'spy' && subject.local ? { local: true, ...(subject.prop === undefined ? {} : { prop: subject.prop }) } : {}
   if (spy !== undefined) {
     switch (matcher) {
       case 'toHaveBeenCalled':
@@ -1126,6 +1159,29 @@ const assertion = (
         return unported(`a mock's ${matcher}`)
     }
   }
+  // What an element's text says, or how often.
+  if (subject.k === 'says') {
+    const want =
+      matcher === 'toBeTruthy' ? true : matcher === 'toBeFalsy' ? false : matcher === 'toBe' || matcher === 'toEqual' ? arg(0) : undefined
+    if (typeof want !== 'boolean') return unported(`whether its text says something ${matcher}`)
+    out.push({ assert: 'text', target: subject.t as Json, text: subject.text as Json, ...(want === negated ? { not: true } : {}) })
+    return
+  }
+  if (subject.k === 'found') {
+    const target = subject.t as Json
+    if (matcher === 'toHaveLength') {
+      const times = arg(0)
+      if (typeof times !== 'number') return unported('a count worked out from the page')
+      out.push({ assert: 'text', target, text: subject.text as Json, times, ...not })
+      return
+    }
+    if (matcher === 'toBeNull' || matcher === 'toBeTruthy' || matcher === 'toBeFalsy') {
+      const holds = (matcher === 'toBeTruthy') !== negated
+      out.push({ assert: 'text', target, text: subject.text as Json, ...(holds ? {} : { not: true }) })
+      return
+    }
+    return unported(`what a pattern finds in its text ${matcher}`)
+  }
   // What an element has.
   if (subject.k === 'prop') {
     const target = subject.t as Json
@@ -1141,6 +1197,8 @@ const assertion = (
             ? { assert: 'attribute', target, name: subject.attribute, not: !negated }
             : { assert: 'attribute', target, name: subject.attribute, value: String(want as string | number | boolean), ...not },
         )
+      else if (subject.prop === 'style' && (typeof want === 'string' || typeof want === 'number'))
+        out.push({ assert: 'style', target, property: subject.attribute, value: String(want), inline: true, ...not })
       else if (subject.prop === 'hasAttribute' && typeof want === 'boolean')
         out.push({ assert: 'attribute', target, name: subject.attribute, ...(want === negated ? { not: true } : {}) })
       else if (
@@ -1157,6 +1215,11 @@ const assertion = (
     }
     if ((matcher === 'toContain' || matcher === 'toMatch') && subject.prop === 'text') {
       out.push({ assert: 'text', target, text: textOf(want) as Json, ...not })
+      return
+    }
+    // An attribute against a pattern: `className` toMatch(/signal/), by its module's name in the hashed one.
+    if (matcher === 'toMatch' && subject.prop === 'attribute' && want instanceof RegExp) {
+      out.push({ assert: 'attribute', target, name: subject.attribute, value: textOf(want) as Json, ...not })
       return
     }
     if (
@@ -1331,9 +1394,24 @@ const assertion = (
         }
         return unported("containing something it didn't find")
       }
-      case 'toHaveStyle':
-      case 'toHaveClass':
-        return unported(`its CSS (${matcher})`)
+      case 'toHaveStyle': {
+        // Its computed style, a property at a time, as an object of them says it.
+        const want = args[0] ? evaluate(args[0], env, run, out) : undefined
+        if (want?.k !== 'static' || typeof want.v !== 'object' || want.v === null) return unported(`its CSS (${matcher} of a string)`)
+        for (const [name, value] of Object.entries(want.v as Record<string, unknown>)) {
+          const property = name.replace(/[A-Z]/g, (capital) => `-${capital.toLowerCase()}`)
+          out.push({ assert: 'style', target, property, value: String(value), ...not })
+        }
+        return
+      }
+      case 'toHaveClass': {
+        // A class by a pattern reads its module's name in the hashed one, as the gallery has it; a class's whole name
+        // is the build's.
+        const want = arg(0)
+        if (!(want instanceof RegExp)) return unported(`its CSS (${matcher})`)
+        out.push({ assert: 'attribute', target, name: 'class', value: textOf(want) as Json, ...not })
+        return
+      }
       default:
         return unported(`an element's ${matcher}`)
     }
@@ -1397,11 +1475,131 @@ const resolveName = (name: string, env: Env, run: Run): V => {
   return unported(`${name}, which the module doesn't have`)
 }
 
-/** A mock handler, by the arg it is, else by the name the play reads it by. */
+/** Whether an expression of the stories file is this mock itself, by a name the module has for it. */
+const isTheMock = (node: TS.Expression, mock: unknown, file: StoriesFile): boolean => {
+  const at = unwrap(node)
+  if (!ts.isIdentifier(at) || !(file.declarations.has(at.text) || file.imports.has(at.text))) return false
+  try {
+    return (file.module[EVALUATE] as (code: string) => unknown)(at.text) === mock
+  } catch {
+    return false
+  }
+}
+
+/** Whether a function, as written, calls the mock with just what it is given, whenever it is called: `(id) => { opened(id); close() }`. */
+const handsOn = (node: TS.Expression, mock: unknown, file: StoriesFile): boolean => {
+  const at = unwrap(node)
+  if (!ts.isArrowFunction(at) && !ts.isFunctionExpression(at)) return false
+  const given: string[] = []
+  for (const parameter of at.parameters) {
+    if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) return false
+    given.push(parameter.name.text)
+  }
+  const callsIt = (expression: TS.Expression): boolean => {
+    let call = unwrap(expression)
+    if (ts.isVoidExpression(call) || ts.isAwaitExpression(call)) call = unwrap(call.expression)
+    if (!ts.isCallExpression(call) || !isTheMock(call.expression, mock, file) || call.arguments.length !== given.length) return false
+    return call.arguments.every((argument, index) => {
+      const passed = unwrap(argument)
+      return ts.isIdentifier(passed) && passed.text === given[index]
+    })
+  }
+  if (!ts.isBlock(at.body)) return callsIt(at.body)
+  // Up to the call, nothing that could leave before it: only what is declared and done.
+  for (const statement of at.body.statements) {
+    if (ts.isExpressionStatement(statement) && callsIt(statement.expression)) return true
+    if (!ts.isExpressionStatement(statement) && !ts.isVariableStatement(statement)) return false
+  }
+  return false
+}
+
+/**
+ * Whether a node of a stories file is one the story's drawing doesn't read: a `play`, the `args` where they aren't on
+ * the page, and the meta's `render` under a story with its own.
+ */
+const notDrawn = (node: TS.Node, story: StoryPlay) =>
+  (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node) || ts.isShorthandPropertyAssignment(node)) &&
+  (node.name.getText() === 'play' ||
+    (!story.drawsArgs && node.name.getText() === 'args') ||
+    (story.ownRender && node.name.getText() === 'render' && node.parent === story.file.meta))
+
+/** What a story's drawing reads of its stories file: the story as written, its meta, and whatever of the file they name. */
+const drawnBy = (story: StoryPlay): TS.Node[] => {
+  const file = story.file
+  const seen = new Set<TS.Node>()
+  const walk = (node: TS.Node) => {
+    if (notDrawn(node, story)) return
+    const parent = node.parent as TS.Node | undefined
+    const tag = parent && (ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent)) && parent.tagName === node
+    if (ts.isIdentifier(node) && (tag || !nameOnly(node))) {
+      const declared = file.declarations.get(node.text)
+      if (declared && !seen.has(declared)) {
+        seen.add(declared)
+        walk(declared)
+      }
+    }
+    ts.forEachChild(node, walk)
+  }
+  const own = file.declarations.get(story.exportName)
+  if (own) {
+    seen.add(own)
+    walk(own)
+  }
+  if (file.meta) {
+    seen.add(file.meta)
+    walk(file.meta)
+  }
+  return [...seen]
+}
+
+/**
+ * The prop a story hands a mock of its own to a component as (`onStart={started}`), or as a function that calls it with
+ * just what it is given, where that is the one function the story hands anything under that name: a runner that draws
+ * the story from its render, as the gallery does, reads the mock's calls as that prop's.
+ */
+const handedAs = (mock: unknown, story: StoryPlay): string | undefined => {
+  const file = story.file
+  const as = new Set<string>()
+  const others = new Set<string>()
+  const walk = (node: TS.Node) => {
+    if (notDrawn(node, story)) return
+    const name =
+      ts.isJsxAttribute(node) || ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node) ? node.name.getText() : undefined
+    const value = ts.isJsxAttribute(node)
+      ? node.initializer && ts.isJsxExpression(node.initializer)
+        ? node.initializer.expression
+        : undefined
+      : ts.isPropertyAssignment(node)
+        ? node.initializer
+        : ts.isShorthandPropertyAssignment(node)
+          ? node.name
+          : undefined
+    // A component of the file's that hands on what it was given under the same name (`onStart={onStart}`) hands on
+    // the same function, whichever it was.
+    const passedOn = value && ts.isIdentifier(unwrap(value)) && unwrap(value).getText() === name && !file.declarations.has(name!)
+    if (name !== undefined && value && !passedOn) (isTheMock(value, mock, file) || handsOn(value, mock, file) ? as : others).add(name)
+    ts.forEachChild(node, walk)
+  }
+  for (const node of drawnBy(story)) walk(node)
+  const [prop, ...more] = [...as]
+  if (prop === undefined || more.length > 0 || others.has(prop)) return undefined
+  // What the args hold that their source doesn't spell (a spread, a fixture's): by their values.
+  const inArgs = (value: unknown, depth: number): boolean =>
+    depth <= 4 &&
+    value !== null &&
+    typeof value === 'object' &&
+    Object.entries(value).some(([key, item]) => (key === prop && typeof item === 'function') || inArgs(item, depth + 1))
+  if (story.drawsArgs && inArgs(story.args, 0)) return undefined
+  return prop
+}
+
+/** A mock handler, by the arg it is, else by the name the play reads it by, and the prop the story hands it on as. */
 const spyOf = (mock: unknown, run: Run, name: string | undefined): V => {
   const arg = run.story.spies.get(mock)
-  if (arg !== undefined) return { k: 'spy', name: arg }
-  return name === undefined ? unported('a mock with no name of its own') : { k: 'spy', name, local: true }
+  if (arg !== undefined) return run.story.shared.has(mock) ? { k: 'spy', name: arg, local: true } : { k: 'spy', name: arg }
+  if (name === undefined) return unported('a mock with no name of its own')
+  const prop = handedAs(mock, run.story)
+  return { k: 'spy', name, local: true, ...(prop === undefined ? {} : { prop }) }
 }
 
 /** What `value.name` is. */
@@ -1437,8 +1635,18 @@ const member = (value: V, name: string, run: Run): V => {
       if (name === 'checked' || name === 'disabled') return { k: 'prop', t: value.t, prop: name }
       if (name === 'ownerDocument') return { k: 'document' }
       if (name === 'tagName' || name === 'nodeName') return { k: 'prop', t: value.t, prop: 'tag' }
+      if (name === 'parentElement' || name === 'parentNode') return { k: 'el', t: { walk: 'parent', of: value.t } }
+      if (name === 'previousElementSibling') return { k: 'el', t: { walk: 'previous', of: value.t }, maybe: true }
+      if (name === 'nextElementSibling') return { k: 'el', t: { walk: 'next', of: value.t }, maybe: true }
+      if (name === 'children') return { k: 'els', t: { walk: 'children', of: value.t, all: true } }
+      if (name === 'childElementCount') return { k: 'count', t: { walk: 'children', of: value.t, all: true } }
+      if (name === 'title') return { k: 'prop', t: value.t, prop: 'attribute', attribute: 'title' }
+      if (name === 'className') return { k: 'prop', t: value.t, prop: 'attribute', attribute: 'class' }
+      if (name === 'style') return { k: 'style', t: value.t }
       if (ELEMENT_MEASURES[name]) return { k: 'measure', m: { ...(ELEMENT_MEASURES[name] as Record<string, Json>), of: value.t as Json } }
       return unported(`an element's ${name}`)
+    case 'style':
+      return { k: 'prop', t: value.t, prop: 'style', attribute: name.replace(/[A-Z]/g, (capital) => `-${capital.toLowerCase()}`) }
     case 'els':
     case 'texts':
       if (name === 'length') return { k: 'count', t: value.t }
@@ -1525,6 +1733,10 @@ const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
   }
   if (ts.isIdentifier(at)) return resolveName(at.text, env, run)
   if (ts.isPropertyAccessExpression(at)) {
+    // The page's Node, for where one element is from another: `Node.DOCUMENT_POSITION_FOLLOWING`.
+    const named = unwrap(at.expression)
+    if (ts.isIdentifier(named) && named.text === 'Node' && !env.has('Node') && at.name.text in DOCUMENT_POSITION)
+      return { k: 'static', v: DOCUMENT_POSITION[at.name.text] }
     const owner = evaluate(at.expression, env, run, out)
     return member(owner, at.name.text, run)
   }
@@ -1716,10 +1928,34 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
   if (owner.k === 'scope') return query(method, owner.in, args, env, run, out)
   if (owner.k === 'spy') {
     if (method === 'mockClear' || method === 'mockReset') {
-      out.push({ do: 'clearCalls', spy: owner.name })
+      out.push({
+        do: 'clearCalls',
+        spy: owner.name,
+        ...(owner.local ? { local: true, ...(owner.prop === undefined ? {} : { prop: owner.prop }) } : {}),
+      })
       return { k: 'static', v: undefined }
     }
     return unported(`a mock's ${method}`)
+  }
+  // What a play asks of an element's text: said as a check of the text, which both runners read with its whitespace
+  // collapsed and its ends trimmed, so only what is the same either way.
+  if ((owner.k === 'prop' && owner.prop === 'text') || owner.k === 'trimmed') {
+    const ends = owner.k === 'trimmed' ? owner.ends : undefined
+    if (method === 'trimStart' || method === 'trimEnd' || method === 'trim') {
+      const now = method === 'trim' ? 'both' : method === 'trimStart' ? 'start' : 'end'
+      return { k: 'trimmed', t: owner.t, ends: ends === undefined || ends === now ? now : 'both' }
+    }
+    const given = args[0] ? evaluate(args[0], env, run, out) : undefined
+    if (method === 'match' && ends === undefined && given?.k === 'static' && given.v instanceof RegExp && given.v.global)
+      return { k: 'found', t: owner.t, text: textOf(given.v) }
+    if (given?.k === 'static' && typeof given.v === 'string' && given.v !== '' && !/\s/.test(given.v)) {
+      const literal = given.v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      if (method === 'includes') return { k: 'says', t: owner.t, text: { regexp: literal } }
+      if (method === 'startsWith' && (ends === 'start' || ends === 'both'))
+        return { k: 'says', t: owner.t, text: { regexp: `^${literal}` } }
+      if (method === 'endsWith' && (ends === 'end' || ends === 'both')) return { k: 'says', t: owner.t, text: { regexp: `${literal}$` } }
+    }
+    return unported(`a prop's ${method}`)
   }
   if (owner.k === 'el') {
     if (ELEMENT_ACTIONS.has(method)) {
@@ -1758,9 +1994,10 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
     }
     if (method === 'closest') {
       const selector = args[0] ? evaluate(args[0], env, run, out) : undefined
-      const role = selector?.k === 'static' && typeof selector.v === 'string' ? roleOfSelector(selector.v) : undefined
-      if (!role) return unported(`a walk of the DOM by CSS (closest ${selector?.k === 'static' ? String(selector.v) : ''})`)
-      return { k: 'el', t: { closest: role, of: owner.t }, maybe: true }
+      if (selector?.k !== 'static' || typeof selector.v !== 'string')
+        return unported('a walk of the DOM by CSS (closest) of a selector worked out from the page')
+      // By the role a tag or `[role=…]` names, which a runner finds in the accessibility tree; else by the selector.
+      return { k: 'el', t: { closest: roleOfSelector(selector.v) ?? { selector: selector.v }, of: owner.t }, maybe: true }
     }
     if (method === 'compareDocumentPosition') {
       const other = args[0] ? evaluate(args[0], env, run, out) : undefined
@@ -1777,6 +2014,11 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
     if (method === 'getBoundingClientRect') return { k: 'rect', t: owner.t }
     if (method === 'getClientRects') return unported(`a measurement of each line (${method})`)
     return unported(`an element's ${method}`)
+  }
+  if (owner.k === 'style' && method === 'getPropertyValue') {
+    const name = args[0] ? evaluate(args[0], env, run, out) : undefined
+    if (name?.k !== 'static' || typeof name.v !== 'string') return unported('a style property worked out from the page')
+    return { k: 'prop', t: owner.t, prop: 'style', attribute: name.v }
   }
   if (owner.k === 'texts' && method === 'at') {
     const index = args[0] ? evaluate(args[0], env, run, out) : undefined
@@ -1875,11 +2117,100 @@ const presence = (node: TS.Expression, env: Env, run: Run, out: Step[]): Step | 
   return { assert: present ? 'present' : 'absent', target: value.t as Json }
 }
 
-/** The steps of a list of statements; what one returns, if it does. */
-const statements = (list: readonly TS.Statement[], env: Env, run: Run, out: Step[]): V | undefined => {
-  for (const statement of list) {
+/** What a play's `if` asks of the page: a check, or several that must all hold, or any of them. */
+type Cond = { readonly check: Step } | { readonly all: readonly Cond[] } | { readonly any: readonly Cond[] }
+
+const COMPARES = new Map<TS.SyntaxKind, readonly [is: string, not: boolean]>([
+  [ts.SyntaxKind.EqualsEqualsEqualsToken, ['==', false]],
+  [ts.SyntaxKind.EqualsEqualsToken, ['==', false]],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, ['==', true]],
+  [ts.SyntaxKind.ExclamationEqualsToken, ['==', true]],
+  [ts.SyntaxKind.LessThanToken, ['<', false]],
+  [ts.SyntaxKind.LessThanEqualsToken, ['<=', false]],
+  [ts.SyntaxKind.GreaterThanToken, ['>', false]],
+  [ts.SyntaxKind.GreaterThanEqualsToken, ['>=', false]],
+])
+
+/**
+ * A test of the page as checks: whether an element is there, a measure against another (`box.width === 0`), and those
+ * joined by `&&`, `||` and `!`. Undefined for a test the play can answer itself, or one no check says.
+ */
+const conditionOf = (node: TS.Expression, env: Env, run: Run, negated = false): Cond | undefined => {
+  const at = unwrap(node)
+  if (ts.isPrefixUnaryExpression(at) && at.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = unwrap(at.operand)
+    // `!element` is whether it is there, which presence reads whole.
+    if (ts.isBinaryExpression(inner) || ts.isPrefixUnaryExpression(inner)) return conditionOf(inner, env, run, !negated)
+  }
+  if (ts.isBinaryExpression(at)) {
+    const operator = at.operatorToken.kind
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+      const left = conditionOf(at.left, env, run, negated)
+      const right = conditionOf(at.right, env, run, negated)
+      if (!left || !right) return undefined
+      return (operator === ts.SyntaxKind.AmpersandAmpersandToken) !== negated ? { all: [left, right] } : { any: [left, right] }
+    }
+  }
+  const present = presence(at, env, run, [])
+  if (present) return { check: negated ? { ...present, assert: present.assert === 'present' ? 'absent' : 'present' } : present }
+  const compares = ts.isBinaryExpression(at) ? COMPARES.get(at.operatorToken.kind) : undefined
+  if (!ts.isBinaryExpression(at) || !compares) return undefined
+  const scratch: Step[] = []
+  let sides: (Json | undefined)[]
+  try {
+    const [left, right] = [evaluate(at.left, env, run, scratch), evaluate(at.right, env, run, scratch)]
+    if (left.k === 'static' && right.k === 'static') return undefined
+    sides = [measureOf(left), measureOf(right)]
+  } catch (error) {
+    if (error instanceof Unported) return undefined
+    throw error
+  }
+  const [left, right] = sides
+  if (scratch.length > 0 || left === undefined || right === undefined) return undefined
+  const [is, not] = compares
+  return { check: { assert: 'measure', left, is, right, ...(not !== negated ? { not: true } : {}) } }
+}
+
+/** A test's checks as choices, one inside another, in the order the play asks them: `steps` where it holds, else `otherwise`. */
+const choose = (cond: Cond, steps: Step[], otherwise: Step[]): Step[] => {
+  if ('check' in cond) return [{ if: cond.check, steps, ...(otherwise.length > 0 ? { else: otherwise } : {}) }]
+  const [first, ...rest] = 'all' in cond ? cond.all : cond.any
+  if (!first) return 'all' in cond ? steps : otherwise
+  if (rest.length === 0) return choose(first, steps, otherwise)
+  return 'all' in cond
+    ? choose(first, choose({ all: rest }, steps, otherwise), otherwise)
+    : choose(first, steps, choose({ any: rest }, steps, otherwise))
+}
+
+const nothing = (value: V | undefined) => value === undefined || (value.k === 'static' && value.v === undefined)
+
+/**
+ * The steps of a list of statements; what one returns, if it does. `whole` says the list is a function's own, so a
+ * `return` on what the page shows leaves the rest of the list as what runs when it doesn't return.
+ */
+const statements = (list: readonly TS.Statement[], env: Env, run: Run, out: Step[], whole = false): V | undefined => {
+  for (const [index, statement] of list.entries()) {
     const before = out.length
     try {
+      // A choice on what the page shows beyond whether an element is there, or one that returns: by its checks.
+      const cond = ts.isIfStatement(statement) && !statement.elseStatement ? conditionOf(statement.expression, env, run) : undefined
+      if (cond && ts.isIfStatement(statement)) {
+        const steps: Step[] = []
+        const ended = statements([statement.thenStatement], new Env(env), run, steps)
+        if (ended && whole && nothing(ended)) {
+          const otherwise: Step[] = []
+          const after = statements(list.slice(index + 1), env, run, otherwise, true)
+          if (!nothing(after)) unported('a return on what the page shows')
+          out.push(...choose(cond, steps, otherwise))
+          return undefined
+        }
+        // One on whether an element is there alone, with no return, is the choice said below, with its else.
+        const presence = 'check' in cond && (cond.check.assert === 'present' || cond.check.assert === 'absent')
+        if (!ended && !presence) {
+          out.push(...choose(cond, steps, []))
+          continue
+        }
+      }
       const ended = statementSteps(statement, env, run, out)
       if (ended) return ended
     } catch (error) {
@@ -2077,7 +2408,7 @@ const playSteps = (fn: Fn, run: Run, context: V = { k: 'context', story: run.sto
     if (parameter) bind(parameter.name, context, env, run, out)
     const body = fn.node.body
     if (!body) return [{ unported: 'the play', why: 'a play with no body' }]
-    if (ts.isBlock(body)) statements(body.statements, env, run, out)
+    if (ts.isBlock(body)) statements(body.statements, env, run, out, true)
     else statements([ts.factory.createExpressionStatement(body)], env, run, out)
   } catch (error) {
     if (!(error instanceof Unported)) throw error
@@ -2110,20 +2441,35 @@ interface Written {
 }
 const plays = new Map<string, Written>()
 
-/** Each mock handler among a story's args, by its path there (`onOpen`, `question.onAnswer`). */
+/**
+ * Each mock handler among a story's args, by its path there (`onOpen`, `question.onAnswer`, `needs.1.onOpen`,
+ * `run.props.onRun`), and those of them that share their key with another function of the args, which the stories
+ * data names alike (`$fn`, by its key).
+ */
 const spiesIn = (args: Readonly<Record<string, unknown>>) => {
   const spies = new Map<unknown, string>()
-  const walk = (value: unknown, path: string, depth: number) => {
-    if (isMock(value)) {
-      if (!spies.has(value)) spies.set(value, path)
+  const named = new Map<string, Set<unknown>>()
+  const walk = (value: unknown, path: string, key: string, depth: number, listed: boolean) => {
+    if (typeof value === 'function') {
+      const under = named.get(key) ?? new Set()
+      named.set(key, under.add(value))
+      // One straight in a list has no key of its own to be read by.
+      if (isMock(value) && !spies.has(value) && !/^\d+$/.test(key)) spies.set(value, path)
       return
     }
-    if (depth > 3 || value === null || typeof value !== 'object' || Array.isArray(value)) return
+    if (depth > 3 || value === null || typeof value !== 'object') return
+    if (Array.isArray(value)) {
+      // A list's items are one level, with the list: `needs.1.onOpen` is as deep as `question.onAnswer`.
+      if (!listed) value.forEach((item, index) => walk(item, `${path}.${index}`, String(index), depth, true))
+      return
+    }
     if (Object.getPrototypeOf(value) !== Object.prototype) return
-    for (const [key, item] of Object.entries(value)) walk(item, path === '' ? key : `${path}.${key}`, depth + 1)
+    for (const [name, item] of Object.entries(value)) walk(item, path === '' ? name : `${path}.${name}`, name, depth + 1, false)
   }
-  walk(args, '', 0)
-  return spies
+  walk(args, '', '', 0, false)
+  const shared = new Set<unknown>()
+  for (const [mock, path] of spies) if ((named.get(path.split('.').at(-1)!)?.size ?? 0) > 1) shared.add(mock)
+  return { spies, shared }
 }
 const unread: string[] = []
 
@@ -2168,7 +2514,11 @@ for (const file of storyFiles) {
     const runtimePlay = story.play ?? meta.play
     if (typeof runtimePlay !== 'function') continue
     const args = { ...preview.args, ...meta.args, ...story.args }
-    const storyPlay: StoryPlay = { id, exportName: input.exportName, file: stories, args, spies: spiesIn(args) }
+    const render = story.render ?? meta.render
+    // A render that takes nothing draws nothing of the args.
+    const drawsArgs = typeof render !== 'function' || render.length > 0
+    const ownRender = typeof story.render === 'function'
+    const storyPlay: StoryPlay = { id, exportName: input.exportName, file: stories, args, ...spiesIn(args), ownRender, drawsArgs }
     const run: Run = { story: storyPlay, refs: new Map(), depth: 0 }
     let steps: Step[]
     try {

@@ -1,0 +1,209 @@
+//! The web content helper (docs/plans/native.md, Webviews): CEF, windowless, in a process of its own that the window
+//! starts as a page is about to open and stops a little after the last one closes ([`althar_web::lifetime`]). Its
+//! frames go to the window over shared memory ([`althar_web::frames`]); what the window asks and what the helper
+//! answers are lines on its stdin and stdout ([`althar_web::protocol`]). The same program is each of CEF's
+//! subprocesses (renderer, GPU, utility), as `browser_subprocess_path` names it; on macOS, where the helper is in an
+//! app bundle, Chromium starts each kind from a bundle beside it that holds a copy (`macos/bundles.sh`).
+//!
+//! It is given, in its environment: `ALTHAR_CEF_DIR`, where CEF was unpacked ([`althar_web::install`]), and
+//! `ALTHAR_WEB_CACHE`, the root every page's profile goes under.
+//!
+//! Not here yet, as the gate found (docs/research/native-gates.md): `<select>` popups are drawn by Chromium in a
+//! widget of their own (`PET_POPUP`), which this helper doesn't composite; dialogs, file choosers, drag and drop,
+//! context menus and accessibility through the helper; and the Linux sandbox (`no_sandbox`, as the gate ran).
+
+// On Windows the helper has no console, nor have the subprocesses Chromium starts from it: started by a window, a
+// console program would open one of its own. Its lines still go through the pipes it is started with.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(target_os = "macos")]
+mod application;
+mod cef_page;
+mod pages;
+mod schemes;
+
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use althar_web::protocol::{self, FromHelper, ToHelper};
+use cef::*;
+
+/// What the helper says, one line at a time, from whichever thread says it.
+pub fn say(message: &FromHelper) {
+    static OUT: Mutex<()> = Mutex::new(());
+    let _held = OUT.lock();
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(protocol::line(message).as_bytes());
+    let _ = out.flush();
+}
+
+/// Whether the helper says what Chromium tells it on its error stream, for finding a fault (`ALTHAR_WEB_DEBUG`, which
+/// the live tests read too).
+pub fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ALTHAR_WEB_DEBUG").is_some())
+}
+
+wrap_app! {
+    struct HelperApp;
+
+    impl App {
+        fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
+            // Only the browser process's own: its subprocesses are told by it.
+            if process_type.map(|kind| !kind.to_string().is_empty()).unwrap_or(false) {
+                return;
+            }
+            let Some(command_line) = command_line else { return };
+            for switch in [
+                // No GPU process: frames are painted in software into shared memory (a GPU texture comes later, per
+                // platform, as the plan says).
+                "disable-gpu",
+                "disable-gpu-compositing",
+                // A page's sound and video still play; nothing asks the system's keychain or shows a first-run page.
+                "use-mock-keychain",
+                "no-first-run",
+                "no-default-browser-check",
+                "disable-component-update",
+                // A page in the background keeps its timers, as Electron's `backgroundThrottling: false` pages did.
+                "disable-background-timer-throttling",
+                "disable-renderer-backgrounding",
+            ] {
+                command_line.append_switch(Some(&CefString::from(switch)));
+            }
+            // Chromium's platform on Linux: the session's own where it has one, so what a page copies is on the
+            // system's clipboard and what another app copied pastes in (the headless platform keeps a clipboard of its
+            // own); headless only where there is no display at all (a server, CI). Pages draw windowless either way.
+            #[cfg(target_os = "linux")]
+            command_line.append_switch_with_value(Some(&CefString::from("ozone-platform")), Some(&CefString::from(linux_platform())));
+        }
+
+        fn on_register_custom_schemes(&self, registrar: Option<&mut SchemeRegistrar>) {
+            if let Some(registrar) = registrar {
+                schemes::register(registrar);
+            }
+        }
+    }
+}
+
+/// The Ozone platform for this session: Wayland's or X11's where the session has a display, else headless.
+#[cfg(target_os = "linux")]
+fn linux_platform() -> &'static str {
+    let has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    // The app names one where the session's own failed to start before (`althar_web::web`).
+    if std::env::var("ALTHAR_WEB_PLATFORM").as_deref() == Ok("headless") {
+        return "headless";
+    }
+    if has("WAYLAND_DISPLAY") {
+        "wayland"
+    } else if has("DISPLAY") {
+        "x11"
+    } else {
+        "headless"
+    }
+}
+
+fn main() {
+    let args = cef::args::Args::new();
+    // On macOS CEF is a framework loaded by path, before any CEF call: the one the download unpacked
+    // (`<data>/web/cef-…/Chromium Embedded Framework.framework`), in this process and each subprocess, which inherit
+    // `ALTHAR_CEF_DIR`.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let framework = std::env::var_os("ALTHAR_CEF_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join("Chromium Embedded Framework.framework/Chromium Embedded Framework");
+        let path = std::ffi::CString::new(framework.as_os_str().as_bytes()).unwrap_or_default();
+        // SAFETY: a NUL-terminated path, read by CEF's loader during the call.
+        if load_library(Some(unsafe { &*path.as_ptr() })) != 1 {
+            eprintln!(
+                "althar-web-helper: CEF's framework didn't load from {}",
+                framework.display()
+            );
+            std::process::exit(2);
+        }
+    }
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let mut app = HelperApp::new();
+    let code = execute_process(
+        Some(args.as_main_args()),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
+    if code >= 0 {
+        // One of CEF's subprocesses, done.
+        std::process::exit(code);
+    }
+    // The browser process from here. On macOS CEF asks its application what a plain `NSApplication` can't answer.
+    #[cfg(target_os = "macos")]
+    application::share();
+
+    let cef_dir = std::env::var_os("ALTHAR_CEF_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(PathBuf::from))
+                .unwrap_or_default()
+        });
+    let cache = std::env::var_os("ALTHAR_WEB_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
+    let _ = std::fs::create_dir_all(&cache);
+    let exe = std::env::current_exe().unwrap_or_default();
+    let path = |p: &std::path::Path| CefString::from(p.to_string_lossy().as_ref());
+    let settings = Settings {
+        windowless_rendering_enabled: 1,
+        no_sandbox: 1,
+        multi_threaded_message_loop: 0,
+        external_message_pump: 0,
+        command_line_args_disabled: 0,
+        browser_subprocess_path: path(&exe),
+        #[cfg(target_os = "macos")]
+        framework_dir_path: path(&cef_dir.join("Chromium Embedded Framework.framework")),
+        root_cache_path: path(&cache),
+        resources_dir_path: path(&cef_dir),
+        locales_dir_path: path(&cef_dir.join("locales")),
+        log_severity: LogSeverity::ERROR,
+        log_file: path(&cache.join("cef.log")),
+        background_color: 0xffff_ffff,
+        ..Default::default()
+    };
+    if initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    ) != 1
+    {
+        eprintln!("althar-web-helper: CEF didn't start");
+        std::process::exit(2);
+    }
+    schemes::serve();
+    pages::set_cache(cache);
+    say(&FromHelper::Ready {
+        version: althar_web::install::CEF_VERSION.to_owned(),
+    });
+
+    // The window's lines, read on a thread of their own and handed to CEF's UI thread, where every page lives.
+    std::thread::spawn(|| {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            match protocol::read::<ToHelper>(&line) {
+                Ok(message) => pages::post(message),
+                Err(why) => eprintln!("althar-web-helper: a line it can't read: {why}"),
+            }
+        }
+        // The window went: nothing is left to draw for.
+        pages::post(ToHelper::Quit);
+    });
+
+    run_message_loop();
+    shutdown();
+}

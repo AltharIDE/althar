@@ -16,7 +16,7 @@ use gpui_kit::{
     Window, div, px,
 };
 
-use althar_kit::{aria::AriaExt as _, observe::Observe as _};
+use althar_kit::{aria::AriaExt as _, observe::Observe as _, text::inline::Inline};
 use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
 use serde::Deserialize as _;
 
@@ -133,16 +133,26 @@ fn take_off<T: Clone + 'static>(
     )
 }
 
-/// Starts the recording's timers: a second each second, a tick of the bars every 140 ms.
+/// Starts the recording's timers: a second each second, a tick of the bars every 140 ms. What a timer sets is styled
+/// at the page's next frame on the web (the conformance suite's README, "When"): each is given at the first frame
+/// (every 1/60 s) at or after it is due, so what it sets going starts where the web's does.
 fn start(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
+    const FRAME_NS: u64 = 1_000_000_000 / 60;
     let kept = host.downgrade();
     let task = window.spawn(cx, async move |cx| {
         let mut ms = 0u32;
+        let mut slept = Duration::ZERO;
         loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(20))
-                .await;
             ms += 20;
+            let due = Duration::from_millis(u64::from(ms));
+            let due = match ms.is_multiple_of(1000) || ms.is_multiple_of(140) {
+                true => Duration::from_nanos((due.as_nanos() as u64).div_ceil(FRAME_NS) * FRAME_NS),
+                false => due,
+            };
+            cx.background_executor()
+                .timer(due.saturating_sub(slept))
+                .await;
+            slept = slept.max(due);
             let Some(host) = kept.upgrade() else { return };
             let ok = cx.update(|window, cx| {
                 host.update(cx, |host, _| {
@@ -452,7 +462,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     if let Some(above) = props.node("above") {
         composer = composer.above(above);
     }
-    if let Some(notice) = props.node("notice") {
+    if let Some(notice) = line(props, "notice") {
         composer = composer.notice(notice);
     }
     if let Some(tray) = props.node("tray") {
@@ -479,10 +489,30 @@ fn plain(handler: Option<Handler>) -> Option<Plain> {
     handler.map(|on| Rc::new(move |_: &mut Window, _: &mut App| on.call(())) as _)
 }
 
-pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+/// A story whose render keeps what is typed in its own state (`const [value, setValue] = useState('')`).
+const KEEPS_ITS_VALUE: &str = "composer-composer--sends-on-enter";
+
+pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let dictation = props.at("dictation");
+    let mut composed = props.de::<ComposerProps>();
+    let mut on_change = with_id(props.handler("onChange"));
+    if props.story() == KEEPS_ITS_VALUE {
+        let value =
+            window.use_keyed_state((props.id(), "value"), cx, |_, _| SharedString::default());
+        composed.value = value.read(cx).clone();
+        let told = on_change.take();
+        on_change = Some(Rc::new(
+            move |words: SharedString, window: &mut Window, cx: &mut App| {
+                value.update(cx, |value, _| *value = words.clone());
+                if let Some(told) = &told {
+                    told(words, window, cx);
+                }
+                window.refresh();
+            },
+        ));
+    }
     let on = ComposerHandlers {
-        on_change: with_id(props.handler("onChange")),
+        on_change,
         on_submit: with_id(props.handler("onSubmit")),
         on_send_now: with_id(props.handler("onSendNow")),
         on_stop_agent: plain(props.handler("onStopAgent")),
@@ -516,7 +546,7 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 ) as _
             }),
     };
-    let mut composer = Composer::new(props.id(), props.de::<ComposerProps>())
+    let mut composer = Composer::new(props.id(), composed)
         .handlers(on)
         .commands(super::commands::commands_of(props, "commands"))
         .picks(
@@ -561,7 +591,7 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(above) = props.node("above") {
         composer = composer.above(above);
     }
-    if let Some(notice) = props.node("notice") {
+    if let Some(notice) = line(props, "notice") {
         composer = composer.notice(notice);
     }
     if let Some(carried) = props.node("carried") {
@@ -926,4 +956,21 @@ fn first_time(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .pt(px(60.))
         .child(composer)
         .into_any_element()
+}
+
+/// A slot's nodes as the web lays them in its block: words with an inline button among them are one line of text,
+/// the button a box in it (`<>GPT-6.1 Sol takes over … <button>Keep Claude Opus 5</button></>`), where
+/// [`Props::node`] would set them side by side in a row.
+fn line(props: &Props, key: &str) -> Option<AnyElement> {
+    let nodes = props.nodes(key);
+    if nodes.len() < 2 || nodes.iter().all(|node| node.text().is_none()) {
+        return props.node(key);
+    }
+    let line = nodes
+        .into_iter()
+        .fold(Inline::new(), |line, node| match node.text() {
+            Some(words) => line.text(words),
+            None => line.atom(node),
+        });
+    Some(line.into_any_element())
 }

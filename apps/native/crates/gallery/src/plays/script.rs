@@ -83,7 +83,7 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 pub enum Kept {
     Number(Measure),
-    Rect(Target),
+    Rect(Box<Target>),
 }
 
 /// An action, as user-event (or Testing Library) makes it: `data/README.md`, "Actions".
@@ -137,7 +137,7 @@ pub enum Action {
         ms: Option<u64>,
         frames: Option<u32>,
     },
-    ClearCalls(String),
+    ClearCalls(Spy),
 }
 
 #[derive(Clone, Debug)]
@@ -173,14 +173,22 @@ pub enum Assert {
     Required,
     Invalid,
     Empty,
-    /// `toHaveTextContent(text)`, or its text content exactly (`equals`).
+    /// `toHaveTextContent(text)`, or its text content exactly (`equals`), or how many times a pattern is found in it
+    /// (`times`: `text.match(/done/g)` has that length).
     Text {
+        times: Option<usize>,
         text: Option<Text>,
         equals: Option<String>,
     },
     Attribute {
         name: String,
         value: Option<Text>,
+    },
+    /// A property of its style: its inline style (`el.style`), or as computed (`toHaveStyle`).
+    Style {
+        property: String,
+        value: String,
+        inline: bool,
     },
     Value(Value),
     DisplayValue(Vec<Text>),
@@ -205,11 +213,30 @@ pub enum Assert {
     },
 }
 
-/// A `called` step: a mock handler of the story's, by the arg it is (`question.onAnswer`).
+/// A mock handler of the story's: by the arg it is (`question.onAnswer`, `needs.1.onOpen`, `run.props.onRun`), or,
+/// `local`, one a runner can't surely read by that: the stories file's own, whose calls are those of the prop the
+/// story hands it on as (`prop`) where it says one, or one of several functions the args have under one key.
 #[derive(Clone, Debug)]
-pub struct Called {
+pub struct Spy {
     pub path: String,
     pub local: bool,
+    pub prop: Option<String>,
+}
+
+impl Spy {
+    fn read(value: &Value, key: &str) -> Result<Spy> {
+        Ok(Spy {
+            path: text_at(value, key)?,
+            local: value.get("local").and_then(Value::as_bool) == Some(true),
+            prop: value.get("prop").and_then(Value::as_str).map(str::to_owned),
+        })
+    }
+}
+
+/// A `called` step: a check of a mock handler's calls.
+#[derive(Clone, Debug)]
+pub struct Called {
+    pub spy: Spy,
     pub not: bool,
     pub with: Option<Vec<Value>>,
     pub last: bool,
@@ -256,6 +283,8 @@ pub struct Target {
     pub index: Option<i64>,
     /// How long it may take to come (`findBy…`).
     pub wait: Option<Duration>,
+    /// `getByText`'s `selector`: only an element matching it is found by its text.
+    pub matching: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -277,12 +306,68 @@ pub enum By {
     Focused,
     Root,
     Body,
+    /// The nearest element holding `of`, or `of` itself, with a role (`closest('li')`) or matching a CSS selector
+    /// (`closest('[data-status]')`).
     Closest {
-        role: String,
+        nearest: Nearest,
+        of: Box<Target>,
+    },
+    /// An element next to `of` in the document, among those the kit's CSS engine drew (`parentElement`, …).
+    Walk {
+        walk: Walk,
         of: Box<Target>,
     },
     /// The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew.
     Selector(String),
+}
+
+/// What `closest` looks for.
+#[derive(Clone, Debug)]
+pub enum Nearest {
+    Role(String),
+    Selector(String),
+}
+
+impl Nearest {
+    /// The CSS selector that finds it among the elements the kit's CSS engine drew: a role's is the tags that have
+    /// it and the attribute that gives it.
+    pub fn selector(&self) -> String {
+        match self {
+            Nearest::Selector(selector) => selector.clone(),
+            Nearest::Role(role) => {
+                let tags: &[&str] = match role.as_str() {
+                    "listitem" => &["li"],
+                    "paragraph" => &["p"],
+                    "article" => &["article"],
+                    "button" => &["button"],
+                    "list" => &["ul", "ol"],
+                    "navigation" => &["nav"],
+                    "dialog" => &["dialog"],
+                    "table" => &["table"],
+                    "row" => &["tr"],
+                    "code" => &["code"],
+                    "blockquote" => &["blockquote"],
+                    "strong" => &["strong"],
+                    "emphasis" => &["em"],
+                    "deletion" => &["del"],
+                    "insertion" => &["ins"],
+                    _ => &[],
+                };
+                let mut all: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+                all.push(format!("[role=\"{role}\"]"));
+                all.join(", ")
+            }
+        }
+    }
+}
+
+/// A step through the document from an element: to its parent, the element before or after it, or its children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    Parent,
+    Previous,
+    Next,
+    Children,
 }
 
 /// `getByRole`'s filters of a node's states, where the target gives them.
@@ -366,6 +451,15 @@ impl Text {
     }
 
     /// Whether any part of `text` is it: jest-dom's `toHaveTextContent`, which a string matches anywhere in.
+    /// How many times it is found in `text`, one after another, as `text.match(/…/g)` finds a pattern.
+    pub fn times_in(&self, text: &str) -> usize {
+        match self {
+            Text::Exact(want) | Text::Loose(want) if want.is_empty() => 0,
+            Text::Exact(want) | Text::Loose(want) => text.matches(want.as_str()).count(),
+            Text::Pattern(pattern) => pattern.find_iter(text).count(),
+        }
+    }
+
     pub fn found_in(&self, text: &str) -> bool {
         let text = collapse(text);
         match self {
@@ -431,10 +525,9 @@ fn step(value: &Value) -> Result<Step> {
         Kind::Do(action(value)?)
     } else if value.get("assert").is_some() {
         Kind::Assert(check(value)?)
-    } else if let Some(path) = value.get("called").and_then(Value::as_str) {
+    } else if value.get("called").is_some() {
         Kind::Called(Called {
-            path: path.to_owned(),
-            local: flag("local"),
+            spy: Spy::read(value, "called")?,
             not: flag("not"),
             with: value.get("with").and_then(Value::as_array).cloned(),
             last: flag("last"),
@@ -473,7 +566,7 @@ fn step(value: &Value) -> Result<Step> {
     } else if let Some(said) = value.get("measure") {
         Kind::Measure {
             measure: match said.get("rect") {
-                Some(target) => Kept::Rect(Target::read(target)?),
+                Some(target) => Kept::Rect(Box::new(Target::read(target)?)),
                 None => Kept::Number(measure(said)?),
             },
             keep: text_at(value, "as")?,
@@ -596,7 +689,7 @@ fn action(value: &Value) -> Result<Action> {
                 .and_then(Value::as_u64)
                 .map(|frames| frames as u32),
         },
-        "clearCalls" => Action::ClearCalls(text_at(value, "spy")?),
+        "clearCalls" => Action::ClearCalls(Spy::read(value, "spy")?),
         other => bail!("an action the driver doesn't know: {other}"),
     })
 }
@@ -628,11 +721,23 @@ fn check(value: &Value) -> Result<Check> {
         "invalid" => Assert::Invalid,
         "empty" => Assert::Empty,
         "text" => Assert::Text {
+            times: value
+                .get("times")
+                .and_then(Value::as_u64)
+                .map(|times| times as usize),
             text: optional_text(value, "text")?,
             equals: value
                 .get("equals")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+        },
+        "style" => Assert::Style {
+            property: text_at(value, "property")?,
+            value: text_at(value, "value")?,
+            inline: value
+                .get("inline")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         },
         "attribute" => Assert::Attribute {
             name: text_at(value, "name")?,
@@ -769,9 +874,25 @@ impl Target {
             By::Body
         } else if let Some(selector) = value.get("selector").and_then(Value::as_str) {
             By::Selector(selector.to_owned())
-        } else if let Some(role) = value.get("closest").and_then(Value::as_str) {
+        } else if let Some(walk) = value.get("walk").and_then(Value::as_str) {
+            By::Walk {
+                walk: match walk {
+                    "parent" => Walk::Parent,
+                    "previous" => Walk::Previous,
+                    "next" => Walk::Next,
+                    "children" => Walk::Children,
+                    other => bail!("no walk of the document is {other}"),
+                },
+                of: Box::new(target_at(value, "of")?),
+            }
+        } else if let Some(closest) = value.get("closest") {
+            let nearest = match (closest.as_str(), closest["selector"].as_str()) {
+                (Some(role), _) => Nearest::Role(role.to_owned()),
+                (None, Some(selector)) => Nearest::Selector(selector.to_owned()),
+                (None, None) => bail!("closest is a role or a selector: {closest}"),
+            };
             By::Closest {
-                role: role.to_owned(),
+                nearest,
                 of: Box::new(target_at(value, "of")?),
             }
         } else {
@@ -793,6 +914,10 @@ impl Target {
             all: flag("all") == Some(true),
             index: value.get("index").and_then(Value::as_i64),
             wait,
+            matching: value
+                .get("matching")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
     }
 }
@@ -801,7 +926,7 @@ impl Target {
 mod tests {
     use serde_json::json;
 
-    use super::{Assert, By, Kind, Scope, Script, Text};
+    use super::{Action, Assert, By, Kind, Scope, Script, Text};
 
     #[test]
     fn reads_a_script_of_every_kind_of_step() {
@@ -840,6 +965,61 @@ mod tests {
         ));
         assert!(matches!(script.steps[4].kind, Kind::WaitFor { .. }));
         assert!(matches!(script.steps[7].kind, Kind::Unported { .. }));
+    }
+
+    #[test]
+    fn reads_how_a_mock_is_reached() {
+        let script = Script::read(&json!({ "steps": [
+            { "do": "clearCalls", "spy": "opened", "local": true, "prop": "onOpen" },
+            { "called": "opened", "local": true, "prop": "onOpen", "with": ["t414"] },
+            { "called": "needs.1.onOpen", "local": true, "times": 1 },
+            { "called": "run.props.onRun", "times": 0 }
+        ] }))
+        .unwrap();
+        let Kind::Do(Action::ClearCalls(spy)) = &script.steps[0].kind else {
+            panic!("a mock's calls forgotten");
+        };
+        assert!(spy.local && spy.prop.as_deref() == Some("onOpen"));
+        let spies: Vec<_> = script.steps[1..]
+            .iter()
+            .map(|step| match &step.kind {
+                Kind::Called(called) => (
+                    called.spy.path.as_str(),
+                    called.spy.local,
+                    called.spy.prop.as_deref(),
+                ),
+                _ => panic!("a called step"),
+            })
+            .collect();
+        assert_eq!(
+            spies,
+            [
+                ("opened", true, Some("onOpen")),
+                ("needs.1.onOpen", true, None),
+                ("run.props.onRun", false, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_what_closest_looks_for() {
+        let script = Script::read(&json!({ "steps": [
+            { "find": { "closest": "paragraph", "of": { "text": "Started by" } }, "as": "line" },
+            { "find": { "closest": { "selector": "[data-status]" }, "of": { "text": "Finished" } }, "as": "chip", "optional": true }
+        ] }))
+        .unwrap();
+        let selectors: Vec<String> = script
+            .steps
+            .iter()
+            .map(|step| match &step.kind {
+                Kind::Find { target, .. } => match &target.by {
+                    By::Closest { nearest, .. } => nearest.selector(),
+                    _ => panic!("a closest"),
+                },
+                _ => panic!("a find"),
+            })
+            .collect();
+        assert_eq!(selectors, ["p, [role=\"paragraph\"]", "[data-status]"]);
     }
 
     #[test]

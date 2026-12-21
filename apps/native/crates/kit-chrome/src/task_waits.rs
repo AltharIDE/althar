@@ -29,7 +29,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::OnPress;
+use crate::{OnPress, turning::Turning};
 
 static STYLES: Module = Module::new("chrome/TaskWaits/TaskWaits.module.css");
 
@@ -475,12 +475,7 @@ impl RenderOnce for BesideButton {
         }
         .build(window, cx);
         let popup = opening.popup.or(Some(HasPopup::Dialog));
-        // `.beside[aria-expanded='true'] .chev { transform: rotate(180deg) }`: the chevron the other way up.
-        let chevron = if expanded {
-            IconName::ChevronU
-        } else {
-            IconName::ChevronD
-        };
+        let chev = id.clone();
         el(&STYLES, "beside")
             .tag("button")
             .id(id)
@@ -497,10 +492,18 @@ impl RenderOnce for BesideButton {
                     .into_any_element()
             })
             .text(words)
+            // `.beside[aria-expanded='true'] .chev { transform: rotate(180deg) }`: the chevron turns over.
             .child(
-                el(&STYLES, "chev")
-                    .tag("svg")
-                    .styling(Icon::new(chevron).size(9.)),
+                el(&STYLES, "chev").tag("svg").styling(
+                    Turning::new(
+                        (chev, "chev"),
+                        IconName::ChevronD,
+                        IconName::ChevronU,
+                        180.,
+                        9.,
+                    )
+                    .turned(expanded),
+                ),
             )
     }
 }

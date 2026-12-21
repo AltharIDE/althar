@@ -31,9 +31,9 @@ use althar_kit::{
     forced::{self, Forced, Kind},
     foundations::{
         Icon, IconName,
-        keys::{keys, mod_key},
+        keys::{self, keys, mod_key},
     },
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::provide::Provide,
     primitives::{
         Align, IconButton, IconButtonSize, IconButtonTone, Kbd, LinkButton, Menu, MenuRadioGroup,
@@ -430,6 +430,7 @@ impl RenderOnce for Composer {
         let state = field.read(cx).state.clone();
         // The words still arriving while dictating: drawn over the field, faint where they will land, with what is
         // written around them, while the field's own text goes clear under them (`.under`).
+        let recording_now = p.dictation.as_ref().is_some_and(|d| d.elapsed.is_some());
         let interim = p
             .dictation
             .as_ref()
@@ -451,7 +452,8 @@ impl RenderOnce for Composer {
                     } else {
                         colour(theme.t_1)
                     },
-                    muted_foreground: colour(theme.t_3),
+                    // `.recording textarea::placeholder`: Listening… in the second ink.
+                    muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
                     ..InputEditorStyle::default()
@@ -552,6 +554,10 @@ impl RenderOnce for Composer {
 
         // Files held over the composer: its edge dashed, and what dropping does said over the field.
         let over = window.use_keyed_state((id.clone(), "over"), cx, |_, _| false);
+        // GPUI says no leave: a drag that ended, dropped elsewhere or let go outside, holds nothing over it.
+        if *over.read(cx) && !cx.has_active_drag() {
+            over.update(cx, |over, _| *over = false);
+        }
         let dragging = *over.read(cx) && on.on_add_files.is_some();
         // What is in the field: the consumer's value, or what was typed since, where it hasn't taken it yet.
         let typed = state.read(cx).value();
@@ -597,7 +603,8 @@ impl RenderOnce for Composer {
             state.update(cx, |input, _| {
                 input.set_editor_style(InputEditorStyle {
                     foreground: gpui_kit::transparent_black(),
-                    muted_foreground: colour(theme.t_3),
+                    // `.recording textarea::placeholder`: Listening… in the second ink.
+                    muted_foreground: colour(if recording_now { theme.t_2 } else { theme.t_3 }),
                     caret: colour(theme.t_1),
                     selection: colour(theme.selection),
                     ..InputEditorStyle::default()
@@ -695,6 +702,7 @@ impl RenderOnce for Composer {
         let on_change = on.on_change.clone();
         let busy = p.busy;
         let empty = typed.trim().is_empty();
+        let entering = field.downgrade();
         let textarea = El::new()
             .tag("textarea")
             .when(interim.is_some() || picked_command.is_some(), |textarea| {
@@ -801,6 +809,22 @@ impl RenderOnce for Composer {
                 .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
                     let command = key.modifiers.platform || key.modifiers.control;
+                    // ⌘Enter where the kit's keys are a Mac's but the system's field binds only Ctrl+Enter (on
+                    // Linux, as the gallery draws a Mac): it sends as the field's own ⌘Enter does.
+                    if key.key == "enter"
+                        && !cfg!(target_os = "macos")
+                        && key.modifiers.platform
+                        && !key.modifiers.control
+                        && !key.modifiers.shift
+                        && keys::command_down(&key.modifiers)
+                        && let Some(on) = entering
+                            .upgrade()
+                            .and_then(|kept| kept.read(cx).on_enter.clone())
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return on(true, window, cx);
+                    }
                     // While the agent works, the stop key interrupts it, from an empty field.
                     if key.key == "."
                         && command
@@ -813,13 +837,18 @@ impl RenderOnce for Composer {
                         stop(window, cx);
                     }
                 }))
-            .finish(move |host| {
-                host.aria(Aria {
-                    read_only: dictating,
-                    ..Aria::default()
-                })
-                .observe()
-                .into_any_element()
+            .finish({
+                // The textarea's focus is the field's: gpui-base's input has no node of its own.
+                let focus = state.read(cx).focus_handle(cx);
+                move |host| {
+                    althar_kit::observe::say_focus(focus);
+                    host.aria(Aria {
+                        read_only: dictating,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+                }
             })
             .element(Textarea::new(&state));
 
@@ -959,10 +988,18 @@ impl RenderOnce for Composer {
                     el(&STYLES, "wave")
                         .tag("span")
                         .attr("aria-hidden", "true")
-                        .children(levels.into_iter().map(|level| {
+                        // Each bar grows and brightens with its level: named for the motion capture as the web
+                        // names an element with no class of its own, its tag under its parent's class.
+                        // Its opacity is set here: the engine reads no `calc()` of plain numbers, so the module's
+                        // `opacity: calc(0.35 + var(--l, 0) * 0.65)` would stand at its first term.
+                        .children(levels.into_iter().enumerate().map(|(at, level)| {
+                            let level = level.clamp(0., 1.);
                             El::new()
                                 .tag("i")
-                                .style("--l", format!("{}", level.clamp(0., 1.)))
+                                .style("--l", format!("{level}"))
+                                .style("opacity", format!("{}", 0.35 + level * 0.65))
+                                .on(div().id(("level", at)))
+                                .finish(|bar| bar.part("wave i").into_any_element())
                         })),
                 )
                 .text(elapsed)
@@ -1068,6 +1105,8 @@ impl RenderOnce for Composer {
             };
             el(&STYLES, "sendNow").element(
                 althar_kit::primitives::ActionButton::new((id.clone(), "send-now"), label.clone())
+                    // Its words go where the foot is narrow, as the module's container query says.
+                    .words(el(&STYLES, "sendNowLabel").tag("span").text(label.clone()))
                     .kbd(t.send_now_key.clone())
                     .aria_label(label)
                     .on_click(move |_, window, cx| deliver(!steering, window, cx)),
@@ -1213,6 +1252,12 @@ impl RenderOnce for Composer {
         });
 
         // What is attached: comments, images, then files.
+        // An attachment taken off: the composer takes the focus its button had, so Undo is a key away, without going
+        // to the field (which can start a chat). Only where the consumer keeps a history.
+        let form_focus = self
+            .history
+            .as_ref()
+            .map(|_| focus_handle(&(id.clone(), "form").into(), window, cx));
         let attachments = (attached > 0).then(|| {
             let list = el(&STYLES, "images")
                 .tag("ul")
@@ -1282,8 +1327,14 @@ impl RenderOnce for Composer {
                                     t.remove_image(&image.name),
                                 )
                                 .size(IconButtonSize::Small)
-                                .on_click(move |_, window, cx| {
-                                    remove(image_id.clone(), window, cx)
+                                .on_click({
+                                    let form_focus = form_focus.clone();
+                                    move |_, window, cx| {
+                                        remove(image_id.clone(), window, cx);
+                                        if let Some(form) = &form_focus {
+                                            form.focus(window, cx);
+                                        }
+                                    }
                                 }),
                             ),
                         )
@@ -1325,22 +1376,24 @@ impl RenderOnce for Composer {
                     )
                     .when_some(on.on_remove_file.clone(), |li, remove| {
                         let file_id = file.id.clone();
-                        // `.fileRemove`'s `translateY(-50%)` is a share of itself, which the engine doesn't move by: half
-                        // of a small icon button's 24 px.
                         li.child(
-                            el(&STYLES, "fileRemove")
-                                .style("transform", "translateY(-12px)")
-                                .element(
-                                    IconButton::new(
-                                        (item.clone(), "remove"),
-                                        IconName::Close,
-                                        t.remove_image(&file.name),
-                                    )
-                                    .size(IconButtonSize::Small)
-                                    .on_click(
-                                        move |_, window, cx| remove(file_id.clone(), window, cx),
-                                    ),
-                                ),
+                            el(&STYLES, "fileRemove").element(
+                                IconButton::new(
+                                    (item.clone(), "remove"),
+                                    IconName::Close,
+                                    t.remove_image(&file.name),
+                                )
+                                .size(IconButtonSize::Small)
+                                .on_click({
+                                    let form_focus = form_focus.clone();
+                                    move |_, window, cx| {
+                                        remove(file_id.clone(), window, cx);
+                                        if let Some(form) = &form_focus {
+                                            form.focus(window, cx);
+                                        }
+                                    }
+                                }),
+                            ),
                         )
                     })
             }))
@@ -1376,6 +1429,45 @@ impl RenderOnce for Composer {
                 )
             })
             .id((id.clone(), "form"))
+            .when_some(
+                form_focus.zip(self.history.clone()),
+                |form, (focus, history)| {
+                    // `tabIndex: -1`: it takes the focus it is given, and no Tab stops on it. Undo and Redo there are
+                    // the history's, as they are in the field.
+                    let (redo_history, undo_field, redo_field) =
+                        (history.clone(), field.clone(), field.clone());
+                    let (key_history, key_field, own) =
+                        (history.clone(), field.clone(), focus.clone());
+                    form.on(div()
+                        .id((id.clone(), "form"))
+                        .track_focus(&focus)
+                        // The keys themselves, where the focus is the form's own: the field has its own bound.
+                        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                            if !own.is_focused(window) {
+                                return;
+                            }
+                            if let Some(back) = history_key(event, cx) {
+                                cx.stop_propagation();
+                                step_history(&key_history, &key_field, back, window, cx);
+                            }
+                        })
+                        // From the menu too, where the focus is the form's own: the field takes its own first.
+                        .on_action({
+                            let own = focus.clone();
+                            move |_: &Undo, window, cx| match own.is_focused(window) {
+                                true => step_history(&history, &undo_field, true, window, cx),
+                                false => cx.propagate(),
+                            }
+                        })
+                        .on_action({
+                            let own = focus.clone();
+                            move |_: &Redo, window, cx| match own.is_focused(window) {
+                                true => step_history(&redo_history, &redo_field, false, window, cx),
+                                false => cx.propagate(),
+                            }
+                        }))
+                },
+            )
             .when_some(queue, |form, queue| form.child(queue))
             .when_some(problem, |form, problem| form.child(problem))
             .when_some(arrived, |form, arrived| form.child(arrived))
@@ -1604,6 +1696,20 @@ fn percent_decoded(text: &str) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Whether a key is Undo (`Some(true)`) or Redo (`Some(false)`), as the web's `historyKey` reads one: ⌘Z and ⇧⌘Z,
+/// or Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y.
+fn history_key(event: &KeyDownEvent, cx: &App) -> Option<bool> {
+    let keys = &event.keystroke;
+    if !keys.modifiers.secondary(cx) || keys.modifiers.alt {
+        return None;
+    }
+    match keys.key.as_str() {
+        "z" => Some(!keys.modifiers.shift),
+        "y" if !cfg!(target_os = "macos") && !keys.modifiers.shift => Some(false),
+        _ => None,
+    }
 }
 
 /// Undo or Redo, as the composer's history has them: the words put back in the field, the caret where it was, and the

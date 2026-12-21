@@ -2,6 +2,10 @@
 //! server speak (apiSocket.ts, RpcServer): the handshake, many calls in flight answered in any order, failures, streams
 //! that go on only as their chunks are acknowledged, stopping one, and closing.
 
+// Over a Unix socket pair, with a profile's permissions as Unix has them: not on Windows, where a profile's socket is a
+// named pipe this client doesn't open yet (transport/local.rs).
+#![cfg(unix)]
+
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;

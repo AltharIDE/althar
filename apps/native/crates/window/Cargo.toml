@@ -15,6 +15,11 @@ althar-client = { path = "../client" }
 althar-contract = { path = "../contract" }
 # The kit's parts the views draw on.
 althar-kit = { path = "../kit", optional = true }
+# The areas of the kit the screens draw on: the board's cards and lanes, the window's chrome and its finder, Home's parts.
+althar-kit-board = { path = "../kit-board", optional = true }
+althar-kit-chrome = { path = "../kit-chrome", optional = true }
+althar-kit-composer = { path = "../kit-composer", optional = true }
+althar-kit-home = { path = "../kit-home", optional = true }
 althar-store = { path = "../store" }
 althar-tokens = { path = "../tokens", optional = true }
 althar-words = { path = "../words" }
@@ -24,6 +29,9 @@ async-channel = { version = "=2.5.0", optional = true }
 # A task read ahead is the store's hold, waited on the window's thread.
 futures-lite.workspace = true
 gpui-kit = { workspace = true, optional = true }
+# A letter without its accents, as the finder folds what is typed and what it lists (`features::finder::matching`):
+# Unicode's own decompositions, the store's collator's already.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 indexmap.workspace = true
 # Times as the thread says them (`shared::words::time`), and a waiting call's clock.
 jiff.workspace = true
@@ -40,7 +48,16 @@ default = ["views"]
 # The views, on GPUI: the window as it draws. Everything else (navigation, the data layer's window side, the shared view
 # models) builds and is tested without it: `cargo test -p althar-window --no-default-features`, which also checks that
 # no view model reaches for GPUI.
-views = ["dep:gpui-kit", "dep:async-channel", "dep:althar-tokens", "dep:althar-kit"]
+views = [
+  "dep:gpui-kit",
+  "dep:async-channel",
+  "dep:althar-tokens",
+  "dep:althar-kit",
+  "dep:althar-kit-board",
+  "dep:althar-kit-chrome",
+  "dep:althar-kit-composer",
+  "dep:althar-kit-home",
+]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
 # release.
 test-hooks = ["views", "gpui-kit/driver"]

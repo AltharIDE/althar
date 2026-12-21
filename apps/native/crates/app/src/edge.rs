@@ -14,11 +14,9 @@
 //! - **The sheet opens at the top right of the primary screen's work area**, as Electron's does on Linux, but not beside
 //!   the mark on a Mac or Windows, where Electron reads the tray's bounds: the mark's place can't be had in GPUI's
 //!   points (`toggle_sheet`).
-//! - **The island round a Mac's notch isn't drawn.** It needs a non-activating panel above the menu bar that lets the
-//!   pointer through where it draws nothing (Electron's `panel` type, `screen-saver` level, `setIgnoreMouseEvents`
-//!   with the pointer watched every 80 ms); GPUI's Mac panel has the level but no pass-through, focusable switch,
-//!   shadow switch or hiding, which takes a patch of its platform layer (docs/plans/native/gpui.md, 5.1, says exactly
-//!   what). Until then a Mac shows the mark in its menu bar, as one without a notch does.
+//! - **The island round a Mac's notch is drawn beside the mark, not in its place** ([`crate::island`], which says what
+//!   it lacks: its sheet, and a look at it on a Mac). Electron shows one or the other, as Settings chooses; here a Mac
+//!   keeps the mark in its menu bar, as one without a notch does, and the island comes with it where there is a notch.
 //!
 //! The mark is drawn for the panel's shade as Electron draws it (`dark_panel` below), following the desktop's switch.
 
@@ -39,6 +37,7 @@ use gpui_kit::{
     WindowAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 
+use crate::island::Island;
 use crate::tray::{self, Heard, Mark, Shown};
 
 /// The sheet's width, its height before it has measured what it draws, and its gap from the screen's edge.
@@ -66,6 +65,9 @@ pub struct Edge {
     scheme: Cell<Option<Scheme>>,
     /// What the sheet is drawn with, once given.
     screen: RefCell<Option<SheetScreen>>,
+    /// The island round a Mac's notch; none while the edge is being made, and one that never opens where there is no
+    /// notch.
+    island: RefCell<Option<Rc<Island>>>,
 }
 
 /// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
@@ -96,7 +98,11 @@ impl Edge {
             in_tray,
             scheme: Cell::new(None),
             screen: RefCell::new(None),
+            island: RefCell::new(None),
         });
+        let sheet = edge.clone();
+        let island = Island::start(edge.does.clone(), move || *sheet.sheet.borrow(), cx);
+        *edge.island.borrow_mut() = Some(island);
         // The panel's shade follows the desktop's scheme, and the mark is drawn again as it switches.
         let (switched, switches) = async_channel::unbounded();
         follow_scheme(move |scheme| {
@@ -154,6 +160,10 @@ impl Edge {
         let shown = self.shown(cx);
         if let Some(mark) = self.mark.borrow_mut().as_mut() {
             mark.show(shown);
+        }
+        let island = self.island.borrow().clone();
+        if let Some(island) = island {
+            island.waiting(count, cx);
         }
         if let Some(sheet) = *self.sheet.borrow() {
             let _ = sheet.update(cx, |root, _, cx| {

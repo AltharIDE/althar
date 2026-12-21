@@ -37,6 +37,7 @@ use serde::Deserialize;
 use crate::{
     OnPress,
     task_waits::{TaskWaits, TaskWaitsPopover, WaitedByTask, WaitsForTask},
+    turning::Turning,
 };
 
 static STYLES: Module = Module::new("chrome/TaskHeader/TaskHeader.module.css");
@@ -231,21 +232,30 @@ struct State {
 
 impl State {
     /// The glyph, the words in a span of their own, and for a button the chevron that turns over while it is open.
-    fn content(self, element: El, chevron: Option<IconName>) -> El {
+    fn content(self, element: El, chevron: Option<bool>) -> El {
         let words = el(&STYLES, "").tag("span");
         let words = match (self.words, self.node) {
             (_, Some(node)) => words.element(node),
             (Some(text), None) => words.text(text),
             (None, None) => words,
         };
+        let chev = self.id.clone();
         element
             .element(TaskGlyph::new((self.id, "glyph"), self.status))
             .child(words)
-            .when_some(chevron, |element, chevron| {
+            // `.opens[aria-expanded='true'] .chev { transform: rotate(180deg) }`: the chevron turns over.
+            .when_some(chevron, |element, expanded| {
                 element.child(
-                    el(&STYLES, "chev")
-                        .tag("svg")
-                        .styling(Icon::new(chevron).size(9.)),
+                    el(&STYLES, "chev").tag("svg").styling(
+                        Turning::new(
+                            (chev, "chev"),
+                            IconName::ChevronD,
+                            IconName::ChevronU,
+                            180.,
+                            9.,
+                        )
+                        .turned(expanded),
+                    ),
                 )
             })
     }
@@ -284,12 +294,6 @@ impl RenderOnce for StateView {
                     ..Pressable::new(id.clone(), name, Default::default())
                 }
                 .build(window, cx);
-                // `.opens[aria-expanded='true'] .chev { transform: rotate(180deg) }`: the chevron the other way up.
-                let chevron = if expanded {
-                    IconName::ChevronU
-                } else {
-                    IconName::ChevronD
-                };
                 let button = el(&STYLES, "state opens")
                     .tag("button")
                     .id(id)
@@ -305,7 +309,7 @@ impl RenderOnce for StateView {
                             .observe()
                             .into_any_element()
                     });
-                state.content_into(button, Some(chevron))
+                state.content_into(button, Some(expanded))
             }
             Said::Span { tabbable } => {
                 let mut slot = Slotted::from(&opening);
@@ -322,7 +326,7 @@ impl RenderOnce for StateView {
 }
 
 impl State {
-    fn content_into(self, element: El, chevron: Option<IconName>) -> El {
+    fn content_into(self, element: El, chevron: Option<bool>) -> El {
         self.content(element, chevron)
     }
 }
@@ -430,9 +434,11 @@ impl RenderOnce for TaskHeader {
                         state: step.state,
                     })
                     .collect();
-                chip = chip.child(
-                    el(&STYLES, "track")
-                        .styling(StepTrack::new((id.clone(), "track"), items).status(status)),
+                // `<StepTrack className={s.track}>`: the class on the track's own root, whose `i` it sizes.
+                chip = chip.element(
+                    StepTrack::new((id.clone(), "track"), items)
+                        .status(status)
+                        .class(&STYLES, "track"),
                 );
             }
             if let Some(beside) = beside {
@@ -540,8 +546,16 @@ fn plan_words(steps: &[TaskHeaderStep], props: &TaskHeaderProps) -> SharedString
     if let Some(why) = &props.why {
         words.push(why.to_string());
     }
+    // Each of a step's parts is a box of its own in the card's grid, which Chromium reads a space apart; the step it
+    // is on says how long it has taken.
     for step in steps {
-        words.push(format!("{}{}", step.label, step.who));
+        words.push(step.label.to_string());
+        words.push(step.who.to_string());
+        if step.state == TrackStep::Now
+            && let Some(took) = &props.took
+        {
+            words.push(took.to_string());
+        }
     }
     if let Some(elapsed) = &props.elapsed
         && Some(elapsed) != props.took.as_ref()

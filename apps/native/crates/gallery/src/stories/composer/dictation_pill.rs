@@ -1,8 +1,10 @@
 //! `composer/DictationPill`: `<DictationPill phase to elapsed? levels? words onChange? said? onStop? onDiscard? onBack?
 //! onKeep? onRetry? send? move? place? onThrow? error? kbd? />`.
 
+use std::time::Duration;
+
 use althar_kit_composer::dictation_pill::{DictationPill, DictationPillProps};
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use gpui_kit::{AnyElement, App, IntoElement, Task, Window};
 
 use crate::tree::{Props, Registry};
 
@@ -14,8 +16,59 @@ pub fn register(registry: &mut Registry) {
     );
 }
 
-pub fn dictation_pill(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut pill = DictationPill::new(props.id(), props.de::<DictationPillProps>());
+const WIDTH_HOLDS: &str = "composer-dictationpill--width-holds";
+
+/// What `WidthHolds` says: its words, one more every 120 ms, from the start again once all are said.
+const SAID: &str = "so the scroll on this task jumps back to the top every time a new message arrives, can you check \
+                    whether the lead changed how the thread keeps its place";
+
+/// `WidthHolds`' words as they come in, and the interval that brings them.
+struct Coming {
+    words: usize,
+    _interval: Option<Task<()>>,
+}
+
+/// `WidthHolds`' own words, as its render's state and interval keep them: one word, then one more every 120 ms.
+fn coming(props: &Props, window: &mut Window, cx: &mut App) -> String {
+    let kept = window.use_keyed_state((props.id(), "coming"), cx, |_, _| Coming {
+        words: 1,
+        _interval: None,
+    });
+    if kept.read(cx)._interval.is_none() {
+        let weak = kept.downgrade();
+        let interval = window.spawn(cx, async move |cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let Some(kept) = weak.upgrade() else { return };
+                let all = SAID.split(' ').count();
+                let going = cx.update(|window, cx| {
+                    kept.update(cx, |kept, _| kept.words = kept.words % all + 1);
+                    window.refresh();
+                });
+                if going.is_err() {
+                    return;
+                }
+            }
+        });
+        kept.update(cx, |kept, _| kept._interval = Some(interval));
+    }
+    // The page goes on changing from its script for as long as it is shown: while the gallery samples motion it
+    // never comes to rest, as the web's window runs to its end.
+    if althar_kit::foundations::loops::sampled() {
+        window.request_animation_frame();
+    }
+    let words = kept.read(cx).words;
+    SAID.split(' ').take(words).collect::<Vec<_>>().join(" ")
+}
+
+pub fn dictation_pill(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut de = props.de::<DictationPillProps>();
+    if props.story() == WIDTH_HOLDS {
+        de.words = coming(props, window, cx).into();
+    }
+    let mut pill = DictationPill::new(props.id(), de);
     if let Some(on) = props.handler("onChange") {
         pill = pill.on_change(move |text, _, _| on.call(text.to_string()));
     }

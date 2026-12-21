@@ -111,6 +111,8 @@ pub struct Button {
     forced: Forced,
     /// In a card's strip of next steps (`NextStep`'s `.press`), and whether in violet.
     strip: Option<bool>,
+    /// `aria-disabled` alone ([`Button::aria_disabled`]).
+    aria_disabled: bool,
     /// `type="submit"`: pressed, it submits the form it is in.
     submit: bool,
     /// What a part wrapping it puts on it ([`Slottable`]).
@@ -138,6 +140,7 @@ impl Button {
             focus: None,
             forced: forced::take(Kind::new("button")),
             strip: None,
+            aria_disabled: false,
             submit: false,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
@@ -183,6 +186,14 @@ impl Button {
         self
     }
 
+    /// `aria-disabled` and nothing more, as a consumer of the web's passes it (a way under way on a card, a Ship
+    /// that is going): it reads as one that can't be pressed and keeps its focus, its look and its presses, which
+    /// its consumer answers or doesn't.
+    pub fn aria_disabled(mut self, disabled: bool) -> Button {
+        self.aria_disabled = disabled;
+        self
+    }
+
     pub fn busy(mut self, busy: bool) -> Button {
         self.props.busy = busy;
         self
@@ -215,6 +226,12 @@ impl Button {
     /// with `on_submit`), as a `<button type="submit">` does. Outside a form it is a button like any other.
     pub fn submit(mut self, submit: bool) -> Button {
         self.submit = submit;
+        if submit {
+            // what a story forces on `button[type="submit"]`, which `new` couldn't yet say it is
+            self.forced = self
+                .forced
+                .or(forced::take(Kind::new("button").attr("type", "submit")));
+        }
         self
     }
 
@@ -313,6 +330,7 @@ impl RenderOnce for Button {
             disabled,
         } = self.props;
         let small = size == ButtonSize::Small;
+        let aria_disabled = self.aria_disabled;
         let (root, pointer) = Pressable {
             disabled,
             ignores_presses: busy,
@@ -354,6 +372,9 @@ impl RenderOnce for Button {
                     .attr("aria-busy", "true")
                     .attr("aria-disabled", "true")
             })
+            .when(self.aria_disabled && !busy, |button| {
+                button.attr("aria-disabled", "true")
+            })
             .id(id.clone())
             .pointer(pointer)
             .disabled(disabled)
@@ -361,7 +382,7 @@ impl RenderOnce for Button {
             .finish(move |button| {
                 button
                     .aria(Aria {
-                        disabled: disabled || busy,
+                        disabled: disabled || busy || aria_disabled,
                         has_popup,
                         ..Aria::default()
                     })
@@ -406,7 +427,7 @@ impl RenderOnce for Button {
                 )
             })
             .when_some(icon.filter(|_| !busy), |button, icon| {
-                button.element(Icon::new(icon).size(12.))
+                button.child(El::new().tag("svg").styling(Icon::new(icon).size(12.)))
             })
             .map(|button| match self.content {
                 Some(content) => button.element(content),
@@ -417,7 +438,12 @@ impl RenderOnce for Button {
                 }
             })
             .when_some(trailing_icon, |button, icon| {
-                button.element(Icon::new(icon).size(if small { 11. } else { 12. }))
+                // An `<svg>` of the button's, as a play's `querySelector('svg')` finds the web's.
+                button.child(El::new().tag("svg").styling(Icon::new(icon).size(if small {
+                    11.
+                } else {
+                    12.
+                })))
             })
             .when_some(kbd.clone(), |button, kbd| {
                 button.element(Kbd::new(kbd).on_fill(on_fill))

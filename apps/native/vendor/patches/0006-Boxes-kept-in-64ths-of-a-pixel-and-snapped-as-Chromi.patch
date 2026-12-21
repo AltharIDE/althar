@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Sun, 20 Dec 2026 21:10:29 +0000
-Subject: [PATCH 06/28] Boxes kept in 64ths of a pixel, and snapped as Chromium
+Subject: [PATCH 06/32] Boxes kept in 64ths of a pixel, and snapped as Chromium
  paints them
 
 GPUI rounded every box to the device's pixels as it laid it out: an authored length to

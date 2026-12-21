@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    data::Value,
+    data::{ElementKind, Value},
     tree::{CellForcer, Props},
 };
 
@@ -46,13 +46,18 @@ enum Size {
 /// The grid's columns, as `repeat(auto-fill, minmax(<least>, 1fr))` makes them in a grid this wide: as many as fit
 /// at their least, sharing the width.
 fn columns(size: Size, width: f32) -> u16 {
-    let least = match size {
+    (((width + GAP) / (least(size, width) + GAP)).floor() as u16).max(1)
+}
+
+/// A column's least width, `minmax(<least>, 1fr)`'s: a grid narrower than it still has one column that wide, past
+/// its own edge.
+fn least(size: Size, width: f32) -> f32 {
+    match size {
         Size::Compact => 150.,
         Size::Wide => 320.,
         // `minmax(min(100%, 660px), 1fr)`
         Size::Thread => width.min(660.),
-    };
-    (((width + GAP) / (least + GAP)).floor() as u16).max(1)
+    }
 }
 
 /// `<States cells={…} size={…} />`.
@@ -75,6 +80,7 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .and_then(|measure| props.css_px(&measure))
         .unwrap_or(tokens::MEASURE);
     let drawing = props.scope().drawing().clone();
+    let narrowest = least(size, f32::from(width));
     let grid = div()
         .grid()
         .grid_cols(columns(size, f32::from(width)))
@@ -110,11 +116,19 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                 // stage's row inside it.
                 let grows = grows(node.value());
+                // One as wide as the stage (`width: 100%`, in its own style or its root's class) makes its box so:
+                // the share is of the stage, which the box stands between it and.
+                let fills = fills(node.value());
+                // A part given a width of its own (`width={160}`) gives way where its cell is narrower, as a flex
+                // item with no least width does: along a row of its own, where a column would hold it to its width.
+                let sized = sized(node.value());
                 div()
                     .flex()
                     .flex_col()
                     .min_w(px(0.))
+                    .when(sized, |item| item.flex_row())
                     .when(grows, |item| item.flex_1().flex_row())
+                    .when(fills && !grows, |item| item.w_full())
                     .child(node)
             }));
             let rules = force
@@ -123,11 +137,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             let stage = match rules.is_empty() {
                 true => stage.into_any_element(),
                 false => forced::scope(
-                    Rc::new(CellForcer::new(
-                        cell.scope().path().as_ref().into(),
-                        rules,
-                        drawing.counts.clone(),
-                    )),
+                    Rc::new(
+                        CellForcer::new(
+                            cell.scope().path().as_ref().into(),
+                            rules,
+                            drawing.counts.clone(),
+                        )
+                        .held(drawing.pseudo.held.get()),
+                    ),
                     stage,
                 )
                 .into_any_element(),
@@ -135,6 +152,10 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             div()
                 .flex()
                 .flex_col()
+                // The one column of a grid narrower than its least is its least wide all the same.
+                .when(f32::from(width) < narrowest, |cell| {
+                    cell.min_w(px(narrowest))
+                })
                 .gap(px(10.))
                 .p(px(12.))
                 .rounded(px(tokens::R_LG))
@@ -224,6 +245,40 @@ impl Element for Width {
     }
 }
 
+/// Whether a cell's part is as wide as its stage: its own `style`, or its root's own class, sets `width: 100%`.
+fn fills(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    // A story's own component is what it renders (`Peek`, a div as wide as the stage round a peek).
+    if let ElementKind::Local(Some(rendered)) = &element.kind {
+        return fills(Some(rendered));
+    }
+    match element
+        .props
+        .get("style")
+        .and_then(|style| style.get("width"))
+    {
+        Some(Value::String(text)) => text.trim() == "100%",
+        Some(_) => false,
+        None => element.placing.as_deref().is_some_and(|placing| {
+            placing.split(';').any(|declaration| {
+                let mut parts = declaration.splitn(2, ':');
+                parts.next().map(str::trim) == Some("width")
+                    && parts.next().map(str::trim) == Some("100%")
+            })
+        }),
+    }
+}
+
+/// Whether a cell's part is given its width as a number: its `width` prop, which a kit component sets on its root.
+fn sized(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    !element.is_html() && matches!(element.props.get("width"), Some(Value::Number(_)))
+}
+
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.
 fn grows(node: Option<&Value>) -> bool {
     let Some(Value::Element(element)) = node else {
@@ -240,7 +295,18 @@ fn grows(node: Option<&Value>) -> bool {
             .next()
             .and_then(|grow| grow.parse::<f64>().ok())
             .is_some_and(|grow| grow > 0.),
-        _ => false,
+        // Its root's own class grows it (`.form { flex: 1 }`), as the export's placing says.
+        _ => element.placing.as_deref().is_some_and(|placing| {
+            placing.split(';').any(|declaration| {
+                let mut parts = declaration.splitn(2, ':');
+                parts.next().map(str::trim) == Some("flex")
+                    && parts
+                        .next()
+                        .and_then(|value| value.split_whitespace().next())
+                        .and_then(|grow| grow.parse::<f64>().ok())
+                        .is_some_and(|grow| grow > 0.)
+            })
+        }),
     }
 }
 
@@ -254,5 +320,9 @@ mod tests {
         assert_eq!(columns(Size::Wide, 868.), 2);
         assert_eq!(columns(Size::Thread, 868.), 1);
         assert_eq!(columns(Size::Compact, 100.), 1);
+        // Narrower than a column's least, the one column is its least wide.
+        assert_eq!(columns(Size::Wide, 300.), 1);
+        assert_eq!(super::least(Size::Wide, 300.), 320.);
+        assert_eq!(super::least(Size::Thread, 300.), 300.);
     }
 }

@@ -97,26 +97,25 @@ mod tests {
         })
         .unwrap();
         assert_eq!(held.stopped, Stopped::Held);
+        // Paths as this computer writes them, its separator between their parts.
+        let at = |path: &str| path.replace('/', std::path::MAIN_SEPARATOR_STR);
+        let home = at("/home/ana");
+        let home = Path::new(&home);
         let moving = store_failure_of(&FromRuntime::StoreFailed {
             stopped: "moving".into(),
-            backup: Some("/home/ana/.local/share/althar/backup/store.db".into()),
+            backup: Some(at("/home/ana/.local/share/althar/backup/store.db")),
             reason: "migration 18 failed".into(),
         })
         .unwrap();
-        let shown = failure_for_window(&moving, Path::new("/home/ana"));
-        assert_eq!(
-            shown.backup.as_deref(),
-            Some("~/.local/share/althar/backup/store.db")
-        );
+        let shown = failure_for_window(&moving, home);
+        let from_home = at("~/.local/share/althar/backup/store.db");
+        assert_eq!(shown.backup.as_deref(), Some(from_home.as_str()));
         assert_eq!(
             serde_json::to_value(&shown).unwrap(),
-            serde_json::json!({ "stopped": "moving", "backup": "~/.local/share/althar/backup/store.db", "reason": "migration 18 failed" })
+            serde_json::json!({ "stopped": "moving", "backup": from_home, "reason": "migration 18 failed" })
         );
-        assert_eq!(
-            shown_at("/home/anabel/x", Path::new("/home/ana")),
-            "/home/anabel/x"
-        );
-        assert_eq!(shown_at("/home/ana", Path::new("/home/ana")), "~");
+        assert_eq!(shown_at(&at("/home/anabel/x"), home), at("/home/anabel/x"));
+        assert_eq!(shown_at(&at("/home/ana"), home), "~");
         assert!(
             store_failure_of(&FromRuntime::StoreFailed {
                 stopped: "else".into(),

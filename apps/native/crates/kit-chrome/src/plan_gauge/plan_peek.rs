@@ -4,8 +4,8 @@
 //! danger wash with its Sign in; a read that will try again said quietly, with how old its figures are. Every bar is
 //! the row's own. Ink only, deeper as a window runs down.
 //!
-//! Drawn from `PlanPeek.module.css`. What differs from the web: the chevron turns by swapping to its other drawing
-//! (a `rotate` is not drawn by the engine), `title`s are not observed, and `text-wrap: pretty` is not drawn.
+//! Drawn from `PlanPeek.module.css`. What differs from the web: the chevron's turn is drawn by [`Turning`] (a `rotate`
+//! is not drawn by the engine).
 
 use std::rc::Rc;
 
@@ -13,7 +13,7 @@ use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
     foundations::{BrandMark, Icon, IconName},
-    observe::{Observe as _, ObservePart as _},
+    observe::Observe as _,
     primitives::{
         ActionButton, ActionSize, ActionTone, Flush, Heading, HeadingLevel, Pressable, Problem,
         ProblemSize,
@@ -23,10 +23,12 @@ use althar_kit::{
 };
 use althar_words::{types::PlanPeekText, words};
 use gpui_kit::{
-    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    App, ElementId, FontWeight, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
+
+use crate::turning::Turning;
 
 use super::plan::{PlanAccount, PlanAgent, PlanWindow, SAY_UNDER, first_running, usage_tone};
 
@@ -81,7 +83,7 @@ fn of_words(agent: &PlanAgent, t: &PlanPeekText) -> String {
 }
 
 /// A share as a bar's width, with a tick at the time left: a sliver while any is left, so a little reads as some.
-fn bar(left: f64, elapsed: Option<f64>, class: Option<&'static str>) -> El {
+fn bar(left: f64, elapsed: Option<f64>, class: Option<&'static str>, t: &PlanPeekText) -> El {
     let width = if left > 0. { left.max(3.) } else { 0. };
     let mut bar = el(&STYLES, "bar")
         .tag("span")
@@ -91,7 +93,8 @@ fn bar(left: f64, elapsed: Option<f64>, class: Option<&'static str>) -> El {
         bar = bar.class(&STYLES, class);
     }
     if let Some(elapsed) = elapsed {
-        bar = bar.child(
+        // `title`: how far through the window the clock is, which a pointer resting on the bar shows.
+        bar = bar.attr("title", t.through(elapsed.round())).child(
             el(&STYLES, "now")
                 .tag("b")
                 .style("left", format!("{}%", (100. - elapsed).clamp(0., 100.))),
@@ -143,9 +146,11 @@ fn window_row(
                     .text(window.label.clone()),
             )
             .child(
-                el(&STYLES, "windowUnknown")
-                    .tag("span")
-                    .text(t.parts(&parts)),
+                titled(
+                    el(&STYLES, "windowUnknown").tag("span"),
+                    window.resets_title.as_deref(),
+                )
+                .text(t.parts(&parts)),
             );
     }
     let mut row = el(&STYLES, "window")
@@ -162,7 +167,7 @@ fn window_row(
             .tag("span")
             .text(window.label.clone()),
     )
-    .child(bar(window.left, window.elapsed, None))
+    .child(bar(window.left, window.elapsed, None, t))
     .child(
         el(&STYLES, "windowLeft")
             .tag("span")
@@ -173,7 +178,11 @@ fn window_row(
             }),
     )
     .child(
-        el(&STYLES, "windowUntil").tag("span").text(
+        titled(
+            el(&STYLES, "windowUntil").tag("span"),
+            window.resets_title.as_deref(),
+        )
+        .text(
             window
                 .resets
                 .clone()
@@ -181,6 +190,14 @@ fn window_row(
                 .unwrap_or_default(),
         ),
     )
+}
+
+/// `title={window.resetsTitle}`: when it resets in full, which a pointer resting on the short form shows.
+fn titled(el: El, title: Option<&str>) -> El {
+    match title {
+        Some(title) => el.attr("title", title.to_owned()),
+        None => el,
+    }
 }
 
 fn windows(cx: &Ctx, account: &PlanAccount, t: &PlanPeekText) -> Option<El> {
@@ -372,40 +389,6 @@ fn detail(cx: &Ctx, agent: &PlanAgent) -> Vec<El> {
 }
 
 /// An agent: its name and what is left, a bar, and what the figure is of; it opens in place.
-/// `.chev`: the chevron that says a row opens; it turns a quarter when open. The engine doesn't draw a `rotate`, and the
-/// kit's drawing of an icon at a turn isn't public (`icon::drawing`), so it swaps to the icon's down drawing at once
-/// where the web turns it over `--fast`. Named a part, as the web's moving one is.
-#[derive(IntoElement)]
-struct Chevron {
-    open: bool,
-    style: StyleRefinement,
-}
-
-impl Styled for Chevron {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
-
-impl RenderOnce for Chevron {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut chevron = div().flex_none().size(px(9.));
-        chevron.style().refine(&self.style);
-        let icon = Icon::new(if self.open {
-            IconName::ChevronD
-        } else {
-            IconName::Chevron
-        })
-        .size(9.);
-        // Only the turned one is a moving part, as the web's `.chev` that turns is the one its motion lists.
-        if self.open {
-            chevron.child(icon).part("chev").into_any_element()
-        } else {
-            chevron.child(icon).into_any_element()
-        }
-    }
-}
-
 fn agent_row(
     id: ElementId,
     agent: &PlanAgent,
@@ -457,13 +440,21 @@ fn agent_row(
         }
         .build(window, cx);
 
-        let mut agent_name =
-            el(&STYLES, "agentName")
-                .tag("span")
-                .child(el(&STYLES, "chev").tag("svg").styling(Chevron {
-                    open,
-                    style: StyleRefinement::default(),
-                }));
+        let mut agent_name = el(&STYLES, "agentName")
+            .tag("span")
+            // `[aria-expanded='true'] > .agentName > .chev { transform: rotate(90deg) }`.
+            .child(
+                el(&STYLES, "chev").tag("svg").styling(
+                    Turning::new(
+                        sub(&id, "chev"),
+                        IconName::Chevron,
+                        IconName::ChevronD,
+                        90.,
+                        9.,
+                    )
+                    .turned(open),
+                ),
+            );
         if let Some(brand) = agent.brand {
             agent_name = agent_name.child(
                 El::new()
@@ -497,7 +488,7 @@ fn agent_row(
                         .style("margin-bottom", "-0.28px")
                         .text(figure.clone()),
                 )
-                .child(bar(agent.left, agent.elapsed, Some("agentBar")));
+                .child(bar(agent.left, agent.elapsed, Some("agentBar"), &t));
             // Opened, the accounts and windows say what the figure is of.
             if !open {
                 button = button.child(el(&STYLES, "agentOf").tag("span").text(of_words(agent, &t)));

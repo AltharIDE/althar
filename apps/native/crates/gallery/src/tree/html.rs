@@ -86,7 +86,7 @@ pub const TAGS: &[&str] = &[
 ];
 
 /// The browser's own sheet for a tag (Chromium's `html.css`), with base.css's reset of controls in `.ch-root`.
-fn sheet(tag: &str, props: &Value) -> &'static str {
+fn sheet(tag: &str, props: &Value, dark: bool) -> &'static str {
     match tag {
         "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "aside"
         | "figcaption" | "form" => "display: block",
@@ -110,6 +110,8 @@ fn sheet(tag: &str, props: &Value) -> &'static str {
         "pre" => "display: block; font-family: monospace; white-space: pre; margin: 1em 0",
         "mark" => "background: #ffff00; color: #000000",
         "u" => "text-decoration: underline",
+        // `-webkit-link`, which is lighter where the page's `color-scheme` is dark, as the kit's dark theme sets it.
+        "a" if props.get("href").is_some() && dark => "color: #9e9eff; text-decoration: underline",
         "a" if props.get("href").is_some() => "color: #0000ee; text-decoration: underline",
         // base.css: `font: inherit; color: inherit; background: none; border: none; margin: 0; padding: 0`.
         "button" => "display: inline-block",
@@ -170,7 +172,9 @@ pub fn read(element: &Element, at: &Scope) -> Read {
         styles: Vec::new(),
         unregistered: Vec::new(),
     };
-    read.css.read_text(sheet(&element.name, props), &reading);
+    let dark = drawing.appearance == althar_kit::Appearance::Dark;
+    read.css
+        .read_text(sheet(&element.name, props, dark), &reading);
     for class in classes(props) {
         match registry().class_of(class) {
             Some(Class::Css(css)) => read.css.read_text(css, &reading),
@@ -645,6 +649,13 @@ fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
         }]
     });
     let nodes: Vec<Node> = nodes.into_iter().filter(|node| !blank(node)).collect();
+    // Columns each as wide as what they hold (`repeat(2, max-content)`) are as wide as the widest in any row: the
+    // engine's own grid, which rows laid out one by one can't be.
+    if tracks.len() > 1 && tracks.iter().all(|track| *track == Track::Content) {
+        return css
+            .apply_container(part, em)
+            .children(nodes.into_iter().map(IntoElement::into_any_element));
+    }
     let across = css.justify_items.unwrap_or(Align::Stretch);
     let down = css.align_items.unwrap_or(Align::Stretch);
     // Rows share what room the grid has beyond them, as `align-content: normal` stretches auto rows.
@@ -659,6 +670,14 @@ fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
         let mut row = div().flex().flex_row().w_full();
         if rows_grow {
             row = row.flex_grow(1.);
+            // In a grid as tall as it says, a row whose item lets itself be smaller than what it holds (a panel that
+            // scrolls, `min-height: 0`) stays in the grid's height, as an auto track grows no further than its room.
+            if css
+                .height
+                .is_some_and(|height| matches!(height, Len::Px(_)))
+            {
+                row = row.min_h(px(0.));
+            }
         }
         if let Some(justify) = css.justify_content {
             row.style().justify_content = Some(justify_of(justify));
@@ -949,12 +968,13 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         let Some(element) = node.element().filter(|element| element.is_html()) else {
             // A kit component is a box in the line. Its root's `vertical-align` is the component's own on the
             // web, which a native component can't say to the line it stands in: the one that sets it is said here.
-            let middle = (node.element()).is_some_and(|element| &*element.name == "ProjectMark");
-            inline = inline.atom_with(Atom::new(node).vertical_align(if middle {
-                VerticalAlign::Middle
-            } else {
-                VerticalAlign::Baseline
-            }));
+            let align = match node.element().map(|element| &*element.name) {
+                Some("ProjectMark") => VerticalAlign::Middle,
+                // `.cite`: `vertical-align: 4px`.
+                Some("Cite") => VerticalAlign::Raised(px(4.)),
+                _ => VerticalAlign::Baseline,
+            };
+            inline = inline.atom_with(Atom::new(node).vertical_align(align));
             continue;
         };
         if &*element.name == "br" {
@@ -962,11 +982,11 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
             continue;
         }
         let read = read(element, node.scope());
-        // An inline element of words is a span of them, with its own box where it has one (a `code`'s ground);
-        // one that answers the pointer or is a link stays a box of its own, with its role.
+        // An inline element of words is a span of them, with its own box where it has one (a `code`'s ground): a
+        // link of words too, whose words break as the line's do, with what carries its role laid round its lines.
+        let link = &*element.name == "a" && element.props.get("href").is_some();
         let spans = read.css.display.unwrap_or(Display::Inline) == Display::Inline
             && read.styles.is_empty()
-            && !(&*element.name == "a" && element.props.get("href").is_some())
             && words_only(element, node.scope());
         let own_size = read.css.font_px(size);
         if !spans {
@@ -993,7 +1013,11 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         if let Some(case) = read.css.case {
             inner = inner.with_case(case);
         }
-        let children = Props::new(&element.props, inner).nodes("children");
+        let children = Props::new(&element.props, inner.clone()).nodes("children");
+        if link {
+            // Its role and name, as Chromium's tree has them, on the box the line gives it (`Span::host`).
+            span = span.host(accessible(div().size_full(), "a", element, &inner, None));
+        }
         inline = flow(inline.open(span), children, own_size).close();
     }
     inline

@@ -10,6 +10,7 @@ use gpui_kit::{Bounds, Modifiers, Pixels, point, px};
 
 use super::{
     Failed, Played,
+    checks::Told,
     host::{Host, Op, Recording},
     page::Page,
     script::{Kind, Script, Step, Target},
@@ -23,6 +24,9 @@ pub const PATIENCE: Duration = Duration::from_millis(1000);
 pub const INTERVAL: Duration = Duration::from_millis(50);
 /// A frame of a 60 Hz display, as the capture steps its own.
 pub const FRAME: Duration = Duration::from_millis(16);
+/// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
+/// run, and then, with none running, calls `afterEach` and says the story is rendered (`waitForAnimations`).
+pub const COMPLETING: Duration = Duration::from_millis(100);
 
 /// Why a run stopped: the play failed at a step, or the capture itself broke.
 pub enum Stop {
@@ -133,7 +137,8 @@ impl<'a, H: Host> Driver<'a, H> {
     }
 
     /// After the last step: keys let go; the pointer taken off the page, deaf, where it moved (user-event's leaves no
-    /// `:hover`, while what the page made of its moves stays); animations let finish; focus put down.
+    /// `:hover`, while what the page made of its moves stays); the story let complete, as Storybook lets it before
+    /// its `afterEach` (100 ms, then animations let finish); focus put down.
     fn finish(mut self) -> Result<(Played, Vec<Op>)> {
         let run = (|| -> Run<()> {
             self.let_go()?;
@@ -143,9 +148,28 @@ impl<'a, H: Host> Driver<'a, H> {
                 self.after_action()?;
                 self.op(Op::Deaf(false))?;
             }
+            // Storybook lets a story complete before `afterEach` (its `completing` phase): 100 ms pass, then every
+            // finite animation still running finishes.
+            self.advance(COMPLETING)?;
             let until = self.elapsed + PATIENCE;
-            while self.elapsed < until && self.frame_after(FRAME)? > 0 {}
-            self.op(Op::Blur)?;
+            // Storybook puts focus down the moment the last animation it waited for finishes, before that
+            // animation's own end is heard: focus an exit gives back as it ends (a popover's, to its trigger) is
+            // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
+            let mut focus = self.page()?.focus;
+            let mut before_last = None;
+            let given_back = loop {
+                let asked = self.frame()?;
+                let now = self.page()?.focus;
+                if asked == 0 || self.elapsed >= until {
+                    break before_last.is_some_and(|before| now.is_some() && now != before);
+                }
+                before_last = Some(focus);
+                focus = now;
+                self.op(Op::Tick(FRAME))?;
+            };
+            if !given_back {
+                self.op(Op::Blur)?;
+            }
             self.op(Op::Park)?;
             Ok(())
         })();
@@ -181,11 +205,27 @@ impl<'a, H: Host> Driver<'a, H> {
                     return Err(said_with(Stop::Play(why)));
                 }
             }
-            Kind::Called(called) => match self.holds(patient, |driver| driver.called(called))? {
-                Some(why) => return Err(said_with(Stop::Play(why))),
-                None if called.local => self.played.unread += 1,
-                None => self.played.calls += 1,
-            },
+            Kind::Called(called) => {
+                let mut read = false;
+                let why = self.holds(patient, |driver| {
+                    Ok(match driver.called(called)? {
+                        Told::Fails(why) => Some(why),
+                        Told::Holds => {
+                            read = true;
+                            None
+                        }
+                        Told::Unread => {
+                            read = false;
+                            None
+                        }
+                    })
+                })?;
+                match why {
+                    Some(why) => return Err(said_with(Stop::Play(why))),
+                    None if read => self.played.calls += 1,
+                    None => self.played.unread += 1,
+                }
+            }
             Kind::WaitFor { steps, timeout } => {
                 let until = self.elapsed + *timeout;
                 loop {

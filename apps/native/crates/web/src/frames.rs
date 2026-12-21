@@ -1,0 +1,327 @@
+//! A page's frames, over shared memory: the window makes a mapping for each page, the helper paints into it, and a
+//! line of the protocol ([`crate::protocol::FromHelper::Painted`]) says which slot holds the newest frame.
+//!
+//! The mapping is a file: in `/dev/shm` on Linux (memory, never disk), in the temporary folder elsewhere, where the
+//! system keeps a mapped file's pages in memory while both ends hold it. Only the window makes or grows one: Windows
+//! can't grow a file another process maps, so a page that outgrows its mapping gets a new file
+//! ([`crate::protocol::ToHelper::Resize`]'s `frames`).
+//!
+//! The layout: a header of [`HEADER`] bytes, then two slots of `capacity` bytes each, BGRA, rows `width * 4` bytes
+//! long. The helper paints into the slot the window isn't reading; each slot is a seqlock (its counter odd while it is
+//! written), so a reader that raced a write sees it and drops the copy rather than tearing.
+
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
+
+use memmap2::MmapMut;
+
+/// Bytes before the first slot: room for the header, and a page's alignment for the pixels.
+pub const HEADER: usize = 4096;
+/// What the header starts with, so a stale or foreign file is never read as frames.
+const MAGIC: u32 = 0x4657_4c41; // "ALWF"
+/// How many slots: one painted while the other is read.
+pub const SLOTS: u32 = 2;
+
+// Offsets in the header.
+const AT_MAGIC: usize = 0;
+const AT_CAPACITY: usize = 8;
+/// Each slot's counter, width and height: 16 bytes a slot from here.
+const AT_SLOTS: usize = 64;
+
+/// The bytes a frame of `width` by `height` pixels takes.
+pub fn bytes_for(width: u32, height: u32) -> usize {
+    width as usize * height as usize * 4
+}
+
+/// Where the window makes a page's mapping, under a folder of the helper's run.
+pub fn folder(run: &str) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        let shm = Path::new("/dev/shm");
+        if shm.is_dir() {
+            return shm.join(format!("althar-web-{run}"));
+        }
+    }
+    std::env::temp_dir().join(format!("althar-web-{run}"))
+}
+
+/// A page's mapping, as either end holds it.
+pub struct Frames {
+    map: MmapMut,
+    capacity: usize,
+    path: PathBuf,
+    // Held so the mapping's file stays open where the system needs it.
+    _file: File,
+}
+
+impl Frames {
+    /// Makes a mapping for frames of up to `capacity` bytes, at `path` (the window does this).
+    pub fn create(path: &Path, capacity: usize) -> io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(path)?;
+        file.set_len((HEADER + capacity * SLOTS as usize) as u64)?;
+        // SAFETY: the file is ours and sized; the other end only ever reads and writes through this same layout.
+        let mut map = unsafe { MmapMut::map_mut(&file)? };
+        map[AT_MAGIC..AT_MAGIC + 4].copy_from_slice(&MAGIC.to_le_bytes());
+        map[AT_CAPACITY..AT_CAPACITY + 8].copy_from_slice(&(capacity as u64).to_le_bytes());
+        Ok(Self {
+            map,
+            capacity,
+            path: path.to_owned(),
+            _file: file,
+        })
+    }
+
+    /// Opens a mapping the window made (the helper does this).
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let file = OpenOptions::new().read(true).write(true).open(path)?;
+        // SAFETY: as in `create`; the header is checked before anything is read through it.
+        let map = unsafe { MmapMut::map_mut(&file)? };
+        if map.len() < HEADER
+            || u32::from_le_bytes(map[0..4].try_into().unwrap_or_default()) != MAGIC
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a page's frames",
+            ));
+        }
+        let capacity = u64::from_le_bytes(
+            map[AT_CAPACITY..AT_CAPACITY + 8]
+                .try_into()
+                .unwrap_or_default(),
+        ) as usize;
+        if map.len() < HEADER + capacity * SLOTS as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "frames cut short",
+            ));
+        }
+        Ok(Self {
+            map,
+            capacity,
+            path: path.to_owned(),
+            _file: file,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Whether a frame of this size fits.
+    pub fn fits(&self, width: u32, height: u32) -> bool {
+        bytes_for(width, height) <= self.capacity
+    }
+
+    fn counter(&self, slot: u32) -> &AtomicU64 {
+        let at = AT_SLOTS + slot as usize * 16;
+        // SAFETY: inside the header, 8-aligned (the mapping is page-aligned), and only ever used atomically.
+        unsafe { &*(self.map.as_ptr().add(at) as *const AtomicU64) }
+    }
+
+    fn size(&self, slot: u32) -> (&AtomicU32, &AtomicU32) {
+        let at = AT_SLOTS + slot as usize * 16 + 8;
+        // SAFETY: as `counter`.
+        unsafe {
+            (
+                &*(self.map.as_ptr().add(at) as *const AtomicU32),
+                &*(self.map.as_ptr().add(at + 4) as *const AtomicU32),
+            )
+        }
+    }
+
+    fn slot_ptr(&self, slot: u32) -> *mut u8 {
+        // SAFETY: the slot lies inside the mapping, as `open` and `create` checked.
+        unsafe {
+            self.map
+                .as_ptr()
+                .add(HEADER + slot as usize * self.capacity) as *mut u8
+        }
+    }
+
+    /// Paints a frame into `slot` from rows `stride` bytes apart (the helper does this); false where it doesn't fit.
+    pub fn paint(&self, slot: u32, width: u32, height: u32, pixels: &[u8], stride: usize) -> bool {
+        let row = width as usize * 4;
+        if slot >= SLOTS
+            || !self.fits(width, height)
+            || stride < row
+            || pixels.len() < stride * (height as usize).saturating_sub(1) + row
+        {
+            return false;
+        }
+        let counter = self.counter(slot);
+        let at = counter.load(Ordering::Relaxed);
+        counter.store(at | 1, Ordering::Relaxed);
+        fence(Ordering::Release);
+        let to = self.slot_ptr(slot);
+        for y in 0..height as usize {
+            // SAFETY: `fits` checked the slot holds `height` rows of `row` bytes, and the source was checked above.
+            unsafe {
+                std::ptr::copy_nonoverlapping(pixels.as_ptr().add(y * stride), to.add(y * row), row)
+            };
+        }
+        let (w, h) = self.size(slot);
+        w.store(width, Ordering::Relaxed);
+        h.store(height, Ordering::Relaxed);
+        counter.store((at | 1) + 1, Ordering::Release);
+        true
+    }
+
+    /// Copies the frame in `slot` out (the window does this): its width, height and pixels, or none where it was being
+    /// painted as it was read, which the next frame's line makes good.
+    pub fn read(&self, slot: u32) -> Option<(u32, u32, Vec<u8>)> {
+        if slot >= SLOTS {
+            return None;
+        }
+        let counter = self.counter(slot);
+        let before = counter.load(Ordering::Acquire);
+        if before & 1 == 1 || before == 0 {
+            return None;
+        }
+        let (w, h) = self.size(slot);
+        let (width, height) = (w.load(Ordering::Relaxed), h.load(Ordering::Relaxed));
+        if !self.fits(width, height) {
+            return None;
+        }
+        let len = bytes_for(width, height);
+        let mut out = vec![0u8; len];
+        // SAFETY: `fits` checked the slot holds `len` bytes.
+        unsafe { std::ptr::copy_nonoverlapping(self.slot_ptr(slot), out.as_mut_ptr(), len) };
+        fence(Ordering::Acquire);
+        (counter.load(Ordering::Relaxed) == before).then_some((width, height, out))
+    }
+
+    /// Removes the mapping's file (the window does this as the page closes); the mapping lasts while either end holds it.
+    pub fn remove(&self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Lays a popup Chromium painted apart (a `<select>`'s list, `PET_POPUP`) over the page's own frame, at `x`, `y` in
+/// the frame's pixels, cut where it runs past the frame's edge.
+#[allow(clippy::too_many_arguments)]
+pub fn composite(
+    base: &mut [u8],
+    width: u32,
+    height: u32,
+    top: &[u8],
+    top_width: u32,
+    top_height: u32,
+    x: i32,
+    y: i32,
+) {
+    let (width, height) = (width as i32, height as i32);
+    for row in 0..top_height as i32 {
+        let to_y = y + row;
+        if to_y < 0 || to_y >= height {
+            continue;
+        }
+        let from_x = (-x).max(0);
+        let to_x = x.max(0);
+        let count = (top_width as i32 - from_x).min(width - to_x);
+        if count <= 0 {
+            continue;
+        }
+        let from = (row * top_width as i32 + from_x) as usize * 4;
+        let to = (to_y * width + to_x) as usize * 4;
+        let bytes = count as usize * 4;
+        if from + bytes <= top.len() && to + bytes <= base.len() {
+            base[to..to + bytes].copy_from_slice(&top[from..from + bytes]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        folder(&format!("test-{}", std::process::id())).join(name)
+    }
+
+    #[test]
+    fn a_frame_painted_at_one_end_is_read_at_the_other() {
+        let path = temp("one");
+        let window = Frames::create(&path, bytes_for(4, 3)).unwrap();
+        let helper = Frames::open(&path).unwrap();
+        assert_eq!(window.read(0), None, "nothing painted yet");
+        // Rows of 4 pixels with 8 bytes of padding each, as CEF may hand them.
+        let stride = 4 * 4 + 8;
+        let pixels: Vec<u8> = (0..stride * 3).map(|i| i as u8).collect();
+        assert!(helper.paint(1, 4, 3, &pixels, stride));
+        let (width, height, read) = window.read(1).unwrap();
+        assert_eq!((width, height), (4, 3));
+        assert_eq!(&read[0..16], &pixels[0..16]);
+        assert_eq!(&read[16..32], &pixels[stride..stride + 16]);
+        window.remove();
+    }
+
+    #[test]
+    fn a_closed_page_s_file_is_removed_at_once_while_either_end_still_holds_its_mapping() {
+        let path = temp("gone");
+        let window = Frames::create(&path, bytes_for(2, 2)).unwrap();
+        let helper = Frames::open(&path).unwrap();
+        // On Windows too, where a mapped file once couldn't be removed: nothing is left in the temporary folder.
+        window.remove();
+        assert!(!path.exists());
+        // And the mapping lasts: a frame the helper was still painting is read, not torn.
+        let pixels = vec![9u8; bytes_for(2, 2)];
+        assert!(helper.paint(0, 2, 2, &pixels, 8));
+        assert_eq!(window.read(0), Some((2, 2, pixels)));
+    }
+
+    #[test]
+    fn a_frame_too_large_is_refused_and_a_foreign_file_is_not_read() {
+        let path = temp("two");
+        let window = Frames::create(&path, bytes_for(2, 2)).unwrap();
+        assert!(!window.paint(0, 3, 3, &[0; 36], 12));
+        assert!(!window.paint(2, 1, 1, &[0; 4], 4), "no third slot");
+        window.remove();
+        let foreign = temp("foreign");
+        std::fs::write(&foreign, vec![1u8; HEADER * 2]).unwrap();
+        assert!(Frames::open(&foreign).is_err());
+        let _ = std::fs::remove_file(foreign);
+    }
+
+    #[test]
+    fn a_popup_is_laid_over_the_frame_and_cut_at_its_edge() {
+        // A 3 by 2 frame of zeros, and a 2 by 2 popup of ones laid at (2, 1): one pixel of it fits.
+        let mut base = vec![0u8; 3 * 2 * 4];
+        composite(&mut base, 3, 2, &[1u8; 2 * 2 * 4], 2, 2, 2, 1);
+        let lit: Vec<usize> = (0..6).filter(|pixel| base[pixel * 4] == 1).collect();
+        assert_eq!(lit, [5]);
+        // Laid above and left of the frame: only what overlaps it is drawn.
+        let mut base = vec![0u8; 3 * 2 * 4];
+        composite(&mut base, 3, 2, &[1u8; 2 * 2 * 4], 2, 2, -1, -1);
+        let lit: Vec<usize> = (0..6).filter(|pixel| base[pixel * 4] == 1).collect();
+        assert_eq!(lit, [0]);
+    }
+
+    #[test]
+    fn a_read_that_races_a_paint_is_dropped() {
+        let path = temp("three");
+        let window = Frames::create(&path, bytes_for(1, 1)).unwrap();
+        assert!(window.paint(0, 1, 1, &[1, 2, 3, 4], 4));
+        // A paint under way leaves the counter odd.
+        let counter = window.counter(0);
+        let at = counter.load(Ordering::Relaxed);
+        counter.store(at | 1, Ordering::Relaxed);
+        assert_eq!(window.read(0), None);
+        counter.store(at + 2, Ordering::Relaxed);
+        assert_eq!(window.read(0).map(|(_, _, p)| p), Some(vec![1, 2, 3, 4]));
+        window.remove();
+    }
+}

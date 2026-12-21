@@ -9,15 +9,17 @@
 
 use std::rc::Rc;
 
+use althar_kit::css::Module;
 use althar_kit::primitives::{Button, ButtonVariant, CheckItem, CheckList, Dialog, Problem};
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
-    Window, div, px,
+    AnyElement, App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window,
 };
 use serde::Deserialize;
 
-use crate::sheet::{Then, bulleted};
+use crate::sheet::{self, Then, bulleted};
+
+static STYLES: Module = Module::new("chrome/AbandonTask/AbandonTask.module.css");
 
 /// `width={460}`.
 const WIDTH: f32 = 460.;
@@ -273,7 +275,7 @@ impl RenderOnce for AbandonTask {
             actions
         };
 
-        let mut body = div().flex().flex_col().gap(px(14.));
+        let mut body = sheet::body(&STYLES);
         if !props.abandoned
             && (props.merged.is_some() || props.worktree.is_some() || self.held.is_some())
         {
@@ -294,16 +296,13 @@ impl RenderOnce for AbandonTask {
                 );
             }
             body = body.child(bulleted(
+                &STYLES,
                 (id.clone(), "list"),
-                lines
-                    .into_iter()
-                    .map(|line| div().child(line).into_any_element()),
-                true,
-                cx,
+                lines.into_iter().map(SharedString::from),
             ));
         }
         if !props.changes.is_empty() && !over {
-            body = body.child(
+            body = body.element(
                 CheckList::new((id.clone(), "changes"), items, now)
                     .label(t.changes)
                     .disabled(props.busy)
@@ -314,7 +313,7 @@ impl RenderOnce for AbandonTask {
             );
         }
         if let Some(error) = props.error.clone() {
-            body = body.child(Problem::new((id.clone(), "error"), error));
+            body = body.element(Problem::new((id.clone(), "error"), error));
         }
 
         let mut dialog = Dialog::new(

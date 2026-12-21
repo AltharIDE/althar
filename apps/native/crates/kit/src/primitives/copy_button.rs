@@ -68,6 +68,8 @@ pub struct CopyButtonProps {
     /// Icon only until it has copied; the label is still read out.
     pub ghost: bool,
     pub tone: CopyTone,
+    /// Its button disabled, as the web's `disabled` reaches it through `...rest`.
+    pub disabled: bool,
 }
 
 /// What writes to the clipboard: GPUI's by default; a test or a shell may pass its own, which may refuse.
@@ -131,6 +133,11 @@ impl CopyButton {
 
     pub fn ghost(mut self, ghost: bool) -> CopyButton {
         self.props.ghost = ghost;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> CopyButton {
+        self.props.disabled = disabled;
         self
     }
 
@@ -215,6 +222,7 @@ impl RenderOnce for CopyButton {
         let (write, on_copy) = (self.write, self.on_copy);
         let button = button
             .icon(icon)
+            .disabled(self.props.disabled)
             .tone(match self.props.tone {
                 CopyTone::Default => ActionTone::Default,
                 CopyTone::OnDark => ActionTone::OnDark,

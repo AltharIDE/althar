@@ -52,8 +52,22 @@ how many ran to their end (native), the step it stopped at and why, `called`
 steps it couldn't read (`unread`) and read (`calls`), and presses a person
 couldn't have made (`synthetic`); natively also `unported` where the script
 isn't the whole play and `diverged` (rule 7). Both sides then do what the
-preview's `afterEach` does after every story, with a play or not: animations
-finish, then focus is put down.
+preview's `afterEach` does after every story, with a play or not, when
+Storybook does it: 100 ms after the play's last step (after the story's first
+frame where it has none), then once no finite animation still runs
+(Storybook's `waitForAnimations`, before `afterEach`), focus is put down. What
+a play leaves open that closes without focus (a composer's picks) so shows for
+those 100 ms on both sides. States forced on a story (`parameters.pseudo`, a
+`States` cell) land at the same moment, since storybook-addon-pseudo-states
+rewrites the stylesheets when Storybook says the story is rendered: at the
+frame after 100 ms, or after the animations running then (an open popover's
+entrance) have finished, and what they force eases in from there. Storybook
+puts focus down the moment the last animation it waited for finishes, before
+that animation's own end is heard, so focus an exit gives back as it ends (a
+menu's, to its trigger) is given after and stays: the story rests with the
+trigger focused. (On the web's still capture, which runs in real time, a
+machine slow enough to end the exit before Storybook looks leaves it not
+focused: a case that differs there differs by that.)
 
 `root` is the union of the border boxes of the story's top-level elements (on
 the web, inside the preview's own `.ch-root` wrapper). The web side also
@@ -136,8 +150,12 @@ and link are on its line, while a chip, a field, a flex item or anything
 inline-block is a block of its own. Its text is as painted: after
 `text-transform`, cut with "…" where `text-overflow` or a line clamp cuts it,
 with a field's value or placeholder and generated content (`::before`,
-`::after`) among it. Its box runs from its first printed character to its last
-(to its "…" where cut) and isn't clipped; its `color` is its first run's.
+`::after`) among it. A field's value that wraps is a line for each of its
+lines, as any text is, and one painted in a transparent colour (a composer's,
+over its own painted copy) is left out, as transparent text is. Its box runs
+from its first printed character to its last (to its "…" where cut) and isn't
+clipped; its `color` is its first run's, and in SVG the `fill` it is painted
+with.
 
 ### `shot.png`
 
@@ -211,7 +229,8 @@ and sample.
 `margin-top`, `left`, `top`) or colours change as an animation, a transition
 or a script moved them: a label that grows because its words changed hasn't
 moved. What only moves with something around it (a menu's items as the menu
-grows) isn't listed. A thing is named by `index` where it is the element of a
+grows) isn't listed, nor what the layout only puts elsewhere (a composer under
+a panel that opens above it): its own style never changed. A thing is named by `index` where it is the element of a
 node in `nodes`, and by `part` otherwise: its `data-part`, its test id, or its
 CSS module class as the kit wrote it (`indicator`, `Segmented.module.css`'s
 `.indicator`); with none of those, its role or tag under the nearest named
@@ -244,7 +263,19 @@ sample, and each sample reads what the kit records of the frame
 painted at, and the same of each part that moves without a role, which the
 kit names as the web does with `.part("indicator")` (`ObservePart`). A node
 is listed where it moves by itself, not only as its parent's move and scale
-carry it, and where it settles is where it was last drawn. It doesn't write
+carry it or as something that grew before it pushed it along (the rows under a
+fold that opens), and where it settles is where it was last drawn. A node whose
+box changed in one frame alone, or jumped with no box between, was laid out anew,
+not moved (the list a play's press makes narrower), as the web lists a size only
+where something eased it. So is any thing the layout only puts elsewhere at once,
+its size kept (a composer under a panel that opens above it), one laid out
+otherwise for a frame inside what carries it (a popup's rows in its first frame,
+before it is placed), and one whose colours change at once (a box ticked): a
+transition takes a colour through the colours between, frame after frame. An element the kit's CSS engine draws is sampled as the
+element it is, whatever its name becomes as its classes change (a step's bar,
+`now i` then `done i`), its pseudo-element with it; and a loop that moves says its
+own move from where its round starts (`Looped::shift`), where the web has it
+settle. It doesn't write
 `color`, `background` or `rotate` yet, and a node gone by the end, which the
 web names by its part, is left out unless the kit names it.
 
@@ -294,7 +325,9 @@ A case passes when:
 6. **The motion matches:** the same samples, and at each the same things
    drawn; opacity within 0.02, and each other value (`dx`, `dy`, `scale`, the
    box's width and height, `rotate`) within 1% of its range over the web's
-   samples of that thing, or 0.02 px, 0.001 and 0.1° where that is less; the
+   samples of that thing, or 0.02 px, 0.001 and 0.1° where that is less (the
+   size a thing settles at may be 0.25 px off, as two text engines add up a
+   line's widths a little apart, and its way there is compared from it); the
    same colours; and where the web passes the value a thing settles at (a
    spring's half-percent overshoot), native passes it too, on the same side.
 7. **The play ran through**, where the story has one: `case.json`'s `play`
@@ -330,7 +363,9 @@ their difference.
 # that moves is opened a second time on the motion clock for its motion.json (--no-motion leaves that out).
 bun apps/native/conformance/web/capture.ts --stories 'primitives-*' --themes light,dark --scales 1
 
-# The native side (--variants none,reduced adds reduced motion, the only variant it draws yet)
+# The native side (--variants none,reduced adds reduced motion, the only variant it draws yet). Its data
+# (crates/gallery/data: `bun run stories`, `bun run plays`) is generated first. A target dir serves one checkout:
+# Cargo takes another worktree's artifacts there for this one's, so a second checkout builds into its own.
 CARGO_TARGET_DIR=/home/user/native-target cargo run --release -p althar-gallery -- \
   capture --stories 'primitives-*' --themes light,dark --scales 1 --out apps/native/conformance/out/native
 

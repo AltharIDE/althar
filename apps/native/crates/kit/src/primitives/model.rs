@@ -2,18 +2,16 @@
 //! words ([`ModelList`]); and text that names models by id, each drawn as its mark and name ([`WithModels`]).
 
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    App, ElementId, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
     css::{El, Module, el},
     foundations::{Brand, BrandMark},
     primitives::{Tooltip, VisuallyHidden},
     text::inline::Inline,
-    theme::colour,
 };
 
 /// A model as the consumer knows it, resolved from whatever runtime offers it.
@@ -39,6 +37,8 @@ pub struct ModelInfo {
     pub efforts: Vec<SharedString>,
 }
 
+static STYLES: Module = Module::new("primitives/Model/Model.module.css");
+
 /// A model: its mark and its name, and how it is reached on hover.
 #[derive(IntoElement)]
 pub struct Model {
@@ -47,6 +47,8 @@ pub struct Model {
     short: bool,
     strong: bool,
     inherits: bool,
+    /// A class of the consumer's module, as `className` gives one.
+    class: Option<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -58,6 +60,7 @@ impl Model {
             short: false,
             strong: false,
             inherits: false,
+            class: None,
             style: StyleRefinement::default(),
         }
     }
@@ -80,6 +83,56 @@ impl Model {
         self.strong = strong;
         self
     }
+
+    /// A class of the consumer's module, which its selectors read as the web's `className` (`.name > span`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Model {
+        self.class = Some((module, class));
+        self
+    }
+
+    /// The model as an element of the consumer's tree, so its selectors reach it: `<span class="model …">`, in a
+    /// tooltip saying how it is reached where it says.
+    pub fn el(self) -> El {
+        let model = self.model;
+        let mut label = el(&STYLES, "model")
+            .tag("span")
+            .when(self.strong, |label| label.class(&STYLES, "strong"))
+            .when(self.inherits, |label| label.style("color", "inherit"))
+            .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            label = label.class(module, class);
+        }
+        let label = label
+            .when_some(model.mark, |label, mark| {
+                label.child(El::new().tag("svg").styling(BrandMark::new(mark)))
+            })
+            .child(el(&STYLES, "name").tag("span").text(if self.short {
+                model.short.clone()
+            } else {
+                model.name.clone()
+            }))
+            .when_some(
+                model.route.clone().filter(|_| !self.short),
+                |label, route| label.child(el(&STYLES, "route").tag("span").text(route)),
+            )
+            .when_some(model.via.clone(), |label, via| {
+                label.element(VisuallyHidden::new(format!(", {via}")))
+            });
+        match model.via.clone() {
+            None => label,
+            Some(via) => {
+                let tip: SharedString = match self.short {
+                    true => format!("{}, {via}", model.name).into(),
+                    false => via,
+                };
+                El::new().style("display", "contents").element(Tooltip::new(
+                    self.id,
+                    label.into_any_element(),
+                    tip,
+                ))
+            }
+        }
+    }
 }
 
 impl Styled for Model {
@@ -89,58 +142,8 @@ impl Styled for Model {
 }
 
 impl RenderOnce for Model {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let model = self.model;
-        // Baseline-aligned, so the name sits on the line of the text around it; the mark centres on the name.
-        let mut label = div()
-            .flex()
-            .items_baseline()
-            .gap(px(if self.strong { 6. } else { 5. }))
-            .text_size(px(11.5))
-            .when(!self.inherits, |label| {
-                label.text_color(colour(if self.strong { theme.t_1 } else { theme.t_2 }))
-            })
-            .whitespace_nowrap()
-            .when(self.strong, |label| {
-                label.font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            })
-            .when_some(model.mark, |label, mark| {
-                label.child(BrandMark::new(mark).self_center())
-            })
-            .child(
-                div()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(if self.short {
-                        model.short.clone()
-                    } else {
-                        model.name.clone()
-                    }),
-            )
-            .when_some(
-                model.route.clone().filter(|_| !self.short),
-                |label, route| {
-                    label.child(div().flex_none().text_color(colour(theme.t_3)).child(route))
-                },
-            )
-            .when_some(model.via.clone(), |label, via| {
-                label
-                    .relative()
-                    .child(VisuallyHidden::new(format!(", {via}")))
-            });
-        label.style().refine(&self.style);
-        match model.via.clone() {
-            None => label.into_any_element(),
-            Some(via) => {
-                let tip: SharedString = match self.short {
-                    true => format!("{}, {via}", model.name).into(),
-                    false => via,
-                };
-                Tooltip::new(self.id, label.into_any_element(), tip).into_any_element()
-            }
-        }
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.el()
     }
 }
 
@@ -194,73 +197,78 @@ impl ModelList {
     }
 }
 
+/// One part of a list of models in words: a model's chip, or the words that join it to the next.
+pub enum ModelListPart {
+    Model(Box<Model>),
+    Words(SharedString),
+}
+
 impl ModelList {
-    /// Each model once, by id.
-    fn once(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    /// Its parts in order, each model once, by id: for a consumer whose own line they join, as the web's `<span>` of
+    /// them does in its paragraph (`Led by A · reviewed by B and C`). Empty where it has no model.
+    pub fn parts(self) -> Vec<ModelListPart> {
         let mut once: Vec<ModelInfo> = Vec::new();
-        for model in models {
+        for model in self.models {
             if !once.iter().any(|other| other.id == model.id) {
                 once.push(model);
             }
         }
-        once
+        if once.is_empty() {
+            return Vec::new();
+        }
+        let joins = joins(once.len());
+        let mut parts = Vec::new();
+        for (index, model) in once.into_iter().enumerate() {
+            if !joins[index].is_empty() {
+                parts.push(ModelListPart::Words(joins[index].clone().into()));
+            }
+            parts.push(ModelListPart::Model(Box::new(
+                Model::new((self.id.clone(), format!("{index}")), model)
+                    .short(self.short)
+                    .strong(self.strong)
+                    .inherits(self.inherits),
+            )));
+        }
+        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
+            parts.push(ModelListPart::Words(last.clone().into()));
+        }
+        parts
     }
 
     /// The list as a span of its caller's line, as the web's is: its words are the line's words, and each model
     /// is a box in the line, in a span of the caller's class, in that span's colour and weight
     /// ([`Model::inherits`]). The line breaks around a model as around a word.
     pub fn among(self, module: &'static Module, class: &'static str) -> El {
-        let once = ModelList::once(self.models);
-        let mut span = El::new().tag("span");
-        if once.is_empty() {
-            return span;
-        }
-        let joins = joins(once.len());
-        for (index, model) in once.into_iter().enumerate() {
-            if !joins[index].is_empty() {
-                span = span.text(joins[index].clone());
-            }
-            span = span.child(
-                el(module, class).tag("span").inline(
-                    Model::new((self.id.clone(), format!("{index}")), model)
-                        .short(self.short)
-                        .strong(self.strong)
-                        .inherits(true),
-                ),
-            );
-        }
-        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
-            span = span.text(last.clone());
-        }
-        span
+        self.inherits(true)
+            .parts()
+            .into_iter()
+            .fold(El::new().tag("span"), |span, part| match part {
+                ModelListPart::Words(words) => span.text(words),
+                ModelListPart::Model(model) => {
+                    span.child(el(module, class).tag("span").inline(*model))
+                }
+            })
+    }
+
+    /// Its words and chips at the end of `line`, a line of other words: a list among words wraps with them, as the
+    /// web's `<span>` of them does in the line it is in: a chip is a box in the line, on the words' baseline, and
+    /// the line breaks around it as it does around a word. Nothing where there are no models.
+    pub fn join(self, line: Inline) -> Inline {
+        self.parts()
+            .into_iter()
+            .fold(line, |line, part| match part {
+                ModelListPart::Words(words) => line.text(words),
+                ModelListPart::Model(model) => line.atom(*model),
+            })
     }
 }
 
 impl RenderOnce for ModelList {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let once = ModelList::once(self.models);
-        if once.is_empty() {
+        if self.models.is_empty() {
             return div().into_any_element();
         }
-        let joins = joins(once.len());
-        // Words and chips in one run of lines, as the web's span of them: a chip is a box in the line, on the
-        // words' baseline, and the line breaks around it as it does around a word.
-        let mut inline = Inline::new();
-        for (index, model) in once.into_iter().enumerate() {
-            if !joins[index].is_empty() {
-                inline = inline.text(joins[index].clone());
-            }
-            inline = inline.atom(
-                Model::new((self.id.clone(), format!("{index}")), model)
-                    .short(self.short)
-                    .strong(self.strong)
-                    .inherits(self.inherits),
-            );
-        }
-        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
-            inline = inline.text(last.clone());
-        }
-        inline.into_any_element()
+        self.join(Inline::new()).into_any_element()
     }
 }
 
@@ -336,13 +344,32 @@ impl RenderOnce for WithModels {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelInfo, joins, split_by_models};
+    use super::{ModelInfo, ModelList, ModelListPart, joins, split_by_models};
 
     #[test]
     fn a_list_is_joined_as_the_words_join_one() {
         assert_eq!(joins(1), ["", ""]);
         assert_eq!(joins(2), ["", " and ", ""]);
         assert_eq!(joins(3), ["", ", ", " and ", ""]);
+    }
+
+    #[test]
+    fn a_list_gives_its_parts_each_model_once_with_the_words_between() {
+        let model = |id: &str| ModelInfo {
+            id: id.to_owned().into(),
+            ..ModelInfo::default()
+        };
+        let list = ModelList::new("list", vec![model("a"), model("b"), model("a")]);
+        let parts: Vec<String> = list
+            .parts()
+            .iter()
+            .map(|part| match part {
+                ModelListPart::Words(words) => words.to_string(),
+                ModelListPart::Model(_) => "[model]".to_owned(),
+            })
+            .collect();
+        assert_eq!(parts, ["[model]", " and ", "[model]"]);
+        assert!(ModelList::new("none", Vec::new()).parts().is_empty());
     }
 
     #[test]
