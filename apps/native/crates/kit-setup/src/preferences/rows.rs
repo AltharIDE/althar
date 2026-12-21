@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{El, el},
+    css::{El, Module, el},
     primitives::{Heading, HeadingLevel, Switch},
 };
 use althar_words::words;
@@ -23,7 +23,9 @@ use crate::{
 /// given.
 #[derive(IntoElement)]
 pub struct SettingList {
-    children: Vec<AnyElement>,
+    children: Vec<Kid>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -38,14 +40,68 @@ impl SettingList {
     pub fn new() -> SettingList {
         SettingList {
             children: Vec::new(),
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
 }
 
+impl SettingList {
+    /// Adds a setting that is several rows, each a row of this list ([`SettingRows`]).
+    pub fn rows(mut self, rows: impl SettingRows) -> SettingList {
+        self.children.push(Kid::Rows(Box::new(rows)));
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.panel}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SettingList {
+        self.classes.push((module, class));
+        self
+    }
+
+    /// [`SettingList::rows`], of rows already boxed.
+    pub fn rows_boxed(mut self, rows: Box<dyn SettingRows>) -> SettingList {
+        self.children.push(Kid::Rows(rows));
+        self
+    }
+}
+
 impl ParentElement for SettingList {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+        self.children.extend(elements.into_iter().map(Kid::One));
+    }
+}
+
+/// A setting the web renders as a fragment: one row or several, each a child of the list or the section it is put
+/// in, so the rules between rows fall between them. Which rows it is depends on where it is drawn: on a settings
+/// page (`page`), or in a frame of another's.
+pub trait SettingRows: 'static {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El>;
+}
+
+/// What a list or a section holds: an element, or a setting's rows, made as it is drawn.
+pub(crate) enum Kid {
+    One(AnyElement),
+    Rows(Box<dyn SettingRows>),
+}
+
+impl Kid {
+    /// Puts each kid in `el`, in order: a setting's rows as elements of its tree, so the rules between two rows
+    /// (`.row + .row`) see both; anything else as it is.
+    pub(crate) fn into(
+        kids: Vec<Kid>,
+        mut el: El,
+        page: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        for kid in kids {
+            el = match kid {
+                Kid::One(one) => el.element(one),
+                Kid::Rows(rows) => el.children(rows.rows(page, window, cx)),
+            };
+        }
+        el
     }
 }
 
@@ -56,16 +112,17 @@ impl Styled for SettingList {
 }
 
 impl RenderOnce for SettingList {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut list = match in_settings_page() {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let page = in_settings_page();
+        let mut list = match page {
             true => el(&PARTS, "rows"),
             false => el(&STYLES, "list"),
         }
         .refine(&self.style);
-        for child in self.children {
-            list = list.element(child);
+        for (module, class) in self.classes {
+            list = list.class(module, class);
         }
-        list
+        Kid::into(self.children, list, page, window, cx)
     }
 }
 
@@ -80,11 +137,31 @@ pub struct SettingGroup {
     action: Option<AnyElement>,
     /// The name's rank in the page's outline: one under the page's own.
     heading_level: HeadingLevel,
-    children: Vec<AnyElement>,
+    children: Vec<Kid>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
 impl SettingGroup {
+    /// Adds a setting that is several rows, each a child of this section ([`SettingRows`]).
+    pub fn rows(mut self, rows: impl SettingRows) -> SettingGroup {
+        self.children.push(Kid::Rows(Box::new(rows)));
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.group}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SettingGroup {
+        self.classes.push((module, class));
+        self
+    }
+
+    /// [`SettingGroup::rows`], of rows already boxed.
+    pub fn rows_boxed(mut self, rows: Box<dyn SettingRows>) -> SettingGroup {
+        self.children.push(Kid::Rows(rows));
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> SettingGroup {
         SettingGroup {
             id: id.into(),
@@ -93,6 +170,7 @@ impl SettingGroup {
             action: None,
             heading_level: HeadingLevel::H2,
             children: Vec::new(),
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -115,7 +193,7 @@ impl SettingGroup {
 
 impl ParentElement for SettingGroup {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+        self.children.extend(elements.into_iter().map(Kid::One));
     }
 }
 
@@ -126,9 +204,18 @@ impl Styled for SettingGroup {
 }
 
 impl RenderOnce for SettingGroup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
         let page = in_settings_page();
+        let children = self.children;
+        let classes = self.classes;
+        let classed = move |section: El| {
+            classes
+                .into_iter()
+                .fold(section, |section, (module, class)| {
+                    section.class(module, class)
+                })
+        };
         // A region named by its heading (`aria-labelledby`).
         let host = div()
             .id(id.clone())
@@ -141,11 +228,8 @@ impl RenderOnce for SettingGroup {
         );
         if page {
             let about = words().kit.setup.setting_group.about(&self.title);
-            let mut body = el(&PARTS, "sectionBody");
-            for child in self.children {
-                body = body.element(child);
-            }
-            return el(&PARTS, "section")
+            let body = Kid::into(children, el(&PARTS, "sectionBody"), page, window, cx);
+            return classed(el(&PARTS, "section"))
                 .tag("section")
                 .on(host)
                 .observed()
@@ -170,7 +254,7 @@ impl RenderOnce for SettingGroup {
                 )
                 .child(body);
         }
-        let mut group = el(&STYLES, "group")
+        let group = classed(el(&STYLES, "group"))
             .tag("section")
             .on(host)
             .observed()
@@ -188,10 +272,7 @@ impl RenderOnce for SettingGroup {
                         head.child(el(&STYLES, "groupAction").element(action))
                     }),
             );
-        for child in self.children {
-            group = group.element(child);
-        }
-        group
+        Kid::into(children, group, page, window, cx)
     }
 }
 
@@ -224,6 +305,12 @@ pub struct SettingRow {
     control: Control,
     /// Under the row, across it: what the row opens, such as a row that depends on it.
     under: Option<AnyElement>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
+    /// What its note says, where the note isn't plain words: what describes the control.
+    described: Option<SharedString>,
+    /// What stands after the control, in its place: a link beside a button.
+    beside: Vec<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -244,6 +331,9 @@ impl SettingRow {
             indent: false,
             control: Box::new(control),
             under: None,
+            classes: Vec::new(),
+            described: None,
+            beside: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -268,6 +358,26 @@ impl SettingRow {
         self
     }
 
+    /// What the note says, where it isn't plain words (a problem, a line with a link): the control's description, as
+    /// the web's `aria-describedby` reads the note's text.
+    pub fn described(mut self, words: impl Into<SharedString>) -> SettingRow {
+        self.described = Some(words.into());
+        self
+    }
+
+    /// Something more at the row's end, after its control and beside it, as the web's control is a fragment of two:
+    /// a link beside a button.
+    pub fn beside(mut self, element: impl IntoElement) -> SettingRow {
+        self.beside.push(element.into_any_element());
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.compact}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SettingRow {
+        self.classes.push((module, class));
+        self
+    }
+
     pub fn indent(mut self, indent: bool) -> SettingRow {
         self.indent = indent;
         self
@@ -285,11 +395,19 @@ impl Styled for SettingRow {
     }
 }
 
-impl RenderOnce for SettingRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl SettingRow {
+    /// The row as an element of the tree it is put in: on a settings page (`page`), or in a frame of another's.
+    pub fn into_el(self, page: bool, window: &mut Window, cx: &mut App) -> El {
         let id = self.id;
         let title = self.title;
-        if in_settings_page() {
+        let classes = self.classes;
+        let classed = move |mut row: El| {
+            for (module, class) in classes {
+                row = row.class(module, class);
+            }
+            row
+        };
+        if page {
             // A note that is words is cut; what isn't plain text is kept as the line.
             let (line, rest) = match self.note {
                 Some(Said::Words(note)) => {
@@ -302,13 +420,16 @@ impl RenderOnce for SettingRow {
             let tip = self.more.or(rest);
             let ids = RowIds {
                 labelled_by: title.clone(),
-                described_by: line
-                    .as_ref()
-                    .map(|line| line.words().cloned().unwrap_or_default()),
+                described_by: line.as_ref().map(|line| {
+                    line.words()
+                        .cloned()
+                        .or(self.described.clone())
+                        .unwrap_or_default()
+                }),
             };
             let about = words().kit.setup.setting_row.more_about(&title);
             let control = (self.control)(ids, window, cx);
-            return el(&PARTS, "row")
+            return classed(el(&PARTS, "row"))
                 .when(self.indent, |row| row.attr("data-indent", "true"))
                 .id(id.clone())
                 .refine(&self.style)
@@ -336,22 +457,28 @@ impl RenderOnce for SettingRow {
                             words.child(line.into(el(&PARTS, "rowLine").tag("span")))
                         }),
                 )
-                .child(el(&PARTS, "rowControl").element(control))
+                .child(
+                    self.beside
+                        .into_iter()
+                        .fold(el(&PARTS, "rowControl").element(control), El::element),
+                )
                 .when_some(self.under, |row, under| {
                     row.child(el(&PARTS, "rowUnder").element(under))
                 });
         }
         let ids = RowIds {
             labelled_by: title.clone(),
-            described_by: self
-                .note
-                .as_ref()
-                .map(|note| note.words().cloned().unwrap_or_default()),
+            described_by: self.note.as_ref().map(|note| {
+                note.words()
+                    .cloned()
+                    .or(self.described.clone())
+                    .unwrap_or_default()
+            }),
         };
         let control = (self.control)(ids, window, cx);
         let as_is = self.glyph.is_none();
         let picture = self.glyph.or(self.mark);
-        el(&STYLES, "row")
+        classed(el(&STYLES, "row"))
             .when(self.indent, |row| row.class(&STYLES, "indent"))
             .when(picture.is_some(), |row| row.class(&STYLES, "withGlyph"))
             .id(id)
@@ -372,10 +499,25 @@ impl RenderOnce for SettingRow {
                         words.child(note.into(el(&STYLES, "note").tag("span")))
                     }),
             )
-            .child(el(&STYLES, "control").tag("span").element(control))
+            .child(self.beside.into_iter().fold(
+                el(&STYLES, "control").tag("span").element(control),
+                El::element,
+            ))
             .when_some(self.under, |row, under| {
                 row.child(el(&STYLES, "under").element(under))
             })
+    }
+}
+
+impl RenderOnce for SettingRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(in_settings_page(), window, cx)
+    }
+}
+
+impl SettingRows for SettingRow {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
+        vec![self.into_el(page, window, cx)]
     }
 }
 
@@ -438,6 +580,11 @@ impl SettingSwitch {
         self
     }
 
+    pub fn described(mut self, words: impl Into<SharedString>) -> SettingSwitch {
+        self.row = self.row.described(words);
+        self
+    }
+
     pub fn more(mut self, more: impl Into<Said>) -> SettingSwitch {
         self.row = self.row.more(more);
         self
@@ -467,5 +614,18 @@ impl SettingSwitch {
 impl RenderOnce for SettingSwitch {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         self.row
+    }
+}
+
+impl SettingRows for SettingSwitch {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
+        vec![self.row.into_el(page, window, cx)]
+    }
+}
+
+impl SettingSwitch {
+    /// The switch's row ([`SettingRow::into_el`]).
+    pub fn into_el(self, page: bool, window: &mut Window, cx: &mut App) -> El {
+        self.row.into_el(page, window, cx)
     }
 }

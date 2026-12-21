@@ -20,7 +20,12 @@ serde_json.workspace = true
 althar-kit = { path = "../kit", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 
+# Each porting group's modules while they are first written (crates/kit/PORTING.md, "Rules"): its switch comes off
+# once its modules compile and pass clippy.
 [features]
+wip-setup-a = []
+wip-setup-b = []
+wip-setup-m = []
 # A module still being written, behind its porter's own switch, so the crate everyone else builds keeps compiling
 # (crates/kit/PORTING.md, "Rules").
 wip-a = []

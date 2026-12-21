@@ -46,6 +46,15 @@ pub fn register(registry: &mut Registry) {
         "SettingNote",
         setting_note,
     );
+    // `<InSettingsPage.Provider value>`: what it holds is on a settings page.
+    registry.component(
+        "src/setup/SettingParts/inSettingsPage.ts",
+        "InSettingsPage",
+        |props, _, _| {
+            althar_kit_setup::InSettingsPage::provide(div().children(props.children()))
+                .into_any_element()
+        },
+    );
     registry.local(ITEM_STORIES, "Repositories", repositories);
     registry.local(ITEM_STORIES, "Folding", folding);
 }
