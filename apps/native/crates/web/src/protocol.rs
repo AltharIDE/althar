@@ -142,6 +142,16 @@ pub enum ToHelper {
         #[serde(default)]
         modifiers: u32,
     },
+    /// What an input method is composing, not yet committed, with what of it is selected (UTF-16 offsets into it);
+    /// empty ends the composition with nothing.
+    Compose {
+        page: PageId,
+        text: String,
+        #[serde(default)]
+        from: u32,
+        #[serde(default)]
+        to: u32,
+    },
     /// Text an input method committed.
     Text {
         page: PageId,
@@ -240,6 +250,14 @@ pub enum FromHelper {
         page: PageId,
         url: String,
         why: String,
+    },
+    /// Where a composition's characters are on the page, in points, for the input method's candidate window.
+    Caret {
+        page: PageId,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
     },
     Closed {
         page: PageId,
