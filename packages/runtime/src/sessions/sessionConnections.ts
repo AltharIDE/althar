@@ -158,6 +158,21 @@ class ProgramArriving extends Data.TaggedError('ProgramArriving')<{ readonly che
 /** A start whose agent doesn't list its model just now, where it listed it lately: asked again a while (`connectSession`). */
 class ModelMissing extends Data.TaggedError('ModelMissing')<{}> {}
 
+/** A start its thread's stop called off as it went, whatever it was waiting on: its worker's folder opening and setup too. */
+class StartCalledOff extends Data.TaggedError('StartCalledOff')<{}> {}
+
+/** What a start cut short by a stop says: no agent starts, and nothing is said as a start that failed. */
+const STOPPED_STARTING = 'Stopped before it started.'
+export const stoppedStart = (agentId: string, reason = STOPPED_STARTING) =>
+  new SessionFailed({ agentId, reason, summary: reason, stopped: true })
+
+/** A start its thread's stop calls off (`startCall`): done as it stops, whether its thread was stopped since it was asked for. */
+interface StartCall {
+  readonly calledOff: Deferred.Deferred<void>
+  readonly stopped: () => boolean
+  readonly done: () => void
+}
+
 /**
  * How long a start asks its agent again for a model it listed lately and doesn't list now, and how often. An agent's list
  * can come back short for a while: Codex, whose list from OpenAI briefly left out GPT-6.2 Sol and GPT-6.1 Terra, keeps what it
@@ -245,6 +260,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
 
   /** Starts waiting for their agent to list their model again, by thread: a stop calls each off (`callOffWaits`). */
   const modelWaits = new Map<string, Set<Deferred.Deferred<void>>>()
+  /**
+   * Starts under way, by thread, however far they got: a stop calls each off at once (`callOffWaits`), without the thread's
+   * lock the start holds, so a stop never waits on what a start waits on, as a worker's setup that runs for minutes.
+   */
+  const startCalls = new Map<string, Set<Deferred.Deferred<void>>>()
+  /**
+   * Threads whose start holds their lock now, past finding nothing running there (`startCall` with `holding`): their stop
+   * answers without waiting for the lock, and the start stops what it started itself (`activate`).
+   */
+  const holding = new Set<string>()
 
   /**
    * Whether a start failed because the agent doesn't offer the step's model while its account's usage reads as needing its
@@ -440,6 +465,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
      * again for, which a model still missing says.
      */
     again?: { readonly name: string; readonly last?: Duration.Duration },
+    /** Done as its thread's stop calls the start off (`startCalls`): what it is waiting on then is let go, and it fails. */
+    calledOff?: Deferred.Deferred<void>,
   ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -833,20 +860,23 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
               }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(refuse))
               const directory = relative(copy.worktree, agentCwd).split(sep).join('/')
-              remote = yield* platform.openReviewer({
-                workerId: selectedWorker,
-                projectId: thread.projectId,
-                folderId: opening.folderId,
-                providerId: definition.id,
-                worktree: lead.worktree,
-                toolPort: toolServer.port,
-                copy: copy.worktree,
-                directory,
-                ...(opening.setup === undefined ? {} : { setup: opening.setup }),
-                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
-                ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
-                ...(assets.length === 0 ? {} : { skills: assets }),
-              })
+              remote = yield* platform
+                .openReviewer({
+                  workerId: selectedWorker,
+                  projectId: thread.projectId,
+                  folderId: opening.folderId,
+                  providerId: definition.id,
+                  worktree: lead.worktree,
+                  toolPort: toolServer.port,
+                  copy: copy.worktree,
+                  directory,
+                  ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                  ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
+                  ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
+                  ...(assets.length === 0 ? {} : { skills: assets }),
+                  setupBegins: opening.begins,
+                })
+                .pipe(Effect.onError(() => opening.unfinished))
               if (remote.joined !== true) yield* opening.record(remote)
               workspaceWorktree = copy.worktree
               agentCwd = posix.join(remote.path, directory)
@@ -875,18 +905,22 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
               }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(refuse))
               const { root } = opening
-              remote = yield* platform.open({
-                workerId: selectedWorker,
-                projectId: thread.projectId,
-                folderId: opening.folderId,
-                providerId: definition.id,
-                worktree: thread.worktree,
-                toolPort: toolServer.port,
-                ...(opening.setup === undefined ? {} : { setup: opening.setup }),
-                ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
-                ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
-                ...(assets.length === 0 ? {} : { skills: assets }),
-              })
+              remote = yield* platform
+                .open({
+                  workerId: selectedWorker,
+                  projectId: thread.projectId,
+                  folderId: opening.folderId,
+                  providerId: definition.id,
+                  worktree: thread.worktree,
+                  toolPort: toolServer.port,
+                  ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                  ...(opening.teardown === undefined ? {} : { teardown: opening.teardown }),
+                  ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
+                  ...(assets.length === 0 ? {} : { skills: assets }),
+                  // Sent and set up there, its thread and card say so as it goes: an install there can take minutes.
+                  setupBegins: opening.begins,
+                })
+                .pipe(Effect.onError(() => opening.unfinished))
               // Joined a folder open there already, as beside a command the person ran: its setup ran as that opened.
               if (remote.joined !== true) yield* opening.record(remote)
               workspaceWorktree = root
@@ -1004,11 +1038,30 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             }
             return Effect.succeed(result.value)
           }),
+          // A stop as it starts: what it waits on, its worker's folder opening and setup too, is cut short, and it fails here.
+          (starting) =>
+            calledOff === undefined
+              ? starting
+              : Effect.raceFirst(starting, Effect.andThen(Deferred.await(calledOff), Effect.fail(new StartCalledOff()))),
         ),
       )
       if (Exit.isFailure(started)) {
         yield* Scope.close(scope, Exit.void)
         yield* tools.revoke
+        // Called off by its thread's stop: it ends as a start that didn't happen, with nothing said as a failure.
+        if (Option.getOrUndefined(Cause.findErrorOption(started.cause)) instanceof StartCalledOff) {
+          yield* Effect.logInfo('A stop called off an agent’s start').pipe(
+            Effect.annotateLogs({ agent: definition.id, session: sessionId, thread: thread.threadId }),
+          )
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              if (processId !== undefined) yield* change('processes', processId, { state: 'unknown', endedAt: yield* timestamp })
+              const revision = yield* moveSession(sessionId, 'failed', { endedAt: yield* timestamp })
+              yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason: STOPPED_STARTING, stopped: true })
+            }),
+          )
+          return yield* stoppedStart(definition.id)
+        }
         // Its worker taken by another run between looking and asking: no failure to say. The start waits for it again (sessions.ts).
         const taken = Option.getOrUndefined(Cause.findErrorOption(started.cause))
         if (taken instanceof WorkerTaken) {
@@ -1199,10 +1252,57 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     account: Account,
     model: string | undefined,
     effort: string | undefined,
-    /** Whether its thread was stopped since its start was asked for: a wait for its model then ends, starting nothing more. */
-    stopped: () => boolean = () => false,
+    /**
+     * Whether its thread was stopped since its start was asked for: a wait for its model then ends, starting nothing more. Or
+     * its start's call-off, where the start holds one for longer than its connection (`startCall`); else it has one of its own.
+     */
+    stopped: (() => boolean) | StartCall = () => false,
   ) =>
-    connectOnce(thread, sessionId, entry, account, model, effort, true).pipe(
+    typeof stopped !== 'function'
+      ? connecting(thread, sessionId, entry, account, model, effort, stopped.stopped, stopped.calledOff)
+      : Effect.flatMap(startCall(thread.threadId, stopped), ({ calledOff, done }) =>
+          connecting(thread, sessionId, entry, account, model, effort, stopped, calledOff).pipe(Effect.ensuring(Effect.sync(done))),
+        )
+
+  /**
+   * A start on a thread that its stop calls off from now, whatever it is waiting on (`callOffWaits`), until `done`: one stopped
+   * already, at once. One that holds the thread's lock for it (`holds`) is under way for the stop too (`underWay`).
+   */
+  const startCall = (threadId: string, stopped: () => boolean, holds = false) =>
+    Effect.gen(function* () {
+      const calledOff = yield* Deferred.make<void>()
+      const calls = startCalls.get(threadId) ?? new Set()
+      calls.add(calledOff)
+      startCalls.set(threadId, calls)
+      if (holds) holding.add(threadId)
+      if (stopped()) yield* Deferred.succeed(calledOff, undefined)
+      const done = () => {
+        calls.delete(calledOff)
+        if (calls.size === 0 && startCalls.get(threadId) === calls) startCalls.delete(threadId)
+        if (holds) holding.delete(threadId)
+      }
+      return { calledOff, stopped, done } satisfies StartCall
+    })
+  /** What a start waits on, as its brief, cut short as its stop calls it off (`startCall`): it fails as stopped before it started. */
+  const unlessCalledOff =
+    (call: StartCall, agentId: string) =>
+    <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.raceFirst(effect, Effect.andThen(Deferred.await(call.calledOff), stoppedStart(agentId)))
+  /** Whether a start holds the thread's lock now (`startCall`): it stops what it starts itself, should its stop come. */
+  const underWay = (threadId: string) => holding.has(threadId)
+
+  /** A start, its retries included, which its thread's stop calls off as it goes (`calledOff`). */
+  const connecting = (
+    thread: ThreadContext,
+    sessionId: string,
+    entry: AgentEntry,
+    account: Account,
+    model: string | undefined,
+    effort: string | undefined,
+    stopped: () => boolean,
+    calledOff: Deferred.Deferred<void>,
+  ) =>
+    connectOnce(thread, sessionId, entry, account, model, effort, true, undefined, calledOff).pipe(
       Effect.catchTag('ProgramArriving', ({ check }) =>
         Effect.gen(function* () {
           // Its first use: its own program, where Althar downloads it, brought now, before it starts. One already on its
@@ -1211,7 +1311,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             yield* Effect.logInfo('Downloading the agent’s own program, at its first use').pipe(
               Effect.annotateLogs({ agent: entry.definition.id, session: sessionId }),
             )
-            const brought = yield* Effect.exit(install(entry.definition))
+            // A stop doesn't wait for the download: what it fetched so far is cleared away, and the try below is called off.
+            const brought = yield* Effect.exit(
+              Effect.raceFirst(install(entry.definition), Effect.andThen(Deferred.await(calledOff), Effect.succeed(false))),
+            )
             if (brought._tag === 'Failure')
               yield* Effect.logWarning('The agent’s own program couldn’t be downloaded', brought.cause).pipe(
                 Effect.annotateLogs({ agent: entry.definition.id, session: sessionId }),
@@ -1219,7 +1322,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             else if (brought.value) {
               // Brought: started again at once, a launch of its own, which names the copy just kept.
               yield* refreshAgent(entry.definition.id)
-              return yield* connectOnce(thread, sessionId, entry, account, model, effort, false).pipe(
+              return yield* connectOnce(thread, sessionId, entry, account, model, effort, false, undefined, calledOff).pipe(
                 Effect.catchTags({ StartAgain: (again) => Effect.die(again), ProgramArriving: (again) => Effect.die(again) }),
               )
             }
@@ -1230,8 +1333,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           )
           // Looked for again every so often, for a bounded while; then started either way, and said as it stands.
           const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))
-          for (let tried = 0; tried < tries && check() !== undefined; tried++) yield* Effect.sleep(every)
-          return yield* connectOnce(thread, sessionId, entry, account, model, effort, false).pipe(
+          for (let tried = 0; tried < tries && check() !== undefined && !(yield* Deferred.isDone(calledOff)); tried++)
+            yield* Effect.raceFirst(Effect.sleep(every), Deferred.await(calledOff))
+          return yield* connectOnce(thread, sessionId, entry, account, model, effort, false, undefined, calledOff).pipe(
             Effect.catchTags({ StartAgain: (again) => Effect.die(again), ProgramArriving: (again) => Effect.die(again) }),
           )
         }),
@@ -1242,12 +1346,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, thread: thread.threadId }),
           )
           yield* refreshAgent(entry.definition.id)
-          return yield* connectOnce(thread, sessionId, entry, account, model, effort, false).pipe(
+          return yield* connectOnce(thread, sessionId, entry, account, model, effort, false, undefined, calledOff).pipe(
             Effect.catchTags({ StartAgain: (again) => Effect.die(again), ProgramArriving: (again) => Effect.die(again) }),
           )
         }),
       ),
-      Effect.catchTag('ModelMissing', () => modelReturns(thread, sessionId, entry, account, model, effort, stopped)),
+      Effect.catchTag('ModelMissing', () => modelReturns(thread, sessionId, entry, account, model, effort, stopped, calledOff)),
     )
 
   /**
@@ -1265,6 +1369,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     model: string | undefined,
     effort: string | undefined,
     stopped: () => boolean,
+    /** Its start's call-off (`startCalls`): a try under way is cut short by it as a first start is. */
+    startCalledOff?: Deferred.Deferred<void>,
   ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -1288,7 +1394,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))
       // Its last try says how long it was asked again for, and can't find it missing again: it fails, as any start does.
       const once = (last: boolean) =>
-        connectOnce(thread, sessionId, entry, account, model, effort, false, last ? { name, last: within } : { name }).pipe(
+        connectOnce(thread, sessionId, entry, account, model, effort, false, last ? { name, last: within } : { name }, startCalledOff).pipe(
           Effect.map(Option.some),
           Effect.catchTags({
             StartAgain: (one) => Effect.die(one),
@@ -1307,7 +1413,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
             yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason: stoppedWords, stopped: true })
           }),
         )
-        return yield* new SessionFailed({ agentId: entry.definition.id, reason: stoppedWords, summary: stoppedWords })
+        return yield* stoppedStart(entry.definition.id, stoppedWords)
       })
       // Called off by a stop at any point: one counted before the wait was registered is read from `stopped`, one after wakes it.
       const off = Effect.map(Deferred.isDone(calledOff), (done) => done || stopped())
@@ -1317,7 +1423,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           yield* refreshAgent(entry.definition.id)
           yield* Effect.raceFirst(Effect.sleep(every), Deferred.await(calledOff))
           if (yield* off) return yield* halt
-          const started = yield* once(tried >= tries)
+          // Cut short by a stop, the try says the wait was stopped, as one stopped between tries does.
+          const started = yield* once(tried >= tries).pipe(
+            Effect.catchTag('SessionFailed', (failed) => Effect.flatMap(off, (stopped) => (stopped ? halt : Effect.fail(failed)))),
+          )
           if (Option.isNone(started)) continue
           // Stopped while that try started: it never takes the thread.
           if (yield* off) {
@@ -1336,10 +1445,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       )
     })
 
-  /** Calls off every start on the thread waiting for its agent to list its model again; whether there was one. */
+  /** Calls off every start under way on the thread, one waiting for its agent to list its model again too; whether there was one. */
   const callOffWaits = (threadId: string) =>
     Effect.gen(function* () {
-      const waits = [...(modelWaits.get(threadId) ?? [])]
+      const waits = [...(modelWaits.get(threadId) ?? []), ...(startCalls.get(threadId) ?? [])]
       for (const one of waits) yield* Deferred.succeed(one, undefined)
       return waits.length > 0
     })
@@ -1394,9 +1503,21 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
    * `adopt` is told of the session as it takes the thread, before anything else can reach it: a switch gives it the lead the
    * person picked while it started, so its first turn runs on that.
    */
-  const activate = (connected: Connected, brief: Brief, blockedInputs?: ReadonlySet<string>, adopt?: (running: Running) => void) => {
+  /**
+   * `call` is its start's (`startCall`): stopped before it is recorded as active, it never takes the thread; after, it is
+   * stopped here before its first turn is woken. Not stopped, its stop is no longer the start's from here, in the same step.
+   */
+  const activate = (
+    connected: Connected,
+    brief: Brief,
+    blockedInputs?: ReadonlySet<string>,
+    adopt?: (running: Running) => void,
+    call?: StartCall,
+  ) => {
+    const calledOff = () => call?.stopped() === true
     // Once it is supervised, ending it is supervise's: before, a failure lets it go here.
     let supervised = false
+    const stoppedFirst = stoppedStart(connected.entry.definition.id)
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const { sessionId, entry, account, thread, connection, agent, scope, revokeTools, requestContext, skills, upFront } = connected
@@ -1409,6 +1530,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const asideNow = thread.role === 'task' ? yield* dependencies.asideState(thread.taskId) : { aside: false, unsaid: false }
       yield* sql.withTransaction(
         Effect.gen(function* () {
+          if (calledOff()) return yield* stoppedFirst
           const revision = yield* moveSession(sessionId, 'active', {
             externalSessionId: agent.sessionId,
             model: optionValue(options, definition.options.model),
@@ -1558,6 +1680,11 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         agentId: definition.id,
         ...(model === null ? {} : { model }),
       })
+      if (calledOff()) {
+        yield* stopRunning(running, { state: 'completed', reason: 'stopped' })
+        return yield* stoppedFirst
+      }
+      call?.done()
       yield* Queue.offer(running.wake, undefined)
       return sessionId
     }).pipe(
@@ -1636,5 +1763,5 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       )
     })
 
-  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, stopRunning }
+  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, startCall, stopRunning, underWay, unlessCalledOff }
 }

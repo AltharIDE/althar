@@ -243,6 +243,10 @@ pub fn resolve(
         Some(_) => &[],
         None => &tree.node(node).inline,
     };
+    let agent = match pseudo {
+        Some(_) => &[][..],
+        None => agent(tree, node),
+    };
     // The colour it inherits: its parent's, and its own for its pseudo-element.
     let inherited = match pseudo {
         Some(_) => tree.node(node).colour,
@@ -258,6 +262,7 @@ pub fn resolve(
     key.push(above.hash());
     let mut hasher = DefaultHasher::new();
     inline.hash(&mut hasher);
+    agent.hash(&mut hasher);
     key.push(hasher.finish());
     key.extend(
         applied
@@ -268,7 +273,7 @@ pub fn resolve(
     if let Some(found) = STYLES.with_borrow(|styles| styles.get(&key).cloned()) {
         return found;
     }
-    let (css, vars) = compute(&applied, inline, above, inherited, media);
+    let (css, vars) = compute(&applied, agent, inline, above, inherited, media);
     let found = (Rc::new(css), vars);
     STYLES.with_borrow_mut(|styles| {
         if styles.len() >= KEPT {
@@ -279,9 +284,61 @@ pub fn resolve(
     found
 }
 
+/// What the browser's own sheet declares of `node`, weaker than every rule: the lists' (`html.css`): a list's
+/// margins (none in another list), its padding for its markers and its markers' type, by how deep it is in lists,
+/// and its items' `display: list-item`.
+fn agent(tree: &Tree, node: u32) -> &'static [(&'static str, &'static str)] {
+    let lists = |tag: &str| matches!(tag, "ul" | "ol" | "menu" | "dir");
+    let tag = &*tree.node(node).tag;
+    if tag == "li" {
+        return &[("display", "list-item")];
+    }
+    if !lists(tag) {
+        return &[];
+    }
+    let mut deep = 0;
+    let mut at = tree.node(node).parent;
+    while let Some(above) = at {
+        deep += usize::from(lists(&tree.node(above).tag));
+        at = tree.node(above).parent;
+    }
+    match (tag == "ol", deep) {
+        (true, 0) => &[
+            ("display", "block"),
+            ("margin-top", "1em"),
+            ("margin-bottom", "1em"),
+            ("padding-left", "40px"),
+            ("list-style-type", "decimal"),
+        ],
+        (true, _) => &[
+            ("display", "block"),
+            ("padding-left", "40px"),
+            ("list-style-type", "decimal"),
+        ],
+        (false, 0) => &[
+            ("display", "block"),
+            ("margin-top", "1em"),
+            ("margin-bottom", "1em"),
+            ("padding-left", "40px"),
+            ("list-style-type", "disc"),
+        ],
+        (false, 1) => &[
+            ("display", "block"),
+            ("padding-left", "40px"),
+            ("list-style-type", "circle"),
+        ],
+        (false, _) => &[
+            ("display", "block"),
+            ("padding-left", "40px"),
+            ("list-style-type", "square"),
+        ],
+    }
+}
+
 /// What `applied` and an inline style come to.
 fn compute(
     applied: &[Applied],
+    agent: &[(&'static str, &'static str)],
     inline: &[(gpui_kit::SharedString, gpui_kit::SharedString)],
     above: &Vars,
     inherited: Option<gpui_kit::Hsla>,
@@ -302,7 +359,8 @@ fn compute(
             .filter(move |declaration| declaration.important == important)
             .map(|declaration| (declaration.name, declaration.value))
     };
-    let all: Vec<(&str, &str)> = declared(false)
+    let all: Vec<(&str, &str)> = (agent.iter().copied())
+        .chain(declared(false))
         .chain(inline.iter().map(|(name, value)| (&**name, &**value)))
         .chain(declared(true))
         .collect();

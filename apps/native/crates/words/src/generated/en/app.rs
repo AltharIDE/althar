@@ -2014,6 +2014,22 @@ pub(crate) const APP: App = App {
             title: crate::generated::en::app::connections_places::phones_dialog_title,
             paired: "Paired with a code",
         },
+        approvals: AppConnectionsApprovals {
+            kept: AppConnectionsApprovalsKept {
+                secure_enclave: "the Secure Enclave",
+                strongbox: "StrongBox",
+                tee: "the phone’s secure hardware",
+                software: "software only",
+                unknown: "a place it didn’t say",
+            },
+            unlock: AppConnectionsApprovalsUnlock {
+                biometric_ios: "Face ID or Touch ID",
+                biometric_android: "a fingerprint or face",
+                biometric: "a face or fingerprint",
+                passcode: "its passcode",
+                unknown: "its unlock",
+            },
+        },
         elsewhere: AppConnectionsElsewhere {
             heading: "Already under way",
             line: "What other tools left in its folders. Nothing there changes.",
@@ -6567,7 +6583,7 @@ pub(crate) mod conversation_thread {
 
     /// `app.conversation.threadBlocks.setup.stopped`
     pub(crate) fn thread_blocks_setup_stopped(setup: &WorkerCantFetchItem<'_>) -> String {
-        format!("Setting up {} stopped when Althar quit.", setup.repository)
+        format!("Setting up {} stopped before it finished.", setup.repository)
     }
 
     /// `app.conversation.threadBlocks.subAgent`
