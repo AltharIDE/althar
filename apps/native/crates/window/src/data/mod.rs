@@ -3,10 +3,17 @@
 //! `data/` (the client, the reads and their feed, the live lane, presses) is althar-client's: `Calls`, `Reads`,
 //! `Presses`, `Workspace::press`.
 
+pub mod agent_renames;
+pub mod boards;
+pub mod checked_watch;
+pub mod gone_at_once;
 pub mod held;
 pub mod merges;
 pub mod models;
+pub mod open;
 pub mod setting;
+pub mod when_green;
+pub mod workspace_connection;
 
 pub use held::Holds;
 pub use setting::Setting;

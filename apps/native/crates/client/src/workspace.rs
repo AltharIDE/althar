@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::api::Calls;
 use crate::errors::Failed;
 use crate::press::Press;
-use crate::reads::Reads;
+use crate::reads::{Feed, Reads};
 use althar_store::sync::Runtime;
 
 /// What hears the store move: from inside its update, on the thread the store runs on.
@@ -109,6 +109,7 @@ pub struct Workspace {
     sender: Box<dyn Sender>,
     calls: Calls,
     reads: Reads,
+    feed: Feed,
     runtime: Runtime,
 }
 
@@ -120,11 +121,13 @@ impl Workspace {
         calls: Calls,
         runtime: Runtime,
     ) -> Workspace {
+        let reads = Reads::new(calls.clone(), runtime.clone());
         Workspace {
             id: id.into(),
             synced: Box::new(synced),
             sender: Box::new(sender),
-            reads: Reads::new(calls.clone(), runtime.clone()),
+            feed: Feed::new(&reads, &runtime),
+            reads,
             calls,
             runtime,
         }
@@ -138,6 +141,11 @@ impl Workspace {
     /// What a screen reads beside the store, each by its key (`Reads`, the renderer's cache).
     pub fn reads(&self) -> &Reads {
         &self.reads
+    }
+
+    /// What keeps those reads current as the workspace changes (`reads::feed`).
+    pub fn feed(&self) -> &Feed {
+        &self.feed
     }
 
     /// Its calls: a read a screen makes itself, or a press's command (`Presses`).
