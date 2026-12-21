@@ -15,6 +15,7 @@ use althar_kit::{
     dom::focus_quietly::focus_quietly,
     forced::{self, Kind},
     foundations::{Icon, IconName},
+    observe::ObservePart as _,
     primitives::{
         ClickHandler, HeadingLevel, Pressable, Provide, VisuallyHidden, after_frame, provided,
     },
@@ -152,6 +153,9 @@ fn glance(command: &str) -> El {
                 el(&CODE, "code")
                     .class(&STYLES, "command")
                     .tag("code")
+                    .on(div().id(SharedString::from(format!("glance-{line}"))))
+                    // The part the capture follows as its colour eases, once the line is answered.
+                    .finish(|host| host.part("code").into_any_element())
                     .text(line),
             )
         }))
@@ -294,7 +298,14 @@ impl RenderOnce for NeedLine {
             .on(host)
             .observed()
             .refine(&self.style)
-            .child(el(&STYLES, "kind").tag("span").text(kind))
+            .child(
+                el(&STYLES, "kind")
+                    .tag("span")
+                    .on(div().id((self.id.clone(), "kind")))
+                    // The part the capture follows as its colour eases, once the line is answered.
+                    .finish(|host| host.part("kind").into_any_element())
+                    .text(kind),
+            )
             .child(main)
             .child(whose)
             .when_some(actions, |line, actions| line.child(actions))

@@ -2,13 +2,14 @@
 //! actions? answer? focusOnMount? onOpen? headingLevel? />`.
 
 use althar_kit_home::{Brief, NeedLine, NeedLineProps, NeedList, heading_level};
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use gpui_kit::{AnyElement, App, IntoElement, Styled as _, Window};
 
 use crate::tree::{Props, Registry};
 
 pub fn register(registry: &mut Registry) {
     registry.component("src/home/NeedLine/NeedLine.tsx", "NeedLine", need_line);
     registry.component("src/home/NeedLine/NeedLine.tsx", "NeedList", need_list);
+    registry.story("home-needline--answering", answering);
 }
 
 fn need_line(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
@@ -40,4 +41,57 @@ fn need_list(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         list = list.heading_level(heading_level(level));
     }
     list.into_any_element()
+}
+
+/// `Answering`'s render, which holds whether its line was answered: Allow once answers it, and the line, quiet, says
+/// what was said and takes the focus.
+fn answering(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    use althar_kit::primitives::{Button, ButtonSize, ButtonVariant};
+    use althar_kit_home::{NeedAnswer, ProjectRef};
+
+    thread_local! {
+        static DATA: crate::data::Data = crate::data::Data::new();
+    }
+    let id = props.id();
+    let answered = window.use_keyed_state((id.clone(), "answered"), cx, |_, _| false);
+    let done = *answered.read(cx);
+    let project = DATA
+        .with(|data| data.fixture("home/home#/HALYARD"))
+        .expect("HALYARD is exported");
+    let project: ProjectRef = Props::new(&project, props.scope().clone()).de();
+    let line = NeedLine::new(
+        (id.clone(), "line"),
+        NeedLineProps {
+            kind: if done {
+                "Allowed".into()
+            } else {
+                "Permission".into()
+            },
+            project,
+            task: None,
+            title: "Publish the gateway’s next release".into(),
+            command: Some("npm publish --tag next --access public".into()),
+            answer: done.then(|| NeedAnswer {
+                said: "Once".into(),
+                note: Some("in Halyard".into()),
+                denied: false,
+            }),
+            focus_on_mount: done,
+        },
+    )
+    .on_open(|_, _| {});
+    let line = match done {
+        true => line,
+        false => line.actions([Button::new((id.clone(), "allow"), "Allow once")
+            .size(ButtonSize::Small)
+            .variant(ButtonVariant::Signal)
+            .on_click(move |_, window, cx| {
+                answered.update(cx, |answered, _| *answered = true);
+                window.refresh();
+            })
+            .into_any_element()]),
+    };
+    NeedList::new((id, "list"), [line.into_any_element()])
+        .max_w(gpui_kit::px(760.))
+        .into_any_element()
 }
