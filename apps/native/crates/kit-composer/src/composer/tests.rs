@@ -1152,3 +1152,33 @@ mod microphone {
         );
     }
 }
+
+mod send_now {
+    use gpui_kit::{ParentElement as _, Styled as _, div, px};
+
+    use super::*;
+
+    /// `NarrowFoot`: where the foot is narrower than 520 px, Send now says only its key, as its container query
+    /// has it, and keeps its name.
+    #[test]
+    fn says_its_words_only_where_the_foot_has_room() {
+        for (width, said) in [(700., true), (300., false)] {
+            let log = log();
+            log.borrow_mut().busy = true;
+            log.borrow_mut().value = "Stop, the limiter belongs in charges.".into();
+            let draw = host(&log, |_, _| {}, |c, _| c);
+            let mut app = app();
+            let cx = open(&mut app, move |window, cx| {
+                div()
+                    .w(px(width))
+                    .child(draw(window, cx))
+                    .into_any_element()
+            });
+            // The container's size holds from the frame after it was measured.
+            frame(cx);
+            let send_now = button("Send now", cx).expect("Send now is named");
+            let words = crate::harness::words_of(&send_now, cx);
+            assert_eq!(words.contains("Send now"), said, "{width} px: {words:?}");
+        }
+    }
+}
