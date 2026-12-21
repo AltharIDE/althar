@@ -1713,6 +1713,195 @@ impl RenderOnce for MenuSwitchItem {
     }
 }
 
+#[cfg(all(test, feature = "test-support"))]
+mod plays {
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    use gpui_kit::{
+        IntoElement as _, Modifiers, ParentElement as _, Styled as _, VisualTestContext, accesskit,
+        div, px,
+    };
+
+    use super::{Menu, MenuItem, MenuProps};
+    use crate::primitives::{
+        Button,
+        harness::{after, app, click, keys, nodes, open},
+    };
+
+    fn named(
+        role: accesskit::Role,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> crate::observe::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    fn has(role: accesskit::Role, cx: &mut VisualTestContext) -> bool {
+        nodes(cx).iter().any(|node| node.node.role() == role)
+    }
+
+    /// A menu of `n` items, open from the start.
+    fn opened(n: usize) -> &'static mut VisualTestContext {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, move |_, _| {
+            let mut menu =
+                Menu::new("pages", Button::new("pages", "Pages"), "Pages").props(MenuProps {
+                    label: "Pages".into(),
+                    default_open: true,
+                    ..MenuProps::default()
+                });
+            for item in 0..n {
+                menu = menu.child(MenuItem::new(format!("Page {item}")).on_select(|_, _, _| {}));
+            }
+            menu.into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        cx
+    }
+
+    /// Tab stays in an open menu, as Radix's menu content prevents it, in the app's window too.
+    #[test]
+    fn tab_stays_in_the_menu() {
+        let cx = opened(3);
+        keys("down", cx);
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+        let before = focused(cx);
+        keys("tab shift-tab", cx);
+        assert_eq!(focused(cx), before);
+        assert!(has(accesskit::Role::Menu, cx));
+    }
+
+    /// The arrows keep the item they move to in sight.
+    #[test]
+    fn the_arrows_scroll_to_the_item() {
+        let cx = opened(60);
+        let menu = named(accesskit::Role::Menu, "Pages", cx).bounds;
+        keys("end", cx);
+        after(Duration::from_millis(100), cx);
+        let last = named(accesskit::Role::MenuItem, "Page 59", cx).bounds;
+        assert!(menu.contains(&last.center()), "{last:?} in {menu:?}");
+        assert!(
+            !named(accesskit::Role::MenuItem, "Page 0", cx).visible,
+            "the menu scrolled"
+        );
+        keys("home", cx);
+        after(Duration::from_millis(100), cx);
+        let first = named(accesskit::Role::MenuItem, "Page 0", cx).bounds;
+        assert!(menu.contains(&first.center()), "{first:?} in {menu:?}");
+    }
+
+    /// `MenuFocus.test.tsx`: a menu that goes gives focus back to its button.
+    #[test]
+    fn focus_goes_back_to_its_button() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(
+                    Menu::new("pages", Button::new("pages", "Pages"), "Pages")
+                        .child(MenuItem::new("Marks").on_select(|_, _, _| {})),
+                )
+                .child(
+                    Menu::new("download", Button::new("download", "Download"), "Download")
+                        .child(MenuItem::new("PNG").on_select(|_, _, _| {})),
+                )
+                .into_any_element()
+        });
+        click(
+            named(accesskit::Role::Button, "Pages", cx).bounds.center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        click(
+            named(accesskit::Role::MenuItem, "Marks", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        // Focus is on its button: Enter opens it again.
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        named(accesskit::Role::Menu, "Pages", cx);
+        keys("escape", cx);
+        after(Duration::from_secs(1), cx);
+        // Another menu opened as the first goes keeps focus, and stays open.
+        click(
+            named(accesskit::Role::Button, "Pages", cx).bounds.center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        click(
+            named(accesskit::Role::MenuItem, "Marks", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        click(
+            named(accesskit::Role::Button, "Download", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        named(accesskit::Role::Menu, "Download", cx);
+        // Focus is in it: the arrows move in it, and Enter picks its item, which shuts it.
+        keys("down enter", cx);
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+    }
+
+    /// `MenuPick.test.tsx`: an item says it was picked apart where ⌘, Ctrl or Shift was held, and forgets it.
+    #[test]
+    fn a_pick_says_whether_it_was_apart() {
+        let picks = Rc::new(RefCell::new(Vec::new()));
+        let app = Box::leak(Box::new(app()));
+        let seen = picks.clone();
+        let cx = open(app, move |_, _| {
+            let seen = seen.clone();
+            Menu::new("spaces", Button::new("spaces", "Workspaces"), "Workspaces")
+                .child(
+                    MenuItem::new("studio")
+                        .on_select(move |pick, _, _| seen.borrow_mut().push(pick.apart)),
+                )
+                .into_any_element()
+        });
+        let pick = |modifiers: Modifiers, cx: &mut VisualTestContext| {
+            click(
+                named(accesskit::Role::Button, "Workspaces", cx)
+                    .bounds
+                    .center(),
+                cx,
+            );
+            after(Duration::from_secs(1), cx);
+            let item = named(accesskit::Role::MenuItem, "studio", cx)
+                .bounds
+                .center();
+            cx.simulate_click(item, modifiers);
+            after(Duration::from_secs(1), cx);
+        };
+        pick(Modifiers::none(), cx);
+        pick(Modifiers::command(), cx);
+        pick(Modifiers::shift(), cx);
+        pick(Modifiers::none(), cx);
+        // From the keyboard, Shift and Enter.
+        click(
+            named(accesskit::Role::Button, "Workspaces", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        keys("down shift-enter", cx);
+        assert_eq!(*picks.borrow(), [false, true, true, false, true]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::SharedString;

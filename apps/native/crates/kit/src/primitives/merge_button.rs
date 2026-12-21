@@ -697,7 +697,12 @@ impl RenderOnce for Answer {
 
 /// The check, `share` of its length drawn from its start, in a 15px box of 24 units: a 2.2-unit stroke, its ends and
 /// its corner round.
-fn paint_check(bounds: Bounds<Pixels>, share: f32, ink: gpui_kit::Hsla, window: &mut Window) {
+pub(super) fn paint_check(
+    bounds: Bounds<Pixels>,
+    share: f32,
+    ink: gpui_kit::Hsla,
+    window: &mut Window,
+) {
     let unit = f32::from(bounds.size.width) / 24.;
     let at = |(x, y): (f32, f32)| -> Point<Pixels> {
         point(
@@ -820,10 +825,15 @@ mod plays {
             let merge = find(accesskit::Role::Button, "Accept and merge", cx).expect("Merge");
             click(merge.bounds.center(), cx);
             assert_eq!((normal.get(), bypass.get()), (1, 0), "strip {strip}");
+            assert!(!strip || card.get() == 0, "merge's press reached the card");
             let more =
                 find(accesskit::Role::Button, "Other ways to merge", cx).expect("the other ways");
             click(more.bounds.center(), cx);
             assert_eq!(normal.get(), 1);
+            assert!(
+                !strip || card.get() == 0,
+                "the chevron's press reached the card"
+            );
             let item = find(accesskit::Role::MenuItem, "Merge without queue", cx)
                 .expect("the menu's item");
             click(item.bounds.center(), cx);

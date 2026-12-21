@@ -192,6 +192,8 @@ impl RenderOnce for SplitButton {
                 })
                 .aria_label(more_label)
                 .content(Icon::new(IconName::ChevronD).size(10.))
+                // The chevron's press opens its menu and goes no further, as the web's stops it.
+                .on_click(|_, _, cx| cx.stop_propagation())
                 .flex_none()
                 .justify_center()
                 .px(px(0.));

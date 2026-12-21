@@ -21,7 +21,7 @@ mod fold;
 mod form_row;
 mod handlers;
 #[cfg(test)]
-mod harness;
+pub(crate) mod harness;
 mod heading;
 mod hover_card;
 mod icon_button;
@@ -103,7 +103,7 @@ pub use menu::{
     MenuTone,
 };
 pub use merge_button::{ANSWERS_WITHIN, MergeButton, MergeStanding, note_press, take_press};
-pub use merge_feel::{Landing, Landings};
+pub use merge_feel::{Landing, Landings, MergeFeel, MergeFeelStage, MergeLook, MergeTarget};
 pub use model::{Model, ModelInfo, ModelList, WithModels, split_by_models};
 pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
