@@ -243,7 +243,9 @@ says how, with Testing Library's meaning:
 | `focused: true` | whatever has focus (`document.activeElement`) | |
 | `root: true` | the story's root itself (`canvasElement`) | |
 | `body: true` | the document's body | |
-| `closest` | the nearest element holding `of` (a target), or `of` itself, with this role, its own or its tag's (`li` is `listitem`) | |
+| `closest` | the nearest element holding `of` (a target), or `of` itself, with this role, its own or its tag's (`li` is `listitem`); or, `{ "selector": "[data-status]" }`, matching that CSS selector (`closest()`) | |
+| `selector` | the elements a CSS selector matches (`querySelector`, and with `all`, `querySelectorAll`) | |
+| `walk` | a step through the document from `of`: `parent`, `previous`, `next` (`parentElement`, `previousElementSibling`, `nextElementSibling`) or, with `all`, `children` | |
 
 A Text is a string, matched as Testing Library matches one (the whole text,
 whitespace collapsed; any part and any case with `exact: false`), or a pattern,
@@ -259,6 +261,14 @@ whitespace collapsed; any part and any case with `exact: false`), or a pattern,
   that many.
 
 A single target finds exactly one element, or fails, as `getBy…` does.
+
+A selector, a walk and a `closest` by a selector read the document's
+elements themselves. The gallery has those the kit's CSS engine drew (their
+tags, their module classes by name, their attributes), so it finds an element
+only among them, and says so where a walk starts from one that isn't: words
+found by what they say are in the innermost of them their lines were painted
+in. A `closest` by a role looks up the accessibility tree first, then among
+those elements by the tags that have the role.
 
 ### Steps
 
@@ -314,6 +324,7 @@ ends.
 | `visible`, `focused`, `disabled`, `checked`, `mixed`, `required`, `invalid`, `empty` | | `toBeVisible()`, `toHaveFocus()`, `toBeDisabled()` (`not`: `toBeEnabled()`), `toBeChecked()`, `toBePartiallyChecked()`, `toBeRequired()`, `toBeInvalid()`, `toBeEmptyDOMElement()` |
 | `text` | `text` (Text), or `equals` | `toHaveTextContent(text)`; its `textContent` exactly |
 | `attribute` | `name`, `value` (Text) | `toHaveAttribute(name, value)`; without `value`, that it has it |
+| `style` | `property`, `value`; `inline` | `toHaveStyle({ property: value })`, its computed style; with `inline`, its own (`el.style.width`), where a property not set is `""` |
 | `value`, `displayValue` | `value` | `toHaveValue(value)`, `toHaveDisplayValue([Text…])` |
 | `name`, `description` | `text` (Text) | `toHaveAccessibleName`, `toHaveAccessibleDescription` |
 | `count` | `count`, or `min` and `max` | how many an `all` target finds |
@@ -395,8 +406,7 @@ runs a script so, on its clock, from the story's first frame.
 
 `bun run plays` says per area how many plays it wrote with every step, and what
 its unported steps most often are; `--unported` lists each. Today they are a
-walk of the DOM by CSS (`querySelector`, `parentElement`, a class's name), a
-text selection made by hand (`createRange`, `getSelection`), a drag with
-coordinates (user-event's `pointer`), a style read (`toHaveStyle`,
-`style.getPropertyValue`), and a value worked out from the page that no step
-says (a branch on a measure).
+value worked out from the page that no step says (a branch on a measure, a
+list mapped to something), a text selection made by hand (`createRange`,
+`getSelection`), a drag with coordinates (user-event's `pointer`), and a
+computed style read outright (`getComputedStyle`).

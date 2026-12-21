@@ -77,7 +77,9 @@ export const holdFocusForScript = () => {
 interface Target {
   readonly ref?: string
   readonly index?: number
-  readonly closest?: string
+  readonly closest?: string | { readonly selector: string }
+  readonly walk?: 'parent' | 'previous' | 'next' | 'children'
+  readonly selector?: string
   readonly of?: Target
   readonly in?: 'document' | Target
   readonly all?: true
@@ -170,12 +172,45 @@ const install = (story: string) => {
     if (target.focused) return document.activeElement
     if (target.root) return root
     if (target.body) return document.body
+    // Where a walk starts. Where it may find nothing (`kept[0]?.closest(…)`), one kept before that isn't there starts none.
+    const startOf = (of: Target): Element | null => {
+      if (optional && of.ref !== undefined) {
+        const kept = findNow(of, true)
+        if (kept === null || kept === undefined) return null
+      }
+      return findOne(of)
+    }
     if (target.closest !== undefined) {
-      const from = findOne(target.of as Target)
+      const from = startOf(target.of as Target)
+      if (!from) return null
+      if (typeof target.closest !== 'string')
+        return from.closest(target.closest.selector) ?? (optional ? null : fail(`nothing holding it matches ${target.closest.selector}`))
       for (let at: Element | null = from; at; at = at.parentElement) if (roleOf(at) === target.closest) return at
       return optional ? null : fail(`nothing holding it is a ${target.closest}`)
     }
+    // A step through the document from an element, as the play took it.
+    if (target.walk !== undefined) {
+      const from = startOf(target.of as Target)
+      if (!from) return null
+      if (target.walk === 'children') {
+        const children = [...from.children]
+        if (target.index === undefined) return target.all ? children : (children[0] ?? null)
+        return atIndex(children, Number(target.index)) ?? (optional ? null : fail(`no child ${target.index} of ${children.length}`))
+      }
+      const next = { parent: from.parentElement, previous: from.previousElementSibling, next: from.nextElementSibling }[target.walk]
+      return next ?? (optional || target.walk !== 'parent' ? null : fail('it has no parent'))
+    }
     const scope = target.in === 'document' ? document.body : target.in ? findOne(target.in as Target) : root
+    // The play's own querySelector(All), of the selector it said.
+    if (target.selector !== undefined) {
+      const all = [...scope.querySelectorAll(target.selector)]
+      if (!target.all) return all[0] ?? null
+      if (target.index === undefined) return all
+      return (
+        atIndex(all, Number(target.index)) ??
+        (optional ? null : fail(`no item ${target.index} of ${all.length} matching ${target.selector}`))
+      )
+    }
     const [by, matcher, options] = queryOf(target)
     if (target.all) {
       const all = query(`queryAllBy${by}`)(scope, matcher, options) as Element[]
@@ -424,6 +459,13 @@ const install = (story: string) => {
             )
           }
           return null
+        case 'style': {
+          // Its inline style's property (`el.style.width`), or its computed one, as toHaveStyle reads it.
+          const element = (await one(target)) as HTMLElement
+          const property = String(step.property)
+          const has = (step.inline ? element.style : getComputedStyle(element)).getPropertyValue(property).trim()
+          return (has === step.value) !== not ? null : `its ${property} is “${has}”`
+        }
         case 'value':
           matchers(await one(target)).toHaveValue!(valueOf(step.value))
           return null

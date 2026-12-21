@@ -197,8 +197,8 @@ interface Target {
   readonly root?: true
   /** The document's body, where focus is when nothing has it. */
   readonly body?: true
-  /** The nearest element with this role that holds `of`, or is it (`of.closest('li')`). */
-  readonly closest?: string
+  /** The nearest element with this role, or matching this selector, that holds `of`, or is it (`of.closest('li')`). */
+  readonly closest?: string | { readonly selector: string }
   /** An element next to `of` in the document: its parent, the element before or after it, or its children (all). */
   readonly walk?: 'parent' | 'previous' | 'next' | 'children'
   readonly of?: Target
@@ -1916,9 +1916,10 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
     }
     if (method === 'closest') {
       const selector = args[0] ? evaluate(args[0], env, run, out) : undefined
-      const role = selector?.k === 'static' && typeof selector.v === 'string' ? roleOfSelector(selector.v) : undefined
-      if (!role) return unported(`a walk of the DOM by CSS (closest ${selector?.k === 'static' ? String(selector.v) : ''})`)
-      return { k: 'el', t: { closest: role, of: owner.t }, maybe: true }
+      if (selector?.k !== 'static' || typeof selector.v !== 'string')
+        return unported('a walk of the DOM by CSS (closest) of a selector worked out from the page')
+      // By the role a tag or `[role=…]` names, which a runner finds in the accessibility tree; else by the selector.
+      return { k: 'el', t: { closest: roleOfSelector(selector.v) ?? { selector: selector.v }, of: owner.t }, maybe: true }
     }
     if (method === 'compareDocumentPosition') {
       const other = args[0] ? evaluate(args[0], env, run, out) : undefined

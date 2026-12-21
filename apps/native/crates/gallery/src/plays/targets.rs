@@ -9,7 +9,7 @@ use gpui_kit::{Bounds, Pixels};
 
 use super::{
     page::{Block, Page},
-    script::{By, RoleStates, Scope, Target, Text, Walk},
+    script::{By, Nearest, RoleStates, Scope, Target, Text, Walk},
 };
 
 /// An element as a play holds it: a node of the tree, a block of text, the story's root or the body. A node is the
@@ -62,7 +62,31 @@ pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
                 .map(|(at, _)| at)
                 .next_back()
         }
-        Element::Text(text) => dom_of(page, &Element::Node(text.node?)),
+        // Words found by what they say: the innermost of the engine's elements whose painted lines hold them, or
+        // the span of its line whose words they are, as `getByText` finds the element whose own text matches.
+        Element::Text(text) => {
+            let words = block(page, text)?;
+            let holder = page
+                .dom
+                .iter()
+                .enumerate()
+                .filter(|(at, dom)| {
+                    !page.is_span(*at)
+                        && dom.layer == words.layer
+                        && dom.lines.start <= words.lines.start
+                        && dom.lines.end >= words.lines.end
+                })
+                .map(|(at, _)| at)
+                .next_back();
+            let Some(holder) = holder else {
+                return dom_of(page, &Element::Node(text.node?));
+            };
+            let span = (holder + 1..page.dom.len())
+                .take_while(|at| page.is_span(*at))
+                .filter(|at| super::script::collapse(&page.dom[*at].text) == text.text)
+                .last();
+            Some(span.unwrap_or(holder))
+        }
         Element::Root | Element::Body => None,
     }
 }
@@ -140,7 +164,9 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
         By::Root => Ok(Found::One(Some(Element::Root))),
         By::Body => Ok(Found::One(Some(Element::Body))),
         By::Walk { walk, of } => {
-            let from = one(page, refs, of)?;
+            let Some(from) = from(page, refs, of, optional)? else {
+                return Ok(Found::One(None));
+            };
             let Some(at) = dom_of(page, &from) else {
                 return Err(
                     "native can't walk the document from it: the CSS engine didn't draw it".into(),
@@ -187,43 +213,67 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
                 None => Err("its parent isn't one the CSS engine drew".into()),
             }
         }
-        By::Closest { role, of } => {
-            let from = one(page, refs, of)?;
-            let mut at = match from {
-                Element::Node(id) => Some(id),
-                Element::Text(text) => text.node,
-                // An element of the CSS engine's (what `getByText` finds by its own words): the node that draws
-                // it, or the nearest element holding it that a node draws, and up from there.
-                Element::Dom(found) => {
-                    let mut index = dom_index(page, &found);
-                    let mut node = None;
-                    while let Some(here) = index {
-                        let element = &page.dom[here];
-                        node = (page.nodes.iter().rev())
-                            .find(|node| {
-                                !page.is_span(here)
-                                    && node.layer == element.layer
-                                    && node.bounds == element.bounds
-                            })
-                            .map(|node| node.id);
-                        if node.is_some() {
-                            break;
-                        }
-                        index = element.parent;
-                    }
-                    node
-                }
-                Element::Root | Element::Body => None,
+        By::Closest { nearest, of } => {
+            let Some(from) = from(page, refs, of, optional)? else {
+                return Ok(Found::One(None));
             };
-            while let Some(node) = at.and_then(|id| page.node(id)) {
-                if node.role == Some(role.as_str()) {
-                    return Ok(Found::One(Some(Element::Node(node.id))));
+            // A role, up the accessibility tree, where a part there has it.
+            if let Nearest::Role(role) = nearest {
+                let mut at = match &from {
+                    Element::Node(id) => Some(*id),
+                    Element::Text(text) => text.node,
+                    // An element of the CSS engine's (what `getByText` finds by its own words): the node that
+                    // draws it, or the nearest element holding it that a node draws, and up from there.
+                    Element::Dom(found) => {
+                        let mut index = dom_index(page, found);
+                        let mut node = None;
+                        while let Some(here) = index {
+                            let element = &page.dom[here];
+                            node = (page.nodes.iter().rev())
+                                .find(|node| {
+                                    !page.is_span(here)
+                                        && node.layer == element.layer
+                                        && node.bounds == element.bounds
+                                })
+                                .map(|node| node.id);
+                            if node.is_some() {
+                                break;
+                            }
+                            index = element.parent;
+                        }
+                        node
+                    }
+                    Element::Root | Element::Body => None,
+                };
+                while let Some(node) = at.and_then(|id| page.node(id)) {
+                    if node.role == Some(role.as_str()) {
+                        return Ok(Found::One(Some(Element::Node(node.id))));
+                    }
+                    at = node.parent;
                 }
-                at = node.parent;
+            }
+            // Else up the elements the CSS engine drew, from the one it is or is drawn in, by their tags and
+            // attributes, as `closest()` reads the document.
+            let selector = super::selectors::Selector::read(&nearest.selector())?;
+            let said = match nearest {
+                Nearest::Role(role) => format!("is a {role}"),
+                Nearest::Selector(selector) => format!("matches {selector}"),
+            };
+            let mut at = dom_of(page, &from);
+            if at.is_none() && matches!(nearest, Nearest::Selector(_)) {
+                return Err(
+                    "native can't walk the document from it: the CSS engine didn't draw it".into(),
+                );
+            }
+            while let Some(index) = at {
+                if selector.matches(&page.dom, index) {
+                    return Ok(Found::One(Some(Element::Dom(dom_at(page, index)))));
+                }
+                at = page.dom[index].parent;
             }
             match optional {
                 true => Ok(Found::One(None)),
-                false => Err(format!("nothing holding it is a {role}")),
+                false => Err(format!("nothing holding it {said}")),
             }
         }
         _ => {
@@ -255,6 +305,18 @@ pub fn one(page: &Page, refs: &Refs, target: &Target) -> Result<Element, Why> {
         Found::One(None) => Err("it isn't there".into()),
         Found::Many(_) => Err("a list, not one element".into()),
     }
+}
+
+/// The element a walk starts from. Where the walk may find nothing (`kept[0]?.closest(…)`), one kept before that
+/// isn't there (a list with no such item, a `queryBy…` that found none) starts none; anything else is found as ever.
+fn from(page: &Page, refs: &Refs, of: &Target, optional: bool) -> Result<Option<Element>, Why> {
+    if optional
+        && matches!(of.by, By::Ref(_))
+        && let Found::One(None) = find(page, refs, of, true)?
+    {
+        return Ok(None);
+    }
+    one(page, refs, of).map(Some)
 }
 
 /// Every element a query matches, in the document's order.
