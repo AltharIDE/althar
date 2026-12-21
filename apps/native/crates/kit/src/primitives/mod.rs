@@ -108,7 +108,6 @@ pub use model::{Model, ModelInfo, ModelList, WithModels, split_by_models};
 pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
 pub use notice::{Notice, NoticeProps};
-pub use overlay::after_frame;
 pub use overlay::{
     Align, EscapeKey, InLayer, Layer, OWN_ESCAPE, OnEscape, OpenWith, Opener, Opening, Outside,
     Placement, WithOverlay, after_frame, current_layer, focus_first, loop_tab, overlaid,

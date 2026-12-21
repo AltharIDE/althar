@@ -1878,9 +1878,9 @@ mod tests {
                 )
             },
         );
+        // Each element the engine draws takes the lines painted inside it, which the record gives back.
         let lines: Vec<String> = cx.update(|window, _| {
-            window
-                .take_painted_text()
+            crate::observe::painted_text(window)
                 .into_iter()
                 .map(|line| line.text.to_string())
                 .collect()
