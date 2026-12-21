@@ -117,5 +117,12 @@
     "rules": ["texts"],
     "reason": "A coloured line wider than the diff: the web's capture leaves out the spans clipped away whole past the diff's edge, native records the line as one run, painted and clipped",
     "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--all-states/*@*",
+    "component": "Lightbox",
+    "rules": ["texts"],
+    "reason": "The story forces hover on the dialog's last button; storybook-addon-pseudo-states rewrites only the story root's styles, and the web's dialog is in a portal outside it, so it isn't hovered there, while the gallery's forcer reaches the overlay",
+    "by": "native-kit-reads"
   }
 ]
