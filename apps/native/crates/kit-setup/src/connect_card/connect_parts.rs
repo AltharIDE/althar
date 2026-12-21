@@ -898,9 +898,15 @@ impl ConnectChecks {
 impl RenderOnce for ConnectChecks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.connect_checks;
-        // The web's `aria-busy` while a line is being checked is left off: the capture's tree has no busy state.
+        // Busy while a line is being checked: said as the element's `aria-busy`, which a play reads. Chromium's tree
+        // gives a list no busy state, so the node says none.
+        let busy = self
+            .items
+            .iter()
+            .any(|item| item.state == CanState::Checking);
         let mut list = el(&STYLES, "cans")
             .tag("ul")
+            .when(busy, |list| list.attr("aria-busy", "true"))
             .on(div()
                 .id(self.id.clone())
                 .role(Role::List)
