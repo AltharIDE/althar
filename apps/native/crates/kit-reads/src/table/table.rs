@@ -48,6 +48,8 @@ impl ColumnAlign {
 /// A cell: what it holds, and its words, which name it for a screen reader and show whole on hover where it is cut.
 pub struct Cell {
     words: SharedString,
+    /// Whether it is words alone, as a string is on the web: such a value says itself whole where it is cut short.
+    plain: bool,
     fill: Box<dyn FnOnce(El) -> El>,
 }
 
@@ -58,6 +60,7 @@ impl Cell {
         let shown = words.clone();
         Cell {
             words,
+            plain: true,
             fill: Box::new(move |cell| {
                 if shown.is_empty() {
                     cell
@@ -72,6 +75,7 @@ impl Cell {
     pub fn drawn(words: impl Into<SharedString>, fill: impl FnOnce(El) -> El + 'static) -> Cell {
         Cell {
             words: words.into(),
+            plain: false,
             fill: Box::new(fill),
         }
     }
@@ -360,6 +364,14 @@ impl RenderOnce for Table {
             }
             if head || first {
                 host = host.aria_label(cell.words.clone());
+            }
+            // `title={whole(widths, c, j)}`: a value longer than its column's width in characters is cut short, and
+            // says itself whole.
+            if let Some(widths) = &props.widths
+                && cell.plain
+                && cell.words.encode_utf16().count() as f32 > widths.get(j).copied().unwrap_or(0.)
+            {
+                el = el.attr("title", cell.words.clone());
             }
             let mut inner = El::new().style("min-width", "0");
             if fixed {

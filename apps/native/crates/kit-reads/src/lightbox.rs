@@ -766,7 +766,14 @@ impl Lightbox {
                 .aria_label(name.clone())
                 .track_focus(&content)
                 .on_key_down(keys))
-            .observed()
+            // A modal dialog: the page under it is hidden from the tree, as Radix hides it on the web.
+            .finish(|dialog| {
+                althar_kit::observe::say(althar_kit::observe::Said {
+                    modal: true,
+                    ..Default::default()
+                });
+                dialog.observe().into_any_element()
+            })
             .child(figure);
         // another one showing is said, by name and place
         if several {
