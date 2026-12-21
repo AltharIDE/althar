@@ -105,6 +105,7 @@ pub trait Observe: TestSupportExt {
                 inner: self.test_support(),
                 part: None,
                 looping: None,
+                kept: None,
                 said: recording::SAID.take(),
                 dom: None,
             }
@@ -127,6 +128,9 @@ pub struct Looped {
     pub scale: Option<f32>,
     /// Its own opacity, where its keyframes fade it.
     pub opacity: Option<f32>,
+    /// Its own move across and down from where its round starts, in shares of its own size (`transform:
+    /// translate(%)`), where its keyframes move it: what the web reads of a pseudo-element, which has no box.
+    pub shift: Option<(f32, f32)>,
     /// Whether it is a pseudo-element on the web (`::after`), whose box the web's capture can't read.
     pub pseudo: bool,
 }
@@ -172,6 +176,7 @@ pub fn dom_element(element: gpui_kit::AnyElement, said: DomSaid) -> gpui_kit::An
             inner: element,
             part: None,
             looping: None,
+            kept: None,
             said: None,
             dom: Some(said),
         }
@@ -211,14 +216,17 @@ pub fn pseudo_part(
     name: &'static str,
     background: Option<gpui_kit::Hsla>,
 ) -> gpui_kit::AnyElement {
-    styled_part(element, name, background, None, None)
+    styled_part(element, name, None, background, None, None)
 }
 
 /// An element the kit's CSS engine draws with no role of its own, named for the motion capture as the web names
-/// it, by its class, with the colours it is painted in (eased). Itself, unless the gallery is reading.
+/// it, by its class, with the colours it is painted in (eased). `kept` is what it is from one frame to the next,
+/// among what the node or part around it holds: the web samples an element, whatever its name becomes (a step's bar,
+/// `now i` then `done i`). Itself, unless the gallery is reading.
 pub fn styled_part(
     element: gpui_kit::AnyElement,
     name: &'static str,
+    kept: Option<u64>,
     background: Option<gpui_kit::Hsla>,
     color: Option<gpui_kit::Hsla>,
     looped: Option<Looped>,
@@ -230,6 +238,7 @@ pub fn styled_part(
             inner: element,
             part: Some(name),
             looping: looped,
+            kept,
             said: Some(Said {
                 background,
                 color,
@@ -241,7 +250,7 @@ pub fn styled_part(
     }
     #[cfg(not(feature = "test-support"))]
     {
-        let _ = (name, background, color, looped);
+        let _ = (name, kept, background, color, looped);
         element
     }
 }
@@ -281,6 +290,7 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 inner: self,
                 part: Some(name),
                 looping,
+                kept: None,
                 said: None,
                 dom: None,
             }
@@ -301,6 +311,7 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 inner: self,
                 part: Some(name),
                 looping: Some(looped),
+                kept: None,
                 said: None,
                 dom: None,
             }
@@ -376,6 +387,9 @@ mod recording {
         /// Where it loops for ever (`ObservePart::looping_part`), where it is in its round; nothing waits for it to
         /// settle.
         pub looped: Option<super::Looped>,
+        /// What it is from one frame to the next, among what the node or part it was drawn in holds, where the
+        /// kit's CSS engine says: its name may change (`now i`, then `done i`), as its classes do.
+        pub kept: Option<u64>,
         /// The background it is painted in, where the kit's CSS engine says it (a pseudo-element's).
         pub colours: Option<(Option<Hsla>, Option<Hsla>)>,
         /// The nearest node or named part it was drawn in.
@@ -638,6 +652,8 @@ mod recording {
         pub(super) part: Option<&'static str>,
         /// Where it loops for ever, where it is in its round.
         pub(super) looping: Option<super::Looped>,
+        /// What it is from one frame to the next, where the CSS engine says ([`super::styled_part`]).
+        pub(super) kept: Option<u64>,
         /// What the CSS engine said of it.
         pub(super) said: Option<super::Said>,
         /// Where it is an element of the CSS engine's, what web element it stands for.
@@ -724,6 +740,7 @@ mod recording {
                         bounds: drawn,
                         laid: bounds,
                         looped: self.looping,
+                        kept: self.kept,
                         colours: self.said.as_ref().map(|said| (said.background, said.color)),
                         above: ABOVE.with(|stack| stack.borrow().last().copied()),
                         opacity: 1.,
