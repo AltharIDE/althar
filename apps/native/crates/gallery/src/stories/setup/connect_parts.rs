@@ -99,7 +99,9 @@ fn connect_actions(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     ConnectActions::new(props.id())
         .primary(props.bool("primary"))
         .align(props.get("align").unwrap_or(ConnectAlign::Center))
-        .children(props.children())
+        // Its children are its flex items themselves, as on the web (`.primary > button` grows them): drawn as they
+        // are, not each in a line of its own.
+        .children(Props::new(props.value(), props.scope().with_placed(true)).children())
         .into_any_element()
 }
 

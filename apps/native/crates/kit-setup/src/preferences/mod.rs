@@ -6,11 +6,13 @@
 use althar_kit::css::Module;
 
 mod agents_at_once;
+mod edges;
 mod rows;
 mod sections;
 mod settings;
 
 pub use agents_at_once::{AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNow};
+pub use edges::{EdgeHere, EdgePlaceOption, EdgePlaces, EdgeScene};
 pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
 pub use sections::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,

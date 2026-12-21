@@ -3,9 +3,10 @@
 use std::rc::Rc;
 
 use althar_kit_setup::{
-    AgentsAtOnce, AgentsAtOnceProps, CrashReports, CrashReportsLine, KeepAwake,
-    NotificationPermission, NotificationSettings, NotificationSound, NotifyChoices,
-    NotifyPermission, SettingGroup, SettingList, SettingRows, SettingSwitch, UsageData,
+    AgentsAtOnce, AgentsAtOnceProps, CrashReports, CrashReportsLine, EdgeHere, EdgePlaceOption,
+    EdgePlaces, EdgeScene, KeepAwake, NotificationPermission, NotificationSettings,
+    NotificationSound, NotifyChoices, NotifyPermission, SettingGroup, SettingList, SettingRows,
+    SettingSwitch, UsageData,
 };
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, prelude::*};
 
@@ -39,6 +40,9 @@ pub fn register(registry: &mut Registry) {
         crash_reports(props, window, cx).into_any_element()
     });
     registry.component(MODULE, "CrashReportsLine", crash_reports_line);
+    registry.component(MODULE, "EdgeScene", edge_scene);
+    registry.component(MODULE, "EdgePlaces", edge_places);
+    registry.component(MODULE, "EdgeHere", edge_here);
     {
         registry.local(
             "src/setup/Preferences/SystemPermissions.stories.tsx",
@@ -73,6 +77,78 @@ pub fn register(registry: &mut Registry) {
         registry.component(MODULE, "DictationSettings", sections::dictation_settings);
         registry.component(MODULE, "BrowserPreferences", sections::browser_preferences);
     }
+}
+
+/// `<EdgeScene notch? top? menuItem? sheet? time? width? height? />`.
+fn edge_scene(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let mut scene = EdgeScene::new(props.id()).notch(props.bool("notch"));
+    if let Some(top) = props.node("top") {
+        scene = scene.top(top);
+    }
+    // The mark and its count, each a thing of the item's own row.
+    for node in props.nodes("menuItem") {
+        scene = match node.text() {
+            Some(words) => scene.menu_item_words(words),
+            None => scene.menu_item(node),
+        };
+    }
+    if let Some(sheet) = props.node("sheet") {
+        scene = scene.sheet(sheet);
+    }
+    if let Some(time) = props.str("time") {
+        scene = scene.time(time.to_owned());
+    }
+    if let Some(width) = props.f32("width") {
+        scene = scene.width(width);
+    }
+    if let Some(height) = props.f32("height") {
+        scene = scene.height(height);
+    }
+    scene.into_any_element()
+}
+
+/// `<EdgePlaces label options value onChange />`: what the story's own `Places` keeps, kept here.
+fn edge_places(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let options = props
+        .list("options")
+        .into_iter()
+        .filter_map(|option| {
+            let mut place = EdgePlaceOption::new(
+                option.text("value"),
+                option.text("title"),
+                option.node("picture")?,
+            );
+            if let Some(note) = option.str("note") {
+                place = place.note(note.to_owned());
+            }
+            Some(place)
+        })
+        .collect();
+    let given = props.get::<Option<SharedString>>("value").flatten();
+    let (value, set) = kept(props, "value", "onChange", given, window, cx);
+    let mut places = EdgePlaces::new(props.id(), props.text("label"), options, value);
+    if let Some(heard) = props.handler("onChange") {
+        places = places.on_change(move |place, _, cx| {
+            set(Some(place.clone()), cx);
+            heard.call(place.to_string())
+        });
+    }
+    places.into_any_element()
+}
+
+/// `<EdgeHere title note? why? picture />`.
+fn edge_here(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let picture = props
+        .node("picture")
+        .unwrap_or_else(|| gpui_kit::div().into_any_element());
+    let mut here = EdgeHere::new(props.text("title"), picture);
+    if let Some(note) = props.str("note") {
+        here = here.note(note.to_owned());
+    }
+    if let Some(why) = props.str("why") {
+        here = here.why(why.to_owned());
+    }
+    here.into_any_element()
 }
 
 /// The sections with a control of their own kind.

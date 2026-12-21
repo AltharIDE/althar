@@ -2,7 +2,7 @@
 //! no picker offers it. A long list is found in by name.
 //!
 //! The web's list takes `.list` as its `className`; the engine's style over the list's own loses its `display: flex` and `gap: 2px`
-//! (CheckList.module.css), so it is said again here. The web's field is `type="search"`; the kit's `Field` has no such type, so it is a plain text field here.
+//! (CheckList.module.css), so it is said again here.
 
 use std::rc::Rc;
 
@@ -118,6 +118,7 @@ impl RenderOnce for ModelSwitches {
             panel = panel.child(
                 el(&STYLES, "find").element(
                     Field::new((self.id.clone(), "find"))
+                        .search()
                         .aria_label(t.search)
                         .placeholder(t.search)
                         .on_change(move |value, _, cx| {
@@ -188,7 +189,6 @@ mod tests {
             .count()
     }
 
-    // The web's field is a searchbox; the kit's `Field` has no such role, so it is the text field here.
     #[test]
     fn finds_in_a_long_list_and_shows_a_list_grown_short_again_whole_whatever_was_being_found() {
         let long = named(&[
@@ -220,7 +220,7 @@ mod tests {
         let cx = open(&mut app, draw);
         let field = nodes(cx)
             .into_iter()
-            .find(|node| node.node.role() == Role::TextInput)
+            .find(|node| node.node.role() == Role::SearchInput)
             .expect("the field");
         click(field.bounds.center(), cx);
         cx.simulate_input("glm");

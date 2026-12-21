@@ -1,7 +1,7 @@
 //! `setup/Accounts/AccountSignIn`: signing an account in, in its line of the list: the ways there are, then the one
 //! taken as it goes (the browser, a terminal, a code, a key, a folder found), then its name.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -15,13 +15,25 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::accounts::FoundFolder;
 
 static STYLES: Module = Module::new("setup/Accounts/AccountSignIn.module.css");
+
+/// `.nameField`'s `font-size: 13px`.
+const NAME_FONT: f32 = 13.;
+
+/// How wide the field that names an account is: the web's `<input size={Math.max(6, name.length + 1)}>`, which
+/// Chromium makes that many of its face's average letters wide and the room it keeps beside them (at `.nameField`'s
+/// 13px, 8px a letter and 28px), within the class's `min-width: 60px` and `max-width: 220px`.
+fn name_width(name: &str) -> f32 {
+    let size = (name.chars().count() + 1).max(6) as f32;
+    (size * 8. + 28.).clamp(60., 220.)
+}
 /// The accounts' own module, whose line the sheet's first line is drawn as.
 static ACCOUNTS: Module = Module::new("setup/Accounts/Accounts.module.css");
 
@@ -155,6 +167,8 @@ struct Kept {
     code: SharedString,
     key: SharedString,
     empty: bool,
+    /// The form just opened asks for the focus: its field takes it as it is first drawn, as the web's does.
+    asked: Rc<Cell<bool>>,
 }
 
 /// Signing an account in, in its line of the list.
@@ -368,20 +382,30 @@ impl RenderOnce for AccountSignIn {
                     .tag("span")
                     .class(&STYLES, "naming")
                     .child(
-                        el(&STYLES, "nameField").tag("input").styling(
-                            Field::new((id.clone(), "name"))
-                                .aria_label(said.name_field)
-                                .default_value(now.name.to_string())
-                                .invalid(empty)
-                                .on_change(move |value, _, cx| {
-                                    let value = value.clone();
-                                    typing.update(cx, |kept, cx| {
-                                        kept.name = value;
-                                        kept.empty = false;
-                                        cx.notify();
-                                    })
-                                }),
-                        ),
+                        el(&STYLES, "nameField")
+                            .tag("input")
+                            .when(empty, |field| field.attr("aria-invalid", "true"))
+                            .styling({
+                                let mut field = Field::new((id.clone(), "name"))
+                                    .aria_label(said.name_field)
+                                    .default_value(now.name.to_string())
+                                    .invalid(empty)
+                                    .on_change(move |value, _, cx| {
+                                        let value = value.clone();
+                                        typing.update(cx, |kept, cx| {
+                                            kept.name = value;
+                                            kept.empty = false;
+                                            cx.notify();
+                                        })
+                                    });
+                                // The web's is a bare `<input>` under `.nameField`, not the kit's field: no frame of
+                                // its own, as tall as its line, and as wide as its `size` makes it.
+                                let style = field.style();
+                                style.size.height = Some(gpui_kit::Length::Auto);
+                                style.size.width = Some(gpui_kit::px(name_width(&now.name)).into());
+                                style.box_shadow = Some(Vec::new());
+                                field.line_height(gpui_kit::px(NAME_FONT * 1.45))
+                            }),
                     )
             }
             None => el(&ACCOUNTS, "name")
@@ -455,7 +479,10 @@ impl RenderOnce for AccountSignIn {
             invalid: bool,
             /// What says why it is wrong, which describes it (`aria-describedby`).
             error: Option<SharedString>,
+            /// What is typed is hidden (`type="password"`).
+            masked: bool,
         }
+        let asked = now.asked.clone();
         let field = |one: OneField, change: fn(&mut Kept, SharedString)| {
             let typing = kept.clone();
             // The kit's field under the sheet's class, which sets its width alone: its own box stays its own.
@@ -465,6 +492,8 @@ impl RenderOnce for AccountSignIn {
                     .placeholder(one.placeholder.to_string())
                     .default_value(one.value.to_string())
                     .invalid(one.invalid)
+                    .masked(one.masked)
+                    .when(one.key != "key", |field| field.focus_when(asked.clone()))
                     .when_some(one.error, |field, error| field.description(error))
                     .on_change(move |value, _, cx| {
                         let value = value.clone();
@@ -523,7 +552,10 @@ impl RenderOnce for AccountSignIn {
                                 .element(link(
                                     (id.clone(), "enterprise"),
                                     git_hub.use_enterprise,
-                                    Some(update(|kept| kept.enterprise = Some(true))),
+                                    Some(update(|kept| {
+                                        kept.enterprise = Some(true);
+                                        kept.asked.set(true);
+                                    })),
                                 )),
                         )
                         .child(hint(
@@ -545,6 +577,7 @@ impl RenderOnce for AccountSignIn {
                                     .child(field(
                                         OneField {
                                             key: "host",
+                                            masked: false,
                                             label: git_hub.address.into(),
                                             placeholder: git_hub.placeholder.into(),
                                             value: now.host.clone(),
@@ -658,6 +691,7 @@ impl RenderOnce for AccountSignIn {
                                 .child(field(
                                     OneField {
                                         key: "code",
+                                        masked: false,
                                         label: label.clone(),
                                         placeholder: label,
                                         value: now.code.clone(),
@@ -698,7 +732,10 @@ impl RenderOnce for AccountSignIn {
                             row.element(link(
                                 (id.clone(), "paste"),
                                 said.paste_code,
-                                Some(update(|kept| kept.pasting = true)),
+                                Some(update(|kept| {
+                                    kept.pasting = true;
+                                    kept.asked.set(true);
+                                })),
                             ))
                         })
                         .when_some(another("another"), |row, another| row.element(another)),
@@ -798,6 +835,7 @@ impl RenderOnce for AccountSignIn {
                                 .child(field(
                                     OneField {
                                         key: "key",
+                                        masked: true,
                                         label: label.clone(),
                                         placeholder: label,
                                         value: now.key.clone(),
@@ -942,7 +980,20 @@ impl RenderOnce for AccountSignIn {
         let sheet = el(&STYLES, "signIn")
             .attr("role", "group")
             .id(id.clone())
-            .on(div().id(id.clone()).role(Role::Group).aria_label(label))
+            // Escape, from anywhere in it, cancels the sign-in (the web's `onKeyDown` on the group).
+            .on(div()
+                .id(id.clone())
+                .role(Role::Group)
+                .aria_label(label)
+                .when_some(on_cancel.clone(), |sheet, on_cancel| {
+                    sheet.on_key_down(move |event, window, cx| {
+                        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
+                        {
+                            cx.stop_propagation();
+                            on_cancel(window, cx);
+                        }
+                    })
+                }))
             .observed()
             .child(line)
             .when_some(under, |sheet, under| sheet.child(under));
@@ -958,4 +1009,146 @@ impl RenderOnce for AccountSignIn {
 /// "A folder on this Mac": the way that adopts one, by this device's name.
 fn device_folder() -> String {
     words().kit.setup.account_sign_in.folder(device().this)
+}
+
+#[cfg(test)]
+mod naming {
+    use super::name_width;
+
+    /// The field is as wide as the web's `size` makes it: six letters at least, one more than its name.
+    #[test]
+    fn the_name_field_is_as_wide_as_its_name() {
+        assert_eq!(name_width("side"), 76.);
+        assert_eq!(name_width("weekend"), 92.);
+        assert_eq!(name_width("Account 2"), 108.);
+        assert_eq!(name_width(" Side project "), 148.);
+        assert_eq!(name_width(&"a".repeat(40)), 220.);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{foundations::vocabulary::SignInWay, observe::Node};
+    use gpui_kit::{IntoElement, Role, VisualTestContext};
+    use serde_json::json;
+
+    use super::{AccountSignIn, AccountSignInProps};
+    use crate::harness::{app, click, frame, nodes, open};
+
+    /// An account signing in, second in the order, at `step` by `ways`.
+    fn props(step: serde_json::Value, ways: serde_json::Value) -> AccountSignInProps {
+        serde_json::from_value(
+            json!({ "agent": "Claude Code", "position": 2, "step": step, "ways": ways }),
+        )
+        .expect("the sheet's props read")
+    }
+
+    fn named(cx: &mut VisualTestContext, role: Role, name: &str) -> Option<Node> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+    }
+
+    /// The words the last frame painted, one line each.
+    fn painted(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        })
+    }
+
+    // "offers its other ways alone, with no first button and no “or”" (`AccountSignInWays.test.tsx`).
+    #[test]
+    fn offers_its_other_ways_alone_with_no_first_button_and_no_or() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            AccountSignIn::new(
+                "sign-in",
+                props(
+                    json!({ "kind": "choose" }),
+                    json!({ "key": "Anthropic API key", "console": "Anthropic Console" }),
+                ),
+            )
+            .on_way(move |way, _, _| said.borrow_mut().push(way))
+            .on_done(|_, _, _| {})
+            .on_cancel(|_, _| {})
+            .into_any_element()
+        });
+        assert!(nodes(cx).iter().all(|node| {
+            node.node.role() != Role::Button
+                || !node.node.label().is_some_and(|name| {
+                    name.contains("Continue with") || name.contains("Sign in from a terminal")
+                })
+        }));
+        assert!(painted(cx).iter().all(|line| line.trim() != "or"));
+        let key = named(cx, Role::Button, "Anthropic API key").expect("the key's way");
+        click(key.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), [SignInWay::Key]);
+    }
+
+    // "offers only another folder where no account switcher left one to add".
+    #[test]
+    fn offers_only_another_folder_where_no_account_switcher_left_one_to_add() {
+        let chosen = Rc::new(RefCell::new(0));
+        let mut app = app();
+        let said = chosen.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            AccountSignIn::new(
+                "sign-in",
+                props(json!({ "kind": "folders" }), json!({ "choose": true })),
+            )
+            .on_choose_folder(move |_, _| *said.borrow_mut() += 1)
+            .into_any_element()
+        });
+        assert!(nodes(cx).iter().all(|node| node.node.role() != Role::List));
+        let another = named(cx, Role::Button, "Another folder…").expect("another folder");
+        click(another.bounds.center(), cx);
+        assert_eq!(*chosen.borrow(), 1);
+    }
+
+    // "starts again from the name it comes with when it is signed in again after it stopped".
+    #[test]
+    fn starts_again_from_the_name_it_comes_with_when_it_is_signed_in_again_after_it_stopped() {
+        let named_step = || json!({ "kind": "named", "name": "Work", "who": "you@kestrel.dev" });
+        let step = Rc::new(RefCell::new(named_step()));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let at = step.clone();
+        let cx = open(&mut app, move |_, _| {
+            AccountSignIn::new("sign-in", props(at.borrow().clone(), json!({})))
+                .on_done(|_, _, _| {})
+                .on_cancel(|_, _| {})
+                .into_any_element()
+        });
+        let field = |cx: &mut VisualTestContext| named(cx, Role::TextInput, "Name this account");
+        click(field(cx).expect("the name's field").bounds.center(), cx);
+        cx.simulate_input("ed");
+        frame(cx);
+        assert_ne!(field(cx).unwrap().node.value(), Some("Work"));
+        let again = |next: serde_json::Value, cx: &mut VisualTestContext| {
+            *step.borrow_mut() = next;
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+        };
+        again(
+            json!({ "kind": "failed", "said": "The sign-in page closed." }),
+            cx,
+        );
+        assert!(field(cx).is_none());
+        again(named_step(), cx);
+        assert_eq!(
+            field(cx).expect("the name's field").node.value(),
+            Some("Work")
+        );
+    }
 }
