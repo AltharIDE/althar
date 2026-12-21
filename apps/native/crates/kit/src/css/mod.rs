@@ -21,4 +21,4 @@ pub use el::{El, Environment, el};
 pub use resolve::{Media, Vars};
 pub use select::{State, States};
 pub use sheet::{Module, Sheet};
-pub use value::{Align, Css, Display, Len, LineHeight, Paint, Reading, Track};
+pub use value::{Align, Css, Display, Len, LineHeight, ListType, Paint, Reading, Track};

@@ -16,7 +16,7 @@ mod calc;
 mod engine;
 mod layout;
 
-pub use crate::text::inline::{VerticalAlign, WhiteSpace, WordBreak};
+pub use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 use althar_tokens::{self as tokens, Gradient, Value as Token};
 pub use engine::{Animation, Extra, Placement, Transform, Transition, Vertical};
 pub use gpui_kit::OverflowWrap;
@@ -25,6 +25,30 @@ use gpui_kit::{
     Overflow, Position, SharedString, Styled, TextAlign, TextOverflow, line_height_normal,
     linear_color_stop, linear_gradient, point, px, relative,
 };
+
+/// `list-style-type`: what a list item's `::marker` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListType {
+    Disc,
+    Circle,
+    Square,
+    Decimal,
+    None,
+}
+
+impl ListType {
+    /// The marker of the item `ordinal` (from 1), as Chromium's `::marker` sets it outside the item: its words and a
+    /// space after them, which a line doesn't drop.
+    pub fn marker(self, ordinal: usize) -> Option<String> {
+        Some(match self {
+            ListType::Disc => "•\u{a0}".into(),
+            ListType::Circle => "◦\u{a0}".into(),
+            ListType::Square => "▪\u{a0}".into(),
+            ListType::Decimal => format!("{ordinal}.\u{a0}"),
+            ListType::None => return None,
+        })
+    }
+}
 
 /// A length as CSS writes it, before what it is relative to is known.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,6 +61,13 @@ pub enum Len {
     Auto,
     /// `min(560px, 100%)`: a share, no more than a length.
     AtMost(f32, f32),
+    /// `calc(100% + 8px)`: a share of its containing block and so much px. GPUI's lengths are one or the other, so
+    /// it is laid out as its share where nothing below says better: an inset of what is placed absolutely takes the
+    /// px as a margin on its side ([`Css::apply_box`]), and a move (`translate`) both.
+    Calc {
+        px: f32,
+        share: f32,
+    },
     /// So many of the element's line heights and so much px, `calc((1lh - 14px) / 2)`: px once the line height is
     /// known ([`Css::settle`]).
     Lh {
@@ -60,7 +91,7 @@ impl Len {
             Len::Px(px) => gpui_kit::px(px).into(),
             Len::Em(times) => gpui_kit::px(times * em).into(),
             Len::Percent(share) => relative(share).into(),
-            Len::AtMost(_, share) => relative(share).into(),
+            Len::AtMost(_, share) | Len::Calc { share, .. } => relative(share).into(),
             Len::Lh { px, .. } => gpui_kit::px(px).into(),
             Len::Auto => Length::Auto,
         }
@@ -68,7 +99,9 @@ impl Len {
 
     fn definite(self, em: f32) -> DefiniteLength {
         match self {
-            Len::Percent(share) | Len::AtMost(_, share) => relative(share),
+            Len::Percent(share) | Len::AtMost(_, share) | Len::Calc { share, .. } => {
+                relative(share)
+            }
             other => gpui_kit::px(other.px(em).unwrap_or(0.)).into(),
         }
     }
@@ -180,6 +213,8 @@ pub struct Css {
     pub zoom: Option<f32>,
     pub scale: Option<f32>,
     pub list_style: Option<bool>,
+    /// `list-style-type`, which `list_style` says is or isn't `none`; it inherits.
+    pub list_type: Option<ListType>,
     // What inherits.
     pub colour: Option<Hsla>,
     pub fonts: Option<Rc<[SharedString]>>,
@@ -201,6 +236,8 @@ pub struct Css {
     pub white_space: Option<WhiteSpace>,
     /// `word-break: break-all`, or `normal`; it inherits.
     pub word_break: Option<WordBreak>,
+    /// `text-wrap-style` (and `text-wrap`'s): `balance`, `pretty`, or `auto`; it inherits.
+    pub text_wrap: Option<TextWrap>,
     /// `overflow-wrap` (and `word-wrap`): `anywhere` and `break-word`, or `normal`; it inherits.
     pub overflow_wrap: Option<OverflowWrap>,
     /// `text-indent`; it inherits.
@@ -332,11 +369,12 @@ impl Css {
                 self.white_space = None;
             }
             "word-break" => self.word_break = None,
+            "text-wrap" | "text-wrap-style" => self.text_wrap = None,
             "overflow-wrap" => self.overflow_wrap = None,
             "text-indent" => self.text_indent = None,
             "cursor" => self.extra.cursor = None,
             "font-variant-numeric" => self.tabular = None,
-            "list-style" | "list-style-type" => self.list_style = None,
+            "list-style" | "list-style-type" => (self.list_style, self.list_type) = (None, None),
             "visibility" => self.extra.visible = None,
             _ => return false,
         }
@@ -851,7 +889,20 @@ impl Css {
                 }
             }
             "list-style" | "list-style-type" => {
-                self.list_style = Some(ident() != Some("none"));
+                // The shorthand's type, among its position and its picture.
+                let named = terms.iter().find_map(|term| match term {
+                    Term::Ident(word) => match word.as_str() {
+                        "disc" => Some(ListType::Disc),
+                        "circle" => Some(ListType::Circle),
+                        "square" => Some(ListType::Square),
+                        "decimal" => Some(ListType::Decimal),
+                        "none" => Some(ListType::None),
+                        _ => None,
+                    },
+                    _ => None,
+                });
+                self.list_style = Some(named != Some(ListType::None));
+                self.list_type = named.or(self.list_type);
             }
             "color" => {
                 let Some(colour) = one().and_then(|term| colour_of(term, reading)) else {
@@ -918,8 +969,8 @@ impl Css {
                     _ => return false,
                 })
             }
-            // `pretty` and `balance` choose among the same breaks: GPUI's lines break where they fill.
-            "text-wrap" if matches!(ident(), Some("pretty" | "balance")) => {}
+            // Its style is the inline formatting context's ([`Css::text_wrap`]).
+            "text-wrap" if matches!(ident(), Some("pretty" | "balance" | "stable")) => {}
             "white-space" | "text-wrap" | "text-wrap-mode" => {
                 self.nowrap = Some(matches!(ident(), Some("nowrap" | "pre")));
             }
@@ -1146,6 +1197,18 @@ impl Css {
                 *slot = Some(len.length(em));
             }
         }
+        // An inset of `calc(100% + 8px)` on what is placed absolutely: its share as the inset, and its px as a margin
+        // on that side, which moves the box as far, a margin there of its own added to it.
+        let placed = matches!(self.position, Some(Position::Absolute));
+        let mut margin = self.margin;
+        for (side, len) in self.inset.iter().enumerate() {
+            if let (true, Some(Len::Calc { px: by, .. })) = (placed, len) {
+                margin[side] = match margin[side] {
+                    None => Some(Len::Px(*by)),
+                    Some(own) => own.px(em).map(|own| Len::Px(own + by)),
+                };
+            }
+        }
         if let Some(width) = self.width {
             style.size.width = Some(width.length(em));
             if let Len::AtMost(most, _) = width
@@ -1167,7 +1230,7 @@ impl Css {
                 *slot = Some(len.length(em));
             }
         }
-        let [top, right, bottom, left] = self.margin;
+        let [top, right, bottom, left] = margin;
         let margin = &mut style.margin;
         for (slot, len) in [
             (&mut margin.top, top),

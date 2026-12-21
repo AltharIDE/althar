@@ -309,12 +309,18 @@ export const evidenceFiles = (read: ReadonlyArray<{ readonly found: Found | null
 const handedPictures = (taskId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+    // Each kind by its own index (thread_items_gallery_reports, thread_items_pictures): a card reads this as it is worked
+    // out, and the two kinds together, which no index holds, read every item of the thread, thousands in a long one.
     const rows = yield* sql<{ path: string | null; worktree: string | null; artifactId: string | null }>`
       SELECT DISTINCT json_extract(e.value, '$.path') AS path, json_extract(e.value, '$.worktree') AS worktree,
         json_extract(e.value, '$.picture.artifactId') AS artifact_id
-      FROM thread_items i JOIN threads t ON t.id = i.thread_id AND t.kind = 'task',
-        json_each(i.content, CASE i.kind WHEN 'pictures' THEN '$.pictures' ELSE '$.evidence' END) e
-      WHERE t.task_id = ${taskId} AND i.kind IN ('step_result', 'pictures')`
+      FROM (
+        SELECT i.content, '$.evidence' AS at FROM threads t JOIN thread_items i ON i.thread_id = t.id AND i.kind = 'step_result'
+        WHERE t.task_id = ${taskId} AND t.kind = 'task'
+        UNION ALL
+        SELECT i.content, '$.pictures' FROM threads t JOIN thread_items i ON i.thread_id = t.id AND i.kind = 'pictures'
+        WHERE t.task_id = ${taskId} AND t.kind = 'task'
+      ) handed, json_each(handed.content, handed.at) e`
     return rows.flatMap((row) => (row.path === null ? [] : [{ path: row.path, worktree: row.worktree, kept: row.artifactId !== null }]))
   })
 

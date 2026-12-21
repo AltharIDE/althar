@@ -5,10 +5,12 @@ import { Readable, Writable } from 'node:stream'
 import type { ProjectId } from '@althar/domain'
 import { fakeAgentMain } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Option } from 'effect'
+import { Cause, Duration, Effect, Exit, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Instance } from '../../src/store/instance/instance'
+import { SessionFailed } from '../../src/kit/errors/errors'
+import { Queries } from '../../src/read/queries/queries'
 import { Plans } from '../../src/workflow/plans/plans'
 import { Sessions } from '../../src/sessions/sessions'
 import { workerStartWithin } from '../../src/sessions/sessionConnections'
@@ -168,5 +170,110 @@ describe('reopening a lead on its worker', () => {
       assert.deepEqual(yield* sessionRows(threadId), [{ state: 'active', model: 'large', effort: 'high' }])
       assert.strictEqual(yield* sessions.untilIdle(threadId, Duration.seconds(1)), 'idle')
     }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+})
+
+/** The setups the task's thread shows, as their items say them. */
+const setupItems = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{
+      content: string
+    }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'setup' ORDER BY sequence`
+    return rows.map((row) => JSON.parse(row.content) as { readonly command: string; readonly ended: { readonly stopped: boolean } | null })
+  })
+
+describe('a lead’s start that waits on its worker’s setup', () => {
+  it.live('says so on its card as it starts there, and a stop cuts it short at once, its setup said stopped', () => {
+    let letGo = false
+    // A worker whose setup never ends, as an install that hangs there: its folder never opens.
+    const workers: WorkerExecutionPlatform = {
+      list: () => [ready],
+      open: (input) =>
+        Effect.gen(function* () {
+          if (input.setupBegins !== undefined) yield* input.setupBegins
+          return yield* Effect.never
+        }).pipe(
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              letGo = true
+            }),
+          ),
+        ),
+    }
+    return Effect.gen(function* () {
+      const { threadId, taskId, projectId } = yield* placed
+      const sql = yield* SqlClient.SqlClient
+      // The setup kept for the repository, which every worker runs before its lead starts there.
+      yield* sql`UPDATE repository_bindings SET run_setup = 'make deps' WHERE project_id = ${projectId}`
+      const sessions = yield* Sessions
+      const starting = yield* Effect.forkChild(sessions.start({ threadId, agentId: 'codex', model: 'large' }))
+      // Under way there: its thread shows the setup running, and its card says it sets up rather than that its lead thinks.
+      yield* until(setupItems(threadId), (items) => items.length === 1 && items[0]?.ended === null)
+      const board = yield* Effect.orDie((yield* Queries).board(projectId))
+      assert.strictEqual(board.tasks.find((one) => one.taskId === taskId)?.settingUp, 'kept')
+
+      // The stop answers without waiting on the setup, which would never end.
+      yield* sessions.stop(threadId)
+      const started = yield* Fiber.await(starting)
+      assert.isTrue(Exit.isFailure(started))
+      const failure = Exit.isFailure(started) ? Option.getOrUndefined(Cause.findErrorOption(started.cause)) : undefined
+      assert.instanceOf(failure, SessionFailed)
+      assert.strictEqual((failure as SessionFailed).reason, 'Stopped before it started.')
+      // What it waited on there was let go, and nothing started.
+      assert.isTrue(letGo)
+      assert.deepEqual(
+        (yield* sessionRows(threadId)).map((one) => one.state),
+        ['failed'],
+      )
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+      assert.isEmpty(yield* turns(threadId))
+      // Said as stopped, not as a start that failed: the setup's item ends stopped, and no notice offers to try again.
+      assert.deepEqual(
+        (yield* setupItems(threadId)).map((item) => item.ended?.stopped),
+        [true],
+      )
+      assert.isFalse((yield* notices(threadId)).some((notice) => notice.startFailed !== undefined))
+      const after = yield* Effect.orDie((yield* Queries).board(projectId))
+      assert.isUndefined(after.tasks.find((one) => one.taskId === taskId)?.settingUp)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { workers })))))
+  })
+  it.live('says so on its card as it is resumed on its worker after a turn, its folder there set up again', () => {
+    const remote = repository()
+    let opens = 0
+    // Its first open goes, as its folder there was set up before; the next, as the task is resumed, sets it up again, and hangs.
+    const workers: WorkerExecutionPlatform = {
+      list: () => [ready],
+      open: (input) =>
+        Effect.gen(function* () {
+          opens += 1
+          if (opens === 1)
+            return { path: remote, toolPort: input.toolPort, transport: yield* openAgent(remote), checkpoint: Effect.void, joined: true }
+          if (input.setupBegins !== undefined) yield* input.setupBegins
+          return yield* Effect.never
+        }),
+    }
+    return Effect.gen(function* () {
+      const { threadId, taskId, projectId } = yield* placed
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      yield* sessions.start({ threadId, agentId: 'codex', model: 'large' })
+      yield* until(turns(threadId), (rows) => rows.some((row) => row.state === 'completed'))
+      yield* sessions.stop(threadId)
+      yield* sql`UPDATE repository_bindings SET run_setup = 'make deps' WHERE project_id = ${projectId}`
+
+      // Resumed: its lead has had a turn, and its next waits on the setup, which the card says.
+      const starting = yield* Effect.forkChild(sessions.start({ threadId, agentId: 'codex', model: 'large' }))
+      yield* until(setupItems(threadId), (items) => items.some((item) => item.ended === null))
+      const board = yield* Effect.orDie((yield* Queries).board(projectId))
+      const card = board.tasks.find((one) => one.taskId === taskId)
+      assert.strictEqual(card?.settingUp, 'kept')
+      assert.notStrictEqual(card?.phase, 'stopped')
+
+      yield* sessions.stop(threadId)
+      assert.isTrue(Exit.isFailure(yield* Fiber.await(starting)))
+      const after = yield* Effect.orDie((yield* Queries).board(projectId))
+      assert.isUndefined(after.tasks.find((one) => one.taskId === taskId)?.settingUp)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { workers })))))
   })
 })

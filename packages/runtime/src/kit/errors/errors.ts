@@ -175,6 +175,8 @@ export class SessionFailed extends Schema.TaggedError<SessionFailed>()('SessionF
   modelGone: Schema.optional(Schema.String),
   /** The model it was asked for, where the agent refused it: listed lately or not, the agent doesn't offer it now. */
   modelRefused: Schema.optional(Schema.String),
+  /** Its thread's stop ended it before it started: what asked for it was stopped, nothing failed of its own. */
+  stopped: Schema.optional(Schema.Boolean),
 }) {
   /** The sentence a person reads, so a log of this, as a review's lead's that couldn't start, says why. */
   override get message() {

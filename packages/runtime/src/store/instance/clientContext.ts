@@ -41,6 +41,12 @@ export const refusedBy = (
   return undefined
 }
 
+/**
+ * Who one call a phone approved is from (ADR-119): that phone, its approver and its challenge. Given by the API's
+ * middleware to that call alone; a handler reads it where it keeps who sent a call (`callSender` in the API's kit).
+ */
+export const ApprovedBy = Context.Reference<MessageSender | undefined>('@althar/runtime/ApprovedBy', { defaultValue: () => undefined })
+
 /** Who a client's messages and answers are from, as its identity says: a paired device, by its device, or its role. */
 export const senderOf = (identity: ClientIdentity): MessageSender =>
   identity.role === 'paired_device' ? { kind: 'paired_device', deviceId: identity.deviceId } : { kind: identity.role }
