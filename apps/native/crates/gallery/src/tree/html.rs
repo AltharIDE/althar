@@ -665,7 +665,10 @@ fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
             row = row.flex_grow(1.);
             // In a grid as tall as it says, a row whose item lets itself be smaller than what it holds (a panel that
             // scrolls, `min-height: 0`) stays in the grid's height, as an auto track grows no further than its room.
-            if css.height.is_some_and(|height| matches!(height, Len::Px(_))) {
+            if css
+                .height
+                .is_some_and(|height| matches!(height, Len::Px(_)))
+            {
                 row = row.min_h(px(0.));
             }
         }
