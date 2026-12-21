@@ -2113,6 +2113,70 @@ mod tests {
         assert_eq!(left("Halyard", cx), before - 40.);
     }
 
+    /// Leaves the wheel alone while every tab fits. Not held yet: the engine lays the list's `padding-inline` (3px a
+    /// side) outside the scroller's box, so tabs that fit still have 6px to scroll (reported to the engine).
+    #[test]
+    #[ignore = "the engine gives a list that fits its padding-inline to scroll"]
+    fn leaves_the_wheel_alone_while_every_tab_fits() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, narrow(four(), 900.));
+        harness::frame(cx);
+        let before = left("Halyard", cx);
+        wheel(0., -40., cx);
+        assert_eq!(left("Halyard", cx), before);
+    }
+
+    /// Offers every open project in a menu once they scroll, and hands on the one chosen there.
+    #[test]
+    fn offers_every_open_project_in_a_menu_once_they_scroll() {
+        let mut app = harness::app();
+        let mut many = four();
+        many.push(tab("ledger", "Ledger", false, 0));
+        many.push(tab("infra", "Infra", false, 0));
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let cx = harness::open(&mut app, {
+            let chosen = chosen.clone();
+            move |_, _| {
+                let chosen = chosen.clone();
+                div()
+                    .w(px(300.))
+                    .child(
+                        ProjectTabs::new(
+                            "tabs",
+                            ProjectTabsProps {
+                                tabs: many.clone(),
+                                current: Some("kestrel".into()),
+                                lights: Lights::None,
+                                ..ProjectTabsProps::default()
+                            },
+                        )
+                        .on_select(move |tab, _, _| {
+                            chosen.borrow_mut().push(tab.map(|tab| tab.to_string()))
+                        }),
+                    )
+                    .into_any_element()
+            }
+        });
+        harness::frame(cx);
+        let all = harness::node(cx, Role::Button, "All open projects");
+        harness::click(all.bounds.center(), cx);
+        harness::frame(cx);
+        let items: Vec<String> = harness::nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == Role::MenuItem)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                "Kestrel", "Halyard", "Tessera", "Ferrous", "Ledger", "Infra"
+            ]
+        );
+        let ledger = harness::node(cx, Role::MenuItem, "Ledger");
+        harness::click(ledger.bounds.center(), cx);
+        assert_eq!(*chosen.borrow(), vec![Some("ledger".to_owned())]);
+    }
+
     /// Splits the window's buttons between its ends where the desktop does: one first, the other after what the bar
     /// holds at its end.
     #[test]
