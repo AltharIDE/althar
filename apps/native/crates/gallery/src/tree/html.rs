@@ -998,19 +998,8 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         }
         let children = Props::new(&element.props, inner.clone()).nodes("children");
         if link {
-            // Its role and name, as Chromium's tree has them, on the one box round every line it takes.
-            span = span.host(move |size| {
-                let Some(element) = node.element() else {
-                    return div().into_any_element();
-                };
-                accessible(
-                    div().w(size.width).h(size.height),
-                    "a",
-                    element,
-                    &inner,
-                    None,
-                )
-            });
+            // Its role and name, as Chromium's tree has them, over its box on its first line.
+            span = span.host(accessible(div().size_full(), "a", element, &inner, None));
         }
         inline = flow(inline.open(span), children, own_size).close();
     }
