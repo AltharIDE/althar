@@ -5,7 +5,6 @@
 //! says how one is ported and shown to match.
 
 mod chat_list;
-#[cfg(feature = "wip-need")]
 mod edge_sheet;
 #[cfg(test)]
 mod harness;
@@ -20,7 +19,6 @@ mod since_row;
 mod work_ticks;
 
 pub use chat_list::*;
-#[cfg(feature = "wip-need")]
 pub use edge_sheet::*;
 pub use ideas::*;
 #[cfg(feature = "wip-need")]
