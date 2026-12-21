@@ -196,4 +196,17 @@ mod tests {
         assert!(on.get());
         assert_eq!(switch(cx).node.toggled(), Some(accesskit::Toggled::True));
     }
+
+    /// `.knob` is a part the motion capture names, as the web's samples the knob its slide moves.
+    #[test]
+    fn the_knob_is_named_to_motion() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Switch::new("awake", true)
+                .label("Keep awake")
+                .into_any_element()
+        });
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        assert!(parts.iter().any(|part| part.name == "knob"));
+    }
 }

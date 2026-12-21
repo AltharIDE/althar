@@ -97,7 +97,7 @@ impl RenderOnce for Problem {
         let words = el(&STYLES, "words").tag("span");
         let words = match self.words {
             ProblemWords::Said(said) => words.text(said),
-            ProblemWords::Held(held) => words.child(held),
+            ProblemWords::Held(held) => words.child(*held),
             ProblemWords::Drawn(drawn) => words.element(drawn),
         };
         el(&STYLES, "problem")
@@ -134,13 +134,13 @@ impl RenderOnce for Problem {
 pub enum ProblemWords {
     Said(SharedString),
     /// An element of a consumer's module among the problem's own, as the web's `children` are (`<span class="clamp">`).
-    Held(El),
+    Held(Box<El>),
     Drawn(AnyElement),
 }
 
 impl From<El> for ProblemWords {
     fn from(words: El) -> ProblemWords {
-        ProblemWords::Held(words)
+        ProblemWords::Held(Box::new(words))
     }
 }
 
