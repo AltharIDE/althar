@@ -12,6 +12,16 @@
 //! - `thread through [px]`: and from there down to its end, `px` (40) a frame, as the budget scrolls Electron's;
 //! - `thread end`: or there at once;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
+//! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
+//! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
+//! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
+//! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
+//! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
+//! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
+//!   back (Undo), as Manage workspaces does;
+//! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
+//!   show, or takes it away;
+//! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
 //!   didn't go;
@@ -26,6 +36,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -36,6 +47,8 @@ use gpui_kit::driver::Session;
 use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
 use serde_json::{Value, json};
+
+use crate::Shell;
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
@@ -65,7 +78,7 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
 }
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(window: AnyWindowHandle, view: Entity<WindowView>, cx: &mut App) {
+pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, cx: &mut App) {
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
         .ok()
         .filter(|asked| !asked.is_empty())
@@ -92,7 +105,14 @@ pub fn start(window: AnyWindowHandle, view: Entity<WindowView>, cx: &mut App) {
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
-            let said = run(&line, &view, window, &mut session, cx).await;
+            // Each command acts on the window on show: the workspace's window shown last.
+            let Some((_, view)) = cx.update(|cx| shell.shown(cx)) else {
+                continue;
+            };
+            let said = match workspace_command(&line, &shell, cx).await {
+                Some(said) => said,
+                None => run(&line, &view, window, &mut session, cx).await,
+            };
             let _ = answer.send(said).await;
         }
     })
@@ -136,6 +156,100 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
             break;
         }
     }
+}
+
+/// The workspaces' own commands, answered as the others are; none where the line isn't one.
+async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let shown = cx.update(|cx| shell.shown(cx)).map(|(id, _)| id)?;
+    let owner = shell.elsewhere.owner_of(&shown)?;
+    let controller = shell.elsewhere.controller().clone();
+    let answer: Result<Value, String> = match words.as_slice() {
+        ["workspaces"] => cx.update(|cx| {
+            let frame = shell.frame.borrow().clone();
+            let held = frame.map(|frame| frame.read(cx).ids()).unwrap_or_default();
+            controller.overview().map(|overview| {
+                let saved: Vec<Value> = overview
+                    .workspaces
+                    .iter()
+                    .map(|one| {
+                        json!({
+                            "id": one.id,
+                            "name": one.name,
+                            "kind": one.kind(),
+                            "standing": shell.elsewhere_standing(&one.id),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "saved": saved,
+                    "windows": overview.windows,
+                    "opened": overview.opened,
+                    "shown": shown,
+                    "held": held,
+                })
+            })
+        }),
+        ["check", target, rest @ ..] if rest.len() <= 2 => {
+            let mut asked = json!({ "target": target });
+            if let Some(launcher) = rest.first() {
+                asked["launcher"] = json!(launcher);
+            }
+            if let Some(profile) = rest.get(1) {
+                asked["profile"] = json!(profile);
+            }
+            controller.inspect(owner, &asked).await.map(
+                |checked| json!({ "check": checked.check_id, "workspace": checked.workspace_id }),
+            )
+        }
+        ["connect", check, name] => controller
+            .connect(owner, &json!(check), &json!(name), None)
+            .map(|()| json!({})),
+        ["pair", code, name] => controller
+            .pair(owner, &json!(code), &json!(name))
+            .await
+            .map(|()| json!({})),
+        ["switch", id] => controller
+            .open(owner, &json!(id), None, None, None, None)
+            .map(|()| json!({})),
+        ["forget", id] => shell
+            .elsewhere
+            .connections
+            .forget(owner, &json!(id))
+            .await
+            .map(|()| json!({})),
+        ["restore", id] => shell
+            .elsewhere
+            .connections
+            .restore(owner, &json!(id))
+            .await
+            .map(|()| json!({})),
+        ["manage"] => {
+            cx.update(|cx| shell.manage(true, cx));
+            Ok(json!({}))
+        }
+        ["manage", "connect"] => {
+            cx.update(|cx| shell.connect_dialog(cx));
+            Ok(json!({}))
+        }
+        ["manage", "close"] => {
+            cx.update(|cx| shell.manage(false, cx));
+            Ok(json!({}))
+        }
+        ["reconnect"] => {
+            shell.elsewhere.reconnect(&shown);
+            Ok(json!({}))
+        }
+        _ => return None,
+    };
+    Some(match answer {
+        Ok(Value::Object(mut fields)) => {
+            fields.insert("ok".into(), Value::Bool(true));
+            Value::Object(fields).to_string()
+        }
+        Ok(_) => json!({ "ok": true }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    })
 }
 
 async fn run(
