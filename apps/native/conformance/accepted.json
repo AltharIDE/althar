@@ -1,1 +1,72 @@
-[]
+[
+  {
+    "case": "thread-diff--*/*@*",
+    "component": "Diff",
+    "rules": ["motion"],
+    "reason": "Its only motion is its inks' fade-in from the line's own colour; the native motion capture writes no colours yet (conformance/README.md: 'It doesn't write color'), so it records nothing to sample",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-checked--all-states/*@*",
+    "component": "Checked",
+    "rules": ["motion"],
+    "reason": "Its only motion is the forced-hover row's colour transition; the native motion capture writes no colours yet",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-diff--changes/*@*",
+    "component": "Diff",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-diff--type-script-react/*@*",
+    "component": "Diff",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-diff--css/*@*",
+    "component": "Diff",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-diff--comment-across-the-change/*@*",
+    "component": "Diff",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-diff--all-states/*@*",
+    "component": "Diff",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-table--columns/*@*",
+    "component": "Table",
+    "rules": ["play"],
+    "reason": "The play's step is a toHaveStyle the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-markdown--a-table/*@*",
+    "component": "Markdown",
+    "rules": ["play"],
+    "reason": "The play's step is a toHaveStyle the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-table--fit/*@*",
+    "component": "Table",
+    "rules": ["boxes"],
+    "reason": "A right-aligned value cut with \u2026 : Chromium starts an overflowing line at its start, GPUI's truncation aligns the cut words right (a change to GPUI's text layout, apps/native/vendor, which this port may not make)",
+    "by": "native-kit-reads"
+  }
+]

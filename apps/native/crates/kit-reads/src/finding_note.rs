@@ -105,12 +105,15 @@ pub struct FindingNoteProps {
     pub current: bool,
 }
 
+/// Makes the finding with this id the one you're on.
+pub type OnPick = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
 /// A review's finding where it points, under its line.
 #[derive(IntoElement)]
 pub struct FindingNote {
     id: ElementId,
     props: FindingNoteProps,
-    on_pick: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
+    on_pick: Option<OnPick>,
     text: FindingNoteText,
 }
 

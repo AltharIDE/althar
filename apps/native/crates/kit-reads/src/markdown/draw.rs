@@ -55,7 +55,7 @@ pub fn words_of(node: &Node) -> String {
 
 /// A block as drawn: an element of the tree, or a component.
 pub enum Drawn {
-    El(El),
+    El(Box<El>),
     Any(AnyElement),
 }
 
@@ -63,7 +63,7 @@ impl Drawn {
     /// Adds it to `parent`.
     pub fn add_to(self, parent: El) -> El {
         match self {
-            Drawn::El(el) => parent.child(el),
+            Drawn::El(el) => parent.child(*el),
             Drawn::Any(element) => parent.element(element),
         }
     }
@@ -93,7 +93,7 @@ impl Drawing<'_> {
 
     /// A block.
     pub fn block(&mut self, node: &Node) -> Drawn {
-        Drawn::El(match node {
+        Drawn::El(Box::new(match node {
             Node::Heading(heading) => {
                 let level = (self.base + heading.depth).saturating_sub(1).clamp(1, 6);
                 let tag = ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(level - 1)];
@@ -170,10 +170,10 @@ impl Drawing<'_> {
                     }
                     out = out.child(li);
                 }
-                if let (true, Some(start)) = (list.ordered, list.start) {
-                    if start != 1 {
-                        out = out.attr("start", start.to_string());
-                    }
+                if let (true, Some(start)) = (list.ordered, list.start)
+                    && start != 1
+                {
+                    out = out.attr("start", start.to_string());
                 }
                 out
             }
@@ -192,7 +192,7 @@ impl Drawing<'_> {
                         alert = self.block(child).add_to(alert);
                     }
                     self.nested = nested;
-                    return Drawn::El(alert);
+                    return Drawn::El(Box::new(alert));
                 }
                 let mut out = El::new().tag("blockquote");
                 let nested = std::mem::replace(&mut self.nested, true);
@@ -241,7 +241,7 @@ impl Drawing<'_> {
             // HTML in what is said is shown, never run.
             Node::Html(html) => El::new().tag("p").text(html.value.clone()),
             node => self.inline(El::new().tag("p"), std::slice::from_ref(node)),
-        })
+        }))
     }
 
     fn cells(&mut self, cells: &[Node]) -> Vec<Cell> {
