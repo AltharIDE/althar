@@ -8,7 +8,9 @@
 //! naming the file it ports.
 
 pub mod addresses;
+pub mod agent;
 pub mod bridge;
+pub mod canvases;
 pub mod cookies;
 pub mod devices;
 pub mod drive;

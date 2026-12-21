@@ -10,6 +10,8 @@ description = "Web content for the native app, without GPUI or CEF: the helper's
 [dependencies]
 althar-words = { path = "../words" }
 base64 = "=0.22.1"
+# NFC, for a name a person gave (`safeName`): the version url already builds on.
+icu_normalizer = "=2.4.0"
 # CEF's archive is a tar compressed with bzip2 (libbz2-rs-sys: Rust, no C library to link).
 bzip2 = "=0.6.1"
 memmap2 = "=0.9.12"

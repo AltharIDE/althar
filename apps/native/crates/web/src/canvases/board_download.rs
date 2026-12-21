@@ -2,7 +2,8 @@
 //! (`apps/desktop/src/overlay/boardDownload.ts`, which the main process checks a download against).
 
 /// A drawing (PNG, JPG) at a size; a PDF at the board's own; an SVG board's own file, as it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BoardFormat {
     Png,
     Jpg,
@@ -55,7 +56,10 @@ pub fn sized(format: BoardFormat) -> bool {
 
 /// The pixels a board is drawn at, at a scale (`Math.round`).
 pub fn pixels_of(width: f64, height: f64, scale: f64) -> (f64, f64) {
-    ((width * scale + 0.5).floor(), (height * scale + 0.5).floor())
+    (
+        (width * scale + 0.5).floor(),
+        (height * scale + 0.5).floor(),
+    )
 }
 
 /// Whether a board can be drawn at a scale.

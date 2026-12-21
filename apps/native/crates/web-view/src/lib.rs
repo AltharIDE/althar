@@ -497,7 +497,13 @@ impl Render for PageView {
                         let (x, y) = this.inside(event.position);
                         // Chromium hit-tests a wheel where the pointer last moved: a wheel with no move before it
                         // (a trackpad flick as the window comes forward, or a driver) would scroll nothing.
-                        this.mouse(MouseKind::Move, event.position, None, 0, keys::flags(&event.modifiers));
+                        this.mouse(
+                            MouseKind::Move,
+                            event.position,
+                            None,
+                            0,
+                            keys::flags(&event.modifiers),
+                        );
                         this.web.send(ToHelper::Wheel {
                             page,
                             x,

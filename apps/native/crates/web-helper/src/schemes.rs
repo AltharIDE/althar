@@ -181,7 +181,11 @@ pub fn serve() {
 /// its factories.
 pub fn serve_in(context: &RequestContext) {
     let mut factory = CanvasFactory::new();
-    context.register_scheme_handler_factory(Some(&CefString::from(CANVAS)), None, Some(&mut factory));
+    context.register_scheme_handler_factory(
+        Some(&CefString::from(CANVAS)),
+        None,
+        Some(&mut factory),
+    );
 }
 
 wrap_resource_request_handler! {

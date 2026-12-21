@@ -24,7 +24,9 @@ pub fn is_reserved_canvas_path(path: &str) -> bool {
 /// A canvas's origin's host: its id's hex, as a host must be lowercase letters and digits.
 pub fn canvas_host(canvas_id: &str) -> &str {
     // `indexOf` gives -1 for none, and `slice(0)` is the whole id.
-    canvas_id.find('_').map_or(canvas_id, |at| &canvas_id[at + 1..])
+    canvas_id
+        .find('_')
+        .map_or(canvas_id, |at| &canvas_id[at + 1..])
 }
 
 /// `encodeURIComponent`.
@@ -86,7 +88,9 @@ pub fn canvas_address_of(address: &str) -> Option<CanvasAddress> {
     let host = url.host_str()?;
     if url.scheme() != CANVAS_SCHEME
         || host.len() != 32
-        || !host.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         return None;
     }

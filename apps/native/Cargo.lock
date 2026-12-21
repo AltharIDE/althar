@@ -546,6 +546,7 @@ dependencies = [
  "althar-words",
  "base64 0.22.1",
  "bzip2",
+ "icu_normalizer",
  "memmap2",
  "serde",
  "serde_json",
