@@ -174,8 +174,16 @@ impl ModelList {
     }
 }
 
-impl RenderOnce for ModelList {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+/// One part of a list of models in words: a model's chip, or the words that join it to the next.
+pub enum ModelListPart {
+    Model(Model),
+    Words(SharedString),
+}
+
+impl ModelList {
+    /// Its parts in order, each model once, by id: for a consumer whose own line they join, as the web's `<span>` of
+    /// them does in its paragraph (`Led by A · reviewed by B and C`). Empty where it has no model.
+    pub fn parts(self) -> Vec<ModelListPart> {
         let mut once: Vec<ModelInfo> = Vec::new();
         for model in self.models {
             if !once.iter().any(|other| other.id == model.id) {
@@ -183,26 +191,42 @@ impl RenderOnce for ModelList {
             }
         }
         if once.is_empty() {
-            return div().into_any_element();
+            return Vec::new();
         }
         let joins = joins(once.len());
-        // Words and chips in one run of lines, as the web's span of them: a chip is a box in the line, on the
-        // words' baseline, and the line breaks around it as it does around a word.
-        let mut inline = Inline::new();
+        let mut parts = Vec::new();
         for (index, model) in once.into_iter().enumerate() {
             if !joins[index].is_empty() {
-                inline = inline.text(joins[index].clone());
+                parts.push(ModelListPart::Words(joins[index].clone().into()));
             }
-            inline = inline.atom(
+            parts.push(ModelListPart::Model(
                 Model::new((self.id.clone(), format!("{index}")), model)
                     .short(self.short)
                     .strong(self.strong),
-            );
+            ));
         }
         if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
-            inline = inline.text(last.clone());
+            parts.push(ModelListPart::Words(last.clone().into()));
         }
-        inline.into_any_element()
+        parts
+    }
+}
+
+impl RenderOnce for ModelList {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let parts = self.parts();
+        if parts.is_empty() {
+            return div().into_any_element();
+        }
+        // Words and chips in one run of lines, as the web's span of them: a chip is a box in the line, on the
+        // words' baseline, and the line breaks around it as it does around a word.
+        parts
+            .into_iter()
+            .fold(Inline::new(), |inline, part| match part {
+                ModelListPart::Words(words) => inline.text(words),
+                ModelListPart::Model(model) => inline.atom(model),
+            })
+            .into_any_element()
     }
 }
 
@@ -278,13 +302,32 @@ impl RenderOnce for WithModels {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelInfo, joins, split_by_models};
+    use super::{ModelInfo, ModelList, ModelListPart, joins, split_by_models};
 
     #[test]
     fn a_list_is_joined_as_the_words_join_one() {
         assert_eq!(joins(1), ["", ""]);
         assert_eq!(joins(2), ["", " and ", ""]);
         assert_eq!(joins(3), ["", ", ", " and ", ""]);
+    }
+
+    #[test]
+    fn a_list_gives_its_parts_each_model_once_with_the_words_between() {
+        let model = |id: &str| ModelInfo {
+            id: id.to_owned().into(),
+            ..ModelInfo::default()
+        };
+        let list = ModelList::new("list", vec![model("a"), model("b"), model("a")]);
+        let parts: Vec<String> = list
+            .parts()
+            .iter()
+            .map(|part| match part {
+                ModelListPart::Words(words) => words.to_string(),
+                ModelListPart::Model(_) => "[model]".to_owned(),
+            })
+            .collect();
+        assert_eq!(parts, ["[model]", " and ", "[model]"]);
+        assert!(ModelList::new("none", Vec::new()).parts().is_empty());
     }
 
     #[test]

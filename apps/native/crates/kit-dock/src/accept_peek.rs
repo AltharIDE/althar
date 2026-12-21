@@ -12,8 +12,8 @@ use althar_kit::{
     foundations::{BrandMark, CodeHost, Icon, IconName, vocabulary::CheckState},
     primitives::{
         Button, ButtonVariant, ChangeCheck, ChangedFile, Checks, Delta, FileChanges, MergeButton,
-        MergeStanding, Model, ModelInfo, ModelList, NoteForm, NoteFormText, Problem, ProblemSize,
-        Tooltip,
+        MergeStanding, Model, ModelInfo, ModelList, ModelListPart, NoteForm, NoteFormText, Problem,
+        ProblemSize, Tooltip,
     },
 };
 use althar_words::words;
@@ -202,15 +202,22 @@ impl RenderOnce for AcceptPeek {
                     .element(Model::new((id.clone(), "lead"), props.lead.clone()).strong(true)),
             )
             .when(!props.reviewers.is_empty(), |by| {
+                // `<span> · reviewed by <ModelList className={s.model} /></span>`, the paragraph's third item: its
+                // models and the words between them in the span's own line. ModelList's inner span carries no class
+                // and is left out: the engine makes a span that holds a chip a box, with a line of its own.
                 by.child(
-                    El::new()
-                        .tag("span")
-                        .text(format!(" · {} ", text.reviewed))
-                        .child(
-                            el(&STYLES, "model").tag("span").element(
-                                ModelList::new((id.clone(), "reviewers"), props.reviewers.clone())
-                                    .strong(true),
-                            ),
+                    ModelList::new((id.clone(), "reviewers"), props.reviewers.clone())
+                        .strong(true)
+                        .parts()
+                        .into_iter()
+                        .fold(
+                            El::new().tag("span").text(format!(" · {} ", text.reviewed)),
+                            |line, part| match part {
+                                ModelListPart::Words(words) => line.text(words),
+                                ModelListPart::Model(model) => {
+                                    line.child(el(&STYLES, "model").tag("span").element(model))
+                                }
+                            },
                         ),
                 )
             });

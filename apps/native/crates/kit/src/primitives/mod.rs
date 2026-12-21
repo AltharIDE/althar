@@ -104,7 +104,7 @@ pub use menu::{
 };
 pub use merge_button::{ANSWERS_WITHIN, MergeButton, MergeStanding, note_press, take_press};
 pub use merge_feel::{Landing, Landings, MergeFeel, MergeFeelStage, MergeLook, MergeTarget};
-pub use model::{Model, ModelInfo, ModelList, WithModels, split_by_models};
+pub use model::{Model, ModelInfo, ModelList, ModelListPart, WithModels, split_by_models};
 pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
 pub use notice::{Notice, NoticeProps};
