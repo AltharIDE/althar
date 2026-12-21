@@ -95,6 +95,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    "…", was set by its `text-align`, so a right-aligned table cell's cut words stood off its left edge by what the
    cut left over. CSS sets a line that overflows at its start, and so does Chromium; a clamped paragraph's last
    line keeps its alignment, as Chromium's does.
+13. **An element's given label** (`gpui`). `Interactivity::given_label` reads the accessible label an element was
+   given, so the kit names a link by its words only where nothing else has named it, as an accessible name is
+   worked out: an `aria-label` first, the content after.
 
 ### What the patches don't do yet
 

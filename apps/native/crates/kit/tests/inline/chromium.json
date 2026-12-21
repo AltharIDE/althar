@@ -1268,6 +1268,32 @@
    }
   ]
  },
+ "balance a paragraph a br ends": {
+  "height": 56.53,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 0,
+    "y": 1,
+    "w": 53.81,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 0,
+    "y": 19.84,
+    "w": 25.84,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 0,
+    "y": 38.69,
+    "w": 15.64,
+    "h": 16
+   }
+  ]
+ },
  "balance a long paragraph": {
   "height": 150.75,
   "rects": [
@@ -2323,6 +2349,188 @@
   ],
   "ink": [
    223
+  ]
+ },
+ "pre keeps its trailing spaces, centred": {
+  "height": 18.84,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 129.11,
+    "y": 1,
+    "w": 41.78,
+    "h": 16
+   }
+  ]
+ },
+ "pre keeps its trailing spaces, right": {
+  "height": 18.84,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 216.61,
+    "y": 1,
+    "w": 41.78,
+    "h": 16
+   },
+   {
+    "kind": "span",
+    "x": 258.39,
+    "y": 1,
+    "w": 41.61,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 258.39,
+    "y": 1,
+    "w": 41.61,
+    "h": 16
+   }
+  ]
+ },
+ "pre-wrap trailing spaces, centred": {
+  "height": 18.84,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 129.11,
+    "y": 1,
+    "w": 41.78,
+    "h": 16
+   }
+  ]
+ },
+ "pre-wrap trailing spaces, right": {
+  "height": 18.84,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 216.61,
+    "y": 1,
+    "w": 41.78,
+    "h": 16
+   },
+   {
+    "kind": "span",
+    "x": 258.39,
+    "y": 1,
+    "w": 41.61,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 258.39,
+    "y": 1,
+    "w": 41.61,
+    "h": 16
+   }
+  ]
+ },
+ "pre-wrap spaces where it wraps, right": {
+  "height": 56.53,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 23.94,
+    "y": 1,
+    "w": 66.06,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 90,
+    "y": 1,
+    "w": 10.78,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 27.34,
+    "y": 19.84,
+    "w": 62.66,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 90,
+    "y": 19.84,
+    "w": 3.59,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 53.28,
+    "y": 38.69,
+    "w": 36.72,
+    "h": 16
+   }
+  ]
+ },
+ "pre-wrap spaces where it wraps, centred": {
+  "height": 56.53,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 11.97,
+    "y": 1,
+    "w": 66.06,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 78.03,
+    "y": 1,
+    "w": 10.78,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 13.67,
+    "y": 19.84,
+    "w": 62.66,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 76.33,
+    "y": 19.84,
+    "w": 3.59,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 26.64,
+    "y": 38.69,
+    "w": 36.72,
+    "h": 16
+   }
+  ]
+ },
+ "a pre span's trailing spaces in normal text, right": {
+  "height": 18.84,
+  "rects": [
+   {
+    "kind": "text",
+    "x": 223.16,
+    "y": 1,
+    "w": 34.61,
+    "h": 16
+   },
+   {
+    "kind": "span",
+    "x": 257.77,
+    "y": 1,
+    "w": 42.23,
+    "h": 16
+   },
+   {
+    "kind": "text",
+    "x": 257.77,
+    "y": 1,
+    "w": 42.23,
+    "h": 16
+   }
   ]
  }
 }
