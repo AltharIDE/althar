@@ -83,12 +83,20 @@ pub struct ContextRing {
     on_open_change: Option<OnOpenChange>,
     on_compact: Option<Handler>,
     on_clear: Option<Handler>,
+    /// The ring's states as a `States` cell forces them, taken as it is made.
+    forced: althar_kit::forced::Forced,
 }
 
 impl ContextRing {
     pub fn new(id: impl Into<ElementId>, used: f64, total: f64) -> ContextRing {
+        let label = words()
+            .kit
+            .composer
+            .context_ring
+            .label((share(used, total) * 100.).round());
         ContextRing {
             id: id.into(),
+            forced: forced::take(Kind::new("button").attr("aria-label", &label)),
             props: ContextRingProps {
                 used,
                 total,
@@ -156,9 +164,9 @@ impl RenderOnce for ContextRing {
         let trigger = OpenWith(Box::new({
             let id = id.clone();
             let label = label.clone();
+            let forced = self.forced;
             move |opening| {
                 let expanded = opening.expanded.unwrap_or(false);
-                let forced = forced::take(Kind::new("button").attr("aria-label", label.as_ref()));
                 (
                     RingButton {
                         id: (id, "ring").into(),

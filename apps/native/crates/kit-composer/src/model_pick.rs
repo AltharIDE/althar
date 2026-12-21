@@ -119,12 +119,16 @@ pub struct ModelPick {
     on_open_change: Option<On<bool>>,
     on_asking_change: Option<On<Option<ModelInfo>>>,
     confirm: Option<Confirm>,
+    /// The chip's states as a `States` cell forces them, taken as it is made.
+    forced: Forced,
 }
 
 impl ModelPick {
     pub fn new(id: impl Into<ElementId>, props: ModelPickProps) -> ModelPick {
+        let label = chip_label(&props);
         ModelPick {
             id: id.into(),
+            forced: forced::take(Kind::new("button").attr("aria-label", &label)),
             props,
             on_change: None,
             on_effort: None,
@@ -206,6 +210,16 @@ impl ModelPick {
         self.confirm = Some(Rc::new(confirm));
         self
     }
+}
+
+/// The chip's name: whose model it is, the model, and its effort.
+fn chip_label(props: &ModelPickProps) -> String {
+    let level = level(&props.model, props.effort.as_ref());
+    words()
+        .kit
+        .composer
+        .model_pick
+        .current(&props.owner, &props.model.short, level.as_deref())
 }
 
 /// The list shown: the pins, with the model in use first where it isn't one.
@@ -303,10 +317,9 @@ impl RenderOnce for ModelPick {
 
         let trigger = OpenWith(Box::new({
             let id = (id.clone(), "chip");
-            let label: SharedString = t.current(&p.owner, &model.short, level.as_deref()).into();
-            let (model, variant) = (model.clone(), p.variant);
+            let label: SharedString = chip_label(&p).into();
+            let (model, variant, forced) = (model.clone(), p.variant, self.forced);
             move |opening| {
-                let forced = forced::take(Kind::new("button").attr("aria-label", label.as_ref()));
                 (
                     Chip {
                         id: id.into(),
