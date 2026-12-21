@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use resvg::tiny_skia::Pixmap;
 use smallvec::SmallVec;
 use std::{
+    borrow::Cow,
     hash::Hash,
     path::Path,
     sync::{Arc, LazyLock, OnceLock},
@@ -95,6 +96,16 @@ pub struct RenderSvgParams {
 pub struct SvgRenderer {
     asset_source: Arc<dyn AssetSource>,
     usvg_options: Arc<usvg::Options<'static>>,
+    app_fonts: Arc<Mutex<AppFonts>>,
+}
+
+/// What the app has said of the fonts SVG text is drawn in, beyond the system's.
+#[derive(Default)]
+struct AppFonts {
+    /// Fonts added since the font database last took them in: it is built on the first SVG text.
+    added: Vec<Cow<'static, [u8]>>,
+    /// The families each aliased `font-family` name may resolve to, by the name in lower case.
+    aliases: FxHashMap<String, Vec<String>>,
 }
 
 /// A parsed SVG document that can be rasterized at any scale.
@@ -149,11 +160,12 @@ impl SvgRenderer {
         // of the system font database for code paths that never render SVGs
         // (e.g. tests).
         let enriched_fontdb = Arc::new(OnceLock::<Mutex<FontDatabase>>::new());
+        let app_fonts = Arc::new(Mutex::new(AppFonts::default()));
 
-        let default_font_resolver = usvg::FontResolver::default_font_selector();
         let font_resolver = Box::new({
             let asset_source = asset_source.clone();
             let enriched_fontdb = enriched_fontdb.clone();
+            let app_fonts = app_fonts.clone();
             move |font: &usvg::Font, db: &mut Arc<usvg::fontdb::Database>| {
                 let fontdb = enriched_fontdb.get_or_init(|| {
                     let mut db = (**SYSTEM_FONT_DB).clone();
@@ -166,10 +178,21 @@ impl SvgRenderer {
                         fallback_faces: FxHashMap::default(),
                     })
                 });
-                if db.is_empty() {
-                    *db = fontdb.lock().database.clone();
+                let mut app_fonts = app_fonts.lock();
+                let added = std::mem::take(&mut app_fonts.added);
+                if !added.is_empty() || db.is_empty() {
+                    let mut fontdb = fontdb.lock();
+                    if !added.is_empty() {
+                        let database = Arc::make_mut(&mut fontdb.database);
+                        for font in added {
+                            database.load_font_source(usvg::fontdb::Source::Binary(Arc::new(font)));
+                        }
+                        // A character no font had may have one now.
+                        fontdb.fallback_faces.clear();
+                    }
+                    *db = fontdb.database.clone();
                 }
-                let id = default_font_resolver(font, db).or_else(|| {
+                let id = select_font(font, db, &app_fonts.aliases).or_else(|| {
                     // fontdb doesn't recognize CSS system font keywords like "system-ui"
                     // or "ui-sans-serif", so fall back to sans-serif before any face.
                     let sans_query = usvg::fontdb::Query {
@@ -218,7 +241,32 @@ impl SvgRenderer {
         Self {
             asset_source,
             usvg_options: Arc::new(options),
+            app_fonts,
         }
+    }
+
+    /// Adds fonts for SVG text to be drawn in, beside the system's. SVG text is resolved against a font
+    /// database of its own, which knows nothing of the fonts an app loads from memory with
+    /// [`TextSystem::add_fonts`](crate::TextSystem::add_fonts) until they are added here too.
+    pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) {
+        self.app_fonts.lock().added.extend(fonts);
+    }
+
+    /// Makes `name` in an SVG's `font-family` resolve to the first of `families` the font database has.
+    /// `name`, read without regard to case, is a generic family (`sans-serif`, `monospace`, …), which is then
+    /// one of `families` rather than the system's choice, or a name the database may have no family by,
+    /// such as a CSS system font keyword (`system-ui`, …) or a font this system substitutes another for
+    /// (`Arial`): a family that is there by that name is still itself. `serif` is also what a `font-family`
+    /// none of whose families is found falls back to.
+    pub fn alias_font_family(
+        &self,
+        name: &str,
+        families: impl IntoIterator<Item = impl Into<String>>,
+    ) {
+        self.app_fonts.lock().aliases.insert(
+            name.to_ascii_lowercase(),
+            families.into_iter().map(Into::into).collect(),
+        );
     }
 
     /// Parses SVG data into a [`ParsedSvg`] that can be rasterized at any scale.
@@ -464,6 +512,50 @@ fn cached_fallback_face(
         Some(face) if fonts.contains(&face) => select(fonts),
         face => face,
     }
+}
+
+/// The face an SVG text's font resolves to: what [`usvg::FontResolver::default_font_selector`] finds, with
+/// each family the app has aliased tried as its aliases too.
+fn select_font(
+    font: &usvg::Font,
+    db: &usvg::fontdb::Database,
+    aliases: &FxHashMap<String, Vec<String>>,
+) -> Option<usvg::fontdb::ID> {
+    use usvg::{FontFamily, fontdb::Family};
+
+    // usvg's default font is the last resort, as in its own selector.
+    let last_resort = FontFamily::Serif;
+    let mut families = Vec::new();
+    for family in font.families().iter().chain([&last_resort]) {
+        let (name, family) = match family {
+            FontFamily::Serif => ("serif", Family::Serif),
+            FontFamily::SansSerif => ("sans-serif", Family::SansSerif),
+            FontFamily::Cursive => ("cursive", Family::Cursive),
+            FontFamily::Fantasy => ("fantasy", Family::Fantasy),
+            FontFamily::Monospace => ("monospace", Family::Monospace),
+            FontFamily::Named(name) => (name.as_str(), Family::Name(name)),
+        };
+        let aliased = aliases
+            .get(&name.to_ascii_lowercase())
+            .into_iter()
+            .flatten()
+            .map(|alias| Family::Name(alias.as_str()));
+        // A generic family names no font, so its aliases stand for it. A name is first the family called
+        // that, and its aliases only where there is none.
+        if matches!(family, Family::Name(_)) {
+            families.push(family);
+            families.extend(aliased);
+        } else {
+            families.extend(aliased);
+            families.push(family);
+        }
+    }
+    db.query(&usvg::fontdb::Query {
+        families: &families,
+        weight: usvg::fontdb::Weight(font.weight()),
+        stretch: font.stretch().into(),
+        style: font.style().into(),
+    })
 }
 
 fn underline_width(group: &usvg::Group) -> f32 {
