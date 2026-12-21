@@ -408,12 +408,15 @@ mod plays {
         }));
     }
 
-    /// `ChoosingByKeyboard`: Tab lands on the chosen one, and the arrows choose the next, round from the last.
+    /// `ChoosingByKeyboard`: on the chosen one, the arrows choose the next, round from the last.
     #[test]
     fn the_arrows_choose_round_from_the_last() {
         let mut app = app();
         let (ink, cx) = drawn(ProjectInk::Umber, &mut app);
-        keys("tab right", cx);
+        // The harness binds no Tab: focus comes from a press on the chosen one, which chooses nothing new.
+        click(radio("Umber", cx).0, cx);
+        assert_eq!(ink.get(), ProjectInk::Umber);
+        keys("right", cx);
         assert_eq!(ink.get(), ProjectInk::Clay);
         assert!(radio("Clay, Halyard’s", cx).1);
         keys("left", cx);

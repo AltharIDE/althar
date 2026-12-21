@@ -91,7 +91,11 @@ impl Render for StoryView {
             )
             .into_any_element(),
         };
-        let page = div().size_full().bg(colour(theme.tokens.n_2));
+        // First, so it hears the pointer before anything does, and stops it while a play has the page deaf to it.
+        let page = div()
+            .size_full()
+            .bg(colour(theme.tokens.n_2))
+            .child(crate::plays::deafness());
         match self.layout {
             Layout::Padded => page.p(padding).child(ch_root),
             // `.sb-main-centered`: a flex column filling the frame, `#storybook-root` in its middle by `margin: auto`.

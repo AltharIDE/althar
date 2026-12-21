@@ -1,0 +1,628 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 12:36:49 +0000
+Subject: [PATCH 8/9] CSS grid: track lists, line placement and justification
+
+A grid's tracks as CSS writes them, passed to Taffy: Style::grid_template_columns and
+grid_template_rows take a list of tracks (GridTrack), each one track or a repeat() of
+tracks, by a count or auto-fill and auto-fit (GridRepetition), each track a minmax() of
+a minimum and a maximum (TrackSize: a length, a share, fr, auto, min-content, max-content,
+fit-content). grid_auto_columns, grid_auto_rows and grid_auto_flow say how the tracks
+the items make are sized and filled; justify_items and justify_self place an item in its
+column as align_items and align_self place it in its row. Styled gains the methods of the
+same names. The grid_cols and grid_rows helpers stay as they were: a count of equal tracks.
+
+A test lays out fixed, fr and max-content tracks, repeat(auto-fill, minmax()), items placed
+by line with spans, and items justified in their cells.
+---
+ gpui/src/style.rs  | 166 ++++++++++++++++++++++++
+ gpui/src/styled.rs |  50 +++++++-
+ gpui/src/taffy.rs  | 311 ++++++++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 521 insertions(+), 6 deletions(-)
+
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 75d5288..5269c1d 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -174,6 +174,140 @@ pub struct GridTemplate {
+     pub min_size: GridTemplateMinSize,
+ }
+ 
++/// One entry of a grid's track list, as `grid-template-columns` and `grid-template-rows` write
++/// it: a track, or tracks repeated.
++#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
++pub enum GridTrack {
++    /// A track of one size: `100px`, `1fr`, `auto`, `minmax(0, 1fr)`, `fit-content(200px)`.
++    Single(TrackSize),
++    /// `repeat(3, …)`, `repeat(auto-fill, …)` or `repeat(auto-fit, …)` of the tracks given.
++    Repeat(GridRepetition, Vec<TrackSize>),
++}
++
++/// How many times `repeat()` repeats its tracks.
++#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
++pub enum GridRepetition {
++    /// So many times.
++    Count(u16),
++    /// As many times as fit the grid's size, or its maximum size (`auto-fill`).
++    AutoFill,
++    /// As `AutoFill`, with the repeated tracks no item is placed in collapsed (`auto-fit`).
++    AutoFit,
++}
++
++/// A track's size, between the least it takes and the most it grows to, as `minmax(min, max)`
++/// writes it; a size written alone is both.
++#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
++pub struct TrackSize {
++    /// The least the track takes.
++    pub min: TrackMin,
++    /// The most the track grows to.
++    pub max: TrackMax,
++}
++
++impl TrackSize {
++    /// A track of a length or a percentage of the grid's size.
++    pub fn fixed(length: impl Into<DefiniteLength>) -> Self {
++        let length = length.into();
++        Self {
++            min: TrackMin::Fixed(length),
++            max: TrackMax::Fixed(length),
++        }
++    }
++
++    /// `<n>fr`: a share of the room the other tracks leave, at least its items' least size
++    /// (`minmax(auto, <n>fr)`).
++    pub fn fr(share: f32) -> Self {
++        Self {
++            min: TrackMin::Auto,
++            max: TrackMax::Fr(share),
++        }
++    }
++
++    /// `auto`: between its items' least and largest sizes, growing to share what room is left.
++    pub fn auto() -> Self {
++        Self {
++            min: TrackMin::Auto,
++            max: TrackMax::Auto,
++        }
++    }
++
++    /// `min-content`: as wide as its items' narrowest.
++    pub fn min_content() -> Self {
++        Self {
++            min: TrackMin::MinContent,
++            max: TrackMax::MinContent,
++        }
++    }
++
++    /// `max-content`: as wide as its items laid out without wrapping.
++    pub fn max_content() -> Self {
++        Self {
++            min: TrackMin::MaxContent,
++            max: TrackMax::MaxContent,
++        }
++    }
++
++    /// `fit-content(<limit>)`: as wide as its items, up to the limit, and no less than their
++    /// narrowest.
++    pub fn fit_content(limit: impl Into<DefiniteLength>) -> Self {
++        Self {
++            min: TrackMin::Auto,
++            max: TrackMax::FitContent(limit.into()),
++        }
++    }
++
++    /// `minmax(<min>, <max>)`.
++    pub fn minmax(min: TrackMin, max: TrackMax) -> Self {
++        Self { min, max }
++    }
++}
++
++/// The least size of a track (`minmax()`'s first argument).
++#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
++pub enum TrackMin {
++    /// A length, or a percentage of the grid's size.
++    Fixed(DefiniteLength),
++    /// `auto`: its items' least size.
++    Auto,
++    /// `min-content`.
++    MinContent,
++    /// `max-content`.
++    MaxContent,
++}
++
++/// The largest size of a track (`minmax()`'s second argument).
++#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
++pub enum TrackMax {
++    /// A length, or a percentage of the grid's size.
++    Fixed(DefiniteLength),
++    /// `<n>fr`: a share of the room left.
++    Fr(f32),
++    /// `auto`: its items' largest size, stretched with the room left.
++    Auto,
++    /// `min-content`.
++    MinContent,
++    /// `max-content`.
++    MaxContent,
++    /// `fit-content(<limit>)`.
++    FitContent(DefiniteLength),
++}
++
++/// Where items no line places go: along rows or columns, and whether a later item fills a
++/// hole an earlier one left (`grid-auto-flow`).
++#[derive(Copy, Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
++pub enum GridAutoFlow {
++    /// `row`: each row in turn, adding rows as needed.
++    #[default]
++    Row,
++    /// `column`: each column in turn, adding columns as needed.
++    Column,
++    /// `row dense`.
++    RowDense,
++    /// `column dense`.
++    ColumnDense,
++}
++
+ /// The CSS styling that can be applied to an element via the `Styled` trait
+ #[derive(Clone, Refineable, Debug)]
+ #[refineable(Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+@@ -312,6 +446,31 @@ pub struct Style {
+     /// The grid location of this element
+     pub grid_location: Option<GridLocation>,
+ 
++    /// The grid's columns, as `grid-template-columns` lists them; where set, in place of
++    /// `grid_cols`.
++    pub grid_template_columns: Option<Vec<GridTrack>>,
++
++    /// The grid's rows, as `grid-template-rows` lists them; where set, in place of `grid_rows`.
++    pub grid_template_rows: Option<Vec<GridTrack>>,
++
++    /// The size of the columns the template doesn't list, in turn (`grid-auto-columns`).
++    pub grid_auto_columns: Option<Vec<TrackSize>>,
++
++    /// The size of the rows the template doesn't list, in turn (`grid-auto-rows`).
++    pub grid_auto_rows: Option<Vec<TrackSize>>,
++
++    /// Where items no line places go (`grid-auto-flow`).
++    pub grid_auto_flow: Option<GridAutoFlow>,
++
++    /// How the children are aligned in the inline axis: in a grid, each in its area; in a
++    /// block, each in its line (`justify-items`).
++    pub justify_items: Option<JustifyItems>,
++
++    /// How this node is aligned in the inline axis, over its parent's `justify_items`: in a
++    /// grid, in its area; in a block, an automatic width that isn't `stretch` fits its content
++    /// as `fit-content` does (`justify-self`). A flex item ignores it.
++    pub justify_self: Option<JustifySelf>,
++
+     /// Whether to draw a red debugging outline around this element
+     #[cfg(debug_assertions)]
+     pub debug: bool,
+@@ -871,6 +1030,13 @@ impl Default for Style {
+             grid_rows: None,
+             grid_cols: None,
+             grid_location: None,
++            grid_template_columns: None,
++            grid_template_rows: None,
++            grid_auto_columns: None,
++            grid_auto_rows: None,
++            grid_auto_flow: None,
++            justify_items: None,
++            justify_self: None,
+ 
+             #[cfg(debug_assertions)]
+             debug: false,
+diff --git a/gpui/src/styled.rs b/gpui/src/styled.rs
+index 62c29c8..17167f9 100644
+--- a/gpui/src/styled.rs
++++ b/gpui/src/styled.rs
+@@ -1,9 +1,10 @@
+ use crate::{
+     AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle, DefiniteLength,
+     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
+-    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, LetterSpacing,
+-    OverflowWrap, Pixels, SharedString, StrikethroughStyle, StyleRefinement, TextAlign,
+-    TextOverflow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
++    GridAutoFlow, GridPlacement, GridTemplate, GridTemplateMinSize, GridTrack, Hsla,
++    JustifyContent, JustifyItems, JustifySelf, Length, LetterSpacing, OverflowWrap, Pixels,
++    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
++    TextStyleRefinement, TrackSize, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -827,6 +828,49 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Sets the grid's columns as `grid-template-columns` lists them, in place of `grid_cols`.
++    fn grid_template_columns(mut self, tracks: impl IntoIterator<Item = GridTrack>) -> Self {
++        self.style().grid_template_columns = Some(tracks.into_iter().collect());
++        self
++    }
++
++    /// Sets the grid's rows as `grid-template-rows` lists them, in place of `grid_rows`.
++    fn grid_template_rows(mut self, tracks: impl IntoIterator<Item = GridTrack>) -> Self {
++        self.style().grid_template_rows = Some(tracks.into_iter().collect());
++        self
++    }
++
++    /// Sets the size of the columns the template doesn't list, in turn (`grid-auto-columns`).
++    fn grid_auto_columns(mut self, sizes: impl IntoIterator<Item = TrackSize>) -> Self {
++        self.style().grid_auto_columns = Some(sizes.into_iter().collect());
++        self
++    }
++
++    /// Sets the size of the rows the template doesn't list, in turn (`grid-auto-rows`).
++    fn grid_auto_rows(mut self, sizes: impl IntoIterator<Item = TrackSize>) -> Self {
++        self.style().grid_auto_rows = Some(sizes.into_iter().collect());
++        self
++    }
++
++    /// Sets where items no line places go (`grid-auto-flow`).
++    fn grid_auto_flow(mut self, flow: GridAutoFlow) -> Self {
++        self.style().grid_auto_flow = Some(flow);
++        self
++    }
++
++    /// Sets how the children are aligned in the inline axis (`justify-items`).
++    fn justify_items(mut self, align: JustifyItems) -> Self {
++        self.style().justify_items = Some(align);
++        self
++    }
++
++    /// Sets how this element is aligned in the inline axis, over its parent's `justify_items`
++    /// (`justify-self`). In a block, an automatic width that isn't `stretch` fits its content.
++    fn justify_self(mut self, align: JustifySelf) -> Self {
++        self.style().justify_self = Some(align);
++        self
++    }
++
+     /// Sets the column start of this element.
+     fn col_start(mut self, start: i16) -> Self {
+         let grid_location = self.style().grid_location_mut();
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index 9503eeb..61df674 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -763,11 +763,18 @@ layout_style! {
+     grid_rows: Option<GridTemplate>,
+     grid_cols: Option<GridTemplate>,
+     grid_location: Option<crate::GridLocation>,
++    grid_template_columns: Option<Vec<crate::GridTrack>>,
++    grid_template_rows: Option<Vec<crate::GridTrack>>,
++    grid_auto_columns: Option<Vec<crate::TrackSize>>,
++    grid_auto_rows: Option<Vec<crate::TrackSize>>,
++    grid_auto_flow: Option<crate::GridAutoFlow>,
++    justify_items: Option<crate::JustifyItems>,
++    justify_self: Option<crate::JustifySelf>,
+ }
+ 
+ impl LayoutStyle {
+     fn to_taffy(&self) -> taffy::style::Style {
+-        use taffy::style_helpers::{fr, length, minmax, repeat};
++        use taffy::style_helpers::{auto, fit_content, fr, length, minmax, repeat};
+ 
+         let rem_size = self.rem_size;
+         let scale_factor = self.scale_factor;
+@@ -812,6 +819,75 @@ impl LayoutStyle {
+             .unwrap_or_default()
+         }
+ 
++        fn track(
++            size: &crate::TrackSize,
++            rem_size: Pixels,
++            scale_factor: f32,
++        ) -> taffy::style::TrackSizingFunction {
++            let min = match size.min {
++                crate::TrackMin::Fixed(length) => {
++                    let length: taffy::style::LengthPercentage =
++                        length.to_taffy(rem_size, scale_factor);
++                    length.into()
++                }
++                crate::TrackMin::Auto => auto(),
++                crate::TrackMin::MinContent => min_content(),
++                crate::TrackMin::MaxContent => max_content(),
++            };
++            let max = match size.max {
++                crate::TrackMax::Fixed(length) => {
++                    let length: taffy::style::LengthPercentage =
++                        length.to_taffy(rem_size, scale_factor);
++                    length.into()
++                }
++                crate::TrackMax::Fr(share) => fr(share),
++                crate::TrackMax::Auto => auto(),
++                crate::TrackMax::MinContent => min_content(),
++                crate::TrackMax::MaxContent => max_content(),
++                crate::TrackMax::FitContent(limit) => {
++                    fit_content(limit.to_taffy(rem_size, scale_factor))
++                }
++            };
++            minmax(min, max)
++        }
++
++        // A track list as CSS writes it: each a track, or tracks repeated.
++        fn tracks<T: taffy::style::CheapCloneStr>(
++            list: &[crate::GridTrack],
++            rem_size: Pixels,
++            scale_factor: f32,
++        ) -> Vec<taffy::style::GridTemplateComponent<T>> {
++            list.iter()
++                .map(|entry| match entry {
++                    crate::GridTrack::Single(size) => taffy::style::GridTemplateComponent::Single(
++                        track(size, rem_size, scale_factor),
++                    ),
++                    crate::GridTrack::Repeat(count, sizes) => {
++                        taffy::style::GridTemplateComponent::Repeat(
++                            taffy::style::GridTemplateRepetition {
++                                count: match *count {
++                                    crate::GridRepetition::Count(count) => {
++                                        taffy::style::RepetitionCount::Count(count)
++                                    }
++                                    crate::GridRepetition::AutoFill => {
++                                        taffy::style::RepetitionCount::AutoFill
++                                    }
++                                    crate::GridRepetition::AutoFit => {
++                                        taffy::style::RepetitionCount::AutoFit
++                                    }
++                                },
++                                tracks: sizes
++                                    .iter()
++                                    .map(|size| track(size, rem_size, scale_factor))
++                                    .collect(),
++                                line_names: Vec::new(),
++                            },
++                        )
++                    }
++                })
++                .collect()
++        }
++
+         taffy::style::Style {
+             display: self.display.into(),
+             overflow: self.overflow.into(),
+@@ -835,8 +911,34 @@ impl LayoutStyle {
+             flex_basis: self.flex_basis.to_taffy(rem_size, scale_factor),
+             flex_grow: self.flex_grow,
+             flex_shrink: self.flex_shrink,
+-            grid_template_rows: to_grid_repeat(&self.grid_rows),
+-            grid_template_columns: to_grid_repeat(&self.grid_cols),
++            grid_template_rows: match &self.grid_template_rows {
++                Some(list) => tracks(list, rem_size, scale_factor),
++                None => to_grid_repeat(&self.grid_rows),
++            },
++            grid_template_columns: match &self.grid_template_columns {
++                Some(list) => tracks(list, rem_size, scale_factor),
++                None => to_grid_repeat(&self.grid_cols),
++            },
++            grid_auto_rows: self
++                .grid_auto_rows
++                .iter()
++                .flatten()
++                .map(|size| track(size, rem_size, scale_factor))
++                .collect(),
++            grid_auto_columns: self
++                .grid_auto_columns
++                .iter()
++                .flatten()
++                .map(|size| track(size, rem_size, scale_factor))
++                .collect(),
++            grid_auto_flow: match self.grid_auto_flow.unwrap_or_default() {
++                crate::GridAutoFlow::Row => taffy::style::GridAutoFlow::Row,
++                crate::GridAutoFlow::Column => taffy::style::GridAutoFlow::Column,
++                crate::GridAutoFlow::RowDense => taffy::style::GridAutoFlow::RowDense,
++                crate::GridAutoFlow::ColumnDense => taffy::style::GridAutoFlow::ColumnDense,
++            },
++            justify_items: self.justify_items.map(Into::into).unwrap_or_default(),
++            justify_self: self.justify_self.map(Into::into),
+             grid_row: self
+                 .grid_location
+                 .as_ref()
+@@ -1627,6 +1729,209 @@ mod tests {
+         }
+     }
+ 
++    /// Where each element with a debug selector was laid out in `render`'s frame, in a block
++    /// as tall as what it holds (the window's root fills the window): its left, top, width
++    /// and height.
++    fn laid_out(
++        cx: &mut TestAppContext,
++        render: impl Fn(&mut Window) -> AnyElement + 'static,
++    ) -> std::collections::HashMap<String, (f32, f32, f32, f32)> {
++        assert_frames_match_uncached_with(
++            cx,
++            vec![frame(move |window| {
++                div().child(render(window)).into_any_element()
++            })],
++            |_| {},
++            |window| {
++                window
++                    .rendered_frame
++                    .debug_bounds
++                    .iter()
++                    .map(|(selector, bounds)| {
++                        (
++                            selector.clone(),
++                            (
++                                bounds.origin.x.0,
++                                bounds.origin.y.0,
++                                bounds.size.width.0,
++                                bounds.size.height.0,
++                            ),
++                        )
++                    })
++                    .collect()
++            },
++        )
++        .remove(0)
++    }
++
++    fn item(name: &'static str) -> crate::Div {
++        div().h(px(10.)).debug_selector(move || name.into())
++    }
++
++    #[crate::test]
++    fn grid_tracks_are_laid_out_as_css_lists_them(cx: &mut TestAppContext) {
++        use crate::{GridTrack, TrackMax, TrackMin, TrackSize};
++
++        // `grid-template-columns: 100px 1fr minmax(0, 50px); gap: 10px` in 300px.
++        let at = laid_out(cx, |_| {
++            div()
++                .grid()
++                .w(px(300.))
++                .gap(px(10.))
++                .grid_template_columns([
++                    GridTrack::Single(TrackSize::fixed(px(100.))),
++                    GridTrack::Single(TrackSize::fr(1.)),
++                    GridTrack::Single(TrackSize::minmax(
++                        TrackMin::Fixed(px(0.).into()),
++                        TrackMax::Fixed(px(50.).into()),
++                    )),
++                ])
++                .children([item("a"), item("b"), item("c"), item("d")])
++                .into_any_element()
++        });
++        assert_eq!(at["a"], (0., 0., 100., 10.));
++        assert_eq!(at["b"], (110., 0., 130., 10.));
++        assert_eq!(at["c"], (250., 0., 50., 10.));
++        // A fourth item starts the next row.
++        assert_eq!(at["d"], (0., 20., 100., 10.));
++    }
++
++    #[crate::test]
++    fn auto_fill_repeats_as_many_tracks_as_fit(cx: &mut TestAppContext) {
++        use crate::{GridRepetition, GridTrack, TrackMax, TrackMin, TrackSize};
++
++        // `repeat(auto-fill, minmax(90px, 1fr))` in 320px with a 10px gap: three tracks fit.
++        let at = laid_out(cx, |_| {
++            div()
++                .grid()
++                .w(px(320.))
++                .gap(px(10.))
++                .grid_template_columns([GridTrack::Repeat(
++                    GridRepetition::AutoFill,
++                    vec![TrackSize::minmax(
++                        TrackMin::Fixed(px(90.).into()),
++                        TrackMax::Fr(1.),
++                    )],
++                )])
++                .children([item("a"), item("b"), item("c"), item("d")])
++                .into_any_element()
++        });
++        assert_eq!(at["a"], (0., 0., 100., 10.));
++        assert_eq!(at["c"], (220., 0., 100., 10.));
++        assert_eq!(at["d"], (0., 20., 100., 10.));
++    }
++
++    #[crate::test]
++    fn lines_and_spans_place_items_and_auto_rows_size_the_rows_they_add(cx: &mut TestAppContext) {
++        use crate::{GridTrack, TrackSize};
++
++        let at = laid_out(cx, |_| {
++            div()
++                .grid()
++                .w(px(300.))
++                .grid_template_columns([GridTrack::Repeat(
++                    crate::GridRepetition::Count(3),
++                    vec![TrackSize::fr(1.)],
++                )])
++                .grid_auto_rows([TrackSize::fixed(px(30.))])
++                .children([
++                    // `grid-column: 1 / -1`
++                    div().col_span_full().debug_selector(|| "across".into()),
++                    // `grid-column: span 2`
++                    div().col_span(2).debug_selector(|| "two".into()),
++                    div().debug_selector(|| "one".into()),
++                    // `grid-column: 3; grid-row: 3`
++                    div()
++                        .col_start(3)
++                        .row_start(3)
++                        .debug_selector(|| "placed".into()),
++                ])
++                .into_any_element()
++        });
++        assert_eq!(at["across"], (0., 0., 300., 30.));
++        assert_eq!(at["two"], (0., 30., 200., 30.));
++        assert_eq!(at["one"], (200., 30., 100., 30.));
++        assert_eq!(at["placed"], (200., 60., 100., 30.));
++    }
++
++    #[crate::test]
++    fn content_sized_tracks_take_their_items_size(cx: &mut TestAppContext) {
++        use crate::{GridTrack, TrackSize};
++
++        // `grid-template-columns: max-content fit-content(50px) auto`
++        let at = laid_out(cx, |_| {
++            div()
++                .grid()
++                .w(px(300.))
++                .grid_template_columns([
++                    GridTrack::Single(TrackSize::max_content()),
++                    GridTrack::Single(TrackSize::fit_content(px(50.))),
++                    GridTrack::Single(TrackSize::auto()),
++                ])
++                .children([
++                    div()
++                        .child(div().w(px(70.)).h(px(10.)))
++                        .debug_selector(|| "a".into()),
++                    // Two boxes that wrap: at least 40px, 80px laid out without wrapping.
++                    div()
++                        .flex()
++                        .flex_wrap()
++                        .children([div().w(px(40.)).h(px(10.)), div().w(px(40.)).h(px(10.))])
++                        .debug_selector(|| "b".into()),
++                    div()
++                        .child(div().w(px(20.)).h(px(10.)))
++                        .debug_selector(|| "c".into()),
++                ])
++                .into_any_element()
++        });
++        assert_eq!(at["a"], (0., 0., 70., 20.));
++        // Its item's width up to the limit, which wraps it.
++        assert_eq!(at["b"], (70., 0., 50., 20.));
++        // `auto` takes the room left.
++        assert_eq!(at["c"], (120., 0., 180., 20.));
++    }
++
++    #[crate::test]
++    fn justify_items_and_justify_self_align_in_the_inline_axis(cx: &mut TestAppContext) {
++        use crate::{AlignItems, GridTrack, TrackSize};
++
++        let at = laid_out(cx, |_| {
++            div()
++                .w(px(300.))
++                .children([
++                    div()
++                        .grid()
++                        .grid_template_columns([GridTrack::Repeat(
++                            crate::GridRepetition::Count(2),
++                            vec![TrackSize::fixed(px(100.))],
++                        )])
++                        .justify_items(AlignItems::Center)
++                        .children([
++                            div()
++                                .child(div().w(px(40.)).h(px(10.)))
++                                .debug_selector(|| "centred".into()),
++                            div()
++                                .justify_self(AlignItems::End)
++                                .child(div().w(px(40.)).h(px(10.)))
++                                .debug_selector(|| "end".into()),
++                        ]),
++                    // In a block, an automatic width that isn't stretched fits its content.
++                    div()
++                        .justify_self(AlignItems::Start)
++                        .child(div().w(px(40.)).h(px(10.)))
++                        .debug_selector(|| "fits".into()),
++                    div()
++                        .child(div().w(px(40.)).h(px(10.)))
++                        .debug_selector(|| "stretched".into()),
++                ])
++                .into_any_element()
++        });
++        assert_eq!(at["centred"], (30., 0., 40., 10.));
++        assert_eq!(at["end"], (160., 0., 40., 10.));
++        assert_eq!(at["fits"], (0., 10., 40., 10.));
++        assert_eq!(at["stretched"], (0., 20., 300., 10.));
++    }
++
+     #[test]
+     fn border_widths_to_taffy_are_whole_device_pixels_rounded_down() {
+         let border_widths = Edges {

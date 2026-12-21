@@ -50,6 +50,8 @@ pub struct ComponentRef {
     pub module: Option<Rc<str>>,
     /// The `display` its root has on the web, given the story's args.
     pub display: Option<Rc<str>>,
+    /// What of its root's CSS places it among its parent's children, as an element's `placing`.
+    pub placing: Option<Rc<str>>,
 }
 
 /// One story, as the export writes it; its values not yet resolved (that is [`Resolver`]'s, when it is drawn).
@@ -267,6 +269,10 @@ fn story_of(area: &Rc<str>, story: &Value) -> Result<Story> {
             module: component.get("module").and_then(Value::str).map(Into::into),
             display: component
                 .get("display")
+                .and_then(Value::str)
+                .map(Into::into),
+            placing: component
+                .get("placing")
                 .and_then(Value::str)
                 .map(Into::into),
         })

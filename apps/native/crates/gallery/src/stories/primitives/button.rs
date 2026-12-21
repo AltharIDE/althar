@@ -1,4 +1,5 @@
-//! `primitives/Button`: `<Button variant? size? icon? trailingIcon? kbd? busy? disabled? onClick>{words}</Button>`.
+//! `primitives/Button`: `<Button variant? size? icon? trailingIcon? kbd? busy? disabled? type? aria-label? onClick>{words}
+//! </Button>`.
 
 use althar_kit::primitives::{Button, ButtonProps};
 use gpui_kit::{AnyElement, App, IntoElement, Window};
@@ -16,5 +17,10 @@ fn button(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(on_click) = props.handler("onClick") {
         button = button.on_click(on_click.listener());
     }
-    button.into_any_element()
+    if let Some(label) = props.str("aria-label") {
+        button = button.aria_label(label.to_owned());
+    }
+    button
+        .submit(props.str("type") == Some("submit"))
+        .into_any_element()
 }

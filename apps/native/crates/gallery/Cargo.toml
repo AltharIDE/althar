@@ -30,6 +30,8 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 # The instant the stories were exported at, which the kit's clock is fixed at while they are drawn.
 jiff.workspace = true
+# A play's patterns (`{ "regexp": … }`), as a script writes JavaScript's.
+regex = "=1.13.2"
 serde.workspace = true
 serde_json.workspace = true
 
@@ -56,4 +58,18 @@ chrome-wip-project = ["chrome", "althar-kit-chrome/wip-project"]
 chrome-wip-sheets = ["chrome", "althar-kit-chrome/wip-sheets"]
 chrome-wip-finder = ["chrome", "althar-kit-chrome/wip-finder"]
 setup = ["dep:althar-kit-setup", "reads"]
-screens = ["dep:althar-kit-screens", "reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup"]
+screens = [
+  "dep:althar-kit-screens",
+  "reads",
+  "files",
+  "thread",
+  "composer",
+  "coordinator",
+  "board",
+  "dock",
+  "home",
+  "outputs",
+  "browser",
+  "chrome",
+  "setup",
+]

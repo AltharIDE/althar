@@ -13,6 +13,7 @@ use crate::{
     ActiveTheme,
     foundations::IconName,
     primitives::{ActionButton, ActionTone},
+    slot::{Slottable, Slotted},
     theme::colour,
 };
 
@@ -95,6 +96,8 @@ pub struct CopyButton {
     on_copy: Option<OnCopy>,
     /// What wraps a ghost to say what it is: the kit's tooltip, once it's drawn round it.
     tooltip: Option<Box<dyn FnOnce(AnyElement, SharedString) -> AnyElement>>,
+    /// What a part wrapping it puts on its button (`...rest`), as [`Slottable`].
+    slot: Slotted,
 }
 
 impl CopyButton {
@@ -108,6 +111,7 @@ impl CopyButton {
             write: None,
             on_copy: None,
             tooltip: None,
+            slot: Slotted::default(),
         }
     }
 
@@ -182,6 +186,14 @@ fn say(saying: &Entity<Saying>, copied: Copied, cx: &mut App) {
     .detach();
 }
 
+/// Put in a slot, its button takes what the part says, as `...rest` gives the web's `ActionButton` Radix's props.
+impl Slottable for CopyButton {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        (self.into_any_element(), true)
+    }
+}
+
 impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
@@ -234,7 +246,8 @@ impl RenderOnce for CopyButton {
                     Err(()) => say(&saying, Copied::Failed, cx),
                 }
             })
-            .into_any_element();
+            .slotted(self.slot)
+            .0;
         match (self.props.ghost, self.tooltip) {
             (true, Some(wrap)) => wrap(button, copy),
             _ => button,
