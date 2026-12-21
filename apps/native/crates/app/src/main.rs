@@ -8,6 +8,7 @@
 //! the connection, and the store holds it until the change that names its command arrives.
 
 mod control;
+mod dock;
 mod edge;
 mod executor;
 mod heard;
@@ -216,6 +217,7 @@ fn main() {
             .detach();
         }
         shell.hold_stop_key(cx);
+        shell.show_dock_icon(cx);
         // Opened by the system at login, Althar starts in the background with no window: the runtime and its
         // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
         if background {
@@ -626,10 +628,32 @@ impl Shell {
             }
             Told::OpenThread { .. } => {}
             Told::Waiting(count) => {
+                // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
+                dock::badge(althar_shell::attention::notify::dock_count(
+                    count,
+                    &self.services.preferences().now(),
+                ));
                 if let Some(edge) = self.edge.borrow().clone() {
                     edge.waiting(count, cx);
                 }
             }
+        }
+    }
+
+    /// Shows the icon the person chose on the Dock (a Mac's), and Cobalt once a season's icon is over (dock.rs).
+    fn show_dock_icon(self: &Rc<Shell>, cx: &mut App) {
+        if !althar_shell::system::icons::has_dock() {
+            return;
+        }
+        let now = jiff::Timestamp::now();
+        let icon = althar_shell::system::icons::read_app_icon(&Places::here().profile, now);
+        dock::show_icon(icon);
+        if let Some(wait) = dock::until_it_ends(icon, now) {
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(wait).await;
+                dock::show_icon(dock::after_season(icon, jiff::Timestamp::now()));
+            })
+            .detach();
         }
     }
 

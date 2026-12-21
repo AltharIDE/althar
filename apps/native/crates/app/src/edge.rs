@@ -16,8 +16,9 @@
 //!   points (`toggle_sheet`).
 //! - **The island round a Mac's notch isn't drawn.** It needs a non-activating panel above the menu bar that lets the
 //!   pointer through where it draws nothing (Electron's `panel` type, `screen-saver` level, `setIgnoreMouseEvents`
-//!   with the pointer watched every 80 ms); GPUI's Mac windows have no such level or pass-through, which takes a patch
-//!   of its platform layer. Until then a Mac shows the mark in its menu bar, as one without a notch does.
+//!   with the pointer watched every 80 ms); GPUI's Mac panel has the level but no pass-through, focusable switch,
+//!   shadow switch or hiding, which takes a patch of its platform layer (docs/plans/native/gpui.md, 5.1, says exactly
+//!   what). Until then a Mac shows the mark in its menu bar, as one without a notch does.
 //!
 //! The mark is drawn for the panel's shade as Electron draws it (`dark_panel` below), following the desktop's switch.
 
