@@ -1235,6 +1235,70 @@ impl Build {
         // What it holds, in order: `::before`, its children, `::after`. In a block, what sits in a line gathers
         // into a run, until something that doesn't ends it.
         let [before, after] = self.pseudos[at].clone();
+        // Each pseudo-element's background, eased by its `transition` as the part's own is, and the name the
+        // web's motion capture samples it by: its part's first class, then `::before` or `::after`.
+        let host_class = self
+            .tree
+            .node(self.parts[at].node)
+            .classes
+            .first()
+            .map(|(_, class)| *class);
+        let pseudo_key = self.parts[at].key();
+        let mut ease_pseudo = |css: &Option<Rc<Css>>,
+                               which: &'static str|
+         -> Option<(Option<Hsla>, Option<&'static str>)> {
+            let css = css.as_ref()?;
+            let target = Look::of(css, css.font_px(font)).background;
+            let spec = css
+                .extra
+                .transitions
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .find(|spec| matches!(&*spec.property, "all" | "background" | "background-color"));
+            // Whether a transition of it has run: the web's motion capture samples a pseudo-element from the frame
+            // its first animation starts.
+            let (background, moved) = match (spec, &pseudo_key) {
+                (Some(spec), Some(key)) => {
+                    let easing = spec.easing;
+                    let policy = Policy::new(spec.duration)
+                        .delay(spec.delay)
+                        .ease(move |progress| easing.sample(progress));
+                    let id = ElementId::from((key.clone(), which));
+                    let eased = gpui_kit::base::transition_with_status(
+                        id,
+                        Colour(target),
+                        policy,
+                        window,
+                        cx,
+                    );
+                    let running = matches!(
+                        eased.status,
+                        gpui_kit::base::MotionStatus::Running
+                            | gpui_kit::base::MotionStatus::Finished
+                    );
+                    let seen = window.use_keyed_state(
+                        ElementId::from((
+                            key.clone(),
+                            SharedString::from(format!("{which}-moved")),
+                        )),
+                        cx,
+                        |_, _| false,
+                    );
+                    if running && !*seen.read(cx) {
+                        seen.update(cx, |seen, _| *seen = true);
+                    }
+                    (eased.value.0, *seen.read(cx))
+                }
+                _ => (target, false),
+            };
+            let name = host_class
+                .filter(|_| moved)
+                .map(|class| crate::observe::intern(format!("{class}::{which}")));
+            Some((background, name))
+        };
+        let eased = [ease_pseudo(&before, "before"), ease_pseudo(&after, "after")];
         let kids = std::mem::take(&mut self.parts[at].kids);
         let flow = matches!(
             css.display,
@@ -1266,26 +1330,34 @@ impl Build {
             }
         };
         let nothing = Css::default();
-        let pseudo = |css: Option<Rc<Css>>, run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
+        let pseudo = |css: Option<Rc<Css>>,
+                      eased: Option<(Option<Hsla>, Option<&'static str>)>,
+                      run: &mut Vec<Piece>,
+                      held: &mut Vec<AnyElement>| {
             let Some(css) = css else {
                 return;
             };
             let font = css.font_px(font);
-            let part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let mut part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let (background, name) = eased.unwrap_or((None, None));
+            if let Some(background) = background {
+                part = part.bg(background);
+            }
             let text = match &css.extra.content {
                 Some(Some(text)) if !text.is_empty() => Some(own.words(text)),
                 _ => None,
             };
             let inline = css.display.is_none_or(Display::inline)
                 && css.position != Some(gpui_kit::Position::Absolute);
-            place(
-                part.children(text).into_any_element(),
-                inline.then_some(&*css),
-                run,
-                held,
-            );
+            let element = part.children(text).into_any_element();
+            let element = match name {
+                Some(name) => crate::observe::pseudo_part(element, name, background),
+                None => element,
+            };
+            place(element, inline.then_some(&*css), run, held);
         };
-        pseudo(before, &mut run, &mut held);
+        let [eased_before, eased_after] = eased;
+        pseudo(before, eased_before, &mut run, &mut held);
         // Its children, each with what it inherits where it is: from this part, or from a child of it that is
         // `display: contents`, whose own children stand in its place.
         let mut queue: VecDeque<(Kid, Type)> = kids.into_iter().map(|kid| (kid, own)).collect();
@@ -1347,7 +1419,7 @@ impl Build {
                 }
             }
         }
-        pseudo(after, &mut run, &mut held);
+        pseudo(after, eased_after, &mut run, &mut held);
         end_run(&mut run, &mut held);
 
         // `outline`: base.css's focus ring, or the module's own, round its corners.
