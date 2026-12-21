@@ -3,14 +3,13 @@
 //! it is the default: it is chosen with the choices and done with its own button, so it can't happen in passing.
 //!
 //! The web's cleared line brings itself into view when the earlier conversation opens, as the thread's scroll is
-//! the window's: the native thread does it where it holds the line. Its divider is `Furniture`'s `ThreadDivider`,
-//! drawn here as that part's own module draws it until the part is ported.
+//! the window's: the native thread does it where it holds the line. Its divider is `Furniture`'s `ThreadDivider`.
 
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{El, Module, el},
-    foundations::{Icon, IconName},
+    css::El,
+    foundations::IconName,
     primitives::{Button, ButtonVariant, ChoiceOption, Choices, Dialog, LinkButton},
 };
 use althar_words::words;
@@ -18,9 +17,10 @@ use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, Window,
 };
 
-use crate::part::{IntoEl, lazy};
-
-static DIVIDER: Module = Module::new("thread/Furniture/Furniture.module.css");
+use crate::{
+    furniture::ThreadDivider,
+    part::{IntoEl, lazy},
+};
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -86,11 +86,14 @@ impl RenderOnce for ClearedLine {
 
 /// ` · `, which a reader skips.
 fn dot() -> El {
-    El::new().tag("span").attr("aria-hidden", "true").text(" · ")
+    El::new()
+        .tag("span")
+        .attr("aria-hidden", "true")
+        .text(" · ")
 }
 
 impl IntoEl for ClearedLine {
-    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.cleared_line;
         let open = self.earlier_open;
         let (id, way, undo) = (
@@ -103,23 +106,17 @@ impl IntoEl for ClearedLine {
             self.on_undo,
         );
         let (way_id, undo_id): (ElementId, ElementId) =
-            ((id.clone(), "way").into(), (id, "undo").into());
+            ((id.clone(), "way").into(), (id.clone(), "undo").into());
         let way_label = if open { t.back_to_now } else { t.show_earlier };
-        let says = el(&DIVIDER, "divider")
-            .child(
-                El::new().tag("svg").styling(
-                    Icon::new(if open {
-                        IconName::Corner
-                    } else {
-                        IconName::Remove
-                    })
-                    .size(11.),
-                ),
-            )
-            .child(
-                El::new()
-                    .tag("span")
-                    .text(if open { t.earlier } else { t.cleared })
+        ThreadDivider::new(
+            id,
+            if open {
+                IconName::Corner
+            } else {
+                IconName::Remove
+            },
+            move |said| {
+                said.text(if open { t.earlier } else { t.cleared })
                     .child(dot())
                     .inline(lazy(move |_, _| {
                         LinkButton::new(way_id, way_label)
@@ -129,10 +126,10 @@ impl IntoEl for ClearedLine {
                     .inline(lazy(move |_, _| {
                         LinkButton::new(undo_id, t.undo)
                             .on_click(move |_, window, cx| undo(window, cx))
-                    })),
-            )
-            .child(el(&DIVIDER, "rule").tag("span").attr("aria-hidden", "true"));
-        says
+                    }))
+            },
+        )
+        .into_el(window, cx)
     }
 }
 
@@ -235,7 +232,11 @@ impl RenderOnce for ClearChatDialog {
         };
         let options = vec![
             ChoiceOption::new(ClearKind::View.as_str(), t.view)
-                .note(if self.clearable { t.view_note } else { t.view_clear })
+                .note(if self.clearable {
+                    t.view_note
+                } else {
+                    t.view_clear
+                })
                 .disabled(!self.clearable),
             ChoiceOption::new(ClearKind::Forget.as_str(), t.forget).note(t.forget_note),
         ];

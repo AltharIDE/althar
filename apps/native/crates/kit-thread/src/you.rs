@@ -26,11 +26,11 @@ use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px, relative,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
-use crate::part::{IntoEl, lazy};
+use crate::part::{IntoEl, lazy, within_share};
 
 static STYLES: Module = Module::new("thread/You/You.module.css");
 
@@ -218,7 +218,7 @@ impl IntoEl for You {
                 (id.clone(), "body"),
                 queued.then_some("body"),
             )
-            .when(fills, |body| body.style("width", BUBBLE));
+            .when(fills, |body| body.style("width", crate::part::BUBBLE));
             if let Some(fill) = self.said {
                 body = body.child(fill(
                     el(&STYLES, "said").tag("p").attr("data-thread-preview", ""),
@@ -282,34 +282,6 @@ impl IntoEl for You {
         };
         you.child(at)
     }
-}
-
-/// The most a bubble, or the row of what was sent with it, is wide in px, where its share of the column is more:
-/// `max-width: min(78%, 540px)`.
-const BUBBLE: &str = "540px";
-/// Its share of the column.
-const SHARE: f32 = 0.78;
-
-/// `el` no wider than `min(78%, 540px)`, as its module says. The engine reads a `min()` of a share and px as the
-/// share alone, and GPUI's lengths are one or the other, so the two are said on two boxes: the px on the element,
-/// and the share on a box drawn round it, which stands where it does at the column's end.
-fn within_share(el: El, id: impl Into<ElementId>, part: Option<&'static str>) -> El {
-    el.style("max-width", BUBBLE)
-        .on(div().id(id))
-        .finish(move |host| {
-            let host = match part {
-                Some(part) => host.part(part).into_any_element(),
-                None => host.into_any_element(),
-            };
-            div()
-                .max_w(relative(SHARE))
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .items_end()
-                .child(host)
-                .into_any_element()
-        })
 }
 
 /// How far from the chip's own shape a picture may be and still fill it: a strip or a tall shot fits whole instead.

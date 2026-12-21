@@ -7,6 +7,7 @@
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
+    observe::Observe as _,
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
@@ -86,13 +87,13 @@ impl IntoEl for Thread {
                 .id(self.id)
                 .role(Role::Region)
                 .aria_label(self.label))
-            .observed()
             .refine(&self.style)
             .finish(move |host| {
                 host.aria(Aria {
                     busy,
                     ..Aria::default()
                 })
+                .observe()
                 .into_any_element()
             });
         holding(thread, self.children)

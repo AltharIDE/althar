@@ -2,15 +2,14 @@
 //! agent's below them, in the column a thread reads in, with no words. Its label says what is being read.
 
 use althar_kit::{
-    css::{El, Module, el},
     aria::{Aria, AriaExt as _, Live},
+    css::{El, Module, el},
     observe::Observe as _,
     primitives::{Skeleton, SkeletonShape, Width},
 };
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, div,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
 };
 
 use crate::part::IntoEl;
@@ -60,19 +59,23 @@ impl IntoEl for ThreadSkeleton {
         };
         let you = |name: &'static str, width: f32| {
             el(&STYLES, "you").child(
-                el(&STYLES, "bubble").styling(
-                    bone(name, width, Some(38.)).shape(SkeletonShape::Block),
-                ),
+                el(&STYLES, "bubble")
+                    .styling(bone(name, width, Some(38.)).shape(SkeletonShape::Block)),
             )
         };
         let turn = |lines: &[(&'static str, f32, Option<f32>)]| {
-            lines.iter().fold(el(&STYLES, "turn"), |turn, (name, w, h)| {
-                turn.child(El::new().styling(bone(name, *w, *h)))
-            })
+            lines
+                .iter()
+                .fold(el(&STYLES, "turn"), |turn, (name, w, h)| {
+                    turn.child(El::new().styling(bone(name, *w, *h)))
+                })
         };
         el(&STYLES, "thread")
             .tag("output")
-            .on(div().id(self.id.clone()).role(Role::Status).aria_label(self.label))
+            .on(div()
+                .id(self.id.clone())
+                .role(Role::Status)
+                .aria_label(self.label))
             .refine(&self.style)
             .finish(|output| {
                 output

@@ -121,7 +121,9 @@ impl IntoEl for NotBroughtIn {
             for (at, one) in self.missed.into_iter().enumerate() {
                 let item = El::new()
                     .tag("li")
-                    .on(div().id((id.clone(), format!("item-{at}"))).role(Role::ListItem))
+                    .on(div()
+                        .id((id.clone(), format!("item-{at}")))
+                        .role(Role::ListItem))
                     .observed();
                 list = list.child(if one.why.is_empty() {
                     item.child(el(&STYLES, "name").tag("span").text(one.name))

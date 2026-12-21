@@ -3,6 +3,7 @@
 use althar_kit::css::El;
 use althar_kit_thread::{
     althar_line::{AltharLine, Tone},
+    failed_logs::FailedLog,
     part::IntoEl as _,
 };
 use gpui_kit::{App, IntoElement, Window};
@@ -20,10 +21,17 @@ pub fn register(registry: &mut Registry) {
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let made = pieces(props.nodes("children"), window, cx);
-    AltharLine::new(props.id(), move |words| put(words, made))
-        .tone(match props.str("tone") {
+    let mut line = AltharLine::new(props.id(), move |words| put(words, made)).tone(
+        match props.str("tone") {
             Some("warning") => Tone::Warning,
             _ => Tone::Info,
-        })
-        .into_el(window, cx)
+        },
+    );
+    if let Some(logs) = props.get::<Vec<FailedLog>>("logs") {
+        line = line.logs(logs);
+    }
+    if let Some(details) = props.str("details") {
+        line = line.details(details.to_owned());
+    }
+    line.into_el(window, cx)
 }

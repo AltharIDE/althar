@@ -10,13 +10,13 @@ use althar_kit::{
     css::{El, Module, el},
     dom::Rhythm,
     forced::{self, Kind},
-    observe::Observe as _,
     foundations::{Icon, IconName},
+    observe::Observe as _,
     primitives::{Disclosure, DisclosureTrigger, Fold, OpenWith, Pressable},
 };
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _,
 };
 
@@ -93,12 +93,7 @@ impl SystemLine {
 fn going(words: &str, now: Option<SharedString>, mut line: El) -> El {
     if let Some(now) = now {
         if !words.is_empty() {
-            line = line.child(
-                El::new()
-                    .tag("span")
-                    .attr("aria-hidden", "true")
-                    .text("·"),
-            );
+            line = line.child(El::new().tag("span").attr("aria-hidden", "true").text("·"));
         }
         line = line.child(shimmer(now).class(&STYLES, "now"));
     }
@@ -158,26 +153,24 @@ impl IntoEl for SystemLine {
         el(&STYLES, "line")
             .attr("data-state", if open { "open" } else { "closed" })
             .attr("data-rhythm", Rhythm::Line.name())
-            .element(DisclosureTrigger::new(OpenWith(Box::new(
-                move |opening| {
-                    let forced = forced::take(Kind::new("button"));
-                    let mut pressable = Pressable::new(toggle_id.clone(), name.clone(), forced);
-                    pressable.focus = Some(opening.focus);
-                    pressable.expanded = opening.expanded;
-                    // The title says the words whole where the line cuts them short; it is the button's description
-                    // where it says more than the name does.
-                    pressable.description = (said != *name).then(|| said.clone().into());
-                    (
-                        Toggle {
-                            pressable,
-                            toggle: head.attr("title", said).id(toggle_id),
-                            fits: true,
-                        }
-                        .into_any_element(),
-                        true,
-                    )
-                },
-            ))))
+            .element(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
+                let forced = forced::take(Kind::new("button"));
+                let mut pressable = Pressable::new(toggle_id.clone(), name.clone(), forced);
+                pressable.focus = Some(opening.focus);
+                pressable.expanded = opening.expanded;
+                // The title says the words whole where the line cuts them short; it is the button's description
+                // where it says more than the name does.
+                pressable.description = (said != *name).then(|| said.clone().into());
+                (
+                    Toggle {
+                        pressable,
+                        toggle: head.attr("title", said).id(toggle_id),
+                        fits: true,
+                    }
+                    .into_any_element(),
+                    true,
+                )
+            }))))
             .element(fold)
             .on(div().id((id.clone(), "line")))
             .finish(move |host| {
@@ -299,7 +292,11 @@ impl SystemLineRow {
     }
 
     /// When it happened, as a clock says it, and as the instant it was (ISO).
-    pub fn when(mut self, at: impl Into<SharedString>, iso: impl Into<SharedString>) -> SystemLineRow {
+    pub fn when(
+        mut self,
+        at: impl Into<SharedString>,
+        iso: impl Into<SharedString>,
+    ) -> SystemLineRow {
         self.when = Some((at.into(), iso.into()));
         self
     }
@@ -368,7 +365,11 @@ impl IntoEl for SystemLineRow {
                     true,
                 )
             }))))
-            .element(Fold::new().bleed(false).child(children(el(&STYLES, "body"))))
+            .element(
+                Fold::new()
+                    .bleed(false)
+                    .child(children(el(&STYLES, "body"))),
+            )
             .finish(move |host| {
                 Disclosure::new(id)
                     .open(open)

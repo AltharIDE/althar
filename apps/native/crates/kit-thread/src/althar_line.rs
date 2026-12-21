@@ -3,17 +3,21 @@
 //! speaking; what failed is said as a problem, in the danger colour with its mark.
 //!
 //! What the web folds under the line, a host's raw answer (`details`, `NoteDetails`) and the failed checks' logs
-//! (`logs`, `FailedLogs`), are parts of their own that are not ported yet: they are given to [`AltharLine::under`]
-//! as elements once they are.
+//! (`logs`, `FailedLogs`), are [`AltharLine::details`] and [`AltharLine::logs`]; [`AltharLine::under`] folds anything
+//! else of the same kind.
 
 use althar_kit::{
     css::{El, Module, el},
     primitives::Problem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, RenderOnce, Window};
+use gpui_kit::{AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 
-use crate::part::IntoEl;
+use crate::{
+    failed_logs::{FailedLog, FailedLogs},
+    note_details::NoteDetails,
+    part::IntoEl,
+};
 
 static STYLES: Module = Module::new("thread/AltharLine/AltharLine.module.css");
 
@@ -34,6 +38,8 @@ pub struct AltharLine {
     tone: Tone,
     children: Fill,
     under: Vec<AnyElement>,
+    details: Option<SharedString>,
+    logs: Vec<FailedLog>,
 }
 
 impl AltharLine {
@@ -44,11 +50,25 @@ impl AltharLine {
             tone: Tone::Info,
             children: Box::new(children),
             under: Vec::new(),
+            details: None,
+            logs: Vec::new(),
         }
     }
 
     pub fn tone(mut self, tone: Tone) -> AltharLine {
         self.tone = tone;
+        self
+    }
+
+    /// What the line is built on, such as a host's raw answer: folded under it as Details.
+    pub fn details(mut self, details: impl Into<SharedString>) -> AltharLine {
+        self.details = Some(details.into());
+        self
+    }
+
+    /// The failed checks it names: each log's end, or why it couldn't be read, folded under it as Logs.
+    pub fn logs(mut self, logs: Vec<FailedLog>) -> AltharLine {
+        self.logs = logs;
         self
     }
 
@@ -66,7 +86,7 @@ impl RenderOnce for AltharLine {
 }
 
 impl IntoEl for AltharLine {
-    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+    fn into_el(self, window: &mut Window, cx: &mut App) -> El {
         let t = words().kit.thread.althar_line;
         let line = el(&STYLES, "line")
             .tag("p")
@@ -81,18 +101,29 @@ impl IntoEl for AltharLine {
                         .style("display", "flex")
                         // `line-height: inherit` is not read through a styled component yet: the line's own.
                         .style("line-height", "1.5")
-                        .styling(Problem::new((self.id, "problem"), words)),
+                        .styling(Problem::new((self.id.clone(), "problem"), words)),
                 )
             }
             Tone::Info => line.child((self.children)(el(&STYLES, "words").tag("span"))),
         };
-        if self.under.is_empty() {
+        let (id, logs, details) = (self.id, self.logs, self.details);
+        if logs.is_empty() && details.is_none() && self.under.is_empty() {
             return line;
+        }
+        let mut with = el(&STYLES, "with").child(line);
+        if !logs.is_empty() {
+            let drawn = FailedLogs::new((id.clone(), "logs"), logs).into_el(window, cx);
+            with = with.child(
+                NoteDetails::drawn((id.clone(), "logs-details"), drawn)
+                    .label(t.logs)
+                    .into_el(window, cx),
+            );
+        }
+        if let Some(details) = details {
+            with = with.child(NoteDetails::new((id, "details"), details).into_el(window, cx));
         }
         self.under
             .into_iter()
-            .fold(el(&STYLES, "with").child(line), |with, under| {
-                with.element(under)
-            })
+            .fold(with, |with, under| with.element(under))
     }
 }
