@@ -16,7 +16,7 @@ use althar_kit::{
     primitives::{LinkButton, Select, SelectOption},
 };
 use althar_words::words;
-use gpui_kit::{App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Window};
+use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 use serde::{Deserialize, Serialize};
 
 use crate::{Said, SettingList, SettingRow, SettingSwitch};
