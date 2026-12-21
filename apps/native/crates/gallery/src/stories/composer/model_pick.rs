@@ -63,7 +63,27 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .unwrap_or_else(|| "claude-opus-5".into())
         .into();
     let open = props.get::<bool>("open").unwrap_or(false);
-    let id = props.id();
+    let browse = props.handler("onBrowse");
+    let pick = wired(props.id(), initial, open, Some(browse), window, cx);
+    // Inline-level, as the web's button lies in the line of the story's block: as wide as it is.
+    div().flex().child(pick).into_any_element()
+}
+
+/// The Composer stories' `Picker`: the same wiring, with nothing to browse.
+pub fn picker(id: gpui_kit::ElementId, window: &mut Window, cx: &mut App) -> AnyElement {
+    wired(id, "claude-opus-5".into(), false, None, window, cx).into_any_element()
+}
+
+/// A consumer's wiring of a picker: your pins and defaults, and the effort this conversation moved to.
+fn wired(
+    id: gpui_kit::ElementId,
+    initial: SharedString,
+    open: bool,
+    // `Some` where the consumer opens every model (its handler, if the story records it); `None` for no such row.
+    browse: Option<Option<crate::tree::Handler>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> ModelPick {
     let kept = window.use_keyed_state(id.clone(), cx, |_, _| Kept {
         id: initial,
         ..Kept::default()
@@ -90,8 +110,8 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         ..ModelPickProps::default()
     };
     let (change, effort, make_default) = (kept.clone(), kept.clone(), kept);
-    let browse = Rc::new(props.handler("onBrowse"));
-    let pick = ModelPick::new((id, "pick"), pick_props)
+    let browse = browse.map(Rc::new);
+    let mut pick = ModelPick::new((id, "pick"), pick_props)
         .on_change(move |next, _, cx| {
             change.update(cx, |kept, _| {
                 kept.id = next;
@@ -104,14 +124,15 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 let id = kept.id.clone();
                 kept.efforts.insert(id, level);
             })
-        })
-        .on_browse(move |_, _| {
+        });
+    if let Some(browse) = browse {
+        pick = pick.on_browse(move |_, _| {
             if let Some(on) = browse.as_ref() {
                 on.call(());
             }
         });
-    // Inline-level, as the web's button lies in the line of the story's block: as wide as it is.
-    div().flex().child(pick).into_any_element()
+    }
+    pick
 }
 
 pub fn model_pick(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {

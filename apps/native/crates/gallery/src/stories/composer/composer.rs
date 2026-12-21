@@ -1,14 +1,407 @@
 //! `composer/Composer`: `<Composer value placeholder onChange onSubmit picker? meter? above? notice? … />`.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
-use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use althar_kit_composer::{
+    composer::{
+        AddedBy, AddedFile, Composer, ComposerFile, ComposerHandlers, ComposerImage, ComposerProps,
+        Dictation, DictationInput, QueuedMessage,
+    },
+    context_ring::{ContextRing, ContextRingProps},
+};
+use gpui_kit::{
+    AnyElement, App, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
+    Window, div, px,
+};
 
 use crate::tree::{Handler, Props, Registry};
 
+const STORIES: &str = "src/composer/Composer/Composer.stories.tsx";
+
 pub fn register(registry: &mut Registry) {
     registry.component("src/composer/Composer/Composer.tsx", "Composer", composer);
+    registry.local(STORIES, "Example", example);
+    registry.local(STORIES, "Picker", |props, window, cx| {
+        super::model_pick::picker(props.id(), window, cx)
+    });
+}
+
+/// The microphones a Mac with a headset and a USB microphone names (`INPUTS`).
+fn inputs() -> Vec<DictationInput> {
+    [
+        ("built-in", "MacBook Pro Microphone"),
+        ("airpods", "AirPods Pro"),
+        ("usb", "Shure MV7"),
+    ]
+    .into_iter()
+    .map(|(id, label)| DictationInput {
+        id: id.into(),
+        label: label.into(),
+    })
+    .collect()
+}
+
+/// What a voice looks like to the bars (`voice`): a slow swell with some grain, the same on every run.
+fn voice(t: u32) -> Vec<f32> {
+    (0..12)
+        .map(|i| {
+            let (t, i) = (t as f32, i as f32);
+            ((t + i) * 0.7).sin().abs() * ((t - i) * 0.31).cos().abs()
+        })
+        .collect()
+}
+
+/// The words the transcriber hears by default (`SAID`).
+const SAID: &str = "Also check the webhook retry path while you are in there.";
+
+/// `0:04`.
+fn clock(seconds: u32) -> String {
+    format!("0:{seconds:02}")
+}
+
+/// What the stories' host keeps: what is written, the microphone, what is attached and queued, and the recording.
+#[derive(Default)]
+struct Host {
+    value: SharedString,
+    input: Option<SharedString>,
+    images: Vec<ComposerImage>,
+    files: Vec<ComposerFile>,
+    note: Option<SharedString>,
+    queue: Vec<QueuedMessage>,
+    seconds: Option<u32>,
+    tick: u32,
+    /// How many files were added, to name each.
+    added: u32,
+    /// The recording's timers, while it runs.
+    timers: Option<Task<()>>,
+}
+
+/// Starts the recording's timers: a second each second, a tick of the bars every 140 ms.
+fn start(host: &Entity<Host>, window: &mut Window, cx: &mut App) {
+    let kept = host.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        let mut ms = 0u32;
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+            ms += 20;
+            let Some(host) = kept.upgrade() else { return };
+            let ok = cx.update(|window, cx| {
+                host.update(cx, |host, _| {
+                    if ms % 1000 == 0 {
+                        host.seconds = host.seconds.map(|n| n + 1);
+                    }
+                    if ms % 140 == 0 {
+                        host.tick += 1;
+                    }
+                });
+                window.refresh();
+            });
+            if ok.is_err() {
+                return;
+            }
+        }
+    });
+    host.update(cx, |host, _| host.timers = Some(task));
+}
+
+/// `Example`: a host standing in for the app, as the stories wire the composer (`Composer.stories.tsx`).
+fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let recording = props.get::<bool>("recording").unwrap_or(false);
+    let streaming = props.get::<bool>("streaming").unwrap_or(false);
+    let pace = props.get::<f64>("pace").unwrap_or(1.) as usize;
+    let transcript: Vec<String> = props
+        .get::<Vec<String>>("transcript")
+        .unwrap_or_else(|| SAID.split(' ').map(String::from).collect());
+    let busy = props.get::<bool>("busy").unwrap_or(false);
+    let takes_files = props.get::<bool>("takesFiles").unwrap_or(false);
+    let first = window.use_keyed_state((id.clone(), "fresh"), cx, |_, _| true);
+    let host = window.use_keyed_state((id.clone(), "host"), cx, |_, _| {
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Waiting {
+            Said(SharedString),
+            With {
+                text: SharedString,
+                attached: SharedString,
+            },
+        }
+        let waiting = props.get::<Vec<Waiting>>("waiting").unwrap_or_default();
+        Host {
+            value: props.get::<String>("initial").unwrap_or_default().into(),
+            images: props.get("pictures").unwrap_or_default(),
+            files: props.get("documents").unwrap_or_default(),
+            queue: waiting
+                .into_iter()
+                .enumerate()
+                .map(|(at, said)| match said {
+                    Waiting::Said(text) => QueuedMessage {
+                        id: format!("q{at}").into(),
+                        text,
+                        attached: None,
+                    },
+                    Waiting::With { text, attached } => QueuedMessage {
+                        id: format!("q{at}").into(),
+                        text,
+                        attached: Some(attached),
+                    },
+                })
+                .collect(),
+            seconds: recording.then_some(4),
+            ..Host::default()
+        }
+    });
+    if *first.read(cx) {
+        first.update(cx, |first, _| *first = false);
+        if recording {
+            start(&host, window, cx);
+        }
+    }
+    let now = host.read(cx);
+    let heard = (streaming && now.seconds.is_some()).then(|| {
+        let words = transcript.len().min(3 + pace * (now.tick as usize / 4));
+        SharedString::from(transcript[..words].join(" "))
+    });
+
+    // The dictation a story gives replaces the host's own, as `{...rest}` does on the web.
+    let given = props.at("dictation");
+    let dictation = match &given {
+        Some(given) => given.de::<Dictation>(),
+        None => Dictation {
+            elapsed: now.seconds.map(|n| clock(n).into()),
+            levels: Some(voice(now.tick)),
+            interim: heard,
+            at: props.get("at"),
+            kbd: Some("⌘⇧D".into()),
+            inputs: Some(props.get("inputs").unwrap_or_else(inputs)),
+            input: now.input.clone(),
+            ..Dictation::default()
+        },
+    };
+    let composer_props = ComposerProps {
+        value: now.value.clone(),
+        placeholder: "Tell the lead".into(),
+        hint: Some("/".into()),
+        busy,
+        steer: props.get::<bool>("steer").unwrap_or(false),
+        suggestion: props.get("suggestion"),
+        dictation: Some(dictation),
+        queued: now.queue.clone(),
+        images: now.images.clone(),
+        files: now.files.clone(),
+        file_note: props.get("fileNote").or(now.note.clone()),
+    };
+
+    let set = |f: fn(&mut Host, SharedString)| {
+        let host = host.clone();
+        Rc::new(
+            move |value: SharedString, window: &mut Window, cx: &mut App| {
+                host.update(cx, |host, _| f(host, value));
+                window.refresh();
+            },
+        ) as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+    };
+    let story_send_now = props.handler("onSendNow");
+    let send_now = {
+        let host = host.clone();
+        Rc::new(
+            move |text: SharedString, window: &mut Window, cx: &mut App| {
+                if let Some(on) = &story_send_now {
+                    on.call(text.to_string());
+                }
+                host.update(cx, |host, _| host.value = SharedString::default());
+                window.refresh();
+            },
+        ) as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+    };
+    let story_submit = props.handler("onSubmit");
+    let submit = {
+        let host = host.clone();
+        Rc::new(
+            move |text: SharedString, window: &mut Window, cx: &mut App| {
+                // A story's own onSubmit takes the host's place, as `{...rest}` does.
+                if let Some(on) = &story_submit {
+                    on.call(text.to_string());
+                    return;
+                }
+                host.update(cx, |host, _| {
+                    if busy {
+                        let attached = host.images.len() + host.files.len();
+                        let id = format!("q{}-{}", host.queue.len(), text.len());
+                        host.queue.push(QueuedMessage {
+                            id: id.into(),
+                            text: text.clone(),
+                            attached: (attached > 0)
+                                .then(|| format!("{attached} attachments").into()),
+                        });
+                    }
+                    host.value = SharedString::default();
+                    host.images.clear();
+                    host.files.clear();
+                });
+                window.refresh();
+            },
+        ) as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+    };
+    let queued_send_now = {
+        let (host, send) = (host.clone(), props.handler("onSendNow"));
+        Rc::new(move |id: SharedString, window: &mut Window, cx: &mut App| {
+            let text = host
+                .read(cx)
+                .queue
+                .iter()
+                .find(|q| q.id == id)
+                .map(|q| q.text.clone());
+            if let (Some(text), Some(send)) = (text, &send) {
+                send.call(text.to_string());
+            }
+            host.update(cx, |host, _| host.queue.retain(|q| q.id != id));
+            window.refresh();
+        }) as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+    };
+    let (start_host, stop_host) = (host.clone(), host.clone());
+    let said = transcript.join(" ");
+    let on = ComposerHandlers {
+        on_change: Some(set(|host, value| host.value = value)),
+        on_submit: Some(submit),
+        on_send_now: Some(send_now),
+        on_stop_agent: plain(props.handler("onStopAgent")),
+        on_edit_queued: Some(set(|host, id| {
+            if let Some(q) = host.queue.iter().find(|q| q.id == id) {
+                host.value = q.text.clone();
+            }
+            host.queue.retain(|q| q.id != id);
+        })),
+        on_send_queued_now: Some(queued_send_now),
+        on_unqueue: Some(set(|host, id| host.queue.retain(|q| q.id != id))),
+        on_add_files: takes_files.then(|| {
+            let host = host.clone();
+            // As the stories' host adds them: a picture drawn small, anything else a chip with its size; one named
+            // huge… refused with a note.
+            Rc::new(
+                move |added: Vec<AddedFile>, _: AddedBy, window: &mut Window, cx: &mut App| {
+                    host.update(cx, |host, _| {
+                        let refused = added.iter().find(|file| file.name.starts_with("huge"));
+                        host.note = refused.map(|file| {
+                            format!("{} is larger than 50 MB, so it can’t be sent.", file.name)
+                                .into()
+                        });
+                        for file in added.iter().filter(|file| !file.name.starts_with("huge")) {
+                            host.added += 1;
+                            if file.is_picture() {
+                                host.images.push(ComposerImage {
+                                    id: format!("added-{}", host.added).into(),
+                                    name: file.name.clone(),
+                                    ..ComposerImage::default()
+                                });
+                            } else {
+                                let size = if file.size < 1024 {
+                                    format!("{} B", file.size)
+                                } else {
+                                    format!("{} KB", (file.size as f64 / 1024.).round())
+                                };
+                                host.files.push(ComposerFile {
+                                    id: format!("file-{}", host.added).into(),
+                                    name: file.name.clone(),
+                                    meta: Some(if file.folder {
+                                        "3 files · 2 KB".into()
+                                    } else {
+                                        size.into()
+                                    }),
+                                    folder: file.folder,
+                                    ..ComposerFile::default()
+                                });
+                            }
+                        }
+                    });
+                    window.refresh();
+                },
+            ) as _
+        }),
+        on_remove_image: takes_files.then(|| set(|host, id| host.images.retain(|x| x.id != id))),
+        on_remove_file: takes_files.then(|| set(|host, id| host.files.retain(|x| x.id != id))),
+        on_start_dictation: match &given {
+            Some(given) => plain(given.handler("onStart")),
+            None => Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+                start_host.update(cx, |host, _| host.seconds = Some(0));
+                start(&start_host, window, cx);
+            })),
+        },
+        on_stop_dictation: match &given {
+            Some(given) => plain(given.handler("onStop")),
+            None => Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+                let said = said.clone();
+                stop_host.update(cx, |host, _| {
+                    host.seconds = None;
+                    host.timers = None;
+                    let before = host.value.trim_end().to_string();
+                    host.value = if before.is_empty() {
+                        said
+                    } else {
+                        format!("{before} {said}")
+                    }
+                    .into();
+                });
+                window.refresh();
+            })),
+        },
+        on_choose_input: match &given {
+            Some(given) => given.handler("onChooseInput").map(|on| {
+                Rc::new(
+                    move |id: Option<SharedString>, _: &mut Window, _: &mut App| {
+                        on.call(id.map(|id| id.to_string()))
+                    },
+                ) as _
+            }),
+            None => {
+                let host = host.clone();
+                Some(Rc::new(
+                    move |id: Option<SharedString>, window: &mut Window, cx: &mut App| {
+                        host.update(cx, |host, _| host.input = id);
+                        window.refresh();
+                    },
+                ) as _)
+            }
+        },
+    };
+    let meter = props.node("meter").unwrap_or_else(|| {
+        let opus = super::model_pick::models()
+            .into_iter()
+            .find(|x| x.id.as_ref() == "claude-opus-5");
+        ContextRing::new((id.clone(), "meter"), 122., 1000.)
+            .props(ContextRingProps {
+                used: 122.,
+                total: 1000.,
+                model: opus,
+                ..ContextRingProps::default()
+            })
+            .into_any_element()
+    });
+    let mut composer = Composer::new((id.clone(), "composer"), composer_props)
+        .handlers(on)
+        .picker(super::model_pick::picker(
+            (id.clone(), "picker").into(),
+            window,
+            cx,
+        ))
+        .meter(meter);
+    if let Some(above) = props.node("above") {
+        composer = composer.above(above);
+    }
+    if let Some(notice) = props.node("notice") {
+        composer = composer.notice(notice);
+    }
+    if let Some(tray) = props.node("tray") {
+        composer = composer.tray(tray);
+    }
+    // `<div style={{ maxWidth: 700, paddingTop: 60 }}>`.
+    div()
+        .max_w(px(700.))
+        .pt(px(60.))
+        .child(composer)
+        .into_any_element()
 }
 
 fn with_id(handler: Option<Handler>) -> Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>> {
@@ -31,7 +424,18 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         on_edit_queued: with_id(props.handler("onEditQueued")),
         on_send_queued_now: with_id(props.handler("onSendQueuedNow")),
         on_unqueue: with_id(props.handler("onUnqueue")),
-        on_add_files: plain(props.handler("onAddFiles")),
+        on_add_files: props.handler("onAddFiles").map(|on| {
+            Rc::new(
+                move |added: Vec<AddedFile>, _: AddedBy, _: &mut Window, _: &mut App| {
+                    on.call(
+                        added
+                            .iter()
+                            .map(|file| file.name.to_string())
+                            .collect::<Vec<_>>(),
+                    )
+                },
+            ) as _
+        }),
         on_remove_image: with_id(props.handler("onRemoveImage")),
         on_remove_file: with_id(props.handler("onRemoveFile")),
         on_start_dictation: plain(dictation.as_ref().and_then(|d| d.handler("onStart"))),

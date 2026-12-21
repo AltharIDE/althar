@@ -83,13 +83,9 @@ impl RenderOnce for Model {
         let theme = cx.theme().tokens;
         let model = self.model;
         // Baseline-aligned, so the name sits on the line of the text around it; the mark centres on the name.
-        // GPUI's text cut with "…" reports no baseline, so beside the route a baseline-aligned row would set the name
-        // by its bottom edge; the two share one size, so centred they sit on one line, as baseline-aligned on the web.
-        let routed = model.route.is_some() && !self.short;
         let mut label = div()
             .flex()
-            .when(!routed, |label| label.items_baseline())
-            .when(routed, |label| label.items_center())
+            .items_baseline()
             .gap(px(if self.strong { 6. } else { 5. }))
             .text_size(px(11.5))
             .text_color(colour(if self.strong { theme.t_1 } else { theme.t_2 }))
