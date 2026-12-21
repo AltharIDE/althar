@@ -205,3 +205,12 @@ pub(crate) fn held_key(key: &str, cx: &mut VisualTestContext) {
     frame(cx);
     after(Duration::from_millis(400), cx);
 }
+
+/// Whether what has focus was drawn in the last frame: focus left with a part that has gone is on nothing.
+pub(crate) fn focus_drawn(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        window
+            .focused(cx)
+            .is_some_and(|focus| focus.is_rendered(window))
+    })
+}
