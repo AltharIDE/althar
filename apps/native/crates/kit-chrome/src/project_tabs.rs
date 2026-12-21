@@ -9,8 +9,9 @@
 //! (ADR-100) after the projects'. On macOS the system draws the traffic lights over the bar's start, so it keeps their
 //! space; where the system draws none, the same dots (or the desktop's buttons) are the window's own.
 //!
-//! Drawn from `ProjectTabs.module.css`. Not yet native: a tab dragged along the bar to change the order, which
-//! `althar_kit::motion::reorder::Reorder` holds the arithmetic of (so `on_reorder` is taken but nothing yet calls it),
+//! Drawn from `ProjectTabs.module.css`. A focused tab moves one place either way with ⌥⇧← and ⌥⇧→
+//! (`althar_kit::motion::reorder::Reorder::key`). Not yet native: a tab dragged along the bar to change the order, which
+//! `Reorder` holds the arithmetic of too,
 //! `ListMotion`'s grow and fade of a tab opened or closed, the × turning out of the dot (the glyph's rotation isn't
 //! drawn: the dot and the × only cross-fade), and a wheel that turns up and down moving the tabs across. The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
@@ -22,6 +23,7 @@ use althar_kit::{
     css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, Logo, ProjectInk, ProjectMark},
+    motion::reorder::Reorder,
     observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator,
@@ -398,7 +400,11 @@ struct Select {
     current: bool,
     on_click: Option<ClickHandler>,
     on_preview: Option<OnPress>,
+    /// `onKeyDown`, where the tab can be moved by key.
+    on_key: Option<OnKey>,
 }
+
+type OnKey = Rc<dyn Fn(&gpui_kit::KeyDownEvent, &mut Window, &mut App)>;
 
 /// `<button className={s.select}>`: its content is the caller's.
 fn select(select: Select, window: &mut Window, cx: &mut App) -> El {
@@ -431,6 +437,10 @@ fn select(select: Select, window: &mut Window, cx: &mut App) -> El {
     }
     .build(window, cx);
     let current = select.current;
+    let root = match select.on_key {
+        Some(on_key) => root.on_key_down(move |event, window, cx| on_key(event, window, cx)),
+        None => root,
+    };
     let mut button = el(&STYLES, "select")
         .tag("button")
         .id(select.id)
@@ -539,6 +549,37 @@ impl RenderOnce for ProjectTabs {
                 on(tab.clone(), window, cx)
             }))
         };
+        // `useReorder`'s `onKeyDown`: ⌥⇧ and an arrow moves the focused tab one place, no further than the first place
+        // and the last, nor past a project still being made, which stays at the end.
+        let reorder = {
+            let ids: Vec<SharedString> = props.tabs.iter().map(|tab| tab.id.clone()).collect();
+            let movable = props
+                .tabs
+                .iter()
+                .position(|tab| tab.fixed)
+                .unwrap_or(ids.len());
+            Reorder::new(ids, movable)
+        };
+        let on_reorder = self.on_reorder.clone();
+        let moved_by_key = |tab: &SharedString| -> Option<OnKey> {
+            let (on, reorder, tab) = (on_reorder.clone()?, reorder.clone(), tab.clone());
+            Some(Rc::new(
+                move |event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                    let held = event.keystroke.modifiers;
+                    let landing = reorder.key(
+                        &tab,
+                        &event.keystroke.key,
+                        held.alt,
+                        held.shift,
+                        held.control || held.platform,
+                    );
+                    if let Some(landing) = landing {
+                        cx.stop_propagation();
+                        on(landing.id, landing.before, window, cx);
+                    }
+                },
+            ))
+        };
         let press_on = |on: &Option<OnPress>| -> Option<ClickHandler> {
             let on = once(on)?;
             Some(Rc::new(
@@ -641,6 +682,7 @@ impl RenderOnce for ProjectTabs {
                     current: home_current,
                     on_click: press(None),
                     on_preview: preview(None),
+                    on_key: None,
                 },
                 window,
                 cx,
@@ -682,6 +724,7 @@ impl RenderOnce for ProjectTabs {
                     current: settings.current,
                     on_click: press_on(&self.on_select_settings),
                     on_preview: None,
+                    on_key: None,
                 },
                 window,
                 cx,
@@ -724,6 +767,7 @@ impl RenderOnce for ProjectTabs {
                     current: althar.current,
                     on_click: press_on(&self.on_select_althar),
                     on_preview: None,
+                    on_key: None,
                 },
                 window,
                 cx,
@@ -797,6 +841,7 @@ impl RenderOnce for ProjectTabs {
                     current: is_current,
                     on_click: press(Some(tab.id.clone())),
                     on_preview: preview(Some(tab.id.clone())),
+                    on_key: moved_by_key(&tab.id),
                 },
                 window,
                 cx,
@@ -895,6 +940,7 @@ impl RenderOnce for ProjectTabs {
                         current: page.current,
                         on_click: select_page,
                         on_preview: None,
+                        on_key: None,
                     },
                     window,
                     cx,
@@ -1245,7 +1291,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use althar_kit::foundations::ProjectInk;
-    use gpui_kit::Role;
+    use gpui_kit::{Role, TestAppContext, VisualTestContext};
 
     use super::*;
     use crate::offline::harness;
@@ -1276,6 +1322,151 @@ mod tests {
             lights: Lights::Drawn,
             ..ProjectTabsProps::default()
         }
+    }
+
+    fn four() -> Vec<ProjectTab> {
+        vec![
+            tab("kestrel", "Kestrel", false, 0),
+            tab("halyard", "Halyard", false, 0),
+            tab("tessera", "Tessera", false, 0),
+            tab("ferrous", "Ferrous", false, 0),
+        ]
+    }
+
+    type Moves = Rc<RefCell<Vec<(String, Option<String>)>>>;
+
+    /// The bar over `tabs`, a tab's place changing as `on_reorder` says, as a consumer keeps it; what it was told.
+    fn bar(tabs: Vec<ProjectTab>, app: &mut TestAppContext) -> (Moves, &mut VisualTestContext) {
+        let moves: Moves = Rc::new(RefCell::new(Vec::new()));
+        let order = Rc::new(RefCell::new(tabs));
+        let told = moves.clone();
+        let cx = harness::open(app, move |_, _| {
+            let (told, kept) = (told.clone(), order.clone());
+            ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: order.borrow().clone(),
+                    current: Some("kestrel".into()),
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(|_, _, _| {})
+            .on_reorder(move |id, before, window, _| {
+                told.borrow_mut()
+                    .push((id.to_string(), before.as_ref().map(|id| id.to_string())));
+                let mut tabs = kept.borrow_mut();
+                let Some(from) = tabs.iter().position(|tab| tab.id == id) else {
+                    return;
+                };
+                let moved = tabs.remove(from);
+                let to = before
+                    .and_then(|before| tabs.iter().position(|tab| tab.id == before))
+                    .unwrap_or(tabs.len());
+                tabs.insert(to, moved);
+                window.refresh();
+            })
+            .into_any_element()
+        });
+        (moves, cx)
+    }
+
+    /// The projects' tabs by name, in the order they stand.
+    fn order(cx: &mut VisualTestContext) -> Vec<String> {
+        harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .filter(|name| {
+                ["Kestrel", "Halyard", "Tessera", "Ferrous", "Draft"].contains(&name.as_str())
+            })
+            .collect()
+    }
+
+    /// Puts focus on a tab, as the keyboard reaches it, and presses `keys` there.
+    fn key(name: &str, keys: &str, cx: &mut VisualTestContext) {
+        let tab = harness::node(cx, Role::Button, name);
+        harness::click(harness::middle(&tab), cx);
+        harness::keys(keys, cx);
+    }
+
+    /// Moves the focused tab one place either way with ⌥⇧← and ⌥⇧→.
+    #[test]
+    fn moves_the_focused_tab_one_place_either_way_by_key() {
+        let mut app = harness::app();
+        let (moves, cx) = bar(four(), &mut app);
+        let last = |moves: &Moves| moves.borrow().last().cloned();
+        key("Halyard", "alt-shift-right", cx);
+        assert_eq!(
+            last(&moves),
+            Some(("halyard".into(), Some("ferrous".into())))
+        );
+        assert_eq!(order(cx), ["Kestrel", "Tessera", "Halyard", "Ferrous"]);
+        key("Halyard", "alt-shift-right", cx);
+        assert_eq!(last(&moves), Some(("halyard".into(), None)));
+        assert_eq!(order(cx), ["Kestrel", "Tessera", "Ferrous", "Halyard"]);
+        key("Halyard", "alt-shift-left", cx);
+        assert_eq!(
+            last(&moves),
+            Some(("halyard".into(), Some("ferrous".into())))
+        );
+        assert_eq!(order(cx), ["Kestrel", "Tessera", "Halyard", "Ferrous"]);
+    }
+
+    /// Goes no further than the first place and the last, nor past a project still being made.
+    #[test]
+    fn a_key_moves_no_further_than_the_ends_nor_past_one_being_made() {
+        let mut app = harness::app();
+        let mut tabs = four();
+        tabs.push(ProjectTab {
+            fixed: true,
+            ..tab("draft", "Draft", false, 0)
+        });
+        let (moves, cx) = bar(tabs, &mut app);
+        key("Kestrel", "alt-shift-left", cx);
+        key("Ferrous", "alt-shift-right", cx);
+        key("Draft", "alt-shift-left", cx);
+        assert!(moves.borrow().is_empty());
+        assert_eq!(
+            order(cx),
+            ["Kestrel", "Halyard", "Tessera", "Ferrous", "Draft"]
+        );
+    }
+
+    /// Leaves the arrows alone without ⇧, without ⌥, with ⌘ too and with ⌃ too; and other keys alone.
+    #[test]
+    fn other_keys_move_nothing() {
+        let mut app = harness::app();
+        let (moves, cx) = bar(four(), &mut app);
+        for keys in [
+            "alt-right",
+            "shift-right",
+            "cmd-alt-shift-right",
+            "ctrl-alt-shift-right",
+            "alt-shift-down",
+        ] {
+            key("Halyard", keys, cx);
+        }
+        assert!(moves.borrow().is_empty());
+    }
+
+    /// Keeps every tab where it is without a way to reorder them.
+    #[test]
+    fn no_way_to_reorder_keeps_every_tab_where_it_is() {
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: four(),
+                    current: Some("kestrel".into()),
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(|_, _, _| {})
+            .into_any_element()
+        });
+        key("Halyard", "alt-shift-right", cx);
+        assert_eq!(order(cx), ["Kestrel", "Halyard", "Tessera", "Ferrous"]);
     }
 
     /// Draws the window's own buttons where the system draws none, and hands each press on.
