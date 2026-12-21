@@ -183,7 +183,14 @@ impl RenderOnce for NextRow {
                 .child(
                     el(&crate::BOARD, "top")
                         .child(place)
-                        .child(el(&crate::BOARD, "ref").tag("span").text(reference))
+                        // No words in it where the window names no task, so `.ref:empty` takes its gap away.
+                        .child(
+                            el(&crate::BOARD, "ref")
+                                .tag("span")
+                                .when(!reference.is_empty(), |reference_el| {
+                                    reference_el.text(reference.clone())
+                                }),
+                        )
                         .when_some(kind, |top, kind| {
                             top.child(El::new().tag("span").text(kind))
                         })

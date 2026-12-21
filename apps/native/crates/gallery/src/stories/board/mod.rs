@@ -11,7 +11,6 @@ pub mod call_card;
 pub mod chips;
 pub mod folded_row;
 pub mod kept_row;
-#[cfg(feature = "wip-next")]
 pub mod next_line;
 pub mod next_row;
 pub mod scratch_shelf;
@@ -25,7 +24,6 @@ pub fn register(registry: &mut Registry) {
     board_card::register(registry);
     chips::register(registry);
     board::register(registry);
-    #[cfg(feature = "wip-next")]
     next_line::register(registry);
     next_row::register(registry);
     accept_card::register(registry);
