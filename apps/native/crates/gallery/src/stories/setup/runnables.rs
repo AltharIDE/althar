@@ -5,18 +5,23 @@
 use althar_kit::{
     css::{Module, el},
     foundations::{Icon, IconName},
-    primitives::{Button, ButtonSize, ButtonVariant, Code, HeadingLevel, IconButton, IconButtonSize},
+    primitives::{
+        Button, ButtonSize, ButtonVariant, Code, HeadingLevel, IconButton, IconButtonSize,
+    },
 };
 use althar_kit_setup::{
     SettingDrill, SettingGroup, SettingItem, SettingItems, SettingList, SettingRow, SettingsLayout,
     SettingsNav, SettingsNavProps,
     runnables::{
-        AddRunnable, AddRunnableProps, EditRunnable, EditRunnableProps, ListedRunnable,
-        RunFrom, RunnableList, RunnableListProps, Runnables,
+        AddRunnable, AddRunnableProps, EditRunnable, EditRunnableProps, ListedRunnable, RunFrom,
+        RunnableList, RunnableListProps, Runnables,
     },
     setup_timeline::{FolderSetup, SetupBy, SetupTimeline},
 };
-use gpui_kit::{AnyElement, App, ElementId, IntoElement, SharedString, Window, div, px, Styled as _};
+use gpui_kit::{
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
+};
 use serde_json::json;
 
 use crate::tree::{Props, Registry};
@@ -152,16 +157,21 @@ fn long() -> Vec<ListedRunnable> {
     ];
     let words = |slug: &str| {
         let mut chars = slug.chars();
-        let first: String = chars.next().into_iter().flat_map(char::to_uppercase).collect();
+        let first: String = chars
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .collect();
         format!("{first}{}", chars.as_str().replace('-', " "))
     };
-    let one = |id: &str, name: Option<&str>, command: &str, about: &str, from: RunFrom| ListedRunnable {
-        id: id.to_string().into(),
-        name: name.map(|name| name.to_string().into()),
-        command: command.to_string().into(),
-        about: about.to_string().into(),
-        from: Some(from),
-    };
+    let one =
+        |id: &str, name: Option<&str>, command: &str, about: &str, from: RunFrom| ListedRunnable {
+            id: id.to_string().into(),
+            name: name.map(|name| name.to_string().into()),
+            command: command.to_string().into(),
+            about: about.to_string().into(),
+            from: Some(from),
+        };
     let mut all = vec![
         one(
             "desktop",
@@ -319,7 +329,10 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     .expect("the project's sections read as SettingsNav's props");
     let side = SettingsNav::new(sub("nav"), nav);
 
-    let body: AnyElement = match now.opened.and_then(|opened| now.setups.iter().find(|one| one.id == opened)) {
+    let body: AnyElement = match now
+        .opened
+        .and_then(|opened| now.setups.iter().find(|one| one.id == opened))
+    {
         Some(drilled) => {
             let (changed, cleared) = (kept.clone(), kept.clone());
             let (id_a, id_b) = (drilled.id, drilled.id);
@@ -371,8 +384,10 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             };
             let items = shown.iter().enumerate().map(|(at, one)| {
                 let label: SharedString = one.name.clone().unwrap_or_else(|| one.command.clone());
-                let row = ElementId::from((id.clone(), SharedString::from(format!("item-{}", one.id))));
-                let mut actions = div().flex().items_center();
+                let row =
+                    ElementId::from((id.clone(), SharedString::from(format!("item-{}", one.id))));
+                // The web's fragment: each a child of `.itemActions`, which sets their 2px gap; `SettingItem` takes one element.
+                let mut actions = div().flex().items_center().gap(px(2.));
                 if at > 0 {
                     let (kept, rid) = (kept.clone(), one.id.clone());
                     actions = actions.child(
@@ -426,34 +441,39 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         .mono(true),
                     None => SettingItem::new(
                         row.clone(),
-                        el(&STYLES, "").tag("code").text(one.command.clone()).into_any_element(),
+                        el(&STYLES, "")
+                            .tag("code")
+                            .text(one.command.clone())
+                            .into_any_element(),
                     ),
                 };
-                item.icon(if at == 0 { IconName::Play } else { IconName::Terminal })
-                    .aside(one.about.split(" · ").next().unwrap_or("").to_string())
-                    .actions(actions)
+                item.icon(if at == 0 {
+                    IconName::Play
+                } else {
+                    IconName::Terminal
+                })
+                .aside(one.about.split(" · ").next().unwrap_or("").to_string())
+                .actions(actions)
             });
             let more = {
                 let kept = kept.clone();
-                el(&STYLES, "")
-                    .style("justify-self", "start")
-                    .styling(
-                        Button::new(
-                            sub("all"),
-                            if now.all {
-                                "Fewer".to_string()
-                            } else {
-                                format!("All {}", now.order.len())
-                            },
-                        )
-                        .variant(ButtonVariant::Quiet)
-                        .size(ButtonSize::Small)
-                        .expanded(now.all)
-                        .on_click(move |_, window, cx| {
-                            kept.update(cx, |kept, _| kept.all = !kept.all);
-                            window.refresh();
-                        }),
+                el(&STYLES, "").style("justify-self", "start").styling(
+                    Button::new(
+                        sub("all"),
+                        if now.all {
+                            "Fewer".to_string()
+                        } else {
+                            format!("All {}", now.order.len())
+                        },
                     )
+                    .variant(ButtonVariant::Quiet)
+                    .size(ButtonSize::Small)
+                    .expanded(now.all)
+                    .on_click(move |_, window, cx| {
+                        kept.update(cx, |kept, _| kept.all = !kept.all);
+                        window.refresh();
+                    }),
+                )
             };
             let mut run = SettingGroup::new(sub("run"), "What Run starts")
                 .heading_level(HeadingLevel::H3)
@@ -470,10 +490,15 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         }),
                 );
             run = run
-                .child(SettingItems::new(sub("run-items")).label("What Run starts").items(items))
+                .child(
+                    SettingItems::new(sub("run-items"))
+                        .label("What Run starts")
+                        .items(items),
+                )
                 .child(more);
             let setups = now.setups.iter().map(|one| {
-                let row = ElementId::from((id.clone(), SharedString::from(format!("setup-{}", one.id))));
+                let row =
+                    ElementId::from((id.clone(), SharedString::from(format!("setup-{}", one.id))));
                 let (opened, rid) = (kept.clone(), one.id);
                 let mut item = SettingItem::new(row, one.name)
                     .icon(IconName::Folder)
@@ -496,31 +521,39 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             });
             let setup = SettingGroup::new(sub("setup"), "Setup and teardown")
                 .heading_level(HeadingLevel::H3)
-                .child(SettingItems::new(sub("setup-items")).label("Setup and teardown").items(setups));
+                .child(
+                    SettingItems::new(sub("setup-items"))
+                        .label("Setup and teardown")
+                        .items(setups),
+                );
             let goes = SettingGroup::new(sub("goes"), "Where its work goes")
                 .heading_level(HeadingLevel::H3)
                 .child(
                     SettingList::new().child(
-                        SettingRow::new(sub("worktrees"), "Worktrees", move |ids, _, _| {
-                            let on = on_works_in.clone();
-                            Button::new(sub("change"), "Change")
-                                .size(ButtonSize::Small)
-                                .description(ids.labelled_by)
-                                .on_click(move |_, _, _| {
-                                    if let Some(on) = &on {
-                                        on.call(());
-                                    }
-                                })
-                                .into_any_element()
+                        SettingRow::new(sub("worktrees"), "Worktrees", {
+                            let change = sub("change");
+                            move |ids, _, _| {
+                                let on = on_works_in.clone();
+                                Button::new(change.clone(), "Change")
+                                    .size(ButtonSize::Small)
+                                    .description(ids.labelled_by)
+                                    .on_click(move |_, _, _| {
+                                        if let Some(on) = &on {
+                                            on.call(());
+                                        }
+                                    })
+                                    .into_any_element()
+                            }
                         })
                         .note(Code::new().child("~/Althar/althar").into_any_element())
                         .mark(Icon::new(IconName::Folder).size(15.)),
                     ),
                 );
+            // The page's `.body` sets the groups' 30px gap on its children; `SettingsLayout` takes one body.
             div()
                 .flex()
                 .flex_col()
-                .gap(px(0.))
+                .gap(px(30.))
                 .child(run)
                 .child(setup)
                 .child(goes)
@@ -529,6 +562,9 @@ fn page(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     };
     div()
         .min_h(window.viewport_size().height)
-        .child(SettingsLayout::new(id, "running", "Running", side, body).heading_level(HeadingLevel::H2))
+        .child(
+            SettingsLayout::new(id, "running", "Running", side, body)
+                .heading_level(HeadingLevel::H2),
+        )
         .into_any_element()
 }
