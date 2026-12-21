@@ -43,6 +43,23 @@ pub struct Said {
     pub focus: Option<gpui_kit::FocusHandle>,
     /// The part the web's motion capture names it by where it is gone by the end (an overlay's `panel`): its class.
     pub part: Option<&'static str>,
+    /// It goes round for as long as it's shown, as an animation that runs for ever does: the part named after it
+    /// ([`ObservePart::part`]) loops ([`Looped`]).
+    pub looped: Option<Looped>,
+    /// It is a modal dialog, which hides the page under it from assistive technology, as Radix's does with
+    /// `aria-hidden` on everything outside it: the nodes in the layers under its own are not in the tree.
+    pub modal: bool,
+}
+
+#[cfg(feature = "test-support")]
+/// The overlay layer of the lowest modal dialog among `nodes` ([`Said::modal`]): what is in a layer under it is
+/// hidden from the tree, as the web hides the page under a modal dialog.
+pub fn modal_layer<'a>(nodes: impl IntoIterator<Item = &'a recording::Node>) -> Option<usize> {
+    nodes
+        .into_iter()
+        .filter(|node| node.said.as_ref().is_some_and(|said| said.modal))
+        .map(|node| node.layer)
+        .min()
 }
 
 /// Says what the part observed next is ([`Said`]).
@@ -51,6 +68,20 @@ pub fn say(said: Said) {
     recording::SAID.set(Some(said));
     #[cfg(not(feature = "test-support"))]
     let _ = said;
+}
+
+/// Says that the focus a foreign element under the part observed next takes (gpui-base's input, which has no node
+/// of its own) is the part's, beside whatever else is said of it: a play's `focus()` and `toHaveFocus` find it there,
+/// as the web's find the `<textarea>` the part stands for.
+pub fn say_focus(focus: gpui_kit::FocusHandle) {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.focus = Some(focus);
+        recording::SAID.set(Some(said));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = focus;
 }
 
 /// Forgets what was said for a part that wasn't observed after all.
@@ -74,6 +105,7 @@ pub trait Observe: TestSupportExt {
                 inner: self.test_support(),
                 part: None,
                 looping: None,
+                kept: None,
                 said: recording::SAID.take(),
                 dom: None,
             }
@@ -96,6 +128,9 @@ pub struct Looped {
     pub scale: Option<f32>,
     /// Its own opacity, where its keyframes fade it.
     pub opacity: Option<f32>,
+    /// Its own move across and down from where its round starts, in shares of its own size (`transform:
+    /// translate(%)`), where its keyframes move it: what the web reads of a pseudo-element, which has no box.
+    pub shift: Option<(f32, f32)>,
     /// Whether it is a pseudo-element on the web (`::after`), whose box the web's capture can't read.
     pub pseudo: bool,
 }
@@ -107,6 +142,27 @@ pub struct DomSaid {
     pub tag: gpui_kit::SharedString,
     pub classes: Vec<gpui_kit::SharedString>,
     pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// Its own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
+    pub text: gpui_kit::SharedString,
+    /// The elements set as spans in its line of text, which draw no element of their own.
+    pub spans: Vec<DomSpan>,
+    /// Its inline style (`style="…"`), property by property.
+    pub style: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// What of its computed style a play reads (`toHaveStyle`), as `getComputedStyle` says it.
+    pub computed: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+}
+
+/// An element the engine sets in a line of text as a span (`<code>` in a sentence): it draws no element of its own,
+/// so it is recorded with the element whose words it is in.
+#[derive(Clone, Debug, Default)]
+pub struct DomSpan {
+    pub tag: gpui_kit::SharedString,
+    pub classes: Vec<gpui_kit::SharedString>,
+    pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// Its own words, as [`DomSaid::text`].
+    pub text: gpui_kit::SharedString,
+    /// The span it is in, by its index among the element's spans; `None` for one directly in the element.
+    pub parent: Option<usize>,
 }
 
 /// An element the kit's CSS engine draws, recorded as the web's element it stands for ([`DomSaid`]): its box, what
@@ -120,6 +176,7 @@ pub fn dom_element(element: gpui_kit::AnyElement, said: DomSaid) -> gpui_kit::An
             inner: element,
             part: None,
             looping: None,
+            kept: None,
             said: None,
             dom: Some(said),
         }
@@ -128,6 +185,87 @@ pub fn dom_element(element: gpui_kit::AnyElement, said: DomSaid) -> gpui_kit::An
     #[cfg(not(feature = "test-support"))]
     {
         let _ = said;
+        element
+    }
+}
+
+/// A name made once and kept for as long as the program runs: a part's name made of its class
+/// (`handle::after`).
+pub fn intern(name: String) -> &'static str {
+    thread_local! {
+        static NAMES: std::cell::RefCell<std::collections::HashSet<&'static str>> =
+            std::cell::RefCell::new(std::collections::HashSet::new());
+    }
+    NAMES.with(|names| {
+        let mut names = names.borrow_mut();
+        match names.get(name.as_str()) {
+            Some(kept) => kept,
+            None => {
+                let kept: &'static str = Box::leak(name.into_boxed_str());
+                names.insert(kept);
+                kept
+            }
+        }
+    })
+}
+
+/// A pseudo-element the kit's CSS engine draws (`::before`, `::after`), named for the motion capture as the web
+/// names it by its part's class, with the background it is painted in. Itself, unless the gallery is reading.
+pub fn pseudo_part(
+    element: gpui_kit::AnyElement,
+    name: &'static str,
+    background: Option<gpui_kit::Hsla>,
+) -> gpui_kit::AnyElement {
+    styled_part(element, name, None, background, None, None)
+}
+
+/// An element the kit's CSS engine draws with no role of its own, named for the motion capture as the web names
+/// it, by its class, with the colours it is painted in (eased). `kept` is what it is from one frame to the next,
+/// among what the node or part around it holds: the web samples an element, whatever its name becomes (a step's bar,
+/// `now i` then `done i`). Itself, unless the gallery is reading.
+pub fn styled_part(
+    element: gpui_kit::AnyElement,
+    name: &'static str,
+    kept: Option<u64>,
+    background: Option<gpui_kit::Hsla>,
+    color: Option<gpui_kit::Hsla>,
+    looped: Option<Looped>,
+) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::Observed {
+            inner: element,
+            part: Some(name),
+            looping: looped,
+            kept,
+            said: Some(Said {
+                background,
+                color,
+                ..Default::default()
+            }),
+            dom: None,
+        }
+        .into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = (name, kept, background, color, looped);
+        element
+    }
+}
+
+/// What a browser draws beside the page's words that is no text of the page (a list item's `::marker`): its lines are
+/// painted and kept as any other's ([`painted_text`]), and left out of the page's own ([`page_text`]), as the web's
+/// capture reads text nodes alone. Itself, unless the gallery is reading.
+pub fn beside_text(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::Beside(element).into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
         element
     }
 }
@@ -144,10 +282,15 @@ pub trait ObservePart: gpui_kit::Element + Sized {
     fn part(self, name: &'static str) -> NamedPart<Self> {
         #[cfg(feature = "test-support")]
         {
+            // What was said of it stays for the part observed round it, if any: only whether it loops is taken.
+            let said = recording::SAID.take();
+            let looping = said.as_ref().and_then(|said| said.looped);
+            recording::SAID.set(said);
             recording::Observed {
                 inner: self,
                 part: Some(name),
-                looping: None,
+                looping,
+                kept: None,
                 said: None,
                 dom: None,
             }
@@ -168,6 +311,7 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 inner: self,
                 part: Some(name),
                 looping: Some(looped),
+                kept: None,
                 said: None,
                 dom: None,
             }
@@ -192,7 +336,7 @@ mod recording {
     };
 
     use gpui_kit::{
-        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+        App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
         PaintedText, Pixels, Window, accesskit, px,
     };
 
@@ -221,6 +365,15 @@ mod recording {
         pub said: Option<super::Said>,
         /// Whether the focus said to be its own ([`super::Said::focus`]) is focused.
         pub focused: bool,
+        /// The nearest node or named part it was drawn in.
+        pub above: Option<Above>,
+    }
+
+    /// A node or a named part, by its index in [`nodes`] or [`parts`]: what something was drawn in.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Above {
+        Node(usize),
+        Part(usize),
     }
 
     /// A part named with [`super::ObservePart::part`], as a frame drew it.
@@ -234,6 +387,13 @@ mod recording {
         /// Where it loops for ever (`ObservePart::looping_part`), where it is in its round; nothing waits for it to
         /// settle.
         pub looped: Option<super::Looped>,
+        /// What it is from one frame to the next, among what the node or part it was drawn in holds, where the
+        /// kit's CSS engine says: its name may change (`now i`, then `done i`), as its classes do.
+        pub kept: Option<u64>,
+        /// The background it is painted in, where the kit's CSS engine says it (a pseudo-element's).
+        pub colours: Option<(Option<Hsla>, Option<Hsla>)>,
+        /// The nearest node or named part it was drawn in.
+        pub above: Option<Above>,
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
@@ -253,6 +413,14 @@ mod recording {
         /// The lines painted inside it, as indices into [`painted_text`].
         pub lines: Range<usize>,
         pub visible: bool,
+        /// Its own words ([`super::DomSaid::text`]).
+        pub text: gpui_kit::SharedString,
+        /// The spans in its line of text ([`super::DomSaid::spans`]).
+        pub spans: Vec<super::DomSpan>,
+        /// Its inline style ([`super::DomSaid::style`]).
+        pub style: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+        /// What of its computed style is kept ([`super::DomSaid::computed`]).
+        pub computed: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
     }
 
     /// The elements of the kit's CSS engine the window drew since [`begin_frame`], each after what it stands in.
@@ -273,10 +441,14 @@ mod recording {
         dom: Vec<Dom>,
         /// The lines of text the frame painted, taken from the window as each part paints.
         lines: Vec<PaintedText>,
+        /// Those of them that are no text of the page ([`super::beside_text`]).
+        beside: Vec<Range<usize>>,
     }
 
     thread_local! {
         static FRAMES: RefCell<HashMap<u64, Frame>> = RefCell::new(HashMap::new());
+        /// The nodes and named parts being prepainted now, the innermost last: what a new one is drawn in.
+        static ABOVE: RefCell<Vec<Above>> = const { RefCell::new(Vec::new()) };
         /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
         static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
         /// What was said of the part observed next ([`super::say`]).
@@ -305,6 +477,7 @@ mod recording {
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
+        ABOVE.with(|stack| stack.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 
@@ -319,6 +492,83 @@ mod recording {
                 .map(|frame| frame.lines.clone())
                 .unwrap_or_default()
         })
+    }
+
+    /// The lines of [`painted_text`] that are text of the page, as the web's capture reads it: without what was
+    /// painted beside it ([`super::beside_text`]).
+    pub fn page_text(window: &mut Window) -> Vec<PaintedText> {
+        let lines = painted_text(window);
+        let beside = FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.beside.clone())
+                .unwrap_or_default()
+        });
+        lines
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| !beside.iter().any(|range| range.contains(index)))
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    /// An element whose lines are no text of the page ([`super::beside_text`]).
+    pub struct Beside(pub(super) gpui_kit::AnyElement);
+
+    impl Element for Beside {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            self.0.prepaint(window, cx);
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let start = take_lines(window);
+            self.0.paint(window, cx);
+            let end = take_lines(window);
+            FRAMES.with(|frames| {
+                if let Some(frame) = frames.borrow_mut().get_mut(&key(window)) {
+                    frame.beside.push(start..end);
+                }
+            });
+        }
     }
 
     /// Moves the lines the window painted since the last call into the frame's; how many the frame has then.
@@ -402,6 +652,8 @@ mod recording {
         pub(super) part: Option<&'static str>,
         /// Where it loops for ever, where it is in its round.
         pub(super) looping: Option<super::Looped>,
+        /// What it is from one frame to the next, where the CSS engine says ([`super::styled_part`]).
+        pub(super) kept: Option<u64>,
         /// What the CSS engine said of it.
         pub(super) said: Option<super::Said>,
         /// Where it is an element of the CSS engine's, what web element it stands for.
@@ -465,6 +717,10 @@ mod recording {
                         layer: LAYER.get().0,
                         lines: 0..0,
                         visible: false,
+                        text: said.text.clone(),
+                        spans: said.spans.clone(),
+                        style: said.style.clone(),
+                        computed: said.computed.clone(),
                     });
                     frame.dom.len() - 1
                 });
@@ -484,6 +740,9 @@ mod recording {
                         bounds: drawn,
                         laid: bounds,
                         looped: self.looping,
+                        kept: self.kept,
+                        colours: self.said.as_ref().map(|said| (said.background, said.color)),
+                        above: ABOVE.with(|stack| stack.borrow().last().copied()),
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,
@@ -513,17 +772,29 @@ mod recording {
                                 .as_ref()
                                 .and_then(|said| said.focus.as_ref())
                                 .is_some_and(|focus| focus.is_focused(window)),
+                            above: ABOVE.with(|stack| stack.borrow().last().copied()),
                         });
                         Some(Recorded::Node(frame.nodes.len() - 1))
                     })
                 }
                 _ => None,
             };
-            (
-                self.inner
-                    .prepaint(id, inspector, bounds, layout, window, cx),
-                index,
-            )
+            // What it holds is drawn in it.
+            let above = match index {
+                Some(Recorded::Node(at)) => Some(Above::Node(at)),
+                Some(Recorded::Part(at)) => Some(Above::Part(at)),
+                _ => None,
+            };
+            if let Some(above) = above {
+                ABOVE.with(|stack| stack.borrow_mut().push(above));
+            }
+            let prepainted = self
+                .inner
+                .prepaint(id, inspector, bounds, layout, window, cx);
+            if above.is_some() {
+                ABOVE.with(|stack| stack.borrow_mut().pop());
+            }
+            (prepainted, index)
         }
 
         fn paint(

@@ -58,9 +58,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, Global, GlobalElementId,
-    Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
-    ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
+    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, Transition as Policy, transition},
     canvas, div, point, px,
@@ -73,7 +73,8 @@ use super::{
     select::State,
     sheet::Module,
     tree::{Node, Tree},
-    value::{Animation, TextWrap, Transition, WhiteSpace, WordBreak},
+    turned::Turned,
+    value::{self, Animation, TextWrap, Transition, WhiteSpace, WordBreak},
 };
 use crate::{
     ActiveTheme,
@@ -343,15 +344,26 @@ thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A foreign element, drawn with the elements above it in reach of any `El` made inside it.
+/// An element drawn as it is, with what the engine keeps around it: a foreign element with the elements above it
+/// (`above`) in reach of any `El` made inside it; and an element whose focus the engine follows, with the handle
+/// (`focus`) that says whether the focus is in it.
+///
+/// GPUI knows where the focus is by the handles its elements set as they are drawn, each under the ones around
+/// it. The engine's handle, set here around the element, is never focused itself: asked whether it contains the
+/// focus, it says whether anything drawn in the element has it, a component the engine didn't make too
+/// ([`Build::follow`]).
 struct Scoped {
-    above: Rc<Above>,
+    above: Option<Rc<Above>>,
+    focus: Option<FocusHandle>,
     child: AnyElement,
 }
 
 impl Scoped {
     fn within<R>(&mut self, draw: impl FnOnce(&mut AnyElement) -> R) -> R {
-        ABOVE.with_borrow_mut(|above| above.push(self.above.clone()));
+        let Some(scope) = &self.above else {
+            return draw(&mut self.child);
+        };
+        ABOVE.with_borrow_mut(|above| above.push(scope.clone()));
         let drawn = draw(&mut self.child);
         ABOVE.with_borrow_mut(|above| above.pop());
         drawn
@@ -389,6 +401,9 @@ impl Element for Scoped {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(focus) = &self.focus {
+            window.set_focus_handle(focus, cx);
+        }
         self.within(|child| child.prepaint(window, cx));
     }
 
@@ -480,6 +495,17 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     inline.into_any_element()
 }
 
+/// A part's own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
+fn own_text(kids: &[Kid]) -> SharedString {
+    let mut text = String::new();
+    for kid in kids {
+        if let Kid::Text(words) = kid {
+            text.push_str(words);
+        }
+    }
+    text.into()
+}
+
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
 fn collapsed(text: &SharedString) -> SharedString {
@@ -546,21 +572,53 @@ impl Interpolate for Shadows {
     }
 }
 
-/// A colour that may be absent: no background is a transparent one to a transition.
-#[derive(Clone, Copy, PartialEq)]
-struct Colour(Option<Hsla>);
+/// A colour that may be absent: no background is a transparent one to a transition. With it, whether it is one
+/// `color-mix()` made ([`Css::background_mixed`]): a change with such a colour at either end is drawn in Oklab, as
+/// Chromium draws it (CSS Color 4), and one between two legacy colours in sRGB. Only a background says so yet:
+/// `color`, a border's and a shadow's are eased in sRGB whatever made them.
+#[derive(Clone, Copy)]
+struct Colour(Option<Hsla>, bool);
+
+impl Colour {
+    /// One of CSS's legacy colours, or none.
+    fn legacy(colour: Option<Hsla>) -> Colour {
+        Colour(colour, false)
+    }
+}
+
+/// The same where they paint the same: a colour written another way starts no transition.
+impl PartialEq for Colour {
+    fn eq(&self, other: &Colour) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl Interpolate for Colour {
     fn interpolate(&self, target: &Colour, progress: f32) -> Colour {
+        let mixed = self.1 || target.1;
         match (self.0, target.0) {
-            (None, None) => Colour(None),
-            (from, to) => Colour(Some(mix_colour(
-                from.unwrap_or_else(gpui_kit::transparent_black),
-                to.unwrap_or_else(gpui_kit::transparent_black),
-                progress,
-            ))),
+            (None, None) => Colour(None, mixed),
+            (from, to) => {
+                let from = from.unwrap_or_else(gpui_kit::transparent_black);
+                let to = to.unwrap_or_else(gpui_kit::transparent_black);
+                let colour = match mixed {
+                    true => mix_in_oklab(from, to, progress),
+                    false => mix_colour(from, to, progress),
+                };
+                Colour(Some(colour), mixed)
+            }
         }
     }
+}
+
+/// Between two colours of which one isn't a legacy colour: in Oklab, premultiplied, as the tokens' own mix.
+fn mix_in_oklab(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    let mixed = |colour: Hsla| {
+        let gpui_kit::Rgba { r, g, b, a } = colour.into();
+        althar_tokens::Rgba::mixed(r, g, b, a)
+    };
+    let althar_tokens::Rgba { r, g, b, a, .. } = mixed(from).interpolate(mixed(to), progress);
+    gpui_kit::Rgba { r, g, b, a }.into()
 }
 
 /// How far an element is drawn from where it is laid out.
@@ -580,6 +638,8 @@ impl Interpolate for Offset {
 #[derive(Clone, PartialEq)]
 struct Look {
     background: Option<Hsla>,
+    /// Whether its background is a colour `color-mix()` made ([`Css::background_mixed`]).
+    background_mixed: bool,
     colour: Option<Hsla>,
     border: Option<Hsla>,
     shadows: Option<Shadows>,
@@ -623,6 +683,7 @@ impl Look {
                 Some(Paint::Colour(colour)) => Some(colour),
                 _ => None,
             },
+            background_mixed: css.background_mixed,
             colour: css.colour,
             border: css.border_colour,
             shadows: css.shadows.clone().map(Shadows),
@@ -652,16 +713,17 @@ impl Look {
     fn mix(&self, to: &Look, progress: f32) -> Look {
         let none = Shadows(Vec::new());
         Look {
-            background: Colour(self.background)
-                .interpolate(&Colour(to.background), progress)
+            background: Colour(self.background, self.background_mixed)
+                .interpolate(&Colour(to.background, to.background_mixed), progress)
                 .0,
+            background_mixed: self.background_mixed || to.background_mixed,
             // An element with no colour of its own has its parent's, which isn't known here: it changes at once.
             colour: match (self.colour, to.colour) {
                 (Some(from), Some(to)) => Some(mix_colour(from, to, progress)),
                 (_, to) => to,
             },
-            border: Colour(self.border)
-                .interpolate(&Colour(to.border), progress)
+            border: Colour::legacy(self.border)
+                .interpolate(&Colour::legacy(to.border), progress)
                 .0,
             shadows: match (&self.shadows, &to.shadows) {
                 (None, None) => None,
@@ -785,6 +847,8 @@ struct Type {
     run: Run,
     /// `list-style-type`, which a list's items inherit.
     list: Option<ListType>,
+    /// `text-underline-offset` in px, `None` for `auto`: a line under words takes the one it inherits.
+    offset: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -818,6 +882,9 @@ impl Type {
             },
             case: css.case.unwrap_or(self.case),
             list: css.list_type.or(self.list),
+            offset: css.underline_offset.map_or(self.offset, |offset| {
+                offset.and_then(|offset| offset.px(font))
+            }),
             run: Run {
                 align: css.text_align.or(self.run.align),
                 indent: css
@@ -837,16 +904,30 @@ impl Type {
     fn words(&self, text: &SharedString) -> SharedString {
         self.case.map_or_else(|| text.clone(), |case| case.of(text))
     }
+
+    /// `css` with the offset its line takes from above, where it says a line under its words and no offset of its
+    /// own: the line is the element's, and how far under the baseline it is drawn inherits.
+    fn underlining(&self, css: Rc<Css>) -> Rc<Css> {
+        match self.offset {
+            Some(offset) if css.underline == Some(true) && css.underline_offset.is_none() => {
+                let mut own = (*css).clone();
+                own.underline_offset = Some(Some(Len::Px(offset)));
+                Rc::new(own)
+            }
+            _ => css,
+        }
+    }
 }
 
 enum Kid {
     Part(usize),
     Text(SharedString),
-    /// A foreign element, and its place in the tree.
+    /// A foreign element, its place in the tree, and the handle its focus is followed by where a selector asks.
     Any {
         element: AnyElement,
         inline: bool,
         slot: u32,
+        focus: Option<FocusHandle>,
     },
 }
 
@@ -872,6 +953,8 @@ struct Part {
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
+    /// The handle its focus is followed by, where a selector asks whether the focus is in it.
+    focus: Option<FocusHandle>,
     measured: Option<Entity<(f32, f32)>>,
 }
 
@@ -896,10 +979,14 @@ struct Build {
     /// Each part's `::before` and `::after`, where they have `content`.
     pseudos: Vec<[Option<Rc<Css>>; 2]>,
     media: Media,
+    /// The spans set in the runs of the parts being emitted, as the web's elements they stand for: each part takes
+    /// those from where it started.
+    spans: Vec<crate::observe::DomSpan>,
 }
 
 impl Build {
     fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
+        value::drawn_at(window.scale_factor());
         let media = media(window, cx);
         let (tree, spot) = match ABOVE.with_borrow(|above| above.last().cloned()) {
             Some(above) => (Tree::within(above.tree.clone(), above.slot), Spot::In),
@@ -918,6 +1005,7 @@ impl Build {
             styles: Vec::new(),
             pseudos: Vec::new(),
             media,
+            spans: Vec::new(),
         };
         let root = build.plant(el, spot, None);
         build.resolve_all(window, cx);
@@ -931,6 +1019,7 @@ impl Build {
             case: None,
             run: Run::default(),
             list: None,
+            offset: None,
         };
         build
             .emit(root, inherited, window, cx)
@@ -964,6 +1053,7 @@ impl Build {
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
+            focus: None,
             measured: None,
         });
         let mut kids = Vec::with_capacity(el.children.len());
@@ -986,6 +1076,7 @@ impl Build {
                         element,
                         inline,
                         slot,
+                        focus: None,
                     }
                 }
             });
@@ -1031,8 +1122,10 @@ impl Build {
                         self.media.viewport
                     }
                 };
-                self.tree().node_mut(node).container =
-                    Some((css.extra.container_name.clone(), size));
+                let block = css.extra.container_block == Some(true);
+                let node = self.tree().node_mut(node);
+                node.container = Some((css.extra.container_name.clone(), size));
+                node.container_block = block;
             }
             self.tree().settle(node, &css, vars.clone());
             let pseudo = |name: &str| {
@@ -1046,36 +1139,117 @@ impl Build {
         }
     }
 
-    /// Reads the pointer over each part a selector asked `:hover` or `:active` of and whose component doesn't say
-    /// them; whether any is in a state its node didn't have.
+    /// Reads the states the engine follows itself, of each part a selector asked them of and whose component
+    /// doesn't say them; whether any is in a state its node didn't have.
+    ///
+    /// The pointer, for `:hover` and `:active`. And the focus, wherever it is under the part, in a component the
+    /// engine didn't make too ([`Scoped`]): for `:focus-within`; for `:focus` and `:focus-visible` of a part that
+    /// stands for a control a foreign element draws inside it (`El::new().tag("textarea").element(field)`: an
+    /// `input`, a `textarea`, a `select`), so `.box:has(textarea:focus)` holds while the field has the focus; and
+    /// for the same three of a foreign element itself, which a selector reaches from an element around it
+    /// (`.pickable:has(:focus-visible)`). A part is followed by its id, or the one above it.
     fn follow(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let mut changed = false;
-        let followable = State::Hover as u16 | State::Active as u16;
+        let pointer = State::Hover as u16 | State::Active as u16;
+        let focus = State::Focus as u16 | State::FocusVisible as u16;
+        let within = State::FocusWithin as u16;
+        // A handle kept from one frame to the next, and whether the focus was in what it was drawn around. Drawn
+        // for the first time it can't say yet, so another frame follows.
+        let kept = |key: ElementId, window: &mut Window, cx: &mut App| {
+            let handle = window
+                .use_keyed_state(key, cx, |window, cx| {
+                    window.request_animation_frame();
+                    cx.focus_handle()
+                })
+                .read(cx)
+                .clone();
+            let holds = handle.contains_focused(window, cx);
+            (handle, holds)
+        };
+        let keyboard = window.last_input_was_keyboard();
         let tree =
             Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
         for part in &mut self.parts {
-            let node = tree.node_mut(part.node);
-            if node.asked.get() & followable & !part.supplied == 0 {
-                continue;
-            }
             let Some(key) = part.key() else {
                 continue;
             };
-            let followed =
-                window.use_keyed_state(ElementId::from((key, "css-pointer")), cx, |_, _| {
-                    Followed::default()
-                });
-            let now = *followed.read(cx);
-            part.followed = Some(followed);
+            let node = tree.node_mut(part.node);
+            let asked = node.asked.get() & !part.supplied;
             let mut states = node.states;
-            if part.supplied & State::Hover as u16 == 0 {
-                states = states.with(State::Hover, now.hover);
+            if asked & pointer != 0 {
+                let followed = window.use_keyed_state(
+                    ElementId::from((key.clone(), "css-pointer")),
+                    cx,
+                    |_, _| Followed::default(),
+                );
+                let now = *followed.read(cx);
+                part.followed = Some(followed);
+                if part.supplied & State::Hover as u16 == 0 {
+                    states = states.with(State::Hover, now.hover);
+                }
+                if part.supplied & State::Active as u16 == 0 {
+                    states = states.with(State::Active, now.active);
+                }
             }
-            if part.supplied & State::Active as u16 == 0 {
-                states = states.with(State::Active, now.active);
+            // What stands for a control drawn inside it has the focus while the control does; one that takes
+            // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select");
+            let followed = within | if control { focus } else { 0 };
+            if asked & followed != 0 {
+                let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);
+                part.focus = Some(handle);
+                let text = match &*node.tag {
+                    "textarea" => true,
+                    "input" => !matches!(
+                        node.attr("type").map(|kind| &**kind),
+                        Some(
+                            "button"
+                                | "checkbox"
+                                | "color"
+                                | "file"
+                                | "image"
+                                | "radio"
+                                | "range"
+                                | "reset"
+                                | "submit"
+                        )
+                    ),
+                    _ => false,
+                };
+                for (state, on) in [
+                    (State::FocusWithin, holds),
+                    (State::Focus, holds),
+                    (State::FocusVisible, holds && (text || keyboard)),
+                ] {
+                    if asked & followed & state as u16 != 0 {
+                        states = states.with(state, on);
+                    }
+                }
             }
             changed |= states != node.states;
             node.states = states;
+            // A foreign element, where a selector asked one of them of it.
+            for (index, kid) in part.kids.iter_mut().enumerate() {
+                let Kid::Any {
+                    slot, focus: of, ..
+                } = kid
+                else {
+                    continue;
+                };
+                let node = tree.node_mut(*slot);
+                if node.asked.get() & (focus | within) == 0 {
+                    continue;
+                }
+                let name = SharedString::from(format!("css-focus-{index}"));
+                let (handle, holds) = kept(ElementId::from((key.clone(), name)), window, cx);
+                *of = Some(handle);
+                let states = (node.states)
+                    .with(State::FocusWithin, holds)
+                    .with(State::Focus, holds)
+                    .with(State::FocusVisible, holds && keyboard);
+                changed |= states != node.states;
+                node.states = states;
+            }
         }
         changed
     }
@@ -1110,15 +1284,17 @@ impl Build {
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
             {
-                look.background = transition(id, Colour(look.background), policy, window, cx).0;
+                let background = Colour(look.background, look.background_mixed);
+                Colour(look.background, look.background_mixed) =
+                    transition(id, background, policy, window, cx);
             }
             if look.colour.is_some()
                 && let Some((id, policy)) = eased("css-color", &["color"])
             {
-                look.colour = transition(id, Colour(look.colour), policy, window, cx).0;
+                look.colour = transition(id, Colour::legacy(look.colour), policy, window, cx).0;
             }
             if let Some((id, policy)) = eased("css-border", &["border-color", "border"]) {
-                look.border = transition(id, Colour(look.border), policy, window, cx).0;
+                look.border = transition(id, Colour::legacy(look.border), policy, window, cx).0;
             }
             if let Some((id, policy)) = eased("css-shadow", &["box-shadow"]) {
                 let shadows = look.shadows.take().unwrap_or(Shadows(Vec::new()));
@@ -1233,7 +1409,9 @@ impl Build {
             let runs = (elapsed - delay).as_secs_f32() / duration.as_secs_f32();
             (runs.min(count), runs < count)
         };
-        if live && !paused {
+        // One that runs for ever doesn't ask while the gallery samples motion, which draws every frame itself and
+        // doesn't wait for it, as the web's doesn't wait for an infinite CSS animation.
+        if live && !paused && !(count.is_infinite() && crate::foundations::loops::sampled()) {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -1285,9 +1463,38 @@ impl Build {
 
     /// The part `at`, a span, as pieces of its block's run.
     fn span(&mut self, at: usize, inherited: Type, pieces: &mut Vec<Piece>) {
+        self.span_in(at, inherited, pieces, None);
+    }
+
+    fn span_in(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        pieces: &mut Vec<Piece>,
+        parent: Option<usize>,
+    ) {
         let css = self.styles[at].clone();
+        let this = self.spans.len();
+        self.spans.push({
+            let node = self.tree.node(self.parts[at].node);
+            crate::observe::DomSpan {
+                tag: node.tag.clone(),
+                classes: node
+                    .classes
+                    .iter()
+                    .map(|(_, class)| SharedString::from(*class))
+                    .collect(),
+                attrs: node.attrs.clone(),
+                text: own_text(&self.parts[at].kids),
+                parent,
+            }
+        });
         let own = inherited.under(&css);
+        let css = own.underlining(css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
+        if css.decoration_clone == Some(true) {
+            span = span.decoration_cloned();
+        }
         if let Some(align) = css.vertical_align {
             span = span.vertical_align(align.of(own.font, own.line.px(own.font)));
         }
@@ -1326,7 +1533,7 @@ impl Build {
         for kid in kids {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
-                Kid::Part(kid) => self.span(kid, own, pieces),
+                Kid::Part(kid) => self.span_in(kid, own, pieces, Some(this)),
                 Kid::Any { .. } => {}
             }
         }
@@ -1347,6 +1554,7 @@ impl Build {
         }
         let own = inherited.under(&css);
         let font = own.font;
+        css = own.underlining(css);
         if css.counts_lines() {
             let mut settled = (*css).clone();
             settled.settle(own.line.px(font));
@@ -1357,7 +1565,75 @@ impl Build {
         // What it holds, in order: `::before`, its children, `::after`. In a block, what sits in a line gathers
         // into a run, until something that doesn't ends it.
         let [before, after] = self.pseudos[at].clone();
+        // Each pseudo-element's background, eased by its `transition` as the part's own is, and the name the
+        // web's motion capture samples it by: its part's first class, then `::before` or `::after`.
+        let host_class = self
+            .tree
+            .node(self.parts[at].node)
+            .classes
+            .first()
+            .map(|(_, class)| *class);
+        let pseudo_key = self.parts[at].key();
+        let mut ease_pseudo = |css: &Option<Rc<Css>>,
+                               which: &'static str|
+         -> Option<(Option<Hsla>, Option<&'static str>)> {
+            let css = css.as_ref()?;
+            let target = Look::of(css, css.font_px(font)).background;
+            let mixed = css.background_mixed;
+            let spec = css
+                .extra
+                .transitions
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .find(|spec| matches!(&*spec.property, "all" | "background" | "background-color"));
+            // Whether a transition of it has run: the web's motion capture samples a pseudo-element from the frame
+            // its first animation starts.
+            let (background, moved) = match (spec, &pseudo_key) {
+                (Some(spec), Some(key)) => {
+                    let easing = spec.easing;
+                    let policy = Policy::new(spec.duration)
+                        .delay(spec.delay)
+                        .ease(move |progress| easing.sample(progress));
+                    let id = ElementId::from((key.clone(), which));
+                    let eased = gpui_kit::base::transition_with_status(
+                        id,
+                        Colour(target, mixed),
+                        policy,
+                        window,
+                        cx,
+                    );
+                    let running = matches!(
+                        eased.status,
+                        gpui_kit::base::MotionStatus::Running
+                            | gpui_kit::base::MotionStatus::Finished
+                    );
+                    let seen = window.use_keyed_state(
+                        ElementId::from((
+                            key.clone(),
+                            SharedString::from(format!("{which}-moved")),
+                        )),
+                        cx,
+                        |_, _| false,
+                    );
+                    if running && !*seen.read(cx) {
+                        seen.update(cx, |seen, _| *seen = true);
+                    }
+                    (eased.value.0, *seen.read(cx))
+                }
+                _ => (target, false),
+            };
+            let name = host_class
+                .filter(|_| moved)
+                .map(|class| crate::observe::intern(format!("{class}::{which}")));
+            Some((background, name))
+        };
+        let eased = [ease_pseudo(&before, "before"), ease_pseudo(&after, "after")];
         let kids = std::mem::take(&mut self.parts[at].kids);
+        // Its own words, as Testing Library's `getNodeText` reads them, and where its spans start.
+        let text = own_text(&kids);
+        let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
@@ -1365,7 +1641,7 @@ impl Build {
         let mut held: Vec<AnyElement> = Vec::with_capacity(kids.len() + 3);
         let mut run: Vec<Piece> = Vec::new();
         let clips = css
-            .overflow
+            .overflows()
             .is_some_and(|(x, _)| x != gpui_kit::Overflow::Visible);
         let block = Run {
             ellipsis: clips && css.ellipsis == Some(true),
@@ -1398,12 +1674,19 @@ impl Build {
             }
         };
         let nothing = Css::default();
-        let pseudo = |css: Option<Rc<Css>>, run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
+        let pseudo = |css: Option<Rc<Css>>,
+                      eased: Option<(Option<Hsla>, Option<&'static str>)>,
+                      run: &mut Vec<Piece>,
+                      held: &mut Vec<AnyElement>| {
             let Some(css) = css else {
                 return;
             };
             let font = css.font_px(font);
-            let part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let mut part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let (background, name) = eased.unwrap_or((None, None));
+            if let Some(background) = background {
+                part = part.bg(background);
+            }
             let text = match &css.extra.content {
                 Some(Some(text)) if !text.is_empty() => Some(own.words(text)),
                 _ => None,
@@ -1437,14 +1720,15 @@ impl Build {
                 run.push(Piece::Close);
                 return;
             }
-            place(
-                part.children(text).into_any_element(),
-                inline.then_some(&*css),
-                run,
-                held,
-            );
+            let element = part.children(text).into_any_element();
+            let element = match name {
+                Some(name) => crate::observe::pseudo_part(element, name, background),
+                None => element,
+            };
+            place(element, inline.then_some(&*css), run, held);
         };
-        pseudo(before, &mut run, &mut held);
+        let [eased_before, eased_after] = eased;
+        pseudo(before, eased_before, &mut run, &mut held);
         // Its children, each with what it inherits where it is: from this part, or from a child of it that is
         // `display: contents`, whose own children stand in its place.
         let mut queue: VecDeque<(Kid, Type)> = kids.into_iter().map(|kid| (kid, own)).collect();
@@ -1496,13 +1780,15 @@ impl Build {
                     element,
                     inline,
                     slot,
+                    focus,
                 } => {
                     let above = Rc::new(Above {
                         tree: self.tree.clone(),
                         slot,
                     });
                     let scoped = Scoped {
-                        above,
+                        above: Some(above),
+                        focus,
                         child: element,
                     };
                     place(
@@ -1514,8 +1800,22 @@ impl Build {
                 }
             }
         }
-        pseudo(after, &mut run, &mut held);
+        pseudo(after, eased_after, &mut run, &mut held);
         end_run(&mut run, &mut held);
+
+        // `writing-mode: vertical-rl`: what it holds is laid out as it lays it out across the page, in a box of
+        // its own, and turned ([`Turned`]); its lines as long as its height leaves them, where it has one in px.
+        if css.extra.vertical == Some(true) {
+            let px_of = |len: Option<Len>| len.and_then(|len| len.px(font));
+            let inline = px_of(css.height).map(|height| {
+                let around = |side: usize| {
+                    px_of(css.padding[side]).unwrap_or(0.) + css.border[side].unwrap_or(0.)
+                };
+                (height - around(0) - around(2)).max(0.)
+            });
+            let inner = css.apply_container(div(), font).children(held.drain(..));
+            held.push(Turned::new(inner, inline).into_any_element());
+        }
 
         // `::marker`, outside the item, on its first line ([`Marker`]).
         if css.display == Some(Display::ListItem)
@@ -1550,10 +1850,14 @@ impl Build {
             let radius = refined
                 .or_else(|| css.radius[0].and_then(|len| len.px(font)))
                 .unwrap_or(0.);
-            held.push(
-                outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink)
-                    .into_any_element(),
-            );
+            let mut ring = outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink);
+            // Round a corner that is a share of its box, the same share of the ring's: a circle's ring is a circle.
+            if let (None, Some(Len::Percent(share))) = (refined, css.radius[0]) {
+                let shares = &mut ring.style().corner_shares;
+                (shares.top_left, shares.top_right) = (Some(Some(share)), Some(Some(share)));
+                (shares.bottom_right, shares.bottom_left) = (Some(Some(share)), Some(Some(share)));
+            }
+            held.push(ring.into_any_element());
         }
 
         let part = &mut self.parts[at];
@@ -1590,6 +1894,12 @@ impl Build {
             held,
         };
         let followed = part.followed.take();
+        // Whether it is a node of the tree (it says so, or it is finished as a part with a role makes itself).
+        let observed =
+            part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_));
+        let scrolls = css.overflows().is_some_and(|(x, y)| {
+            x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
+        });
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
@@ -1602,6 +1912,18 @@ impl Build {
                     .map(|(_, class)| SharedString::from(*class))
                     .collect(),
                 attrs: node.attrs.clone(),
+                text,
+                spans: self.spans.split_off(spans_from),
+                style: node.inline.clone(),
+                computed: vec![(
+                    "text-align".into(),
+                    match own.run.align.unwrap_or(TextAlign::Left) {
+                        TextAlign::Left => "left",
+                        TextAlign::Center => "center",
+                        TextAlign::Right => "right",
+                    }
+                    .into(),
+                )],
             }
         };
         let element = match (host, followed, part.key()) {
@@ -1617,6 +1939,21 @@ impl Build {
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
                     part: None,
+                    // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
+                    looped: css
+                        .extra
+                        .animations
+                        .as_ref()
+                        .is_some_and(|animations| {
+                            animations.iter().any(|animation| {
+                                css.extra
+                                    .animation_count
+                                    .unwrap_or(animation.count)
+                                    .is_infinite()
+                            })
+                        })
+                        .then(crate::observe::Looped::default),
+                    modal: false,
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
@@ -1628,19 +1965,78 @@ impl Build {
                 crate::observe::unsay();
                 element
             }
-            (host, Some(followed), Some(key)) => {
+            // What follows the pointer, or scrolls, keeps it by its key: GPUI keeps how far an element with an id
+            // has scrolled, and moves it by the wheel.
+            (host, followed, Some(key)) if followed.is_some() || scrolls => {
                 let host = match host {
                     Host::Div(host) => host,
                     _ => div(),
+                }
+                .id(key);
+                let host = match followed {
+                    Some(followed) => follow_pointer(host, followed),
+                    None => host,
                 };
-                dress
-                    .on(follow_pointer(host.id(key), followed))
-                    .into_any_element()
+                dress.on(host).into_any_element()
             }
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
         };
+        // An element with no role of its own is sampled by its class, with its colours, as the web's motion capture
+        // samples any element whose colours a transition of its own moves.
+        // Only what eases its own colours: one that inherits them moving isn't said to move, as on the web.
+        let eases_colours = css.extra.transitions.as_deref().is_some_and(|transitions| {
+            transitions.iter().any(|spec| {
+                matches!(
+                    &*spec.property,
+                    "all" | "background" | "background-color" | "color"
+                )
+            })
+        });
+        // One whose animation runs for ever loops: nothing waits for it to settle.
+        let loops = css
+            .extra
+            .animations
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|animation| {
+                css.extra
+                    .animation_count
+                    .unwrap_or(animation.count)
+                    .is_infinite()
+            });
+        let moved = !observed && eases_colours;
+        let element = match (moved, part_name(&self.tree, part.node)) {
+            (true, Some(name)) => {
+                // What it is from one frame to the next, as its kept state is found: its name changes with its
+                // classes, and the web samples the element.
+                let kept = part.key().map(|key| {
+                    let mut hasher = DefaultHasher::new();
+                    key.hash(&mut hasher);
+                    hasher.finish()
+                });
+                crate::observe::styled_part(
+                    element,
+                    name,
+                    kept,
+                    look.background,
+                    look.colour,
+                    loops.then(crate::observe::Looped::default),
+                )
+            }
+            _ => element,
+        };
         let element = crate::observe::dom_element(element, dom);
+        let element = match self.parts[at].focus.take() {
+            Some(focus) => Scoped {
+                above: None,
+                focus: Some(focus),
+                child: element,
+            }
+            .into_any_element(),
+            None => element,
+        };
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
         if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
             return Some(element);
@@ -1653,6 +2049,30 @@ impl Build {
                 .into_any_element(),
         )
     }
+}
+
+/// The name the web's motion capture gives an element that isn't a node of the case: its first class, or, with
+/// none, its `role` or its tag after the first class of the nearest element above it that has one (`done i`, the
+/// bar of a step that is done); nothing where none above it has a class either.
+fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
+    let class = |node: u32| tree.node(node).classes.first().map(|(_, class)| *class);
+    if let Some(own) = class(node) {
+        return Some(crate::observe::intern(own.to_string()));
+    }
+    let mut above = tree.node(node).parent;
+    while let Some(at) = above {
+        if let Some(class) = class(at) {
+            let own = tree.node(node);
+            let what = own.attr("role").unwrap_or(&own.tag);
+            return Some(crate::observe::intern(format!("{class} {what}")));
+        }
+        above = tree.node(at).parent;
+    }
+    // Under nothing named, by what it is alone, as the web's capture names it.
+    let own = tree.node(node);
+    Some(crate::observe::intern(
+        own.attr("role").unwrap_or(&own.tag).to_string(),
+    ))
 }
 
 /// The content box of a box whose padding box is `size`, with `padding` across and down.
@@ -1799,7 +2219,20 @@ impl Dress<'_> {
             part = part.text_color(colour);
         }
         if let Some(refine) = &refine {
-            part.style().refine(refine);
+            let style = part.style();
+            style.refine(refine);
+            // A corner the consumer sets is no longer the share of the box its CSS made it.
+            let (set, shares) = (&refine.corner_radii, &mut style.corner_shares);
+            for (set, share) in [
+                (set.top_left, &mut shares.top_left),
+                (set.top_right, &mut shares.top_right),
+                (set.bottom_right, &mut shares.bottom_right),
+                (set.bottom_left, &mut shares.bottom_left),
+            ] {
+                if set.is_some() && refine.corner_shares == Default::default() {
+                    *share = Some(None);
+                }
+            }
         }
         (part, held)
     }
@@ -1873,10 +2306,81 @@ mod tests {
         assert!(to.interpolate(&outer, 0.5) == outer);
     }
 
+    /// An element is named for the motion capture as the web names one: by its first class, or, with none, by its
+    /// tag after the first class of the nearest element above it that has one.
+    #[test]
+    fn names_a_part_by_its_class_or_its_tag_under_the_nearest_class_above() {
+        let classed = |tag: &'static str, classes: &[&'static str]| {
+            let mut node = Node::new(tag);
+            node.classes = classes.iter().map(|class| (0, *class)).collect();
+            node
+        };
+        let mut tree = Tree::default();
+        let track = tree.add(None, classed("ol", &["track", "fresh"]));
+        let step = tree.add(Some(track), classed("li", &["done"]));
+        let bar = tree.add(Some(step), Node::new("i"));
+        let bare = tree.add(None, Node::new("div"));
+        let under_bare = tree.add(Some(bare), Node::new("span"));
+        assert_eq!(part_name(&tree, track), Some("track"));
+        assert_eq!(part_name(&tree, step), Some("done"));
+        assert_eq!(part_name(&tree, bar), Some("done i"));
+        // Past an element with no class, to the nearest that has one; by its role, where it says one.
+        let inner = tree.add(Some(bar), Node::new("b"));
+        assert_eq!(part_name(&tree, inner), Some("done b"));
+        let mut said = Node::new("span");
+        said.attrs.push(("role".into(), "presentation".into()));
+        let said = tree.add(Some(bar), said);
+        assert_eq!(part_name(&tree, said), Some("done presentation"));
+        // Under nothing with a class, by what it is alone, as the web names it.
+        assert_eq!(part_name(&tree, under_bare), Some("span"));
+    }
+
+    /// A change between two legacy colours is drawn in sRGB; with a colour `color-mix()` made at either end, in
+    /// Oklab, as Chromium draws it: `color-mix(in oklab, red, blue)` is its `rgb(140 83 162)`.
+    #[test]
+    fn eases_a_mixed_colour_in_oklab() {
+        let rgb = |r: f32, g: f32, b: f32| -> Hsla { gpui_kit::Rgba { r, g, b, a: 1. }.into() };
+        let bytes = |colour: Colour| {
+            let gpui_kit::Rgba { r, g, b, .. } = colour.0.expect("a colour").into();
+            [r, g, b].map(|channel| (channel * 255.).round() as u8)
+        };
+        let (red, blue) = (rgb(1., 0., 0.), rgb(0., 0., 1.));
+        let legacy = Colour::legacy(Some(red)).interpolate(&Colour::legacy(Some(blue)), 0.5);
+        assert_eq!(bytes(legacy), [128, 0, 128]);
+        assert!(!legacy.1);
+        for (from, to) in [
+            (Colour(Some(red), false), Colour(Some(blue), true)),
+            (Colour(Some(red), true), Colour(Some(blue), false)),
+        ] {
+            let mixed = from.interpolate(&to, 0.5);
+            assert_eq!(bytes(mixed), [140, 83, 162]);
+            // What comes of it isn't a legacy colour either: turned back half way, it goes on in Oklab.
+            assert!(mixed.1);
+        }
+        // The step track's bar as its step starts: from `--n-3` to `--live-step`, which the tokens mix, about an
+        // eighth of the way and three sevenths, as Chromium sampled them (`#e5e9fa`, `#afbfff`), to a byte: in sRGB
+        // they would be `#e7e8f8` and `#b6bafa`.
+        let n_3 = Colour::legacy(Some(rgb(251. / 255., 250. / 255., 247. / 255.)));
+        let live_step = Colour(Some(rgb(89. / 255., 101. / 255., 253. / 255.)), true);
+        for (progress, chromium) in [(0.1235, [0xe5, 0xe9, 0xfa]), (0.426, [0xaf, 0xbf, 0xff])] {
+            let eased = bytes(n_3.interpolate(&live_step, progress));
+            assert!(
+                eased
+                    .iter()
+                    .zip(chromium)
+                    .all(|(one, two): (&u8, u8)| one.abs_diff(two) <= 1),
+                "{eased:?} at {progress}"
+            );
+        }
+        // A colour written another way paints the same, and starts no transition.
+        assert!(Colour(Some(red), true) == Colour(Some(red), false));
+    }
+
     #[test]
     fn samples_keyframes_property_by_property() {
         let base = Look {
             background: None,
+            background_mixed: false,
             colour: None,
             border: None,
             shadows: None,
@@ -2795,6 +3299,472 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Image).size.width), 500.);
         assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 500.);
         assert_eq!(content_box((540., 80.), (40., 38.)), (500., 42.));
+    }
+
+    /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animation_that_runs_for_ever_loops() {
+        use crate::observe::ObservePart as _;
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .id("dot")
+                .on(div().id("dot"))
+                .finish(|dot| dot.part("dot").into_any_element())
+                .style("width", "100px")
+                .style("height", "100px")
+                .style("animation", "ping 1s linear infinite")
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let dot = parts
+            .iter()
+            .find(|part| part.name == "dot")
+            .expect("the dot");
+        assert!(dot.looped.is_some());
+        crate::foundations::loops::sample(true);
+        let asked = cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.simulate_next_frame(cx)
+        });
+        crate::foundations::loops::sample(false);
+        assert_eq!(asked, 0);
+    }
+
+    /// A radius in percent is a share of the box it rounds, whatever sized that box: WindowButtons' light is a
+    /// `::before` with `inset: 6px` and `border-radius: 50%`, a disc in its 24px button with no width said.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_radius_in_percent_is_a_share_of_the_used_box() {
+        static LIGHTS: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&LIGHTS, "lights")
+                .child(el(&LIGHTS, "close").tag("button"))
+                // A box sized by its insets and its parent, rounded by a share of its own.
+                .child(
+                    El::new()
+                        .style("position", "relative")
+                        .style("width", "40px")
+                        .style("height", "30px")
+                        .child(
+                            El::new()
+                                .style("position", "absolute")
+                                .style("inset", "5px 4px")
+                                .style("border-radius", "25%")
+                                .style("background", "#e0685c"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        // A box with round corners is painted in pieces, the one in its middle square: any of the others says them.
+        let sized = |width: f32, height: f32| {
+            quads
+                .iter()
+                .rfind(|quad| {
+                    quad.bounds.size.width.as_f32() == width * scale
+                        && quad.bounds.size.height.as_f32() == height * scale
+                })
+                .unwrap_or_else(|| panic!("no quad of {width} by {height}: {quads:?}"))
+        };
+        let radii = |quad: &gpui_kit::Quad| {
+            let corners = &quad.corner_radii;
+            [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left,
+            ]
+            .map(|radius| radius.as_f32() / scale)
+        };
+        // The light: 24px less 6px a side, and half of that its radius.
+        assert_eq!(radii(sized(12., 12.)), [6.; 4]);
+        // 32px by 20px: a quarter of its shorter side, as far as a round corner goes for an elliptical one.
+        assert_eq!(radii(sized(32., 20.)), [5.; 4]);
+    }
+
+    /// A line under words is where its style puts it, as Chromium draws it: its top `text-underline-offset` under
+    /// the baseline, as thick as `text-decoration-thickness`, in `text-decoration-color`. LinkButton's, 12.5px with
+    /// its line 4px down in `--line-3`; then an element's own line, 3px thick, by the offset it inherits; and one
+    /// with neither said, a tenth of its font thick and half of that under the baseline.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_line_under_words_is_where_its_style_puts_it() {
+        static LINK: Module = Module::new("primitives/LinkButton/LinkButton.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .child(
+                    El::new().child(
+                        el(&LINK, "link")
+                            .tag("button")
+                            .style("font-size", "12.5px")
+                            .style("text-underline-offset", "4px")
+                            .style("text-decoration-color", "var(--line-3)")
+                            .text("Reads ana's branch"),
+                    ),
+                )
+                .child(
+                    El::new()
+                        .style("font-size", "20px")
+                        .style("line-height", "30px")
+                        .style("text-underline-offset", "0.25em")
+                        .child(
+                            El::new()
+                                .style("text-decoration", "underline 3px")
+                                .text("thick"),
+                        ),
+                )
+                .child(
+                    El::new()
+                        .style("font-size", "17px")
+                        .style("line-height", "24px")
+                        .style("text-decoration", "underline")
+                        .text("plain"),
+                )
+                .child(
+                    El::new()
+                        .style("width", "7px")
+                        .style("height", "7px")
+                        .style("background", "var(--line-3)"),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let (lines, underlines, quads, scale) = cx.update(|window, _| {
+            (
+                crate::observe::painted_text(window),
+                window.painted_underlines(),
+                window.painted_quads(),
+                window.scale_factor(),
+            )
+        });
+        let words: Vec<&str> = lines.iter().map(|line| &*line.text).collect();
+        assert_eq!(words, ["Reads ana's branch", "thick", "plain"]);
+        assert_eq!(underlines.len(), 3, "{underlines:?}");
+        // What is drawn of each, in device pixels: how far its top is under the baseline of its words, and how thick.
+        let drawn = |at: usize| {
+            let (line, under) = (&lines[at], &underlines[at]);
+            let top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5).floor();
+            let baseline = top
+                + f32::from(gpui_kit::baseline_in_line(
+                    line.bounds.size.height * scale,
+                    line.ascent * scale,
+                    line.descent * scale,
+                ));
+            (
+                under.bounds.origin.y.as_f32() - baseline,
+                under.thickness.as_f32(),
+            )
+        };
+        // 4px down, and a tenth of 12.5px rounded down, a pixel at least.
+        assert_eq!(drawn(0), (4. * scale, (1.25 * scale).floor().max(1.)));
+        let line_3 = quads
+            .iter()
+            .find(|quad| quad.bounds.size.width.as_f32() == 7. * scale)
+            .and_then(|quad| quad.background.as_solid())
+            .expect("the swatch");
+        assert_eq!(underlines[0].color, line_3);
+        // A quarter of 20px down, which it inherits as 5px, and 3px thick.
+        assert_eq!(drawn(1), (5. * scale, 3. * scale));
+        // A tenth of 17px, and under the baseline by half of that rounded up.
+        let thickness = 1.7 * scale;
+        assert_eq!(
+            drawn(2),
+            ((thickness / 2.).ceil().max(1.), thickness.floor().max(1.))
+        );
+        // In its words' colour where no other is said.
+        assert_ne!(underlines[2].color, line_3);
+    }
+
+    /// `writing-mode: vertical-rl` reads down the page: the board's folded column names its lane on a line turned a
+    /// quarter clockwise (`.railName`). Its box is as wide as its line is tall and as tall as its words are long,
+    /// and its words are drawn in it, turned: as the same heading across the page, on its side.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_vertical_line_reads_down_the_page() {
+        static BOARD: Module = Module::new("board/Board/Board.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let name = |classes: &'static str, id: &'static str, role: Role| {
+                el(&BOARD, classes)
+                    .tag("h2")
+                    .id(id)
+                    .on(div().id(id).role(role))
+                    .observed()
+                    .text("In review")
+            };
+            // A folded column: what it holds one under another, each in its middle.
+            El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("align-items", "center")
+                .style("width", "120.5px")
+                .child(name("title", "across", Role::Label))
+                .child(name("title railName", "down", Role::Heading))
+                .child(
+                    El::new()
+                        .id("held")
+                        .on(div().id("held").role(Role::Group))
+                        .observed()
+                        .style("writing-mode", "vertical-rl")
+                        .child(
+                            El::new()
+                                .style("width", "30px")
+                                .style("height", "10px")
+                                .style("border-radius", "4px 0 0 0")
+                                .style("background", "#e0685c"),
+                        ),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let (across, down) = (bounds_of(cx, Role::Label), bounds_of(cx, Role::Heading));
+        assert_eq!(down.size.width, across.size.height);
+        assert_eq!(down.size.height, across.size.width);
+        // `margin-top: 4px`, its own, is where CSS says it: above it.
+        assert_eq!(down.top() - across.bottom(), px(4.));
+        let (lines, quads, scale) = cx.update(|window, _| {
+            (
+                crate::observe::painted_text(window),
+                window.painted_quads(),
+                window.scale_factor(),
+            )
+        });
+        let words: Vec<&str> = lines.iter().map(|line| &*line.text).collect();
+        assert_eq!(words, ["In review", "In review"]);
+        // The line's box, turned: the heading's, its right edge and its top at whole pixels of the screen, a half up,
+        // as Chromium draws a line's letters from one.
+        let (flat, turned) = (lines[0].bounds, lines[1].bounds);
+        assert_eq!(turned.size.width, flat.size.height);
+        assert_eq!(turned.size.height, flat.size.width);
+        let whole = |length: Pixels| px((f32::from(length) * scale + 0.5).floor() / scale);
+        assert_eq!(turned.right(), whole(down.right()));
+        assert_eq!(turned.top(), whole(down.top()));
+        // What it holds is turned with its words: the box 30px across and 10px down stands 10px across and 30px
+        // down, and the corner rounded at its top left is at its top right.
+        let held = bounds_of(cx, Role::Group);
+        assert_eq!(held.size, gpui_kit::size(px(10.), px(30.)));
+        let quad = quads
+            .iter()
+            .rfind(|quad| quad.bounds.size.width.as_f32() == 10. * scale)
+            .expect("the box");
+        let at = |length: gpui_kit::ScaledPixels| length.as_f32() / scale;
+        assert_eq!(at(quad.bounds.size.height), 30.);
+        assert_eq!(px(at(quad.bounds.right())), whole(held.right()));
+        assert_eq!(px(at(quad.bounds.top())), whole(held.top()));
+        let corners = &quad.corner_radii;
+        assert_eq!(
+            [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left
+            ]
+            .map(at),
+            [0., 4., 0., 0.]
+        );
+    }
+
+    /// `overflow-y: auto` scrolls what overflows it: the wheel moves what it holds, no further than its end, and it
+    /// stays there in the frames after, kept by the part's id.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_scrolls() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .id("list")
+                .style("height", "100px")
+                .style("width", "200px")
+                .style("overflow-y", "auto")
+                .child(seen("first", Role::Heading, "150px"))
+                .child(seen("last", Role::Image, "150px"))
+                .into_any_element()
+        });
+        let top =
+            |cx: &mut gpui_kit::VisualTestContext| f32::from(bounds_of(cx, Role::Heading).top());
+        let wheel = |down: f32, cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: inside(10., 10.),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-down))),
+                modifiers: Modifiers::none(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
+            });
+            frame(cx);
+        };
+        let rest = top(cx);
+        wheel(60., cx);
+        assert_eq!(top(cx), rest - 60.);
+        // It stays where it was scrolled to.
+        frame(cx);
+        assert_eq!(top(cx), rest - 60.);
+        // 300px in 100px: 200px to scroll, and no more.
+        wheel(500., cx);
+        assert_eq!(top(cx), rest - 200.);
+        wheel(-500., cx);
+        assert_eq!(top(cx), rest);
+    }
+
+    /// The container units are shares of the nearest container's content box: `50cqw` of a container 400px wide
+    /// is 200px, `25cqi` 100px, and `cqh` a share of the viewport's height where no container has one, as an
+    /// `inline-size` container hasn't. A part drawn inside a foreign element reads the container around that
+    /// element, and its `@container` queries are that container's: AgentTabs' body, one column in a narrow panel.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn container_units_are_shares_of_the_container() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let half = || {
+                seen("half", Role::Heading, "10px")
+                    .style("width", "calc(50cqw - 20px)")
+                    .style("margin-left", "25cqi")
+            };
+            div()
+                .w(px(600.))
+                .child(
+                    El::new()
+                        .id("box")
+                        .style("container-type", "inline-size")
+                        .style("width", "400px")
+                        .style("padding", "0 20px")
+                        .child(half())
+                        .child(seen("tall", Role::Label, "10cqh"))
+                        // What a component the engine didn't make draws inside it is in the same container.
+                        .element(
+                            div()
+                                .child(seen("inside", Role::Image, "10px").style("width", "50cqw")),
+                        ),
+                )
+                .child(
+                    el(&TABS, "panel")
+                        .id("panel")
+                        .style("width", "540px")
+                        .element(
+                            div().child(
+                                el(&TABS, "body")
+                                    .child(el(&TABS, "main").child(seen(
+                                        "main",
+                                        Role::Note,
+                                        "10px",
+                                    )))
+                                    .child(el(&TABS, "aside").child(seen(
+                                        "aside",
+                                        Role::Group,
+                                        "10px",
+                                    ))),
+                            ),
+                        ),
+                )
+                .into_any_element()
+        });
+        // A container is measured as it is drawn: what reads it holds from the next frame.
+        frame(cx);
+        let (half, inside) = (bounds_of(cx, Role::Heading), bounds_of(cx, Role::Image));
+        // 400px less 20px of padding a side: 360px of content.
+        assert_eq!(f32::from(half.size.width), 160.);
+        assert_eq!(f32::from(inside.size.width), 180.);
+        assert_eq!(f32::from(half.left() - inside.left()), 90.);
+        let viewport = cx.update(|window, _| window.viewport_size().height);
+        assert_eq!(bounds_of(cx, Role::Label).size.height, viewport / 10.);
+        // One column: the panel's 500px of content are under its 520px.
+        assert_eq!(f32::from(bounds_of(cx, Role::Note).size.width), 500.);
+        assert_eq!(f32::from(bounds_of(cx, Role::Group).size.width), 500.);
+    }
+
+    /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
+    /// draws (`tag("input")`) has `:focus` and `:focus-visible` while that element has the focus, so Question's
+    /// `.option:has(.input:focus-visible)` rings its option; a foreign element itself is asked them from around it,
+    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave; and
+    /// `:focus-within` holds of a part that doesn't say it, as WindowButtons' lights take their colours.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_focus_in_a_foreign_element_is_seen() {
+        use gpui_kit::FocusHandle;
+        static QUESTION: Module = Module::new("thread/Question/Question.module.css");
+        static LAUNCH: Module = Module::new("coordinator/TaskLaunch/TaskLaunch.module.css");
+        static LIGHTS: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
+        let handles: Rc<RefCell<Vec<FocusHandle>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let handles = handles.clone();
+            move |window, cx| {
+                handles.borrow_mut().clear();
+                // What a component of GPUI's own draws: something that takes the focus, with no class and no state
+                // the engine is told.
+                let mut field = |name: &'static str| {
+                    let handle = window
+                        .use_keyed_state(name, cx, |_, cx| cx.focus_handle())
+                        .read(cx)
+                        .clone();
+                    handles.borrow_mut().push(handle.clone());
+                    div().id(name).track_focus(&handle).w(px(40.)).h(px(10.))
+                };
+                El::new()
+                    .child(
+                        el(&QUESTION, "option")
+                            .id("option")
+                            .child(el(&QUESTION, "input").tag("input").element(field("typed"))),
+                    )
+                    .child(el(&LAUNCH, "pickable").id("row").element(field("picked")))
+                    .child(
+                        el(&LIGHTS, "lights")
+                            .id("lights")
+                            .child(el(&LIGHTS, "close").tag("button"))
+                            .element(field("among")),
+                    )
+                    .into_any_element()
+            }
+        });
+        // An outline is a box with a border and nothing in it; the light is the only disc.
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+            let quads = cx.update(|window, _| window.painted_quads());
+            let mut rings: Vec<Bounds<gpui_kit::ScaledPixels>> = Vec::new();
+            for quad in &quads {
+                if quad.border_widths.top.as_f32() > 0. && !rings.contains(&quad.bounds) {
+                    rings.push(quad.bounds);
+                }
+            }
+            let light = quads
+                .iter()
+                .rfind(|quad| {
+                    quad.corner_radii.top_left.as_f32() > 0.
+                        && quad.border_widths.top.as_f32() == 0.
+                })
+                .and_then(|quad| quad.background.as_solid())
+                .expect("the light");
+            (rings.len(), light)
+        };
+        let focus = |at: usize, cx: &mut gpui_kit::VisualTestContext| {
+            let handle = handles.borrow()[at].clone();
+            cx.update(|window, cx| handle.focus(window, cx));
+            frame(cx);
+        };
+        let (rest, unlit) = drawn(cx);
+        // A control that takes text shows its focus however it came.
+        focus(0, cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        // Another shows the focus the keyboard gave it.
+        focus(1, cx);
+        assert_eq!(drawn(cx), (rest, unlit));
+        crate::primitives::harness::keys("a", cx);
+        frame(cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        // `.lights:focus-within .close::before`: red while the focus is among the lights.
+        focus(2, cx);
+        let (rings, lit) = drawn(cx);
+        assert_eq!(rings, rest);
+        assert_ne!(lit, unlit);
+        cx.update(|window, cx| window.blur(cx));
+        frame(cx);
+        assert_eq!(drawn(cx), (rest, unlit));
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on

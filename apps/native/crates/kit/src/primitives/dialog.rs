@@ -480,7 +480,13 @@ impl RenderOnce for Dialog {
         dialog.style().refine(&self.style);
         let dialog = match live {
             // Radix's dialog says nothing of being modal (no `aria-modal`): it hides the page instead, which GPUI can't.
-            true => dialog.observe().into_any_element(),
+            true => {
+                crate::observe::say(crate::observe::Said {
+                    modal: true,
+                    ..Default::default()
+                });
+                dialog.observe().into_any_element()
+            }
             false => dialog.into_any_element(),
         };
         let dialog = match self.on_submit.clone().filter(|_| live) {

@@ -12,7 +12,7 @@ use std::{
 
 mod draw;
 
-pub use draw::{blocks_of, safe_href, words_of};
+pub use draw::{blocks_of, code_names_in, safe_href, words_of};
 
 use althar_kit::{
     css::{Module, el},
@@ -172,7 +172,7 @@ impl Styled for Markdown {
 }
 
 impl RenderOnce for Markdown {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // What isn't drawn yet as the web draws it (draw.rs): a file's images and links, a change's marks, and the
         // pace and fade of what is still being written; meanwhile a file and its marks are kept.
         let _ = (&self.file, &self.marks);
@@ -181,7 +181,18 @@ impl RenderOnce for Markdown {
         let blocks = draw::blocks_of(&props.source);
         let to = props.to.unwrap_or(blocks.len()).min(blocks.len());
         let from = props.from.unwrap_or(0).min(to);
+        // Where the thread's host finds code, the names in the text that name it are the files they name.
+        let code = crate::shell::thread_shell().code.clone();
+        let found = code.as_ref().and_then(|code| {
+            let names = draw::code_names_in(&blocks[from..to]);
+            (!names.is_empty())
+                .then(|| (code.found)(&names, window, cx))
+                .flatten()
+        });
         let mut drawing = draw::Drawing {
+            found,
+            code,
+            in_link: false,
             id: &self.id,
             base: props.heading_level.unwrap_or(3),
             text: &text,
