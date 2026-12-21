@@ -93,6 +93,9 @@ pub struct Popover {
     on_open_change: Option<OnOpenChange>,
     on_escape_key_down: Option<OnEscapeKeyDown>,
     on_interact_outside: Option<OnInteractOutside>,
+    return_focus: Option<Rc<dyn Fn(&App) -> bool>>,
+    part: &'static str,
+    hover_delays: (Duration, Duration),
     style: StyleRefinement,
 }
 
@@ -113,6 +116,9 @@ impl Popover {
             on_open_change: None,
             on_escape_key_down: None,
             on_interact_outside: None,
+            return_focus: None,
+            part: "panel",
+            hover_delays: (HOVER_OPEN, HOVER_CLOSE),
             style: StyleRefinement::default(),
         }
     }
@@ -160,6 +166,27 @@ impl Popover {
 
     pub fn hover(mut self, hover: bool) -> Popover {
         self.props.hover = hover;
+        self
+    }
+
+    /// How long the pointer rests before a hover popover opens, and lingers after it leaves, where a consumer's own
+    /// differ from the kit's ([`HOVER_OPEN`], [`HOVER_CLOSE`]).
+    pub fn hover_delays(mut self, open: Duration, close: Duration) -> Popover {
+        self.hover_delays = (open, close);
+        self
+    }
+
+    /// The panel's name as a part, where a consumer gives it a class of its own (`className={s.preview}`): what the
+    /// web's motion capture names it by once it has gone.
+    pub fn part(mut self, part: &'static str) -> Popover {
+        self.part = part;
+        self
+    }
+
+    /// Whether shutting gives focus back to what opened it (Radix's `onCloseAutoFocus`, its default prevented where
+    /// this says no): asked as the panel goes.
+    pub fn return_focus(mut self, return_focus: impl Fn(&App) -> bool + 'static) -> Popover {
+        self.return_focus = Some(Rc::new(return_focus));
         self
     }
 
@@ -307,8 +334,10 @@ impl RenderOnce for Popover {
             }
         } else if kept.read(cx).giving_back {
             kept.update(cx, |kept, _| kept.giving_back = false);
-            let trigger = trigger_focus.clone();
-            after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+            if self.return_focus.as_ref().is_none_or(|wanted| wanted(cx)) {
+                let trigger = trigger_focus.clone();
+                after_frame(window, cx, move |window, cx| trigger.focus(window, cx));
+            }
         }
         let (anchor, placed, hovered, pressed) = {
             let kept = kept.read(cx);
@@ -328,6 +357,7 @@ impl RenderOnce for Popover {
         });
         kept.update(cx, |kept, _| kept.trigger_tracks = tracks);
         let hover = props.hover;
+        let (hover_open, hover_close) = self.hover_delays;
         let trigger = Trigger::new(trigger, anchor.clone())
             .kept(hovered, pressed)
             .on_click({
@@ -381,10 +411,10 @@ impl RenderOnce for Popover {
                     true => {
                         changer.cancel(cx);
                         if !changer.shown(cx) {
-                            changer.later(true, HOVER_OPEN, true, window, cx);
+                            changer.later(true, hover_open, true, window, cx);
                         }
                     }
-                    false => leave(&changer, window, cx),
+                    false => leave(&changer, hover_close, window, cx),
                 })
             });
 
@@ -427,7 +457,7 @@ impl RenderOnce for Popover {
                     let changer = changer.clone();
                     panel.on_hover(move |entered, window, cx| match *entered {
                         true => changer.cancel(cx),
-                        false => leave(&changer, window, cx),
+                        false => leave(&changer, hover_close, window, cx),
                     })
                 })
                 .children(self.children);
@@ -441,7 +471,7 @@ impl RenderOnce for Popover {
             }
             // `.panel`, as the web's motion capture names it once it has gone.
             crate::observe::say(crate::observe::Said {
-                part: Some("panel"),
+                part: Some(self.part),
                 ..Default::default()
             });
             Anchored::new(
@@ -461,12 +491,12 @@ impl RenderOnce for Popover {
 }
 
 /// The pointer left the button or the panel: only what pointing opened shuts, after a moment.
-fn leave(changer: &Changer, window: &mut Window, cx: &mut App) {
+fn leave(changer: &Changer, after: Duration, window: &mut Window, cx: &mut App) {
     changer.cancel(cx);
     if changer.shown(cx) && !changer.kept.read(cx).pointed {
         return;
     }
-    changer.later(false, HOVER_CLOSE, false, window, cx);
+    changer.later(false, after, false, window, cx);
 }
 
 /// Wraps a button inside a popover so pressing it also shuts the popover (Radix's `Popover.Close`): after the

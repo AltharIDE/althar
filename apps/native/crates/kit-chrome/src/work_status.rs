@@ -10,7 +10,7 @@
 //! delays are its own (160ms to open, 240ms to shut; the web's are 180 and 160), and which toggles with a press of
 //! the count where the web's stays.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use althar_kit::{
     aria::{Aria, AriaExt as _, HasPopup},
@@ -301,9 +301,18 @@ fn preview(
 ) -> Popover {
     // Open as pointing, ArrowDown or Escape leave it: kept here so ArrowDown on the count can open it.
     let open = window.use_keyed_state((id.clone(), "open"), cx, |_, _| false);
+    // Asked for by the keyboard: shutting then gives focus back to the count; pointed at, focus stays where it was.
+    let by_keyboard = window
+        .use_keyed_state((id.clone(), "by-keyboard"), cx, |_, _| {
+            Rc::new(Cell::new(false))
+        })
+        .read(cx)
+        .clone();
     count.on_arrow_down = Some(Rc::new({
         let open = open.downgrade();
+        let by_keyboard = by_keyboard.clone();
         move |window, cx| {
+            by_keyboard.set(true);
             if let Some(open) = open.upgrade() {
                 open.update(cx, |open, _| *open = true);
                 window.refresh();
@@ -342,10 +351,22 @@ fn preview(
     }
     Popover::new((id.clone(), "preview"), count, "")
         .open(shown)
-        .on_open_change(move |next, window, cx| {
-            open.update(cx, |open, _| *open = next);
-            window.refresh();
+        .on_open_change({
+            let by_keyboard = by_keyboard.clone();
+            move |next, window, cx| {
+                // Opened by the pointer's rest, not the keyboard's ask.
+                if next {
+                    by_keyboard.set(false);
+                }
+                open.update(cx, |open, _| *open = next);
+                window.refresh();
+            }
         })
+        // `className={s.preview}`, `OPEN_DELAY` and `CLOSE_DELAY`, and `onCloseAutoFocus`: back to the count only where
+        // the keyboard asked for it.
+        .part("preview")
+        .hover_delays(Duration::from_millis(180), Duration::from_millis(160))
+        .return_focus(move |_| by_keyboard.replace(false))
         .placement(Placement::Below)
         .align(match align {
             PreviewAlign::Start => Align::Start,
