@@ -13,8 +13,11 @@
 //! button with its levels, the composer's own Undo of attachments (`history`), and files dropped or pasted on it
 //! (GPUI hands a window external paths, not a browser's `File`s). Their props are read and left alone.
 
+mod commanding;
+
 use std::rc::Rc;
 
+use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
@@ -34,10 +37,13 @@ use althar_kit::{
 use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardEntry, ElementId, Entity, ExternalPaths,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    Window,
-    base::input::{InputEditorStyle, InputEvent, Paste, Textarea, TextareaState},
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, Window,
+    base::input::{
+        Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, Paste, Textarea,
+        TextareaState,
+    },
     div,
     prelude::FluentBuilder as _,
 };
@@ -244,6 +250,8 @@ pub struct Composer {
     carried: Option<AnyElement>,
     tray: Option<AnyElement>,
     comments: Vec<AnyElement>,
+    commands: Vec<ComposerCommand>,
+    picks: Vec<PickSource>,
     /// The input menu's trigger, forced as a `States` cell asks, taken as it is made.
     inputs_forced: Forced,
     /// The recording button's, likewise.
@@ -264,6 +272,8 @@ impl Composer {
             carried: None,
             tray: None,
             comments: Vec::new(),
+            commands: Vec::new(),
+            picks: Vec::new(),
             inputs_forced: forced::take(Kind::new("button").attr("aria-label", &label)),
             rec_forced: forced::take(Kind::new("button")),
         }
@@ -311,6 +321,19 @@ impl Composer {
     }
 
     /// Comments to go after what is written, each a `CommentChip`, first among what is attached.
+    /// What a slash at the start does here: the commands this composer offers. Typed, they open on its top edge; one
+    /// picked opens into what it acts on, and Enter does it rather than sending the words.
+    pub fn commands(mut self, commands: Vec<ComposerCommand>) -> Composer {
+        self.commands = commands;
+        self
+    }
+
+    /// What a sign at the start of any word picks into the words: after `/`, the agent's skills and commands.
+    pub fn picks(mut self, picks: Vec<PickSource>) -> Composer {
+        self.picks = picks;
+        self
+    }
+
     pub fn comments(mut self, comments: Vec<AnyElement>) -> Composer {
         self.comments = comments;
         self
@@ -452,7 +475,45 @@ impl RenderOnce for Composer {
             .dictation
             .as_ref()
             .is_some_and(|d| d.elapsed.is_some() || d.busy);
-        let can_send_now = p.busy && drafted && on.on_send_now.is_some();
+        // The commands and picks the words make: not while words arrive or are written down.
+        let commanding_kept = window.use_keyed_state((id.clone(), "commanding"), cx, |_, _| {
+            commanding::Kept::default()
+        });
+        let caret = {
+            let input = state.read(cx);
+            let focused = input.focus_handle(cx).is_focused(window);
+            (focused && input.selected_range().is_empty()).then(|| input.cursor())
+        };
+        let machine = commanding::Machine::new(
+            commanding_kept,
+            state.clone(),
+            &typed,
+            caret,
+            dictating || interim.is_some(),
+            &self.commands,
+            &self.picks,
+            on.on_change.clone(),
+            cx,
+        );
+        // Under the words drawn over it (a command picked, the picks' chips), the field's own text goes clear.
+        if interim.is_none() && (machine.picked_command().is_some() || !machine.picked.is_empty()) {
+            state.update(cx, |input, _| {
+                input.set_editor_style(InputEditorStyle {
+                    foreground: gpui_kit::transparent_black(),
+                    muted_foreground: colour(theme.t_3),
+                    caret: colour(theme.t_1),
+                    selection: colour(theme.selection),
+                    ..InputEditorStyle::default()
+                });
+            });
+        }
+        let finding = matches!(machine.commanding, CommandState::Finding { .. });
+        let picked_command = machine.picked_command().cloned();
+        let can_send_now = p.busy
+            && drafted
+            && on.on_send_now.is_some()
+            && picked_command.is_none()
+            && !(machine.panel_open && finding);
         let suggested = p
             .suggestion
             .clone()
@@ -499,8 +560,13 @@ impl RenderOnce for Composer {
                 on.on_stop_dictation.clone(),
             );
             let recording = p.dictation.as_ref().is_some_and(|d| d.elapsed.is_some());
+            let machine = machine.clone();
             Rc::new(move |now, window, cx| {
                 if finish.read(cx).finishing.is_some() {
+                    return;
+                }
+                // A command is done, never sent as words.
+                if machine.enter(window, cx) {
                     return;
                 }
                 finish.update(cx, |finish, _| finish.not_sent = false);
@@ -533,8 +599,11 @@ impl RenderOnce for Composer {
         let empty = typed.trim().is_empty();
         let textarea = El::new()
             .tag("textarea")
-            .when(interim.is_some(), |textarea| {
+            .when(interim.is_some() || picked_command.is_some(), |textarea| {
                 textarea.class(&STYLES, "under")
+            })
+            .when(!machine.picked.is_empty(), |textarea| {
+                textarea.class(&STYLES, "marked")
             })
             .attr("rows", "1")
             .on(div()
@@ -580,26 +649,60 @@ impl RenderOnce for Composer {
                         read_paths(paths, AddedBy::Paste, add.clone(), window, cx);
                     })
                 })
+                .capture_action({
+                    let machine = machine.clone();
+                    move |_: &MoveDown, window, cx| match machine.panel_open
+                        && !machine.rows.is_empty()
+                    {
+                        true => machine.step(true, window, cx),
+                        false => cx.propagate(),
+                    }
+                })
+                .capture_action({
+                    let machine = machine.clone();
+                    move |_: &MoveUp, window, cx| match machine.panel_open
+                        && !machine.rows.is_empty()
+                    {
+                        true => machine.step(false, window, cx),
+                        false => cx.propagate(),
+                    }
+                })
+                .capture_action({
+                    let machine = machine.clone();
+                    move |_: &Escape, window, cx| match machine.panel_open {
+                        true => machine.dismiss(window, cx),
+                        false => cx.propagate(),
+                    }
+                })
+                .capture_action({
+                    let (machine, take, on_change) =
+                        (machine.clone(), take.clone(), on_change.clone());
+                    // Tab: a row of the panel into the field; or the suggestion, to send with Enter or change first.
+                    move |_: &IndentInline, window, cx| {
+                        if machine.panel_open
+                            && let Some(row) = machine.rows.get(machine.on_row).cloned()
+                        {
+                            return machine.complete(&row, window, cx);
+                        }
+                        if let (Some(suggestion), Some(on)) = (&take, &on_change) {
+                            return on(suggestion.clone(), window, cx);
+                        }
+                        cx.propagate();
+                    }
+                })
                 .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
                     let command = key.modifiers.platform || key.modifiers.control;
                     // While the agent works, the stop key interrupts it, from an empty field.
-                    if key.key == "." && command && busy && empty {
-                        if let Some(stop) = &stop_agent {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            stop(window, cx);
-                        }
-                        return;
-                    }
-                    // Tab takes the suggestion into the field, to send with Enter or change first.
-                    if key.key == "tab"
-                        && !key.modifiers.shift
-                        && let (Some(suggestion), Some(on)) = (&take, &on_change)
+                    if key.key == "."
+                        && command
+                        && busy
+                        && empty
+                        && let Some(stop) = &stop_agent
                     {
                         window.prevent_default();
                         cx.stop_propagation();
-                        on(suggestion.clone(), window, cx);
+                        stop(window, cx);
                     }
                 }))
             .finish(move |host| {
@@ -632,8 +735,42 @@ impl RenderOnce for Composer {
                 .when(gap_after, |words| words.text(" "))
                 .child(el(&STYLES, "written").tag("span").text(after))
         });
+        // A command picked reads as one, in cobalt, and what it takes is written ahead of the caret in grey.
+        let command_words = picked_command.as_ref().map(|picked| {
+            let value = typed.as_ref();
+            let head = value.len() - picked.words.len();
+            let said = picked.exact.as_ref().map_or(0, |exact| {
+                picked.words.len() - picked.words.trim_start().len() + exact.name.len()
+            });
+            let (command, rest) = value.split_at((head + said).min(value.len()));
+            let ahead = picked
+                .words
+                .trim()
+                .is_empty()
+                .then(|| picked.command.takes.clone())
+                .flatten();
+            el(&STYLES, "commandWords")
+                .attr("aria-hidden", "true")
+                .child(
+                    el(&STYLES, "commandName")
+                        .tag("span")
+                        .text(command.to_string()),
+                )
+                .text(rest.to_string())
+                .when_some(ahead, |words, ahead| {
+                    words.child(el(&STYLES, "ahead").tag("span").text(ahead))
+                })
+        });
+        // The picks in the words, each a chip, drawn over the field's own letters, which go clear under them.
+        let picked_words = (!machine.picked.is_empty()).then(|| {
+            crate::picked_words::PickedWords::new(typed.clone(), machine.picked.clone())
+                .class(&STYLES, "pickedWords")
+                .el()
+        });
         let field_el = el(&STYLES, "field")
             .when_some(overlay, |field, overlay| field.child(overlay))
+            .when_some(command_words, |field, words| field.child(words))
+            .when_some(picked_words, |field, words| field.child(words))
             .child(textarea);
 
         // The send button, the stop, or the key that takes a suggestion or focuses the composer.
@@ -643,6 +780,19 @@ impl RenderOnce for Composer {
                     .tone(IconButtonTone::Fill)
                     .busy(true)
                     .into_any_element(),
+            )
+        } else if let (true, Some(picked)) = (drafted, &picked_command) {
+            let deliver = deliver.clone();
+            Some(
+                IconButton::new(
+                    (id.clone(), "send"),
+                    IconName::Up,
+                    picked.action.clone().unwrap_or(t.send.clone().into()),
+                )
+                .tone(IconButtonTone::Fill)
+                .kbd(t.send_key.clone())
+                .on_click(move |_, window, cx| deliver(false, window, cx))
+                .into_any_element(),
             )
         } else if drafted {
             let label = if p.busy {
@@ -1187,6 +1337,28 @@ impl RenderOnce for Composer {
                 }
             })
             .when_some(floats, |stack, floats| stack.child(floats))
+            .when(machine.panel_open, |stack| {
+                let (pick, active) = (machine.clone(), machine.clone());
+                stack.child(
+                    el(&STYLES, "tray").element(
+                        CommandPanel::new(
+                            (id.clone(), "commands"),
+                            machine.commanding.clone(),
+                            machine.rows.clone(),
+                            t.commands.clone(),
+                        )
+                        .note(
+                            machine
+                                .picking
+                                .as_ref()
+                                .and_then(|picking| picking.source.note.clone()),
+                        )
+                        .active(machine.on_row)
+                        .on_pick(move |row, window, cx| pick.take(&row, window, cx))
+                        .on_active(move |index, window, cx| active.set_active(index, window, cx)),
+                    ),
+                )
+            })
             .when_some(self.tray, |stack, tray| {
                 stack.child(el(&STYLES, "tray").element(tray))
             })
