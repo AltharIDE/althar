@@ -334,11 +334,13 @@ fn make_folder(path: &Path) -> std::io::Result<()> {
 }
 
 fn make_private_folder(path: &Path) -> std::io::Result<()> {
-    let mut folder = fs::DirBuilder::new();
+    let folder = fs::DirBuilder::new();
     #[cfg(unix)]
-    {
+    let folder = {
         use std::os::unix::fs::DirBuilderExt as _;
+        let mut folder = folder;
         folder.mode(0o700);
-    }
+        folder
+    };
     folder.create(path)
 }
