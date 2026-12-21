@@ -3,6 +3,7 @@
 use std::{rc::Rc, time::Duration};
 
 use althar_kit_composer::{
+    comments::{CommentChip, ComposerComment},
     composer::{
         AddedBy, AddedFile, Composer, ComposerFile, ComposerHandlers, ComposerImage, ComposerProps,
         Dictation, DictationInput, QueuedMessage,
@@ -452,6 +453,34 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
             }),
     };
     let mut composer = Composer::new(props.id(), props.de::<ComposerProps>()).handlers(on);
+    let comments = props
+        .get::<Vec<ComposerComment>>("comments")
+        .unwrap_or_default();
+    if !comments.is_empty() {
+        let (open, remove) = (
+            props.handler("onOpenComment"),
+            props.handler("onRemoveComment"),
+        );
+        let id = props.id();
+        composer = composer.comments(
+            comments
+                .into_iter()
+                .map(|comment| {
+                    let key = comment.id.clone();
+                    let mut chip =
+                        CommentChip::new((id.clone(), format!("comment-{key}")), comment);
+                    if let Some(on) = open.clone() {
+                        let key = key.clone();
+                        chip = chip.on_open(move |_, _| on.call(key.to_string()));
+                    }
+                    if let Some(on) = remove.clone() {
+                        chip = chip.on_remove(move |_, _| on.call(key.to_string()));
+                    }
+                    chip.into_any_element()
+                })
+                .collect(),
+        );
+    }
     if let Some(picker) = props.node("picker") {
         composer = composer.picker(picker);
     }

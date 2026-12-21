@@ -363,6 +363,44 @@ fn placement(terms: &[Term]) -> Option<Placement> {
     sides.next().is_none().then_some(placed)
 }
 
+/// `grid-area: <row-start> / <column-start> / <row-end> / <column-end>`, each a line, `span <n>` or `auto`: its row
+/// and its column.
+fn area(terms: &[Term]) -> Option<(Placement, Placement)> {
+    let sides: Vec<&[Term]> = terms.split(|term| *term == Term::Slash).collect();
+    if sides.is_empty() || sides.len() > 4 {
+        return None;
+    }
+    let side = |at: usize| -> Option<Option<&[Term]>> {
+        match sides.get(at) {
+            None => Some(None),
+            Some(terms) => Some(Some(*terms)),
+        }
+    };
+    let line = |terms: Option<&[Term]>| -> Option<(Option<i16>, Option<u16>)> {
+        match terms {
+            None => Some((None, None)),
+            Some([Term::Ident(auto)]) if auto == "auto" => Some((None, None)),
+            Some([Term::Number(line)]) => Some((Some(*line as i16), None)),
+            Some([Term::Ident(span), Term::Number(count)]) if span == "span" => {
+                Some((None, Some(*count as u16)))
+            }
+            Some(_) => None,
+        }
+    };
+    let placed = |start: Option<&[Term]>, end: Option<&[Term]>| -> Option<Placement> {
+        let (start, start_span) = line(start)?;
+        let (end, end_span) = line(end)?;
+        Some(Placement {
+            start,
+            end,
+            span: end_span.or(start_span),
+        })
+    };
+    let row = placed(side(0)?, side(2)?)?;
+    let column = placed(side(1)?, side(3)?)?;
+    Some((row, column))
+}
+
 fn cursor(name: &str) -> Option<CursorStyle> {
     Some(match name {
         "default" | "auto" | "progress" | "wait" => CursorStyle::Arrow,
@@ -634,6 +672,13 @@ impl Css {
             ),
             "grid-column" => set(&mut extra.column, placement(terms)),
             "grid-row" => set(&mut extra.row, placement(terms)),
+            "grid-area" => match area(terms) {
+                Some((row, column)) => {
+                    (extra.row, extra.column) = (Some(row), Some(column));
+                    true
+                }
+                None => false,
+            },
             "container-type" => set(
                 &mut extra.container,
                 match ident {
@@ -675,5 +720,20 @@ impl Css {
             ),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod area_tests {
+    use super::*;
+
+    #[test]
+    fn an_area_places_its_row_and_its_column() {
+        let one = Placement {
+            start: Some(1),
+            ..Placement::default()
+        };
+        assert_eq!(area(&terms("1 / 1")), Some((one, one)));
+        assert_eq!(area(&terms("1 / 2 / 3 / 4 / 5")), None);
     }
 }
