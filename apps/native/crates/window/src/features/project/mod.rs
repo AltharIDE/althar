@@ -12,6 +12,8 @@ pub mod hidden_cards;
 pub mod model;
 pub mod rooms;
 pub mod runs_on;
+#[cfg(feature = "views")]
+pub mod screen;
 pub mod search;
 pub mod task_ask_of;
 #[cfg(feature = "views")]

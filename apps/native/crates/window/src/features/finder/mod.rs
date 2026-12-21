@@ -3,6 +3,7 @@
 
 pub mod catalog;
 pub mod entries;
+pub mod finder;
 pub mod held;
 pub mod matching;
 pub mod model;

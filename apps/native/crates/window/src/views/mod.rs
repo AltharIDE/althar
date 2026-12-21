@@ -20,8 +20,12 @@ use gpui_kit::{
 
 use crate::navigation::Place;
 
+#[cfg(not(feature = "wip-project"))]
 pub use crate::features::board::screen::BoardScreen;
+// A project's place shows its whole screen, the board in it, while the project's switch is on.
 pub use crate::features::home::view::HomeScreen;
+#[cfg(feature = "wip-project")]
+pub use crate::features::project::screen::ProjectScreen as BoardScreen;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
 pub use settings::SettingsScreen;
