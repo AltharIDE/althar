@@ -27,6 +27,12 @@ thread_local! {
 
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
 
+/// CEF's invalid range (`CefRange::InvalidRange()`): replace nothing, where its C API refuses a null one.
+const NO_RANGE: Range = Range {
+    from: u32::MAX,
+    to: u32::MAX,
+};
+
 /// The root every profile goes under, as CEF was started with it.
 pub fn set_cache(cache: PathBuf) {
     let _ = CACHE.set(cache);
@@ -316,8 +322,40 @@ fn handle(message: ToHelper) {
             };
             host.send_key_event(Some(&event));
         }),
+        ToHelper::Compose {
+            page,
+            text: words,
+            from,
+            to,
+        } => host(page, |host| {
+            if words.is_empty() {
+                host.ime_cancel_composition();
+                return;
+            }
+            let length = words.encode_utf16().count() as u32;
+            let underline = CompositionUnderline {
+                range: Range {
+                    from: 0,
+                    to: length,
+                },
+                color: 0xff00_0000,
+                background_color: 0,
+                thick: 0,
+                ..Default::default()
+            };
+            let selection = Range {
+                from: from.min(length),
+                to: to.min(length),
+            };
+            host.ime_set_composition(
+                Some(&text(&words)),
+                Some(&[underline]),
+                Some(&NO_RANGE),
+                Some(&selection),
+            );
+        }),
         ToHelper::Text { page, text: words } => host(page, |host| {
-            host.ime_commit_text(Some(&text(&words)), None, 0);
+            host.ime_commit_text(Some(&text(&words)), Some(&NO_RANGE), 0);
         }),
         ToHelper::Focus { page, focused } => host(page, |host| host.set_focus(i32::from(focused))),
         ToHelper::Shown { page, shown } => host(page, |host| host.was_hidden(i32::from(!shown))),

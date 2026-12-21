@@ -350,6 +350,7 @@ impl Web {
             | FromHelper::Popup { page, .. }
             | FromHelper::Request { page, .. }
             | FromHelper::Refused { page, .. }
+            | FromHelper::Caret { page, .. }
             | FromHelper::Closed { page }
             | FromHelper::Crashed { page, .. } => *page,
         };

@@ -19,10 +19,10 @@ use althar_web::install::{Installer, State};
 use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
 use althar_web::web::{Opening, PageEvent, Web};
 use gpui_kit::{
-    App, Bounds, Context, Corners, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Pixels, Point, Render, RenderImage, Rgba, ScrollDelta, ScrollEvent,
-    SharedString, Styled, Task, Window, canvas, div, px,
+    App, Bounds, Context, Corners, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Rgba,
+    ScrollDelta, ScrollEvent, SharedString, Styled, Task, UTF16Selection, Window, canvas, div, px,
 };
 
 /// How the page stands, as its bar shows it.
@@ -47,6 +47,10 @@ pub struct PageView {
     page: Option<PageId>,
     /// Whether the page is this view's, closed as it goes; an agent's page it only shows is not.
     owns: bool,
+    /// What an input method is composing, not yet committed.
+    marked: Option<String>,
+    /// Where the composition is on the page, in points, as the page says it.
+    caret: Option<Bounds<Pixels>>,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -106,6 +110,8 @@ impl PageView {
             profile,
             page: None,
             owns: true,
+            marked: None,
+            caret: None,
             standing,
             frame: None,
             stale: Vec::new(),
@@ -143,6 +149,8 @@ impl PageView {
             profile: None,
             page: Some(page),
             owns: false,
+            marked: None,
+            caret: None,
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -256,6 +264,19 @@ impl PageView {
                         self.loading = loading;
                     }
                     FromHelper::Title { title, .. } => self.title = title,
+                    FromHelper::Caret {
+                        x,
+                        y,
+                        width,
+                        height,
+                        ..
+                    } => {
+                        self.caret = Some(Bounds::new(
+                            gpui_kit::point(px(x as f32), px(y as f32)),
+                            gpui_kit::size(px(width as f32), px(height as f32)),
+                        ));
+                        return;
+                    }
                     FromHelper::Closed { .. } => {
                         self.page = None;
                         self.standing = Standing::Gone;
@@ -376,6 +397,112 @@ impl PageView {
     }
 }
 
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// The system's input method, as GPUI hands it over: a composition shown in the page as it is made, and what is
+/// committed typed into it. Typing without an input method comes through the keys (`on_key_down`).
+impl EntityInputHandler for PageView {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let marked = self.marked.as_ref()?;
+        let units: Vec<u16> = marked.encode_utf16().collect();
+        let range = range.start.min(units.len())..range.end.min(units.len());
+        *adjusted = Some(range.clone());
+        String::from_utf16(&units[range]).ok()
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let end = self.marked.as_deref().map(utf16_len).unwrap_or(0);
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.marked.as_deref().map(|marked| 0..utf16_len(marked))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        // The composition is kept as it stands: committed.
+        if let (Some(marked), Some(page)) = (self.marked.take(), self.page) {
+            self.web.send(ToHelper::Text { page, text: marked });
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        self.marked = None;
+        if let Some(page) = self.page {
+            self.web.send(ToHelper::Text {
+                page,
+                text: text.to_owned(),
+            });
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        selected: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page else { return };
+        let length = utf16_len(text);
+        let selected = selected.unwrap_or(length..length);
+        self.marked = (!text.is_empty()).then(|| text.to_owned());
+        self.web.send(ToHelper::Compose {
+            page,
+            text: text.to_owned(),
+            from: selected.start as u32,
+            to: selected.end as u32,
+        });
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        element: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let caret = self.caret?;
+        Some(Bounds::new(element.origin + caret.origin, caret.size))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
 impl Focusable for PageView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -398,6 +525,8 @@ impl Render for PageView {
             cx.drop_image(old, Some(window));
         }
         let entity = cx.entity().downgrade();
+        let input = cx.entity();
+        let focus = self.focus.clone();
         let frame = self.frame.clone();
         let progress = match &self.standing {
             Standing::Installing(state) => state.fraction(),
@@ -415,10 +544,12 @@ impl Render for PageView {
                     entity.update(cx, |this, _| this.laid_out(bounds, scale));
                 }
             },
-            move |bounds, (), window, _| {
+            move |bounds, (), window, cx| {
                 if let Some(frame) = frame {
                     let _ = window.paint_image(bounds, bounds, Corners::default(), frame, 0, false);
                 }
+                // An input method's composition and commits come to the page while it has the window's focus.
+                window.handle_input(&focus, ElementInputHandler::new(bounds, input), cx);
             },
         )
         .size_full();

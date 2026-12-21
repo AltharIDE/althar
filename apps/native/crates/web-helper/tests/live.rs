@@ -917,3 +917,125 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
     }
     web.stop();
 }
+
+#[test]
+fn an_input_method_s_composition_shows_in_the_page_and_its_commit_is_typed() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("ime", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let html = "<html><body><input id=field style='position:absolute;left:10px;top:10px;width:200px;height:30px'></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: format!(
+                    "data:text/html,{}",
+                    html.replace(' ', "%20").replace('#', "%23")
+                ),
+                width: 300,
+                height: 100,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    wait_for(&events, "a frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+        web.send(ToHelper::Mouse {
+            page,
+            kind,
+            x: 60.0,
+            y: 25.0,
+            button: Some(Button::Left),
+            clicks: 1,
+            modifiers: 0,
+        });
+    }
+    evaluate(
+        "window.composing = []; field.addEventListener('compositionupdate', e => composing.push(e.data))",
+    );
+    if std::env::var_os("ALTHAR_IME_PROBE").is_some() {
+        web.send(ToHelper::Text {
+            page,
+            text: "probe".into(),
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        eprintln!(
+            "after commit: {}",
+            evaluate(
+                "document.getElementById('field').value + ' focus=' + (document.activeElement && document.activeElement.id)"
+            )
+        );
+    }
+    web.send(ToHelper::Compose {
+        page,
+        text: "にほ".into(),
+        from: 2,
+        to: 2,
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value") != "にほ" && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value"),
+        "にほ",
+        "composing shows in the field"
+    );
+    // The page says where the composition is, for the candidate window.
+    wait_for(
+        &events,
+        "the caret",
+        |event| matches!(event, PageEvent::Said(FromHelper::Caret { width, .. }) if *width > 0),
+    );
+    web.send(ToHelper::Text {
+        page,
+        text: "日本".into(),
+    });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('field').value") != "日本" && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(
+        evaluate("document.getElementById('field').value"),
+        "日本",
+        "the commit replaces the composition"
+    );
+    assert_eq!(
+        evaluate("composing[0]"),
+        "にほ",
+        "the page heard the composition as one"
+    );
+    web.stop();
+}

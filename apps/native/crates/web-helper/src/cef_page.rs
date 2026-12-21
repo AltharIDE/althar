@@ -142,6 +142,21 @@ wrap_render_handler! {
             0
         }
 
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            // The composition's whole extent, so the input method puts its candidates beside it.
+            let Some(bounds) = character_bounds.filter(|bounds| !bounds.is_empty()) else { return };
+            let left = bounds.iter().map(|rect| rect.x).min().unwrap_or(0);
+            let top = bounds.iter().map(|rect| rect.y).min().unwrap_or(0);
+            let right = bounds.iter().map(|rect| rect.x + rect.width).max().unwrap_or(0);
+            let bottom = bounds.iter().map(|rect| rect.y + rect.height).max().unwrap_or(0);
+            say(&FromHelper::Caret { page: self.shared.page, x: left, y: top, width: right - left, height: bottom - top });
+        }
+
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             let mut view = self.shared.view();
             if show != 0 {
