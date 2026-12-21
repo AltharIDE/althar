@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    observe::Observe as _,
+    observe::{DomSaid, Observe as _},
     primitives::Code,
     slot::Slotted,
     text::inline::{Atom, Inline, Span, VerticalAlign},
@@ -274,11 +274,60 @@ pub fn draw(
     }
 
     let part = accessible(part, tag, element, &inner, slotted);
-    match (css.zoom, css.scale) {
+    let part = match (css.zoom, css.scale) {
         (Some(zoom), _) => zoomed(part, &css, zoom, em),
         (None, Some(scale)) => scaled(part, scale).into_any_element(),
         (None, None) => part,
+    };
+    althar_kit::observe::dom_element(part, said(element))
+}
+
+/// An element of a story's own as a play finds it on the page: its tag, its classes, the attributes written on it and
+/// its own words.
+fn said(element: &Element) -> DomSaid {
+    let mut said = DomSaid {
+        tag: element.name.to_string().into(),
+        classes: classes(&element.props)
+            .map(|class| class.rsplit('#').next().unwrap_or(class).to_owned().into())
+            .collect(),
+        ..DomSaid::default()
+    };
+    for (name, value) in element
+        .props
+        .entries()
+        .iter()
+        .flat_map(|props| props.iter())
+    {
+        let written = name.starts_with("data-")
+            || name.starts_with("aria-")
+            || matches!(
+                &**name,
+                "id" | "role" | "title" | "href" | "src" | "alt" | "type" | "name"
+            );
+        let value = match value {
+            Value::String(text) => text.to_string(),
+            Value::Number(number) => super::props::number_text(*number),
+            // React writes `aria-hidden` and `data-x` of a boolean as its word.
+            Value::Bool(on) if name.contains('-') => on.to_string(),
+            _ => continue,
+        };
+        if written {
+            said.attrs.push((name.to_string().into(), value.into()));
+        }
     }
+    let mut own = String::new();
+    let mut read = |value: &Value| match value {
+        Value::String(text) => own.push_str(text),
+        Value::Number(number) => own.push_str(&super::props::number_text(*number)),
+        _ => {}
+    };
+    match element.props.get("children") {
+        Some(Value::Array(items)) => items.iter().for_each(&mut read),
+        Some(one) => read(one),
+        None => {}
+    }
+    said.text = own.into();
+    said
 }
 
 /// `zoom`: the element laid out at its own size and drawn, and laid out among its siblings, at the zoomed one. Where

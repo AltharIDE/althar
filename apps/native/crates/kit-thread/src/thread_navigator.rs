@@ -190,8 +190,7 @@ impl IntoEl for ThreadNavigator {
             .on(div()
                 .id((id.clone(), "nav"))
                 .role(Role::Navigation)
-                .aria_label(label))
-            .observed();
+                .aria_label(label));
         for (at, stop) in stops.iter().enumerate() {
             let ready = navigation::ready(at, stop, count, reach, &touched);
             let button = button_id(at);
@@ -319,7 +318,7 @@ impl IntoEl for ThreadNavigator {
         nav.finish(move |nav| {
             HoverCardProvider::new((id, "previews"))
                 .delay(Duration::from_millis(100))
-                .child(nav)
+                .child(nav.observe())
                 .into_any_element()
         })
     }

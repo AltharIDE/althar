@@ -931,29 +931,32 @@ fn moves_as_styled(pairs: &[(&Row, Option<&Row>)]) -> Option<bool> {
         .collect();
     let near = |one: f32, two: f32| (one - two).abs() < 0.0005;
     let ran = said.iter().any(|(moves, _)| moves.ran);
-    // What a press or a first measure changes at once is changed by the web's first sample, as the page lays itself
-    // out before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.
-    let said = match said.len() {
+    // What a press or a first measure moves at once is moved by the web's first sample, as the page lays itself out
+    // before it is read; here it is by the frame after. A move that runs is under way in the samples that follow.
+    let settled = match said.len() {
         0..=2 => &said[..],
         _ => &said[1..],
     };
-    let (first, row) = said.first()?;
-    let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
-    let ink = colours(row);
-    Some(said.iter().any(|(moves, other)| {
+    let (first, _) = settled.first()?;
+    let moved = settled.iter().any(|(moves, _)| {
         !near(moves.opacity, first.opacity)
             || !near(moves.scale, first.scale)
             || !near(moves.turns, first.turns)
             || (moves.shift.iter().zip(first.shift)).any(|(one, two)| !near(*one, two))
-            || (ran
-                && (!near(
-                    f32::from(other.laid.size.width),
-                    f32::from(row.laid.size.width),
-                ) || !near(
-                    f32::from(other.laid.size.height),
-                    f32::from(row.laid.size.height),
-                ) || colours(other) != ink))
-    }))
+    });
+    let (_, row) = said.first()?;
+    let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
+    let ink = colours(row);
+    let size = |row: &Row| {
+        let size = row.laid.size;
+        (f32::from(size.width), f32::from(size.height))
+    };
+    let (width, height) = size(row);
+    let changed = said.iter().any(|(_, other)| {
+        let (wide, tall) = size(other);
+        !near(wide, width) || !near(tall, height) || colours(other) != ink
+    });
+    Some(moved || (ran && changed))
 }
 
 /// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as

@@ -762,6 +762,10 @@ export const virtualClock = (plan: MotionPlan) => {
         const resting = restRows.get(id)
         const last = rows.findLast((row) => row !== null)
         if (!last) continue
+        // Nothing to see move: out of sight the whole while (a radio's own input under the switch drawn for it), or
+        // the box Radix places what floats with, which has no counterpart and follows where what it holds is put.
+        if (rows.every((row) => row === null || row.opacity === 0)) continue
+        if (element.hasAttribute('data-radix-popper-content-wrapper')) continue
         let part = `${partOf(element)}${pseudo}`
         const seen = (counted.get(part) ?? 0) + 1
         counted.set(part, seen)

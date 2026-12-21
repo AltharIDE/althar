@@ -301,7 +301,7 @@ pub enum By {
     Title(Text),
     DisplayValue(Text),
     AltText(Text),
-    TestId,
+    TestId(String),
     Ref(String),
     Focused,
     Root,
@@ -862,8 +862,8 @@ impl Target {
             By::DisplayValue(found)
         } else if let Some(found) = text("altText")? {
             By::AltText(found)
-        } else if text("testId")?.is_some() {
-            By::TestId
+        } else if let Some(id) = value.get("testId").and_then(Value::as_str) {
+            By::TestId(id.to_owned())
         } else if let Some(name) = value.get("ref").and_then(Value::as_str) {
             By::Ref(name.to_owned())
         } else if flag("focused") == Some(true) {

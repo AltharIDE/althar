@@ -436,12 +436,14 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
         By::AltText(text) => matching(text, &|node| {
             (node.role == Some("img")).then(|| node.name.clone())
         }),
-        By::TestId => {
-            return Err(
-                "a test id isn't published natively: the gallery's tree records no data-testid"
-                    .into(),
-            );
-        }
+        By::TestId(id) => (0..page.dom.len())
+            .filter(|&at| {
+                dom_here(at)
+                    && (page.dom[at].attrs.iter())
+                        .any(|(name, value)| name.as_ref() == "data-testid" && value.as_ref() == id)
+            })
+            .map(|at| Element::Dom(dom_at(page, at)))
+            .collect(),
         By::Ref(_)
         | By::Focused
         | By::Root
@@ -618,10 +620,31 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                 }
             })
     };
+    // Words found already by the element that says them aren't found again as the block they are painted in.
+    let said: Vec<usize> = (found.iter())
+        .filter_map(|element| match element {
+            Element::Dom(at) => dom_index(page, at),
+            _ => None,
+        })
+        .collect();
+    let again = |block: &Block| {
+        said.iter().any(|&at| {
+            let element = &page.dom[at];
+            let middle = element.bounds.center();
+            element.layer == block.layer
+                && match page.is_span(at) {
+                    true => block.bounds.contains(&middle),
+                    false => {
+                        element.lines.start < block.lines.end
+                            && block.lines.start < element.lines.end
+                    }
+                }
+        })
+    };
     for block in page
         .blocks
         .iter()
-        .filter(|block| inside(block) && !engines(block))
+        .filter(|block| inside(block) && !engines(block) && !again(block))
     {
         if says(block, &block.text, text) {
             found.push(at(page, block, &block.text));
