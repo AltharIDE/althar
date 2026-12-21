@@ -227,6 +227,13 @@ impl Kept {
         }
     }
 
+    fn handle(&self, cx: &App) -> gpui_kit::FocusHandle {
+        match self {
+            Kept::Line(state) => state.read(cx).focus_handle(cx),
+            Kept::Lines(state) => state.read(cx).focus_handle(cx),
+        }
+    }
+
     fn focus(&self, window: &mut Window, cx: &mut App) {
         match self {
             Kept::Line(state) => state.read(cx).focus_handle(cx).focus(window, cx),
@@ -435,6 +442,8 @@ impl RenderOnce for Field {
 
         let mut field = div()
             .id(self.id.clone())
+            // The input's focus is the field's, as the web's `<input>` is one element with its role.
+            .when(!disabled, |field| field.track_focus(&kept.handle(cx)))
             .role(if self.area {
                 Role::MultilineTextInput
             } else {
