@@ -1,8 +1,24 @@
-//! `setup/ProjectSetup`: what a new project's setup is made of. Ported so far is what a project that has
-//! repositories already reuses to clone one more ([`SetupRepositories`], which `RepositoryClone` stands on): the
-//! repositories on the code hosts connected, found as it is typed, each a row to choose; a host not connected yet
-//! offered where the list would be. The rest of the module (`SetupSection`, `SetupPicks`, `SetupWays`, `SetupSource`,
-//! `NewRepositoryFields`) has no story of its own and isn't ported yet.
+//! `setup/ProjectSetup`: what a new project's setup is made of, in pieces a screen lays out. Here is what a project
+//! that has repositories already reuses to clone one more ([`SetupRepositories`], which `RepositoryClone` stands
+//! on): the repositories on the code hosts connected, found as it is typed, each a row to choose; a host not
+//! connected yet offered where the list would be. Its hosts that list fewer repositories than their account has
+//! (`limited`, `onWiden`) aren't ported yet.
+//!
+//! The rest is in the modules under it, none with a story of its own: `pieces` has a section with how it is going
+//! ([`SetupSection`]), a few choices as rows on one sheet ([`SetupPicks`], [`SetupPick`], [`SetupConnectRow`],
+//! [`SetupFixed`]), the three ways its code comes in and the room under them ([`SetupWays`], [`SetupDrop`],
+//! [`SetupZone`]) and what was chosen ([`SetupSource`]); `new_repository` has a new repository's owner, name and who
+//! can see it ([`NewRepositoryFields`]). A `title` the web gives a cut name isn't said: the kit has no tooltip of
+//! the browser's.
+
+mod new_repository;
+mod pieces;
+
+pub use new_repository::{NewRepositoryFields, RepositoryOwner, RepositoryVisibility};
+pub use pieces::{
+    SetupConnectRow, SetupDrop, SetupFixed, SetupLineTone, SetupPick, SetupPicks, SetupSection,
+    SetupSource, SetupStatus, SetupWay, SetupWays, SetupZone, clone_note,
+};
 
 use std::rc::Rc;
 
