@@ -19,30 +19,28 @@ use std::rc::Rc;
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
-    fonts::Family,
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{
         Align, Button, ButtonSize, ButtonVariant, HoverCard, IconButton, IconButtonSize, Placement,
         Popover, Problem, ProblemSize, Spinner, SpinnerSize, VisuallyHidden, branch_nameable,
     },
-    text::{
-        Typed as _,
-        inline::{Inline, Span, WhiteSpace},
-    },
     theme::colour,
 };
 use althar_words::{types::RunPlaceText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window,
+    App, ElementId, Entity, Focusable as _, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
     px,
 };
 use serde::{Deserialize, Serialize};
+
+static STYLES: Module = Module::new("chrome/RunPlace/RunPlace.module.css");
 
 /// Something to run on from the remote: an open pull request, or a branch.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -627,26 +625,18 @@ impl RenderOnce for RunPlacePicker {
             .trailing_icon(IconName::ChevronD)
             // `title`, which names nothing where its words do: read as its description.
             .description(t.label)
+            // `className={s.chip}`, and in the button's own `<span>` (`.chip > span`) the label, cut short.
+            .class(&STYLES, "chip")
             .content(
-                // `.chip > span { display: flex; min-width: 0 }`, and the label cut short in it.
-                div().flex().min_w(px(0.)).child(
-                    div()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .when(current.mono(), |label| {
-                            label.family(Family::Mono).text_size(px(12. * MONO))
-                        })
-                        .child(current.label.clone()),
+                El::new().tag("span").child(
+                    el(&STYLES, "chipLabel")
+                        .tag("span")
+                        .when(current.mono(), |label| label.class(&STYLES, "mono"))
+                        .text(current.label.clone()),
                 ),
-            )
-            .flex_grow(0.)
-            .flex_shrink(1.)
-            .min_w(px(0.))
-            .max_w(px(320.));
+            );
 
-        let mut popover = Popover::new(id.clone(), trigger, t.label)
+        let popover = Popover::new(id.clone(), trigger, t.label)
             .placement(Placement::Below)
             .align(Align::End)
             .width(520.)
@@ -656,29 +646,25 @@ impl RenderOnce for RunPlacePicker {
                 let set = set_open.clone();
                 move |next, window, cx| set(next, window, cx)
             });
-        if opened {
-            let places = Places {
-                id: (id.clone(), "places").into(),
-                finding: finding.clone(),
-                props,
-                creates_with: self.on_create.is_some(),
-                on_pick: self.on_pick.clone(),
-                on_create: self.on_create.clone(),
-                on_connect: self.on_connect.clone(),
-                on_query_change: self.on_query_change.clone(),
-                set_open,
-                text: t,
-            };
-            popover = popover.child(places.render(window, cx));
-        }
-        popover
+        // Given whether it is open or not: the popover draws it while it is open and as it leaves, so the panel keeps
+        // what it held as it closes, and the focus it gives back was still inside it.
+        popover.child(Places {
+            id: (id.clone(), "places").into(),
+            finding: finding.clone(),
+            props,
+            creates_with: self.on_create.is_some(),
+            on_pick: self.on_pick.clone(),
+            on_create: self.on_create.clone(),
+            on_connect: self.on_connect.clone(),
+            on_query_change: self.on_query_change.clone(),
+            set_open,
+            text: t,
+        })
     }
 }
 
-/// `.mono { font-size: 0.94em }`.
-const MONO: f32 = 0.94;
-
 /// The open picker: a field, then the places it finds, grouped.
+#[derive(IntoElement)]
 struct Places {
     id: ElementId,
     finding: Entity<Finding>,
@@ -692,8 +678,8 @@ struct Places {
     text: RunPlaceText,
 }
 
-impl Places {
-    fn render(self, window: &mut Window, cx: &mut App) -> AnyElement {
+impl RenderOnce for Places {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
         let t = self.text;
         let id = self.id.clone();
@@ -834,143 +820,115 @@ impl Places {
             })
         };
 
-        let field = {
-            let (keys, listed, pick) = (self.finding.clone(), rows.clone(), pick.clone());
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(9.))
-                .h(px(42.))
-                .pl(px(14.))
-                .pr(px(12.))
-                .border_b_1()
-                .border_color(colour(theme.line))
-                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                    let key = &event.keystroke;
-                    if key.modifiers.modified() {
-                        return;
-                    }
-                    let last = listed.len().saturating_sub(1);
-                    let at = keys.read(cx).active.min(last);
-                    match key.key.as_str() {
-                        "down" => keys.update(cx, |finding, _| finding.active = (at + 1).min(last)),
-                        "up" => keys.update(cx, |finding, _| finding.active = at.saturating_sub(1)),
-                        "enter" => {
-                            if !listed.is_empty() {
-                                pick(at, window, cx);
+        // `<div className={s.field}>`, on a `div` that hears the arrows and Enter before the field does.
+        let field =
+            {
+                let (keys, listed, pick) = (self.finding.clone(), rows.clone(), pick.clone());
+                el(&STYLES, "field")
+                    .on_div(
+                        div().capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                            let key = &event.keystroke;
+                            if key.modifiers.modified() {
+                                return;
                             }
-                        }
-                        _ => return,
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    window.refresh();
-                })
-                .child(glyph(IconName::Search, cx))
-                .child(
-                    div()
-                        .id((id.clone(), "find"))
-                        // The field's focus is the combobox's, as the web's `<input role="combobox">` is one element.
-                        .track_focus(&input.read(cx).focus_handle(cx))
-                        .role(Role::EditableComboBox)
-                        .aria_label(t.find)
-                        .aria_placeholder(t.find)
-                        .aria_expanded(!rows.is_empty())
-                        .aria(Aria {
-                            has_popup: Some(HasPopup::Listbox),
-                            ..Aria::default()
-                        })
-                        .when(!words.is_empty(), |field| field.aria_value(words.clone()))
-                        .flex()
-                        .items_center()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .text_size(px(13.))
-                        .text_color(colour(theme.t_1))
-                        .cursor_text()
-                        .child(div().flex_1().min_w(px(0.)).child(Input::new(&input)))
-                        .observe(),
-                )
-                .child(
-                    HoverCard::new(
-                        (id.clone(), "picking"),
-                        IconButton::new((id.clone(), "info"), IconName::Info, t.picking_label)
-                            .size(IconButtonSize::Small)
-                            .tooltip(None)
-                            .flex_none()
-                            .mt(px(-4.))
-                            .mb(px(-4.))
-                            .mr(px(-6.))
-                            .text_color(colour(theme.t_4)),
-                        div().child(t.picking),
-                        t.picking,
+                            let last = listed.len().saturating_sub(1);
+                            let at = keys.read(cx).active.min(last);
+                            match key.key.as_str() {
+                                "down" => keys
+                                    .update(cx, |finding, _| finding.active = (at + 1).min(last)),
+                                "up" => keys
+                                    .update(cx, |finding, _| finding.active = at.saturating_sub(1)),
+                                "enter" => {
+                                    if !listed.is_empty() {
+                                        pick(at, window, cx);
+                                    }
+                                }
+                                _ => return,
+                            }
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            window.refresh();
+                        }),
                     )
-                    .placement(Placement::Below)
-                    .align(Align::End)
-                    .width(260.),
-                )
-        };
+                    .child(glyph(IconName::Search))
+                    .element(
+                        // `.field input`: the kit's Input is no element of this module's tree, so it is told here what
+                        // the selector says (`flex: 1; min-width: 0; font-size: 13px; color: var(--t-1)`).
+                        div()
+                            .id((id.clone(), "find"))
+                            // The field's focus is the combobox's, as the web's `<input role="combobox">` is one element.
+                            .track_focus(&input.read(cx).focus_handle(cx))
+                            .role(Role::EditableComboBox)
+                            .aria_label(t.find)
+                            .aria_placeholder(t.find)
+                            .aria_expanded(!rows.is_empty())
+                            .aria(Aria {
+                                has_popup: Some(HasPopup::Listbox),
+                                ..Aria::default()
+                            })
+                            .when(!words.is_empty(), |field| field.aria_value(words.clone()))
+                            .flex()
+                            .items_center()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(13.))
+                            .text_color(colour(theme.t_1))
+                            .cursor_text()
+                            .child(div().flex_1().min_w(px(0.)).child(Input::new(&input)))
+                            .observe(),
+                    )
+                    .element(
+                        HoverCard::new(
+                            (id.clone(), "picking"),
+                            // `className={s.info}`, which the kit's IconButton takes through `Styled` (it is the card's
+                            // opener, so no `El` can stand around it): `flex: none; margin: -4px -6px -4px 0;
+                            // color: var(--t-4)`.
+                            IconButton::new((id.clone(), "info"), IconName::Info, t.picking_label)
+                                .size(IconButtonSize::Small)
+                                .tooltip(None)
+                                .flex_none()
+                                .mt(px(-4.))
+                                .mb(px(-4.))
+                                .mr(px(-6.))
+                                .text_color(colour(theme.t_4)),
+                            div().child(t.picking),
+                            t.picking,
+                        )
+                        .placement(Placement::Below)
+                        .align(Align::End)
+                        .width(260.),
+                    )
+            };
 
-        let hosts: Vec<AnyElement> = props
+        // `<div className={s.host}>`: its glyph, its name over what that costs, and the way to connect it.
+        let hosts: Vec<El> = props
             .hosts
             .iter()
             .enumerate()
             .map(|(n, host)| {
                 let on = self.on_connect.clone();
                 let host = host.clone();
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(9.))
-                    .mt(px(8.))
-                    .mx(px(8.))
-                    .py(px(7.))
-                    .px(px(10.))
-                    .border_1()
-                    .border_color(colour(theme.signal_line))
-                    .rounded(px(8.))
-                    .bg(colour(theme.signal_paper))
-                    .child(glyph(IconName::Plug, cx).mt(px(0.)))
+                el(&STYLES, "host")
+                    .child(glyph(IconName::Plug))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
+                        el(&STYLES, "hostWords")
+                            .tag("span")
                             .child(
-                                div()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .family(Family::Mono)
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(colour(theme.t_1))
-                                    .child(host.clone()),
+                                el(&STYLES, "hostName")
+                                    .tag("span")
+                                    .attr("title", host.clone())
+                                    .text(host.clone()),
                             )
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .text_size(px(11.5))
-                                    .text_color(colour(theme.t_3))
-                                    .child(t.needs_connection),
-                            ),
+                            .child(el(&STYLES, "hostWhat").tag("span").text(t.needs_connection)),
                     )
                     .when_some(on, |band, on| {
-                        band.child(
+                        band.element(
                             Button::new((id.clone(), format!("connect-{n}")), t.connect)
                                 .size(ButtonSize::Small)
                                 .aria_label(t.connect_host(&host))
-                                .flex_none()
                                 .on_click(move |_, window, cx| on(host.clone(), window, cx)),
                         )
                     })
-                    .into_any_element()
             })
             .collect();
 
@@ -990,82 +948,40 @@ impl Places {
         };
 
         let mut index = 0;
-        let mut listed: Vec<AnyElement> = Vec::new();
+        let mut listed: Vec<El> = Vec::new();
         for (n, group) in groups.iter().enumerate() {
             let grouped = group.repository.is_some();
-            let head: Option<AnyElement> = match (&group.repository, &group.label) {
+            let head: Option<El> = match (&group.repository, &group.label) {
+                // `<div className={s.repositoryHead}>`: its name, its default, and where it is now if elsewhere.
                 (Some(repository), _) => Some(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(8.))
-                        .min_w(px(0.))
-                        .pt(px(10.))
-                        .px(px(10.))
-                        .pb(px(4.))
+                    el(&STYLES, "repositoryHead")
                         .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(colour(theme.t_1))
-                                .child(repository.name.clone()),
+                            el(&STYLES, "repositoryName")
+                                .tag("span")
+                                .text(repository.name.clone()),
                         )
                         .child(
-                            div()
-                                .mt(px(baseline(Family::Sans, 12.5, window)
-                                    - baseline(Family::Sans, 11.5, window)))
-                                .flex_1()
-                                .min_w(px(0.))
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
-                                .text_size(px(11.5))
-                                .text_color(colour(theme.t_3))
-                                .child(inline(
-                                    vec![
-                                        (format!("{} ", t.default_is), false),
-                                        (repository.default_branch.clone(), true),
-                                    ],
-                                    11.5,
-                                    window,
-                                )),
+                            el(&STYLES, "repositoryDefault")
+                                .tag("span")
+                                .text(format!("{} ", t.default_is))
+                                .child(
+                                    el(&STYLES, "mono")
+                                        .tag("span")
+                                        .text(repository.default_branch.clone()),
+                                ),
                         )
                         .when(repository.branch != repository.default_branch, |head| {
                             head.child(
-                                div()
-                                    .mt(px(baseline(Family::Sans, 12.5, window)
-                                        - baseline(Family::Mono, 11.5, window)))
-                                    .flex_none()
-                                    .max_w(gpui_kit::relative(0.45))
-                                    .overflow_hidden()
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .family(Family::Mono)
-                                    .text_size(px(11.5))
-                                    .text_color(colour(theme.signal))
-                                    .child(repository.branch.clone()),
+                                el(&STYLES, "repositoryNow mono")
+                                    .tag("span")
+                                    .text(repository.branch.clone()),
                             )
-                        })
-                        .into_any_element(),
+                        }),
                 ),
-                (None, Some(label)) => Some(
-                    div()
-                        .pt(px(10.))
-                        .px(px(10.))
-                        .pb(px(4.))
-                        .family(Family::Mono)
-                        .text_size(px(10.5))
-                        .line_height(px(10.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .letter_spacing_em(0.06)
-                        .text_color(colour(theme.t_3))
-                        .child(label.to_uppercase())
-                        .into_any_element(),
-                ),
+                (None, Some(label)) => Some(el(&STYLES, "label").text(label.clone())),
                 (None, None) => None,
             };
-            let mut rows_of: Vec<AnyElement> = Vec::new();
+            let mut rows_of: Vec<El> = Vec::new();
             for place in &group.places {
                 rows_of.push(self.row(
                     place,
@@ -1074,59 +990,45 @@ impl Places {
                     grouped,
                     is_current(place),
                     pick.clone(),
-                    window,
-                    cx,
                 ));
                 index += 1;
             }
-            let after_repository = grouped && n > 0 && groups[n - 1].repository.is_some();
+            // `<div role="group">`, a repository's with `.repository`: `.repository + .repository` rules them apart.
             listed.push(
-                div()
-                    .id((id.clone(), format!("group-{n}")))
-                    .when_some(group.label.clone(), |group, label| {
-                        group.role(Role::Group).aria_label(label)
-                    })
-                    .when(after_repository, |group| {
-                        group
-                            .mt(px(4.))
-                            .border_t_1()
-                            .border_color(colour(theme.line))
-                    })
+                El::new()
+                    .when(grouped, |group| group.class(&STYLES, "repository"))
+                    .on(div()
+                        .id((id.clone(), format!("group-{n}")))
+                        .when_some(group.label.clone(), |group, label| {
+                            group.role(Role::Group).aria_label(label)
+                        }))
+                    .finish(|group| group.observe().into_any_element())
                     .children(head)
-                    .children(rows_of)
-                    .observe()
-                    .into_any_element(),
+                    .children(rows_of),
             );
         }
 
+        // `<p className={s.quiet}>`: a spinner, where it waits, and its words.
         let quiet = |words: SharedString, spinning: bool, key: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .py(px(14.))
-                .px(px(10.))
-                .text_size(px(12.5))
-                .text_color(colour(theme.t_3))
+            el(&STYLES, "quiet")
+                .tag("p")
                 .when(spinning, |line| {
-                    line.child(Spinner::new((id.clone(), key)).size(SpinnerSize::Small))
+                    line.element(Spinner::new((id.clone(), key)).size(SpinnerSize::Small))
                 })
-                .child(words)
+                .text(words)
         };
-        let results = div()
-            .id((id.clone(), "results"))
-            .flex_1()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .p(px(6.))
+        // `.results`: GPUI's scroll host (`overflow-y: auto` is its wheel), under an id to keep its offset by.
+        let results = el(&STYLES, "results")
+            .on(div().id((id.clone(), "results")).overflow_y_scroll())
             .when(!rows.is_empty(), |results| {
                 results.child(
-                    div()
-                        .id((id.clone(), "list"))
-                        .role(Role::ListBox)
-                        .aria_label(t.find)
-                        .children(listed)
-                        .observe(),
+                    El::new()
+                        .on(div()
+                            .id((id.clone(), "list"))
+                            .role(Role::ListBox)
+                            .aria_label(t.find))
+                        .finish(|list| list.observe().into_any_element())
+                        .children(listed),
                 )
             })
             .when(props.remote.is_none(), |results| {
@@ -1141,60 +1043,39 @@ impl Places {
                 |results| results.child(quiet(t.none(words.trim()).into(), false, "none")),
             );
 
-        let foot: Option<AnyElement> = match (&props.problem, &props.note) {
-            (Some(problem), _) => Some(
-                div()
-                    .flex_none()
-                    .py(px(9.))
-                    .px(px(14.))
-                    .border_t_1()
-                    .border_color(colour(theme.line))
-                    .text_size(px(12.))
-                    .text_color(colour(theme.t_2))
-                    .child(
-                        Problem::new((id.clone(), "problem"), problem.clone())
-                            .size(ProblemSize::Small),
-                    )
-                    .into_any_element(),
-            ),
-            (None, Some(note)) => Some(
-                div()
-                    .flex_none()
-                    .py(px(9.))
-                    .px(px(14.))
-                    .border_t_1()
-                    .border_color(colour(theme.line))
-                    .text_size(px(12.))
-                    .text_color(colour(theme.t_2))
-                    .child(note.clone())
-                    .into_any_element(),
-            ),
+        let foot: Option<El> = match (&props.problem, &props.note) {
+            (Some(problem), _) => Some(el(&STYLES, "note").element(
+                Problem::new((id.clone(), "problem"), problem.clone()).size(ProblemSize::Small),
+            )),
+            (None, Some(note)) => Some(el(&STYLES, "note").tag("p").text(note.clone())),
             (None, None) => None,
         };
 
-        // `height: min(460px, 66vh)`: its height stays as it is typed in.
-        let height = (f32::from(window.viewport_size().height) * 0.66).min(460.);
-        div()
-            .flex()
-            .flex_col()
-            .h(px(height))
+        // `.picker { height: min(460px, 66vh) }`: its height stays as it is typed in.
+        el(&STYLES, "picker")
+            .id(id.clone())
             .child(field)
-            // What it found, said as it changes.
-            .when(typed, |picker| {
-                picker.child(VisuallyHidden::new(if rows.is_empty() {
-                    t.none(words.trim())
-                } else {
-                    t.count(rows.len() as f64)
-                }))
-            })
+            // `<span aria-live="polite">`: what it found, said as it changes.
+            .child(
+                El::new()
+                    .tag("span")
+                    .attr("aria-live", "polite")
+                    .when(typed, |live| {
+                        live.element(VisuallyHidden::new(if rows.is_empty() {
+                            t.none(words.trim())
+                        } else {
+                            t.count(rows.len() as f64)
+                        }))
+                    }),
+            )
             .children(hosts)
             .child(results)
             .children(foot)
-            .into_any_element()
     }
+}
 
+impl Places {
     /// One place: checked where Run runs; its name, and quieter, what it is; what runs there, at its end.
-    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         place: &RunPlace,
@@ -1203,10 +1084,7 @@ impl Places {
         grouped: bool,
         current: bool,
         pick: On<usize>,
-        window: &Window,
-        cx: &mut App,
-    ) -> AnyElement {
-        let theme = cx.theme().tokens;
+    ) -> El {
         let t = &self.text;
         let props = &self.props;
         let made = made_of(place).is_some();
@@ -1276,76 +1154,46 @@ impl Places {
             _ => None,
         };
 
-        let title = |mono: bool| {
-            div()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colour(theme.t_1))
-                .when(mono, |title| {
-                    title.family(Family::Mono).text_size(px(13. * MONO))
-                })
-        };
-        let (head, head_words): (AnyElement, String) = match (place.kind, made) {
+        // `<span className={s.head}>`: a pull request's title and its number; a branch to make; or the place's name.
+        let (head, head_words): (El, String) = match (place.kind, made) {
             (PlaceKind::Pull, _) => {
                 let name = place.detail.clone().unwrap_or_else(|| place.label.clone());
                 (
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(10.))
-                        .min_w(px(0.))
-                        .child(title(false).child(name.clone()))
-                        .child(
-                            tabular(div())
-                                .mt(px(baseline(Family::Sans, 13., window)
-                                    - baseline(Family::Sans, 12., window)))
-                                .flex_none()
-                                .text_size(px(12.))
-                                .text_color(colour(if selected { theme.t_2 } else { theme.t_3 }))
-                                .child(place.label.clone()),
-                        )
-                        .into_any_element(),
+                    el(&STYLES, "head")
+                        .tag("span")
+                        .child(el(&STYLES, "title").tag("span").text(name.clone()))
+                        .child(el(&STYLES, "number").tag("span").text(place.label.clone())),
                     format!("{name} {}", place.label),
                 )
             }
             (_, true) => (
-                div()
-                    .flex()
-                    .items_start()
-                    .min_w(px(0.))
-                    .child(title(false).child(inline(
-                        vec![
-                            (format!("{} ", t.create), false),
-                            (place.label.clone(), true),
-                        ],
-                        13.,
-                        window,
-                    )))
-                    .into_any_element(),
+                el(&STYLES, "head").tag("span").child(
+                    el(&STYLES, "title")
+                        .tag("span")
+                        .text(format!("{} ", t.create))
+                        .child(el(&STYLES, "mono").tag("span").text(place.label.clone())),
+                ),
                 format!("{} {}", t.create, place.label),
             ),
             _ => (
-                div()
-                    .flex()
-                    .items_start()
-                    .min_w(px(0.))
-                    .child(title(place.mono()).child(place.label.clone()))
-                    .into_any_element(),
+                el(&STYLES, "head").tag("span").child(
+                    el(&STYLES, "title")
+                        .tag("span")
+                        .when(place.mono(), |title| title.class(&STYLES, "mono"))
+                        .text(place.label.clone()),
+                ),
                 place.label.clone(),
             ),
         };
-        let meta_words: String = parts
+        let pieces: Vec<(String, bool)> = parts
             .iter()
             .enumerate()
-            .map(|(n, (text, _))| match n {
-                0 => text.clone(),
-                _ => format!(" · {text}"),
+            .map(|(n, (text, mono))| match n {
+                0 => (text.clone(), *mono),
+                _ => (format!(" · {text}"), *mono),
             })
             .collect();
+        let meta_words: String = pieces.iter().map(|(text, _)| text.as_str()).collect();
         // Named by its words, as Chromium names an option by what it holds: a space between its blocks.
         let name = [
             Some(head_words),
@@ -1357,146 +1205,70 @@ impl Places {
         .filter(|words| !words.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-        let main = div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .gap(px(3.))
+        let main = el(&STYLES, "main")
+            .tag("span")
             .child(head)
-            .when(!parts.is_empty(), |main| {
-                let pieces = parts
-                    .iter()
-                    .enumerate()
-                    .map(|(n, (text, mono))| match n {
-                        0 => (text.clone(), *mono),
-                        _ => (format!(" · {text}"), *mono),
-                    })
-                    .collect();
-                main.child(inline(pieces, 12., window).text_color(colour(if selected {
-                    theme.t_2
-                } else {
-                    theme.t_3
-                })))
+            .when(!pieces.is_empty(), |main| {
+                // `<span className={s.meta}>`: each part a span of its line, a branch's in mono.
+                main.child(
+                    el(&STYLES, "meta")
+                        .tag("span")
+                        .children(pieces.into_iter().map(|(text, mono)| {
+                            El::new()
+                                .tag("span")
+                                .when(mono, |part| part.class(&STYLES, "mono"))
+                                .text(text)
+                        })),
+                )
             });
 
         let (hover, press) = (self.finding.clone(), pick);
-        div()
-            .id((self.id.clone(), format!("row-{index}")))
-            .role(Role::ListBoxOption)
-            .aria_label(name)
-            .aria_selected(selected)
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .pt(px(8.))
-            .pb(px(8.))
-            .pl(px(6.))
-            .pr(px(10.))
-            .rounded(px(8.))
-            .cursor_default()
-            .when(selected, |row| row.bg(colour(theme.hover_paper)))
-            .active(|row| row.bg(colour(theme.pressed_paper)))
-            .on_mouse_move(move |_, window, cx| {
-                if hover.read(cx).active != index {
-                    hover.update(cx, |finding, _| finding.active = index);
-                    window.refresh();
-                }
-            })
-            // A press picks it; focus stays in the field, which owns the keys.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, window, cx| press(index, window, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .w(px(14.))
-                    .mt(px(2.))
-                    .text_color(colour(theme.t_2))
-                    .when(current, |check| {
-                        check.child(Icon::new(IconName::Check).size(12.))
-                    }),
-            )
-            .child(glyph(
-                if made {
-                    IconName::Plus
-                } else {
-                    glyph_of(place.kind)
-                },
-                cx,
-            ))
+        let row = (self.id.clone(), format!("row-{index}"));
+        // `<div role="option" className={s.row}>`: `[aria-selected='true']` washes it, and `:active`, which the engine
+        // follows by its id.
+        el(&STYLES, "row")
+            .id(row.clone())
+            .attr("aria-selected", if selected { "true" } else { "false" })
+            .on(div()
+                .id(row)
+                .role(Role::ListBoxOption)
+                .aria_label(name)
+                .aria_selected(selected)
+                .on_mouse_move(move |_, window, cx| {
+                    if hover.read(cx).active != index {
+                        hover.update(cx, |finding, _| finding.active = index);
+                        window.refresh();
+                    }
+                })
+                // A press picks it; focus stays in the field, which owns the keys.
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                .on_click(move |_, window, cx| press(index, window, cx)))
+            .finish(|row| row.observe().into_any_element())
+            .child(el(&STYLES, "check").tag("span").when(current, |check| {
+                check.element(Icon::new(IconName::Check).size(12.))
+            }))
+            .child(glyph(if made {
+                IconName::Plus
+            } else {
+                glyph_of(place.kind)
+            }))
             .child(main)
             .when_some(there, |row, (text, bad)| {
                 row.child(
-                    div()
-                        .flex_none()
-                        .max_w(gpui_kit::relative(0.4))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(12.))
-                        .text_color(colour(if bad { theme.danger } else { theme.t_2 }))
-                        .child(text),
+                    el(&STYLES, "there")
+                        .tag("span")
+                        .when(bad, |there| there.class(&STYLES, "bad"))
+                        .text(text),
                 )
             })
-            .observe()
-            .into_any_element()
     }
 }
 
-/// Words of a line that change font part-way, the mono ones at `.mono`'s 0.94em, on one baseline: one line of the
-/// kit's inline formatting context, as the web's spans in a line. The line doesn't wrap, and is cut where it runs out
-/// (the context draws no `text-overflow` yet, so a cut line has no ellipsis).
-fn inline(pieces: Vec<(String, bool)>, size: f32, _: &Window) -> gpui_kit::Div {
-    let mut line = Inline::new().white_space(WhiteSpace::Nowrap);
-    for (text, mono) in pieces {
-        line = match mono {
-            true => line.span(
-                Span::new().family(Family::Mono).text_size(px(size * MONO)),
-                |line| line.text(text),
-            ),
-            false => line.text(text),
-        };
-    }
-    div()
-        .min_w(px(0.))
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_size(px(size))
-        .child(line)
-}
-
-/// Where the baseline of a line of `family` at `size` sits in its line box, at the root's line height: how a line of
-/// another size beside it is set on the same baseline (GPUI's flex has no text baselines to align by).
-fn baseline(family: Family, size: f32, window: &Window) -> f32 {
-    let mut font = window.text_style().font();
-    font.family = family.name();
-    let system = window.text_system();
-    let id = system.resolve_font(&font);
-    f32::from(gpui_kit::baseline_in_line(
-        px(size * althar_tokens::root::LINE_HEIGHT),
-        system.ascent(id, px(size)),
-        system.descent(id, px(size)).abs(),
-    ))
-}
-
-/// `font-variant-numeric: tabular-nums`: Inter's figures all one width.
-fn tabular(part: gpui_kit::Div) -> gpui_kit::Div {
-    let mut part = part;
-    let mut features: Vec<(String, u32)> = (*althar_kit::fonts::root_features().0).clone();
-    features.push(("tnum".into(), 1));
-    part.text_style().font_features = Some(gpui_kit::FontFeatures(std::sync::Arc::new(features)));
-    part
-}
-
-/// `.glyph`: an icon at 13px, quiet, a little below the line's middle.
-fn glyph(name: IconName, cx: &App) -> Icon {
-    Icon::new(name)
-        .size(13.)
-        .flex_none()
-        .mt(px(2.))
-        .text_color(colour(cx.theme().tokens.t_3))
+/// `<Icon size={13} className={s.glyph} />`.
+fn glyph(name: IconName) -> El {
+    el(&STYLES, "glyph")
+        .tag("svg")
+        .styling(Icon::new(name).size(13.))
 }
 
 #[cfg(test)]

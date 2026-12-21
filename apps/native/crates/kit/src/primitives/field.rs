@@ -87,6 +87,12 @@ pub struct Field {
     area: bool,
     /// Whether it finds in a list it opened, as a `combobox` does.
     combobox: bool,
+    /// What is typed is hidden, as a password's is.
+    masked: bool,
+    /// It can be read and copied, not changed (`readOnly`).
+    read_only: bool,
+    /// It finds in what is under it (`type="search"`).
+    search: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
     on_secondary_enter: Option<Then>,
@@ -116,6 +122,9 @@ impl Field {
             props: FieldProps::default(),
             area,
             combobox: false,
+            masked: false,
+            read_only: false,
+            search: false,
             description: None,
             on_change: None,
             on_secondary_enter: None,
@@ -139,6 +148,26 @@ impl Field {
 
     pub fn size(mut self, size: FieldSize) -> Field {
         self.props.size = size;
+        self
+    }
+
+    /// What is typed is hidden, as an `<input type="password">` hides it: a dot for each letter, to a screen
+    /// reader too.
+    pub fn masked(mut self, masked: bool) -> Field {
+        self.masked = masked;
+        self
+    }
+
+    /// What it holds can be read and copied, not changed, as an `<input readOnly>`; said from when it is first
+    /// drawn.
+    pub fn read_only(mut self, read_only: bool) -> Field {
+        self.read_only = read_only;
+        self
+    }
+
+    /// A field to find with, as an `<input type="search">`: a searchbox to a screen reader.
+    pub fn search(mut self) -> Field {
+        self.search = true;
         self
     }
 
@@ -303,6 +332,8 @@ impl RenderOnce for Field {
 
         let placeholder = SharedString::from(self.props.placeholder.clone().unwrap_or_default());
         let default = self.props.default_value.clone();
+        let masked = self.masked && !self.area;
+        let read_only = self.read_only && !self.area;
         let kept = if self.area {
             Kept::Lines(
                 window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
@@ -318,9 +349,14 @@ impl RenderOnce for Field {
         } else {
             Kept::Line(
                 window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
-                    let mut input = InputState::new(window, cx).placeholder(placeholder.clone());
+                    let mut input = InputState::new(window, cx)
+                        .placeholder(placeholder.clone())
+                        .masked(masked);
                     if let Some(value) = default {
                         input = input.default_value(value);
+                    }
+                    if read_only {
+                        input.set_readonly(true, cx);
                     }
                     input
                 }),
@@ -448,14 +484,22 @@ impl RenderOnce for Field {
             .role(match (self.combobox, self.area) {
                 (true, _) => Role::ComboBox,
                 (false, true) => Role::MultilineTextInput,
+                (false, false) if self.search => Role::SearchInput,
                 (false, false) => Role::TextInput,
             })
             .when(self.combobox, |field| field.aria_expanded(true))
+            .when(read_only, |field| field.aria_readonly(true))
             .when_some(name, |field, name| field.aria_label(name))
             .when_some(description, |field, description| {
                 field.aria_description(description)
             })
-            .when(!value.is_empty(), |field| field.aria_value(value.clone()))
+            // A masked field says a bullet for each letter, as Chromium's tree says a password's value.
+            .when(!value.is_empty(), |field| {
+                field.aria_value(match masked {
+                    true => SharedString::from("•".repeat(value.chars().count())),
+                    false => value.clone(),
+                })
+            })
             .when(!placeholder.is_empty(), |field| {
                 field.aria_placeholder(placeholder.clone())
             })

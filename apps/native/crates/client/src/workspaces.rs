@@ -34,6 +34,11 @@ pub enum Standing {
     Failed {
         reason: String,
     },
+    /// Its connection dropped, and why, and isn't made again until the person asks, as a workspace elsewhere's isn't:
+    /// its store shows what it held.
+    Disconnected {
+        reason: String,
+    },
     /// It can't be served until the person does something about it.
     Stopped(Stop),
 }

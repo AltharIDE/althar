@@ -1,0 +1,1114 @@
+//! `setup/ControlCenter`: settings as a panel of modules that opens from where the person asked for it, as a
+//! system's control centre does: each module says how a setting stands at a glance and opens its own page in the
+//! panel ([`ControlDetail`]), a switch turns over where it is ([`ControlToggle`]), and what is rarely needed is a row
+//! of links at its foot ([`ControlLink`]).
+//!
+//! The panel grows and shrinks to what it holds (`Fit`): on the web its height eases from one to the next, which the
+//! engine doesn't draw (a transition of a size); here it is what it holds at once.
+
+use std::{cell::RefCell, rc::Rc};
+
+use althar_kit::{
+    control::focus_handle,
+    css::{El, Module, el},
+    forced::{self, Kind},
+    foundations::{BrandChip, Icon, IconName, brands::Brand},
+    observe::ObservePart as _,
+    primitives::{
+        Align, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener, Popover,
+        Pressable, Provide, VisuallyHidden, provided,
+    },
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    prelude::FluentBuilder as _,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("setup/ControlCenter/ControlCenter.module.css");
+
+/// An id under `id`.
+fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
+    ElementId::from((id.clone(), part.into()))
+}
+
+type Press = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Turned = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// The module, picture or link last pressed, so it takes the focus back when the person steps back to all of them.
+#[derive(Default)]
+struct Opening {
+    last: RefCell<Option<SharedString>>,
+}
+
+impl Opening {
+    fn mark(&self, title: &SharedString) {
+        *self.last.borrow_mut() = Some(title.clone());
+    }
+
+    fn take(&self, title: &SharedString) -> bool {
+        let mut last = self.last.borrow_mut();
+        if last.as_ref() != Some(title) {
+            return false;
+        }
+        *last = None;
+        true
+    }
+}
+
+/// What opens a page remembers that it did ([`Opening::mark`]), and has the focus again as it comes back, when the
+/// person steps back to all of them and focus went with what was open.
+fn remembered(
+    id: &ElementId,
+    title: &SharedString,
+    on_click: Option<Press>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (gpui_kit::FocusHandle, Option<Press>) {
+    let opened = provided::<Opening>();
+    let focus = focus_handle(id, window, cx);
+    if let Some(opened) = &opened
+        && opened.take(title)
+        && window.focused(cx).is_none()
+    {
+        focus.focus(window, cx);
+    }
+    let title = title.clone();
+    let press = on_click.map(|on_click| -> Press {
+        Rc::new(move |event, window, cx| {
+            if let Some(opened) = &opened {
+                opened.mark(&title);
+            }
+            on_click(event, window, cx);
+        })
+    });
+    (focus, press)
+}
+
+/// The panel: a popover from what was pressed, as wide as it is told, holding the modules or a module's page.
+#[derive(IntoElement)]
+pub struct ControlCenter {
+    id: ElementId,
+    popover: Popover,
+    children: Vec<AnyElement>,
+}
+
+impl ControlCenter {
+    pub fn new(id: impl Into<ElementId>, trigger: impl Opener) -> ControlCenter {
+        let id = id.into();
+        ControlCenter {
+            popover: Popover::new(id.clone(), trigger, words().kit.setup.control_center.label)
+                .align(Align::End)
+                .width(440.)
+                .padded(false)
+                .initial_focus(InitialFocus::Panel),
+            id,
+            children: Vec::new(),
+        }
+    }
+
+    pub fn width(mut self, width: f32) -> ControlCenter {
+        self.popover = self.popover.width(width);
+        self
+    }
+
+    pub fn open(mut self, open: bool) -> ControlCenter {
+        self.popover = self.popover.open(open);
+        self
+    }
+
+    pub fn default_open(mut self, open: bool) -> ControlCenter {
+        self.popover = self.popover.default_open(open);
+        self
+    }
+
+    pub fn on_open_change(
+        mut self,
+        on: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> ControlCenter {
+        self.popover = self.popover.on_open_change(on);
+        self
+    }
+}
+
+impl ParentElement for ControlCenter {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for ControlCenter {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let opened = window
+            .use_keyed_state((self.id.clone(), "opened"), cx, |_, _| {
+                Rc::new(Opening::default())
+            })
+            .read(cx)
+            .clone();
+        let mut inner = el(&STYLES, "inner");
+        for child in self.children {
+            inner = inner.element(child);
+        }
+        el(&STYLES, "panel").styling(
+            self.popover
+                .child(Provide::new(opened, el(&STYLES, "fit").child(inner))),
+        )
+    }
+}
+
+/// Where a module sits on the grid: its columns, and its rows where it is taller than one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct ControlPlace {
+    pub column: (u32, u32),
+    #[serde(default)]
+    pub row: Option<(u32, u32)>,
+}
+
+/// `el`, placed.
+fn placed(part: El, place: Option<ControlPlace>) -> El {
+    let Some(place) = place else { return part };
+    let part = part.style(
+        "grid-column",
+        format!("{} / {}", place.column.0, place.column.1),
+    );
+    match place.row {
+        Some(row) => part.style("grid-row", format!("{} / {}", row.0, row.1)),
+        None => part,
+    }
+}
+
+/// The modules' grid.
+#[derive(IntoElement)]
+pub struct ControlGrid {
+    columns: u32,
+    row: Option<f32>,
+    children: Vec<AnyElement>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
+    /// What it holds, for a screen reader: it is then a group by that name (`role="group"`, `aria-label`).
+    label: Option<(ElementId, SharedString)>,
+}
+
+impl ControlGrid {
+    pub fn new() -> ControlGrid {
+        ControlGrid {
+            columns: 4,
+            row: None,
+            children: Vec::new(),
+            classes: Vec::new(),
+            label: None,
+        }
+    }
+
+    pub fn columns(mut self, columns: u32) -> ControlGrid {
+        self.columns = columns;
+        self
+    }
+
+    /// A row's height, where it isn't the grid's own.
+    pub fn row(mut self, row: f32) -> ControlGrid {
+        self.row = Some(row);
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.grid}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> ControlGrid {
+        self.classes.push((module, class));
+        self
+    }
+
+    /// Names what it holds: a group by that name, as the web's `role="group"` and `aria-label` on it.
+    pub fn group(
+        mut self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> ControlGrid {
+        self.label = Some((id.into(), label.into()));
+        self
+    }
+}
+
+impl Default for ControlGrid {
+    fn default() -> ControlGrid {
+        ControlGrid::new()
+    }
+}
+
+impl ParentElement for ControlGrid {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for ControlGrid {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // The module's own `grid-template-columns: repeat(var(--columns, 4), minmax(0, 1fr))` isn't read by the kit's
+        // CSS yet (a `var()` with a fallback inside `repeat()`), which leaves the grid one column: the same columns
+        // are said here, on the element. Being its own style, it also stands over a consumer's narrower columns in
+        // a container query (the tools' tiles under 560px), until the engine reads the module's.
+        let mut grid = el(&STYLES, "grid")
+            .style("--columns", self.columns.to_string())
+            .style(
+                "grid-template-columns",
+                format!("repeat({}, minmax(0, 1fr))", self.columns),
+            );
+        for (module, class) in self.classes {
+            grid = grid.class(module, class);
+        }
+        if let Some((id, label)) = self.label {
+            grid = grid
+                .attr("role", "group")
+                .on(gpui_kit::InteractiveElement::id(gpui_kit::div(), id)
+                    .role(Role::Group)
+                    .aria_label(label))
+                .observed();
+        }
+        if let Some(row) = self.row {
+            grid = grid.style("--row", format!("{row}px"));
+        }
+        for child in self.children {
+            grid = grid.element(child);
+        }
+        grid
+    }
+}
+
+/// A module that opens its page: its title, how it stands beside it, and what it shows at a glance.
+#[derive(IntoElement)]
+pub struct ControlModule {
+    id: ElementId,
+    title: SharedString,
+    /// Its name, where what it holds says more than its title.
+    name: Option<SharedString>,
+    aside: Option<AnyElement>,
+    place: Option<ControlPlace>,
+    on_click: Option<Press>,
+    children: Vec<AnyElement>,
+}
+
+impl ControlModule {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> ControlModule {
+        ControlModule {
+            id: id.into(),
+            title: title.into(),
+            name: None,
+            aside: None,
+            place: None,
+            on_click: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// Its name as the web's is: its title and the words of what it holds.
+    pub fn name(mut self, name: impl Into<SharedString>) -> ControlModule {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn aside(mut self, aside: impl IntoElement) -> ControlModule {
+        self.aside = Some(aside.into_any_element());
+        self
+    }
+
+    pub fn place(mut self, place: Option<ControlPlace>) -> ControlModule {
+        self.place = place;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ControlModule {
+        self.on_click = Some(Rc::new(on));
+        self
+    }
+}
+
+impl ParentElement for ControlModule {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for ControlModule {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (focus, on_click) = remembered(&self.id, &self.title, self.on_click, window, cx);
+        let (root, pointer) = Pressable {
+            on_click,
+            focus: Some(focus),
+            ..Pressable::new(
+                self.id.clone(),
+                self.name.unwrap_or_else(|| self.title.clone()),
+                forced::take(Kind::new("button")),
+            )
+        }
+        .build(window, cx);
+        let mut module = placed(el(&STYLES, "module opens").tag("button"), self.place)
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .observed()
+            .child(
+                el(&STYLES, "head")
+                    .tag("span")
+                    .child(el(&STYLES, "title").tag("span").text(self.title))
+                    .when_some(self.aside, |head, aside| {
+                        head.child(el(&STYLES, "aside").tag("span").element(aside))
+                    })
+                    .child(
+                        el(&STYLES, "chevron")
+                            .tag("svg")
+                            .styling(Icon::new(IconName::Chevron).size(11.)),
+                    ),
+            );
+        for child in self.children {
+            module = module.element(child);
+        }
+        module
+    }
+}
+
+/// A setting that turns over where it is: a round switch, and its words, which open its page where it has one.
+#[derive(IntoElement)]
+pub struct ControlToggle {
+    id: ElementId,
+    title: SharedString,
+    line: Option<AnyElement>,
+    /// Its words' name where they open its page, as the web's is: its title and its line's words.
+    opens_name: Option<SharedString>,
+    on: bool,
+    glyph: AnyElement,
+    place: Option<ControlPlace>,
+    on_change: Option<Turned>,
+    on_open: Option<Press>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
+}
+
+impl ControlToggle {
+    /// Adds a class of the consumer's module, as `className={s.tile}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> ControlToggle {
+        self.classes.push((module, class));
+        self
+    }
+
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        on: bool,
+        glyph: impl IntoElement,
+    ) -> ControlToggle {
+        ControlToggle {
+            id: id.into(),
+            title: title.into(),
+            line: None,
+            opens_name: None,
+            on,
+            glyph: glyph.into_any_element(),
+            place: None,
+            on_change: None,
+            on_open: None,
+            classes: Vec::new(),
+        }
+    }
+
+    pub fn line(mut self, line: impl IntoElement) -> ControlToggle {
+        self.line = Some(line.into_any_element());
+        self
+    }
+
+    pub fn opens_name(mut self, name: impl Into<SharedString>) -> ControlToggle {
+        self.opens_name = Some(name.into());
+        self
+    }
+
+    pub fn place(mut self, place: Option<ControlPlace>) -> ControlToggle {
+        self.place = place;
+        self
+    }
+
+    pub fn on_change(
+        mut self,
+        on: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> ControlToggle {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_open(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ControlToggle {
+        self.on_open = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for ControlToggle {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let on = self.on;
+        let circle_id = sub(&id, "circle");
+        let on_change = self.on_change;
+        let (root, pointer) = Pressable {
+            on_click: on_change.map(|on_change| -> Press {
+                Rc::new(move |_, window, cx| on_change(!on, window, cx))
+            }),
+            ..Pressable::new(
+                circle_id.clone(),
+                self.title.clone(),
+                forced::take(
+                    Kind::new("button")
+                        .role("switch")
+                        .attr("aria-label", &self.title),
+                ),
+            )
+        }
+        .build(window, cx);
+        let circle = el(&STYLES, if on { "circle circleOn" } else { "circle" })
+            .tag("button")
+            .attr("role", "switch")
+            .attr("aria-checked", if on { "true" } else { "false" })
+            .id(circle_id)
+            .pointer(pointer)
+            .on(root.role(Role::Switch).aria_toggled(if on {
+                gpui_kit::accesskit::Toggled::True
+            } else {
+                gpui_kit::accesskit::Toggled::False
+            }))
+            .observed()
+            .element(self.glyph);
+        let words = |part: El| {
+            part.child(
+                el(&STYLES, "toggleTitle")
+                    .tag("span")
+                    .text(self.title.clone()),
+            )
+            .when_some(self.line, |part, line| {
+                part.child(el(&STYLES, "toggleLine").tag("span").element(line))
+            })
+        };
+        let words = match self.on_open {
+            None => words(el(&STYLES, "toggleWords").tag("span")),
+            Some(on_open) => {
+                let words_id = sub(&id, "words");
+                let (focus, on_click) =
+                    remembered(&words_id, &self.title, Some(on_open), window, cx);
+                let (root, pointer) = Pressable {
+                    on_click,
+                    focus: Some(focus),
+                    ..Pressable::new(
+                        words_id.clone(),
+                        self.opens_name.unwrap_or_else(|| self.title.clone()),
+                        forced::take(Kind::new("button")),
+                    )
+                }
+                .build(window, cx);
+                words(
+                    el(&STYLES, "toggleWords")
+                        .tag("button")
+                        .id(words_id)
+                        .pointer(pointer)
+                        .on(root)
+                        .observed(),
+                )
+            }
+        };
+        let module = self.classes.into_iter().fold(
+            el(&STYLES, "module half toggle"),
+            |module, (sheet, class)| module.class(sheet, class),
+        );
+        placed(module, self.place).child(circle).child(words)
+    }
+}
+
+/// How a line of a module reads: quiet, or the person's to see to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlTone {
+    #[default]
+    Quiet,
+    Yours,
+}
+
+/// A line of a module; `Yours` where something there waits on the person, with a dot before it.
+#[derive(IntoElement)]
+pub struct ControlLine {
+    tone: Option<ControlTone>,
+    children: Vec<AnyElement>,
+}
+
+impl ControlLine {
+    pub fn new(tone: Option<ControlTone>) -> ControlLine {
+        ControlLine {
+            tone,
+            children: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for ControlLine {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for ControlLine {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let yours = self.tone == Some(ControlTone::Yours);
+        let mut line = el(&STYLES, if yours { "line yoursLine" } else { "line" }).tag("span");
+        if yours {
+            line = line.child(el(&STYLES, "dot").tag("span"));
+        }
+        for child in self.children {
+            line = line.inline(child);
+        }
+        if yours {
+            line = line.element(VisuallyHidden::new(format!(
+                ", {}",
+                words().kit.setup.control_line.yours
+            )));
+        }
+        line
+    }
+}
+
+/// An agent, as a module shows it at a glance.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AgentGlance {
+    pub id: SharedString,
+    pub name: SharedString,
+    #[serde(default)]
+    pub brand: Option<Brand>,
+    pub line: SharedString,
+    #[serde(default)]
+    pub tone: Option<ControlTone>,
+}
+
+/// The agents, each by its mark, its name and how it stands.
+#[derive(IntoElement)]
+pub struct ControlAgents {
+    agents: Vec<AgentGlance>,
+}
+
+impl ControlAgents {
+    pub fn new(agents: Vec<AgentGlance>) -> ControlAgents {
+        ControlAgents { agents }
+    }
+}
+
+/// A brand's chip, flat on a module.
+fn chip(brand: Option<Brand>, size: f32) -> El {
+    el(&STYLES, "flatChip").styling(BrandChip::new(brand).size(size))
+}
+
+impl RenderOnce for ControlAgents {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        el(&STYLES, "agents")
+            .tag("span")
+            .children(self.agents.into_iter().map(|agent| {
+                el(&STYLES, "agent")
+                    .tag("span")
+                    .child(chip(agent.brand, 30.))
+                    .child(
+                        el(&STYLES, "agentWords")
+                            .tag("span")
+                            .child(el(&STYLES, "agentName").tag("span").text(agent.name))
+                            .element(ControlLine::new(agent.tone).child(agent.line)),
+                    )
+            }))
+    }
+}
+
+/// A mark, as a module shows several at a glance.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct MarkGlance {
+    pub id: SharedString,
+    pub name: SharedString,
+    #[serde(default)]
+    pub brand: Option<Brand>,
+    #[serde(default)]
+    pub faint: bool,
+    #[serde(default)]
+    pub yours: bool,
+}
+
+/// Marks in a row, each named for whoever can't see it.
+#[derive(IntoElement)]
+pub struct ControlMarks {
+    marks: Vec<MarkGlance>,
+}
+
+impl ControlMarks {
+    pub fn new(marks: Vec<MarkGlance>) -> ControlMarks {
+        ControlMarks { marks }
+    }
+}
+
+impl RenderOnce for ControlMarks {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let yours = words().kit.setup.control_line.yours;
+        el(&STYLES, "marks")
+            .tag("span")
+            .children(self.marks.into_iter().map(|mark| {
+                el(&STYLES, if mark.faint { "mark faint" } else { "mark" })
+                    .tag("span")
+                    .child(chip(mark.brand, 24.))
+                    .element(VisuallyHidden::new(if mark.yours {
+                        format!("{}, {yours}", mark.name)
+                    } else {
+                        mark.name.to_string()
+                    }))
+                    .when(mark.yours, |part| {
+                        part.child(el(&STYLES, "markDot").tag("span"))
+                    })
+            }))
+    }
+}
+
+/// A module's words beside a mark: a title and a line.
+#[derive(IntoElement)]
+pub struct ControlWords {
+    title: AnyElement,
+    line: Option<AnyElement>,
+    brand: Option<Brand>,
+    mark: Option<AnyElement>,
+}
+
+impl ControlWords {
+    pub fn new(title: impl IntoElement) -> ControlWords {
+        ControlWords {
+            title: title.into_any_element(),
+            line: None,
+            brand: None,
+            mark: None,
+        }
+    }
+
+    pub fn line(mut self, line: impl IntoElement) -> ControlWords {
+        self.line = Some(line.into_any_element());
+        self
+    }
+
+    pub fn brand(mut self, brand: Option<Brand>) -> ControlWords {
+        self.brand = brand;
+        self
+    }
+
+    pub fn mark(mut self, mark: impl IntoElement) -> ControlWords {
+        self.mark = Some(mark.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for ControlWords {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        el(&STYLES, "words")
+            .tag("span")
+            .when_some(self.brand, |part, brand| part.child(chip(Some(brand), 30.)))
+            .when_some(self.mark, |part, mark| part.element(mark))
+            .child(
+                el(&STYLES, "agentWords")
+                    .tag("span")
+                    .child(el(&STYLES, "wordsTitle").tag("span").element(self.title))
+                    .when_some(self.line, |part, line| {
+                        part.child(el(&STYLES, "wordsLine").tag("span").element(line))
+                    }),
+            )
+    }
+}
+
+/// A module that is a picture of what it sets, with its title and what is chosen under it.
+#[derive(IntoElement)]
+pub struct ControlPicture {
+    id: ElementId,
+    title: SharedString,
+    name: SharedString,
+    picture: AnyElement,
+    place: Option<ControlPlace>,
+    on_click: Option<Press>,
+}
+
+impl ControlPicture {
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        picture: impl IntoElement,
+    ) -> ControlPicture {
+        ControlPicture {
+            id: id.into(),
+            title: title.into(),
+            name: name.into(),
+            picture: picture.into_any_element(),
+            place: None,
+            on_click: None,
+        }
+    }
+
+    pub fn place(mut self, place: Option<ControlPlace>) -> ControlPicture {
+        self.place = place;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ControlPicture {
+        self.on_click = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for ControlPicture {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (focus, on_click) = remembered(&self.id, &self.title, self.on_click, window, cx);
+        let (root, pointer) = Pressable {
+            on_click,
+            focus: Some(focus),
+            ..Pressable::new(
+                self.id.clone(),
+                format!("{} {}", self.title, self.name).into(),
+                forced::take(Kind::new("button")),
+            )
+        }
+        .build(window, cx);
+        placed(el(&STYLES, "module half picture").tag("button"), self.place)
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .observed()
+            .child(
+                el(&STYLES, "pictureImage")
+                    .tag("span")
+                    .element(self.picture),
+            )
+            .child(el(&STYLES, "pictureTitle").tag("span").text(self.title))
+            .child(el(&STYLES, "pictureName").tag("span").text(self.name))
+    }
+}
+
+/// A slice of a dock with the app's icon in it, as it shows there. Only a picture.
+///
+/// The icon's bounce as it changes (`.bounce`) isn't drawn: it is there at once.
+#[derive(IntoElement)]
+pub struct DockPreview {
+    picture: AnyElement,
+    size: f32,
+}
+
+impl DockPreview {
+    pub fn new(picture: impl IntoElement) -> DockPreview {
+        DockPreview {
+            picture: picture.into_any_element(),
+            size: 52.,
+        }
+    }
+
+    pub fn size(mut self, size: f32) -> DockPreview {
+        self.size = size;
+        self
+    }
+}
+
+impl RenderOnce for DockPreview {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let size = format!("{}px", self.size);
+        let app = |class: &'static str| {
+            el(&STYLES, class)
+                .tag("span")
+                .style("width", size.clone())
+                .style("height", size.clone())
+        };
+        el(&STYLES, "desk").child(
+            el(&STYLES, "dock")
+                .child(app("dockApp ghost"))
+                .child(app("dockApp ghost"))
+                .child(
+                    app("dockApp")
+                        .child(el(&STYLES, "dockIcon").tag("span").element(self.picture))
+                        .child(el(&STYLES, "dockDot").tag("i")),
+                )
+                .child(app("dockApp ghost"))
+                .child(el(&STYLES, "dockRule").tag("span"))
+                .child(app("dockApp ghost bin")),
+        )
+    }
+}
+
+/// A module's page in the panel: the way back, its title, and what it holds.
+#[derive(IntoElement)]
+pub struct ControlDetail {
+    id: ElementId,
+    title: SharedString,
+    aside: Option<AnyElement>,
+    beside: Option<AnyElement>,
+    on_back: Option<Press>,
+    level: HeadingLevel,
+    children: Vec<AnyElement>,
+    style: StyleRefinement,
+}
+
+impl ControlDetail {
+    pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> ControlDetail {
+        ControlDetail {
+            id: id.into(),
+            title: title.into(),
+            aside: None,
+            beside: None,
+            on_back: None,
+            level: HeadingLevel::H2,
+            children: Vec::new(),
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// At the head's end: how it stands, or what acts on the whole of it.
+    pub fn aside(mut self, aside: impl IntoElement) -> ControlDetail {
+        self.aside = Some(aside.into_any_element());
+        self
+    }
+
+    /// Beside its title.
+    pub fn beside(mut self, beside: impl IntoElement) -> ControlDetail {
+        self.beside = Some(beside.into_any_element());
+        self
+    }
+
+    pub fn on_back(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ControlDetail {
+        self.on_back = Some(Rc::new(on));
+        self
+    }
+
+    pub fn heading_level(mut self, level: HeadingLevel) -> ControlDetail {
+        self.level = level;
+        self
+    }
+}
+
+impl ParentElement for ControlDetail {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl Styled for ControlDetail {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for ControlDetail {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        // Opened out from a module, which went with the focus: it lands on the title, so a screen reader says where
+        // it is. Once, as it is first drawn, and only where focus is on nothing.
+        let title_focus = focus_handle(&sub(&id, "title-focus"), window, cx);
+        let opened = window.use_keyed_state(sub(&id, "opened"), cx, |_, _| false);
+        if !*opened.read(cx) {
+            opened.update(cx, |opened, _| *opened = true);
+            if window.focused(cx).is_none() {
+                title_focus.focus(window, cx);
+            }
+        }
+        let mut back = IconButton::new(
+            sub(&id, "back"),
+            IconName::Chevron,
+            words().kit.setup.control_detail.back,
+        )
+        .size(IconButtonSize::Small);
+        if let Some(on_back) = self.on_back {
+            back = back.on_click(move |event, window, cx| on_back(event, window, cx));
+        }
+        let mut detail = el(&STYLES, "detail")
+            // Its identity across frames, which its growing in is kept by.
+            .id(sub(&id, "opened-out"))
+            .on(gpui_kit::InteractiveElement::id(
+                gpui_kit::div(),
+                sub(&id, "detail"),
+            ))
+            // Named as the web's motion names it, by its class: it grows in as it opens, and is gone on Back.
+            .finish(|detail| detail.part("detail").into_any_element())
+            .refine(&self.style)
+            .child(
+                el(&STYLES, "detailHead")
+                    .tag("header")
+                    // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a settings
+                    // page it is inside the page's section, and isn't one.
+                    .when(!crate::setting_parts::in_settings_page(), |head| {
+                        head.on(
+                            gpui_kit::InteractiveElement::id(gpui_kit::div(), sub(&id, "head"))
+                                .role(Role::Banner),
+                        )
+                        .observed()
+                    })
+                    .child(el(&STYLES, "back").styling(back))
+                    .child(el(&STYLES, "detailTitle").styling(
+                        Heading::new(sub(&id, "title"), self.level, self.title).focus(&title_focus),
+                    ))
+                    .when_some(self.beside, |head, beside| {
+                        head.child(el(&STYLES, "beside").tag("span").element(beside))
+                    })
+                    .when_some(self.aside, |head, aside| {
+                        head.child(el(&STYLES, "detailAside").tag("span").element(aside))
+                    }),
+            );
+        for child in self.children {
+            detail = detail.element(child);
+        }
+        detail
+    }
+}
+
+/// A plain part of the panel on one of the module's classes: the lighter sheet a page's rows lie on (`sheet`), the
+/// panel's foot (`foot`), and what stands at the foot's start (`footStart`).
+#[derive(IntoElement)]
+pub struct ControlPart {
+    class: &'static str,
+    children: Vec<AnyElement>,
+    style: StyleRefinement,
+}
+
+impl ControlPart {
+    /// `ControlSheet`.
+    pub fn sheet() -> ControlPart {
+        ControlPart::of("sheet")
+    }
+
+    /// `ControlFoot`.
+    pub fn foot() -> ControlPart {
+        ControlPart::of("foot")
+    }
+
+    /// `ControlFootStart`.
+    pub fn foot_start() -> ControlPart {
+        ControlPart::of("footStart")
+    }
+
+    fn of(class: &'static str) -> ControlPart {
+        ControlPart {
+            class,
+            children: Vec::new(),
+            style: StyleRefinement::default(),
+        }
+    }
+}
+
+impl ParentElement for ControlPart {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl Styled for ControlPart {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for ControlPart {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut part = el(&STYLES, self.class).refine(&self.style);
+        for child in self.children {
+            part = part.element(child);
+        }
+        part
+    }
+}
+
+/// A link at the panel's foot: a small picture, its title, and a chevron; said off where what it opens is.
+#[derive(IntoElement)]
+pub struct ControlLink {
+    id: ElementId,
+    title: SharedString,
+    picture: AnyElement,
+    off: bool,
+    on_click: Option<Press>,
+}
+
+impl ControlLink {
+    pub fn new(
+        id: impl Into<ElementId>,
+        title: impl Into<SharedString>,
+        picture: impl IntoElement,
+    ) -> ControlLink {
+        ControlLink {
+            id: id.into(),
+            title: title.into(),
+            picture: picture.into_any_element(),
+            off: false,
+            on_click: None,
+        }
+    }
+
+    pub fn off(mut self, off: bool) -> ControlLink {
+        self.off = off;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> ControlLink {
+        self.on_click = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for ControlLink {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let said_off = words().kit.setup.control_link.off;
+        let name: SharedString = if self.off {
+            format!("{} {said_off}", self.title).into()
+        } else {
+            self.title.clone()
+        };
+        let (focus, on_click) = remembered(&self.id, &self.title, self.on_click, window, cx);
+        let (root, pointer) = Pressable {
+            on_click,
+            focus: Some(focus),
+            ..Pressable::new(self.id.clone(), name, forced::take(Kind::new("button")))
+        }
+        .build(window, cx);
+        el(&STYLES, "link")
+            .tag("button")
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .observed()
+            .child(
+                el(
+                    &STYLES,
+                    if self.off {
+                        "linkPicture faded"
+                    } else {
+                        "linkPicture"
+                    },
+                )
+                .tag("span")
+                .element(self.picture),
+            )
+            .child(
+                El::new()
+                    .tag("span")
+                    .text(if self.off {
+                        format!("{} ", self.title)
+                    } else {
+                        self.title.to_string()
+                    })
+                    .when(self.off, |words| {
+                        words.child(el(&STYLES, "linkOff").tag("span").text(said_off))
+                    }),
+            )
+            .child(
+                el(&STYLES, "linkChevron")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Chevron).size(10.)),
+            )
+    }
+}

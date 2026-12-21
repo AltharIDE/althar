@@ -251,3 +251,41 @@ impl RenderOnce for NextStep {
         }
     }
 }
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    use gpui_kit::{IntoElement, accesskit};
+
+    use super::NextStep;
+    use crate::primitives::harness::{after, app, click, nodes, open};
+
+    /// `OneStep`: a press does the step and goes no further, and the button is let go: its press stops the event
+    /// where it is heard, which once left it held, at its pressed size.
+    #[test]
+    fn a_step_pressed_is_let_go() {
+        let pressed = Rc::new(Cell::new(0));
+        let mut app = app();
+        let heard = pressed.clone();
+        let cx = open(&mut app, move |_, _| {
+            let heard = heard.clone();
+            NextStep::new("push", "Push 1 commit")
+                .on_press(move |_, _| heard.set(heard.get() + 1))
+                .into_any_element()
+        });
+        let button = |cx: &mut gpui_kit::VisualTestContext| {
+            nodes(cx)
+                .into_iter()
+                .find(|node| node.node.role() == accesskit::Role::Button)
+                .expect("the step's button")
+        };
+        let rest = button(cx).bounds;
+        click(rest.center(), cx);
+        assert_eq!(pressed.get(), 1);
+        // Once its press has eased back, it is the size it was.
+        after(Duration::from_millis(600), cx);
+        after(Duration::from_millis(600), cx);
+        assert_eq!(button(cx).bounds.size, rest.size);
+    }
+}

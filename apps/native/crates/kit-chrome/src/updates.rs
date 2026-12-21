@@ -352,6 +352,8 @@ impl RenderOnce for Updates {
                     let show = self.on_show;
                     el(&STYLES, "still")
                         .tag("output")
+                        // Its own id, which keeps its `animation: still` (in, then gone) across frames.
+                        .id((id.clone(), "still"))
                         .on(div().id((id.clone(), "still")).role(Role::Status))
                         .finish(|still| {
                             still
@@ -552,10 +554,11 @@ impl Updates {
             }
             UpdateEnd::Steps { steps, at: step } => {
                 let names: Vec<&str> = steps.iter().map(|step| step.as_ref()).collect();
-                at.child(el(&STYLES, "track").tag("ol").styling(StepTrack::new(
-                    part("track"),
-                    track_of(&names, *step, *step, false),
-                )))
+                // `<StepTrack className={s.track}>`: the class on the track's own root.
+                at.element(
+                    StepTrack::new(part("track"), track_of(&names, *step, *step, false))
+                        .class(&STYLES, "track"),
+                )
             }
             UpdateEnd::Count { done, of } => {
                 at.child(el(&STYLES, "count").tag("span").text(t.count(*done, *of)))

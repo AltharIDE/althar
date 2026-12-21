@@ -3,8 +3,9 @@
 //!
 //! The pointer resting on what it describes opens it after `delay` (160 ms); moving on to the next within 300 ms of one
 //! shutting opens that one at once, with no growing (`instant-open`), where a [`HoverCardProvider`] is round them both.
-//! Focus from the keyboard opens it at once. Per WCAG 1.4.13 it can be pointed at without going: the pointer may cross
-//! from what it describes to the card, and it shuts once the pointer is away from both, as Radix's grace area keeps it.
+//! Focus opens it at once, the keyboard's or given by what shut, but not its own press's. Per WCAG 1.4.13 it can be
+//! pointed at without going: the pointer may cross from what it describes to the card, and it shuts once the pointer
+//! is away from both, as Radix's grace area keeps it.
 //! Escape, a press, a press outside or focus leaving shuts it. What it describes is described by it while it shows.
 
 use std::{rc::Rc, time::Duration};
@@ -297,6 +298,9 @@ struct CardKept {
     focused: bool,
     /// The pointer went down on what it describes: the focus that follows doesn't open it.
     pressed: bool,
+    /// Escape went down on what it describes before the focus it was given was drawn: the card that focus opens
+    /// shuts as it opens, as the web's, which opens on the focus before the key.
+    escaped: bool,
     /// Where the card was drawn, for the pointer crossing to it.
     card: Option<Bounds<Pixels>>,
     /// The pointer is crossing from what it describes to the card.
@@ -423,7 +427,7 @@ impl RenderOnce for HoverCard {
             }));
         }
 
-        // Focus from the keyboard opens it at once; focus leaving shuts it.
+        // Focus opens it at once, unless a press on it brought the focus; focus leaving shuts it.
         let focused = trigger_focus.is_focused(window);
         let (was_focused, pressed) = {
             let kept = card_kept.read(cx);
@@ -435,7 +439,13 @@ impl RenderOnce for HoverCard {
                 kept.pressed = false;
             });
             match focused {
-                true if !pressed && window.last_input_was_keyboard() => {
+                true if !pressed && card_kept.read(cx).escaped => {
+                    card_kept.update(cx, |kept, _| kept.escaped = false);
+                    Pop::sample((id.clone(), "pop"), true, window, cx);
+                }
+                // Any focus but a press's own, as Radix opens it: the keyboard's, and focus put there (given back
+                // as a dialog shuts, or by what moves it).
+                true if !pressed => {
                     card_kept.update(cx, |kept, _| kept.delayed = false);
                     let changer = changer.clone();
                     window.defer(cx, move |window, cx| changer.change(true, window, cx));
@@ -448,7 +458,8 @@ impl RenderOnce for HoverCard {
             }
         }
 
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        let timed = kept.read(cx).timed;
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
         let instant = !card_kept.read(cx).delayed && shown;
         let (scale, opacity) = match instant {
             true => (1., 1.),
@@ -499,6 +510,16 @@ impl RenderOnce for HoverCard {
             .on_click({
                 let changer = changer.clone();
                 move |_, window, cx| changer.change(false, window, cx)
+            })
+            .on_key_down({
+                let (changer, card_kept, trigger_focus) =
+                    (changer.clone(), card_kept.clone(), trigger_focus.clone());
+                move |event, window, cx| {
+                    let fresh = trigger_focus.is_focused(window) && !card_kept.read(cx).focused;
+                    if event.keystroke.key == "escape" && fresh && !changer.shown(cx) {
+                        card_kept.update(cx, |kept, _| kept.escaped = true);
+                    }
+                }
             });
 
         let card = pop.shown.then(|| {
@@ -545,11 +566,14 @@ impl RenderOnce for HoverCard {
                 changer.clone(),
                 !shown,
             ));
-            Anchored::new(
-                anchor,
-                Placing::new(props.placement, props.align),
-                card.observe(),
-            )
+            Anchored::new(anchor, Placing::new(props.placement, props.align), {
+                // `.card`, as the web's motion capture names it once it has gone.
+                crate::observe::say(crate::observe::Said {
+                    part: Some("card"),
+                    ..Default::default()
+                });
+                card.observe()
+            })
             .scale(scale)
             .placed(placed)
             .layer(kept.read(cx).layer.clone())
@@ -873,6 +897,42 @@ mod plays {
         cx.simulate_mouse_move(inside(74., 10.), None, gpui_kit::Modifiers::none());
         after(Duration::from_millis(400), cx);
         assert_eq!(tips(cx), ["Bump"]);
+    }
+
+    /// Escape on what was just focused from the keyboard shuts the tip that focus opens, which shows as it shuts.
+    #[test]
+    fn escape_as_focus_arrives_shuts_the_tip_it_opens() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+        });
+        keys("tab escape", cx);
+        after(Duration::ZERO, cx);
+        assert_eq!(tips(cx), ["Add"]);
+        after(Duration::from_millis(400), cx);
+        assert!(tips(cx).is_empty());
+    }
+
+    /// Focus put on what it names opens its tip, as Radix opens one on any focus (given back as a dialog shuts);
+    /// focus a press on it brings opens none.
+    #[test]
+    fn focus_put_there_opens_its_tip_and_a_press_does_not() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+        });
+        // Put there, with no key pressed: the window's next stop.
+        cx.update(|window, cx| window.focus_next(cx));
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(50), cx);
+        assert_eq!(tips(cx), ["Add"]);
+        cx.update(|window, cx| window.blur(cx));
+        after(Duration::from_millis(400), cx);
+        assert!(tips(cx).is_empty());
+        // Pressed, it takes the focus and shows no tip for it.
+        crate::primitives::harness::click(inside(10., 10.), cx);
+        after(Duration::from_millis(50), cx);
+        assert!(tips(cx).is_empty());
     }
 
     /// Pointed at, a tip shows after its delay; moved by a scroll round it, it shuts.

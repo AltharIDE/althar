@@ -130,8 +130,12 @@ impl Pointer {
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             press(true, window, cx)
         })
-        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-            release(false, window, cx)
+        // As the event goes down to it: a click that stops the event where it is heard (a step in a card's strip,
+        // whose press isn't the card's) is heard before this would be on its way back up, and `:active` would stay.
+        .capture_any_mouse_up(move |event, window, cx| {
+            if event.button == MouseButton::Left {
+                release(false, window, cx)
+            }
         })
         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
             release_out(false, window, cx)

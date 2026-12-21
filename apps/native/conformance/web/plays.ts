@@ -77,7 +77,9 @@ export const holdFocusForScript = () => {
 interface Target {
   readonly ref?: string
   readonly index?: number
-  readonly closest?: string
+  readonly closest?: string | { readonly selector: string }
+  readonly walk?: 'parent' | 'previous' | 'next' | 'children'
+  readonly selector?: string
   readonly of?: Target
   readonly in?: 'document' | Target
   readonly all?: true
@@ -132,6 +134,7 @@ const install = (story: string) => {
       return [by, target.role, options]
     }
     if (target.exact === false) options.exact = false
+    if (key === 'text' && typeof target.matching === 'string') options.selector = target.matching
     return [by, matcherOf(target[key]), options]
   }
   const query = (name: string) => t[name] as Query
@@ -170,12 +173,45 @@ const install = (story: string) => {
     if (target.focused) return document.activeElement
     if (target.root) return root
     if (target.body) return document.body
+    // Where a walk starts. Where it may find nothing (`kept[0]?.closest(…)`), one kept before that isn't there starts none.
+    const startOf = (of: Target): Element | null => {
+      if (optional && of.ref !== undefined) {
+        const kept = findNow(of, true)
+        if (kept === null || kept === undefined) return null
+      }
+      return findOne(of)
+    }
     if (target.closest !== undefined) {
-      const from = findOne(target.of as Target)
+      const from = startOf(target.of as Target)
+      if (!from) return null
+      if (typeof target.closest !== 'string')
+        return from.closest(target.closest.selector) ?? (optional ? null : fail(`nothing holding it matches ${target.closest.selector}`))
       for (let at: Element | null = from; at; at = at.parentElement) if (roleOf(at) === target.closest) return at
       return optional ? null : fail(`nothing holding it is a ${target.closest}`)
     }
+    // A step through the document from an element, as the play took it.
+    if (target.walk !== undefined) {
+      const from = startOf(target.of as Target)
+      if (!from) return null
+      if (target.walk === 'children') {
+        const children = [...from.children]
+        if (target.index === undefined) return target.all ? children : (children[0] ?? null)
+        return atIndex(children, Number(target.index)) ?? (optional ? null : fail(`no child ${target.index} of ${children.length}`))
+      }
+      const next = { parent: from.parentElement, previous: from.previousElementSibling, next: from.nextElementSibling }[target.walk]
+      return next ?? (optional || target.walk !== 'parent' ? null : fail('it has no parent'))
+    }
     const scope = target.in === 'document' ? document.body : target.in ? findOne(target.in as Target) : root
+    // The play's own querySelector(All), of the selector it said.
+    if (target.selector !== undefined) {
+      const all = [...scope.querySelectorAll(target.selector)]
+      if (!target.all) return all[0] ?? null
+      if (target.index === undefined) return all
+      return (
+        atIndex(all, Number(target.index)) ??
+        (optional ? null : fail(`no item ${target.index} of ${all.length} matching ${target.selector}`))
+      )
+    }
     const [by, matcher, options] = queryOf(target)
     if (target.all) {
       const all = query(`queryAllBy${by}`)(scope, matcher, options) as Element[]
@@ -411,6 +447,16 @@ const install = (story: string) => {
           matchers(await one(target)).toContainElement!(await one(step.other as Target))
           return null
         case 'text':
+          if (typeof step.times === 'number') {
+            // How many times its text has the pattern: `text.match(/…/g)` has that length.
+            const said = step.text as string | { regexp: string; flags?: string }
+            const pattern =
+              typeof said === 'string'
+                ? new RegExp(said.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')
+                : new RegExp(said.regexp, `${(said.flags ?? '').replace('g', '')}g`)
+            const found = ((await one(target)).textContent ?? '').match(pattern)?.length ?? 0
+            return (found === step.times) !== not ? null : `it is found ${found} times`
+          }
           if (step.equals !== undefined) matchers((await one(target)).textContent).toBe!(step.equals)
           else matchers(await one(target)).toHaveTextContent!(matcherOf(step.text))
           return null
@@ -424,6 +470,13 @@ const install = (story: string) => {
             )
           }
           return null
+        case 'style': {
+          // Its inline style's property (`el.style.width`), or its computed one, as toHaveStyle reads it.
+          const element = (await one(target)) as HTMLElement
+          const property = String(step.property)
+          const has = (step.inline ? element.style : getComputedStyle(element)).getPropertyValue(property).trim()
+          return (has === step.value) !== not ? null : `its ${property} is “${has}”`
+        }
         case 'value':
           matchers(await one(target)).toHaveValue!(valueOf(step.value))
           return null
@@ -458,10 +511,13 @@ const install = (story: string) => {
     }
   }
 
-  /** Whether a mock handler was called as a `called` step says: null where it was, else why not; undefined for one the page can't reach. */
+  /**
+   * Whether a mock handler was called as a `called` step says: null where it was, else why not; undefined for one the
+   * page can't reach (`local`, the stories file's own: one the args have, among others of its key, it reaches by its path).
+   */
   const called = (step: Step): string | null | undefined => {
-    if (step.local) return undefined
     const mock = spyAt(String(step.called))
+    if (step.local && typeof mock !== 'function') return undefined
     if (typeof mock !== 'function') return `the story has no mock ${String(step.called)}`
     try {
       const matchers = step.not ? t.expect(mock).not : t.expect(mock)
@@ -484,8 +540,26 @@ const install = (story: string) => {
       case 'fire': {
         const element = await one(target!)
         const init = valueOf(step.init ?? {}) as Record<string, unknown>
-        // A DataTransfer or clipboard as fireEvent takes it: an object whose files are Files.
-        t.fireEvent[String(step.event)]!(element, init)
+        const carried = ['dataTransfer', 'clipboardData'].filter((key) => typeof init[key] === 'object' && init[key] !== null)
+        if (carried.length === 0) {
+          t.fireEvent[String(step.event)]!(element, init)
+          return
+        }
+        // What a drag or a paste carries is an object whose files are Files, which Chromium's DragEvent and
+        // ClipboardEvent won't be made with: the event is made without it, then given it on a DataTransfer of the
+        // page's, as Testing Library gives one, and fired.
+        const { dataTransfer: _dragged, clipboardData: _pasted, ...rest } = init
+        const made = (t.createEvent as unknown as Record<string, (element: Element, init?: object) => Event>)[String(step.event)]!(
+          element,
+          rest,
+        )
+        for (const key of carried) {
+          const given = init[key] as Record<string, unknown>
+          const transfer = new DataTransfer()
+          for (const name of Object.getOwnPropertyNames(given)) Object.defineProperty(transfer, name, { value: given[name] })
+          Object.defineProperty(made, key, { value: transfer })
+        }
+        ;(t.fireEvent as unknown as (element: Element, event: Event) => boolean)(element, made)
         return
       }
       case 'scroll': {

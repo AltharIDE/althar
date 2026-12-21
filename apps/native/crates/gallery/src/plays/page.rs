@@ -111,6 +111,8 @@ impl Page {
         let tree: Value =
             serde_json::from_str(tree_of(published)?).context("the accessibility tree is JSON")?;
         let all = tree["nodes"].as_object().context("the tree has nodes")?;
+        // What is under a modal dialog is hidden, as Testing Library's queries pass over what `aria-hidden` hides.
+        let modal = observe::modal_layer(&published.nodes);
         let recorded: HashMap<u64, &observe::Node> =
             published.nodes.iter().map(|node| (node.id, node)).collect();
         let id_of =
@@ -126,7 +128,10 @@ impl Page {
             let Some(json) = all.get(&key) else { continue };
             let id = id_of(&key);
             let mut holds = parent;
-            if let Some(record) = id.and_then(|id| recorded.get(&id)) {
+            if let Some(record) = id
+                .and_then(|id| recorded.get(&id))
+                .filter(|record| modal.is_none_or(|modal| record.layer >= modal))
+            {
                 nodes.push(node_of(&json["aria"], record, parent));
                 holds = id;
             }
@@ -160,7 +165,7 @@ impl Page {
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
             root,
             viewport,
-            dom: published.dom.clone(),
+            dom: with_spans(&published.dom),
         };
         page.lines = published
             .lines
@@ -216,16 +221,20 @@ impl Page {
                     && block.layer == node.layer
             })
             .fold(
-                (String::new(), None::<Bounds<Pixels>>),
+                (String::new(), None::<&Block>),
                 |(mut words, before), block| {
                     // Words set apart on one line (a name in another face between two words) were the web's words
-                    // with a space between: a gap where nothing was painted, as wide as a space or more.
+                    // with a space between: a gap where nothing was painted, as wide as a space or more. Not
+                    // between two elements of the CSS engine's, which holds the document's own words and spaces:
+                    // a gap there is the layout's (a flex row's `gap`), and the web's text content has none.
                     if let Some(before) = before {
-                        let on_one_line = (block.bounds.center().y - before.center().y).abs()
-                            < before.size.height.min(block.bounds.size.height) / 2.;
-                        let gap = block.bounds.left() - before.right();
+                        let on_one_line = (block.bounds.center().y - before.bounds.center().y)
+                            .abs()
+                            < before.bounds.size.height.min(block.bounds.size.height) / 2.;
+                        let gap = block.bounds.left() - before.bounds.right();
                         if on_one_line
                             && gap >= px(2.)
+                            && !(self.in_engine(before) && self.in_engine(block))
                             && !words.ends_with(char::is_whitespace)
                             && !block.text.starts_with(char::is_whitespace)
                         {
@@ -233,10 +242,20 @@ impl Page {
                         }
                     }
                     words.push_str(&block.text);
-                    (words, Some(block.bounds))
+                    (words, Some(block))
                 },
             )
             .0
+    }
+
+    /// Whether a block of text was painted by an element of the kit's CSS engine.
+    fn in_engine(&self, block: &Block) -> bool {
+        self.dom.iter().any(|element| {
+            element.layer == block.layer
+                && element.lines.start <= block.lines.start
+                && block.lines.end <= element.lines.end
+                && !element.lines.is_empty()
+        })
     }
 
     /// The words an element of the CSS engine's holds, as [`Page::text_of`] reads a node's.
@@ -244,6 +263,9 @@ impl Page {
         let Some(element) = self.dom.get(at) else {
             return String::new();
         };
+        if self.is_span(at) {
+            return element.text.to_string();
+        }
         self.blocks
             .iter()
             .filter(|block| {
@@ -251,6 +273,13 @@ impl Page {
             })
             .map(|block| block.text.as_str())
             .collect()
+    }
+
+    /// Whether an element of the CSS engine's is a span set in another's line of text ([`with_spans`]).
+    pub fn is_span(&self, at: usize) -> bool {
+        self.dom
+            .get(at)
+            .is_some_and(|element| element.attrs.iter().any(|(name, _)| name == SPAN))
     }
 
     /// Whether the CSS engine's element `outer` holds `inner`, or is it.
@@ -462,4 +491,53 @@ impl Node {
                     | "value"
             )
     }
+}
+
+/// The attribute a span's record carries, which no element of the web's has: what marks it a span.
+const SPAN: &str = "\u{0}span";
+
+/// The CSS engine's elements with the spans set in their lines of text ([`observe::DomSpan`]) as elements of their
+/// own, each after the element it is in and in the order it was set, as the web's document has them: in the same box,
+/// lines and layer as that element, and its words all that it holds.
+pub(crate) fn with_spans(dom: &[observe::Dom]) -> Vec<observe::Dom> {
+    let mut moved = Vec::with_capacity(dom.len());
+    let mut out: Vec<observe::Dom> = Vec::with_capacity(dom.len());
+    for element in dom {
+        let at = out.len();
+        moved.push(at);
+        let mut own = element.clone();
+        own.parent = element.parent.map(|parent| moved[parent]);
+        own.spans = Vec::new();
+        out.push(own);
+        for (index, span) in element.spans.iter().enumerate() {
+            // What it holds: its own words, then those of the spans in it.
+            let mut words = span.text.to_string();
+            for (at, inner) in element.spans.iter().enumerate().skip(index + 1) {
+                let mut above = element.spans[at].parent;
+                while let Some(parent) = above.filter(|parent| *parent != index) {
+                    above = element.spans[parent].parent;
+                }
+                if above == Some(index) {
+                    words.push_str(&inner.text);
+                }
+            }
+            let mut attrs = span.attrs.clone();
+            attrs.push((SPAN.into(), "".into()));
+            out.push(observe::Dom {
+                tag: span.tag.clone(),
+                classes: span.classes.clone(),
+                attrs,
+                bounds: element.bounds,
+                parent: Some(span.parent.map_or(at, |parent| at + 1 + parent)),
+                layer: element.layer,
+                lines: element.lines.clone(),
+                visible: element.visible,
+                text: words.into(),
+                spans: Vec::new(),
+                style: Vec::new(),
+                computed: element.computed.clone(),
+            });
+        }
+    }
+    out
 }

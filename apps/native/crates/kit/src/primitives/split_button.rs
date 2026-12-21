@@ -47,9 +47,20 @@ pub struct SplitButton {
     props: SplitButtonProps,
     on_click: Option<ClickHandler>,
     menu: Option<MakeMenu>,
+    /// What its words run on into, in their line: a model after "Continue with".
+    inline: Vec<AnyElement>,
+    /// What names it, where what it holds says more than its words (a model's name in `inline`).
+    name: Option<SharedString>,
     around: Option<Around>,
     /// In a card's strip of next steps, and whether in violet (`NextStep`'s `mainClassName`, `moreClassName`).
     strip: Option<bool>,
+    /// What the main half shows in place of its words ([`SplitButton::content`]).
+    content: Option<AnyElement>,
+    /// `aria-disabled` on the main half ([`SplitButton::aria_disabled`]).
+    aria_disabled: bool,
+    /// `mainClassName` and `moreClassName`: a consumer's classes on each half.
+    main_classes: Vec<(&'static Module, &'static str)>,
+    more_classes: Vec<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -68,8 +79,14 @@ impl SplitButton {
             },
             on_click: None,
             menu: None,
+            inline: Vec::new(),
+            name: None,
             around: None,
             strip: None,
+            content: None,
+            aria_disabled: false,
+            main_classes: Vec::new(),
+            more_classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -94,6 +111,31 @@ impl SplitButton {
 
     pub fn size(mut self, size: ButtonSize) -> SplitButton {
         self.props.button.size = size;
+        self
+    }
+
+    /// What the main half shows where its `children` are more than words (two lines: what it does, and of what);
+    /// its label still names it.
+    pub fn content(mut self, content: impl IntoElement) -> SplitButton {
+        self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// `aria-disabled` on the main half and nothing more ([`Button::aria_disabled`]): a Ship that is going.
+    pub fn aria_disabled(mut self, disabled: bool) -> SplitButton {
+        self.aria_disabled = disabled;
+        self
+    }
+
+    /// `mainClassName`: a class of the consumer's module on the main half.
+    pub fn main_class(mut self, module: &'static Module, class: &'static str) -> SplitButton {
+        self.main_classes.push((module, class));
+        self
+    }
+
+    /// `moreClassName`: a class of the consumer's module on the chevron.
+    pub fn more_class(mut self, module: &'static Module, class: &'static str) -> SplitButton {
+        self.more_classes.push((module, class));
         self
     }
 
@@ -126,6 +168,18 @@ impl SplitButton {
         self
     }
 
+    /// Something its words run on into, in their line, as `<SplitButton>Continue with <Model/></SplitButton>` has it.
+    pub fn inline(mut self, element: impl IntoElement) -> SplitButton {
+        self.inline.push(element.into_any_element());
+        self
+    }
+
+    /// What names the main button, where the words and what runs on from them say it together.
+    pub fn name(mut self, name: impl Into<SharedString>) -> SplitButton {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Draws the main button inside something of the consumer's, such as a hover card that says what it does.
     pub fn around(
         mut self,
@@ -150,13 +204,26 @@ impl RenderOnce for SplitButton {
         let signal = props.variant == ButtonVariant::Signal;
         let mut main = Button::new((self.id.clone(), "main"), self.label.clone())
             .props(props.clone())
+            .aria_disabled(self.aria_disabled)
             .class(&STYLES, "main");
+        for (module, class) in self.main_classes {
+            main = main.class(module, class);
+        }
+        if let Some(content) = self.content {
+            main = main.content(content);
+        }
         if let Some(signal) = self.strip {
             main = strip_sized(main.flex_1().justify_center().strip(signal))
                 .rounded_tr(px(0.))
                 .rounded_br(px(0.))
                 .flex_basis(px(0.))
                 .min_w(px(0.));
+        }
+        for element in self.inline {
+            main = main.inline(element);
+        }
+        if let Some(name) = self.name {
+            main = main.aria_label(name);
         }
         if let Some(on) = self.on_click.clone() {
             main = main.on_click(move |event, window, cx| on(event, window, cx));
@@ -176,6 +243,7 @@ impl RenderOnce for SplitButton {
             props.size,
             self.strip,
         );
+        let more_classes = self.more_classes;
         let chevron = OpenWith(Box::new(move |opening: Opening| {
             let open = opening.expanded == Some(true);
             let button = Button::new((id, "more"), more_label.clone())
@@ -192,6 +260,9 @@ impl RenderOnce for SplitButton {
                 // `.split .more`: 28 wide (24 small), no corners where it meets the main half, in the third ink, and
                 // pressed while what it opens is open; on the fill, in its ink, a hairline parting the halves.
                 .class(&STYLES, "more");
+            let button = more_classes.iter().fold(button, |button, (module, class)| {
+                button.class(module, class)
+            });
             let button = match strip {
                 None => button,
                 // `.steps .split .more`: 28 wide, a hairline at its start, in the strip's ink; open, pressed.

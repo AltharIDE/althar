@@ -107,6 +107,8 @@ pub struct Choices {
     on_change: Option<OnChange>,
     layout: ChoicesLayout,
     described_by: Option<SharedString>,
+    /// Classes of the module of a part made of it, as a `className` it is given (`.editors`).
+    classes: Vec<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -125,8 +127,16 @@ impl Choices {
             on_change: None,
             layout: ChoicesLayout::Stack,
             described_by: None,
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A class of the module of a part made of it, as a `className` it is given: on its root, where that module's
+    /// rules for it and for the choices under it (`.editors > *`) reach.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Choices {
+        self.classes.push((module, class));
+        self
     }
 
     /// What is being chosen. Leave it out inside a FormRow, which names it.
@@ -257,9 +267,12 @@ impl RenderOnce for Choices {
                 ))
             });
         // Each choice is a part of its own, drawn from the same module: the engine reads the tree from its root.
+        let root = self.classes.iter().fold(
+            el(&STYLES, if tiles { "tiles" } else { "group" }),
+            |root, (module, class)| root.class(module, class),
+        );
         options.into_iter().fold(
-            el(&STYLES, if tiles { "tiles" } else { "group" })
-                .on(host)
+            root.on(host)
                 .finish(|group| group.observe().into_any_element())
                 .refine(&self.style),
             |group, option| group.element(option),

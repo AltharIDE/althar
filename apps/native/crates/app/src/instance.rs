@@ -4,8 +4,8 @@
 //! however it ends, so one left by a crash never keeps the next out.
 //!
 //! On Unix the first listens on a socket in the folder. Windows' std has no Unix socket, so there the first listens on
-//! a loopback port it writes in the folder with a secret of its own, which a second launch must say first (unverified,
-//! no runner): the folder is the person's own, so only they can read the secret.
+//! a loopback port it writes in the folder with a secret of its own, which a second launch must say first (held by this
+//! file's test on CI's Windows): the folder is the person's own, so only they can read the secret.
 
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(unix)]
@@ -197,6 +197,9 @@ fn uuid_like() -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    use std::path::PathBuf;
+
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
@@ -212,7 +215,8 @@ mod tests {
         let Claimed::First(heard) = claim(&folder, &[]).expect("claimed") else {
             panic!("the first launch holds it");
         };
-        // A second launch in this process: flock(2) locks a file opened again apart, as another process's would.
+        // A second launch in this process: flock(2), and Windows' LockFileEx, lock a file opened again apart, as
+        // another process's would.
         let second = claim(&folder, &["althar://threads/thr_1".to_owned()]).expect("handed over");
         assert!(matches!(second, Claimed::Second));
         assert_eq!(

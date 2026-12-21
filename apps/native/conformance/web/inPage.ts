@@ -438,14 +438,21 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
   const shown = (element: Element) =>
     style(element).visibility === 'visible' && (boxed(element)?.checkVisibility({ opacityProperty: true }) ?? false)
   // Painted in a colour that shows: transparent text counts only where a background is clipped to it.
-  const inked = (element: Element) => {
-    if (alphaOf(style(element).webkitTextFillColor) > 0) return true
+  const clippedToText = (element: Element) => {
     for (let at: Element | null = element; at && at !== document.body; at = at.parentElement) {
       const own = style(at)
       if (own.backgroundClip === 'text' || (own as any).webkitBackgroundClip === 'text') return true
     }
     return false
   }
+  // What an element's words are painted in: the text's fill, and in SVG the shape's (`fill`), which `color` doesn't
+  // say; a paint server (a gradient) is some ink with no one colour.
+  const fillOf = (element: Element) => {
+    if (!(element instanceof SVGElement) || element instanceof SVGSVGElement) return style(element).webkitTextFillColor
+    const fill = style(element).fill
+    return fill === 'none' ? 'transparent' : fill
+  }
+  const inked = (element: Element) => alphaOf(fillOf(element)) > 0 || clippedToText(element)
   const transform = (text: string, element: Element) => {
     switch (style(element).textTransform) {
       case 'uppercase':
@@ -497,8 +504,8 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
   }
   // A text's ink: its fill colour, or none to give where a background clipped to the text paints it.
   const inkOf = (element: Element) => {
-    const fill = style(element).webkitTextFillColor
-    return alphaOf(fill) > 0 ? hexOf(fill) : null
+    const fill = fillOf(element)
+    return alphaOf(fill) > 0 && !fill.startsWith('url(') ? hexOf(fill) : null
   }
   const printedRects = () => [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0)
 
@@ -591,6 +598,9 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         ? getComputedStyle(host, '::placeholder').webkitTextFillColor
         : (extra.color ?? style(host).webkitTextFillColor)
       const color = alphaOf(fill) > 0 ? hexOf(fill) : null
+      // A field's words in a transparent colour aren't seen (a composer paints its own copy under them): left out
+      // as transparent text is, unless a background is clipped to them.
+      if (where === 'field' && color === null && !clippedToText(host)) continue
       for (const rect of extra.rects) {
         if (gone(intersect(rect, clip))) continue
         pieces.push({ block: where === 'field' ? {} : block, text: extra.text, rect, color })

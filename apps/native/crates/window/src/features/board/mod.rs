@@ -1,0 +1,16 @@
+//! A project's board (the renderer's `features/board`): which lane each task and call goes in, the cards the lanes
+//! draw, and what the person does on them.
+
+pub mod arrived;
+pub mod cards;
+pub mod folds;
+pub mod lanes;
+pub mod model;
+pub mod needs;
+pub mod running_order;
+#[cfg(feature = "views")]
+pub mod screen;
+pub mod started;
+#[cfg(feature = "views")]
+pub mod view;
+pub mod work_actions;

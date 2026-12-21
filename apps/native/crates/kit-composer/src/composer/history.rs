@@ -279,7 +279,7 @@ pub fn put_back<T: Clone>(now: &[T], one: T, before: &[&str], id: impl Fn(&T) ->
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use super::*;
 
@@ -403,11 +403,285 @@ mod tests {
         });
     }
 
+    /// A composer's words and its attachments, as a consumer keeps them, with the steps they make: the web test's
+    /// `composer`, its caret always at the words' end.
+    struct Desk {
+        history: ComposerHistory,
+        list: Rc<RefCell<Vec<&'static str>>>,
+        words: String,
+    }
+
+    const INSERT: Option<ComposerTyping> = Some(ComposerTyping::Insert);
+
+    impl Desk {
+        fn new(mut history: ComposerHistory) -> Desk {
+            history.wrote(
+                ComposerWords::caret_at_end(""),
+                ComposerWords::caret_at_end(""),
+                None,
+            );
+            Desk {
+                history,
+                list: Rc::new(RefCell::new(vec!["a", "b", "c"])),
+                words: String::new(),
+            }
+        }
+
+        fn wrote(&mut self, next: &str, typing: Option<ComposerTyping>) {
+            self.history.wrote(
+                ComposerWords::caret_at_end(self.words.clone()),
+                ComposerWords::caret_at_end(next),
+                typing,
+            );
+            self.words = next.into();
+        }
+
+        fn type_(&mut self, next: &str) {
+            self.wrote(next, INSERT);
+        }
+
+        /// A composition, as an input method writes it: each update in turn, the last what was chosen.
+        fn compose(&mut self, updates: &[&str]) {
+            self.history.composing();
+            for next in updates {
+                self.wrote(next, Some(ComposerTyping::Compose));
+            }
+        }
+
+        fn off(&mut self, one: &'static str) {
+            let at = self.list.borrow().iter().position(|x| *x == one).unwrap();
+            let before: Vec<&'static str> = self.list.borrow()[..at].to_vec();
+            self.list.borrow_mut().remove(at);
+            let (back, again) = (self.list.clone(), self.list.clone());
+            self.history.push(ComposerStep {
+                undo: Rc::new(move |_: &mut App| {
+                    let now = put_back(&back.borrow(), one, &before, |x| x);
+                    *back.borrow_mut() = now;
+                    true
+                }),
+                redo: Rc::new(move |_: &mut App| {
+                    again.borrow_mut().retain(|x| *x != one);
+                    true
+                }),
+            });
+        }
+
+        fn undo(&mut self, cx: &mut App) -> bool {
+            let words = &mut self.words;
+            self.history.undo(
+                Some(&mut |now: &ComposerWords| *words = now.text.clone()),
+                cx,
+            )
+        }
+
+        fn redo(&mut self, cx: &mut App) -> bool {
+            let words = &mut self.words;
+            self.history.redo(
+                Some(&mut |now: &ComposerWords| *words = now.text.clone()),
+                cx,
+            )
+        }
+
+        fn now(&self) -> (Vec<&'static str>, &str) {
+            (self.list.borrow().clone(), &self.words)
+        }
+    }
+
+    /// A history whose clock goes on two seconds each time it is read: every change after a pause.
+    fn paused() -> ComposerHistory {
+        let ms = Cell::new(0);
+        ComposerHistory::with_clock(move || {
+            ms.set(ms.get() + 2000);
+            Duration::from_millis(ms.get())
+        })
+    }
+
+    #[test]
+    fn takes_back_words_and_attachments_in_turn_last_first_and_redo_does_them_again_the_other_way()
+    {
+        with_app(|cx| {
+            let mut c = Desk::new(ComposerHistory::default());
+            c.type_("Look");
+            c.off("b");
+            c.type_("Look at this");
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "c"], "Look"));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "b", "c"], "Look"));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "b", "c"], ""));
+            assert!(!c.undo(cx));
+            assert!(c.redo(cx));
+            assert!(c.redo(cx));
+            assert_eq!(c.now(), (vec!["a", "c"], "Look"));
+            assert!(c.redo(cx));
+            assert_eq!(c.now(), (vec!["a", "c"], "Look at this"));
+            assert!(!c.redo(cx));
+        });
+    }
+
+    #[test]
+    fn takes_back_a_letter_typed_and_deleted_after_an_attachment_went_before_the_attachment() {
+        with_app(|cx| {
+            let mut c = Desk::new(paused());
+            c.type_("Look");
+            c.off("b");
+            c.type_("Look!");
+            c.wrote("Look", Some(ComposerTyping::Delete));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "c"], "Look!"));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "c"], "Look"));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "b", "c"], "Look"));
+        });
+    }
+
+    #[test]
+    fn makes_one_step_of_a_run_of_typing_and_a_new_one_after_a_pause_a_new_line_or_something_else_done()
+     {
+        with_app(|cx| {
+            let (history, ms) = clocked();
+            let mut c = Desk::new(history);
+            c.type_("L");
+            c.type_("Lo");
+            c.type_("Look");
+            ms.set(5000);
+            c.type_("Look at");
+            c.type_("Look at\n");
+            c.wrote("Look at\nit", None);
+            for words in ["Look at\n", "Look at", "Look", ""] {
+                assert!(c.undo(cx));
+                assert_eq!(c.now().1, words);
+            }
+        });
+    }
+
+    #[test]
+    fn makes_one_step_of_what_a_composition_writes_whatever_its_pauses_apart_from_what_came_before_it()
+     {
+        with_app(|cx| {
+            let mut c = Desk::new(paused());
+            c.type_("Look ");
+            // かんじ, written letter by letter, then 漢字 chosen: one step, as the field had it.
+            c.compose(&[
+                "Look k",
+                "Look か",
+                "Look かn",
+                "Look かん",
+                "Look かんj",
+                "Look かんじ",
+                "Look 漢字",
+            ]);
+            c.compose(&["Look 漢字d", "Look 漢字で"]);
+            // An accent's dead key, then its letter.
+            c.compose(&["Look 漢字で´", "Look 漢字でé"]);
+            assert!(c.undo(cx));
+            assert_eq!(c.now().1, "Look 漢字で");
+            assert!(c.undo(cx));
+            assert_eq!(c.now().1, "Look 漢字");
+            assert!(c.undo(cx));
+            assert_eq!(c.now().1, "Look ");
+            assert!(c.redo(cx));
+            assert_eq!(c.now().1, "Look 漢字");
+        });
+    }
+
+    #[test]
+    fn makes_no_step_of_a_composition_given_up_where_it_ends_as_it_began() {
+        with_app(|cx| {
+            let mut c = Desk::new(ComposerHistory::default());
+            c.wrote("Look", None);
+            c.compose(&["Lookk", "Lookか", "Look"]);
+            c.off("b");
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "b", "c"], "Look"));
+            assert!(c.undo(cx));
+            assert_eq!(c.now().1, "");
+        });
+    }
+
+    #[test]
+    fn takes_back_no_words_without_anywhere_to_put_them_as_while_they_are_dictated_and_stops_there()
+    {
+        with_app(|cx| {
+            let mut c = Desk::new(ComposerHistory::default());
+            c.off("a");
+            c.wrote("Look", None);
+            c.off("b");
+            assert!(c.history.undo(None, cx));
+            assert_eq!(c.now(), (vec!["b", "c"], "Look"));
+            assert!(!c.history.undo(None, cx));
+            assert_eq!(c.now(), (vec!["b", "c"], "Look"));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["b", "c"], ""));
+            assert!(c.undo(cx));
+            assert_eq!(c.now(), (vec!["a", "b", "c"], ""));
+        });
+    }
+
+    #[test]
+    fn forgets_what_could_be_redone_once_the_words_change_or_something_else_is_taken_off() {
+        with_app(|cx| {
+            let mut c = Desk::new(ComposerHistory::default());
+            c.off("a");
+            assert!(c.undo(cx));
+            c.type_("New words");
+            assert!(!c.redo(cx));
+            assert!(c.undo(cx));
+            c.off("c");
+            assert!(!c.redo(cx));
+            assert_eq!(c.now(), (vec!["a", "b"], ""));
+        });
+    }
+
+    #[test]
+    fn keeps_no_step_past_a_send_and_no_words_until_its_composer_shows_again() {
+        with_app(|cx| {
+            let mut history = ComposerHistory::default();
+            history.wrote(
+                ComposerWords::caret_at_end(""),
+                ComposerWords::caret_at_end("x"),
+                None,
+            );
+            history.clear();
+            assert_eq!(history.known(), None);
+            assert!(!history.undo(Some(&mut |_: &ComposerWords| {}), cx));
+        });
+    }
+
+    #[test]
+    fn keeps_the_last_hundred_steps() {
+        with_app(|cx| {
+            let mut history = ComposerHistory::default();
+            let undone = Rc::new(Cell::new(0));
+            for _ in 0..120 {
+                let undone = undone.clone();
+                history.push(ComposerStep {
+                    undo: Rc::new(move |_: &mut App| {
+                        undone.set(undone.get() + 1);
+                        true
+                    }),
+                    redo: Rc::new(|_: &mut App| true),
+                });
+            }
+            while history.undo(Some(&mut |_: &ComposerWords| {}), cx) {}
+            assert_eq!(undone.get(), 100);
+        });
+    }
+
     #[test]
     fn one_taken_off_goes_back_after_the_nearest_before_it_still_there() {
         let now = ["a", "c"];
         assert_eq!(put_back(&now, "b", &["a"], |x| x), ["a", "b", "c"]);
         assert_eq!(put_back(&now, "b", &["z"], |x| x), ["b", "a", "c"]);
         assert_eq!(put_back(&now, "a", &[], |x| x), ["a", "c"]);
+        // A, still being read, then B and C; B is taken off, then A's reading fails: B comes back before C.
+        assert_eq!(put_back(&["c"], "b", &["a"], |x| x), ["b", "c"]);
+        assert_eq!(
+            put_back(&["a", "new", "c"], "b", &["a"], |x| x),
+            ["a", "b", "new", "c"]
+        );
+        assert_eq!(put_back(&["a", "b"], "b", &["a"], |x| x), ["a", "b"]);
     }
 }

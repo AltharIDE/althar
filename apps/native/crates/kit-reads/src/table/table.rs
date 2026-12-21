@@ -18,9 +18,9 @@ use althar_kit::{
 };
 use althar_words::{types::TableText, words};
 use gpui_kit::{
-    App, ElementId, Entity, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, font,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, Entity, InteractiveElement, IntoElement, RenderOnce, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
+    font, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -48,6 +48,8 @@ impl ColumnAlign {
 /// A cell: what it holds, and its words, which name it for a screen reader and show whole on hover where it is cut.
 pub struct Cell {
     words: SharedString,
+    /// Whether it is words alone, as a string is on the web: such a value says itself whole where it is cut short.
+    plain: bool,
     fill: Box<dyn FnOnce(El) -> El>,
 }
 
@@ -58,6 +60,7 @@ impl Cell {
         let shown = words.clone();
         Cell {
             words,
+            plain: true,
             fill: Box::new(move |cell| {
                 if shown.is_empty() {
                     cell
@@ -72,6 +75,7 @@ impl Cell {
     pub fn drawn(words: impl Into<SharedString>, fill: impl FnOnce(El) -> El + 'static) -> Cell {
         Cell {
             words: words.into(),
+            plain: false,
             fill: Box::new(fill),
         }
     }
@@ -143,6 +147,14 @@ pub struct Table {
     rows: Vec<Vec<Cell>>,
     props: TableProps,
     text: TableText,
+    /// Its region's name where it has no caption, in place of the kit's: a panel's file name.
+    label: Option<SharedString>,
+    /// The least its head's and its rows' cells take, where a consumer's class sets them (`.preview .table th`).
+    least: Option<(f32, f32)>,
+    /// Its place in the Tab order (`tabIndex`): 0 unless a consumer takes it out.
+    tab_index: isize,
+    /// What its consumer follows its scroll by (the web's `ref` and `onScroll` on its box).
+    scroll: Option<ScrollHandle>,
     style: StyleRefinement,
 }
 
@@ -154,8 +166,25 @@ impl Table {
             rows,
             props: TableProps::default(),
             text: words().kit.thread.table,
+            label: None,
+            least: None,
+            tab_index: 0,
+            scroll: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// The height of its head's cells and of its rows', as a consumer's class gives them over the table's own: a
+    /// cell's height is set here as the least its row takes, which a class can't reach.
+    pub fn heights(mut self, head: f32, rows: f32) -> Table {
+        self.least = Some((head, rows));
+        self
+    }
+
+    /// Its place in the Tab order, as `tabIndex` gives it: -1 for a preview something else opens.
+    pub fn tab_index(mut self, index: isize) -> Table {
+        self.tab_index = index;
+        self
     }
 
     pub fn props(mut self, props: TableProps) -> Table {
@@ -190,6 +219,19 @@ impl Table {
 
     pub fn text(mut self, text: TableText) -> Table {
         self.text = text;
+        self
+    }
+
+    /// Its box scrolls on this handle, so its consumer reads how far it is scrolled and how much there is: the web's
+    /// `ref` and `onScroll`. A scroll draws the window again, which is when the consumer reads it.
+    pub fn track_scroll(mut self, scroll: &ScrollHandle) -> Table {
+        self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// Its region's name where it has no caption (`text={{ label }}`).
+    pub fn label(mut self, label: impl Into<SharedString>) -> Table {
+        self.label = Some(label.into());
         self
     }
 }
@@ -252,6 +294,10 @@ impl RenderOnce for Table {
             rows,
             props,
             text,
+            label,
+            least: heights,
+            tab_index,
+            scroll,
             style,
         } = self;
         let count = rows
@@ -333,6 +379,16 @@ impl RenderOnce for Table {
             el = el
                 .style("display", "flex")
                 .style("flex-direction", "column");
+            // A table cell's height is the least its row takes: what it holds may make the row taller (`.table td`'s
+            // 36px, the head's 34px; a flat table's none).
+            let least = match (props.flat, head) {
+                (true, _) => 0.,
+                (false, true) => heights.map_or(34., |(head, _)| head),
+                (false, false) => heights.map_or(36., |(_, rows)| rows),
+            };
+            el = el
+                .style("height", "auto")
+                .style("min-height", format!("{least}px"));
             el = el.style(
                 "justify-content",
                 if wraps { "flex-start" } else { "center" },
@@ -360,6 +416,14 @@ impl RenderOnce for Table {
             }
             if head || first {
                 host = host.aria_label(cell.words.clone());
+            }
+            // `title={whole(widths, c, j)}`: a value longer than its column's width in characters is cut short, and
+            // says itself whole.
+            if let Some(widths) = &props.widths
+                && cell.plain
+                && cell.words.encode_utf16().count() as f32 > widths.get(j).copied().unwrap_or(0.)
+            {
+                el = el.attr("title", cell.words.clone());
             }
             let mut inner = El::new().style("min-width", "0");
             if fixed {
@@ -426,7 +490,11 @@ impl RenderOnce for Table {
                 })
                 .collect();
 
-        let label: SharedString = props.caption.clone().unwrap_or_else(|| text.label.into());
+        let label: SharedString = props
+            .caption
+            .clone()
+            .or(label)
+            .unwrap_or_else(|| text.label.into());
         let mut table = el(&STYLES, "table")
             .tag("table")
             .when(props.wrap, |table| table.class(&STYLES, "wraps"))
@@ -479,10 +547,16 @@ impl RenderOnce for Table {
                 .id(id.clone())
                 .role(Role::Region)
                 .aria_label(label)
-                .track_focus(&focus)
-                .tab_index(0)
+                .when(tab_index >= 0, |wrap| {
+                    wrap.track_focus(&focus).tab_index(tab_index)
+                })
+                // `tabIndex={-1}`: focusable, and no stop for Tab
+                .when(tab_index < 0, |wrap| {
+                    wrap.track_focus(&focus.clone().tab_stop(false))
+                })
                 .when(props.fill, |wrap| wrap.overflow_scroll())
-                .when(!props.fill, |wrap| wrap.overflow_x_scroll()))
+                .when(!props.fill, |wrap| wrap.overflow_x_scroll())
+                .when_some(scroll, |wrap, scroll| wrap.track_scroll(&scroll)))
             .observed()
             .refine(&style)
             .child(table);
@@ -541,5 +615,41 @@ mod tests {
     #[test]
     fn a_column_of_data_shares_by_its_width_and_room() {
         assert_eq!(shares(&[1., 2.]), "minmax(0, 4fr) minmax(0, 5fr)");
+    }
+
+    /// Columns of data keep a cell for each, and a value longer than its column's width in characters says itself
+    /// whole in its title; one that fits has none.
+    #[test]
+    fn a_value_cut_short_says_itself_whole() {
+        use gpui_kit::IntoElement as _;
+
+        use crate::harness::{app, open};
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Table::new(
+                "refunds",
+                vec!["id".into(), "reason".into()],
+                vec![
+                    vec!["re_1".into()],
+                    vec!["re_2".into(), "Duplicate charge, refunded in full".into()],
+                ],
+            )
+            .props(TableProps {
+                row_headers: false,
+                widths: Some(vec![4., 12.]),
+                ..TableProps::default()
+            })
+            .into_any_element()
+        });
+        let titles: Vec<String> = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .filter(|element| matches!(&*element.tag, "td" | "th"))
+            .flat_map(|element| element.attrs)
+            .filter(|(name, _)| &**name == "title")
+            .map(|(_, value)| value.to_string())
+            .collect();
+        assert_eq!(titles, ["Duplicate charge, refunded in full"]);
     }
 }

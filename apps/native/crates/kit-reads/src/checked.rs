@@ -248,4 +248,21 @@ mod tests {
         assert!(piece(r#"{ "id": "a", "kind": "run", "caption": "t", "form": "output", "exit": 1, "lines": [] }"#).failing());
         assert!(!piece(r#"{ "id": "a", "kind": "run", "caption": "t", "form": "output", "exit": 0, "lines": [] }"#).failing());
     }
+
+    #[test]
+    fn a_note_and_a_run_with_nothing_in_them_say_nothing_beside_a_run_that_ran_tests() {
+        let empty_note =
+            piece(r#"{ "id": "n", "kind": "note", "caption": " ", "form": "note", "text": "" }"#);
+        let empty_run = piece(
+            r#"{ "id": "r", "kind": "log", "caption": "", "form": "output", "lines": ["", "  "] }"#,
+        );
+        let tests = piece(
+            r#"{ "id": "t", "kind": "run", "caption": "The refund tests", "form": "output",
+                "command": "bun run test refunds", "exit": 0, "lines": ["1 passed"] }"#,
+        );
+        assert!(!empty_note.says());
+        assert!(!empty_run.says());
+        assert!(tests.says());
+        assert!(!tests.failing());
+    }
 }

@@ -12,8 +12,11 @@ pub mod checked;
 pub mod code;
 pub mod diff;
 pub mod finding_note;
+#[cfg(test)]
+mod harness;
 pub mod inked;
 pub mod lightbox;
 pub mod markdown;
+pub mod save_picture;
 pub mod shell;
 pub mod table;

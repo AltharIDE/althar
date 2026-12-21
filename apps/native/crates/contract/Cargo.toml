@@ -11,15 +11,25 @@ license.workspace = true
 [dependencies]
 # Futures alone, so the client runs on whatever executor its app has: GPUI's, or a thread of its own.
 async-io = "=2.7.0"
-async-net = "=2.0.0"
 base64 = "=0.22.1"
 futures-channel = "=0.3.34"
 futures-lite.workspace = true
 serde.workspace = true
 # With unbounded depth, as the workspace lists it: the wire's own limit (64 values deep) is checked as it's read.
 serde_json.workspace = true
+# Workspaces elsewhere (transport/): OpenSSH's and wsl.exe's children, read and written as streams on the same
+# executor-free futures; Ed25519 device keys, SHA-256 pins and the WebSocket's SHA-1, as ring has them (in the lock, as
+# rustls's); TLS pinned to a workspace's key, on rustls with ring, as the shell's own HTTPS is; the system's roots beside
+# the pinned certificate, as Node's agent trusts both; and the HTTP head of an upgrade or a JSON answer, read by httparse.
+async-process = "=2.6.0"
+futures-rustls = { version = "=0.26.0", default-features = false, features = ["ring", "tls12"] }
+httparse = "=1.10.1"
+ring = "=0.17.14"
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(unix)'.dependencies]
+# A profile's private socket (transport/local.rs): a Unix socket, where this client opens one.
+async-net = "=2.0.0"
 libc = "=0.2.192"
 
 [dev-dependencies]

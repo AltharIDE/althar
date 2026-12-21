@@ -5,7 +5,6 @@
 //! are the runtime host's ([`crate::runtime`]).
 
 pub mod asks;
-#[cfg(unix)]
 pub mod attention;
 pub mod online;
 pub mod store_failure;

@@ -23,24 +23,25 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{
-    DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, FALSE, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, TRUE, WAIT_OBJECT_0,
+    DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
+    ERROR_OPERATION_ABORTED, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, FALSE, GENERIC_READ,
+    GENERIC_WRITE, GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+    SetHandleInformation, TRUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
-use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, CreatePipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, CreatePipe, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateEventW, CreateProcessW,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
@@ -83,10 +84,33 @@ fn inheritable() -> SECURITY_ATTRIBUTES {
     }
 }
 
+/// Whether an error says the pipe is over: the runtime's end closed, or the app cut it ([`PipeEnd::shutdown`]), which
+/// a read or a write that was waiting hears as the pipe no longer connected, or as itself called off.
+fn over(error: u32) -> bool {
+    matches!(
+        error,
+        ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA | ERROR_OPERATION_ABORTED
+    )
+}
+
 /// The app's end of the control channel: overlapped reads and writes on a duplex named pipe, each waited for.
 pub struct PipeEnd(OwnedHandle);
 
 impl PipeEnd {
+    /// Cuts the channel, for every handle on this end, as shutting a socket down does both ways, whichever way is
+    /// asked: a read waiting on another thread ends, and the runtime finds its end broken, which it takes for the app
+    /// gone (channels.ts ends on the pipe's error as on its end).
+    pub fn shutdown(&self, _how: std::net::Shutdown) -> io::Result<()> {
+        // SAFETY: the server end of the pipe, which this owns.
+        let disconnected = unsafe { DisconnectNamedPipe(raw(&self.0)) } != 0;
+        let error = last_error();
+        // What still waits on this end is called off, on whichever thread and handle it was started: the handles are
+        // one file. Nothing waiting is no failure.
+        // SAFETY: the same handle; no OVERLAPPED names every operation on its file.
+        unsafe { CancelIoEx(raw(&self.0), std::ptr::null()) };
+        if disconnected { Ok(()) } else { Err(error) }
+    }
+
     /// Another handle on the same end, for a reader and a writer on threads of their own.
     pub fn try_clone(&self) -> io::Result<PipeEnd> {
         let mut copy: HANDLE = std::ptr::null_mut();
@@ -121,7 +145,7 @@ impl PipeEnd {
             // SAFETY: reads this thread's last error.
             match unsafe { GetLastError() } {
                 ERROR_IO_PENDING => {}
-                ERROR_BROKEN_PIPE => return Ok(0),
+                error if over(error) => return Ok(0),
                 _ => return Err(last_error()),
             }
         }
@@ -129,7 +153,7 @@ impl PipeEnd {
         // SAFETY: waits for the operation started on `overlapped`, which is still alive.
         if unsafe { GetOverlappedResult(handle, &overlapped, &mut moved, TRUE) } == 0 {
             // SAFETY: reads this thread's last error.
-            if unsafe { GetLastError() } == ERROR_BROKEN_PIPE {
+            if over(unsafe { GetLastError() }) {
                 return Ok(0);
             }
             return Err(last_error());
@@ -244,7 +268,10 @@ pub struct Spawned {
 
 impl Spawned {
     /// Waits for it to end: its exit code.
+    #[cfg(test)]
     pub fn wait(&self) -> io::Result<u32> {
+        use windows_sys::Win32::System::Threading::INFINITE;
+
         // SAFETY: the process handle this owns.
         if unsafe { WaitForSingleObject(raw(&self.process), INFINITE) } != WAIT_OBJECT_0 {
             return Err(last_error());
@@ -255,6 +282,22 @@ impl Spawned {
             return Err(last_error());
         }
         Ok(code)
+    }
+
+    /// Its exit code, once it has ended; none while it runs. Never waits.
+    pub fn exited(&self) -> io::Result<Option<u32>> {
+        // SAFETY: the process handle this owns.
+        match unsafe { WaitForSingleObject(raw(&self.process), 0) } {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Ok(None),
+            _ => return Err(last_error()),
+        }
+        let mut code = 0u32;
+        // SAFETY: the process handle this owns, ended.
+        if unsafe { GetExitCodeProcess(raw(&self.process), &mut code) } == 0 {
+            return Err(last_error());
+        }
+        Ok(Some(code))
     }
 
     /// Ends it at once, as `Child::kill` does.
@@ -497,6 +540,48 @@ mod tests {
         assert_eq!(
             line,
             r#""C:\Program Files\nodejs\node.exe" plain "two words" "say \"hi\"" ends\"#
+        );
+    }
+
+    /// The app's end as the host holds it: a thread waits to hear the runtime while another tells it something, which
+    /// a pipe handle that isn't overlapped would hold up until the runtime spoke; and cutting the channel ends the
+    /// read that waits, and breaks the runtime's end.
+    #[test]
+    fn writes_while_a_read_waits_and_ends_that_read_as_the_channel_is_cut() {
+        use std::time::Duration;
+
+        let (done, finished) = std::sync::mpsc::channel();
+        // On a thread of its own, so a channel that stalls fails the test rather than hanging it.
+        std::thread::spawn(move || {
+            let (mut end, theirs) = control_pipe().unwrap();
+            // The runtime's end, read and written here as the app's is: both are overlapped.
+            let mut theirs = PipeEnd(theirs);
+            let mut reader = end.try_clone().unwrap();
+            let (heard, hearing) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut byte = [0u8; 1];
+                let read = reader.read(&mut byte);
+                let _ = heard.send(read.map(|read| (read, byte[0])));
+                let _ = heard.send(reader.read(&mut byte).map(|read| (read, 0)));
+            });
+            // The read waits by now.
+            std::thread::sleep(Duration::from_millis(100));
+            end.write_all(b"to the runtime").unwrap();
+            let mut told = [0u8; 14];
+            theirs.read_exact(&mut told).unwrap();
+            assert_eq!(&told, b"to the runtime");
+            theirs.write_all(b"!").unwrap();
+            assert_eq!(hearing.recv().unwrap().unwrap(), (1, b'!'));
+            // The next read waits by now; cut through another handle, it ends as the pipe's end reads.
+            std::thread::sleep(Duration::from_millis(100));
+            end.shutdown(std::net::Shutdown::Both).unwrap();
+            assert_eq!(hearing.recv().unwrap().unwrap(), (0, 0));
+            assert!(end.write_all(b"after").is_err());
+            assert!(theirs.write_all(b"from the runtime").is_err());
+            let _ = done.send(());
+        });
+        finished.recv_timeout(Duration::from_secs(30)).expect(
+            "the channel carried what it was given, and ended as it was cut, within half a minute",
         );
     }
 

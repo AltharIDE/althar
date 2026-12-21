@@ -56,7 +56,17 @@ export const AllStates: Story = {
       size="thread"
       cells={[
         { state: 'default', node: <Panel {...args} /> },
-        { state: 'bare', node: <Panel {...args} kicker={undefined} lede={undefined} foot={undefined} /> },
+        {
+          state: 'bare',
+          // A field of its own id: two with one id, and the first label would name only the first of them.
+          node: (
+            <Panel {...args} kicker={undefined} lede={undefined} foot={undefined}>
+              <FormRow label="Name" note="You can rename it any time." htmlFor="panel-name-bare">
+                <Field id="panel-name-bare" defaultValue="Kestrel" />
+              </FormRow>
+            </Panel>
+          ),
+        },
       ]}
     />
   ),

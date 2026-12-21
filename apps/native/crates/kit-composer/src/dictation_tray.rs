@@ -4,8 +4,10 @@
 //!
 //! When the tray turns to a state that asks something, its first action takes focus, unless something else (a field
 //! you are typing in, or any control that is a tab stop) has it; but from what it sits on, as the composer's
-//! microphone, which the composer gives it ([`TrayHost`], the web's `data-tray-host`), it takes it. Each state's headline is a polite status,
-//! announced once; the sizes and times beside it are not.
+//! microphone, which the composer gives it ([`TrayHost`], the web's `data-tray-host`), it takes it. Each state's
+//! headline is a polite status, announced once; the sizes and times beside it are not. The headline is the web's
+//! `<output>`, inline in its paragraph: its words and the facts after them are one line of text, and its host a
+//! node over its words, with no name of its own.
 //!
 //! The web's `<progress>` is a bar the CSS engine doesn't draw (`::-webkit-progress-value`): its value is a child
 //! here, 1.5 px high along the tray's bottom edge in the module's colours (`--live`, or `--t-3` once stopped), and
@@ -140,6 +142,12 @@ impl DictationTray {
 
     pub fn props(mut self, props: DictationTrayProps) -> DictationTray {
         self.state = props.state;
+        self
+    }
+
+    /// Where dictation stands, over what it was made with.
+    pub fn state(mut self, state: DictationState) -> DictationTray {
+        self.state = state;
         self
     }
 
@@ -361,6 +369,8 @@ impl RenderOnce for DictationTray {
                         dismiss(window, cx);
                     }
                 }))
+            // What its `rise` is kept by, from frame to frame.
+            .id(id.clone())
             .observed()
             .child(
                 el(&STYLES, if view.problem { "main problem" } else { "main" })
@@ -379,16 +389,15 @@ impl RenderOnce for DictationTray {
                             .child(
                                 el(&STYLES, "head")
                                     .tag("p")
+                                    // `<output>`: inline, its words in the headline's own line, with the
+                                    // facts after them; a live region with no name of its own.
                                     .child(
-                                        // A span of the head's line, as the web's `<span role="status">` is: its
-                                        // words set with the words after it, its host over them. A status isn't
-                                        // named by what it says.
                                         el(&STYLES, "live")
-                                            .tag("span")
+                                            .tag("output")
                                             .on(div()
                                                 .id((id.clone(), "status"))
                                                 .role(Role::Status)
-                                                .aria_label(""))
+                                                .aria_label(SharedString::default()))
                                             .finish(|host| {
                                                 host.aria(Aria {
                                                     live: Some(Live::Polite),
@@ -397,7 +406,7 @@ impl RenderOnce for DictationTray {
                                                 .observe()
                                                 .into_any_element()
                                             })
-                                            .text(SharedString::from(view.head)),
+                                            .text(view.head),
                                     )
                                     .when_some(facts, |head, facts| {
                                         head.child(
@@ -494,6 +503,40 @@ mod tests {
             "{painted}"
         );
         assert!(painted.contains("480 MB"), "{painted}");
+    }
+
+    #[test]
+    fn the_headline_and_its_facts_are_one_line_of_text() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            DictationTray::new("tray", offer()).into_any_element()
+        });
+        let t = words().kit.composer.dictation_tray(device().this);
+        let line = format!("{} · {}", t.offer, t.offer_facts("480 MB"));
+        assert!(lines(cx).contains(&line), "{:?}", lines(cx));
+        // The status is the headline alone, and what names it is nothing: it is read as it changes.
+        assert_eq!(named(Role::Status, cx), [String::new()]);
+    }
+
+    /// `FocusAndEscape`: shown with nothing focused, the first action takes focus, so Escape closes the tray.
+    #[test]
+    fn shown_with_nothing_focused_its_first_action_takes_focus() {
+        let mut app = app();
+        let closed = Rc::new(Cell::new(0));
+        let cx = open(&mut app, {
+            let closed = closed.clone();
+            move |_, _| {
+                let closed = closed.clone();
+                DictationTray::new("tray", offer())
+                    .on_download(|_, _| {})
+                    .on_dismiss(move |_, _| closed.set(closed.get() + 1))
+                    .into_any_element()
+            }
+        });
+        crate::harness::frame(cx);
+        crate::harness::frame(cx);
+        keys("escape", cx);
+        assert_eq!(closed.get(), 1);
     }
 
     #[test]

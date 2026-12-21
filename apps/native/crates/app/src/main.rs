@@ -6,86 +6,67 @@
 //! (`here`); the store's driver, on the window's thread, moves the store; the store says it moved, the screens on show
 //! read their selectors and draw. A press goes back the other way: it shows in the store at once, its command goes on
 //! the connection, and the store holds it until the change that names its command arrives.
-
-// The app runs where the runtime's host does: on Unix for now. Windows starts the runtime as libuv would
-// (althar_shell::runtime::launch), but the host's window connections are Unix socket pairs, not yet ported; the parts
-// that build there are checked there all the same.
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
+//!
+//! The same app on Linux, macOS and Windows. What Windows lacks yet is said where it is: being asked to stop as the
+//! session ends (`signals`), and the driver's socket (`hooks`, which speaks on stdin there).
 
 mod control;
 mod dock;
 mod edge;
+mod elsewhere;
 mod executor;
 mod heard;
-#[cfg(unix)]
 mod here;
 #[cfg(feature = "test-hooks")]
 mod hooks;
 mod hotkey;
 mod instance;
+mod island;
+mod keys;
 mod link_drafts;
 mod menus;
+mod pages;
 mod places;
-#[cfg(unix)]
 mod quitting;
-#[cfg(unix)]
 mod signals;
 mod tray;
 mod zoom;
 
-#[cfg(unix)]
 use std::cell::{Cell, RefCell};
-#[cfg(unix)]
 use std::rc::Rc;
-#[cfg(unix)]
 use std::sync::Arc;
-#[cfg(unix)]
 use std::time::Instant;
 
-#[cfg(unix)]
+use althar_client::elsewhere::controller::Opening;
 use althar_client::{HERE, Workspaces};
-#[cfg(unix)]
 use althar_shell::links::{DraftLink, HeldLinks, LinkApp, LinkDoes, link_among};
-#[cfg(unix)]
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
-#[cfg(unix)]
 use althar_shell::preferences::read_app_preferences;
-#[cfg(unix)]
 use althar_shell::quit::{LastClosed, QuitAnswer, QuitTesting, Quitting, last_closed_does};
-#[cfg(unix)]
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
-#[cfg(unix)]
 use althar_shell::services::{Services, ServicesOptions, packaged};
-#[cfg(unix)]
 use althar_shell::windows::{OPENS_AT, SMALLEST};
-#[cfg(unix)]
+use althar_window::features::workspaces::connect::{Connect, Method};
+use althar_window::features::workspaces::connect_view::ConnectWorkspace;
+use althar_window::features::workspaces::manage::Manage;
+use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 use althar_window::navigation::place::{At, Place};
-#[cfg(unix)]
 use althar_window::state::{self, Saved};
-#[cfg(unix)]
 use althar_window::views::{Ask, Frame, WindowView};
-#[cfg(unix)]
 use althar_words::words;
-#[cfg(unix)]
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds,
     WindowOptions, px, size,
 };
 
-#[cfg(unix)]
 use edge::{Edge, EdgeDoes};
-#[cfg(unix)]
+use elsewhere::Elsewhere;
 use heard::{Told, WindowHooks};
-#[cfg(unix)]
 use here::Here;
-#[cfg(unix)]
 use menus::MenuDoes;
-#[cfg(unix)]
 use places::Places;
-#[cfg(unix)]
 use quitting::{AppQuit, QuitTold};
 
-#[cfg(unix)]
 fn main() {
     let started = Instant::now();
     let places = Places::here();
@@ -164,7 +145,6 @@ fn main() {
     let runtime = Arc::new(runtime);
     // Its secrets sealed with the keyring, and whether the computer is online watched and told.
     services.serve(runtime.clone());
-    #[cfg(unix)]
     let stopping = signals::stopping().ok();
 
     // The runtime's events, heard on the window's thread.
@@ -184,6 +164,7 @@ fn main() {
         .expect("a thread for the runtime's events");
 
     let window_folder = places.window.clone();
+    let profile = places.profile.clone();
     // Closing the last window does what the shell decides (`Shell::closed`: the tray, keeping on, or quitting once the
     // runtime has stopped), never GPUI's own quitting off a Mac.
     let application = gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit);
@@ -219,10 +200,23 @@ fn main() {
         gpui_kit::base::init(cx);
         althar_window::views::init(cx);
         let workspaces = Workspaces::new();
+        let stores = executor::runtime(
+            cx.background_executor().clone(),
+            cx.foreground_executor().clone(),
+        );
+        let (elsewhere, openings) = Elsewhere::new(
+            &profile,
+            &window_folder,
+            workspaces.clone(),
+            stores,
+            services.clone(),
+        );
         let shell = Rc::new(Shell {
             here: Here::new(runtime, workspaces.clone()),
             workspaces,
+            elsewhere,
             window: RefCell::new(None),
+            frame: RefCell::new(None),
             quitting: Cell::new(false),
             services,
             quit_state,
@@ -292,6 +286,16 @@ fn main() {
             .detach();
         }
         {
+            // A workspace opened, as the person asked: its window shown in the place of the one shown.
+            let shell = shell.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                while let Ok(opening) = openings.recv().await {
+                    cx.update(|cx| shell.opened(opening, cx));
+                }
+            })
+            .detach();
+        }
+        {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while let Ok(event) = heard.recv().await {
@@ -300,7 +304,6 @@ fn main() {
             })
             .detach();
         }
-        #[cfg(unix)]
         if let Some(stopping) = stopping {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
@@ -326,12 +329,14 @@ fn main() {
     });
 }
 
-/// The app's own state: the workspaces, this computer's among them, and the window.
-#[cfg(unix)]
-struct Shell {
+/// The app's own state: the workspaces, this computer's among them and those elsewhere, and the window.
+pub(crate) struct Shell {
     here: Rc<Here>,
     workspaces: Rc<Workspaces>,
+    pub(crate) elsewhere: Rc<Elsewhere>,
     window: RefCell<Option<(AnyWindowHandle, Entity<WindowView>)>>,
+    /// What the OS window holds: a window for each workspace it has shown.
+    pub(crate) frame: RefCell<Option<Entity<Frame>>>,
     /// Quitting: the runtime is stopping, and the app quits once it has.
     quitting: Cell<bool>,
     services: Arc<Services>,
@@ -359,10 +364,8 @@ struct Shell {
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
 /// installed; on Windows a packaged Althar names itself the opener as it starts, in the person's registry classes
 /// (`althar_shell::links::RegistryLinks`), as Electron's does for an install from before its installer named it.
-#[cfg(unix)]
 struct SystemLinks;
 
-#[cfg(unix)]
 impl LinkApp for SystemLinks {
     fn is_packaged(&self) -> bool {
         packaged()
@@ -393,10 +396,8 @@ impl LinkApp for SystemLinks {
 }
 
 /// The shell, as the menus and the edge reach it.
-#[cfg(unix)]
 struct Act(Rc<Shell>);
 
-#[cfg(unix)]
 impl MenuDoes for Act {
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
@@ -426,7 +427,6 @@ impl MenuDoes for Act {
     }
 }
 
-#[cfg(unix)]
 impl EdgeDoes for Act {
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
@@ -436,7 +436,6 @@ impl EdgeDoes for Act {
     }
 }
 
-#[cfg(unix)]
 impl Shell {
     /// The person asked to quit (the menu, the tray): asked first while work runs (althar_shell::quit), unless the
     /// tests quit without asking.
@@ -496,6 +495,9 @@ impl Shell {
             icon: window_icon(),
             ..Default::default()
         };
+        if !cx.has_global::<pages::Pages>() {
+            pages::set_up(&Places::here().profile, cx);
+        }
         let shell = self.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(|_, _| println!("first frame"));
@@ -511,6 +513,7 @@ impl Shell {
             view.update(cx, |view, _| {
                 // The runtime's background work and the first look for updates wait for it.
                 view.on_first_screen(move |_| services.first_screen());
+                view.on_workspaces_menu(asked.workspaces_menu());
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
             });
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
@@ -534,6 +537,9 @@ impl Shell {
             if let Ok((window, frame)) = opened {
                 let view = cx.update(|cx| frame.read(cx).frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
+                // The frame the shell shows its workspaces in is the one the zoom draws.
+                *shell.frame.borrow_mut() = Some(cx.update(|cx| frame.read(cx).frame.clone()));
+                cx.update(|cx| pages::show_beside(view.clone(), cx));
                 shell
                     .app_quit
                     .windows
@@ -551,9 +557,11 @@ impl Shell {
                     }
                 });
                 #[cfg(feature = "test-hooks")]
-                cx.update(|cx| hooks::start(window, view, shell.edge.borrow().clone(), cx));
+                cx.update(|cx| {
+                    hooks::start(window, shell.clone(), shell.edge.borrow().clone(), cx)
+                });
                 #[cfg(not(feature = "test-hooks"))]
-                let _ = (cx, view);
+                let _ = cx;
             }
         })
         .detach();
@@ -564,8 +572,257 @@ impl Shell {
         match ask {
             Ask::TryAgain(workspace) if workspace == HERE => self.here.try_again(cx),
             Ask::ShowBackup(workspace) if workspace == HERE => self.here.show_backup(),
-            // A workspace elsewhere is connected by what connects it (wave 6).
-            Ask::TryAgain(_) | Ask::ShowBackup(_) => {}
+            // A workspace elsewhere: Try again and Reconnect connect it again, as the person asks.
+            Ask::TryAgain(workspace) => self.elsewhere.reconnect(&workspace),
+            Ask::ShowBackup(_) => {}
+            // Back to this computer's window, which a workspace elsewhere took the place of.
+            Ask::GoBack(_) => {
+                if let Some(frame) = self.frame.borrow().clone() {
+                    frame.update(cx, |frame, cx| {
+                        frame.show(HERE, cx);
+                    });
+                }
+            }
+        }
+    }
+
+    /// How a workspace's connection stands, as the window shows it.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn elsewhere_standing(&self, id: &str) -> Option<String> {
+        self.workspaces
+            .standing(id)
+            .map(|standing| format!("{standing:?}"))
+    }
+
+    /// Shows Manage workspaces over the window on show, for its workspace, or takes it away.
+    pub(crate) fn manage(self: &Rc<Shell>, open: bool, cx: &mut App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        if !open {
+            frame.update(cx, |frame, cx| frame.show_over(None, cx));
+            return;
+        }
+        let shown = frame.read(cx).shown_id().to_owned();
+        let Some(owner) = self.elsewhere.owner_of(&shown) else {
+            return;
+        };
+        self.report_projects(cx);
+        let host = Rc::new(elsewhere::AppWorkspaces {
+            elsewhere: self.elsewhere.clone(),
+            owner,
+        });
+        let now = Rc::new(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as i64)
+        });
+        let model = Manage::new(host.clone(), now);
+        let shell = self.clone();
+        let connecting = self.clone();
+        let view = cx.new(|_| {
+            ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx))
+                .on_connect(move |_, cx| connecting.connect_dialog(cx))
+                .on_edit(host)
+        });
+        frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
+    }
+
+    /// What makes the workspaces' menu at the end of a window's bar, for the workspace it is on (`HERE`, or a saved
+    /// one's id): what the app knows of every workspace, and what its items do.
+    fn workspaces_menu(
+        self: &Rc<Shell>,
+    ) -> impl Fn(
+        &str,
+        &App,
+    ) -> Option<althar_window::features::workspaces::menu_view::WorkspacesMenu>
+    + 'static {
+        use althar_window::features::workspaces::manage::WorkspacesHost as _;
+        let shell = self.clone();
+        move |id, _| {
+            let owner = shell.elsewhere.owner_of(id)?;
+            let host = Rc::new(elsewhere::AppWorkspaces {
+                elsewhere: shell.elsewhere.clone(),
+                owner,
+            });
+            let state = host.here();
+            let remote = (id != HERE)
+                .then(|| {
+                    shell
+                        .elsewhere
+                        .controller()
+                        .list()
+                        .ok()?
+                        .into_iter()
+                        .find(|one| one.id == id)
+                })
+                .flatten();
+            let coming_back = state.as_ref().is_some_and(|state| {
+                state.connection == althar_client::elsewhere::model::ConnectionState::Connecting
+            });
+            let dropped = state
+                .filter(|state| {
+                    state.connection
+                        == althar_client::elsewhere::model::ConnectionState::Disconnected
+                })
+                .map(|state| state.problem);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as i64);
+            let (going, reconnecting, connecting, managing) =
+                (host.clone(), shell.clone(), shell.clone(), shell.clone());
+            let window = id.to_owned();
+            Some(
+                althar_window::features::workspaces::menu_view::WorkspacesMenu {
+                    remote,
+                    dropped,
+                    connecting: coming_back,
+                    overview: host.overview(),
+                    now,
+                    go: Rc::new(move |id, _, _| going.open(id, None)),
+                    reconnect: Rc::new(move |_, _| reconnecting.elsewhere.reconnect(&window)),
+                    connect: Rc::new(move |_, cx| connecting.connect_dialog(cx)),
+                    manage: Rc::new(move |_, cx| managing.manage(true, cx)),
+                },
+            )
+        }
+    }
+
+    /// Shows Connect a workspace over the window on show, for its workspace.
+    pub(crate) fn connect_dialog(self: &Rc<Shell>, cx: &mut App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let shown = frame.read(cx).shown_id().to_owned();
+        let Some(owner) = self.elsewhere.owner_of(&shown) else {
+            return;
+        };
+        let host = Rc::new(elsewhere::AppWorkspaces {
+            elsewhere: self.elsewhere.clone(),
+            owner,
+        });
+        let model = Connect::new(host, Method::Ssh);
+        let shell = self.clone();
+        let view = cx.new(|_| ConnectWorkspace::new(model, move |_, cx| shell.manage(false, cx)));
+        frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
+    }
+
+    /// What each window held reads on its workspace, told as Manage workspaces opens, so it draws each workspace by
+    /// its projects (`WorkspaceReport`: the renderer told it as they changed). What waits on the person in each isn't
+    /// counted here yet.
+    fn report_projects(&self, cx: &App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let frame = frame.read(cx);
+        for id in frame.ids() {
+            let (Some(owner), Some(window)) = (self.elsewhere.owner_of(&id), frame.window(&id))
+            else {
+                continue;
+            };
+            let Some(projects) = window.read(cx).projects_of(&id, cx) else {
+                continue;
+            };
+            // Only this computer's projects say where their code is: another workspace's are cloned there already.
+            let reads = (id == HERE)
+                .then(|| {
+                    let window = window.read(cx);
+                    window
+                        .live()
+                        .map(|live| live.read(cx).workspace().reads().clone())
+                })
+                .flatten();
+            let told: Vec<serde_json::Value> = projects
+                .iter()
+                .map(|project| {
+                    let mut told = serde_json::json!({
+                        "id": project.id,
+                        "name": project.name,
+                        "ink": project.ink,
+                        "working": project.working.0.max(0.0) as u64,
+                        "yours": 0,
+                    });
+                    if let Some(reads) = &reads {
+                        // As read so far, and read for the next time it's told.
+                        let read = althar_client::reads::keys::repositories(&project.id);
+                        reads.read_ahead(&read);
+                        let remotes = reads
+                            .get::<Vec<althar_contract::ProjectRepository>>(&read.key)
+                            .map(|repositories| {
+                                althar_window::features::workspaces::report::remotes_of(
+                                    &repositories,
+                                )
+                            })
+                            .unwrap_or_default();
+                        told["remotes"] = serde_json::json!(remotes);
+                    }
+                    told
+                })
+                .collect();
+            if let Err(why) = self
+                .elsewhere
+                .controller()
+                .report(owner, &serde_json::json!(told))
+            {
+                eprintln!("a window's projects weren't told: {why}");
+            }
+        }
+    }
+
+    /// The window on show in the OS window.
+    pub(crate) fn shown(&self, cx: &App) -> Option<(String, Entity<WindowView>)> {
+        let frame = self.frame.borrow().clone()?;
+        let frame = frame.read(cx);
+        Some((frame.shown_id().to_owned(), frame.shown().clone()))
+    }
+
+    /// A workspace opened, as the person asked (Electron's `openWorkspace`): its window shown in the place of the one
+    /// shown, made the first time, on Home or the project asked for.
+    fn opened(self: &Rc<Shell>, opening: Opening, cx: &mut App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let id = elsewhere::id_of(&opening);
+        if frame.read(cx).window(&id).is_none() {
+            if let Err(why) = self.elsewhere.made(&id, opening.workspace.clone()) {
+                eprintln!("a workspace's window couldn't follow it: {why}");
+                return;
+            }
+            let workspaces = self.workspaces.clone();
+            let saved = self.saved.clone();
+            let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
+            let asked = self.clone();
+            let home = Place::on(id.clone(), At::Home { chat: None });
+            let elsewhere = self.elsewhere.clone();
+            view.update(cx, |view, cx| {
+                view.on_workspaces_menu(asked.workspaces_menu());
+                view.on_ask(move |ask, cx| asked.ask(ask, cx));
+                view.on_elsewhere(move |id| {
+                    elsewhere
+                        .controller()
+                        .list()
+                        .ok()?
+                        .into_iter()
+                        .find(|one| one.id == id)
+                });
+                view.go(home, cx);
+            });
+            frame.update(cx, |frame, cx| frame.park(id.clone(), view, cx));
+        }
+        frame.update(cx, |frame, cx| {
+            frame.show(&id, cx);
+        });
+        if let Some(project_id) = opening.project_id
+            && let Some((_, view)) = self.shown(cx)
+        {
+            let place = Place::on(
+                id,
+                At::Project {
+                    project_id,
+                    search: Default::default(),
+                },
+            );
+            view.update(cx, |view, cx| view.go(place, cx));
         }
     }
 
@@ -778,6 +1035,7 @@ impl Shell {
             .quitting
             .store(true, std::sync::atomic::Ordering::SeqCst);
         self.here.close();
+        self.elsewhere.close();
         let runtime = self.here.runtime().clone();
         let (stopped, waited) = async_channel::bounded(1);
         let services = self.services.clone();
@@ -809,14 +1067,12 @@ impl Shell {
 /// the tests' hooks takes `ALTHAR_LOCALE` before the setting, as Electron's does; the native words have no
 /// pseudo-locale, so one asked for is the system's.
 /// Quit's question and where its answer goes.
-#[cfg(unix)]
 type WaitingAsk = (
     althar_shell::quit::QuitQuestion,
     Box<dyn FnOnce(QuitAnswer) + Send>,
 );
 
 /// Asks Quit's question in `window`, its answer to `answered` once; a window that can't ask is a Cancel.
-#[cfg(unix)]
 fn ask_quit_in(
     window: AnyWindowHandle,
     asked: &althar_shell::quit::QuitQuestion,
@@ -857,10 +1113,8 @@ fn ask_quit_in(
 }
 
 /// This computer's workspace, as attention names it.
-#[cfg(unix)]
 const ATTENTION_HERE: &str = "local";
 
-#[cfg(unix)]
 fn language(places: &Places) -> &'static str {
     let setting = saved_language(&places.profile);
     #[cfg(feature = "test-hooks")]
@@ -877,7 +1131,6 @@ fn language(places: &Places) -> &'static str {
 
 /// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window
 /// with none, as Electron's main found.
-#[cfg(unix)]
 fn window_icon() -> Option<Arc<image::RgbaImage>> {
     let bytes = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -894,14 +1147,12 @@ fn window_icon() -> Option<Arc<image::RgbaImage>> {
 }
 
 /// The window's size, where `ALTHAR_WINDOW_SIZE` says one (`1280x800`), as the specs and the budget ask.
-#[cfg(unix)]
 fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
 }
 
-#[cfg(unix)]
 #[cfg(test)]
 mod tests {
     #[test]
@@ -909,13 +1160,4 @@ mod tests {
         let icon = super::window_icon().expect("an icon");
         assert_eq!(icon.dimensions(), (128, 128));
     }
-}
-
-/// Off Unix the app doesn't run yet: its runtime's host isn't ported (see the top of this file).
-#[cfg(not(unix))]
-fn main() {
-    eprintln!(
-        "Althar's native app runs on macOS and Linux for now: its runtime's host isn't ported to this system yet."
-    );
-    std::process::exit(1);
 }

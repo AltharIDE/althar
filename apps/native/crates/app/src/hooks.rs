@@ -1,17 +1,28 @@
 //! What the specs and the memory budget drive the app through (`test-hooks`, never in a release; docs/plans/native.md,
-//! "C4. Budgets"): a driver on a Unix socket or stdin (`ALTHAR_DRIVER=socket:<path>` or `stdin`), one command a line,
-//! each answered with a line of JSON. It speaks gpui-kit's protocol (`click label:Send`, `type hello`, `key enter`,
+//! "C4. Budgets"): a driver on a Unix socket or stdin (`ALTHAR_DRIVER=socket:<path>`, on Unix, or `stdin`), one command
+//! a line, each answered with a line of JSON. It speaks gpui-kit's protocol (`click label:Send`, `type hello`, `key enter`,
 //! `find role:button`, `screenshot /tmp/shot.png`, …), which gpui-kit's own driver serves only in a debug build, and
 //! the app's own commands besides:
 //!
 //! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes;
 //! - `open home`, `open project <id>`, `open thread <id>`, `open settings <section>`: goes there as the window does, once it is connected, and is
 //!   answered once it shows;
+//! - `finder`: opens the finder over the window, or closes it where it is open, as ⌘K does;
 //! - `thread first`: scrolls the conversation on show back to its first item, each earlier page read on the way, or
 //!   fails after two minutes;
 //! - `thread through [px]`: and from there down to its end, `px` (40) a frame, as the budget scrolls Electron's;
 //! - `thread end`: or there at once;
 //! - `still [ms]`: answered once nothing moves (no place opening, no read under way), or fails after `ms`;
+//! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
+//! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
+//! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
+//! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
+//! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
+//! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
+//!   back (Undo), as Manage workspaces does;
+//! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
+//!   show, or takes it away;
+//! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `tray click`: a click on Althar's mark in the tray, which a spec can't press, as Electron's specs emit it;
 //! - `tray state`: whether the mark is in the tray and its sheet is open;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
@@ -23,10 +34,11 @@
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
+//! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -40,6 +52,7 @@ use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
 use serde_json::{Value, json};
 
+use crate::Shell;
 use crate::edge::Edge;
 
 /// How long a command that waits waits, unless it says.
@@ -70,12 +83,7 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
 }
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(
-    window: AnyWindowHandle,
-    view: Entity<WindowView>,
-    edge: Option<Rc<Edge>>,
-    cx: &mut App,
-) {
+pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, edge: Option<Rc<Edge>>, cx: &mut App) {
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
         .ok()
         .filter(|asked| !asked.is_empty())
@@ -102,7 +110,14 @@ pub fn start(
     session.add_window(window);
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((line, answer)) = heard.recv().await {
-            let said = run(&line, &view, window, edge.as_ref(), &mut session, cx).await;
+            // Each command acts on the window on show: the workspace's window shown last.
+            let Some((_, view)) = cx.update(|cx| shell.shown(cx)) else {
+                continue;
+            };
+            let said = match workspace_command(&line, &shell, cx).await {
+                Some(said) => said,
+                None => run(&line, &view, window, edge.as_ref(), &mut session, cx).await,
+            };
             let _ = answer.send(said).await;
         }
     })
@@ -120,10 +135,19 @@ fn listen(path: String, lines: async_channel::Sender<Line>) -> std::io::Result<(
                 let Ok(writer) = stream.try_clone() else {
                     continue;
                 };
-                serve(BufReader::new(stream), writer, &lines);
+                serve(std::io::BufReader::new(stream), writer, &lines);
             }
         })?;
     Ok(())
+}
+
+/// The driver's socket is a Unix socket: on Windows a driver speaks on the app's stdin (`ALTHAR_DRIVER=stdin`).
+#[cfg(not(unix))]
+fn listen(_path: String, _lines: async_channel::Sender<Line>) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "ALTHAR_DRIVER=socket:<path> is a Unix socket; on this system the driver is ALTHAR_DRIVER=stdin",
+    ))
 }
 
 /// Reads one connection's lines, each answered before the next is read.
@@ -146,6 +170,100 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
             break;
         }
     }
+}
+
+/// The workspaces' own commands, answered as the others are; none where the line isn't one.
+async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let shown = cx.update(|cx| shell.shown(cx)).map(|(id, _)| id)?;
+    let owner = shell.elsewhere.owner_of(&shown)?;
+    let controller = shell.elsewhere.controller().clone();
+    let answer: Result<Value, String> = match words.as_slice() {
+        ["workspaces"] => cx.update(|cx| {
+            let frame = shell.frame.borrow().clone();
+            let held = frame.map(|frame| frame.read(cx).ids()).unwrap_or_default();
+            controller.overview().map(|overview| {
+                let saved: Vec<Value> = overview
+                    .workspaces
+                    .iter()
+                    .map(|one| {
+                        json!({
+                            "id": one.id,
+                            "name": one.name,
+                            "kind": one.kind(),
+                            "standing": shell.elsewhere_standing(&one.id),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "saved": saved,
+                    "windows": overview.windows,
+                    "opened": overview.opened,
+                    "shown": shown,
+                    "held": held,
+                })
+            })
+        }),
+        ["check", target, rest @ ..] if rest.len() <= 2 => {
+            let mut asked = json!({ "target": target });
+            if let Some(launcher) = rest.first() {
+                asked["launcher"] = json!(launcher);
+            }
+            if let Some(profile) = rest.get(1) {
+                asked["profile"] = json!(profile);
+            }
+            controller.inspect(owner, &asked).await.map(
+                |checked| json!({ "check": checked.check_id, "workspace": checked.workspace_id }),
+            )
+        }
+        ["connect", check, name] => controller
+            .connect(owner, &json!(check), &json!(name), None)
+            .map(|()| json!({})),
+        ["pair", code, name] => controller
+            .pair(owner, &json!(code), &json!(name))
+            .await
+            .map(|()| json!({})),
+        ["switch", id] => controller
+            .open(owner, &json!(id), None, None, None, None)
+            .map(|()| json!({})),
+        ["forget", id] => shell
+            .elsewhere
+            .connections
+            .forget(owner, &json!(id))
+            .await
+            .map(|()| json!({})),
+        ["restore", id] => shell
+            .elsewhere
+            .connections
+            .restore(owner, &json!(id))
+            .await
+            .map(|()| json!({})),
+        ["manage"] => {
+            cx.update(|cx| shell.manage(true, cx));
+            Ok(json!({}))
+        }
+        ["manage", "connect"] => {
+            cx.update(|cx| shell.connect_dialog(cx));
+            Ok(json!({}))
+        }
+        ["manage", "close"] => {
+            cx.update(|cx| shell.manage(false, cx));
+            Ok(json!({}))
+        }
+        ["reconnect"] => {
+            shell.elsewhere.reconnect(&shown);
+            Ok(json!({}))
+        }
+        _ => return None,
+    };
+    Some(match answer {
+        Ok(Value::Object(mut fields)) => {
+            fields.insert("ok".into(), Value::Bool(true));
+            Value::Object(fields).to_string()
+        }
+        Ok(_) => json!({ "ok": true }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    })
 }
 
 async fn run(
@@ -179,6 +297,10 @@ async fn run(
             };
             open(Place::on(althar_client::HERE, settings), view, cx).await
         }
+        ["finder"] => {
+            view.update(cx, |window, cx| window.toggle_finder(cx));
+            Ok(cx.update(|cx| state(view, cx)))
+        }
         ["thread", "first"] => first(view, cx).await,
         ["thread", "through"] => through(view, window, 40.0, cx).await,
         ["thread", "through", step] => match step.parse() {
@@ -205,6 +327,14 @@ async fn run(
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
         })),
+        ["quit"] => {
+            // Asked once this line is answered: the app may be gone before another is read.
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.update(|cx| cx.dispatch_action(&crate::menus::Quit));
+            })
+            .detach();
+            Ok(json!({}))
+        }
         ["tree"] => tree(window, cx),
         ["window"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
@@ -231,6 +361,11 @@ async fn run(
             }
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
+        ["page", "open", url] => page_open(view, url, cx).await,
+        ["page", "state"] => Ok(cx.update(page_state)),
+        ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["page", "close"] => page_close(view, cx),
+        ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
                 .update(|cx| session.execute(line, cx))
@@ -521,6 +656,136 @@ async fn through(
 /// How far down the conversation is scrolled, in px.
 fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
+}
+
+thread_local! {
+    /// The pane `page open` opened, while it shows.
+    static PAGE: std::cell::RefCell<Option<Entity<althar_web_view::PagePane>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `page open <url>`: opens a page beside the conversation on show, as the person opens one (a link, an address
+/// typed), on its owner's page, fetching CEF the first time; answered once its first frame is drawn, or fails after
+/// five minutes (a first download).
+async fn page_open(
+    view: &Entity<WindowView>,
+    url: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let thread = cx
+        .update(|cx| view.read(cx).shown_thread())
+        .ok_or("no conversation on show")?;
+    let owner = cx.update(|cx| {
+        let thread = thread.read(cx);
+        thread.task().unwrap_or(thread.thread_id()).to_owned()
+    });
+    let pane = cx
+        .update(|cx| crate::pages::open_beside(&thread, url.to_owned(), &owner, cx))
+        .ok_or_else(|| format!("{owner} is neither a task nor a project: no page opens for it"))?;
+    PAGE.with(|shown| *shown.borrow_mut() = Some(pane.clone()));
+    let by = cx.background_executor().now() + Duration::from_secs(300);
+    loop {
+        let (frames, line) = cx.update(|cx| {
+            let pane = pane.read(cx);
+            (
+                pane.page().map_or(0, |page| page.read(cx).frames()),
+                pane.state().and_then(|state| state.line),
+            )
+        });
+        if frames > 0 || line.is_some() {
+            return Ok(cx.update(page_state));
+        }
+        if cx.background_executor().now() >= by {
+            return Err("the page didn't draw".into());
+        }
+        cx.background_executor().timer(LOOK).await;
+    }
+}
+
+/// `page state`: how the page beside the conversation stands, as its bar shows it.
+fn page_state(cx: &mut App) -> Value {
+    let Some(pane) = PAGE.with(|shown| shown.borrow().clone()) else {
+        return json!({ "page": null });
+    };
+    let running = cx.global::<crate::pages::Pages>().web.running();
+    let pane = pane.read(cx);
+    let Some(state) = pane.state() else {
+        return json!({ "page": null, "helper": running });
+    };
+    let (shown, full) = althar_web_view::bar_address(Some(&state));
+    json!({
+        "page": {
+            "url": full,
+            "shown": shown,
+            "title": state.title,
+            "loading": state.loading,
+            "back": state.back,
+            "forward": state.forward,
+            "viewport": state.viewport.as_str(),
+            "line": state.line.as_ref().map(|line| althar_web_view::line_words(line).1),
+            "working": state.working,
+            "frames": pane.page().map_or(0, |page| page.read(cx).frames()),
+        },
+        "helper": running,
+    })
+}
+
+/// `page eval <script>`: runs a script in the page over its DevTools, as the runtime's tools drive a page.
+async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let pane = PAGE
+        .with(|shown| shown.borrow().clone())
+        .ok_or("no page open")?;
+    let devtools = cx
+        .update(|cx| {
+            let id = pane.read(cx).page()?.read(cx).page()?;
+            cx.global::<crate::pages::Pages>().web.devtools(id)
+        })
+        .ok_or("the page isn't open yet")?;
+    let script = script.to_owned();
+    let answer = cx
+        .background_executor()
+        .spawn(async move {
+            devtools.call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true }),
+                WAIT,
+            )
+        })
+        .await?;
+    Ok(json!({ "value": answer["result"]["value"] }))
+}
+
+/// `agent <owner> <call>`: a call of the agents' browser tools on its owner's page, as the runtime sends one on the
+/// control channel (`{"op":"open","url":…}`), answered as the runtime would be.
+async fn agent(owner: &str, call: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let beside = crate::pages::beside().ok_or("no in-page driver in this build")?;
+    let call: Value = serde_json::from_str(call).map_err(|why| why.to_string())?;
+    let owner = Value::String(owner.to_owned());
+    let answer = cx
+        .background_executor()
+        .spawn(async move { beside.call(&owner, &call) })
+        .await?;
+    let mut answer = answer;
+    // A picture is long: the driver says its size, not its bytes.
+    if let Some(picture) = answer.get_mut("picture") {
+        picture["png"] = Value::String(format!(
+            "{} bytes of base64",
+            picture["png"].as_str().map_or(0, str::len)
+        ));
+    }
+    Ok(json!({ "answer": answer }))
+}
+
+/// `page close`: closes the page beside the conversation.
+fn page_close(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
+    if let Some(pane) = PAGE.with(|shown| shown.borrow_mut().take())
+        && let Some(beside) = crate::pages::beside()
+    {
+        beside.close(&cx.update(|cx| pane.read(cx).owner().to_owned()));
+    }
+    if let Some(thread) = cx.update(|cx| view.read(cx).shown_thread()) {
+        thread.update(cx, |thread, cx| thread.set_beside(None, cx));
+    }
+    Ok(cx.update(page_state))
 }
 
 fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {

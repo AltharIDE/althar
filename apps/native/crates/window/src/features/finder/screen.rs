@@ -1,0 +1,146 @@
+//! The finder over the window (the renderer's `FinderView` under its model): opened on ⌘K, it finds a project, a task, a
+//! setting or a command as the person types, and Enter goes there. Drawn by `view::finder`; what Enter opens is the
+//! window's to do.
+
+use std::rc::Rc;
+
+use gpui_kit::{App, Context, Entity, IntoElement, Render, Subscription, Task, Window};
+use jiff::Timestamp;
+
+use super::entries::Borrowed;
+use super::finder::{FinderModel, FinderOpen, Opens};
+use super::view::{FinderIntent, FinderShown, On, finder};
+use crate::navigation::{At, Place};
+use crate::shared::composer::drafts::Drafts;
+use crate::state::Saved;
+use crate::views::Goes;
+use crate::views::live::{Live, scope};
+
+pub struct FinderOverlay {
+    workspace: String,
+    model: FinderModel,
+    goes: Goes,
+    _telling: Task<()>,
+    _observing: Subscription,
+}
+
+impl FinderOverlay {
+    /// The box, open over the window where the person is (`at`).
+    pub fn new(
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        at: &Place,
+        cx: &mut Context<FinderOverlay>,
+    ) -> FinderOverlay {
+        let workspace = live.read(cx).workspace().clone();
+        let (scope, telling) = scope(&workspace, cx);
+        let open = FinderOpen {
+            project_id: at.project_id().map(str::to_owned),
+            thread: match &at.at {
+                At::Thread { thread_id } => Some(thread_id.clone()),
+                _ => None,
+            },
+            placing: false,
+            remote: false,
+            https_answers: false,
+            dictation: false,
+            // The settings' sections and the window's keys, once Settings and the window's shortcuts are ported.
+            borrowed: Borrowed::default(),
+            now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
+            drafts: Drafts::new(&saved, &scope),
+        };
+        FinderOverlay {
+            workspace: workspace.id.clone(),
+            model: FinderModel::new(workspace, &saved, open, &scope),
+            goes,
+            _telling: telling,
+            _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
+                if !this.model.closed() {
+                    this.model.refresh();
+                    cx.notify();
+                }
+            }),
+        }
+    }
+
+    pub fn closed(&self) -> bool {
+        self.model.closed()
+    }
+
+    /// Opens it again, or closes it where it is open: ⌘K pressed.
+    pub fn toggle(&mut self, cx: &mut Context<FinderOverlay>) {
+        if self.model.closed() {
+            self.model.reopen();
+        } else {
+            self.model.close();
+        }
+        cx.notify();
+    }
+
+    /// What Enter opened, done as the window does it.
+    fn go(&mut self, cx: &mut Context<FinderOverlay>) {
+        for opens in self.model.take_opens() {
+            let place = match opens {
+                Opens::Home => Place::home(),
+                Opens::Task { thread_id, .. } | Opens::PlaceTask { thread_id } => {
+                    Place::thread(thread_id)
+                }
+                Opens::Project { project_id, .. } | Opens::PlaceCoordinator { project_id } => {
+                    Place::project(project_id)
+                }
+                Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
+                // A link, what is copied, a file in the editor, a new project, usage and dictation are the shell's and
+                // the window's chrome's to do, once they are ported.
+                Opens::External { .. }
+                | Opens::Copy { .. }
+                | Opens::File { .. }
+                | Opens::NewProject { .. }
+                | Opens::Usage
+                | Opens::Dictate => continue,
+            };
+            self.goes.go(place.in_workspace(self.workspace.clone()), cx);
+        }
+    }
+
+    fn asked(&mut self, intent: FinderIntent, cx: &mut Context<FinderOverlay>) {
+        let model = &self.model;
+        match intent {
+            FinderIntent::Typed(text) => model.type_text(&text),
+            FinderIntent::Move(by) => model.move_by(by),
+            FinderIntent::First => model.first(),
+            FinderIntent::Last => model.last(),
+            FinderIntent::Enter => model.enter(),
+            FinderIntent::Pick(index) => model.pick(index),
+            FinderIntent::Hover(index) => model.hover(index),
+            FinderIntent::Close => model.close(),
+            FinderIntent::Escape => model.escape(),
+            FinderIntent::Backspace { empty } => model.backspace(empty),
+            FinderIntent::Left { empty } => model.left(empty),
+            FinderIntent::Tab => model.tab(),
+            FinderIntent::Right { at_end } => model.right(at_end),
+            FinderIntent::Actions => model.actions(),
+            FinderIntent::ReadAgain => model.read_again(),
+            FinderIntent::RankAgain => model.rank_again(),
+            FinderIntent::RetryNotice => model.retry_notice(),
+            FinderIntent::DismissNotice => model.dismiss_notice(),
+        }
+        self.go(cx);
+        cx.notify();
+    }
+}
+
+impl Render for FinderOverlay {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<FinderOverlay>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        let on: On = Rc::new(move |intent: FinderIntent, _: &mut Window, cx: &mut App| {
+            let _ = me.update(cx, |this, cx| this.asked(intent, cx));
+        });
+        finder(
+            &FinderShown {
+                shown: &self.model.shown(),
+            },
+            on,
+        )
+    }
+}

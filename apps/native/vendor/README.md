@@ -122,7 +122,7 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    `kCTFontVariationAttribute`), not the nearest named instance. Unverified on a Mac but by CI's build and tests.
 18. **DirectWrite sets letter-spacing** (`gpui_platform_windows`). The crate didn't build against patch 1's `Font`;
    now its letter-spacing is part of the font's identity and added to every cluster's advance, as on Linux. Variable
-   weights at their exact `wght` aren't drawn yet: they need axis values on the text format and its layout's runs.
+   weights at their exact `wght` come with patch 27.
 19. **An editor's description and read-only** (`gpui`, `gpui-base`). Elements gain `aria_readonly`, AccessKit's
    read-only flag; `InputAccessibility` gains a description (read after the editor's name, role and value) and
    read-only, which an editor made read-only exposes anyway. The composer needs both.
@@ -133,9 +133,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    gains `set_mouse_passthrough`, `set_focusable`, `set_shadow` and `set_visible`, nothing where a platform can't,
    and `Window` calls them: on macOS `setIgnoresMouseEvents:`, `canBecomeKeyWindow` answering an ivar the window holds,
    `setHasShadow:`, `orderOut:` and `orderFront:`; on Windows `WS_EX_NOACTIVATE`, `SW_HIDE` and `SW_SHOWNOACTIVATE`
-   (letting the pointer through waits for a layered window's drawing through DirectComposition to be confirmed). The
-   edge's island round a Mac's notch needs them ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's
-   sheet kept hidden between clicks.
+   (letting the pointer through and the shadow come with patch 29). The edge's island round a Mac's notch needs them
+   ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's sheet kept hidden between clicks.
 22. **DirectWrite groups the app's fonts by their typographic families** (`gpui_platform_windows`). The kit's fonts
    are one face per weight, each `Inter Variable` with the subfamily `450` and so on; DirectWrite's default
    weight-stretch-style model made each a family of its own (`Inter Variable 450`), so a lookup of `Inter Variable`
@@ -154,26 +153,56 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    slash or a closing bracket with the word before the space; Chromium asks nothing of what follows a space
    (`line_break_opportunities`), so a word that starts with one moves down whole, and `overflow-wrap: anywhere`
    breaks inside it only where it is too wide alone.
-26. **A line kept for a test says how it was turned** (`gpui`, `test-support` only). A line painted under patch 16's
+26. **DirectWrite matches the app's own fonts by their families itself** (`gpui_platform_windows`). Patch 22 wasn't
+   enough: a font is found with `IDWriteFontSet::GetMatchingFonts`, which knows a family by its weight-stretch-style
+   name whichever model its collection was made with, so `Inter Variable` still matched nothing and Segoe UI was
+   drawn (its ascent, 2210/2048, where Inter's is 1984/2048; a line 105.8 px wide where Chromium's is 113.78). The
+   app's fonts are now matched in the text system, by every family name their name tables give them (typographic,
+   weight-stretch-style and Win32), the nearest in style and then in weight as CSS orders them. Each is laid out
+   from a collection of its own (`AddFontFaceReference`, `CreateFontCollectionFromFontSet`), under the name, weight,
+   style and stretch it has there, so a layout is handed that face and simulates nothing; and a face the renderer
+   is handed as another object is known for the font it equals (`IDWriteFontFace5::Equals`).
+27. **DirectWrite draws a font variable on `wght` at the weight asked for** (`gpui_platform_windows`). A family
+   lists a variable font's named instances, so a weight between two was drawn at the nearer: Bahnschrift at 450 as
+   at 400. The font's resource makes a reference at any value of its axes
+   (`IDWriteFontResource::CreateFontFaceReference`), and the face is laid out from a collection of that one
+   reference, by patch 26's route, so the layout hands back the same instance; one of the app's own fonts that
+   varies in weight answers for every weight of its axis. The kit's `tests/directwrite.rs` holds both patches on
+   Windows: the kit's fonts by their own metrics, each weight wider than the one before, and one of Windows' own
+   variable fonts wider at each of seven weights, of which its family names three (every one installed is measured
+   and said; Bahnschrift's letters are as wide at 400, 600 and 700, so it proves nothing either way).
+28. **DirectWrite kerns a font given features** (`gpui_platform_windows`). A range of a layout given a typography is
+   shaped with that typography's features alone, and the one made for every font named `liga`, `clig` and `calt`
+   but not `kern`: once patch 26 drew Inter, every pair was set unkerned, "Reads ana's branch" 115.09 px wide where
+   Chromium's is 113.78 (HarfBuzz without `kern` is as much wider). Kerning is among the defaults given back, off
+   only where a font's features turn it off.
+29. **Windows lets the pointer through a window, and turns its shadow off** (`gpui_platform_windows`). Patch 21 left
+   both as nothing there. `set_mouse_passthrough` is `WS_EX_LAYERED | WS_EX_TRANSPARENT`, as Electron's
+   `setIgnoreMouseEvents`: a window drawn through DirectComposition has no redirection bitmap for the layering to
+   hide, so it draws as before (one drawn without it is given its whole opacity as a layered window). `set_shadow`
+   is the window manager's drawing of the non-client area (`DWMWA_NCRENDERING_POLICY`), off or left to the window's
+   style. The kit's `tests/panel.rs` asks the system on a real desktop: the window under a point, the screen's pixel
+   after the window changed colour, and the window manager's own attribute.
+30. **A line kept for a test says how it was turned** (`gpui`, `test-support` only). A line painted under patch 16's
    quarter turn is kept with its box turned, and nothing said so: what read its baseline, ascent and descent took
    them down from the box's top, as on a line set across, and a rail's name down the board was read 16 px tall and
    as wide as its line. `PaintedText::turns` is the quarter turns clockwise it was painted under, so the gallery
    reads a vertical line's glyphs leftwards from its box's right.
-27. **A line kept for a test is boxed in LayoutUnits** (`gpui`, `test-support` only). The kept line's box ran from
+31. **A line kept for a test is boxed in LayoutUnits** (`gpui`, `test-support` only). The kept line's box ran from
    its first glyph's start to its last's end as floats, so words that are a whole row were a hair narrower than
    layout has them and than Chromium's range box: its left is rounded down to a 64th of a device pixel and its
    right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
-28. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
+32. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
    which the kit gives a link from its `href`, as a browser's link says where it goes.
 
 ### What the patches don't do yet
 
-- **DirectWrite draws variable weights at named instances**: patch 18 sets letter-spacing, but exact `wght` needs
-  axis values on the text format and its layout's runs. DirectWrite also measures the kit's test lines narrower than
-  Chromium (105.8 against 113.78 px), and the cause isn't found yet.
+- **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
+  `wdth`, `slnt`) stay at the matched instance's.
 - **CoreText is checked by CI alone**: patch 17 is built and tested on macOS runners, not by eye on a Mac.
-- **Letting the pointer through a window on Windows** waits for a layered window's drawing through DirectComposition
-  to be confirmed, and Windows draws no window shadow switch yet (patch 21).
+- **A Windows window's shadow goes with its frame**: patch 29 turns off the window manager's drawing of the whole
+  non-client area, so the frame's border and Windows 11's rounded corners go with the shadow. A window drawn without
+  DirectComposition (`GPUI_DISABLE_DIRECT_COMPOSITION`) that lets the pointer through is unconfirmed.
 - `line-height: normal` is the first font's: Chromium makes a line as tall as the tallest of the fonts it used, a
   fallback's too.
 - Layout and snapping follow a Chromium that zooms by the device scale, as on a real display: in device pixels.
