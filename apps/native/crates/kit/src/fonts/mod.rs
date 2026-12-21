@@ -11,17 +11,73 @@ use std::borrow::Cow;
 use althar_tokens as tokens;
 use gpui_kit::{App, FontFallbacks, FontFeatures, SharedString};
 
-/// Loads every file into the app's text system. Fonts are only read; they cost their bytes, which the binary holds.
+/// Loads every file into the app's text system, and into its SVG renderer, which sets a document's `<text>` from
+/// fonts of its own and otherwise knows only the system's: there a family the kit names is found at the weight
+/// asked (by the hundred, which is all usvg reads of a `font-weight`), and a name the system has no font by is
+/// what Chromium draws for it (`SUBSTITUTES`). Fonts are only read; they cost their bytes, which the binary holds.
 pub fn load(cx: &mut App) {
-    let fonts = files::FILES
+    let fonts: Vec<Cow<'static, [u8]>> = files::FILES
         .iter()
         .map(|(_, _, bytes)| Cow::Borrowed(*bytes))
         .collect();
+    let documents = cx.svg_renderer();
+    documents.add_fonts(fonts.clone());
+    for (names, families) in SUBSTITUTES {
+        for name in *names {
+            documents.alias_font_family(name, families.iter().copied());
+        }
+    }
     // The files are the kit's own, checked when they are made: one that fails to load is a broken build.
     cx.text_system()
         .add_fonts(fonts)
         .expect("the kit's fonts load");
 }
+
+/// What a document's `<text>` is set in where it asks for a generic family, or for a name the system has no font
+/// by: the first of these families that is there, as Chromium on Linux finds one. Chromium reads `sans-serif` as
+/// Arial, `serif` as Times New Roman, which is also what it sets a list in where it finds none of its families,
+/// and `monospace` as fontconfig's; and fontconfig gives for a font that isn't installed the one cut to its
+/// measures: Liberation's, then Google's (Arimo, Tinos, Cousine), then DejaVu's. The page's own fonts don't come
+/// into it for an `<img>`, so `system-ui` is the system's Inter where it has one, and only then the kit's;
+/// `ui-monospace` it doesn't know, so that is left a name no font has.
+const SUBSTITUTES: &[(&[&str], &[&str])] = &[
+    (
+        &["sans-serif", "Arial", "Helvetica"],
+        &[
+            "Arial",
+            "Liberation Sans",
+            "Arimo",
+            "Helvetica",
+            "DejaVu Sans",
+        ],
+    ),
+    (
+        &["serif", "Times New Roman", "Times"],
+        &[
+            "Times New Roman",
+            "Liberation Serif",
+            "Tinos",
+            "DejaVu Serif",
+        ],
+    ),
+    (
+        &["monospace"],
+        &["DejaVu Sans Mono", "Liberation Mono", "Courier New"],
+    ),
+    (
+        &["Courier New", "Courier"],
+        &[
+            "Courier New",
+            "Liberation Mono",
+            "Cousine",
+            "DejaVu Sans Mono",
+        ],
+    ),
+    (
+        &["system-ui", "ui-sans-serif"],
+        &["Inter", "Inter Variable"],
+    ),
+];
 
 /// One of the kit's font stacks, as a `font-family` token names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,4 +124,178 @@ pub fn root_features() -> FontFeatures {
             .map(|(tag, value)| (tag.to_string(), *value))
             .collect(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{borrow::Cow, path::Path, sync::Arc};
+
+    use gpui_kit::{DevicePixels, SvgRenderer, SvgSize, TestAppContext, TestDispatcher, size};
+
+    use super::{files::FILES, load};
+
+    /// A line of words as a document sets it, in `family` at `weight`.
+    fn line(family: &str, weight: u16) -> String {
+        format!(
+            r#"<svg width="320" height="40" viewBox="0 0 320 40" xmlns="http://www.w3.org/2000/svg"><text x="4" y="28" font-family="{family}" font-size="20" font-weight="{weight}">Refunds re_3Pq 8821 fi</text></svg>"#
+        )
+    }
+
+    /// What `renderer` draws of a document, as its pixels.
+    fn drawn(renderer: &SvgRenderer, svg: &str) -> Vec<u8> {
+        let parsed = renderer.parse_svg(svg.as_bytes()).unwrap();
+        let image = renderer
+            .render_parsed(
+                &parsed,
+                SvgSize::ExactSize(size(DevicePixels(320), DevicePixels(40))),
+            )
+            .unwrap();
+        image.as_bytes(0).unwrap().to_vec()
+    }
+
+    /// Whether anything was drawn.
+    fn inked(pixels: &[u8]) -> bool {
+        pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0)
+    }
+
+    /// Whether the system has a font by this name: a renderer left to it draws the name's words otherwise than it
+    /// draws those of a name no font has.
+    fn installed(system: &SvgRenderer, family: &str) -> bool {
+        let words = drawn(system, &line(family, 400));
+        inked(&words) && words != drawn(system, &line("A Family No Machine Has", 400))
+    }
+
+    /// The SVG renderer has the kit's fonts once they are loaded: a family the kit names is its file at the weight
+    /// asked, which a renderer left to the system's fonts doesn't find.
+    #[test]
+    fn a_document_s_text_finds_the_kit_s_fonts() {
+        let app = TestAppContext::build(TestDispatcher::new(0), None);
+        let kit = app.update(|cx| {
+            load(cx);
+            cx.svg_renderer()
+        });
+        let sans = drawn(&kit, &line("Inter Variable", 400));
+        let mono = drawn(&kit, &line("JetBrains Mono Variable", 400));
+        assert!(inked(&sans) && inked(&mono));
+        // Each is its own family: were neither found, both would be the renderer's last resort.
+        assert_ne!(sans, mono);
+
+        // Each file is found by its family at its weight: drawn as a renderer that has that file alone draws it.
+        // By the hundred only: usvg reads no other `font-weight`, and keeps 400 for one.
+        for (family, weight, bytes) in FILES.iter().filter(|(_, weight, _)| weight % 100 == 0) {
+            let alone = SvgRenderer::new(Arc::new(()));
+            alone.add_fonts(vec![Cow::Borrowed(*bytes)]);
+            assert_eq!(
+                drawn(&kit, &line(family, *weight)),
+                drawn(&alone, &line(family, *weight)),
+                "{family} at {weight}"
+            );
+        }
+        assert_ne!(sans, drawn(&kit, &line("Inter Variable", 600)));
+    }
+
+    /// A name the system has no font by is set in what Chromium sets it in, here as its capture's machine has them
+    /// (in an `<img>`, compared pixel for pixel): the page fixture's own families (fixtures/thread/pages.ts) and
+    /// the generic ones in Liberation's fonts and DejaVu Sans Mono, a list none of whose families is found in
+    /// Liberation Serif, and `system-ui` in the system's Inter. Each holds where the machine has the font and none
+    /// that comes before it; on another it is passed over.
+    #[test]
+    fn a_name_no_font_has_is_what_chromium_sets_it_in() {
+        let app = TestAppContext::build(TestDispatcher::new(0), None);
+        let kit = app.update(|cx| {
+            load(cx);
+            cx.svg_renderer()
+        });
+        let system = SvgRenderer::new(Arc::new(()));
+        for (asked, family, before) in [
+            (
+                "Helvetica, Arial",
+                "Liberation Sans",
+                &["Helvetica", "Arial"][..],
+            ),
+            ("Menlo, monospace", "DejaVu Sans Mono", &["Menlo"]),
+            ("sans-serif", "Liberation Sans", &["Arial"]),
+            ("Sans-Serif", "Liberation Sans", &["Arial"]),
+            ("arial", "Liberation Sans", &["Arial"]),
+            ("monospace", "DejaVu Sans Mono", &[]),
+            ("ui-monospace, monospace", "DejaVu Sans Mono", &[]),
+            ("serif", "Liberation Serif", &["Times New Roman"]),
+            ("Times", "Liberation Serif", &["Times", "Times New Roman"]),
+            ("ui-monospace", "Liberation Serif", &["Times New Roman"]),
+            (
+                "A Family No Machine Has",
+                "Liberation Serif",
+                &["Times New Roman"],
+            ),
+            ("Courier New", "Liberation Mono", &["Courier New"]),
+            ("Courier", "Liberation Mono", &["Courier", "Courier New"]),
+            ("system-ui", "Inter", &[]),
+            ("ui-sans-serif", "Inter", &[]),
+        ] {
+            if !installed(&system, family) || before.iter().any(|name| installed(&system, name)) {
+                continue;
+            }
+            assert_eq!(
+                drawn(&kit, &line(asked, 400)),
+                drawn(&kit, &line(family, 400)),
+                "{asked}"
+            );
+        }
+        // Where the system has no Inter, `system-ui` is the kit's.
+        if !installed(&system, "Inter") {
+            assert_eq!(
+                drawn(&kit, &line("system-ui", 400)),
+                drawn(&kit, &line("Inter Variable", 400))
+            );
+        }
+        // The fixture's two aren't passed over where they are: a machine that keeps them where Debian does has them.
+        for (file, family) in [
+            (
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                "Liberation Sans",
+            ),
+            (
+                "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                "DejaVu Sans Mono",
+            ),
+        ] {
+            if Path::new(file).exists() {
+                assert!(installed(&system, family), "{family}");
+            }
+        }
+    }
+
+    /// What GPUI's renderer makes of a name given families (`alias_font_family`), which [`load`] leans on: a name
+    /// no font has is the first of them that is there, in whatever case it is asked, and a family that is there by
+    /// the name is itself.
+    #[test]
+    fn a_name_given_families_is_the_first_there_unless_a_font_has_the_name() {
+        let renderer = SvgRenderer::new(Arc::new(()));
+        renderer.add_fonts(
+            FILES
+                .iter()
+                .map(|(_, _, bytes)| Cow::Borrowed(*bytes))
+                .collect(),
+        );
+        let sans = drawn(&renderer, &line("Inter Variable", 400));
+        let mono = drawn(&renderer, &line("JetBrains Mono Variable", 400));
+        renderer.alias_font_family(
+            "A Family No Machine Has",
+            [
+                "Another No Machine Has",
+                "Inter Variable",
+                "JetBrains Mono Variable",
+            ],
+        );
+        renderer.alias_font_family("JetBrains Mono Variable", ["Inter Variable"]);
+        assert_eq!(
+            drawn(&renderer, &line("a family no machine has", 400)),
+            sans
+        );
+        assert_eq!(
+            drawn(&renderer, &line("JetBrains Mono Variable", 400)),
+            mono
+        );
+        assert_ne!(sans, mono);
+    }
 }
