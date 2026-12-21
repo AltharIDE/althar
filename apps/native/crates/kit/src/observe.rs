@@ -82,6 +82,19 @@ pub trait Observe: TestSupportExt {
 
 impl<E: TestSupportExt> Observe for E {}
 
+/// Where a loop is in its round, as its keyframes have it, for the motion capture: what its CSS animation sets.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Looped {
+    /// How far it is turned, in degrees (`rotate`).
+    pub rotate: Option<f32>,
+    /// Its own scale (`transform: scale()`), where its keyframes scale it.
+    pub scale: Option<f32>,
+    /// Its own opacity, where its keyframes fade it.
+    pub opacity: Option<f32>,
+    /// Whether it is a pseudo-element on the web (`::after`), whose box the web's capture can't read.
+    pub pseudo: bool,
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -108,21 +121,21 @@ pub trait ObservePart: gpui_kit::Element + Sized {
         }
     }
 
-    /// A part that goes round for as long as it's shown (`animation: … infinite`), turned `rotate` degrees where it
-    /// turns: the motion capture samples it, and doesn't wait for it to settle.
-    fn looping_part(self, name: &'static str, rotate: Option<f32>) -> NamedPart<Self> {
+    /// A part that goes round for as long as it's shown (`animation: … infinite`), as it is now ([`Looped`]): the
+    /// motion capture samples it, and doesn't wait for it to settle.
+    fn looping_part(self, name: &'static str, looped: Looped) -> NamedPart<Self> {
         #[cfg(feature = "test-support")]
         {
             recording::Observed {
                 inner: self,
                 part: Some(name),
-                looping: Some(rotate),
+                looping: Some(looped),
                 said: None,
             }
         }
         #[cfg(not(feature = "test-support"))]
         {
-            let _ = (name, rotate);
+            let _ = (name, looped);
             self
         }
     }
@@ -173,10 +186,9 @@ mod recording {
         pub name: &'static str,
         /// Its box as drawn, moved and scaled, in the window's logical pixels: before it is turned.
         pub bounds: Bounds<Pixels>,
-        /// Whether it loops for ever (`ObservePart::looping_part`), so nothing waits for it to settle.
-        pub looping: bool,
-        /// How far it is turned, in degrees, where it turns.
-        pub rotate: Option<f32>,
+        /// Where it loops for ever (`ObservePart::looping_part`), where it is in its round; nothing waits for it to
+        /// settle.
+        pub looped: Option<super::Looped>,
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
@@ -312,8 +324,8 @@ mod recording {
         pub(super) inner: E,
         /// Its name, where it is a part named for the motion capture rather than one with a role.
         pub(super) part: Option<&'static str>,
-        /// Where it loops for ever, how far it is turned, in degrees, where it turns.
-        pub(super) looping: Option<Option<f32>>,
+        /// Where it loops for ever, where it is in its round.
+        pub(super) looping: Option<super::Looped>,
         /// What the CSS engine said of it.
         pub(super) said: Option<super::Said>,
     }
@@ -368,8 +380,7 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         bounds: drawn,
-                        looping: self.looping.is_some(),
-                        rotate: self.looping.flatten(),
+                        looped: self.looping,
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,

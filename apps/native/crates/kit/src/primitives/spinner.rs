@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt, Live},
-    observe::{Observe, ObservePart},
+    observe::{Looped, Observe, ObservePart},
     primitives::{
         VisuallyHidden,
         looping::looping,
@@ -162,7 +162,13 @@ impl RenderOnce for Spinner {
                 )
                 .size_full(),
             )
-            .looping_part("spin", Some(turn * 360.));
+            .looping_part(
+                "spin",
+                Looped {
+                    rotate: Some(turn * 360.),
+                    ..Looped::default()
+                },
+            );
         let Some(label) = self.props.label else {
             return spin.into_any_element();
         };
