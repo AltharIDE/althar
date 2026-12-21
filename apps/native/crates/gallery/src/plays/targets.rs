@@ -470,10 +470,10 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             // The innermost: of those holding the same lines, the last, which is inside the others.
             .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
             .is_some_and(|(at, element)| {
-                owned[at]
-                    && block
-                        .text
-                        .contains(super::script::collapse(&element.text).trim())
+                // Its own words, or one of the lines they are set in.
+                let own = super::script::collapse(&element.text);
+                let line = super::script::collapse(&block.text);
+                owned[at] && (line.contains(own.trim()) || own.contains(line.trim()))
             })
     };
     for block in page
