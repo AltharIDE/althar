@@ -69,14 +69,20 @@ pub struct IslandProps {
     pub default_open: bool,
 }
 
+/// What brings Althar's window forward.
+type OpenApp = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What opens or closes it.
+type SetOpen = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 /// Althar round the notch.
 #[derive(IntoElement)]
 pub struct Island {
     id: ElementId,
     props: IslandProps,
     sheet: Option<AnyElement>,
-    on_open_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
-    on_open_app: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_open_change: Option<SetOpen>,
+    on_open_app: Option<OpenApp>,
     style: StyleRefinement,
 }
 
@@ -135,7 +141,7 @@ impl RenderOnce for Island {
         });
         let open = props.open.unwrap_or(kept.read(cx).open);
         let controlled = props.open.is_some();
-        let set: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+        let set: SetOpen = {
             let kept = kept.clone();
             let on = self.on_open_change.clone();
             Rc::new(move |next, window, cx| {
@@ -298,5 +304,40 @@ impl RenderOnce for Island {
                             }),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{IntoElement, Role};
+
+    use super::{Island, IslandProps, NotchSize};
+    use crate::harness::{app, nodes, open};
+
+    #[test]
+    fn says_one_call_needs_you_in_the_island_with_its_mark_only_a_picture_where_nothing_opens_the_app()
+     {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Island::new(
+                "island",
+                IslandProps {
+                    notch: NotchSize {
+                        width: 190.,
+                        height: 32.,
+                    },
+                    waiting: 1,
+                    ..IslandProps::default()
+                },
+            )
+            .into_any_element()
+        });
+        let names: Vec<String> = nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .map(|node| node.node.label().unwrap_or_default().to_owned())
+            .collect();
+        assert!(names.iter().any(|name| name == "1 needs you"));
+        assert!(!names.iter().any(|name| name == "Open Althar"));
     }
 }

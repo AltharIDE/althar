@@ -13,11 +13,9 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    aria::{Aria, AriaExt as _},
-    css::{El, Module, State, el},
+    css::{El, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::BoardLane},
-    observe::Observe as _,
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, LiveDot, Menu, MenuRadioGroup,
         MenuRadioItem, Placement, Pressable, Provide, provided,
@@ -135,8 +133,11 @@ fn chose(folds: &BoardFolds, lane: BoardLane, collapse: bool) -> BoardFolds {
 /// What the board tells its lanes: which are rails, and how to fold one.
 struct Folding {
     rails: Vec<BoardLane>,
-    fold: Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)>,
+    fold: Fold,
 }
+
+/// What folds a lane, or opens it.
+type Fold = Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)>;
 
 /// What the board keeps: its folds where its caller doesn't keep them, and its width as last measured.
 struct Kept {
@@ -219,7 +220,7 @@ impl RenderOnce for Board {
         };
         let rails = rails_of(&self.lanes, &folds, width, self.narrowest);
         let controlled = self.folds.is_some();
-        let fold: Rc<dyn Fn(BoardLane, bool, &mut Window, &mut App)> = {
+        let fold: Fold = {
             let (kept, folds, on) = (kept.clone(), folds.clone(), self.on_folds_change.clone());
             Rc::new(move |lane, collapse, window, cx| {
                 let next = chose(&folds, lane, collapse);
@@ -692,41 +693,738 @@ pub fn board_divider(label: El, end: Option<AnyElement>, whole: bool) -> El {
 
 #[cfg(test)]
 mod tests {
-    use althar_kit::foundations::vocabulary::BoardLane;
+    use std::{cell::Cell, cell::RefCell, rc::Rc};
 
-    use super::{BoardFolds, LaneCount, RAIL, rails_of};
+    use althar_kit::foundations::{IconName, vocabulary::BoardLane};
+    use gpui_kit::{
+        AnyElement, IntoElement, ParentElement as _, Role, SharedString, Styled as _,
+        VisualTestContext, div, px,
+    };
 
-    fn lanes(counts: [u32; 4]) -> Vec<LaneCount> {
-        [
-            BoardLane::Next,
-            BoardLane::Running,
-            BoardLane::Yours,
-            BoardLane::Settled,
-        ]
-        .into_iter()
-        .zip(counts)
-        .map(|(lane, count)| LaneCount {
-            lane,
-            count,
-            filled: None,
+    use super::{
+        Board, BoardColumn, BoardFolds, LaneChoice, LaneCount, LaneOrder, LaneShelf, RAIL,
+        board_divider, rails_of,
+    };
+    use crate::harness::{app, click, frame, nodes, open};
+
+    const ALL: [BoardLane; 4] = [
+        BoardLane::Next,
+        BoardLane::Running,
+        BoardLane::Yours,
+        BoardLane::Settled,
+    ];
+
+    /// Up next 2, Running 3, Needs you 1, Settled 40: an afternoon's board.
+    fn lanes(overrides: &[(BoardLane, u32)]) -> Vec<LaneCount> {
+        ALL.into_iter()
+            .map(|lane| LaneCount {
+                lane,
+                count: overrides
+                    .iter()
+                    .find(|(one, _)| *one == lane)
+                    .map(|(_, count)| *count)
+                    .unwrap_or(match lane {
+                        BoardLane::Next => 2,
+                        BoardLane::Running => 3,
+                        BoardLane::Yours => 1,
+                        BoardLane::Settled => 40,
+                    }),
+                filled: None,
+            })
+            .collect()
+    }
+
+    fn sorted(mut rails: Vec<BoardLane>) -> Vec<BoardLane> {
+        rails.sort_by_key(|lane| lane.as_str());
+        rails
+    }
+
+    fn folds(collapsed: &[BoardLane], opened: &[BoardLane]) -> BoardFolds {
+        BoardFolds {
+            collapsed: collapsed.to_vec(),
+            opened: opened.to_vec(),
+        }
+    }
+
+    // --- which lanes the board collapses ---
+
+    #[test]
+    fn collapses_nothing_by_itself_where_the_four_lanes_fit() {
+        assert!(rails_of(&lanes(&[]), &BoardFolds::default(), 4. * 260., 260.).is_empty());
+    }
+
+    #[test]
+    fn collapses_settled_first_then_up_next_as_the_board_narrows() {
+        let none = BoardFolds::default();
+        assert_eq!(
+            sorted(rails_of(&lanes(&[]), &none, 1008., 260.)),
+            [BoardLane::Settled]
+        );
+        assert_eq!(
+            sorted(rails_of(&lanes(&[]), &none, 2. * 260. + 2. * RAIL, 260.)),
+            sorted(vec![BoardLane::Next, BoardLane::Settled])
+        );
+    }
+
+    #[test]
+    fn collapses_an_empty_lane_before_any_other() {
+        let rails = rails_of(
+            &lanes(&[(BoardLane::Running, 0)]),
+            &BoardFolds::default(),
+            1008.,
+            260.,
+        );
+        assert_eq!(rails, [BoardLane::Running]);
+    }
+
+    #[test]
+    fn counts_settled_with_only_what_was_kept_for_later_as_filled_not_empty() {
+        let kept: Vec<LaneCount> = lanes(&[(BoardLane::Running, 0), (BoardLane::Settled, 0)])
+            .into_iter()
+            .map(|one| match one.lane {
+                BoardLane::Settled => LaneCount {
+                    filled: Some(true),
+                    ..one
+                },
+                _ => one,
+            })
+            .collect();
+        assert_eq!(
+            rails_of(&kept, &BoardFolds::default(), 1008., 260.),
+            [BoardLane::Running]
+        );
+    }
+
+    #[test]
+    fn never_collapses_needs_you_while_something_waits_in_it_and_lets_the_board_scroll_instead() {
+        assert_eq!(
+            sorted(rails_of(&lanes(&[]), &BoardFolds::default(), 200., 260.)),
+            sorted(vec![
+                BoardLane::Next,
+                BoardLane::Running,
+                BoardLane::Settled
+            ])
+        );
+        assert!(
+            !rails_of(
+                &lanes(&[]),
+                &folds(&[BoardLane::Yours], &[]),
+                4. * 260.,
+                260.
+            )
+            .contains(&BoardLane::Yours)
+        );
+    }
+
+    #[test]
+    fn collapses_needs_you_empty_like_any_lane() {
+        let empty = lanes(&[(BoardLane::Yours, 0)]);
+        assert_eq!(
+            sorted(rails_of(&empty, &BoardFolds::default(), 1008., 260.)),
+            [BoardLane::Yours]
+        );
+        assert!(
+            rails_of(&empty, &folds(&[BoardLane::Yours], &[]), 0., 260.)
+                .contains(&BoardLane::Yours)
+        );
+    }
+
+    #[test]
+    fn keeps_what_the_person_collapsed_collapsed_and_counts_its_rail_toward_the_fit() {
+        let next = folds(&[BoardLane::Next], &[]);
+        assert_eq!(
+            sorted(rails_of(&lanes(&[]), &next, 4. * 260., 260.)),
+            [BoardLane::Next]
+        );
+        // Up next's rail leaves room for the other three.
+        assert_eq!(
+            sorted(rails_of(&lanes(&[]), &next, 3. * 260. + RAIL, 260.)),
+            [BoardLane::Next]
+        );
+    }
+
+    #[test]
+    fn leaves_a_lane_the_person_opened_open_and_collapses_the_next_in_line_instead() {
+        assert_eq!(
+            sorted(rails_of(
+                &lanes(&[]),
+                &folds(&[], &[BoardLane::Settled]),
+                1008.,
+                260.
+            )),
+            [BoardLane::Next]
+        );
+    }
+
+    #[test]
+    fn collapses_nothing_by_itself_before_the_board_is_measured() {
+        assert!(rails_of(&lanes(&[]), &BoardFolds::default(), 0., 260.).is_empty());
+    }
+
+    #[test]
+    fn narrows_lanes_to_the_narrowest_the_board_is_given_as_beside_the_conversation() {
+        assert_eq!(
+            sorted(rails_of(&lanes(&[]), &BoardFolds::default(), 464., 186.)),
+            sorted(vec![BoardLane::Next, BoardLane::Settled])
+        );
+    }
+
+    // --- a board that measures itself ---
+
+    /// A button's name, whatever else it is.
+    fn named(
+        role: Role,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> Option<althar_kit::observe::Node> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+    }
+
+    fn has(role: Role, name: &str, cx: &mut VisualTestContext) -> bool {
+        named(role, name, cx).is_some()
+    }
+
+    fn press(role: Role, name: &str, cx: &mut VisualTestContext) {
+        let at = named(role, name, cx)
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+            .bounds
+            .center();
+        click(at, cx);
+    }
+
+    /// The lines of text the window paints.
+    fn texts(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
         })
-        .collect()
+    }
+
+    /// The window's board, drawn `width` px wide, with a lane for each of `specs`, as the web tests set its
+    /// `clientWidth`. `kids` makes a lane's cards.
+    fn board_of(
+        width: &Rc<Cell<f32>>,
+        specs: &[(BoardLane, u32)],
+        on_folds: Option<Rc<RefCell<Vec<BoardFolds>>>>,
+        kids: &dyn Fn(BoardLane) -> Vec<AnyElement>,
+    ) -> AnyElement {
+        let counted = specs
+            .iter()
+            .map(|(lane, count)| LaneCount {
+                lane: *lane,
+                count: *count,
+                filled: None,
+            })
+            .collect();
+        let columns = specs.iter().map(|(lane, count)| {
+            BoardColumn::new(format!("lane-{}", lane.as_str()), *lane, *count)
+                .children(kids(*lane))
+                .into_any_element()
+        });
+        let mut board = Board::new("board", "Kestrel’s work", counted, columns);
+        if let Some(log) = on_folds {
+            board = board.on_folds_change(move |folds, _, _| log.borrow_mut().push(folds.clone()));
+        }
+        div().w(px(width.get())).child(board).into_any_element()
+    }
+
+    const FOUR: [(BoardLane, u32); 4] = [
+        (BoardLane::Next, 2),
+        (BoardLane::Running, 3),
+        (BoardLane::Yours, 1),
+        (BoardLane::Settled, 40),
+    ];
+
+    /// Draws the frames a change of width takes: the board measures as it is drawn and makes its rails from the next.
+    fn settle(cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            frame(cx);
+        }
+    }
+
+    #[test]
+    fn collapses_settled_to_a_rail_where_four_lanes_dont_fit_and_opens_it_again_when_the_window_widens()
+     {
+        let width = Rc::new(Cell::new(1008.));
+        let mut app = app();
+        let w = width.clone();
+        let cx = open(&mut app, move |_, _| board_of(&w, &FOUR, None, &|_| vec![]));
+        settle(cx);
+        assert!(has(Role::Button, "Expand Settled, 40", cx));
+        // The web also reads the board's `grid-template-columns` here; a style isn't a node, so it isn't read.
+        width.set(1600.);
+        settle(cx);
+        assert!(!has(Role::Button, "Expand Settled, 40", cx));
+    }
+
+    // Skipped: "is drawn again as it widens or narrows only where that changes which lanes are rails" counts React
+    // `Profiler` renders, which GPUI has no counterpart of; its two outcomes (Settled stays a rail through 1000, 960,
+    // 1020 and 900, and opens at 1600) are in the next case.
+    #[test]
+    fn is_drawn_again_as_it_widens_or_narrows_only_where_that_changes_which_lanes_are_rails() {
+        let width = Rc::new(Cell::new(1008.));
+        let mut app = app();
+        let w = width.clone();
+        let cx = open(&mut app, move |_, _| board_of(&w, &FOUR, None, &|_| vec![]));
+        settle(cx);
+        for each in [1000., 960., 1020., 900.] {
+            width.set(each);
+            settle(cx);
+            assert!(has(Role::Button, "Expand Settled, 40", cx));
+        }
+        width.set(1600.);
+        settle(cx);
+        assert!(!has(Role::Button, "Expand Settled, 40", cx));
+    }
+
+    #[test]
+    fn lays_out_lanes_that_came_since_by_the_width_it_measured_last_not_the_one_it_was_drawn_at() {
+        let width = Rc::new(Cell::new(1100.));
+        let settled = Rc::new(Cell::new(false));
+        let mut app = app();
+        let (w, s) = (width.clone(), settled.clone());
+        let cx = open(&mut app, move |_, _| {
+            let specs: Vec<_> = FOUR
+                .into_iter()
+                .filter(|(lane, _)| s.get() || *lane != BoardLane::Settled)
+                .collect();
+            board_of(&w, &specs, None, &|_| vec![])
+        });
+        settle(cx);
+        // Three lanes fit 1030 as they fit 1100.
+        width.set(1030.);
+        settle(cx);
+        // Four don't: Settled comes as a rail, as 1030 says.
+        settled.set(true);
+        settle(cx);
+        assert!(has(Role::Button, "Expand Settled, 40", cx));
+    }
+
+    #[test]
+    fn keeps_settled_open_once_the_person_opens_it_from_its_rail_and_collapses_up_next_instead() {
+        let width = Rc::new(Cell::new(1008.));
+        let log: Rc<RefCell<Vec<BoardFolds>>> = Rc::default();
+        let mut app = app();
+        let (w, l) = (width.clone(), log.clone());
+        let cx = open(&mut app, move |_, _| {
+            board_of(&w, &FOUR, Some(l.clone()), &|_| vec![])
+        });
+        settle(cx);
+        press(Role::Button, "Expand Settled, 40", cx);
+        settle(cx);
+        assert_eq!(
+            log.borrow().last(),
+            Some(&folds(&[], &[BoardLane::Settled]))
+        );
+        assert!(has(Role::Button, "Expand Up next, 2", cx));
+        // Skipped: the web gives the focus to "Collapse Settled"; moving the focus to the fold that took a lane's
+        // place is owed (see the module's note).
+        assert!(has(Role::Button, "Collapse Settled", cx));
+    }
+
+    /// 600 px: Up next and Running open, an empty Needs you and Settled as rails, until something waits on the person.
+    fn afternoon(width: &Rc<Cell<f32>>, waiting: u32) -> AnyElement {
+        let specs = [
+            (BoardLane::Next, 2),
+            (BoardLane::Running, 3),
+            (BoardLane::Yours, waiting),
+            (BoardLane::Settled, 40),
+        ];
+        board_of(width, &specs, None, &|lane| match lane {
+            BoardLane::Next => vec![div().child("Add a retry to checkout").into_any_element()],
+            BoardLane::Yours if waiting > 0 => vec![div().child("Ship it").into_any_element()],
+            _ => vec![],
+        })
+    }
+
+    // Skipped, as far as the focus goes: "gives the focus to the rail of a lane it collapses from under it, when
+    // something arrives in Needs you" is ported to the rails it makes; moving the focus is owed (the module's note).
+    #[test]
+    fn gives_the_focus_to_the_rail_of_a_lane_it_collapses_from_under_it_when_something_arrives_in_needs_you()
+     {
+        let width = Rc::new(Cell::new(600.));
+        let waiting = Rc::new(Cell::new(0u32));
+        let mut app = app();
+        let (w, n) = (width.clone(), waiting.clone());
+        let cx = open(&mut app, move |_, _| afternoon(&w, n.get()));
+        settle(cx);
+        assert!(has(Role::Button, "Collapse Up next", cx));
+        assert!(has(Role::Button, "Expand Needs you, 0", cx));
+        waiting.set(1);
+        settle(cx);
+        assert!(has(Role::Button, "Expand Up next, 2", cx));
+    }
+
+    // Skipped, as far as the focus goes: the head's own focus when Needs you's rail opens by itself is owed too.
+    #[test]
+    fn gives_the_focus_to_needs_yous_head_when_its_rail_opens_by_itself_under_it() {
+        let width = Rc::new(Cell::new(600.));
+        let waiting = Rc::new(Cell::new(0u32));
+        let mut app = app();
+        let (w, n) = (width.clone(), waiting.clone());
+        let cx = open(&mut app, move |_, _| afternoon(&w, n.get()));
+        settle(cx);
+        assert!(has(Role::Button, "Expand Needs you, 0", cx));
+        waiting.set(1);
+        settle(cx);
+        assert!(!has(Role::Button, "Expand Needs you, 0", cx));
+        let stays = &althar_words::words().kit.board.board.stays;
+        assert!(has(Role::Button, stays, cx));
+    }
+
+    // Skipped: "leaves the focus alone where it was elsewhere, or had left the lane before it collapsed" is only
+    // about where the focus ends, which the native board doesn't move yet (the module's note).
+
+    // Skipped: "reads nothing of the page drawn again with it as it was, and moves its cards once it changes" spies
+    // on `querySelectorAll('[data-move]')`; the native board doesn't draw its cards' moves (ListMotion).
+
+    // --- a lane holding two things ---
+
+    fn settled_shelves(
+        value: &str,
+        counts: (u32, u32),
+        on_change: impl Fn(SharedString) + 'static,
+    ) -> LaneChoice<LaneShelf> {
+        LaneChoice {
+            label: "Settled or kept for later".into(),
+            value: value.to_owned().into(),
+            options: vec![
+                LaneShelf {
+                    value: "settled".into(),
+                    label: "Settled".into(),
+                    count: counts.0,
+                    icon: None,
+                },
+                LaneShelf {
+                    value: "kept".into(),
+                    label: "Kept".into(),
+                    count: counts.1,
+                    icon: Some(IconName::Pin),
+                },
+            ],
+            on_change: Rc::new(move |value, _, _| on_change(value)),
+        }
+    }
+
+    fn pressed(name: &str, cx: &mut VisualTestContext) -> Option<bool> {
+        named(Role::Button, name, cx)
+            .map(|node| node.node.toggled() == Some(gpui_kit::accesskit::Toggled::True))
+    }
+
+    #[test]
+    fn names_both_in_its_head_the_one_showing_pressed_keeps_its_own_name_and_shows_the_other_once_pressed()
+     {
+        let picked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut app = app();
+        let log = picked.clone();
+        let cx = open(&mut app, move |_, _| {
+            let log = log.clone();
+            BoardColumn::new("settled", BoardLane::Settled, 28)
+                .shelves(settled_shelves("settled", (28, 3), move |value| {
+                    log.borrow_mut().push(value.to_string())
+                }))
+                .children([div().child("The ledger").into_any_element()])
+                .into_any_element()
+        });
+        assert!(has(Role::Region, "Settled", cx));
+        assert!(has(Role::Group, "Settled or kept for later", cx));
+        assert_eq!(pressed("Settled 28", cx), Some(true));
+        assert_eq!(pressed("Kept 3", cx), Some(false));
+        press(Role::Button, "Kept 3", cx);
+        assert_eq!(*picked.borrow(), ["kept"]);
+    }
+
+    #[test]
+    fn keeps_its_words_whole_where_asked_its_end_going_under_them_and_cuts_them_otherwise() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .child(board_divider(
+                    althar_kit::css::El::new().text("Held back until memory frees up"),
+                    Some(div().child("1 of 4 at a time").into_any_element()),
+                    true,
+                ))
+                .child(board_divider(
+                    althar_kit::css::El::new().text("Planned"),
+                    None,
+                    false,
+                ))
+                .into_any_element()
+        });
+        // Skipped: the web reads the divider's `whole` class off its `p`; a class isn't a node here.
+        let texts = texts(cx);
+        assert!(texts.iter().any(|text| text.contains("Held back")));
+        assert!(texts.iter().any(|text| text.contains("Planned")));
+        assert!(texts.iter().any(|text| text == "1 of 4 at a time"));
+    }
+
+    // --- the board's lanes ---
+
+    #[test]
+    fn lays_out_only_its_lanes_whatever_else_is_among_them() {
+        let width = Rc::new(Cell::new(1200.));
+        let mut app = app();
+        let w = width.clone();
+        let cx = open(&mut app, move |_, _| {
+            let columns = [
+                BoardColumn::new("next", BoardLane::Next, 1)
+                    .children([div().child("Add a retry").into_any_element()])
+                    .into_any_element(),
+                div().child("Not a lane").into_any_element(),
+                BoardColumn::new("running", BoardLane::Running, 0).into_any_element(),
+            ];
+            let board = Board::new(
+                "board",
+                "Kestrel’s work",
+                lanes(&[]).into_iter().take(2).collect(),
+                columns,
+            );
+            div().w(px(w.get())).child(board).into_any_element()
+        });
+        settle(cx);
+        // Skipped: the web counts the columns of its `grid-template-columns` (2); a style isn't a node here, so only
+        // that the board and what is among its lanes are drawn.
+        assert!(has(Role::Region, "Kestrel’s work", cx));
+        assert!(texts(cx).iter().any(|text| text == "Not a lane"));
+    }
+
+    #[test]
+    fn sets_no_columns_on_a_board_without_lanes() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Board::new(
+                "board",
+                "Kestrel’s work",
+                vec![],
+                [div().child("Loading").into_any_element()],
+            )
+            .into_any_element()
+        });
+        // Skipped: the web reads that the board has no `style` attribute; here, that it is drawn with what it holds.
+        assert!(has(Role::Region, "Kestrel’s work", cx));
+        assert!(texts(cx).iter().any(|text| text == "Loading"));
+    }
+
+    #[test]
+    fn shows_what_a_lane_holds_where_it_says_it_is_filled_though_it_counts_none_and_says_it_is_empty_otherwise()
+     {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let lanes = vec![
+                LaneCount {
+                    lane: BoardLane::Running,
+                    count: 0,
+                    filled: None,
+                },
+                LaneCount {
+                    lane: BoardLane::Settled,
+                    count: 0,
+                    filled: Some(true),
+                },
+            ];
+            let columns = [
+                BoardColumn::new("running", BoardLane::Running, 0)
+                    .children([div().child("Hidden").into_any_element()])
+                    .into_any_element(),
+                BoardColumn::new("settled", BoardLane::Settled, 0)
+                    .filled(true)
+                    .children([div().child("Kept for later").into_any_element()])
+                    .into_any_element(),
+            ];
+            div()
+                .w(px(1200.))
+                .child(Board::new("board", "Kestrel’s work", lanes, columns))
+                .into_any_element()
+        });
+        let texts = texts(cx);
+        assert!(!texts.iter().any(|text| text == "Hidden"));
+        assert!(texts.iter().any(|text| text == "Kept for later"));
+    }
+
+    // Skipped: "collapses nothing by itself where the board can't be measured" stubs `ResizeObserver` away; the native
+    // board always measures what it is drawn in, and an unmeasured board (width 0) is `rails_of`'s case above.
+
+    #[test]
+    fn keeps_needs_you_open_while_something_waits_in_it_its_chevron_saying_so() {
+        let log: Rc<RefCell<Vec<BoardFolds>>> = Rc::default();
+        let width = Rc::new(Cell::new(1200.));
+        let mut app = app();
+        let (w, l) = (width.clone(), log.clone());
+        let cx = open(&mut app, move |_, _| {
+            board_of(&w, &[(BoardLane::Yours, 2)], Some(l.clone()), &|_| vec![])
+        });
+        settle(cx);
+        let stays = althar_words::words().kit.board.board.stays;
+        let chevron = named(Role::Button, stays, cx).expect("the chevron");
+        assert!(chevron.node.is_disabled());
+        click(chevron.bounds.center(), cx);
+        assert!(log.borrow().is_empty());
+        assert!(!has(Role::Button, "Expand Needs you, 2", cx));
+    }
+
+    #[test]
+    fn gives_the_focus_to_the_rail_where_the_person_collapses_a_lane_and_back_to_its_chevron_when_they_open_it()
+     {
+        let log: Rc<RefCell<Vec<BoardFolds>>> = Rc::default();
+        let width = Rc::new(Cell::new(1200.));
+        let mut app = app();
+        let (w, l) = (width.clone(), log.clone());
+        let cx = open(&mut app, move |_, _| {
+            board_of(
+                &w,
+                &[(BoardLane::Next, 2), (BoardLane::Running, 1)],
+                Some(l.clone()),
+                &|_| vec![],
+            )
+        });
+        settle(cx);
+        press(Role::Button, "Collapse Up next", cx);
+        settle(cx);
+        assert_eq!(log.borrow().last(), Some(&folds(&[BoardLane::Next], &[])));
+        // The focus moving to the rail is owed (the module's note); the rail is there.
+        assert!(has(Role::Button, "Expand Up next, 2", cx));
+        press(Role::Button, "Expand Up next, 2", cx);
+        settle(cx);
+        assert_eq!(log.borrow().last(), Some(&folds(&[], &[BoardLane::Next])));
+        assert!(has(Role::Button, "Collapse Up next", cx));
+    }
+
+    #[test]
+    fn gives_the_focus_to_the_rail_of_a_lane_it_collapses_by_itself_though_the_focus_moved_within_the_lane_first()
+     {
+        let width = Rc::new(Cell::new(1200.));
+        let mut app = app();
+        let w = width.clone();
+        let cx = open(&mut app, move |_, _| {
+            board_of(
+                &w,
+                &[
+                    (BoardLane::Next, 2),
+                    (BoardLane::Running, 3),
+                    (BoardLane::Yours, 1),
+                    (BoardLane::Settled, 0),
+                ],
+                None,
+                &|_| vec![],
+            )
+        });
+        settle(cx);
+        // Narrower: the empty Settled goes first, then Up next. Where the focus ends is owed.
+        width.set(600.);
+        settle(cx);
+        assert!(has(Role::Button, "Expand Up next, 2", cx));
+        assert!(has(Role::Button, "Expand Settled, 0", cx));
+    }
+
+    #[test]
+    fn draws_the_shelf_showing_with_its_own_glyph_in_the_lanes_head() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            BoardColumn::new("settled", BoardLane::Settled, 28)
+                .shelves(settled_shelves("kept", (28, 0), |_| {}))
+                .into_any_element()
+        });
+        // Skipped: the web compares the head's `svg` markup with a pin's; the glyph isn't a node here.
+        assert_eq!(pressed("Kept 0", cx), Some(true));
+    }
+
+    #[test]
+    fn offers_its_orders_from_its_head_while_it_holds_something_and_keeps_the_button_in_sight_while_it_isnt_in_its_own()
+     {
+        let picked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let count = Rc::new(Cell::new(0u32));
+        let mut app = app();
+        let (log, c) = (picked.clone(), count.clone());
+        let cx = open(&mut app, move |_, _| {
+            let log = log.clone();
+            BoardColumn::new("running", BoardLane::Running, c.get())
+                .order(LaneChoice {
+                    label: "Order".into(),
+                    value: "oldest".into(),
+                    options: vec![
+                        LaneOrder {
+                            value: "oldest".into(),
+                            label: "Oldest first".into(),
+                        },
+                        LaneOrder {
+                            value: "status".into(),
+                            label: "Status".into(),
+                        },
+                    ],
+                    on_change: Rc::new(move |value, _, _| log.borrow_mut().push(value.to_string())),
+                })
+                .into_any_element()
+        });
+        // Empty, there is nothing to sort.
+        assert!(!has(Role::Button, "Sort Running", cx));
+        count.set(2);
+        frame(cx);
+        assert!(has(Role::Button, "Sort Running", cx));
+        press(Role::Button, "Sort Running", cx);
+        let oldest = named(Role::MenuItemRadio, "Oldest first", cx).expect("the order's items");
+        assert_eq!(
+            oldest.node.toggled(),
+            Some(gpui_kit::accesskit::Toggled::True)
+        );
+        press(Role::MenuItemRadio, "Status", cx);
+        assert_eq!(*picked.borrow(), ["status"]);
+        // Skipped: the web then reads the button's `sorted` class, which isn't a node here.
+    }
+
+    // --- a divider in a lane ---
+
+    #[test]
+    fn names_the_group_under_it_with_what_to_do_with_the_group_at_its_end() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            board_divider(
+                althar_kit::css::El::new().text("When an agent is free"),
+                Some(div().child("Clear").into_any_element()),
+                false,
+            )
+            .into_any_element()
+        });
+        // The web also reads the `p`'s children and its `title`, which aren't nodes here.
+        let texts = texts(cx);
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("When an agent is free"))
+        );
+        assert!(texts.iter().any(|text| text == "Clear"));
+    }
+
+    fn counts(counts: [u32; 4]) -> Vec<LaneCount> {
+        ALL.into_iter()
+            .zip(counts)
+            .map(|(lane, count)| LaneCount {
+                lane,
+                count,
+                filled: None,
+            })
+            .collect()
     }
 
     #[test]
     fn collapses_nothing_by_itself_where_the_lanes_fit_or_the_width_isnt_known() {
         let folds = BoardFolds::default();
-        assert!(rails_of(&lanes([1, 1, 1, 1]), &folds, 4. * 260., 260.).is_empty());
-        assert!(rails_of(&lanes([0, 0, 0, 0]), &folds, 0., 260.).is_empty());
+        assert!(rails_of(&counts([1, 1, 1, 1]), &folds, 4. * 260., 260.).is_empty());
+        assert!(rails_of(&counts([0, 0, 0, 0]), &folds, 0., 260.).is_empty());
     }
 
     #[test]
     fn collapses_an_empty_lane_first_then_settled_up_next_and_running_never_needs_you_while_it_waits()
      {
         let folds = BoardFolds::default();
-        let rails = rails_of(&lanes([1, 1, 1, 0]), &folds, 3. * 260. + RAIL, 260.);
+        let rails = rails_of(&counts([1, 1, 1, 0]), &folds, 3. * 260. + RAIL, 260.);
         assert_eq!(rails, [BoardLane::Settled]);
-        let rails = rails_of(&lanes([1, 1, 1, 1]), &folds, 260. + 3. * RAIL, 260.);
+        let rails = rails_of(&counts([1, 1, 1, 1]), &folds, 260. + 3. * RAIL, 260.);
         assert!(!rails.contains(&BoardLane::Yours));
         assert_eq!(rails.len(), 3);
     }
@@ -737,7 +1435,7 @@ mod tests {
             collapsed: vec![BoardLane::Running],
             opened: vec![BoardLane::Settled],
         };
-        let rails = rails_of(&lanes([1, 1, 1, 0]), &folds, 2. * 260. + 2. * RAIL, 260.);
+        let rails = rails_of(&counts([1, 1, 1, 0]), &folds, 2. * 260. + 2. * RAIL, 260.);
         assert!(rails.contains(&BoardLane::Running));
         assert!(!rails.contains(&BoardLane::Settled));
     }
