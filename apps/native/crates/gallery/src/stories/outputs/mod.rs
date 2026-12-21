@@ -16,11 +16,11 @@ use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
     change_set::register(registry);
+    checks_wait::register(registry);
     change_track::register(registry);
     line_comments::register(registry);
     merge_needs::register(registry);
     no_outputs::register(registry);
     ship_button::register(registry);
     usage::register(registry);
-    checks_wait::register(registry);
 }
