@@ -19,6 +19,7 @@ import { timestamp } from '../../store/records/records'
 import { Sessions, type WorkerHeld } from '../../sessions/sessions'
 import { readPressure } from '../../kit/machine/machine'
 import { PressureAdmission } from '../../kit/machine/resourcePressure'
+import { updatePending } from '../../store/plans/workerWait'
 import type { EnrolledWorkerState } from '../../store/plans/workerExecution'
 import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from '../../kit/machine/workerAtOnce'
 
@@ -122,9 +123,11 @@ interface WorkerSeat {
   readonly updating: boolean
   /**
    * Asked to update and not yet told, as something there keeps it from being told: it updates before its next task, so
-   * nothing new starts there, though an agent whose session there is still open goes on, as the update waits for it anyway.
+   * a live session or a lead joining its task's open folder can go on while new tasks wait.
    */
   readonly updateAsked: boolean
+  /** Tasks whose shared folders are among the runs holding the update open. */
+  readonly joining: ReadonlySet<string>
   readonly holds: string | null | undefined
   readonly capacity: EnrolledWorkerState['capacity']
   /** The most memory it has said free since this workspace started, for one that doesn't say all of it (`workerDefault`). */
@@ -496,9 +499,9 @@ export class Busy extends Context.Service<
         Effect.gen(function* () {
           const enrolled = config.workers?.enrolled?.() ?? []
           if (enrolled.length === 0) return new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>
-          // Only an older release's folder holds it: one that runs tasks side by side holds a folder for none to wait for.
+          // Resolve the task holding an older worker and every task that can rejoin a shared folder during a pending update.
           const held = enrolled.flatMap((worker) =>
-            worker.sideBySide !== true && worker.busy && worker.folderId !== undefined ? [worker.folderId] : [],
+            worker.sideBySide !== true && worker.busy && worker.folderId !== undefined ? [worker.folderId] : (worker.joinableFolders ?? []),
           )
           const rows =
             held.length === 0
@@ -516,11 +519,12 @@ export class Busy extends Context.Service<
           return new Map(
             enrolled.map((worker) => {
               const sideBySide = worker.sideBySide === true
-              const asked = worker.connected && (worker.update?.state === 'asked' || worker.update?.state === 'waiting')
+              const asked = worker.connected && updatePending(worker.update)
               const seat: WorkerSeat = {
                 sideBySide,
                 updating: worker.updating === true && !asked,
                 updateAsked: asked,
+                joining: new Set((worker.joinableFolders ?? []).flatMap((id) => taskOf.get(id) ?? [])),
                 holds:
                   sideBySide || !worker.busy ? undefined : worker.folderId === undefined ? null : (taskOf.get(worker.folderId) ?? null),
                 capacity: worker.capacity,
@@ -561,6 +565,8 @@ export class Busy extends Context.Service<
           }),
           ...claimsOn(workerId),
         ])
+      const waitsForUpdate = (seat: WorkerSeat, taskId: string, live = false) =>
+        seat.updating || (seat.updateAsked && !live && !seat.joining.has(taskId))
       /**
        * Whether a worker has no room for this task now. One that runs tasks side by side: it updates, or as many other tasks
        * are at work or starting there as its number, while nothing of this task is. An older release: another task's agent is
@@ -579,8 +585,8 @@ export class Busy extends Context.Service<
         const seat = held.get(workerId)
         const there = tasksOn(workerId, at, placed)
         if (seat?.sideBySide === true) {
-          if (there.has(taskId)) return false
-          return seat.updating || (seat.updateAsked && !live) || there.size >= seatAtOnce(seat).count
+          if (there.has(taskId)) return seat.updating
+          return waitsForUpdate(seat, taskId, live) || there.size >= seatAtOnce(seat).count
         }
         if ([...there].some((one) => one !== taskId)) return true
         if (seat === undefined || seat.holds === undefined) return false
@@ -1406,14 +1412,13 @@ export class Busy extends Context.Service<
       /*
        * A worker asked to update updates before its next task, and waits for no agent at rest there: an agent of a task
        * placed on it (its lead, a helper) between turns, with nothing left running and nothing to be said to it, lets its
-       * session go (`Sessions.retireIdle`, which looks again under its thread's lock). The task's folder there then brings
-       * its work back and closes, and the worker is told. What is said to the agent after starts it again, where its worker
-       * has room for it: once it is back on its new release.
+       * session go (`Sessions.retireIdle`, which looks again under its thread's lock). The idle folder releases its
+       * stream, keeping unpushed work on the worker. If something still holds that folder open, the lead can rejoin it.
        */
       const letGoForUpdates = Effect.gen(function* () {
         const asked = new Set(
           (config.workers?.enrolled?.() ?? []).flatMap((worker) =>
-            worker.connected && (worker.update?.state === 'asked' || worker.update?.state === 'waiting') ? [worker.workerId] : [],
+            worker.connected && updatePending(worker.update) ? [worker.workerId] : [],
           ),
         )
         if (asked.size === 0) return
@@ -1689,8 +1694,7 @@ export class Busy extends Context.Service<
                   heldBy: takenBy(worker, taskId, work.at, placed, onWorker),
                   ...(seat?.sideBySide === true
                     ? {
-                        full:
-                          seat.updating || seat.updateAsked ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count },
+                        full: waitsForUpdate(seat, taskId) ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count },
                       }
                     : {}),
                 } satisfies WorkerHeld

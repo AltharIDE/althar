@@ -257,6 +257,8 @@ export interface EnrolledWorkerState {
   readonly behind?: 'worker' | 'workspace'
   /** Where an update asked of it stands, where one was. */
   readonly update?: WorkerUpdate
+  /** Shared folders still running here that a lead can join while an update waits for them. */
+  readonly joinableFolders?: ReadonlyArray<string>
   /**
    * Of an update that waits, what of this workspace's it waits for, by the task folder's worktree there: an agent's work, a
    * command the person runs, or the folder's last changes, which haven't come back. None where nothing of the workspace's holds

@@ -1,7 +1,10 @@
 import { WORKER_RECONNECT_ROUND_MS } from '@althar/worker-protocol'
 import { Data, Duration } from 'effect'
 
-import type { WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
+import type { EnrolledWorkerState, WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
+
+/** A pending update can wait on a task's open folder. Once started, it admits no work. */
+export const updatePending = (update: EnrolledWorkerState['update']) => update?.state === 'asked' || update?.state === 'waiting'
 
 /**
  * What keeps a worker from taking a lead's run now, where something does. A worker of an older release runs one agent at
@@ -21,15 +24,23 @@ export type WorkerHold =
   | { readonly kind: 'full'; readonly running: number; readonly atOnce: number; readonly folderId?: undefined }
 
 /** The worker as the workspace has it now, by its own list of the workers it enrolled where it has one, else the project's. */
-export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, workerId: string): WorkerHold | undefined => {
+export const holdOn = (
+  platform: WorkerExecutionPlatform,
+  projectId: string,
+  workerId: string,
+  folderId?: string,
+): WorkerHold | undefined => {
   const enrolled = platform.enrolled?.()?.find((one) => one.workerId === workerId)
   if (enrolled !== undefined) {
     const holding = enrolled.folderId === undefined ? {} : { folderId: enrolled.folderId }
     if (!enrolled.connected) return { kind: 'away', ...holding, ...(enrolled.seen === null ? { never: true } : {}) }
     // At work on other tasks, one that runs them side by side takes this one too, up to its number, which Busy keeps
     // (`gateStarts`); it holds a start here only while it updates.
-    if (enrolled.sideBySide === true)
+    if (enrolled.sideBySide === true) {
+      // An update waiting for this shared folder can't be the reason its own lead waits to rejoin it.
+      if (updatePending(enrolled.update) && folderId !== undefined && enrolled.joinableFolders?.includes(folderId)) return undefined
       return platform.list(projectId).find((one) => one.workerId === workerId)?.busy === true ? { kind: 'updating' } : undefined
+    }
     return enrolled.busy ? { kind: 'busy', ...holding } : undefined
   }
   const listed = platform.list(projectId).find((one) => one.workerId === workerId)
