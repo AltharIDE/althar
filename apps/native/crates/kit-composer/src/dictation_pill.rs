@@ -13,7 +13,9 @@
 //!   drawn from their start, under the 144 px they are held to.
 //! - The written text is the kit's `FieldArea`, dressed as the module's `.edit` (the well, no edge, 13 px), four rows
 //!   tall: it takes the words it is first given, and tells a change through [`DictationPill::on_change`]; it doesn't
-//!   grow past four rows with `field-sizing: content`, nor take words the consumer changes under it.
+//!   grow past four rows with `field-sizing: content`, nor take words the consumer changes under it. gpui-base's
+//!   textarea keeps 10 px at its right clear of words, so the field's right padding is left to it: its words wrap at
+//!   400 px, 2 px short of the web's 402.
 //! - `.tail`'s `mask-image` fade at the start of the words isn't drawn by the engine.
 
 use std::rc::Rc;
@@ -281,9 +283,12 @@ impl RenderOnce for DictationPill {
             };
             return el(&STYLES, "root pill")
                 .on(div()
-                    .id(id.clone())
+                    .id(cell("pill"))
                     .role(Role::Group)
                     .aria_label(p.to.clone()))
+                // What its `carried` is kept by, from frame to frame: the card is another element, as the web's
+                // `<section>` is, so opening it plays `carried` from its start.
+                .id(cell("pill"))
                 .observed()
                 .children(status)
                 .child(el(&STYLES, "to").tag("span").text(p.to.clone()))
@@ -345,7 +350,11 @@ impl RenderOnce for DictationPill {
                     .bg(colour(theme.well))
                     .shadow(Vec::new())
                     .rounded(px(7.))
-                    .px(px(8.))
+                    // gpui-base's textarea keeps 10 px at its right clear of words (`RIGHT_MARGIN`), which a
+                    // `<textarea>` doesn't: the 8 px of padding on that side are left to it, so the words wrap at
+                    // 400 px of the web's 402.
+                    .pl(px(8.))
+                    .pr(px(0.))
                     .py(px(6.))
                     .text_size(px(13.))
                     .line_height(px(13. * 1.5))
@@ -443,9 +452,10 @@ impl RenderOnce for DictationPill {
         el(&STYLES, "root card")
             .tag("section")
             .on(div()
-                .id(id.clone())
+                .id(cell("card"))
                 .role(Role::Region)
                 .aria_label(p.to.clone()))
+            .id(cell("card"))
             .observed()
             .child(
                 el(&STYLES, "head")

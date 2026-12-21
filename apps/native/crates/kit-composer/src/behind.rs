@@ -4,8 +4,8 @@
 //! last heard from it. Held back for now, its wait says so and until when, and offers to start it anyway.
 //!
 //! The chip is the popover's own trigger, as [`Running`](crate::running::Running)'s pill is. The chevron turns over
-//! while it is open on the web (`transform: rotate(180deg)`), which the CSS engine doesn't draw; here the same icon is
-//! drawn flipped.
+//! while it is open on the web (`transform: rotate(180deg)`), which the CSS engine doesn't draw: the pill's own
+//! chevron draws it turning.
 
 use std::{rc::Rc, time::Duration};
 
@@ -27,7 +27,7 @@ use gpui_kit::{
 };
 use serde::Deserialize;
 
-use crate::running::{RunningList, RunningProcess};
+use crate::running::{Chevron, RunningList, RunningProcess};
 
 static STYLES: Module = Module::new("composer/Behind/Behind.module.css");
 
@@ -639,7 +639,9 @@ impl RenderOnce for Behind {
         }
 
         popover = popover.child(sections);
-        let mut behind = el(&STYLES, "behind").child(El::new().element(popover));
+        // The chip is `.behind`'s own child, as the web's trigger is: its `max-width: 100%` is of the edge's width, so
+        // a long name gives way rather than the chip running past the composer.
+        let mut behind = el(&STYLES, "behind").element(popover);
         let announced = heard_now.map(|h| VisuallyHidden::new(h.text.clone()));
         let mut live_region = El::new().tag("span").attr("aria-live", "polite");
         if let Some(words) = announced {
@@ -811,16 +813,11 @@ impl RenderOnce for Chip {
             chip = chip.child(part);
         }
         // `.chip[aria-expanded='true'] .chev { transform: rotate(180deg) }`, which the engine doesn't draw.
-        chip.child(
-            el(&STYLES, "chev").tag("svg").styling(
-                Icon::new(if self.expanded {
-                    IconName::ChevronU
-                } else {
-                    IconName::ChevronD
-                })
-                .size(9.),
-            ),
-        )
+        chip.child(el(&STYLES, "chev").tag("svg").styling(Chevron::new(
+            (id, "chev"),
+            self.expanded,
+            9.,
+        )))
     }
 }
 

@@ -3,32 +3,37 @@
 //! and how to stop, clear or read it. One that exited on its own stays, to say how.
 //!
 //! The pill is the popover's own trigger, as [`ContextRing`](crate::context_ring)'s ring is. The chevron turns over
-//! while it is open on the web (`transform: rotate(180deg)`), which the CSS engine doesn't draw; here the same icon is
-//! drawn flipped by a transform of GPUI's.
+//! while it is open on the web (`transition: transform` to `rotate(180deg)`), which the CSS engine doesn't draw:
+//! [`Chevron`] draws it turning, for this pill and for the composer's other chips that open the same way.
 //!
 //! The address is a [`LinkButton`], which names itself by its words: its web `aria-label` ("Open localhost:5173")
 //! has no native counterpart yet.
 
-use std::rc::Rc;
+use std::{f32::consts::PI, rc::Rc};
 
 use althar_kit::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
-    control::{FOCUS_OFFSET, eased, focus_ring},
+    control::{FOCUS_OFFSET, eased, eased_number_over, focus_ring},
     css::{El, Module, el},
     forced::{self, Forced, Kind},
-    foundations::{Icon, IconName},
-    observe::{Observe as _, ObservePart as _},
+    foundations::{
+        Icon, IconName,
+        icon::{Assets, stroke},
+    },
+    observe::{Looped, Observe as _, ObservePart as _},
     primitives::{
         ActionButton, ActionSize, InitialFocus, LiveDot, OpenWith, Placement, Popover, Pressable,
     },
     theme::colour,
 };
+use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement,
-    Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, baseline_in_line, div, prelude::FluentBuilder as _, px,
+    App, AssetSource as _, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement, Refineable as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Transformation, Window,
+    baseline_in_line, div, prelude::FluentBuilder as _, px, radians, svg,
 };
 use serde::{Deserialize, Deserializer};
 
@@ -285,6 +290,7 @@ impl RenderOnce for Pill {
                         },
                     )
                     .tag("span")
+                    .attr("title", one.command.clone())
                     .text(one.called().clone()),
             ),
             None => text.child(
@@ -298,6 +304,7 @@ impl RenderOnce for Pill {
                 text = text.child(
                     el(&STYLES, "what branch")
                         .tag("span")
+                        .attr("title", branch.clone())
                         .text(format!("· {branch}")),
                 );
             }
@@ -330,12 +337,7 @@ impl RenderOnce for Pill {
                 .styling(Icon::new(IconName::Terminal).size(11.))
         };
         // `.pill[aria-expanded='true'] .chev { transform: rotate(180deg) }`, which the engine doesn't draw.
-        let chev = Icon::new(if self.expanded {
-            IconName::ChevronU
-        } else {
-            IconName::ChevronD
-        })
-        .size(9.);
+        let chev = Chevron::new((id.clone(), "chev"), self.expanded, 9.);
 
         el(&STYLES, "pill")
             .tag("button")
@@ -359,6 +361,101 @@ impl RenderOnce for Pill {
             .child(glyph)
             .child(text)
             .child(el(&STYLES, "chev").tag("svg").styling(chev))
+    }
+}
+
+/// The chevron of a chip that opens: half a turn while its chip is open, over `--fast` on `--ease`, as its module's
+/// `.chev { transition: transform var(--fast) var(--ease) }` turns it to `rotate(180deg)`. The CSS engine draws no
+/// turn, so it is drawn here, as the kit's `Caret` is: still, the icon's own picture, pointing down or up, as the
+/// web's turned layer lands on the drawing turned over; turning, the same drawing turned about its middle. The motion
+/// capture samples it as `chev`, by how far it is turned.
+#[derive(IntoElement)]
+pub(crate) struct Chevron {
+    id: ElementId,
+    open: bool,
+    size: f32,
+    style: StyleRefinement,
+}
+
+impl Chevron {
+    pub(crate) fn new(id: impl Into<ElementId>, open: bool, size: f32) -> Chevron {
+        Chevron {
+            id: id.into(),
+            open,
+            size,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// The icon's drawing at its size, as `Icon` makes it: the root's stroke set to land near 1.25 px.
+    fn drawing(size: f32) -> Option<String> {
+        let source = Assets
+            .load(&format!("icons/{}", IconName::ChevronD.file()))
+            .ok()??;
+        let stroke = stroke(size);
+        Some(std::str::from_utf8(&source).ok()?.replacen(
+            r#"stroke-width="1.5""#,
+            &format!(r#"width="{size}" height="{size}" stroke-width="{stroke}""#),
+            1,
+        ))
+    }
+}
+
+impl Styled for Chevron {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Chevron {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let to = if self.open { 1. } else { 0. };
+        let turned = match cx.reduce_motion() {
+            true => to,
+            false => eased_number_over(
+                (self.id, "turn"),
+                to,
+                tokens::FAST,
+                tokens::EASE,
+                window,
+                cx,
+            ),
+        };
+        let turning = (turned > 0. && turned < 1.)
+            .then(|| Chevron::drawing(self.size))
+            .flatten();
+        match turning {
+            // Turning, the capture reads how far: its own transform turns it and no more, as a pressed chip round it
+            // scales it.
+            Some(drawing) => {
+                let mut chev = svg()
+                    .flex_none()
+                    .size(px(self.size))
+                    .data(drawing.as_bytes())
+                    .with_transformation(Transformation::rotate(radians(PI * turned)));
+                chev.style().refine(&self.style);
+                chev.looping_part(
+                    "chev",
+                    Looped {
+                        rotate: Some(turned * 180.),
+                        scale: Some(1.),
+                        ..Looped::default()
+                    },
+                )
+                .into_any_element()
+            }
+            // Still, it moves only as its chip lays it out, which is no move of its own.
+            None => {
+                let mut chev = Icon::new(if turned >= 0.5 {
+                    IconName::ChevronU
+                } else {
+                    IconName::ChevronD
+                })
+                .size(self.size);
+                chev.style().refine(&self.style);
+                chev.into_element().part("chev").into_any_element()
+            }
+        }
     }
 }
 
@@ -429,24 +526,42 @@ impl RenderOnce for RunningList {
                     None => title.child(
                         el(&STYLES, "command")
                             .tag("code")
+                            .attr("title", p.command.clone())
                             .text(p.label.clone().unwrap_or_else(|| p.command.clone())),
                     ),
-                    Some(name) => title.child(el(&STYLES, "called").tag("span").text(name.clone())),
+                    Some(name) => title.child(
+                        el(&STYLES, "called")
+                            .tag("span")
+                            .attr("title", p.command.clone())
+                            .text(name.clone()),
+                    ),
                 };
                 if let Some(url) = &p.url {
                     title = match self.on_open_url.clone() {
                         Some(on) => {
                             let pid = pid.clone();
-                            title.child(el(&STYLES, "url").tag("button").styling(UrlLink {
-                                id: (row_id.clone(), "url").into(),
-                                label: url.clone(),
-                                name: t.open_label(url).into(),
-                                on_click: Rc::new(move |_, window, cx| on(&pid, window, cx)),
-                                forced: forced::take(Kind::new("button")),
-                                style: StyleRefinement::default(),
-                            }))
+                            title.child(
+                                el(&STYLES, "url")
+                                    .tag("button")
+                                    .attr("title", url.clone())
+                                    .styling(UrlLink {
+                                        id: (row_id.clone(), "url").into(),
+                                        label: url.clone(),
+                                        name: t.open_label(url).into(),
+                                        on_click: Rc::new(move |_, window, cx| {
+                                            on(&pid, window, cx)
+                                        }),
+                                        forced: forced::take(Kind::new("button")),
+                                        style: StyleRefinement::default(),
+                                    }),
+                            )
                         }
-                        None => title.child(el(&STYLES, "url").tag("span").text(url.clone())),
+                        None => title.child(
+                            el(&STYLES, "url")
+                                .tag("span")
+                                .attr("title", url.clone())
+                                .text(url.clone()),
+                        ),
                     };
                 }
 
@@ -456,6 +571,7 @@ impl RenderOnce for RunningList {
                     parts.push(
                         el(&STYLES, "line")
                             .tag("code")
+                            .attr("title", p.command.clone())
                             .text(p.label.clone().unwrap_or_else(|| p.command.clone())),
                     );
                 }
@@ -463,6 +579,7 @@ impl RenderOnce for RunningList {
                     parts.push(
                         el(&STYLES, "where branch")
                             .tag("span")
+                            .attr("title", branch.clone())
                             .child(
                                 el(&STYLES, "branchGlyph")
                                     .tag("svg")
@@ -474,7 +591,12 @@ impl RenderOnce for RunningList {
                     parts.push(el(&STYLES, "where").tag("span").text(place.clone()));
                 }
                 if let Some(on) = &p.on {
-                    parts.push(el(&STYLES, "where").tag("span").text(t.on(on)));
+                    parts.push(
+                        el(&STYLES, "where")
+                            .tag("span")
+                            .attr("title", t.on(on))
+                            .text(t.on(on)),
+                    );
                 }
                 if let Some(code) = p.exited {
                     parts.push(
