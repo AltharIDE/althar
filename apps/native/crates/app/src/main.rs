@@ -32,6 +32,8 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions};
+use althar_window::features::workspaces::connect::{Connect, Method};
+use althar_window::features::workspaces::connect_view::ConnectWorkspace;
 use althar_window::features::workspaces::manage::Manage;
 use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 use althar_window::navigation::{At, Place};
@@ -321,7 +323,30 @@ impl Shell {
         });
         let model = Manage::new(host, now);
         let shell = self.clone();
-        let view = cx.new(|_| ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx)));
+        let connecting = self.clone();
+        let view = cx.new(|_| {
+            ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx))
+                .on_connect(move |_, cx| connecting.connect_dialog(cx))
+        });
+        frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
+    }
+
+    /// Shows Connect a workspace over the window on show, for its workspace.
+    pub(crate) fn connect_dialog(self: &Rc<Shell>, cx: &mut App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        let shown = frame.read(cx).shown_id().to_owned();
+        let Some(owner) = self.elsewhere.owner_of(&shown) else {
+            return;
+        };
+        let host = Rc::new(elsewhere::AppWorkspaces {
+            elsewhere: self.elsewhere.clone(),
+            owner,
+        });
+        let model = Connect::new(host, Method::Ssh);
+        let shell = self.clone();
+        let view = cx.new(|_| ConnectWorkspace::new(model, move |_, cx| shell.manage(false, cx)));
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
