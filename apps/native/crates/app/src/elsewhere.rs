@@ -9,25 +9,35 @@
 //! Decided here, for the plan's open questions 5 and 6: a workspace elsewhere is connected while a window follows it,
 //! one connection however many follow it, and closed with the last; and the app holds what reaches it (the device's key
 //! sealed with the keyring on a thread of its own, the SSH and TLS it dials), so a window follows a workspace elsewhere
-//! with no local runtime. The
-//! person's Althar account, which dials through the relay, is still the runtime's: a paired workspace is dialed at its
-//! own address alone until the app holds that session too.
+//! with no local runtime. The person's Althar account itself is still the runtime's; whether it is on (the Accounts
+//! flag, read as the app starts) says whether a paired workspace is dialed through Althar's relay too. A flag turned
+//! off while the app runs takes effect at its next launch: the flags' change isn't heard here yet, so `relays_off`
+//! isn't called.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
+use althar_client::elsewhere::attention::{
+    AttentionPort, Heard, HomeAttentionEvents, WorkspaceAttention, from_client,
+};
+use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::connections::{self, Connections};
 use althar_client::elsewhere::controller::{self, Controller, Opening, Owner};
 use althar_client::elsewhere::model::WindowWorkspace;
 use althar_client::elsewhere::pairing::{Pairing, pairer};
 use althar_client::elsewhere::ports::{Keys, Transports};
 use althar_client::elsewhere::store::SavedWorkspaces;
-use althar_client::{HERE, Workspaces};
+use althar_client::{HERE, Standing, Workspaces};
+use althar_contract::HeardAttention;
+use althar_shell::preferences::flags::HeldFlags;
+use althar_shell::services::Services;
 use althar_shell::workspaces::transports::ShellTransports;
 use althar_store::sync::{Options, Pages, Runtime};
 use althar_words::words;
+use futures_lite::future::BoxedLocal;
 
 use crate::keys::ThreadedKeys;
 
@@ -35,7 +45,12 @@ use crate::keys::ThreadedKeys;
 const ITEMS_PAGE: i64 = 100;
 
 fn unopened() -> String {
-    words().main.app.workspace_connections.could_not_start.to_owned()
+    words()
+        .main
+        .app
+        .workspace_connections
+        .could_not_start
+        .to_owned()
 }
 
 /// This computer's name, as a workspace it pairs with lists the device: its host name, 120 characters at most.
@@ -45,19 +60,65 @@ fn computer_name() -> String {
         let mut name = [0u8; 256];
         // SAFETY: the buffer is as long as said; gethostname NUL-terminates what fits.
         if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } == 0 {
-            let end = name.iter().position(|byte| *byte == 0).unwrap_or(name.len());
-            let name: String = String::from_utf8_lossy(&name[..end]).chars().take(120).collect();
+            let end = name
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(name.len());
+            let name: String = String::from_utf8_lossy(&name[..end])
+                .chars()
+                .take(120)
+                .collect();
             if !name.is_empty() {
                 return name;
             }
         }
     }
-    words().main.app.workspace_connections.computer_name.to_owned()
+    words()
+        .main
+        .app
+        .workspace_connections
+        .computer_name
+        .to_owned()
+}
+
+/// A workspace elsewhere heard through its own connection, the one its windows' screens read through.
+struct OwnConnection(Rc<Workspaces>);
+
+impl AttentionPort for OwnConnection {
+    fn open(&self, id: &str, _cancel: Cancel) -> BoxedLocal<Result<Heard, String>> {
+        let heard = self
+            .0
+            .connected(id)
+            .and_then(|link| link.client())
+            .map(|client| from_client(&client))
+            .ok_or_else(unopened);
+        Box::pin(async move { heard })
+    }
+}
+
+/// What a workspace elsewhere says needs the person, told to the shell's notifications and count as this computer's is.
+struct Told(Arc<Services>);
+
+impl HomeAttentionEvents for Told {
+    fn heard(&self, id: &str, event: &HeardAttention) {
+        self.0.attention().workspace_heard(id, event);
+    }
+
+    fn gone(&self, id: &str) {
+        self.0.attention().workspace_gone(id);
+    }
+
+    fn failed(&self, id: &str, reason: &str) {
+        self.0.attention().workspace_gone(id);
+        eprintln!("a workspace elsewhere isn't heard: {reason}");
+    }
 }
 
 /// The workspaces elsewhere, as the app has them.
 pub struct Elsewhere {
     pub connections: Rc<Connections>,
+    /// What each workspace elsewhere says needs the person, heard while it's connected.
+    attention: Rc<WorkspaceAttention>,
     /// Each window the OS window holds, by its id there (`here`, or the saved workspace's id), as its owner.
     owners: RefCell<HashMap<String, Owner>>,
     next: Cell<Owner>,
@@ -74,7 +135,33 @@ impl Elsewhere {
         window: &Path,
         workspaces: Rc<Workspaces>,
         runtime: Runtime,
+        services: Arc<Services>,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
+        let attention = WorkspaceAttention::new(
+            Rc::new(OwnConnection(workspaces.clone())),
+            Rc::new(Told(services)),
+            runtime.clone(),
+        );
+        {
+            // Heard while connected, as Electron's main heard each workspace with a window connected to it.
+            let attention = attention.clone();
+            let standing = Rc::downgrade(&workspaces);
+            workspaces.subscribe(move |id| {
+                let Some(workspaces) = standing.upgrade() else {
+                    return;
+                };
+                if id == HERE {
+                    return;
+                }
+                match workspaces.standing(id) {
+                    Some(Standing::Connected) => attention.watch(id),
+                    Some(Standing::Disconnected { .. } | Standing::Failed { .. }) => {
+                        attention.forget(id);
+                    }
+                    _ => {}
+                }
+            });
+        }
         let (open, openings) = async_channel::unbounded();
         let mut options = controller::Options::new(
             SavedWorkspaces::new(profile),
@@ -99,7 +186,8 @@ impl Elsewhere {
                 .map_or(0, |since| since.as_millis() as i64)
         });
         options.now = now.clone();
-        let keys: Rc<dyn Keys> = Rc::new(ThreadedKeys::start(profile.to_owned(), window.to_owned()));
+        let keys: Rc<dyn Keys> =
+            Rc::new(ThreadedKeys::start(profile.to_owned(), window.to_owned()));
         let saved = Rc::new(SavedWorkspaces::new(profile));
         options.pair = Some(pairer(Pairing {
             keys: keys.clone(),
@@ -114,7 +202,15 @@ impl Elsewhere {
             workspaces,
             transports,
             keys,
-            relayed: Rc::new(|| false),
+            // Through Althar's relay too only while the person's account is on (the Accounts flag), as Electron's main.
+            relayed: {
+                let profile = profile.to_owned();
+                let flags = HeldFlags::read(
+                    cfg!(any(feature = "test-hooks", debug_assertions)),
+                    move || profile.clone(),
+                );
+                Rc::new(move || flags.now().accounts)
+            },
             runtime,
             store: Rc::new(|| Options {
                 kept: None,
@@ -129,6 +225,7 @@ impl Elsewhere {
             .expect("the first window follows this computer's workspace");
         let elsewhere = Rc::new(Elsewhere {
             connections,
+            attention,
             owners: RefCell::new(HashMap::from([(HERE.to_owned(), FIRST)])),
             next: Cell::new(FIRST + 1),
         });
@@ -160,6 +257,7 @@ impl Elsewhere {
 
     /// The app quits: no connection is made again.
     pub fn close(&self) {
+        self.attention.stop();
         self.connections.close();
     }
 }
