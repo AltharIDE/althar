@@ -508,6 +508,14 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     if !pairs.windows(2).any(|two| differ(two[0].0, two[1].0)) {
         return false;
     }
+    // Its own colours, which nothing around it changes for it.
+    let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
+    if pairs
+        .windows(2)
+        .any(|two| colours(two[0].0) != colours(two[1].0))
+    {
+        return true;
+    }
     // Where its parent's transform puts it: its box where both settle, scaled and moved as its parent's was.
     let Some(&(rest, Some(parent_rest))) = pairs.last() else {
         return true;
