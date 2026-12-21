@@ -547,7 +547,14 @@ impl RenderOnce for Select {
             Anchored::new(
                 anchor,
                 Placing::new(Placement::Below, Align::Start).offset(4.),
-                content.observe(),
+                {
+                    // `.content`, as the web's motion capture names it once it has gone.
+                    crate::observe::say(crate::observe::Said {
+                        part: Some("content"),
+                        ..Default::default()
+                    });
+                    content.observe()
+                },
             )
             .scale(pop.scale)
             .placed(placed)
