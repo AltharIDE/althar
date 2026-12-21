@@ -197,7 +197,7 @@ pub fn pseudo_part(
     name: &'static str,
     background: Option<gpui_kit::Hsla>,
 ) -> gpui_kit::AnyElement {
-    styled_part(element, name, background, None)
+    styled_part(element, name, background, None, None)
 }
 
 /// An element the kit's CSS engine draws with no role of its own, named for the motion capture as the web names
@@ -207,6 +207,7 @@ pub fn styled_part(
     name: &'static str,
     background: Option<gpui_kit::Hsla>,
     color: Option<gpui_kit::Hsla>,
+    looped: Option<Looped>,
 ) -> gpui_kit::AnyElement {
     #[cfg(feature = "test-support")]
     {
@@ -214,7 +215,7 @@ pub fn styled_part(
         recording::Observed {
             inner: element,
             part: Some(name),
-            looping: None,
+            looping: looped,
             said: Some(Said {
                 background,
                 color,
@@ -226,7 +227,7 @@ pub fn styled_part(
     }
     #[cfg(not(feature = "test-support"))]
     {
-        let _ = (name, background, color);
+        let _ = (name, background, color, looped);
         element
     }
 }
