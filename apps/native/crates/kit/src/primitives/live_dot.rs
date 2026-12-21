@@ -165,7 +165,15 @@ impl RenderOnce for LiveDot {
                 let frames = |low: f32| [(0., low), (0.5, 1.), (1., low)];
                 let opacity = keyframes(at, &frames(0.35), ease);
                 let scale = keyframes(at, &frames(0.82), ease);
-                scaled(dot.opacity(opacity), scale).into_any_element()
+                // Sampled as the web samples it: its scale against where its round starts, and its opacity.
+                let looped = Looped {
+                    scale: Some(scale / 0.82),
+                    opacity: Some(opacity),
+                    ..Looped::default()
+                };
+                scaled(dot.opacity(opacity), scale)
+                    .looping_part("dot", looped)
+                    .into_any_element()
             }
             None => dot.opacity(0.85).into_any_element(),
         }

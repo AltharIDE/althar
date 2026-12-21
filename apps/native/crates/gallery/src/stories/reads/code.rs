@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use althar_kit_reads::{
-    code::{CodeMode, CodePanel, CodePeek, CodeRead, CodeWhere, Editor, FoundCode},
+    code::{CodeMode, CodePanel, CodePeek, CodeRead, CodeWhere, Editor, FoundCode, Nav},
     diff::DiffLine,
 };
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
@@ -83,6 +83,18 @@ fn panel(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     }
     if let Some(back) = props.handler("onBack") {
         panel = panel.on_back(move |_, _| back.call(()));
+    }
+    if let Some(nav) = props.at("nav") {
+        let step = nav.handler("onStep");
+        panel = panel.nav(Nav {
+            at: nav.get("at").unwrap_or(1),
+            of: nav.get("of").unwrap_or(1),
+            on_step: Rc::new(move |by, _, _| {
+                if let Some(step) = &step {
+                    step.call((by,));
+                }
+            }),
+        });
     }
     panel.into_any_element()
 }
