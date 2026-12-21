@@ -21,19 +21,19 @@ use super::steps::{
 use super::system::Program;
 use crate::workspaces::run::{Ran, RunOptions};
 
-/// `ssh.sh`, piped to the server's sh.
-const SCRIPT: &str = include_str!("../../../../../../host/bootstrap/ssh.sh");
+/// `ssh.sh`, piped to the server's sh: a workspace's setup and a worker's (`workers::over`) both run it.
+pub(crate) const SCRIPT: &str = include_str!("../../../../../../host/bootstrap/ssh.sh");
 
-static CHANGED: LazyLock<Regex> =
+pub(crate) static CHANGED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)HOST IDENTIFICATION HAS CHANGED").unwrap());
-static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)Host key verification failed|No .*host key is known").unwrap()
 });
-static DENIED: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static DENIED: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)Permission denied|Authentication failed|no supported authentication methods")
         .unwrap()
 });
-static KEY_TYPE: LazyLock<Regex> =
+pub(crate) static KEY_TYPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))$").unwrap());
 
 /// What OpenSSH makes of the target: the host it reaches, its port, where it keeps known keys.
