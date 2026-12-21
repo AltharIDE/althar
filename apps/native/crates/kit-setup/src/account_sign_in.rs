@@ -15,13 +15,25 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::accounts::FoundFolder;
 
 static STYLES: Module = Module::new("setup/Accounts/AccountSignIn.module.css");
+
+/// `.nameField`'s `font-size: 13px`.
+const NAME_FONT: f32 = 13.;
+
+/// How wide the field that names an account is: the web's `<input size={Math.max(6, name.length + 1)}>`, which
+/// Chromium makes that many of its face's average letters wide and the room it keeps beside them (at `.nameField`'s
+/// 13px, 8px a letter and 28px), within the class's `min-width: 60px` and `max-width: 220px`.
+fn name_width(name: &str) -> f32 {
+    let size = (name.chars().count() + 1).max(6) as f32;
+    (size * 8. + 28.).clamp(60., 220.)
+}
 /// The accounts' own module, whose line the sheet's first line is drawn as.
 static ACCOUNTS: Module = Module::new("setup/Accounts/Accounts.module.css");
 
@@ -368,20 +380,30 @@ impl RenderOnce for AccountSignIn {
                     .tag("span")
                     .class(&STYLES, "naming")
                     .child(
-                        el(&STYLES, "nameField").tag("input").styling(
-                            Field::new((id.clone(), "name"))
-                                .aria_label(said.name_field)
-                                .default_value(now.name.to_string())
-                                .invalid(empty)
-                                .on_change(move |value, _, cx| {
-                                    let value = value.clone();
-                                    typing.update(cx, |kept, cx| {
-                                        kept.name = value;
-                                        kept.empty = false;
-                                        cx.notify();
-                                    })
-                                }),
-                        ),
+                        el(&STYLES, "nameField")
+                            .tag("input")
+                            .when(empty, |field| field.attr("aria-invalid", "true"))
+                            .styling({
+                                let mut field = Field::new((id.clone(), "name"))
+                                    .aria_label(said.name_field)
+                                    .default_value(now.name.to_string())
+                                    .invalid(empty)
+                                    .on_change(move |value, _, cx| {
+                                        let value = value.clone();
+                                        typing.update(cx, |kept, cx| {
+                                            kept.name = value;
+                                            kept.empty = false;
+                                            cx.notify();
+                                        })
+                                    });
+                                // The web's is a bare `<input>` under `.nameField`, not the kit's field: no frame of
+                                // its own, as tall as its line, and as wide as its `size` makes it.
+                                let style = field.style();
+                                style.size.height = Some(gpui_kit::Length::Auto);
+                                style.size.width = Some(gpui_kit::px(name_width(&now.name)).into());
+                                style.box_shadow = Some(Vec::new());
+                                field.line_height(gpui_kit::px(NAME_FONT * 1.45))
+                            }),
                     )
             }
             None => el(&ACCOUNTS, "name")
@@ -455,6 +477,8 @@ impl RenderOnce for AccountSignIn {
             invalid: bool,
             /// What says why it is wrong, which describes it (`aria-describedby`).
             error: Option<SharedString>,
+            /// What is typed is hidden (`type="password"`).
+            masked: bool,
         }
         let field = |one: OneField, change: fn(&mut Kept, SharedString)| {
             let typing = kept.clone();
@@ -465,6 +489,7 @@ impl RenderOnce for AccountSignIn {
                     .placeholder(one.placeholder.to_string())
                     .default_value(one.value.to_string())
                     .invalid(one.invalid)
+                    .masked(one.masked)
                     .when_some(one.error, |field, error| field.description(error))
                     .on_change(move |value, _, cx| {
                         let value = value.clone();
@@ -545,6 +570,7 @@ impl RenderOnce for AccountSignIn {
                                     .child(field(
                                         OneField {
                                             key: "host",
+                                            masked: false,
                                             label: git_hub.address.into(),
                                             placeholder: git_hub.placeholder.into(),
                                             value: now.host.clone(),
@@ -658,6 +684,7 @@ impl RenderOnce for AccountSignIn {
                                 .child(field(
                                     OneField {
                                         key: "code",
+                                        masked: false,
                                         label: label.clone(),
                                         placeholder: label,
                                         value: now.code.clone(),
@@ -798,6 +825,7 @@ impl RenderOnce for AccountSignIn {
                                 .child(field(
                                     OneField {
                                         key: "key",
+                                        masked: true,
                                         label: label.clone(),
                                         placeholder: label,
                                         value: now.key.clone(),
@@ -958,4 +986,19 @@ impl RenderOnce for AccountSignIn {
 /// "A folder on this Mac": the way that adopts one, by this device's name.
 fn device_folder() -> String {
     words().kit.setup.account_sign_in.folder(device().this)
+}
+
+#[cfg(test)]
+mod naming {
+    use super::name_width;
+
+    /// The field is as wide as the web's `size` makes it: six letters at least, one more than its name.
+    #[test]
+    fn the_name_field_is_as_wide_as_its_name() {
+        assert_eq!(name_width("side"), 76.);
+        assert_eq!(name_width("weekend"), 92.);
+        assert_eq!(name_width("Account 2"), 108.);
+        assert_eq!(name_width(" Side project "), 148.);
+        assert_eq!(name_width(&"a".repeat(40)), 220.);
+    }
 }

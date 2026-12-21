@@ -7,6 +7,7 @@
 mod about_althar;
 mod account_sign_in;
 mod accounts;
+mod agent_catalog;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
@@ -28,6 +29,7 @@ mod harness;
 mod instructions;
 mod model_switches;
 pub mod new_project_defaults;
+mod other_tools;
 pub mod phones;
 mod plans_and_reviews;
 mod preferences;
@@ -67,6 +69,10 @@ pub use accounts::{
     AccountEnds, AccountEntry, AccountPlace, AccountProvider, AccountState, Accounts,
     AccountsSignIn, Paid, Removed,
 };
+pub use agent_catalog::{
+    AcpCheckState, AcpConnectionDraft, AgentCatalog, AgentCatalogProps, CatalogAgent, Saved,
+    SavedAcpConnection,
+};
 pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
 pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
 pub use agents_away::AgentsAway;
@@ -90,6 +96,7 @@ pub use first_connections::{
 };
 pub use instructions::{Instructions, InstructionsShown};
 pub use model_switches::{ModelSwitches, SwitchedModel};
+pub use other_tools::{OtherToolGroup, OtherToolItem, OtherToolTile, OtherTools};
 pub use plans_and_reviews::{
     PlansAndReviews, PlansAndReviewsChange, PlansAndReviewsValue, RoundsOut,
 };
