@@ -552,6 +552,10 @@ impl RenderOnce for Composer {
 
         // Files held over the composer: its edge dashed, and what dropping does said over the field.
         let over = window.use_keyed_state((id.clone(), "over"), cx, |_, _| false);
+        // GPUI says no leave: a drag that ended, dropped elsewhere or let go outside, holds nothing over it.
+        if *over.read(cx) && !cx.has_active_drag() {
+            over.update(cx, |over, _| *over = false);
+        }
         let dragging = *over.read(cx) && on.on_add_files.is_some();
         // What is in the field: the consumer's value, or what was typed since, where it hasn't taken it yet.
         let typed = state.read(cx).value();
