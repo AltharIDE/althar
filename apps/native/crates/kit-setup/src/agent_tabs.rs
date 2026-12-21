@@ -348,6 +348,15 @@ impl RenderOnce for AgentTabPanel {
         };
         let head = el(&STYLES, "head")
             .tag("header")
+            // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a settings page
+            // it is inside the page's section, and isn't one.
+            .when(!crate::setting_parts::in_settings_page(), |head| {
+                head.on(
+                    gpui_kit::InteractiveElement::id(gpui_kit::div(), (id.clone(), "head"))
+                        .role(gpui_kit::Role::Banner),
+                )
+                .observed()
+            })
             .child(el(&STYLES, "name").tag(tag).styling(Heading::new(
                 (id.clone(), "name"),
                 self.heading_level,

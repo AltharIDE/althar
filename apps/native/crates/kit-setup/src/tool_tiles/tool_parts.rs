@@ -595,11 +595,10 @@ impl RenderOnce for TilesLoading {
                 ),
             );
         }
-        // `role="status" aria-busy="true"`, named by its hidden words.
+        // `role="status" aria-busy="true"`: a status has no name of its own; its hidden words are what it says.
         div()
             .id(id)
             .role(Role::Status)
-            .aria_label(self.label.clone())
             .child(VisuallyHidden::new(self.label))
             .child(grid)
             .observe()

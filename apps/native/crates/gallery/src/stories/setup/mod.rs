@@ -12,7 +12,6 @@ use crate::tree::{Props, Registry};
 
 mod about_althar;
 mod accounts;
-#[cfg(feature = "wip-setup-b")]
 mod add_server_dialog;
 mod agent_install;
 mod agent_tabs;
@@ -30,16 +29,12 @@ mod model_switches;
 mod plans_and_reviews;
 mod preferences;
 mod runtimes;
-#[cfg(feature = "wip-setup-b")]
 mod server_sheet;
-#[cfg(feature = "wip-setup-b")]
 mod server_tiles;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
-#[cfg(feature = "wip-setup-a")]
 mod skill_sheet;
-#[cfg(feature = "wip-setup-a")]
 mod skill_tiles;
 mod skills;
 mod storage;
@@ -111,15 +106,10 @@ pub fn register(registry: &mut Registry) {
     conventions::register(registry);
     instructions::register(registry);
     task_folders::register(registry);
-    #[cfg(feature = "wip-setup-a")]
     skill_tiles::register(registry);
-    #[cfg(feature = "wip-setup-a")]
     skill_sheet::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     server_tiles::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     server_sheet::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     add_server_dialog::register(registry);
     #[cfg(feature = "wip-b")]
     project_pulse::register(registry);

@@ -11,7 +11,7 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString,
-    Window, div, prelude::FluentBuilder as _,
+    StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::PARTS;
@@ -92,6 +92,12 @@ impl RenderOnce for SettingDrill {
                 .child(
                     el(&CONTROL, "detailHead")
                         .tag("header")
+                        // A `<header>` outside any section or article is a banner, as Chromium's tree has it; on a
+                        // settings page it is inside the page's section, and isn't one.
+                        .when(!super::in_settings_page(), |head| {
+                            head.on(div().id((id.clone(), "head")).role(gpui_kit::Role::Banner))
+                                .observed()
+                        })
                         .child(el(&CONTROL, "back").tag("button").styling(back))
                         .child(el(&CONTROL, "detailTitle").tag("h2").styling(Heading::new(
                             (id, "title"),
