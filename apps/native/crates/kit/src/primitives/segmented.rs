@@ -611,7 +611,9 @@ impl RenderOnce for DotSlot {
             cx,
         );
         let Some(kind) = shown.filter(|_| openness > 0. || self.dot.is_some()) else {
-            return div().into_any_element();
+            // None on the web: kept here for its state, with no room and the option's gap taken back, as `.dotSlot`'s
+            // closed room has it (`width: 0; margin-left: -7px`).
+            return div().flex_none().ml(px(-7.)).into_any_element();
         };
         let ink = match kind {
             Dot::New => theme.t_3,
