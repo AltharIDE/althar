@@ -29,7 +29,8 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions};
-use althar_window::views::{Ask, WindowView};
+use althar_window::state::{self, Saved};
+use althar_window::views::{Ask, Frame, WindowView};
 use althar_words::words;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, TitlebarOptions, WindowBounds,
@@ -122,8 +123,10 @@ fn main() {
         })
         .expect("a thread for the runtime's events");
 
+    let window_folder = places.window.clone();
     gpui_kit::application().run(move |cx: &mut App| {
         gpui_kit::base::init(cx);
+        althar_window::views::init(cx);
         let workspaces = Workspaces::new();
         let shell = Rc::new(Shell {
             here: Here::new(runtime, workspaces.clone()),
@@ -132,6 +135,7 @@ fn main() {
             quitting: Cell::new(false),
             keeping_on: preferences.keep_working_on_close,
             services,
+            saved: state::open(&window_folder).saved,
         });
         shell.open_window(cx);
         {
@@ -180,6 +184,9 @@ struct Shell {
     /// The person chose to keep Althar working with its windows closed (`keepWorkingOnClose`).
     keeping_on: bool,
     services: Arc<Services>,
+    /// What the window keeps of its own (its tabs, drafts, folds, widths), in the window folder: moved from Electron's
+    /// profile on the first launch (`althar_window::state`).
+    saved: Saved,
 }
 
 impl Shell {
@@ -200,7 +207,8 @@ impl Shell {
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(|_, _| println!("first frame"));
             let workspaces = shell.workspaces.clone();
-            let view = cx.new(|cx| WindowView::new(workspaces, cx));
+            let saved = shell.saved.clone();
+            let view = cx.new(|cx| WindowView::new(workspaces, saved, cx));
             let services = shell.services.clone();
             let asked = shell.clone();
             view.update(cx, |view, _| {
@@ -208,11 +216,14 @@ impl Shell {
                 view.on_first_screen(move |_| services.first_screen());
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
             });
-            view
+            // The OS window draws the window shown among those it holds: a workspace's window parked behind another
+            // stays alive in it, as GPUI can't hide or move an OS window once open.
+            cx.new(|_| Frame::new(HERE, view))
         });
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Ok((window, view)) = opening.await {
+            if let Ok((window, frame)) = opening.await {
+                let view = cx.update(|cx| frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
                 #[cfg(feature = "test-hooks")]
                 cx.update(|cx| hooks::start(window, view, cx));

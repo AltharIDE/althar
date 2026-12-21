@@ -21,6 +21,11 @@ serde_json.workspace = true
 # A command's id: `cmd_` and a random UUID without its dashes, as the window's client names one (`newCommandId`).
 uuid = { version = "=1.29.3", features = ["v4"] }
 
+[features]
+# What the tests of a view model stand on: a workspace's calls answered as the test says (`testing::FakeCalls`).
+testing = ["althar-store/testing"]
+
 [dev-dependencies]
+althar-client = { path = ".", features = ["testing"] }
 # The tests stand on the store's own: a workspace in small, and a clock they step.
 althar-store = { path = "../store", features = ["testing"] }

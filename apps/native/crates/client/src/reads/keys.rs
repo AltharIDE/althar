@@ -1,0 +1,124 @@
+//! The reads the window makes, each by its key (the renderer's `keys` and `reads(client)`, `data/reads.ts`): one
+//! function a read, named as the renderer's key is, giving the [`Read`] a screen watches and the feed reads again.
+//!
+//! A key's name is the renderer's, so the feed's rules (which reads a change touches) read the same here.
+
+use althar_contract::{
+    AppSettings, CoordinatorSnapshot, GetCoordinatorPayload, GetInstructionsPayload,
+    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
+    ThreadSnapshot, calls,
+};
+
+use super::cache::{Read, ReadKey};
+
+/// Althar's settings, as Settings shows them.
+pub fn settings() -> Read<AppSettings> {
+    Read::call::<calls::GetSettings>(ReadKey::new("settings"), NoPayload)
+}
+
+/// The person's instructions: every project's, then the project's where one is named.
+pub fn instructions(project_id: Option<&str>) -> Read<Vec<Instructions>> {
+    Read::call::<calls::GetInstructions>(
+        ReadKey::new("instructions").of(project_id.map(str::to_owned)),
+        GetInstructionsPayload {
+            project_id: project_id.map(str::to_owned),
+            ..Default::default()
+        },
+    )
+}
+
+/// A task's thread, its head without its items (`['thread', threadId]`): the store holds its items.
+pub fn thread(thread_id: &str) -> Read<ThreadSnapshot> {
+    Read::call::<calls::GetThread>(
+        ReadKey::new("thread").of(thread_id.to_owned()),
+        GetThreadPayload {
+            thread_id: thread_id.to_owned(),
+            limit: Some(0),
+            ..Default::default()
+        },
+    )
+}
+
+/// A project's coordinator, its head without its items (`['coordinator', projectId]`).
+pub fn coordinator(project_id: &str) -> Read<CoordinatorSnapshot> {
+    Read::call::<calls::GetCoordinator>(
+        ReadKey::new("coordinator").of(project_id.to_owned()),
+        GetCoordinatorPayload {
+            project_id: project_id.to_owned(),
+            limit: Some(0),
+            ..Default::default()
+        },
+    )
+}
+
+/// The owners a new repository on a code host may be put under (`['repository-owners', connectionId]`), kept five minutes.
+pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
+    Read::call::<calls::ListRepositoryOwners>(
+        ReadKey::new("repository-owners").of(connection_id.to_owned()),
+        ListRepositoryOwnersPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(5 * 60_000))
+}
+
+/// Every agent's models (`['models']`, read by `data/models.ts`'s own store in the renderer).
+pub fn models() -> Read<Vec<althar_contract::AgentModels>> {
+    Read::call::<calls::GetModels>(ReadKey::new("models"), NoPayload)
+}
+
+/// The agents' status (`['status']`).
+pub fn status() -> Read<althar_contract::Status> {
+    Read::call::<calls::Status>(ReadKey::new("status"), Default::default())
+}
+
+/// A project's repositories, as this Mac has them: read again whenever the project changes (`['repositories', projectId]`).
+pub fn repositories(project_id: &str) -> Read<Vec<althar_contract::ProjectRepository>> {
+    Read::call::<calls::GetRepositories>(
+        ReadKey::new("repositories").of(project_id.to_owned()),
+        althar_contract::GetRepositoriesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A code host connection's repositories, to clone one (`['host-repositories', connectionId]`).
+pub fn host_repositories(connection_id: &str) -> Read<Vec<althar_contract::HostRepository>> {
+    Read::call::<calls::ListHostRepositories>(
+        ReadKey::new("host-repositories").of(connection_id.to_owned()),
+        althar_contract::ListHostRepositoriesPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+}
+
+/// What a connection was let reach, asked beside its list and kept as long (`['host-reach', connectionId]`).
+pub fn host_reach(connection_id: &str) -> Read<althar_contract::HostReach> {
+    Read::call::<calls::ReadHostReach>(
+        ReadKey::new("host-reach").of(connection_id.to_owned()),
+        althar_contract::ReadHostReachPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+}
+
+/// The person's Althar account, as the runtime keeps it (`['cloudAccount']`).
+pub fn cloud_account() -> Read<althar_contract::CloudAccount> {
+    Read::call::<calls::GetCloudAccount>(ReadKey::new("cloudAccount"), NoPayload)
+}
+
+/// The ways the person signs in to their Althar account (`['cloudSignInWays']`).
+pub fn cloud_sign_in_ways() -> Read<althar_contract::CloudSignInWays> {
+    Read::call::<calls::GetCloudSignInWays>(ReadKey::new("cloudSignInWays"), NoPayload)
+}
+
+/// Where the person is signed in to their Althar account (`['cloudPlaces']`).
+pub fn cloud_places() -> Read<Vec<althar_contract::CloudPlace>> {
+    Read::call::<calls::GetCloudPlaces>(ReadKey::new("cloudPlaces"), NoPayload)
+}
