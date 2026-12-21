@@ -204,6 +204,8 @@ interface Target {
   readonly of?: Target
   /** The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew. */
   readonly selector?: string
+  /** getByText's `selector`: only the elements matching it are found by their text. */
+  readonly matching?: string
   /** Where it is looked for: the story's root when left out, the whole document (what floats over it), or in an element. */
   readonly in?: 'document' | Target
   /** Every match (getAll…); with `index`, the one at that place, from the end when negative. */
@@ -679,7 +681,8 @@ const query = (
       // A heading's text (`{ selector: 'h2' }`) is its name: found as the heading it is.
       const { text, ...rest } = target
       target = { ...rest, role: 'heading', level: Number(setting.slice(1)), ...(text === undefined ? {} : { name: text }) }
-    } else return unported(`${method}'s option ${option}`)
+    } else if (by === 'Text' && option === 'selector' && typeof setting === 'string') target = { ...target, matching: setting }
+    else return unported(`${method}'s option ${option}`)
   }
   if (kind.startsWith('find')) {
     const waitOptions = args[2] ? evaluate(args[2], env, run, out) : undefined

@@ -83,7 +83,7 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 pub enum Kept {
     Number(Measure),
-    Rect(Target),
+    Rect(Box<Target>),
 }
 
 /// An action, as user-event (or Testing Library) makes it: `data/README.md`, "Actions".
@@ -283,6 +283,8 @@ pub struct Target {
     pub index: Option<i64>,
     /// How long it may take to come (`findBy…`).
     pub wait: Option<Duration>,
+    /// `getByText`'s `selector`: only an element matching it is found by its text.
+    pub matching: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -564,7 +566,7 @@ fn step(value: &Value) -> Result<Step> {
     } else if let Some(said) = value.get("measure") {
         Kind::Measure {
             measure: match said.get("rect") {
-                Some(target) => Kept::Rect(Target::read(target)?),
+                Some(target) => Kept::Rect(Box::new(Target::read(target)?)),
                 None => Kept::Number(measure(said)?),
             },
             keep: text_at(value, "as")?,
@@ -912,6 +914,10 @@ impl Target {
             all: flag("all") == Some(true),
             index: value.get("index").and_then(Value::as_i64),
             wait,
+            matching: value
+                .get("matching")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
     }
 }
