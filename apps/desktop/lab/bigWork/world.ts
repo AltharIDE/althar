@@ -218,7 +218,7 @@ const leadItems = (): ReadonlyArray<ThreadItem> => {
     althar('This conversation moved to GPT-6.2 Sol on Codex until Thursday, as the project says.', 2),
     said(
       'lead',
-      'Claude’s week is out until Thursday 09:00. Where it stands:\n\n- **Held, work pushed:** 4 tasks on Claude, and my three helpers. Nothing was lost.\n- **Carrying on, on Codex:** gRPC, and Runtime agents and Bench, which Althar moved to GPT-6.2 Sol.\n- **Ready to land:** Kit board and Window channels.\n\nCodex is at 47% of its week. I can move the held ones there too, the shell and composer first, or let them wait for Thursday.',
+      'Claude’s week is out until Thursday 09:00. Where it stands:\n\n- **Held, work pushed:** 4 tasks on Claude, and my three helpers. Nothing was lost.\n- **Carrying on, on Codex:** gRPC, which was there already, and Runtime agents and Bench, which Althar moved to GPT-6.2 Sol.\n- **Ready to land:** Kit board and Window channels.\n\nCodex is at 47% of its week. I can move the held ones there too, the shell and composer first, or let them wait for Thursday.',
       1,
       'codex',
     ),
