@@ -68,7 +68,8 @@ pub fn register(registry: &mut Registry) {
             "General",
             general,
         );
-        registry.component(MODULE, "OpenFilesIn", sections::open_files_in);
+        registry.story("setup-preferences--groups", groups);
+    registry.component(MODULE, "OpenFilesIn", sections::open_files_in);
         registry.component(MODULE, "DictationSettings", sections::dictation_settings);
         registry.component(MODULE, "BrowserPreferences", sections::browser_preferences);
     }
@@ -559,6 +560,95 @@ fn general(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         cx.notify();
                     })
                 },
+            ),
+        )
+        .into_any_element()
+}
+
+/// `Groups`: a page's parts by their names, each its rows under its heading: trackers, one connected, one to
+/// connect, one to sign in to again with a link beside it; and how the project's tasks work. A row's control is a
+/// function of the story's, which the export doesn't follow, so the story is drawn here.
+fn groups(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    use althar_kit::{
+        css::El,
+        foundations::{Brand, BrandMark, IconName},
+        primitives::{Button, ButtonSize, ButtonVariant, LinkButton},
+    };
+    use althar_kit_setup::SettingRow;
+
+    let id = props.id();
+    let tracker = |key: &'static str,
+                   title: &'static str,
+                   note: &'static str,
+                   brand: Brand,
+                   control: Box<dyn FnOnce() -> AnyElement>| {
+        SettingRow::new((id.clone(), key), title, move |_, _, _| control())
+            .note(note)
+            .mark(BrandMark::new(brand).size(18.))
+    };
+    let (jira, fnt, open) = (
+        (id.clone(), "connect"),
+        (id.clone(), "sign-in"),
+        (id.clone(), "open"),
+    );
+    El::new()
+        .element(
+            SettingGroup::new((id.clone(), "trackers"), "Trackers")
+                .note("Where its tasks’ issues are.")
+                .action(
+                    Button::new((id.clone(), "connect-a-tracker"), "Connect a tracker")
+                        .size(ButtonSize::Small)
+                        .icon(IconName::Plug),
+                )
+                .child(
+                    SettingList::new()
+                        .rows(tracker(
+                            "kes",
+                            "Linear · KES issues",
+                            "Connected as balazs",
+                            Brand::Linear,
+                            Box::new(|| El::new().into_any_element()),
+                        ))
+                        .rows(tracker(
+                            "ops",
+                            "Jira · OPS issues",
+                            "Not connected",
+                            Brand::Jira,
+                            Box::new(move || {
+                                Button::new(jira, "Connect")
+                                    .size(ButtonSize::Small)
+                                    .variant(ButtonVariant::Signal)
+                                    .into_any_element()
+                            }),
+                        ))
+                        .rows(tracker(
+                            "fnt",
+                            "Linear · FNT issues",
+                            "Signed out as mate",
+                            Brand::Linear,
+                            Box::new(move || {
+                                Button::new(fnt, "Sign in again")
+                                    .size(ButtonSize::Small)
+                                    .variant(ButtonVariant::Signal)
+                                    .into_any_element()
+                            }),
+                        )
+                        // A fragment: both are the control's own children.
+                        .beside(LinkButton::new(open, "Open on Linear"))),
+                ),
+        )
+        .element(
+            SettingGroup::new((id.clone(), "tasks"), "How its tasks work").child(
+                SettingList::new().rows(
+                    SettingSwitch::build(
+                        (id.clone(), "conflicts"),
+                        "Resolve merge conflicts automatically",
+                        true,
+                        false,
+                        Some(Rc::new(|_, _: &mut Window, _: &mut App| {})),
+                    )
+                    .note("The lead fixes them and says what it did."),
+                ),
             ),
         )
         .into_any_element()
