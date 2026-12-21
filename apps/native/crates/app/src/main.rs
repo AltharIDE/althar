@@ -16,6 +16,7 @@ mod here;
 mod hooks;
 mod hotkey;
 mod instance;
+mod link_drafts;
 mod menus;
 mod places;
 mod quitting;
@@ -527,18 +528,63 @@ impl Shell {
         }
     }
 
-    /// What a link does, the window open: a draft link brings the window forward on its project's task drafted in
-    /// its composer (Electron's `althar:draft-link`); the window can't take a draft yet (it has no project lookup by
-    /// link, `ProjectsForLink`, nor a composer to put it in from here), so it comes forward and the draft is said in
-    /// main.log. Any other link, or none, brings the window forward as it was.
+    /// What a link does, the window open: it comes forward, and a draft link's project is found and its task drafted
+    /// in its composer (Electron's `althar:draft-link`, link_drafts.rs). Any other link, or none, brings the window
+    /// forward as it was.
     fn link_does(self: &Rc<Shell>, does: LinkDoes, cx: &mut App) {
-        if let LinkDoes::Open(DraftLink::Draft { .. }) = &does {
-            self.services.log().info(
-                "A link drafts a task, which the window can't draft yet",
-                &[],
-            );
-        }
         self.forward(cx);
+        let LinkDoes::Open(link) = does else {
+            return;
+        };
+        let (project, text) = match link {
+            DraftLink::Draft { project, text } => (project, text),
+            DraftLink::Refused { why } => {
+                self.services.log().info(
+                    "A link to Althar couldn't be followed",
+                    &[("why", format!("{why:?}").into())],
+                );
+                return;
+            }
+        };
+        let Some(workspace) = self.workspaces.workspace(HERE) else {
+            return;
+        };
+        let finding = workspace
+            .calls()
+            .call::<althar_contract::calls::FindProjects>(althar_contract::FindProjectsPayload {
+                named: project,
+                extra: Default::default(),
+            });
+        let shell = self.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            let found = finding.await;
+            cx.update(|cx| shell.link_found(found.ok(), &text, cx));
+        })
+        .detach();
+    }
+
+    /// What the workspace found for a draft link: one project, and its task is drafted in its composer and the project
+    /// opens (link_drafts.rs).
+    fn link_found(self: &Rc<Shell>, found: Option<Vec<String>>, text: &str, cx: &mut App) {
+        let followed = found.map(link_drafts::followed);
+        let Some(link_drafts::Followed::Drafted(project_id)) = followed else {
+            self.services.log().info(
+                "A link's project isn't one here, or is several",
+                &[("found", format!("{followed:?}").into())],
+            );
+            return;
+        };
+        let Some(workspace) = self.workspaces.workspace(HERE) else {
+            return;
+        };
+        let scope = althar_window::model::Scope::new(workspace.runtime().clone(), || {});
+        let drafts = althar_window::shared::composer::drafts::Drafts::new(&self.saved, &scope);
+        link_drafts::draft_in(&drafts, &project_id, text);
+        // Written now, for the project's composer to read as it opens.
+        drafts.write();
+        if let Some((_, view)) = self.window.borrow().as_ref() {
+            view.update(cx, |view, cx| view.go(Place::project(project_id), cx));
+        }
     }
 
     /// What the services told the window's thread.
