@@ -17,6 +17,7 @@ pub mod add_worker;
 pub mod charter;
 pub mod cloud;
 pub mod control_center;
+pub mod edge_mini;
 pub mod new_project_defaults;
 pub mod phones;
 pub mod project_notes;
@@ -45,6 +46,7 @@ pub fn register(registry: &mut Registry) {
     relay::register(registry);
     project_notes::register(registry);
     control_center::register(registry);
+    edge_mini::register(registry);
     cloud::register(registry);
     charter::register(registry);
     setup_timeline::register(registry);

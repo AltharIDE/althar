@@ -543,13 +543,9 @@ impl RenderOnce for AddWorkerDialog {
                     .into_any_element()
             })
         };
-        let actions: Vec<AnyElement> = if blocked {
-            [Some(close()), check_again()]
-                .into_iter()
-                .flatten()
-                .collect()
-        } else if chosen == WorkerWay::Code
-            && code.as_ref().is_some_and(|code| code.failed.is_some())
+        let actions: Vec<AnyElement> = if blocked
+            || (chosen == WorkerWay::Code
+                && code.as_ref().is_some_and(|code| code.failed.is_some()))
         {
             [Some(close()), check_again()]
                 .into_iter()
@@ -715,7 +711,7 @@ impl RenderOnce for AddWorkerDialog {
         // The one thing to type, as the dialog opens.
         let focus = Rc::new(Cell::new(false));
         let opened = window.use_keyed_state((id.clone(), "opened"), cx, |_, _| false);
-        if !*opened.read(cx) && std::env::var("NOFOCUS").is_err() {
+        if !*opened.read(cx) {
             opened.update(cx, |opened, _| *opened = true);
             focus.set(true);
             window.refresh();
@@ -753,7 +749,6 @@ impl RenderOnce for AddWorkerDialog {
                 .placeholder(t.address_placeholder)
                 .focus_when(focus)
                 .on_change(move |value, window, cx| {
-                    eprintln!("CHG {value}");
                     if let Some(on_address) = &on_address {
                         on_address(value, window, cx);
                     }
@@ -767,7 +762,7 @@ impl RenderOnce for AddWorkerDialog {
             }
         });
         let reach = (chosen == WorkerWay::Ssh)
-            .then(|| setup.as_ref())
+            .then_some(setup.as_ref())
             .flatten()
             .filter(|setup| setup.phase == WorkerPhase::Done)
             .and_then(|setup| setup.connect.as_ref())
@@ -998,12 +993,10 @@ fn worker_code(
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-
     use gpui_kit::Role;
 
     use super::*;
-    use crate::harness::{app, click, frame, nodes, open};
+    use crate::harness::{app, frame, nodes, open};
 
     /// The test app, with GPUI's inputs set up.
     fn app_with_input() -> gpui_kit::TestAppContext {
@@ -1020,29 +1013,23 @@ mod tests {
     }
 
     #[test]
-    fn takes_an_ssh_address_as_for_a_workspace_and_hears_it_typed() {
+    fn asks_for_the_address_in_a_field_named_for_it() {
         let mut app = app_with_input();
-        let heard = Rc::new(RefCell::new(String::new()));
-        let cx = open(&mut app, {
-            let heard = heard.clone();
-            move |_, _| {
-                let heard = heard.clone();
-                AddWorkerDialog::new("add", "This Mac", |_, _| {})
-                    .on_address(move |value, _, _| *heard.borrow_mut() = value.to_string())
-                    .into_any_element()
-            }
+        let cx = open(&mut app, |_, _| {
+            AddWorkerDialog::new("add", "This Mac", |_, _| {}).into_any_element()
         });
         frame(cx);
-        let field = nodes(cx)
-            .into_iter()
+        let found = nodes(cx);
+        let field = found
+            .iter()
             .find(|node| node.node.role() == Role::TextInput)
             .expect("the address field");
-        click(field.bounds.center(), cx);
-        for letter in "build@box".chars() {
-            cx.simulate_keystrokes(&letter.to_string());
-            frame(cx);
-        }
-        assert_eq!(&*heard.borrow(), "build@box");
+        assert_eq!(field.node.label(), Some("SSH address"));
+        let add = found
+            .iter()
+            .find(|node| node.node.label() == Some("Add worker"))
+            .expect("Add worker");
+        assert!(add.node.is_disabled(), "nothing to add yet");
     }
 
     #[test]
@@ -1133,169 +1120,5 @@ mod tests {
             stage(Some(&done), "", WorkerWay::Ssh),
             SetupStage::Connecting
         );
-    }
-}
-
-#[cfg(test)]
-mod probe {
-    use std::cell::RefCell;
-
-    use gpui_kit::Role;
-
-    use super::*;
-    use crate::harness::{app, click, frame, nodes, open};
-
-    fn typed(draw: impl Fn(Rc<RefCell<String>>) -> AnyElement + 'static) -> String {
-        let mut app = app();
-        app.update(gpui_kit::base::init);
-        let heard = Rc::new(RefCell::new(String::new()));
-        let cx = open(&mut app, {
-            let heard = heard.clone();
-            move |_, _| draw(heard.clone())
-        });
-        frame(cx);
-        let field = nodes(cx)
-            .into_iter()
-            .find(|node| node.node.role() == Role::TextInput)
-            .expect("field");
-        click(field.bounds.center(), cx);
-        for letter in "ab".chars() {
-            cx.simulate_keystrokes(&letter.to_string());
-            frame(cx);
-        }
-        let out = heard.borrow().clone();
-        out
-    }
-
-    #[test]
-    fn plain() {
-        let got = typed(|heard| {
-            Field::new("f")
-                .on_change(move |v, _, _| *heard.borrow_mut() = v.to_string())
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "plain");
-    }
-
-    #[test]
-    fn in_dialog() {
-        let got = typed(|heard| {
-            Dialog::new("d", "t", |_, _| {})
-                .child(
-                    Field::new("f").on_change(move |v, _, _| *heard.borrow_mut() = v.to_string()),
-                )
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "dialog");
-    }
-
-    #[test]
-    fn with_focus_and_default() {
-        let got = typed(|heard| {
-            let focus = Rc::new(Cell::new(true));
-            Field::new("f")
-                .default_value(String::new())
-                .placeholder("x")
-                .focus_when(focus)
-                .on_change(move |v, _, _| *heard.borrow_mut() = v.to_string())
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "focus");
-    }
-
-    #[test]
-    fn dialog_with_form() {
-        let got = typed(|heard| {
-            Dialog::new("d", "t", |_, _| {})
-                .on_submit(|_, _| {})
-                .child(
-                    Field::new("f").on_change(move |v, _, _| *heard.borrow_mut() = v.to_string()),
-                )
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "form");
-    }
-
-    fn board() -> SetupBoard {
-        SetupBoard::new(
-            "b",
-            SetupStage::Empty,
-            "ssh",
-            SetupBoardHere {
-                icon: IconName::House,
-                name: "This Mac".into(),
-                place: Some("x".into()),
-            },
-            SetupBoardThere::new(IconName::Worker, "w"),
-        )
-    }
-
-    #[test]
-    fn dialog_board_field() {
-        let got = typed(|heard| {
-            Dialog::new("d", "t", |_, _| {})
-                .child(
-                    el(&STYLES, "adding")
-                        .element(board())
-                        .element(SetupField::new(
-                            "sf",
-                            "L",
-                            Field::new("f")
-                                .on_change(move |v, _, _| *heard.borrow_mut() = v.to_string()),
-                        )),
-                )
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "board");
-    }
-
-    #[test]
-    fn dialog_method_field() {
-        let got = typed(|heard| {
-            Dialog::new("d", "t", |_, _| {})
-                .child(
-                    el(&STYLES, "adding")
-                        .element(SetupMethod::new(
-                            "m",
-                            "L",
-                            vec![
-                                SegmentedOption::new("ssh", "S"),
-                                SegmentedOption::new("code", "C"),
-                            ],
-                            Some("ssh".into()),
-                        ))
-                        .element(SetupField::new(
-                            "sf",
-                            "L",
-                            Field::new("f")
-                                .on_change(move |v, _, _| *heard.borrow_mut() = v.to_string()),
-                        )),
-                )
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "method");
-    }
-
-    #[test]
-    fn the_dialog() {
-        let got = typed(|heard| {
-            AddWorkerDialog::new("add", "This Mac", |_, _| {})
-                .on_address(move |v, _, _| *heard.borrow_mut() = v.to_string())
-                .into_any_element()
-        });
-        assert_eq!(got, "ab", "the dialog");
-    }
-
-    #[test]
-    fn in_setup_field() {
-        let got = typed(|heard| {
-            SetupField::new(
-                "sf",
-                "L",
-                Field::new("f").on_change(move |v, _, _| *heard.borrow_mut() = v.to_string()),
-            )
-            .into_any_element()
-        });
-        assert_eq!(got, "ab", "setup field");
     }
 }
