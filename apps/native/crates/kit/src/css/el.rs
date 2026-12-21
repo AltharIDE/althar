@@ -1406,6 +1406,19 @@ impl Build {
         };
         let followed = part.followed.take();
         let host = std::mem::replace(&mut part.host, Host::Plain);
+        // The web element it stands for, as a play's `querySelector` finds it.
+        let dom = {
+            let node = self.tree.node(part.node);
+            crate::observe::DomSaid {
+                tag: node.tag.clone(),
+                classes: node
+                    .classes
+                    .iter()
+                    .map(|(_, class)| SharedString::from(*class))
+                    .collect(),
+                attrs: node.attrs.clone(),
+            }
+        };
         let element = match (host, followed, part.key()) {
             (Host::Styled(component), ..) => component(dress),
             (Host::Stateful(host), followed, _) => {
@@ -1441,6 +1454,7 @@ impl Build {
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
         };
+        let element = crate::observe::dom_element(element, dom);
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
         if look.scale == 1. && look.dx == 0. && look.dy == 0. {
             return Some(element);
