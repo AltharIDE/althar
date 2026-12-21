@@ -3757,13 +3757,17 @@ mod tests {
         crate::primitives::harness::keys("a", cx);
         frame(cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        // `.lights:focus-within .close::before`: red while the focus is among the lights.
+        // `.lights:focus-within .close::before`: red while the focus is among the lights, once its
+        // `transition: background var(--fast)` has run.
+        let fast = std::time::Duration::from_millis(200);
         focus(2, cx);
+        crate::primitives::harness::after(fast, cx);
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
+        crate::primitives::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
     }
 
