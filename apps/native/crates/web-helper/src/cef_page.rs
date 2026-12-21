@@ -468,7 +468,7 @@ wrap_permission_handler! {
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
             // No page gets the camera, the microphone or the screen (guards.ts): refused, and said where it was asked.
-            let has = |kind: MediaAccessPermissionTypes| requested_permissions & kind.get_raw() as u32 != 0;
+            let has = |kind: MediaAccessPermissionTypes| requested_permissions & kind.get_raw() != 0;
             let mut types = Vec::new();
             if has(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE) {
                 types.push("video");
@@ -494,7 +494,7 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
-            let has = |kind: PermissionRequestTypes| requested_permissions & kind.get_raw() as u32 != 0;
+            let has = |kind: PermissionRequestTypes| requested_permissions & kind.get_raw() != 0;
             let named = [
                 (PermissionRequestTypes::GEOLOCATION, "geolocation"),
                 (PermissionRequestTypes::NOTIFICATIONS, "notifications"),
