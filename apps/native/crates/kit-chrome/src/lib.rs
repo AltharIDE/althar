@@ -36,7 +36,6 @@ pub mod sign_in_ends;
 #[cfg(feature = "wip-finder")]
 pub mod status_line;
 pub mod task_header;
-#[cfg(feature = "wip-task")]
 pub mod task_menu;
 pub mod task_parts;
 pub mod task_waits;

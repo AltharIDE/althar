@@ -31,7 +31,6 @@ pub mod sign_in_ends;
 #[cfg(feature = "chrome-wip-finder")]
 pub mod status_line;
 pub mod task_header;
-#[cfg(feature = "chrome-wip-task")]
 pub mod task_menu;
 pub mod task_parts;
 pub mod task_waits;
@@ -54,8 +53,7 @@ pub fn register(registry: &mut Registry) {
     project_switcher::register(registry);
     title_bar::register(registry);
     run_button::register(registry);
-    #[cfg(feature = "chrome-wip-task")]
-    task_menu::register(registry);
+        task_menu::register(registry);
     task_waits::register(registry);
     task_header::register(registry);
     task_parts::register(registry);
