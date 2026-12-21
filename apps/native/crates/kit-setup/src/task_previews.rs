@@ -177,11 +177,28 @@ impl RenderOnce for DiffersLine {
             return div().into_any_element();
         }
         let line: SharedString = differs_line(&projects).into();
-        let card = el(&STYLES, "list").tag("ul").children(
-            projects
-                .iter()
-                .map(|one| El::new().tag("li").text(t.differs(&one.name, &one.value))),
-        );
+        // The card is named by all it holds, as the web's tooltip is by its content: each project's line, one after
+        // another.
+        let whole: SharedString = projects
+            .iter()
+            .map(|one| t.differs(&one.name, &one.value))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .into();
+        let list_id = sub(&id, "list");
+        let card = el(&STYLES, "list")
+            .tag("ul")
+            .on(div().id(list_id.clone()).role(Role::List))
+            .observed()
+            .children(projects.iter().enumerate().map(|(at, one)| {
+                El::new()
+                    .tag("li")
+                    .on(div()
+                        .id(ElementId::from((list_id.clone(), at.to_string())))
+                        .role(Role::ListItem))
+                    .observed()
+                    .text(t.differs(&one.name, &one.value))
+            }));
         let which_id = sub(&id, "which");
         let said = line.clone();
         // Focusable, so the whole list opens for the keyboard as for the pointer.
@@ -200,7 +217,7 @@ impl RenderOnce for DiffersLine {
         let failed = error.is_some();
         el(&STYLES, "differs")
             .tag("span")
-            .element(HoverCard::new(sub(&id, "card"), which, card, line).width(280.))
+            .element(HoverCard::new(sub(&id, "card"), which, card, whole).width(280.))
             // Its Try again stays the same button as Use this, so focus stays on it when a press fails.
             .when_some(error.filter(|_| !busy), |differs, error| {
                 differs.element(Problem::new(sub(&id, "error"), error).size(ProblemSize::Default))

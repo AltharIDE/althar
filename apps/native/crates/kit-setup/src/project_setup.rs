@@ -737,3 +737,415 @@ impl RenderOnce for SetupRepositories {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{observe::Node, primitives::Button};
+    use gpui_kit::{
+        IntoElement as _, ParentElement as _, Role, TestAppContext, VisualTestContext,
+        accesskit::Toggled, div,
+    };
+    use serde_json::{Value, json};
+
+    use super::{HostedRepository, SetupHost, SetupRepositories, shown};
+    use crate::harness::{Count, app, click, frame, keys, nodes, open};
+
+    fn github() -> Value {
+        json!({ "id": "github", "name": "GitHub", "brand": "github", "thing": "repository", "connected": true, "how": "With a token" })
+    }
+
+    fn gitlab() -> Value {
+        json!({ "id": "gitlab", "name": "GitLab", "brand": "gitlab", "thing": "project", "connected": false, "how": "With a token" })
+    }
+
+    fn repository(owner: &str, name: &str, more: Value) -> Value {
+        let mut one = json!({
+            "id": format!("gh:{owner}/{name}"),
+            "host": "github",
+            "owner": owner,
+            "name": name,
+            "description": null,
+            "private": false,
+            "pushed": null,
+            "like": false,
+            "here": null,
+        });
+        one.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        one
+    }
+
+    fn repositories() -> Value {
+        json!([
+            repository("kestrel", "api", json!({})),
+            repository("kestrel", "web", json!({})),
+            repository("you", "dotfiles", json!({})),
+        ])
+    }
+
+    /// What the list is given, as the web's `list` gives it: two hosts, three repositories, nothing typed.
+    #[derive(Clone)]
+    struct Given {
+        hosts: Value,
+        repositories: Option<Value>,
+        query: &'static str,
+        failed: Vec<&'static str>,
+        pasted: Option<Value>,
+        chosen: Vec<&'static str>,
+        landing: Option<&'static str>,
+        connecting: Option<&'static str>,
+        actions: bool,
+        retries: bool,
+    }
+
+    impl Default for Given {
+        fn default() -> Given {
+            Given {
+                hosts: json!([github(), gitlab()]),
+                repositories: Some(repositories()),
+                query: "",
+                failed: Vec::new(),
+                pasted: None,
+                chosen: Vec::new(),
+                landing: None,
+                connecting: None,
+                actions: false,
+                retries: false,
+            }
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Heard {
+        chosen: Rc<RefCell<Vec<String>>>,
+        typed: Rc<RefCell<Vec<String>>>,
+        connected: Rc<RefCell<Vec<String>>>,
+        retried: Count,
+    }
+
+    fn list<'a>(
+        app: &'a mut TestAppContext,
+        given: Given,
+        heard: &Heard,
+    ) -> &'a mut VisualTestContext {
+        let heard = heard.clone();
+        open(app, move |_, _| {
+            let given = given.clone();
+            let hosts: Vec<SetupHost> = serde_json::from_value(given.hosts).expect("the hosts");
+            let all: Option<Vec<HostedRepository>> = given
+                .repositories
+                .map(|all| serde_json::from_value(all).expect("the repositories"));
+            let pasted: Option<HostedRepository> = given
+                .pasted
+                .map(|one| serde_json::from_value(one).expect("the pasted one"));
+            let (chosen, typed, connected, retried) = (
+                heard.chosen.clone(),
+                heard.typed.clone(),
+                heard.connected.clone(),
+                heard.retried.clone(),
+            );
+            let mut list = SetupRepositories::new("repos", hosts, all, 240.)
+                .query(given.query)
+                .failed(given.failed.iter().map(|one| (*one).into()).collect())
+                .pasted(pasted)
+                .chosen(given.chosen.iter().map(|one| (*one).into()).collect())
+                .landing(given.landing.map(Into::into))
+                .connecting(
+                    given
+                        .connecting
+                        .map(|words| div().child(words).into_any_element()),
+                )
+                .on_query(move |query, _, _| typed.borrow_mut().push(query.to_string()))
+                .on_choose(move |id, _, _| chosen.borrow_mut().push(id.to_string()))
+                .on_connect(move |id, _, _| connected.borrow_mut().push(id.to_string()));
+            if given.retries {
+                list = list.on_retry(move |_, _| retried.bump());
+            }
+            if given.actions {
+                list = list.actions(vec![Button::new("clone", "Clone it").into_any_element()]);
+            }
+            list.into_any_element()
+        })
+    }
+
+    fn lines(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        })
+    }
+
+    fn words_in(node: &Node, lines: &[String]) -> String {
+        lines[node.lines.clone()].join(" ")
+    }
+
+    fn of_role(cx: &mut VisualTestContext, role: Role) -> Vec<Node> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == role)
+            .collect()
+    }
+
+    fn button(cx: &mut VisualTestContext, name: &str) -> Option<Node> {
+        of_role(cx, Role::Button)
+            .into_iter()
+            .find(|node| node.node.label() == Some(name))
+    }
+
+    /// The rows' names, down the list.
+    fn rows(cx: &mut VisualTestContext) -> Vec<String> {
+        of_role(cx, Role::Button)
+            .iter()
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .filter(|name| {
+                ["Add ", "Clone ", "Chosen "]
+                    .iter()
+                    .any(|act| name.starts_with(act))
+            })
+            .collect()
+    }
+
+    /// A test app whose fields take keys, as the plays' harness makes one.
+    fn typing_app() -> TestAppContext {
+        let app = app();
+        app.update(gpui_kit::base::init);
+        app
+    }
+
+    fn matching() -> Value {
+        json!([
+            repository(
+                "kestrel",
+                "archive",
+                json!({ "description": "Customer API", "archived": true, "like": true })
+            ),
+            repository(
+                "kestrel",
+                "web",
+                json!({ "description": "Customer API tools", "from": "Office Linux" })
+            ),
+            repository(
+                "kestrel",
+                "api",
+                json!({ "description": "Customer API", "like": true, "private": true, "here": "~/code/api" })
+            ),
+            repository("other", "api", json!({ "description": "Customer API" })),
+        ])
+    }
+
+    #[test]
+    fn sorts_matching_projects_first_keeps_archived_repositories_last_and_moves_focus_with_the_keys()
+     {
+        let all: Vec<HostedRepository> = serde_json::from_value(matching()).unwrap();
+        let ids: Vec<&str> = shown(&all, None, "all", "KESTREL api")
+            .iter()
+            .map(|one| one.id.as_ref())
+            .collect();
+        assert_eq!(
+            ids,
+            ["gh:kestrel/api", "gh:kestrel/web", "gh:kestrel/archive"]
+        );
+        let given = Given {
+            repositories: Some(matching()),
+            query: "KESTREL api",
+            ..Given::default()
+        };
+        let heard = Heard::default();
+        let mut app = typing_app();
+        let cx = list(&mut app, given.clone(), &heard);
+        assert_eq!(
+            rows(cx),
+            [
+                "Add kestrel/api",
+                "Clone kestrel/web",
+                "Clone kestrel/archive"
+            ]
+        );
+        let painted = lines(cx);
+        let said = |name: &str, cx: &mut VisualTestContext| {
+            words_in(&button(cx, name).expect("the row"), &painted)
+        };
+        assert!(said("Add kestrel/api", cx).contains("At ~/code/api"));
+        assert!(said("Clone kestrel/web", cx).contains("Office Linux"));
+        assert!(said("Clone kestrel/archive", cx).contains("Archived"));
+        // Down from the field and down again, then back up to the field, where Return chooses the first.
+        let field = of_role(cx, Role::SearchInput).remove(0);
+        click(field.bounds.center(), cx);
+        keys("down down up up enter", cx);
+        assert_eq!(*heard.chosen.borrow(), ["gh:kestrel/api"]);
+        cx.simulate_keystrokes("x");
+        frame(cx);
+        assert_eq!(*heard.typed.borrow(), ["KESTREL apix"]);
+        // Where the walk went is read by what Return presses: the second row, two down from the field.
+        let heard = Heard::default();
+        let mut app = typing_app();
+        let cx = list(&mut app, given, &heard);
+        let field = of_role(cx, Role::SearchInput).remove(0);
+        click(field.bounds.center(), cx);
+        keys("down down enter", cx);
+        assert_eq!(*heard.chosen.borrow(), ["gh:kestrel/web"]);
+    }
+
+    #[test]
+    fn offers_host_connection_for_an_empty_account_and_makes_its_walk_the_only_active_setup() {
+        let mut away = github();
+        away["connected"] = json!(false);
+        let heard = Heard::default();
+        let mut app = app();
+        let cx = list(
+            &mut app,
+            Given {
+                hosts: json!([away, gitlab()]),
+                repositories: Some(json!([])),
+                ..Given::default()
+            },
+            &heard,
+        );
+        let field = of_role(cx, Role::SearchInput).remove(0);
+        assert_eq!(field.node.placeholder(), Some("Paste a repository’s URL"));
+        let connect = button(cx, "Connect GitLab").expect("Connect GitLab");
+        click(connect.bounds.center(), cx);
+        assert_eq!(*heard.connected.borrow(), ["gitlab"]);
+
+        let mut app = crate::harness::app();
+        let cx = list(
+            &mut app,
+            Given {
+                connecting: Some("Waiting for GitLab"),
+                failed: vec!["github"],
+                actions: true,
+                ..Given::default()
+            },
+            &Heard::default(),
+        );
+        let painted = lines(cx).join(" ");
+        assert!(painted.contains("Waiting for GitLab"), "{painted}");
+        assert!(of_role(cx, Role::SearchInput).is_empty());
+        assert!(button(cx, "Clone it").is_none());
+        assert!(!painted.contains("couldn’t be read"), "{painted}");
+    }
+
+    #[test]
+    fn distinguishes_reading_a_failed_host_read_and_a_search_with_no_matches_and_offers_retry() {
+        let mut app = app();
+        let cx = list(
+            &mut app,
+            Given {
+                repositories: None,
+                ..Given::default()
+            },
+            &Heard::default(),
+        );
+        let painted = lines(cx);
+        let status = of_role(cx, Role::Status).remove(0);
+        assert_eq!(words_in(&status, &painted), "Reading your repositories…");
+
+        let heard = Heard::default();
+        let mut app = crate::harness::app();
+        let cx = list(
+            &mut app,
+            Given {
+                failed: vec!["github", "gone"],
+                retries: true,
+                query: " no-match ",
+                actions: true,
+                ..Given::default()
+            },
+            &heard,
+        );
+        let painted = lines(cx).join(" ");
+        assert!(painted.contains("None match “no-match”."), "{painted}");
+        assert!(
+            painted.contains("GitHub’s repositories couldn’t be read"),
+            "{painted}"
+        );
+        let again = button(cx, "Try again").expect("Try again");
+        click(again.bounds.center(), cx);
+        assert_eq!(heard.retried.get(), 1);
+        assert!(button(cx, "Clone it").is_some_and(|button| button.visible));
+
+        let mut app = crate::harness::app();
+        let cx = list(
+            &mut app,
+            Given {
+                repositories: Some(json!([])),
+                query: "   ",
+                ..Given::default()
+            },
+            &Heard::default(),
+        );
+        assert!(lines(cx).join(" ").contains("Nothing on these hosts yet."));
+    }
+
+    #[test]
+    fn shows_a_pasted_repository_despite_the_search_and_replaces_its_remote_location_with_the_chosen_destination()
+     {
+        let pasted = repository(
+            "kestrel",
+            "office",
+            json!({ "from": "Office Linux", "brand": "gitlab", "host": "other" }),
+        );
+        let mut app = app();
+        let cx = list(
+            &mut app,
+            Given {
+                pasted: Some(pasted),
+                query: "unrelated query",
+                chosen: vec!["gh:kestrel/office"],
+                landing: Some("~/code/office"),
+                ..Given::default()
+            },
+            &Heard::default(),
+        );
+        let painted = lines(cx);
+        let row = button(cx, "Chosen kestrel/office").expect("the chosen row");
+        assert!(words_in(&row, &painted).contains("~/code/office"));
+        assert!(!painted.join(" ").contains("Office Linux"));
+        assert_eq!(of_role(cx, Role::ListItem).len(), 1);
+    }
+
+    #[test]
+    fn shows_each_of_several_chosen_as_chosen_and_the_one_alone_as_one_does() {
+        let heard = Heard::default();
+        let mut app = app();
+        let cx = list(
+            &mut app,
+            Given {
+                chosen: vec!["gh:kestrel/api", "gh:you/dotfiles"],
+                ..Given::default()
+            },
+            &heard,
+        );
+        let pressed = |name: &str, cx: &mut VisualTestContext| {
+            button(cx, name).expect("the row").node.toggled()
+        };
+        assert_eq!(pressed("Chosen kestrel/api", cx), Some(Toggled::True));
+        assert_eq!(pressed("Chosen you/dotfiles", cx), Some(Toggled::True));
+        assert_eq!(pressed("Clone kestrel/web", cx), Some(Toggled::False));
+        let row = button(cx, "Chosen kestrel/api").unwrap();
+        click(row.bounds.center(), cx);
+        assert_eq!(*heard.chosen.borrow(), ["gh:kestrel/api"]);
+
+        let mut app = crate::harness::app();
+        let cx = list(
+            &mut app,
+            Given {
+                chosen: vec!["gh:kestrel/web"],
+                ..Given::default()
+            },
+            &Heard::default(),
+        );
+        let chosen: Vec<String> = rows(cx)
+            .into_iter()
+            .filter(|name| name.starts_with("Chosen "))
+            .collect();
+        assert_eq!(chosen, ["Chosen kestrel/web"]);
+    }
+}

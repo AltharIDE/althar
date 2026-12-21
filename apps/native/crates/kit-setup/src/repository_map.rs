@@ -708,3 +708,421 @@ impl RenderOnce for RepositoryMap {
         .children(there)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::{Dom, Node};
+    use gpui_kit::{IntoElement as _, Role, TestAppContext, VisualTestContext};
+    use serde_json::{Value, json};
+
+    use super::{
+        MapHost, MapRepository, RepositoryMap, RepositoryMapProps, device, goes_words, layout,
+        reach_words, repository_map_text,
+    };
+    use crate::harness::{app, click, frame, nodes, open};
+
+    fn hosts() -> Value {
+        json!([
+            { "id": "github", "name": "GitHub", "brand": "github", "reach": "connected", "account": "balazs" },
+            { "id": "gitlab", "name": "GitLab", "brand": "gitlab", "reach": "not-connected" },
+        ])
+    }
+
+    fn kestrel() -> Value {
+        json!([
+            { "id": "app", "name": "kestrel-app", "where": "~/code/kestrel-app", "remote": { "host": "github", "path": "kestrel/app" } },
+            { "id": "api", "name": "kestrel-api", "where": "~/code/kestrel-api", "remote": { "host": "github", "path": "kestrel/api" } },
+            { "id": "infra", "name": "kestrel-infra", "where": "~/code/kestrel-infra", "remote": { "host": "gitlab", "path": "kestrel-ops/infra" } },
+        ])
+    }
+
+    fn halyard(fork: Value) -> Value {
+        json!([{
+            "id": "halyard",
+            "name": "halyard-api",
+            "where": "~/code/halyard-api",
+            "remote": { "host": "github", "path": "balazs/halyard-api" },
+            "fork": fork,
+        }])
+    }
+
+    /// The map's props: Kestrel's repositories and the two hosts, and what a test changes.
+    fn props(change: Value) -> RepositoryMapProps {
+        let mut given = json!({ "repositories": kestrel(), "hosts": hosts() });
+        given
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        serde_json::from_value(given).expect("the props read")
+    }
+
+    fn repositories(of: Value) -> Vec<MapRepository> {
+        serde_json::from_value(of).expect("the repositories read")
+    }
+
+    fn the_hosts(of: Value) -> Vec<MapHost> {
+        serde_json::from_value(of).expect("the hosts read")
+    }
+
+    type Shown = Rc<RefCell<RepositoryMapProps>>;
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// The map drawn, opening and connecting where a test gives a log for them.
+    fn map<'a>(
+        app: &'a mut TestAppContext,
+        shown: &Shown,
+        opened: Option<&Log>,
+        connected: Option<&Log>,
+    ) -> &'a mut VisualTestContext {
+        let (shown, opened, connected) = (shown.clone(), opened.cloned(), connected.cloned());
+        open(app, move |_, _| {
+            let mut map = RepositoryMap::new("map", shown.borrow().clone());
+            if let Some(opened) = opened.clone() {
+                map = map.on_open(move |id, _, _| opened.borrow_mut().push(id.to_string()));
+            }
+            if let Some(connected) = connected.clone() {
+                map = map.on_connect(move |id, _, _| connected.borrow_mut().push(id.to_string()));
+            }
+            map.into_any_element()
+        })
+    }
+
+    fn shown(change: Value) -> Shown {
+        Rc::new(RefCell::new(props(change)))
+    }
+
+    /// The window's lines, kept and read after one more frame.
+    fn lines(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        })
+    }
+
+    fn words_in(node: &Node, lines: &[String]) -> String {
+        lines[node.lines.clone()].join(" ")
+    }
+
+    fn of_role(cx: &mut VisualTestContext, role: Role) -> Vec<Node> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == role)
+            .collect()
+    }
+
+    fn named(cx: &mut VisualTestContext, role: Role, name: &str) -> Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {role:?} named {name:?}"))
+    }
+
+    fn button_starting(cx: &mut VisualTestContext, name: &str) -> Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node.node.label().is_some_and(|said| said.starts_with(name))
+            })
+            .unwrap_or_else(|| panic!("no button whose name starts {name:?}"))
+    }
+
+    fn dom(cx: &mut VisualTestContext) -> Vec<Dom> {
+        cx.update(|window, _| althar_kit::observe::dom(window))
+    }
+
+    fn has_class(one: &Dom, class: &str) -> bool {
+        one.classes.iter().any(|has| has.as_ref() == class)
+    }
+
+    // Where each repository's work goes.
+
+    #[test]
+    fn groups_the_folders_by_their_host_so_no_wires_cross_those_staying_here_last_with_none() {
+        let kestrel = kestrel();
+        let given = json!([
+            { "id": "notes", "name": "kestrel-notes", "where": "~/code/kestrel-notes" },
+            kestrel[2],
+            kestrel[0],
+            kestrel[1],
+        ]);
+        let (repositories, hosts) = (repositories(given.clone()), the_hosts(hosts()));
+        let laid = layout(&repositories, &hosts, 0);
+        let order: Vec<&str> = laid.ordered.iter().map(|one| one.name.as_ref()).collect();
+        assert_eq!(
+            order,
+            [
+                "kestrel-app",
+                "kestrel-api",
+                "kestrel-infra",
+                "kestrel-notes"
+            ]
+        );
+        // A wire for each that goes to a host.
+        let wires: usize = laid.groups.iter().map(|(_, theirs, _)| theirs.len()).sum();
+        assert_eq!(wires, 3);
+        let this = device().this;
+        assert_eq!(
+            goes_words(laid.ordered[3], &hosts, &repository_map_text()),
+            format!("Its work stays on {this}.")
+        );
+        let mut app = app();
+        let cx = map(
+            &mut app,
+            &shown(json!({ "repositories": given })),
+            None,
+            None,
+        );
+        let here = named(cx, Role::List, &format!("On {this}"));
+        assert!(here.visible);
+        let cards = of_role(cx, Role::ListItem);
+        assert_eq!(cards.len(), 4);
+        let lines = lines(cx);
+        let cards = of_role(cx, Role::ListItem);
+        let said: Vec<String> = cards.iter().map(|card| words_in(card, &lines)).collect();
+        for (said, name) in said.iter().zip(order) {
+            assert!(said.starts_with(name), "{said}");
+        }
+    }
+
+    #[test]
+    fn sets_each_host_at_the_middle_of_its_folders_its_wires_ending_there() {
+        let (repositories, hosts) = (repositories(kestrel()), the_hosts(hosts()));
+        let laid = layout(&repositories, &hosts, 0);
+        // kestrel-app and kestrel-api on GitHub, at 27 and 89: GitHub's card is centred on 58.
+        assert_eq!(laid.groups[0].0.name, "GitHub");
+        assert_eq!(laid.groups[0].2 + 32., 58.);
+        let mut app = app();
+        let cx = map(&mut app, &shown(json!({})), None, None);
+        let (github, gitlab) = (
+            named(cx, Role::Region, "GitHub"),
+            named(cx, Role::Region, "GitLab"),
+        );
+        let top = of_role(cx, Role::List)[0].bounds.top();
+        assert_eq!(f32::from(github.bounds.center().y - top), 58.);
+        assert_eq!(
+            f32::from(gitlab.bounds.center().y - top),
+            laid.groups[1].2 + 32.
+        );
+    }
+
+    #[test]
+    fn keeps_each_host_clear_of_the_one_above_however_their_folders_fall() {
+        let repositories = repositories(json!([
+            { "id": "a", "name": "a", "where": "~/a", "remote": { "host": "github", "path": "k/a" } },
+            { "id": "b", "name": "b", "where": "~/b", "remote": { "host": "gitlab", "path": "k/b" } },
+        ]));
+        let hosts = the_hosts(hosts());
+        let laid = layout(&repositories, &hosts, 0);
+        let tops: Vec<(&str, f32)> = laid
+            .groups
+            .iter()
+            .map(|(host, _, top)| (host.name.as_ref(), *top))
+            .collect();
+        assert_eq!(tops, [("GitHub", 0.), ("GitLab", 64. + 8.)]);
+    }
+
+    #[test]
+    fn says_a_host_is_connected_without_naming_whose_account_where_it_doesnt_know() {
+        let mut given = hosts();
+        given[0].as_object_mut().unwrap().remove("account");
+        let hosts = the_hosts(given.clone());
+        assert_eq!(reach_words(&hosts[0], &repository_map_text()), "Connected");
+        let mut app = app();
+        let cx = map(&mut app, &shown(json!({ "hosts": given })), None, None);
+        let lines = lines(cx);
+        let github = named(cx, Role::Region, "GitHub");
+        assert_eq!(words_in(&github, &lines), "GitHub Connected");
+    }
+
+    #[test]
+    fn says_a_forks_pushes_and_pull_requests_as_the_person_set_them_for_a_screen_reader() {
+        let (hosts, t) = (the_hosts(hosts()), repository_map_text());
+        let said = |fork: Value| goes_words(&repositories(halyard(fork))[0], &hosts, &t);
+        assert_eq!(
+            said(json!({ "upstream": "halyard/api", "target": "upstream" })),
+            "It pushes to balazs/halyard-api on GitHub, and its pull requests open on halyard/api."
+        );
+        assert!(
+            said(json!({ "upstream": "halyard/api", "target": "fork" }))
+                .ends_with("and its pull requests open on balazs/halyard-api.")
+        );
+        assert_eq!(
+            said(
+                json!({ "upstream": "halyard/api", "target": "upstream_branch", "canPush": true })
+            ),
+            "It pushes to halyard/api on GitHub, and its pull requests open on halyard/api."
+        );
+        // The host has said since that the person can't: its branches stay on the fork.
+        assert!(
+            said(
+                json!({ "upstream": "halyard/api", "target": "upstream_branch", "canPush": false })
+            )
+            .starts_with("It pushes to balazs/halyard-api")
+        );
+    }
+
+    #[test]
+    fn names_a_host_it_has_no_details_of_by_how_the_remote_names_it() {
+        let mut one = kestrel()[0].clone();
+        one["remote"] = json!({ "host": "git.kestrel.dev", "path": "kestrel/app" });
+        assert_eq!(
+            goes_words(
+                &repositories(json!([one]))[0],
+                &the_hosts(hosts()),
+                &repository_map_text()
+            ),
+            "Its work goes to kestrel/app on git.kestrel.dev."
+        );
+    }
+
+    // Its cards.
+
+    #[test]
+    fn open_a_repositorys_page_and_say_where_one_isnt_on_this_device() {
+        let opened = Log::default();
+        let mut app = app();
+        let cx = map(
+            &mut app,
+            &shown(json!({
+                "repositories": [kestrel()[0], { "id": "away", "name": "kestrel-away" }],
+                "hosts": [hosts()[0]],
+            })),
+            Some(&opened),
+            None,
+        );
+        let card = button_starting(cx, "kestrel-app");
+        click(card.bounds.center(), cx);
+        assert_eq!(*opened.borrow(), ["app"]);
+        let lines = lines(cx);
+        let away = button_starting(cx, "kestrel-away");
+        let said = words_in(&away, &lines);
+        assert!(
+            said.contains(&format!("Not on {}", device().this)),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn are_only_said_with_nothing_to_press_where_the_page_cant_open_them() {
+        let mut app = app();
+        let cx = map(&mut app, &shown(json!({})), None, None);
+        assert!(of_role(cx, Role::Button).is_empty());
+    }
+
+    #[test]
+    fn wait_at_the_foot_while_a_folder_is_read() {
+        let mut app = app();
+        let cx = map(
+            &mut app,
+            &shown(json!({
+                "repositories": [kestrel()[0]],
+                "reading": [{ "id": "docs", "name": "kestrel-docs", "where": "~/code/kestrel-docs" }],
+            })),
+            None,
+            None,
+        );
+        let lines = lines(cx);
+        let reading = of_role(cx, Role::ListItem).pop().expect("the last card");
+        assert!(words_in(&reading, &lines).contains("Reading…"));
+        let slots: Vec<Dom> = dom(cx)
+            .into_iter()
+            .filter(|one| one.tag.as_ref() == "li")
+            .collect();
+        let busy = |one: &Dom| {
+            one.attrs
+                .iter()
+                .any(|(name, value)| name.as_ref() == "aria-busy" && value.as_ref() == "true")
+        };
+        assert_eq!(slots.len(), 2);
+        assert!(!busy(&slots[0]));
+        assert!(busy(&slots[1]));
+    }
+
+    #[test]
+    fn arrive_once_they_are_on_the_map_those_already_there_staying_still() {
+        let kestrel = kestrel();
+        let shown = shown(json!({ "repositories": [kestrel[0], kestrel[1]] }));
+        let mut app = app();
+        let cx = map(&mut app, &shown, None, None);
+        assert!(!dom(cx).iter().any(|one| has_class(one, "arrives")));
+        *shown.borrow_mut() = props(json!({}));
+        frame(cx);
+        frame(cx);
+        let arrived: Vec<bool> = dom(cx)
+            .iter()
+            .filter(|one| one.tag.as_ref() == "li")
+            .map(|one| has_class(one, "arrives"))
+            .collect();
+        assert_eq!(arrived, [false, false, true]);
+    }
+
+    // A host.
+
+    #[test]
+    fn offers_to_connect_it_or_in_violet_to_sign_in_again_named_for_the_host() {
+        let connected = Log::default();
+        let mut given = hosts();
+        given[0]["reach"] = json!("sign-in-again");
+        let mut app = app();
+        let cx = map(
+            &mut app,
+            &shown(json!({ "hosts": given })),
+            None,
+            Some(&connected),
+        );
+        let lines = lines(cx);
+        let github = named(cx, Role::Region, "GitHub");
+        let said = words_in(&github, &lines);
+        assert!(said.contains("Its sign-in stopped working"), "{said}");
+        let again = named(cx, Role::Button, "Sign in to GitHub again");
+        click(again.bounds.center(), cx);
+        let connect = named(cx, Role::Button, "Connect GitLab");
+        click(connect.bounds.center(), cx);
+        assert_eq!(*connected.borrow(), ["github", "gitlab"]);
+    }
+
+    #[test]
+    fn it_doesnt_connect_to_says_so_with_nothing_to_press() {
+        let mut one = kestrel()[0].clone();
+        one["remote"] = json!({ "host": "git.northwind.io", "path": "ops/infra" });
+        let hosts =
+            json!([{ "id": "git.northwind.io", "name": "git.northwind.io", "reach": "unknown" }]);
+        // Its card is too narrow here to paint the words whole: they are read as its card is given them.
+        assert_eq!(
+            reach_words(&the_hosts(hosts.clone())[0], &repository_map_text()),
+            "Not a host Althar connects to"
+        );
+        let connected = Log::default();
+        let mut app = app();
+        let cx = map(
+            &mut app,
+            &shown(json!({ "repositories": [one], "hosts": hosts })),
+            None,
+            Some(&connected),
+        );
+        assert!(named(cx, Role::Region, "git.northwind.io").visible);
+        assert!(of_role(cx, Role::Button).is_empty());
+    }
+
+    #[test]
+    fn isnt_drawn_where_nothing_goes_to_it_nor_the_wires_where_nothing_goes_anywhere() {
+        let given =
+            json!([{ "id": "notes", "name": "kestrel-notes", "where": "~/code/kestrel-notes" }]);
+        let mut app = app();
+        let cx = map(
+            &mut app,
+            &shown(json!({ "repositories": given })),
+            None,
+            None,
+        );
+        assert!(of_role(cx, Role::Region).is_empty());
+        assert!(!dom(cx).iter().any(|one| has_class(one, "wires")));
+    }
+}

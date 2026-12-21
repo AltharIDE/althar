@@ -456,7 +456,7 @@ mod tests {
         removed: &Log,
         edited: &Log,
     ) -> &'a mut VisualTestContext {
-        app.update(|cx| gpui_kit::base::init(cx));
+        app.update(gpui_kit::base::init);
         let notes = Rc::new(RefCell::new(vec![
             note("note_1", DRAFTS),
             note("note_2", SETUP),
