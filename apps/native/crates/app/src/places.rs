@@ -32,7 +32,8 @@ pub struct Finding<'a> {
 impl Places {
     /// The places of this run of the app.
     pub fn here() -> Places {
-        let home = std::env::var_os("HOME")
+        // The home folder as Node's `homedir()` finds it for the runtime: `HOME` on Unix, `USERPROFILE` on Windows.
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
         Places::find(&Finding {

@@ -7,6 +7,10 @@
 //! ```sh
 //! ALTHAR_NODE=/path/to/node24 cargo test --release -p althar-shell --test runtime -- --ignored --nocapture
 //! ```
+//!
+//! Unix only: it reads what each process has open from `/proc`, stands a shell script in for git, and stops and kills
+//! the runtime with signals. The host itself is held on every platform, Windows among them, by `tests/host.rs`, with a
+//! stand-in for the runtime.
 
 #![cfg(unix)]
 
@@ -15,7 +19,6 @@ use std::fs;
 use std::io;
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -25,7 +28,7 @@ use std::time::{Duration, Instant};
 use althar_contract::{Client, ClientRole, Connection, Handshake};
 use althar_shell::runtime::frames::{read_message, write_message};
 use althar_shell::runtime::{
-    AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, ToRuntime,
+    AfterExit, FromRuntime, Runtime, RuntimeEvent, RuntimeOptions, Stream, ToRuntime,
 };
 use serde_json::{Value, json};
 
@@ -35,12 +38,12 @@ const API_VERSION: &str = "2";
 /// A window's connection, spoken to as Effect RPC's worker protocol has it: `[0, request]` out, `[1, response]` back.
 /// No Hello: the pipe the shell opened it on is the app's alone, so the server's ready, `[0]`, comes first.
 struct Window {
-    stream: UnixStream,
+    stream: Stream,
     next: u64,
 }
 
 impl Window {
-    fn open(stream: UnixStream) -> io::Result<Window> {
+    fn open(stream: Stream) -> io::Result<Window> {
         stream.set_read_timeout(Some(Duration::from_secs(60)))?;
         let mut window = Window { stream, next: 1 };
         let ready = read_message(&mut window.stream)?;
@@ -71,7 +74,7 @@ impl Window {
 
 /// A window's connection as the app's API client speaks it (`althar-contract`), over the stream the shell gave: no
 /// handshake but the server's ready, then `GetConnectionInfo`, as a client of a workspace asks it first.
-fn api_client(stream: UnixStream) -> Client {
+fn api_client(stream: Stream) -> Client {
     async_io::block_on(async {
         let (reader, writer) =
             futures_lite::io::split(async_io::Async::new(stream).expect("the stream"));

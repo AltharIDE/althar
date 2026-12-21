@@ -271,6 +271,8 @@ mod tests {
         assert!(thrown.message.contains("crashes.rs:"));
     }
 
+    // Only where a native crash is watched: not on Windows yet (`watch_native_crashes`).
+    #[cfg(unix)]
     #[test]
     fn leaves_a_marker_the_next_launch_says_once_when_a_process_crashes() {
         let folder = tempfile::tempdir().unwrap();
@@ -298,6 +300,7 @@ mod tests {
     }
 
     /// Crashes, where the test above runs it.
+    #[cfg(unix)]
     #[test]
     fn crashes_when_told() {
         let Some(folder) = std::env::var_os("ALTHAR_TEST_CRASH_INTO") else {

@@ -40,6 +40,13 @@ gpui_platform_apple = "=0.3.0"
 # And on Windows, DirectWrite's, which the headless platform doesn't make.
 [target.'cfg(windows)'.dev-dependencies]
 gpui_platform_windows = "=0.3.0"
+# What the system sees of a real window (`tests/panel.rs`): the window under a point, the screen's pixel, its styles.
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_WindowsAndMessaging",
+] }
 
 [features]
 # What the conformance gallery reads of a frame: each part's accessibility node, and GPUI's record of the lines of text

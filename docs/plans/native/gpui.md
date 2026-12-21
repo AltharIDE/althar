@@ -423,6 +423,15 @@ With these, the app makes the island as a `PopUp` of 600×640 points centred on 
 through, and draws the kit's `Island` in it; that and the island's screen are the app's and the kit's work after the
 patch.
 
+The app does this now (`apps/native/crates/app/src/island.rs`, on `althar_shell::edge`'s `island_on_primary`, `Front`
+and `island_after`, which decide where it goes, when it shows and when clicks go through, and are held by tests). It
+has not run on a Mac, and says at its top what it lacks: its sheet (the edge's screen), a call said beside the notch,
+a notch on a screen other than the primary one, and screens that change. One more member is wanted of the patch: a
+`Window` method that reads `PlatformWindow::mouse_position` and nothing else. `Window::mouse_position` is the last
+event's, and a window that lets the pointer through hears none, so the island's look goes through
+`Window::bounds_changed`, the one public call that asks the platform, which also asks for a frame: the island is drawn
+again every 80 ms while it shows.
+
 ---
 
 ## 6. gpui-component 1.0.0: its components, theming and how far they can be restyled
