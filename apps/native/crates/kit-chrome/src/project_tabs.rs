@@ -12,9 +12,8 @@
 //! Drawn from `ProjectTabs.module.css`. A focused tab moves one place either way with ⌥⇧← and ⌥⇧→
 //! (`althar_kit::motion::reorder::Reorder::key`), and a wheel that turns up and down moves the tabs across, as GPUI
 //! scrolls a list that only goes sideways. A tab is dragged along the bar to change the order: `Reorder` holds the drag,
-//! and the window's moves and release follow it. Not yet native: `ListMotion`'s grow and fade of a tab opened or
-//! closed; and the × turning
-//! out of the dot (the glyph's rotation isn't drawn: the dot and the × only cross-fade). While every tab fits the
+//! and the window's moves and release follow it. The × turns up out of a tab's dot (`turning::Cross`, the glyph the
+//! close button is given). Not yet native: `ListMotion`'s grow and fade of a tab opened or closed. While every tab fits the
 //! wheel still moves them the 6 px of the list's `padding-inline`, which the engine lays outside the scroller's box
 //! (reported), so that case of the web's tests isn't held yet. The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
@@ -46,6 +45,7 @@ use crate::{
     OnPress,
     chrome_button::ChromeButton,
     title_bar::Lights,
+    turning::Cross,
     window_buttons::{Side, WindowButtons, WindowControls, dot_controls},
 };
 
@@ -475,15 +475,21 @@ fn select(select: Select, window: &mut Window, cx: &mut App) -> El {
 }
 
 /// `<IconButton icon="close" size="small" className={s.close}>`: the tab's ×.
+///
+/// `turns`, where the tab has a dot too (`.tab:has(.yours) .close svg`): whether the tab is pointed at, so the ×
+/// turns up out of the dot, as it does where the keyboard reaches it.
 fn close_button(
     id: gpui_kit::ElementId,
     label: SharedString,
     on_click: Option<OnPress>,
+    turns: Option<bool>,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
     let mut button =
         IconButton::new(id.clone(), IconName::Close, label).size(IconButtonSize::Small);
+    // A `States` cell's forced focus is the keyboard's: `.close:focus-visible` and `.tab:has(.close:focus-visible)`.
+    let forced_focus = button.forced().focus_visible;
     if let Some(on_click) = on_click {
         // Over the tab's own button, which it doesn't also press.
         button = button.on_click(move |_, window, cx| {
@@ -496,14 +502,20 @@ fn close_button(
     // and `.tab:has(.close:focus-visible)` turns the tab's dot into it.
     let focus = althar_kit::control::focus_handle(&(tip.clone(), "button").into(), window, cx);
     let reached = focus.is_focused(window) && window.last_input_was_keyboard();
+    if let Some(pointed) = turns {
+        button = button.glyph(Cross::new(
+            (id.clone(), "glyph"),
+            pointed || reached || forced_focus,
+        ));
+    }
     let button = button.tipped(tip, window, cx);
     // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's: where it
     // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it. (Its ring
     // stays the IconButton's own, outside it: `outline-offset: -2px` isn't something `Styled` hands on.)
     el(&STYLES, "close")
         .tag("button")
-        .state(State::Focus, reached)
-        .state(State::FocusVisible, reached)
+        .state(State::Focus, reached || forced_focus)
+        .state(State::FocusVisible, reached || forced_focus)
         .styling(Classed {
             class: StyleRefinement::default(),
             part: button,
@@ -720,10 +732,12 @@ impl RenderOnce for ProjectTabs {
             if let Some(yours) = dot(props.yours, tab_id("home-yours")) {
                 button = button.child(yours);
             }
+            let (over, hears) = pointed(&li_id, window, cx);
+            let forced_li = forced::take(Kind::new("li"));
             let mut li = el(&STYLES, "tab home")
                 .tag("li")
                 .id(li_id.clone())
-                .on(div().id(li_id).role(Role::ListItem))
+                .on(div().id(li_id).role(Role::ListItem).on_hover(hears))
                 .observed()
                 .child(button);
             if home_current {
@@ -734,11 +748,12 @@ impl RenderOnce for ProjectTabs {
                     tab_id("home-close"),
                     t.close(t.home).into(),
                     Some(on),
+                    (props.yours > 0).then_some(over || forced_li.hover),
                     window,
                     cx,
                 ));
             }
-            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
+            pinned = pinned.child(forced_hover(li, forced_li));
         }
         if let Some(settings) = props.settings {
             let mut button = select(
@@ -774,6 +789,7 @@ impl RenderOnce for ProjectTabs {
                 tab_id("settings-close"),
                 t.close_settings.into(),
                 self.on_close_settings.clone(),
+                None,
                 window,
                 cx,
             ));
@@ -807,10 +823,15 @@ impl RenderOnce for ProjectTabs {
             if althar.news {
                 button = button.child(yours("yours news", tab_id("althar-news")));
             }
+            let (over, hears) = pointed(&tab_id("althar"), window, cx);
+            let forced_li = forced::take(Kind::new("li"));
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id("althar"))
-                .on(div().id(tab_id("althar")).role(Role::ListItem))
+                .on(div()
+                    .id(tab_id("althar"))
+                    .role(Role::ListItem)
+                    .on_hover(hears))
                 .observed()
                 .child(button);
             if althar.current {
@@ -821,11 +842,12 @@ impl RenderOnce for ProjectTabs {
                     tab_id("althar-close"),
                     t.close_althar.into(),
                     self.on_close_althar.clone(),
+                    althar.news.then_some(over || forced_li.hover),
                     window,
                     cx,
                 ));
             }
-            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
+            pinned = pinned.child(forced_hover(li, forced_li));
         }
 
         // The projects' tabs, which scroll where more are open than fit.
@@ -949,12 +971,14 @@ impl RenderOnce for ProjectTabs {
             if let Some(yours) = dot(tab.yours, tab_id(&format!("yours-{}", tab.id))) {
                 button = button.child(yours);
             }
+            let (over, hears) = pointed(&tab_id(&format!("tab-{}", tab.id)), window, cx);
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id(&format!("tab-{}", tab.id)))
                 .on(div()
                     .id(tab_id(&format!("tab-{}", tab.id)))
-                    .role(Role::ListItem))
+                    .role(Role::ListItem)
+                    .on_hover(hears))
                 .observed()
                 .attr("data-move", tab.id.clone())
                 .child(button);
@@ -987,6 +1011,7 @@ impl RenderOnce for ProjectTabs {
                 tab_id(&format!("close-{}", tab.id)),
                 t.close(&tab.name).into(),
                 close,
+                (tab.yours > 0).then_some(over || tab_forces[at].hover),
                 window,
                 cx,
             ));
@@ -1005,11 +1030,29 @@ impl RenderOnce for ProjectTabs {
         if let Some(on_reorder) = self.on_reorder.clone() {
             tabs = tabs.element(follows(drag.clone(), on_reorder));
         }
+        // A wheel that turns up and down moves them across, as a trackpad does: `scrollLeft += deltaY`, where
+        // more are open than fit. (With `overflow-x` alone the other axis is `auto`, as CSS computes it, so the
+        // list no longer goes only sideways and GPUI doesn't turn the wheel for it.)
+        let wheel = {
+            let scroll = scroll.clone();
+            move |event: &gpui_kit::ScrollWheelEvent, window: &mut Window, cx: &mut App| {
+                let delta = event.delta.pixel_delta(window.line_height());
+                let most = scroll.max_offset().x;
+                if delta.y.abs() <= delta.x.abs() || most <= px(0.) {
+                    return;
+                }
+                let at = scroll.offset();
+                scroll.set_offset(point((at.x + delta.y).clamp(-most, px(0.)), at.y));
+                cx.stop_propagation();
+                window.refresh();
+            }
+        };
         let tabs = tabs.observed().on(div()
             .id(tab_id("list"))
             .role(Role::List)
             .overflow_x_scroll()
-            .track_scroll(&scroll));
+            .track_scroll(&scroll)
+            .on_scroll_wheel(wheel));
 
         let mut nav = el(&STYLES, "nav")
             .tag("nav")
@@ -1079,6 +1122,7 @@ impl RenderOnce for ProjectTabs {
                     tab_id(&format!("page-close-{}", page.id)),
                     t.close(&page.title).into(),
                     close_page,
+                    None,
                     window,
                     cx,
                 ));
@@ -1453,6 +1497,26 @@ impl althar_kit::primitives::Opener for Trigger {
         };
         button.opening(opening)
     }
+}
+
+/// Whether the pointer is on a tab, kept across frames, and what its `<li>` hears to keep it: where the tab has a
+/// dot and a ×, the × turns up out of the dot while it is (`.tab:hover:has(.yours) .close svg`), which is drawn here.
+fn pointed(
+    li: &gpui_kit::ElementId,
+    window: &mut Window,
+    cx: &mut App,
+) -> (bool, impl Fn(&bool, &mut Window, &mut App) + 'static) {
+    let over = window.use_keyed_state((li.clone(), "pointed"), cx, |_, _| false);
+    let now = *over.read(cx);
+    (
+        now,
+        move |hovered: &bool, window: &mut Window, cx: &mut App| {
+            let hovered = *hovered;
+            if over.update(cx, |over, _| std::mem::replace(over, hovered)) != hovered {
+                window.refresh();
+            }
+        },
+    )
 }
 
 /// A tab as a `States` cell forces it: `.tab:hover`'s rules are what the pointer over it draws.
