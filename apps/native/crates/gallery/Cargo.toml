@@ -51,4 +51,18 @@ outputs = ["dep:althar-kit-outputs", "reads"]
 browser = ["dep:althar-kit-browser"]
 chrome = ["dep:althar-kit-chrome"]
 setup = ["dep:althar-kit-setup", "reads"]
-screens = ["dep:althar-kit-screens", "reads", "files", "thread", "composer", "coordinator", "board", "dock", "home", "outputs", "browser", "chrome", "setup"]
+screens = [
+  "dep:althar-kit-screens",
+  "reads",
+  "files",
+  "thread",
+  "composer",
+  "coordinator",
+  "board",
+  "dock",
+  "home",
+  "outputs",
+  "browser",
+  "chrome",
+  "setup",
+]

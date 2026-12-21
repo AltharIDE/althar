@@ -1,0 +1,1682 @@
+//! Elements styled by the kit's compiled CSS: what a component's `render` is made of. A component writes its tree
+//! as its React counterpart renders it, each element with its tag and its module's classes, the attributes and
+//! states its selectors read, and its children; the engine gives each its style ([`super::resolve`]) and makes
+//! GPUI's elements of them.
+//!
+//! ```ignore
+//! static STYLES: Module = Module::new("primitives/Notice/Notice.module.css");
+//!
+//! el(&STYLES, "notice")
+//!     .id(self.id)
+//!     .child(el(&STYLES, "mark").tag("span").element(Icon::new(icon)))
+//!     .child(el(&STYLES, "words").child(el(&STYLES, "title").text(title)))
+//! ```
+//!
+//! - **The tree.** [`El::child`] takes another [`El`], which selectors see (`.words > .title`, `:has()`,
+//!   `:first-child`); [`El::text`] words; [`El::element`] anything else GPUI draws, which selectors see as an
+//!   element they know nothing of. An `El` made inside such an element (a component a slot was given) is a tree of
+//!   its own, under the elements it is drawn in: their classes, attributes, states and custom properties reach it.
+//! - **States.** A component that follows the pointer and the keyboard itself says so ([`El::pointer`],
+//!   [`El::state`], [`El::disabled`]), forced states with them. A state a selector asks of an element that doesn't
+//!   say it (`.row:hover .action`) is followed here, where the element has an id or is under one that has.
+//! - **Behaviour.** What hears the pointer and the keyboard and carries the role is a GPUI element the component
+//!   makes, and the `El` is drawn on ([`El::on`]).
+//! - **Inline content.** A block's words, the inline elements among them (`<b>`, `<code>`: spans of the same
+//!   lines) and its inline boxes are one run of the kit's inline formatting context ([`crate::text::inline`]).
+//! - **Pseudo-elements** with `content` are drawn as the element's first and last child.
+//! - **Motion.** A `transition` eases a property that changes from where it was (colours, shadows, opacity,
+//!   `transform`), and an `animation` plays its `@keyframes`, on the kit's clock ([`crate::motion::now`]); both
+//!   need the element to have an id or be under one. With less motion base.css stills them, as on the web.
+//! - **Containers.** A `container-type` element is measured as it is drawn, and its queries hold from the next
+//!   frame.
+//!
+//! What isn't drawn yet, or GPUI can't draw: a transition of a size (`width`, `margin`), `@starting-style`, a
+//! `transform` that rotates or moves by a share of the element, `z-index` (elements paint in tree order),
+//! `pointer-events`, a border of more than one colour. A part that needs one is written in Rust beside its `El`.
+//! What the reader can't read at all is said in [`Css::unread`].
+
+use std::{
+    cell::RefCell,
+    collections::VecDeque,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+    time::Instant,
+};
+
+use gpui_kit::{
+    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, Global, GlobalElementId,
+    Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
+    ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
+    StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
+    base::{Interpolate, Transition as Policy, transition},
+    canvas, div, point, px,
+};
+
+use super::{
+    Css, Display, Len, LineHeight, Paint,
+    resolve::{self, Media, Vars},
+    select::State,
+    sheet::Module,
+    tree::{Node, Tree},
+    value::{Animation, Transition, WhiteSpace, WordBreak},
+};
+use crate::{
+    ActiveTheme,
+    control::{Pointer, Premultiplied, outline},
+    motion::{self, Moved},
+    observe::Observe as _,
+    text::{
+        Case,
+        inline::{Atom, Inline, Span},
+    },
+};
+
+/// An element with the class (or classes, spaced) `class` of `module`: a `div` until [`El::tag`] says otherwise.
+pub fn el(module: &'static Module, class: &'static str) -> El {
+    El::new().class(module, class)
+}
+
+/// What an [`El`] is drawn on.
+enum Host {
+    /// A `div` of its own.
+    Plain,
+    Div(Div),
+    Stateful(Stateful<Div>),
+    /// A component that takes a style, as one given a `className` does.
+    Styled(Box<dyn for<'a> FnOnce(Dress<'a>) -> AnyElement>),
+}
+
+enum Child {
+    El(Box<El>),
+    Text(SharedString),
+    Any { element: AnyElement, inline: bool },
+}
+
+/// An element styled by CSS. See the module's doc.
+pub struct El {
+    node: Node,
+    host: Host,
+    id: Option<ElementId>,
+    /// The states the component says itself, which are never followed here.
+    supplied: u16,
+    observed: bool,
+    finish: Option<Finish>,
+    refine: Option<StyleRefinement>,
+    children: Vec<Child>,
+}
+
+/// What a component makes of its host once it is dressed.
+type Finish = Box<dyn FnOnce(Stateful<Div>) -> AnyElement>;
+
+impl Default for El {
+    fn default() -> El {
+        El::new()
+    }
+}
+
+impl El {
+    /// A `div` with no class.
+    pub fn new() -> El {
+        El {
+            node: Node::new("div"),
+            host: Host::Plain,
+            id: None,
+            supplied: 0,
+            observed: false,
+            finish: None,
+            refine: None,
+            children: Vec::new(),
+        }
+    }
+
+    /// Its HTML tag as the web kit renders it (`button`, `span`, `li`), for the selectors that name one.
+    pub fn tag(mut self, tag: &'static str) -> El {
+        self.node.tag = tag.into();
+        self
+    }
+
+    /// Adds the class (or classes, spaced) `class` of `module`, as `className={styles.name}` does: a class of the
+    /// component's own module, or one a consumer passes it.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> El {
+        let sheet = module.sheet();
+        for name in class.split_ascii_whitespace() {
+            debug_assert!(sheet.has_class(name), "no class .{name} in {}", sheet.path);
+            self.node.class(sheet, name);
+        }
+        self
+    }
+
+    /// Adds a class of the page's, which a module reads with `:global()`.
+    pub fn global(mut self, class: &'static str) -> El {
+        self.node.classes.push((super::tree::GLOBAL, class));
+        self
+    }
+
+    /// Sets an attribute a selector may read: `data-tone`, `aria-pressed`.
+    pub fn attr(mut self, name: &'static str, value: impl Into<SharedString>) -> El {
+        self.node.attrs.push((name.into(), value.into()));
+        self
+    }
+
+    /// Says whether it is in `state`; the engine then never follows that state itself.
+    pub fn state(mut self, state: State, on: bool) -> El {
+        self.node.states = self.node.states.with(state, on);
+        self.supplied |= state as u16;
+        self
+    }
+
+    /// `:hover`, `:active` and `:focus-visible`, as the component follows them ([`Pointer`]).
+    pub fn pointer(self, pointer: Pointer) -> El {
+        self.state(State::Hover, pointer.hovered)
+            .state(State::Active, pointer.held)
+            .state(State::FocusVisible, pointer.focus_visible)
+            .state(State::Focus, pointer.focus_visible)
+    }
+
+    /// `:disabled`.
+    pub fn disabled(self, disabled: bool) -> El {
+        self.state(State::Disabled, disabled)
+    }
+
+    /// One declaration of its inline style, as `style={{ width }}` gives one: a custom property too
+    /// (`--measure`).
+    pub fn style(mut self, name: &'static str, value: impl Into<SharedString>) -> El {
+        self.node.inline.push((name.into(), value.into()));
+        self
+    }
+
+    /// Its identity across frames: what its transitions, its animations and the states followed here are kept
+    /// by, for it and for the elements under it that have no id of their own.
+    pub fn id(mut self, id: impl Into<ElementId>) -> El {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Draws it on `host`, an element the component made with its role, its focus and its handlers.
+    pub fn on(mut self, host: Stateful<Div>) -> El {
+        self.host = Host::Stateful(host);
+        self
+    }
+
+    /// Draws it on `host`, a `div` the component made.
+    pub fn on_div(mut self, host: Div) -> El {
+        self.host = Host::Div(host);
+        self
+    }
+
+    /// Draws it as `component`, which takes the style as a component given a `className` does
+    /// (`<Icon className={s.mark} />`): its box, its place and its colour, over the component's own. It has no
+    /// children here; what the component holds is its own.
+    pub fn styling<E: Styled + IntoElement + 'static>(mut self, component: E) -> El {
+        self.host = Host::Styled(Box::new(move |dress| {
+            dress.style(component).0.into_any_element()
+        }));
+        self
+    }
+
+    /// Marks it for the gallery and gpui-kit's tests as `.observe()` does: on a host with a role ([`El::on`]).
+    pub fn observed(mut self) -> El {
+        self.observed = true;
+        self
+    }
+
+    /// What the component makes of its host ([`El::on`]) once it has its style and holds what the element holds:
+    /// what wraps it, as `.aria(…).observe()` does.
+    pub fn finish(mut self, finish: impl FnOnce(Stateful<Div>) -> AnyElement + 'static) -> El {
+        self.finish = Some(Box::new(finish));
+        self
+    }
+
+    /// What a consumer sets on it through GPUI's `Styled`, over its CSS.
+    pub fn refine(mut self, style: &StyleRefinement) -> El {
+        self.refine.get_or_insert_default().refine(style);
+        self
+    }
+
+    /// Adds an element of the tree.
+    pub fn child(mut self, child: El) -> El {
+        self.children.push(Child::El(Box::new(child)));
+        self
+    }
+
+    pub fn children(mut self, children: impl IntoIterator<Item = El>) -> El {
+        self.children
+            .extend(children.into_iter().map(|child| Child::El(Box::new(child))));
+        self
+    }
+
+    /// Adds words.
+    pub fn text(mut self, text: impl Into<SharedString>) -> El {
+        self.node.has_text = true;
+        self.children.push(Child::Text(text.into()));
+        self
+    }
+
+    /// Adds something else GPUI draws, as a block: a component, a slot's element.
+    pub fn element(mut self, element: impl IntoElement) -> El {
+        self.children.push(Child::Any {
+            element: element.into_any_element(),
+            inline: false,
+        });
+        self
+    }
+
+    /// Adds something else GPUI draws that sits in a line of text, as an inline box does: an icon among words.
+    pub fn inline(mut self, element: impl IntoElement) -> El {
+        self.children.push(Child::Any {
+            element: element.into_any_element(),
+            inline: true,
+        });
+        self
+    }
+}
+
+impl IntoElement for El {
+    type Element = gpui_kit::ViewElement<Drawn>;
+
+    fn into_element(self) -> Self::Element {
+        gpui_kit::ViewElement::new(Drawn(self))
+    }
+}
+
+/// An [`El`] made as it is laid out, inside what it is drawn in.
+pub struct Drawn(El);
+
+impl RenderOnce for Drawn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        Build::draw(self.0, window, cx)
+    }
+}
+
+/// What the window is to `@media`, where it isn't a desktop's own: the gallery's `nohover` variant, a story's frame
+/// in place of the window.
+#[derive(Clone, Copy, Debug)]
+pub struct Environment {
+    /// The viewport queries measure, in place of the window's.
+    pub viewport: Option<(f32, f32)>,
+    pub hover: bool,
+    pub fine_pointer: bool,
+}
+
+impl Global for Environment {}
+
+/// What `@media` asks of `window`.
+pub fn media(window: &Window, cx: &App) -> Media {
+    let size = window.viewport_size();
+    let environment = cx.try_global::<Environment>();
+    Media {
+        theme: cx.theme().tokens,
+        viewport: environment
+            .and_then(|environment| environment.viewport)
+            .unwrap_or((f32::from(size.width), f32::from(size.height))),
+        reduced_motion: motion::reduced_motion(cx),
+        hover: environment.is_none_or(|environment| environment.hover),
+        fine_pointer: environment.is_none_or(|environment| environment.fine_pointer),
+    }
+}
+
+// What an `El` is drawn in: the elements above it, as far as selectors and custom properties read them.
+
+/// The elements a foreign element is drawn in, outermost first, and the custom properties in reach there.
+struct Above {
+    nodes: Vec<Node>,
+    vars: Vars,
+    colour: Option<Hsla>,
+}
+
+thread_local! {
+    static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A node as an element drawn under it sees it: what it is, without its place.
+fn ghost(node: &Node) -> Node {
+    Node {
+        tag: node.tag.clone(),
+        classes: node.classes.clone(),
+        attrs: node.attrs.clone(),
+        states: node.states,
+        container: node.container.clone(),
+        ..Node::default()
+    }
+}
+
+/// A foreign element, drawn with the elements above it in reach of any `El` made inside it.
+struct Scoped {
+    above: Rc<Above>,
+    child: AnyElement,
+}
+
+impl Scoped {
+    fn within<R>(&mut self, draw: impl FnOnce(&mut AnyElement) -> R) -> R {
+        ABOVE.with_borrow_mut(|above| above.push(self.above.clone()));
+        let drawn = draw(&mut self.child);
+        ABOVE.with_borrow_mut(|above| above.pop());
+        drawn
+    }
+}
+
+impl Element for Scoped {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.within(|child| child.request_layout(window, cx)), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.within(|child| child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.within(|child| child.paint(window, cx));
+    }
+}
+
+// Inline content.
+
+/// One piece of a block's run of inline content.
+pub enum Piece {
+    Text(SharedString),
+    /// An inline element whose words are set in the run's own lines: until its [`Piece::Close`], in its style.
+    Open(Box<Span>),
+    Close,
+    /// An inline box: an element of its own size, set in the line.
+    Atom(Atom),
+}
+
+/// What a run inherits from its block.
+#[derive(Clone, Copy, Default)]
+pub struct Run {
+    pub align: Option<TextAlign>,
+    pub indent: f32,
+    pub white_space: Option<WhiteSpace>,
+    pub word_break: Option<WordBreak>,
+}
+
+/// A block's run of inline content, laid out in lines by the kit's inline formatting context
+/// ([`crate::text::inline`]): its words, the spans among them and its inline boxes.
+pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
+    // Words alone are GPUI's own text, which wraps in its block: nothing for a formatting context to place.
+    if let [Piece::Text(text)] = pieces.as_slice()
+        && run.indent == 0.
+        && run.white_space.is_none_or(|white_space| {
+            matches!(white_space, WhiteSpace::Normal | WhiteSpace::Nowrap)
+        })
+        && run.word_break.is_none()
+    {
+        return text.clone().into_any_element();
+    }
+    let mut inline = Inline::new();
+    if let Some(align) = run.align {
+        inline = inline.text_align(align);
+    }
+    if run.indent != 0. {
+        inline = inline.text_indent(px(run.indent));
+    }
+    if let Some(white_space) = run.white_space {
+        inline = inline.white_space(white_space);
+    }
+    if let Some(word_break) = run.word_break {
+        inline = inline.word_break(word_break);
+    }
+    for piece in pieces {
+        inline = match piece {
+            Piece::Text(text) => inline.text(text),
+            Piece::Open(span) => inline.open(*span),
+            Piece::Close => inline.close(),
+            Piece::Atom(atom) => inline.atom_with(atom),
+        };
+    }
+    inline.into_any_element()
+}
+
+// Motion: what a transition or an animation eases.
+
+/// `box-shadow`, interpolated as CSS interpolates two lists: shadow by shadow, the shorter list made up with
+/// shadows of nothing, and at once where one is inset and the other not.
+#[derive(Clone, PartialEq)]
+struct Shadows(Vec<BoxShadow>);
+
+fn mix_colour(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    Premultiplied::from(from)
+        .interpolate(&Premultiplied::from(to), progress)
+        .into()
+}
+
+impl Interpolate for Shadows {
+    fn interpolate(&self, target: &Shadows, progress: f32) -> Shadows {
+        let nothing = |like: &BoxShadow| BoxShadow {
+            color: gpui_kit::transparent_black(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(0.),
+            inset: like.inset,
+        };
+        let count = self.0.len().max(target.0.len());
+        let mut mixed = Vec::with_capacity(count);
+        for at in 0..count {
+            let (from, to) = match (self.0.get(at), target.0.get(at)) {
+                (Some(from), Some(to)) => (from.clone(), to.clone()),
+                (Some(from), None) => (from.clone(), nothing(from)),
+                (None, Some(to)) => (nothing(to), to.clone()),
+                (None, None) => break,
+            };
+            if from.inset != to.inset {
+                return target.clone();
+            }
+            let number = |from: Pixels, to: Pixels| {
+                px(motion::mix(f32::from(from), f32::from(to), progress))
+            };
+            mixed.push(BoxShadow {
+                color: mix_colour(from.color, to.color, progress),
+                offset: point(
+                    number(from.offset.x, to.offset.x),
+                    number(from.offset.y, to.offset.y),
+                ),
+                blur_radius: number(from.blur_radius, to.blur_radius),
+                spread_radius: number(from.spread_radius, to.spread_radius),
+                inset: to.inset,
+            });
+        }
+        Shadows(mixed)
+    }
+}
+
+/// A colour that may be absent: no background is a transparent one to a transition.
+#[derive(Clone, Copy, PartialEq)]
+struct Colour(Option<Hsla>);
+
+impl Interpolate for Colour {
+    fn interpolate(&self, target: &Colour, progress: f32) -> Colour {
+        match (self.0, target.0) {
+            (None, None) => Colour(None),
+            (from, to) => Colour(Some(mix_colour(
+                from.unwrap_or_else(gpui_kit::transparent_black),
+                to.unwrap_or_else(gpui_kit::transparent_black),
+                progress,
+            ))),
+        }
+    }
+}
+
+/// How far an element is drawn from where it is laid out.
+#[derive(Clone, Copy, PartialEq)]
+struct Offset(f32, f32);
+
+impl Interpolate for Offset {
+    fn interpolate(&self, target: &Offset, progress: f32) -> Offset {
+        Offset(
+            motion::mix(self.0, target.0, progress),
+            motion::mix(self.1, target.1, progress),
+        )
+    }
+}
+
+/// What of an element's look is eased: each as its CSS has it, until a transition or an animation says otherwise.
+#[derive(Clone, PartialEq)]
+struct Look {
+    background: Option<Hsla>,
+    colour: Option<Hsla>,
+    border: Option<Hsla>,
+    shadows: Option<Shadows>,
+    opacity: f32,
+    scale: f32,
+    dx: f32,
+    dy: f32,
+}
+
+impl Look {
+    fn of(css: &Css, em: f32) -> Look {
+        let transform = css.extra.transform;
+        let moved = |own: Option<Len>, alone: Option<Len>| {
+            own.and_then(|len| len.px(em)).unwrap_or(0.)
+                + alone.and_then(|len| len.px(em)).unwrap_or(0.)
+        };
+        let alone = css.extra.translate;
+        Look {
+            background: match css.background {
+                Some(Paint::Colour(colour)) => Some(colour),
+                _ => None,
+            },
+            colour: css.colour,
+            border: css.border_colour,
+            shadows: css.shadows.clone().map(Shadows),
+            opacity: css.opacity.unwrap_or(1.),
+            scale: transform.map_or(1., |transform| transform.scale) * css.scale.unwrap_or(1.),
+            dx: moved(
+                transform.map(|transform| transform.x),
+                alone.map(|(x, _)| x),
+            ),
+            dy: moved(
+                transform.map(|transform| transform.y),
+                alone.map(|(_, y)| y),
+            ),
+        }
+    }
+
+    fn mix(&self, to: &Look, progress: f32) -> Look {
+        let none = Shadows(Vec::new());
+        Look {
+            background: Colour(self.background)
+                .interpolate(&Colour(to.background), progress)
+                .0,
+            // An element with no colour of its own has its parent's, which isn't known here: it changes at once.
+            colour: match (self.colour, to.colour) {
+                (Some(from), Some(to)) => Some(mix_colour(from, to, progress)),
+                (_, to) => to,
+            },
+            border: Colour(self.border)
+                .interpolate(&Colour(to.border), progress)
+                .0,
+            shadows: match (&self.shadows, &to.shadows) {
+                (None, None) => None,
+                (from, to) => Some(
+                    from.as_ref()
+                        .unwrap_or(&none)
+                        .interpolate(to.as_ref().unwrap_or(&none), progress),
+                ),
+            },
+            opacity: motion::mix(self.opacity, to.opacity, progress),
+            scale: motion::mix(self.scale, to.scale, progress),
+            dx: motion::mix(self.dx, to.dx, progress),
+            dy: motion::mix(self.dy, to.dy, progress),
+        }
+    }
+}
+
+/// For each eased property, which frames of an animation declare it.
+struct Declared {
+    background: Vec<bool>,
+    colour: Vec<bool>,
+    border: Vec<bool>,
+    shadows: Vec<bool>,
+    opacity: Vec<bool>,
+    scale: Vec<bool>,
+    moved: Vec<bool>,
+}
+
+impl Declared {
+    fn of(frames: &[(f32, Css)]) -> Declared {
+        let set = |has: fn(&Css) -> bool| frames.iter().map(|(_, css)| has(css)).collect();
+        Declared {
+            background: set(|css| css.background.is_some()),
+            colour: set(|css| css.colour.is_some()),
+            border: set(|css| css.border_colour.is_some()),
+            shadows: set(|css| css.shadows.is_some()),
+            opacity: set(|css| css.opacity.is_some()),
+            scale: set(|css| css.extra.transform.is_some() || css.scale.is_some()),
+            moved: set(|css| css.extra.transform.is_some() || css.extra.translate.is_some()),
+        }
+    }
+}
+
+/// `base` with each property the frames declare as it is `progress` of the way through them, each stretch between
+/// two frames eased by `ease`; a property with no frame at the start or the end runs from, or to, `base`'s.
+fn sample(
+    base: &Look,
+    frames: &[(f32, Look)],
+    declared: &Declared,
+    progress: f32,
+    ease: impl Fn(f32) -> f32,
+) -> Look {
+    let mut look = base.clone();
+    let mut property = |declares: &[bool], set: fn(&mut Look, &Look)| {
+        // The frames around `progress` that declare it, the element's own look where none does on a side.
+        let mut from: (f32, &Look) = (0., base);
+        let mut to: (f32, &Look) = (1., base);
+        let mut any = false;
+        for ((offset, frame), declares) in frames.iter().zip(declares) {
+            if !declares {
+                continue;
+            }
+            any = true;
+            if *offset <= progress {
+                from = (*offset, frame);
+            } else {
+                to = (*offset, frame);
+                break;
+            }
+        }
+        if !any {
+            return;
+        }
+        let local = match to.0 - from.0 {
+            span if span > 0. => ease((progress - from.0) / span),
+            _ => 0.,
+        };
+        set(&mut look, &from.1.mix(to.1, local));
+    };
+    property(&declared.background, |look, at| {
+        look.background = at.background
+    });
+    property(&declared.colour, |look, at| look.colour = at.colour);
+    property(&declared.border, |look, at| look.border = at.border);
+    property(&declared.shadows, |look, at| {
+        look.shadows = at.shadows.clone()
+    });
+    property(&declared.opacity, |look, at| look.opacity = at.opacity);
+    property(&declared.scale, |look, at| look.scale = at.scale);
+    property(&declared.moved, |look, at| {
+        (look.dx, look.dy) = (at.dx, at.dy)
+    });
+    look
+}
+
+/// An animation that is running on an element: which, and since when.
+struct Running {
+    name: SharedString,
+    started: Instant,
+}
+
+/// The pointer over an element whose `:hover` or `:active` a selector asks and its component doesn't say.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Followed {
+    hover: bool,
+    active: bool,
+}
+
+/// What an element's text inherits that its lengths, its words and its lines read.
+#[derive(Clone, Copy)]
+struct Type {
+    font: f32,
+    line: Line,
+    case: Option<Case>,
+    run: Run,
+}
+
+#[derive(Clone, Copy)]
+enum Line {
+    /// Times the font size, which inherits as the number.
+    Times(f32),
+    Px(f32),
+}
+
+impl Line {
+    fn px(self, font: f32) -> f32 {
+        match self {
+            Line::Times(times) => times * font,
+            Line::Px(px) => px,
+        }
+    }
+}
+
+impl Type {
+    /// What an element with `css` passes on, itself under `self`.
+    fn under(self, css: &Css) -> Type {
+        let font = css.font_px(self.font);
+        Type {
+            font,
+            line: match css.line_height {
+                Some(LineHeight::Times(times)) => Line::Times(times),
+                Some(LineHeight::Len(Len::Percent(share))) => Line::Px(share * font),
+                Some(LineHeight::Len(len)) => Line::Px(len.px(font).unwrap_or(font * 1.2)),
+                Some(LineHeight::Normal) => Line::Times(1.2),
+                None => self.line,
+            },
+            case: css.case.unwrap_or(self.case),
+            run: Run {
+                align: css.text_align.or(self.run.align),
+                indent: css
+                    .text_indent
+                    .and_then(|indent| indent.px(font))
+                    .unwrap_or(self.run.indent),
+                white_space: css.white_space.or(self.run.white_space),
+                word_break: css.word_break.or(self.run.word_break),
+            },
+        }
+    }
+
+    fn words(&self, text: &SharedString) -> SharedString {
+        self.case.map_or_else(|| text.clone(), |case| case.of(text))
+    }
+}
+
+enum Kid {
+    Part(usize),
+    Text(SharedString),
+    Any { element: AnyElement, inline: bool },
+}
+
+/// An element of the tree being drawn: its node, and what the node doesn't keep.
+struct Part {
+    node: u32,
+    host: Host,
+    /// Its own id, or the id above it with where it stands under it.
+    id: Option<ElementId>,
+    under: Option<(ElementId, u64)>,
+    supplied: u16,
+    observed: bool,
+    finish: Option<Finish>,
+    refine: Option<StyleRefinement>,
+    kids: Vec<Kid>,
+    followed: Option<Entity<Followed>>,
+    measured: Option<Entity<(f32, f32)>>,
+}
+
+impl Part {
+    /// What its kept state is found by, where it has an identity.
+    fn key(&self) -> Option<ElementId> {
+        self.id.clone().or_else(|| {
+            let (id, path) = self.under.as_ref()?;
+            Some(ElementId::from((
+                id.clone(),
+                SharedString::from(format!("css-{path:x}")),
+            )))
+        })
+    }
+}
+
+struct Build {
+    tree: Tree,
+    parts: Vec<Part>,
+    styles: Vec<Rc<Css>>,
+    /// Each part's `::before` and `::after`, where they have `content`.
+    pseudos: Vec<[Option<Rc<Css>>; 2]>,
+    media: Media,
+}
+
+impl Build {
+    fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
+        let media = media(window, cx);
+        let mut tree = Tree::default();
+        let mut parent = tree.add(None, resolve::root());
+        let (css, vars) = resolve::resolve(&tree, parent, None, &Vars::default(), &media, false);
+        tree.settle(parent, &css, vars);
+        if let Some(above) = ABOVE.with_borrow(|above| above.last().cloned()) {
+            for node in &above.nodes {
+                parent = tree.add(Some(parent), ghost(node));
+            }
+            let last = &mut tree.nodes[parent as usize];
+            last.vars = above.vars.clone();
+            last.colour = above.colour;
+        }
+        let mut build = Build {
+            tree,
+            parts: Vec::new(),
+            styles: Vec::new(),
+            pseudos: Vec::new(),
+            media,
+        };
+        let root = build.plant(el, parent, None);
+        build.resolve_all(window, cx);
+        if build.follow(window, cx) {
+            build.resolve_all(window, cx);
+        }
+        let style = window.text_style();
+        let inherited = Type {
+            font: f32::from(style.font_size.to_pixels(window.rem_size())),
+            line: Line::Px(f32::from(style.line_height_in_pixels(window.rem_size()))),
+            case: None,
+            run: Run::default(),
+        };
+        build
+            .emit(root, inherited, window, cx)
+            .unwrap_or_else(|| div().into_any_element())
+    }
+
+    /// Moves `el` and everything under it into the tree, parents before children.
+    fn plant(&mut self, el: El, parent: u32, under: Option<(ElementId, u64)>) -> usize {
+        let node = self.tree.add(Some(parent), el.node);
+        let at = self.parts.len();
+        let below = match &el.id {
+            Some(id) => Some((id.clone(), 0)),
+            None => under.clone(),
+        };
+        self.parts.push(Part {
+            node,
+            host: el.host,
+            id: el.id,
+            under,
+            supplied: el.supplied,
+            observed: el.observed,
+            finish: el.finish,
+            refine: el.refine,
+            kids: Vec::new(),
+            followed: None,
+            measured: None,
+        });
+        let mut kids = Vec::with_capacity(el.children.len());
+        for (index, child) in el.children.into_iter().enumerate() {
+            kids.push(match child {
+                Child::El(child) => {
+                    let below = below.as_ref().map(|(id, path)| {
+                        let mut hasher = DefaultHasher::new();
+                        (path, index).hash(&mut hasher);
+                        (id.clone(), hasher.finish())
+                    });
+                    Kid::Part(self.plant(*child, node, below))
+                }
+                Child::Text(text) => Kid::Text(text),
+                Child::Any { element, inline } => {
+                    // To a selector, an element it knows nothing of: it counts among its siblings.
+                    self.tree.add(Some(node), Node::new(""));
+                    Kid::Any { element, inline }
+                }
+            });
+        }
+        self.parts[at].kids = kids;
+        at
+    }
+
+    /// Every part's style, parents first: a part's custom properties and its size as a container are its
+    /// children's to read.
+    fn resolve_all(&mut self, window: &mut Window, cx: &mut App) {
+        self.styles.clear();
+        self.pseudos.clear();
+        for at in 0..self.parts.len() {
+            let node = self.parts[at].node;
+            let above = self
+                .tree
+                .node(node)
+                .parent
+                .map(|parent| self.tree.node(parent).vars.clone())
+                .unwrap_or_default();
+            let (css, vars) = resolve::resolve(&self.tree, node, None, &above, &self.media, false);
+            if css.extra.container == Some(true) {
+                let size = match self.parts[at].key() {
+                    Some(key) => {
+                        let viewport = self.media.viewport;
+                        let measured = window.use_keyed_state(
+                            ElementId::from((key, "css-container")),
+                            cx,
+                            move |_, _| viewport,
+                        );
+                        let size = *measured.read(cx);
+                        self.parts[at].measured = Some(measured);
+                        size
+                    }
+                    None => self.media.viewport,
+                };
+                self.tree.nodes[node as usize].container =
+                    Some((css.extra.container_name.clone(), size));
+            }
+            self.tree.settle(node, &css, vars.clone());
+            let pseudo = |name: &str| {
+                let (css, _) =
+                    resolve::resolve(&self.tree, node, Some(name), &vars, &self.media, false);
+                matches!(css.extra.content, Some(Some(_))).then_some(css)
+            };
+            let pseudos = [pseudo("before"), pseudo("after")];
+            self.styles.push(css);
+            self.pseudos.push(pseudos);
+        }
+    }
+
+    /// Reads the pointer over each part a selector asked `:hover` or `:active` of and whose component doesn't say
+    /// them; whether any is in a state its node didn't have.
+    fn follow(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        let mut changed = false;
+        let followable = State::Hover as u16 | State::Active as u16;
+        for part in &mut self.parts {
+            let node = &mut self.tree.nodes[part.node as usize];
+            if node.asked.get() & followable & !part.supplied == 0 {
+                continue;
+            }
+            let Some(key) = part.key() else {
+                continue;
+            };
+            let followed =
+                window.use_keyed_state(ElementId::from((key, "css-pointer")), cx, |_, _| {
+                    Followed::default()
+                });
+            let now = *followed.read(cx);
+            part.followed = Some(followed);
+            let mut states = node.states;
+            if part.supplied & State::Hover as u16 == 0 {
+                states = states.with(State::Hover, now.hover);
+            }
+            if part.supplied & State::Active as u16 == 0 {
+                states = states.with(State::Active, now.active);
+            }
+            changed |= states != node.states;
+            node.states = states;
+        }
+        changed
+    }
+
+    /// The look of the part `at` now: its style's, each property eased from where it was by its `transition`, then
+    /// as its `animation`s have it.
+    fn look(&self, at: usize, css: &Css, em: f32, window: &mut Window, cx: &mut App) -> Look {
+        let mut look = Look::of(css, em);
+        let extra = &css.extra;
+        let transitions = extra.transitions.as_deref().unwrap_or_default();
+        let animations = extra.animations.as_deref().unwrap_or_default();
+        if transitions.is_empty() && animations.is_empty() {
+            return look;
+        }
+        let Some(key) = self.parts[at].key() else {
+            return look;
+        };
+        if !transitions.is_empty() {
+            // The transition of the first of `names` the list has, the last such: its id and its policy.
+            let eased = |name: &'static str, names: &[&str]| -> Option<(ElementId, Policy)> {
+                let spec: &Transition = transitions
+                    .iter()
+                    .rev()
+                    .find(|spec| spec.property == "all" || names.contains(&&*spec.property))?;
+                let easing = spec.easing;
+                Some((
+                    ElementId::from((key.clone(), name)),
+                    Policy::new(extra.transition_duration.unwrap_or(spec.duration))
+                        .delay(spec.delay)
+                        .ease(move |progress| easing.sample(progress)),
+                ))
+            };
+            if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
+            {
+                look.background = transition(id, Colour(look.background), policy, window, cx).0;
+            }
+            if look.colour.is_some()
+                && let Some((id, policy)) = eased("css-color", &["color"])
+            {
+                look.colour = transition(id, Colour(look.colour), policy, window, cx).0;
+            }
+            if let Some((id, policy)) = eased("css-border", &["border-color", "border"]) {
+                look.border = transition(id, Colour(look.border), policy, window, cx).0;
+            }
+            if let Some((id, policy)) = eased("css-shadow", &["box-shadow"]) {
+                let shadows = look.shadows.take().unwrap_or(Shadows(Vec::new()));
+                let eased = transition(id, shadows, policy, window, cx);
+                look.shadows = (!eased.0.is_empty() || css.shadows.is_some()).then_some(eased);
+            }
+            if let Some((id, policy)) = eased("css-opacity", &["opacity"]) {
+                look.opacity = transition(id, look.opacity, policy, window, cx);
+            }
+            if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
+                look.scale = transition(id, look.scale, policy, window, cx);
+            }
+            if let Some((id, policy)) = eased("css-move", &["transform", "translate"]) {
+                let Offset(dx, dy) = transition(id, Offset(look.dx, look.dy), policy, window, cx);
+                (look.dx, look.dy) = (dx, dy);
+            }
+        }
+        for (index, animation) in animations.iter().enumerate() {
+            if let Some(animated) =
+                self.animated(at, &key, index, animation, css, &look, em, window, cx)
+            {
+                look = animated;
+            }
+        }
+        look
+    }
+
+    /// `look`, as `animation` has it now; `None` where it isn't running and fills nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn animated(
+        &self,
+        at: usize,
+        key: &ElementId,
+        index: usize,
+        animation: &Animation,
+        css: &Css,
+        look: &Look,
+        em: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Look> {
+        let extra = &css.extra;
+        let frames = resolve::keyframes(
+            &self.tree,
+            self.parts[at].node,
+            &animation.name,
+            &self.media,
+        )?;
+        let now = motion::now(cx);
+        let name = animation.name.clone();
+        let running = window.use_keyed_state(
+            ElementId::from((
+                key.clone(),
+                SharedString::from(format!("css-animation-{index}")),
+            )),
+            cx,
+            |_, _| Running { name, started: now },
+        );
+        if running.read(cx).name != animation.name {
+            running.update(cx, |running, _| {
+                *running = Running {
+                    name: animation.name.clone(),
+                    started: now,
+                }
+            });
+        }
+        let duration = extra.animation_duration.unwrap_or(animation.duration);
+        let delay = extra.animation_delay.unwrap_or(animation.delay);
+        let count = extra.animation_count.unwrap_or(animation.count);
+        let elapsed = now.saturating_duration_since(running.read(cx).started);
+        // How many runs it is through, and whether it is still to end.
+        let (runs, live) = if elapsed < delay {
+            if !animation.backwards {
+                window.request_animation_frame();
+                return None;
+            }
+            (0., true)
+        } else if duration.is_zero() {
+            (count, false)
+        } else {
+            let runs = (elapsed - delay).as_secs_f32() / duration.as_secs_f32();
+            (runs.min(count), runs < count)
+        };
+        if live && !animation.paused {
+            window.request_animation_frame();
+        } else if !live && !animation.forwards {
+            return None;
+        }
+        // Where in a run: once the last has ended, at its end.
+        let run = match live {
+            true => runs.floor(),
+            false => (runs.ceil() - 1.).max(0.),
+        };
+        let mut progress = runs - run;
+        if animation.reverse != (animation.alternate && run as u64 % 2 == 1) {
+            progress = 1. - progress;
+        }
+        let declared = Declared::of(&frames);
+        let looks: Vec<(f32, Look)> = frames
+            .iter()
+            .map(|(offset, css)| (*offset, Look::of(css, em)))
+            .collect();
+        Some(sample(look, &looks, &declared, progress, |progress| {
+            animation.easing.sample(progress)
+        }))
+    }
+
+    /// Whether the part `at` is an inline element whose words are set in its block's own lines: nothing but words
+    /// and such elements in it, and nothing of its own to draw on or to keep.
+    fn is_span(&self, at: usize) -> bool {
+        let part = &self.parts[at];
+        let css = &self.styles[at];
+        let inline = match css.display {
+            Some(display) => display == Display::Inline,
+            None => inline_tag(&self.tree.node(part.node).tag),
+        };
+        inline
+            && css.position != Some(gpui_kit::Position::Absolute)
+            && matches!(part.host, Host::Plain)
+            && part.id.is_none()
+            && part.followed.is_none()
+            && self.pseudos[at].iter().all(Option::is_none)
+            && css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
+            && css.extra.animations.as_ref().is_none_or(Vec::is_empty)
+            && part.kids.iter().all(|kid| match kid {
+                Kid::Text(_) => true,
+                Kid::Part(kid) => self.is_span(*kid),
+                Kid::Any { .. } => false,
+            })
+    }
+
+    /// The part `at`, a span, as pieces of its block's run.
+    fn span(&mut self, at: usize, inherited: Type, pieces: &mut Vec<Piece>) {
+        let css = self.styles[at].clone();
+        let own = inherited.under(&css);
+        let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
+        if let Some(align) = css.vertical_align {
+            span = span.vertical_align(align.of(own.font, own.line.px(own.font)));
+        }
+        if let Some(white_space) = css.white_space {
+            span = span.white_space(white_space);
+        }
+        if let Some(word_break) = css.word_break {
+            span = span.word_break(word_break);
+        }
+        pieces.push(Piece::Open(Box::new(span)));
+        for kid in std::mem::take(&mut self.parts[at].kids) {
+            match kid {
+                Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
+                Kid::Part(kid) => self.span(kid, own, pieces),
+                Kid::Any { .. } => {}
+            }
+        }
+        pieces.push(Piece::Close);
+    }
+
+    /// Makes GPUI's element of the part `at` and everything under it; `None` where it is `display: none`.
+    fn emit(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let mut css = self.styles[at].clone();
+        if css.display == Some(Display::None) {
+            return None;
+        }
+        let own = inherited.under(&css);
+        let font = own.font;
+        if css.counts_lines() {
+            let mut settled = (*css).clone();
+            settled.settle(own.line.px(font));
+            css = Rc::new(settled);
+        }
+        let look = self.look(at, &css, font, window, cx);
+
+        // What it holds, in order: `::before`, its children, `::after`. In a block, what sits in a line gathers
+        // into a run, until something that doesn't ends it.
+        let [before, after] = self.pseudos[at].clone();
+        let kids = std::mem::take(&mut self.parts[at].kids);
+        let flow = matches!(
+            css.display,
+            Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
+        );
+        let mut held: Vec<AnyElement> = Vec::with_capacity(kids.len() + 3);
+        let mut run: Vec<Piece> = Vec::new();
+        let end_run = |run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
+            if !run.is_empty() {
+                held.push(inline_run(std::mem::take(run), own.run));
+            }
+        };
+        let place = |element: AnyElement,
+                     inline: Option<&Css>,
+                     run: &mut Vec<Piece>,
+                     held: &mut Vec<AnyElement>| {
+            match inline {
+                Some(css) if !flow => {
+                    let mut atom = Atom::new(element);
+                    if let Some(align) = css.vertical_align {
+                        atom = atom.vertical_align(align.of(font, own.line.px(font)));
+                    }
+                    run.push(Piece::Atom(atom));
+                }
+                _ => {
+                    end_run(run, held);
+                    held.push(element);
+                }
+            }
+        };
+        let nothing = Css::default();
+        let pseudo = |css: Option<Rc<Css>>, run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
+            let Some(css) = css else {
+                return;
+            };
+            let font = css.font_px(font);
+            let part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let text = match &css.extra.content {
+                Some(Some(text)) if !text.is_empty() => Some(own.words(text)),
+                _ => None,
+            };
+            let inline = css.display.is_none_or(Display::inline)
+                && css.position != Some(gpui_kit::Position::Absolute);
+            place(
+                part.children(text).into_any_element(),
+                inline.then_some(&*css),
+                run,
+                held,
+            );
+        };
+        pseudo(before, &mut run, &mut held);
+        // What a foreign element is drawn in: the part it is under and those above that, kept by the part.
+        let mut aboves: Vec<(usize, Rc<Above>)> = Vec::new();
+        // Its children, each with the part it is under and what it inherits there: this part, or a child of it
+        // that is `display: contents`, whose own children stand in its place.
+        let mut queue: VecDeque<(Kid, usize, Type)> =
+            kids.into_iter().map(|kid| (kid, at, own)).collect();
+        while let Some((kid, under, own)) = queue.pop_front() {
+            match kid {
+                Kid::Text(text) => {
+                    let text = own.words(&text);
+                    if flow {
+                        // An anonymous item, whose spaces at its ends go as at a line's ends.
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() {
+                            held.push(SharedString::from(trimmed.to_owned()).into_any_element());
+                        }
+                    } else {
+                        run.push(Piece::Text(text));
+                    }
+                }
+                Kid::Part(kid) => {
+                    let style = self.styles[kid].clone();
+                    if style.display == Some(Display::Contents) {
+                        let own = own.under(&style);
+                        for inner in std::mem::take(&mut self.parts[kid].kids).into_iter().rev() {
+                            queue.push_front((inner, kid, own));
+                        }
+                        continue;
+                    }
+                    if !flow && self.is_span(kid) {
+                        self.span(kid, own, &mut run);
+                        continue;
+                    }
+                    let inline = style.position != Some(gpui_kit::Position::Absolute)
+                        && match style.display {
+                            Some(display) => display.inline(),
+                            None => inline_tag(&self.tree.node(self.parts[kid].node).tag),
+                        };
+                    if let Some(element) = self.emit(kid, own, window, cx) {
+                        place(element, inline.then_some(&*style), &mut run, &mut held);
+                    }
+                }
+                Kid::Any { element, inline } => {
+                    let above = match aboves.iter().find(|(part, _)| *part == under) {
+                        Some((_, above)) => above.clone(),
+                        None => {
+                            let mut nodes = Vec::new();
+                            let mut up = Some(self.parts[under].node);
+                            while let Some(node) = up {
+                                let node = self.tree.node(node);
+                                // The root is every tree's own.
+                                if node.parent.is_some() {
+                                    nodes.push(ghost(node));
+                                }
+                                up = node.parent;
+                            }
+                            nodes.reverse();
+                            let node = self.tree.node(self.parts[under].node);
+                            let above = Rc::new(Above {
+                                nodes,
+                                vars: node.vars.clone(),
+                                colour: node.colour,
+                            });
+                            aboves.push((under, above.clone()));
+                            above
+                        }
+                    };
+                    let scoped = Scoped {
+                        above,
+                        child: element,
+                    };
+                    place(
+                        scoped.into_any_element(),
+                        inline.then_some(&nothing),
+                        &mut run,
+                        &mut held,
+                    );
+                }
+            }
+        }
+        pseudo(after, &mut run, &mut held);
+        end_run(&mut run, &mut held);
+
+        // `outline`: base.css's focus ring, or the module's own, round its corners.
+        if let Some((width, Some(ink))) = css.extra.outline
+            && width > 0.
+        {
+            let width = snapped(width, window.scale_factor());
+            // Its corners as they are drawn: the consumer's, where it sets them.
+            let refined = self.parts[at].refine.as_ref().and_then(|refine| {
+                match refine.corner_radii.top_left? {
+                    gpui_kit::AbsoluteLength::Pixels(radius) => Some(f32::from(radius)),
+                    gpui_kit::AbsoluteLength::Rems(_) => None,
+                }
+            });
+            let radius = refined
+                .or_else(|| css.radius[0].and_then(|len| len.px(font)))
+                .unwrap_or(0.);
+            held.push(
+                outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink)
+                    .into_any_element(),
+            );
+        }
+
+        let part = &mut self.parts[at];
+        // A container says its size as it is drawn, for its queries at the next frame.
+        if let Some(measured) = part.measured.take() {
+            held.push(
+                canvas(
+                    move |bounds, window, cx| {
+                        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        if *measured.read(cx) != size {
+                            measured.update(cx, |measured, _| *measured = size);
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0()
+                .into_any_element(),
+            );
+        }
+        let dress = Dress {
+            css: &css,
+            look: &look,
+            font,
+            refine: part.refine.take(),
+            held,
+        };
+        let followed = part.followed.take();
+        let host = std::mem::replace(&mut part.host, Host::Plain);
+        let element = match (host, followed, part.key()) {
+            (Host::Styled(component), ..) => component(dress),
+            (Host::Stateful(host), followed, _) => {
+                let host = match followed {
+                    Some(followed) => follow_pointer(host, followed),
+                    None => host,
+                };
+                let host = dress.on(host);
+                match (part.finish.take(), part.observed) {
+                    (Some(finish), _) => finish(host),
+                    (None, true) => host.observe().into_any_element(),
+                    (None, false) => host.into_any_element(),
+                }
+            }
+            (host, Some(followed), Some(key)) => {
+                let host = match host {
+                    Host::Div(host) => host,
+                    _ => div(),
+                };
+                dress
+                    .on(follow_pointer(host.id(key), followed))
+                    .into_any_element()
+            }
+            (Host::Div(host), ..) => dress.on(host).into_any_element(),
+            _ => dress.on(div()).into_any_element(),
+        };
+        // `transform`: drawn moved and scaled about its origin, laid out where it is.
+        if look.scale == 1. && look.dx == 0. && look.dy == 0. {
+            return Some(element);
+        }
+        let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
+        Some(
+            Moved::new(element, point(px(look.dx), px(look.dy)), look.scale)
+                .origin(point(x, y))
+                .into_any_element(),
+        )
+    }
+}
+
+/// A border's or an outline's width as Chromium draws it: a whole number of the screen's pixels, the nearest below
+/// it, and never less than one.
+pub fn snapped(width: f32, scale: f32) -> f32 {
+    (width * scale).floor().max(1.) / scale
+}
+
+/// The tags a browser's own sheet sets in a line of text.
+fn inline_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "span"
+            | "a"
+            | "b"
+            | "strong"
+            | "i"
+            | "em"
+            | "code"
+            | "kbd"
+            | "small"
+            | "label"
+            | "abbr"
+            | "time"
+            | "mark"
+            | "sub"
+            | "sup"
+            | "button"
+            | "input"
+            | "select"
+            | "textarea"
+            | "img"
+            | "svg"
+    )
+}
+
+/// Follows the pointer over `host` for `:hover` and `:active`.
+fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<Div> {
+    let set = |change: fn(&mut Followed, bool)| {
+        let followed = followed.clone();
+        move |on: bool, window: &mut Window, cx: &mut App| {
+            let before = *followed.read(cx);
+            let mut after = before;
+            change(&mut after, on);
+            if after != before {
+                followed.update(cx, |followed, _| *followed = after);
+                window.refresh();
+            }
+        }
+    };
+    let hover = set(|followed, on| followed.hover = on);
+    let (press, release, release_out) = (
+        set(|followed, on| followed.active = on),
+        set(|followed, on| followed.active = on),
+        set(|followed, on| followed.active = on),
+    );
+    host.on_hover(move |hovered, window, cx| hover(*hovered, window, cx))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            press(true, window, cx)
+        })
+        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            release(false, window, cx)
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            release_out(false, window, cx)
+        })
+}
+
+/// An element's style and what it holds, to put on its host.
+struct Dress<'a> {
+    css: &'a Css,
+    look: &'a Look,
+    font: f32,
+    refine: Option<StyleRefinement>,
+    held: Vec<AnyElement>,
+}
+
+impl Dress<'_> {
+    fn on<E: Styled + ParentElement>(self, host: E) -> E {
+        let (mut part, held) = self.style(host);
+        // An outline, a container's measure and anything placed out of the flow stand on this element.
+        if part.style().position.is_none() {
+            part.style().position = Some(gpui_kit::Position::Relative);
+        }
+        part.children(held)
+    }
+
+    /// `host` in the style, and what it was to hold.
+    fn style<E: Styled>(self, host: E) -> (E, Vec<AnyElement>) {
+        let Dress {
+            css,
+            look,
+            font,
+            refine,
+            held,
+        } = self;
+        let mut part = css.apply_container(css.apply_item(css.apply_box(host, font)), font);
+        let style = part.style();
+        if let Some(background) = look.background {
+            style.background = Some(background.into());
+        }
+        if let Some(border) = look.border {
+            style.border_color = Some(border);
+        }
+        if let Some(shadows) = &look.shadows {
+            style.box_shadow = Some(shadows.0.clone());
+        }
+        if look.opacity != 1. || css.opacity.is_some() {
+            style.opacity = Some(look.opacity);
+        }
+        if let Some(cursor) = css.extra.cursor {
+            style.mouse_cursor = Some(cursor);
+        }
+        if css.extra.visible == Some(false) {
+            style.visibility = Some(gpui_kit::Visibility::Hidden);
+        }
+        if let Some(colour) = look.colour {
+            part = part.text_color(colour);
+        }
+        if let Some(refine) = &refine {
+            part.style().refine(refine);
+        }
+        (part, held)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use althar_tokens as tokens;
+    use gpui_kit::{IntoElement, Modifiers, MouseButton, Role, div, px};
+
+    use super::*;
+    use crate::primitives::harness::{after, app, frame, inside, nodes, open};
+
+    static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
+    static NOTICE: Module = Module::new("primitives/Notice/Notice.module.css");
+
+    #[test]
+    fn interpolates_shadows_as_css_does() {
+        let shadow = |alpha: f32, blur: f32, inset: bool| BoxShadow {
+            color: gpui_kit::hsla(0., 0., 0., alpha),
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+            inset,
+        };
+        let from = Shadows(vec![shadow(1., 0., true), shadow(0.5, 8., false)]);
+        let to = Shadows(vec![shadow(1., 0., true)]);
+        let half = from.interpolate(&to, 0.5);
+        // The list that is shorter is made up with shadows of nothing: the lift fades and shrinks away.
+        assert_eq!(half.0.len(), 2);
+        assert_eq!(half.0[1].blur_radius, px(4.));
+        assert_eq!(half.0[1].offset.y, px(2.));
+        assert!((half.0[1].color.a - 0.25).abs() < 1e-6);
+        // An inset shadow doesn't become an outer one by degrees.
+        let outer = Shadows(vec![shadow(1., 0., false)]);
+        assert!(to.interpolate(&outer, 0.5) == outer);
+    }
+
+    #[test]
+    fn samples_keyframes_property_by_property() {
+        let base = Look {
+            background: None,
+            colour: None,
+            border: None,
+            shadows: None,
+            opacity: 1.,
+            scale: 1.,
+            dx: 0.,
+            dy: 0.,
+        };
+        let frame = |opacity: f32, dy: f32| Look {
+            opacity,
+            dy,
+            ..base.clone()
+        };
+        // `from { opacity: 0; translate: 0 8px } 50% { opacity: 1 }`: opacity is there by half way, and the move
+        // runs to the element's own place over the whole of it.
+        let frames = [(0., frame(0., 8.)), (0.5, frame(1., 0.))];
+        let declared = Declared {
+            background: vec![false; 2],
+            colour: vec![false; 2],
+            border: vec![false; 2],
+            shadows: vec![false; 2],
+            opacity: vec![true, true],
+            scale: vec![false; 2],
+            moved: vec![true, false],
+        };
+        let at = |progress: f32| sample(&base, &frames, &declared, progress, |progress| progress);
+        assert_eq!((at(0.).opacity, at(0.).dy), (0., 8.));
+        assert_eq!((at(0.25).opacity, at(0.25).dy), (0.5, 6.));
+        assert_eq!((at(0.75).opacity, at(0.75).dy), (1., 2.));
+        assert_eq!((at(1.).opacity, at(1.).dy), (1., 0.));
+    }
+
+    /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn draws_a_tree_from_its_module() {
+        let mut app = app();
+        let cx =
+            open(&mut app, |_, _| {
+                div()
+                    .w(px(300.))
+                    .child(
+                        el(&NOTICE, "notice")
+                            .on(div().id("notice").role(Role::Note))
+                            .observed()
+                            .child(el(&NOTICE, "mark").tag("span").element(
+                                div().id("mark").role(Role::Image).size(px(14.)).observe(),
+                            ))
+                            .child(
+                                el(&NOTICE, "words")
+                                    .child(el(&NOTICE, "title").text("Still experimental")),
+                            ),
+                    )
+                    .into_any_element()
+            });
+        let nodes = nodes(cx);
+        let find = |role: Role| {
+            nodes
+                .iter()
+                .find(|node| node.node.role() == role)
+                .unwrap_or_else(|| panic!("no {role:?}"))
+        };
+        let (notice, mark) = (find(Role::Note), find(Role::Image));
+        assert_eq!(f32::from(notice.bounds.size.width), 300.);
+        // `padding: 10px 12px`, and `margin-top: calc((1lh - var(--mark)) / 2)` of a 12.5px × 1.45 line.
+        assert_eq!(
+            f32::from(mark.bounds.origin.x - notice.bounds.origin.x),
+            12.
+        );
+        let down = f32::from(mark.bounds.origin.y - notice.bounds.origin.y);
+        assert!(
+            (down - (10. + (12.5 * 1.45 - 14.) / 2.)).abs() < 0.02,
+            "{down}"
+        );
+        // One line of 12.5px × 1.45, in 10px of padding.
+        let height = f32::from(notice.bounds.size.height);
+        assert!((height - (20. + 12.5 * 1.45)).abs() < 0.02, "{height}");
+    }
+
+    /// A button's `:active` is followed where its component doesn't say it, and its `transform` eased as its
+    /// `transition` says.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn follows_the_pointer_and_eases_a_transition() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&BUTTON, "button default")
+                .tag("button")
+                .on(div().id("button").role(Role::Button))
+                .id("button")
+                .observed()
+                .text("Open task")
+                .into_any_element()
+        });
+        let width =
+            |cx: &mut gpui_kit::VisualTestContext| f32::from(nodes(cx)[0].bounds.size.width);
+        let rest = width(cx);
+        cx.simulate_mouse_down(inside(10., 10.), MouseButton::Left, Modifiers::none());
+        frame(cx);
+        after(tokens::PRESS * 2 + Duration::from_millis(40), cx);
+        let held = width(cx);
+        assert!(
+            (held / rest - tokens::SCALE_PRESS).abs() < 1e-3,
+            "{held} of {rest}"
+        );
+        cx.simulate_mouse_up(inside(10., 10.), MouseButton::Left, Modifiers::none());
+        frame(cx);
+        after(tokens::PRESS * 2 + Duration::from_millis(40), cx);
+        assert_eq!(width(cx), rest);
+    }
+}
