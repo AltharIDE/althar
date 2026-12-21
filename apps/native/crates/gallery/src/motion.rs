@@ -83,6 +83,10 @@ struct Recorder {
     /// When each thing's box last changed, and whether it ever changed again a frame on: something moves it
     /// through the boxes between, where the layout puts a thing elsewhere at once.
     runs: HashMap<Key, (Duration, bool)>,
+    /// Where each thing was last laid out against what it is drawn in (its nearest recorded ancestor's laid-out box)
+    /// and how large, when that last changed, and whether it ever changed again a frame on: an animation of its
+    /// own size or offsets, where a layout done anew changes it once (a popup's first frame, before it is placed).
+    places: HashMap<Key, ([f32; 4], Duration, bool)>,
 }
 
 impl Recorder {
@@ -138,7 +142,41 @@ impl Recorder {
     /// Notes each thing's box in a frame just drawn, a sample or one between two: a box that an animation moves
     /// changes frame after frame, and one laid out anew (its words changed, what is beside it grew) in one.
     fn watch(&mut self, published: &Published) {
-        for (key, row) in read(published) {
+        let drawn = read(published);
+        let laid: HashMap<&Key, Bounds<Pixels>> =
+            drawn.iter().map(|(key, row)| (key, row.laid)).collect();
+        for (key, row) in &drawn {
+            let within = (self.parents.get(key))
+                .and_then(|parent| laid.get(parent))
+                .map(|parent| parent.origin)
+                .unwrap_or_default();
+            let place = [
+                f32::from(row.laid.origin.x - within.x),
+                f32::from(row.laid.origin.y - within.y),
+                f32::from(row.laid.size.width),
+                f32::from(row.laid.size.height),
+            ];
+            let now = self.now;
+            match self.places.get_mut(key) {
+                Some((before, at, ran)) => {
+                    if before
+                        .iter()
+                        .zip(place)
+                        .any(|(one, two)| (one - two).abs() >= 0.05)
+                    {
+                        let since = now.saturating_sub(*at);
+                        if !since.is_zero() && since <= Duration::from_millis(17) {
+                            *ran = true;
+                        }
+                        (*before, *at) = (place, now);
+                    }
+                }
+                None => {
+                    self.places.insert(key.clone(), (place, now, false));
+                }
+            }
+        }
+        for (key, row) in drawn {
             match self.steps.get_mut(&key) {
                 Some((before, changed)) => {
                     if boxes_differ(*before, row.bounds) {
@@ -341,6 +379,7 @@ pub fn capture(
         names: HashMap::new(),
         steps: HashMap::new(),
         runs: HashMap::new(),
+        places: HashMap::new(),
     };
     // The trigger: the story's first frame.
     let mut tree = Tree::new(cx, window);
@@ -680,6 +719,8 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     };
     let (rx, ry, rw, rh) = at(rest);
     let (px, py, pw, _) = at(parent_rest);
+    // Whether its own size or offsets ever ran, frame after frame, where it was laid out.
+    let ran = recorder.places.get(key).is_some_and(|(_, _, ran)| *ran);
     pairs.iter().any(|(row, parent)| {
         let Some(parent) = parent else { return true };
         let (x, y, w, h) = at(row);
@@ -691,10 +732,38 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             rw * scale,
             rh * scale,
         );
-        (x - predicted.0).abs() > 0.05
-            || (y - predicted.1).abs() > 0.05
-            || (w - predicted.2).abs() > 0.05
-            || (h - predicted.3).abs() > 0.05
+        let off = |predicted: (f32, f32, f32, f32)| {
+            (x - predicted.0).abs() > 0.05
+                || (y - predicted.1).abs() > 0.05
+                || (w - predicted.2).abs() > 0.05
+                || (h - predicted.3).abs() > 0.05
+        };
+        if !off(predicted) {
+            return false;
+        }
+        // Not where its parent's move puts it from where both settle. Where it was laid out otherwise in this frame
+        // (a popup's first, before it is placed and its rows measured) and painted just there, as its parent's
+        // move and scale carry what the parent holds, the layout was done anew: no style of its own changed,
+        // and the web lists no such thing.
+        let (lx, ly, lw, lh) = (
+            f32::from(row.laid.origin.x),
+            f32::from(row.laid.origin.y),
+            f32::from(row.laid.size.width),
+            f32::from(row.laid.size.height),
+        );
+        let (plx, ply, plw) = (
+            f32::from(parent.laid.origin.x),
+            f32::from(parent.laid.origin.y),
+            f32::from(parent.laid.size.width),
+        );
+        let carried = if plw > 0. { qw / plw } else { 1. };
+        let as_laid = (
+            qx + (lx - plx) * carried,
+            qy + (ly - ply) * carried,
+            lw * carried,
+            lh * carried,
+        );
+        ran || off(as_laid)
     })
 }
 
@@ -866,6 +935,7 @@ mod tests {
             names: Default::default(),
             steps: Default::default(),
             runs: Default::default(),
+            places: Default::default(),
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -910,6 +980,7 @@ mod tests {
             runs: [(slid.clone(), (std::time::Duration::from_millis(33), true))]
                 .into_iter()
                 .collect(),
+            places: Default::default(),
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));
