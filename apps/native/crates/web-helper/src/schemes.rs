@@ -27,7 +27,10 @@ pub fn register(registrar: &mut SchemeRegistrar) {
         | SchemeOptions::SECURE.get_raw()
         | SchemeOptions::CORS_ENABLED.get_raw()
         | SchemeOptions::FETCH_ENABLED.get_raw();
-    registrar.add_custom_scheme(Some(&CefString::from(CANVAS)), options as i32);
+    // CEF's flags are unsigned on Linux and macOS; on Windows they are the integer the registrar takes already.
+    #[cfg(not(windows))]
+    let options = options as i32;
+    registrar.add_custom_scheme(Some(&CefString::from(CANVAS)), options);
 }
 
 /// Which page each browser is, for requests CEF makes off the UI thread.
