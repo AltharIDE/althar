@@ -15,5 +15,13 @@ pub fn register(registry: &mut Registry) {
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
-    Snippet::new(props.id(), props.text("cmd")).into_el(window, cx)
+    let snippet = Snippet::new(props.id(), props.text("cmd")).into_el(window, cx);
+    // The frame's `data-term`, which the dark finish reads from above (`[data-term='dark'] .snippet`).
+    match props.attr("data-term") {
+        Some(term) => El::new()
+            .style("display", "contents")
+            .attr("data-term", term.to_string())
+            .child(snippet),
+        None => snippet,
+    }
 }

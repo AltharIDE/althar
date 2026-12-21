@@ -18,10 +18,19 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/Tool/Tool.tsx", "Tool", super::tool::part),
     ("src/thread/Arrived/Arrived.tsx", "Arrived", super::arrived::part),
     ("src/thread/AltharLine/AltharLine.tsx", "AltharLine", super::althar_line::part),
+    ("src/thread/ModelMove/ModelMove.tsx", "ModelMove", super::model_move::part),
+    ("src/thread/Relayed/Relayed.tsx", "Relayed", super::relayed::part),
     ("src/thread/You/You.tsx", "You", super::you::part),
     ("src/thread/Step/Step.tsx", "Step", super::step::part),
+    ("src/thread/WorkedFor/WorkedFor.tsx", "WorkedFor", super::worked_for::part),
+    ("src/thread/WorkedFor/WorkedFor.tsx", "WorkNow", super::worked_for::now_part),
+    ("src/thread/Reasoning/Reasoning.tsx", "Reasoning", super::reasoning::part),
+    ("src/thread/Reasoning/Reasoning.tsx", "Thinking", super::reasoning::thinking_part),
     ("src/thread/Terminal/Terminal.tsx", "Terminal", super::terminal::part),
     ("src/thread/Snippet/Snippet.tsx", "Snippet", super::snippet::part),
+    ("src/thread/Plan/Plan.tsx", "Plan", super::plan::part),
+    ("src/thread/Round/Round.tsx", "Round", super::round::part),
+    ("src/thread/CodeBlock/CodeBlock.tsx", "CodeBlock", super::code_block::part),
 ];
 
 /// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
