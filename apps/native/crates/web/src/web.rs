@@ -181,7 +181,8 @@ impl Web {
         }
     }
 
-    fn profile_dir(&self, name: &str) -> Option<String> {
+    /// The folder a profile named `name` is kept in, under the cache; none for a name that isn't one.
+    pub fn profile_dir(&self, name: &str) -> Option<String> {
         let clean = name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

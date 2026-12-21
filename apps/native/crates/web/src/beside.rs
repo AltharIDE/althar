@@ -1,0 +1,433 @@
+//! The pages beside the conversations, as the runtime's tools reach them (`main/browser/pages.ts`, `bridge.ts`): one
+//! page for each owner (a task, or a project), in the owner's own profile, opened where an agent asks for one and
+//! kept while its task runs. A call the runtime sends is read, every field checked ([`crate::bridge`]), then carried
+//! out: what the window's pages.ts did itself (what is open, going somewhere, back and forward, the viewport, the
+//! logs) here, and what reads or drives the page by the agent's driver ([`crate::agent`]).
+//!
+//! A window shows an owner's page by watching it ([`Beside::watch`]): its frames and lines go to every watcher, and
+//! the newest frame to one that starts watching. The page is the agent's whether or not a window shows it, as in
+//! Electron, where a page kept running in the background beside a conversation not on show.
+//!
+//! Blocking: each call is carried out on a thread of the shell's own.
+
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::agent::{Agent, Answer};
+use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageViewport, read_request};
+use crate::cookies::{Owner, OwnerKind, owner_of_str, partition_of};
+use crate::devices::{Viewport, device_of};
+use crate::drive::logs::{
+    CAPACITY, LogKind, Logs, MOST_READ, Which, log_words, logs_of, read_logs,
+};
+use crate::drive::words::{Whose, nothing_open};
+use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
+use crate::web::{Opening, PageEvent, Web};
+
+/// The size a page an agent opens is laid out at before a window shows it (`fit`: the window's, once it does).
+pub const UNSHOWN: (u32, u32) = (1280, 800);
+/// How long a page may take to load before the call that opened it answers anyway.
+const LOAD: Duration = Duration::from_secs(15);
+
+/// How a page stands, as its owner's calls see it.
+#[derive(Default)]
+struct Standing {
+    url: String,
+    title: String,
+    loading: bool,
+    /// Bumped each time a load ends, so a call can wait for the one it started.
+    loads: u64,
+    failed: Option<String>,
+}
+
+struct Held {
+    page: PageId,
+    standing: Arc<Mutex<Standing>>,
+    watchers: Arc<Mutex<Vec<Sender<PageEvent>>>>,
+    newest: Arc<Mutex<Option<PageEvent>>>,
+    logs: Arc<Mutex<Logs>>,
+}
+
+/// What a window is told as a page opens or goes for an owner.
+pub type Told = Arc<dyn Fn(&str, Option<PageId>) + Send + Sync>;
+
+/// The pages beside the conversations.
+#[derive(Clone)]
+pub struct Beside {
+    web: Web,
+    overlay: Arc<String>,
+    mac: bool,
+    pages: Arc<Mutex<HashMap<String, Held>>>,
+    told: Arc<Mutex<Option<Told>>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn whose(owner: &Owner) -> Whose {
+    match owner.kind {
+        OwnerKind::Task => Whose::Task,
+        OwnerKind::Project => Whose::Project,
+    }
+}
+
+impl Beside {
+    /// `overlay` is the in-page driver's script (Electron's `dist/overlay/overlay.js`).
+    pub fn new(web: Web, overlay: String) -> Self {
+        Self {
+            web,
+            overlay: Arc::new(overlay),
+            mac: cfg!(target_os = "macos"),
+            pages: Arc::default(),
+            told: Arc::default(),
+        }
+    }
+
+    /// Who is told as a page opens (`Some`) or goes (`None`) for an owner's id.
+    pub fn on_change(&self, told: Told) {
+        *locked(&self.told) = Some(told);
+    }
+
+    fn tell(&self, owner: &str, page: Option<PageId>) {
+        let told = locked(&self.told).clone();
+        if let Some(told) = told {
+            told(owner, page);
+        }
+    }
+
+    /// The page open for an owner's id.
+    pub fn page_of(&self, owner: &str) -> Option<PageId> {
+        locked(&self.pages).get(owner).map(|held| held.page)
+    }
+
+    /// Watches an owner's page: its frames and lines from now, the newest frame first.
+    pub fn watch(&self, owner: &str) -> Option<(PageId, Receiver<PageEvent>)> {
+        let pages = locked(&self.pages);
+        let held = pages.get(owner)?;
+        let (tell, heard) = mpsc::channel();
+        if let Some(newest) = locked(&held.newest).clone() {
+            let _ = tell.send(newest);
+        }
+        let standing = locked(&held.standing);
+        let _ = tell.send(PageEvent::Said(FromHelper::Address {
+            page: held.page,
+            url: standing.url.clone(),
+            can_back: false,
+            can_forward: false,
+            loading: standing.loading,
+        }));
+        let _ = tell.send(PageEvent::Said(FromHelper::Title {
+            page: held.page,
+            title: standing.title.clone(),
+        }));
+        drop(standing);
+        locked(&held.watchers).push(tell);
+        Some((held.page, heard))
+    }
+
+    /// Closes the pages of owners whose tasks are settled or projects removed (`settled`/`forget` in main).
+    pub fn settle(&self, owners: &[String]) {
+        for owner in owners {
+            let held = locked(&self.pages).remove(owner);
+            if let Some(held) = held {
+                self.web.close(held.page);
+                self.tell(owner, None);
+            }
+            // What its pages kept goes with it, once CEF has let go of the files.
+            let folder = owner_of_str(owner).and_then(|owner| {
+                self.web
+                    .profile_dir(partition_of(&owner).trim_start_matches("persist:"))
+            });
+            if let Some(folder) = folder {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(2));
+                    let _ = std::fs::remove_dir_all(folder);
+                });
+            }
+        }
+    }
+
+    /// Carries out a call the runtime sent for `owner`: the answer's value (`{ text, picture? }`) or why not.
+    pub fn call(&self, owner: &Value, call: &Value) -> Result<Value, String> {
+        let (owner, call) = read_request(owner, call)?;
+        let answer = self.run(&owner, &call)?;
+        let mut value = json!({ "text": answer.text });
+        if let Some(picture) = answer.picture {
+            value["picture"] =
+                json!({ "png": picture.png, "width": picture.width, "height": picture.height });
+        }
+        Ok(value)
+    }
+
+    fn said(text: String) -> Result<Answer, String> {
+        Ok(Answer {
+            text,
+            picture: None,
+        })
+    }
+
+    fn run(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
+        let held = locked(&self.pages)
+            .get(&owner.id)
+            .map(|held| (held.page, held.standing.clone(), held.logs.clone()));
+        match (call, held) {
+            (PageCall::State, None) => Self::said(nothing_open(whose(owner))),
+            (PageCall::State, Some((_, standing, _))) => {
+                let standing = locked(&standing);
+                Self::said(format!(
+                    "Open at {}{}{}.",
+                    standing.url,
+                    if standing.title.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", “{}”", standing.title)
+                    },
+                    if standing.loading {
+                        ", still loading"
+                    } else {
+                        ""
+                    },
+                ))
+            }
+            (PageCall::Open { url }, held) => {
+                let (page, standing) = match held {
+                    Some((page, standing, _)) => {
+                        self.web.send(ToHelper::Navigate {
+                            page,
+                            url: url.clone(),
+                        });
+                        (page, standing)
+                    }
+                    None => self.open(owner, url)?,
+                };
+                self.loaded(page, &standing, None)
+            }
+            (_, None) => Err(nothing_open(whose(owner))),
+            (PageCall::Move { r#move }, Some((page, standing, _))) => {
+                let before = locked(&standing).loads;
+                let to = match r#move {
+                    PageMoveWord::Back => "back",
+                    PageMoveWord::Forward => "forward",
+                    PageMoveWord::Reload => "reload",
+                    PageMoveWord::Stop => "stop",
+                };
+                self.web.send(ToHelper::Move {
+                    page,
+                    to: to.into(),
+                });
+                if matches!(r#move, PageMoveWord::Stop) {
+                    return Self::said("Stopped loading.".into());
+                }
+                self.loaded(page, &standing, Some(before))
+            }
+            (PageCall::Viewport { viewport }, Some((page, _, _))) => {
+                let viewport = match viewport {
+                    PageViewport::Fit => Viewport::Fit,
+                    PageViewport::Desktop => Viewport::Desktop,
+                    PageViewport::Laptop => Viewport::Laptop,
+                    PageViewport::Tablet => Viewport::Tablet,
+                    PageViewport::Phone => Viewport::Phone,
+                };
+                let (width, height) = device_of(viewport)
+                    .map(|device| (device.width as u32, device.height as u32))
+                    .unwrap_or(UNSHOWN);
+                self.web.resize(page, width, height, 1.0);
+                Self::said(format!("The page is {width} by {height} now."))
+            }
+            (PageCall::Logs { since, kind }, Some((_, _, logs))) => {
+                let which = match kind {
+                    AskedLogs::All => Which::All,
+                    AskedLogs::Console => Which::Console,
+                    AskedLogs::Network => Which::Network,
+                };
+                let logs = locked(&logs);
+                let read = read_logs(&logs, *since, which, MOST_READ);
+                Self::said(log_words(&read, *since, which))
+            }
+            (call, Some((page, _, _))) => {
+                let devtools = self.web.devtools(page).ok_or("the page closed")?;
+                Agent::new(&devtools, &self.overlay, self.mac).run(call)
+            }
+        }
+    }
+
+    /// Opens an owner's page, in its own profile, keeping what it says.
+    fn open(&self, owner: &Owner, url: &str) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
+        let standing = Arc::new(Mutex::new(Standing {
+            url: url.to_owned(),
+            loading: true,
+            ..Standing::default()
+        }));
+        let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
+        let newest: Arc<Mutex<Option<PageEvent>>> = Arc::default();
+        let logs = Arc::new(Mutex::new(logs_of(CAPACITY, 0)));
+        let (keep, kept) = (
+            standing.clone(),
+            (watchers.clone(), newest.clone(), logs.clone()),
+        );
+        let pages = self.pages.clone();
+        let owner_id = owner.id.clone();
+        // The folder Electron's partition kept it in (`task-<hex>`), so what a page kept is found the same way.
+        let profile = partition_of(owner)
+            .trim_start_matches("persist:")
+            .to_owned();
+        let page = self
+            .web
+            .open(
+                Opening {
+                    url: url.to_owned(),
+                    width: UNSHOWN.0,
+                    height: UNSHOWN.1,
+                    scale: 1.0,
+                    purpose: Purpose::Beside,
+                    profile: Some(profile),
+                    listening: Vec::new(),
+                    allowed: Vec::new(),
+                },
+                move |event| {
+                    let (watchers, newest, logs) = &kept;
+                    match &event {
+                        PageEvent::Frame { .. } => *locked(newest) = Some(event.clone()),
+                        PageEvent::Said(FromHelper::Address { url, loading, .. }) => {
+                            let mut standing = locked(&keep);
+                            if !url.is_empty() {
+                                standing.url = url.clone();
+                            }
+                            if standing.loading && !loading {
+                                standing.loads += 1;
+                            }
+                            if *loading {
+                                standing.failed = None;
+                            }
+                            standing.loading = *loading;
+                        }
+                        PageEvent::Said(FromHelper::Title { title, .. }) => {
+                            locked(&keep).title = title.clone()
+                        }
+                        PageEvent::Said(FromHelper::Failed { words, url, .. }) => {
+                            locked(&keep).failed = Some(format!("{url} didn’t load: {words}"));
+                            locked(logs).add(LogKind::Network, "error", &format!("{url}: {words}"));
+                        }
+                        PageEvent::Said(FromHelper::Refused { url, why, .. }) => {
+                            locked(logs).add(
+                                LogKind::Network,
+                                "error",
+                                &format!("{url}: refused, {why}"),
+                            );
+                        }
+                        PageEvent::Said(FromHelper::Closed { .. }) | PageEvent::Gone => {
+                            let mut pages = locked(&pages);
+                            if matches!(event, PageEvent::Gone)
+                                || pages
+                                    .get(&owner_id)
+                                    .is_some_and(|held| Some(held.page) == page_in(&event))
+                            {
+                                pages.remove(&owner_id);
+                            }
+                        }
+                        _ => {}
+                    }
+                    locked(watchers).retain(|watcher| watcher.send(event.clone()).is_ok());
+                },
+            )
+            .map_err(|why| format!("Althar couldn’t open the page: {why:?}"))?;
+        // The page's console, kept from its start for `logs`.
+        if let Some(devtools) = self.web.devtools(page) {
+            let logs = logs.clone();
+            let events = devtools.events();
+            std::thread::spawn(move || {
+                for event in events {
+                    match event["method"].as_str() {
+                        Some("Runtime.consoleAPICalled") => {
+                            let level =
+                                event["params"]["type"].as_str().unwrap_or("log").to_owned();
+                            let text: Vec<String> = event["params"]["args"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(|arg| {
+                                    arg["value"]
+                                        .as_str()
+                                        .map(str::to_owned)
+                                        .or_else(|| arg["description"].as_str().map(str::to_owned))
+                                        .unwrap_or_else(|| arg["value"].to_string())
+                                })
+                                .collect();
+                            locked(&logs).add(LogKind::Console, &level, &text.join(" "));
+                        }
+                        Some("Runtime.exceptionThrown") => {
+                            let details = &event["params"]["exceptionDetails"];
+                            let text = details["exception"]["description"]
+                                .as_str()
+                                .or(details["text"].as_str())
+                                .unwrap_or("");
+                            locked(&logs).add(LogKind::Console, "error", text);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            let enable = devtools.clone();
+            std::thread::spawn(move || {
+                let _ = enable.call("Runtime.enable", json!({}), Duration::from_secs(10));
+                let _ = enable.call("Page.enable", json!({}), Duration::from_secs(10));
+            });
+        }
+        locked(&self.pages).insert(
+            owner.id.clone(),
+            Held {
+                page,
+                standing: standing.clone(),
+                watchers,
+                newest,
+                logs,
+            },
+        );
+        self.tell(&owner.id, Some(page));
+        Ok((page, standing))
+    }
+
+    /// Waits for the load a call started to end (one past `before`, or the first), and says where the page is.
+    fn loaded(
+        &self,
+        _page: PageId,
+        standing: &Arc<Mutex<Standing>>,
+        before: Option<u64>,
+    ) -> Result<Answer, String> {
+        let since = before.unwrap_or_else(|| locked(standing).loads);
+        let started = Instant::now();
+        // A navigation starts a moment after it is asked for: a page still showing its last load isn't done yet.
+        std::thread::sleep(Duration::from_millis(50));
+        while started.elapsed() < LOAD {
+            {
+                let standing = locked(standing);
+                if standing.loads > since && !standing.loading {
+                    if let Some(failed) = &standing.failed {
+                        return Err(failed.clone());
+                    }
+                    let title = if standing.title.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", “{}”", standing.title)
+                    };
+                    return Self::said(format!("Opened {}{title}.", standing.url));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let standing = locked(standing);
+        Self::said(format!("{} is still loading.", standing.url))
+    }
+}
+
+fn page_in(event: &PageEvent) -> Option<PageId> {
+    match event {
+        PageEvent::Said(FromHelper::Closed { page }) => Some(*page),
+        _ => None,
+    }
+}

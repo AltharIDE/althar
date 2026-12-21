@@ -18,6 +18,56 @@ pub struct View {
     pub frames: Option<Frames>,
     /// The slot the next frame goes in.
     pub slot: u32,
+    /// The page's last frame as Chromium painted it, kept to lay a popup over: its width, height and pixels.
+    pub last: Option<(u32, u32, Vec<u8>)>,
+    /// A `<select>`'s list while it shows: where it is in points, and its pixels once painted.
+    pub popup: Option<Popup>,
+}
+
+/// A popup Chromium paints apart from the page.
+pub struct Popup {
+    pub rect: Rect,
+    pub pixels: Option<(u32, u32, Vec<u8>)>,
+}
+
+impl View {
+    /// The page's last frame with the popup over it, into the next slot; the slot it went in, where it did.
+    fn draw(&mut self) -> Option<(u32, u32, u32)> {
+        let (width, height, pixels) = self.last.as_ref()?;
+        let (width, height) = (*width, *height);
+        let mut out;
+        let pixels: &[u8] = match self
+            .popup
+            .as_ref()
+            .and_then(|popup| popup.pixels.as_ref().map(|p| (popup, p)))
+        {
+            Some((popup, (top_width, top_height, top))) => {
+                out = pixels.clone();
+                let x = (popup.rect.x as f32 * self.scale).round() as i32;
+                let y = (popup.rect.y as f32 * self.scale).round() as i32;
+                althar_web::frames::composite(
+                    &mut out,
+                    width,
+                    height,
+                    top,
+                    *top_width,
+                    *top_height,
+                    x,
+                    y,
+                );
+                &out
+            }
+            None => pixels,
+        };
+        let slot = self.slot;
+        let frames = self.frames.as_ref()?;
+        if frames.paint(slot, width, height, pixels, width as usize * 4) {
+            self.slot = (slot + 1) % SLOTS;
+            Some((slot, width, height))
+        } else {
+            None
+        }
+    }
 }
 
 /// What a page's handlers share.
@@ -92,6 +142,26 @@ wrap_render_handler! {
             0
         }
 
+        fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+            let mut view = self.shared.view();
+            if show != 0 {
+                view.popup.get_or_insert(Popup { rect: Rect::default(), pixels: None });
+                return;
+            }
+            // Gone: the page drawn again without it.
+            view.popup = None;
+            if let Some((slot, width, height)) = view.draw() {
+                drop(view);
+                say(&FromHelper::Painted { page: self.shared.page, slot, width, height });
+            }
+        }
+
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let (Some(rect), Some(popup)) = (rect, self.shared.view().popup.as_mut()) {
+                popup.rect = rect.clone();
+            }
+        }
+
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
@@ -101,18 +171,22 @@ wrap_render_handler! {
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
         ) {
-            if type_.get_raw() != PaintElementType::VIEW.get_raw() || buffer.is_null() || width <= 0 || height <= 0 {
+            if buffer.is_null() || width <= 0 || height <= 0 {
                 return;
             }
             let (width, height) = (width as u32, height as u32);
-            let mut view = self.shared.view();
-            let slot = view.slot;
-            let Some(frames) = view.frames.as_ref() else { return };
-            let len = width as usize * height as usize * 4;
             // SAFETY: CEF hands a BGRA buffer of `width * height` pixels, rows packed, valid for this call.
-            let pixels = unsafe { std::slice::from_raw_parts(buffer, len) };
-            if frames.paint(slot, width, height, pixels, width as usize * 4) {
-                view.slot = (slot + 1) % SLOTS;
+            let pixels = unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) }.to_vec();
+            let mut view = self.shared.view();
+            if type_.get_raw() == PaintElementType::POPUP.get_raw() {
+                match view.popup.as_mut() {
+                    Some(popup) => popup.pixels = Some((width, height, pixels)),
+                    None => return,
+                }
+            } else {
+                view.last = Some((width, height, pixels));
+            }
+            if let Some((slot, width, height)) = view.draw() {
                 drop(view);
                 say(&FromHelper::Painted { page: self.shared.page, slot, width, height });
             }

@@ -4,7 +4,7 @@
 //! and is skipped, saying so, where it isn't.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, Purpose, ToHelper};
@@ -511,6 +511,284 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
     assert!(
         run(json!({ "op": "open", "url": "https://example.com/" })).is_err(),
         "the window's to do"
+    );
+    web.stop();
+}
+
+/// A server of the test's own on this computer, answering every request with `body`.
+fn serve(body: &'static str) -> String {
+    let (server, port) = listener();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            use std::io::{Read, Write};
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 4096];
+            let _ = stream.read(&mut buffer);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}/")
+}
+
+fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
+    let cef = cef()?;
+    let web = Web::new(
+        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        cache.into(),
+        format!("{name}-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    Some(web)
+}
+
+#[test]
+fn a_screenshot_is_taken_offscreen_as_the_runtime_asks_for_it() {
+    use althar_web::shots::{Shot, WITHIN, take};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("shots", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Long page</title></head><body style='margin:0'>\
+         <div id=box style='margin:40px;width:120px;height:60px;background:#36c'></div>\
+         <div style='height:2000px'></div></body></html>",
+    );
+    let shot = |value: serde_json::Value| -> Shot { serde_json::from_value(value).unwrap() };
+    let viewport = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": false, "selector": null, "origins": [] })), &[], WITHIN).unwrap();
+    assert_eq!((viewport.width, viewport.height), (400, 300));
+    assert_eq!(viewport.title, "Long page");
+    let whole = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": true, "selector": null, "origins": [] })), &[], WITHIN).unwrap();
+    assert_eq!(whole.width, 400);
+    assert!(whole.height > 2000, "the whole length: {}", whole.height);
+    let element = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": false, "selector": "#box", "origins": [] })), &[], WITHIN).unwrap();
+    assert_eq!((element.width, element.height), (120, 60));
+    let fitted = take(&web, &shot(json!({ "url": url, "width": 400, "height": 300, "fullPage": false, "selector": null, "origins": [], "fit": { "width": 200, "height": 200 } })), &[], WITHIN).unwrap();
+    assert_eq!(
+        (fitted.width, fitted.height),
+        (200, 150),
+        "scaled down whole"
+    );
+    let missing = take(
+        &web,
+        &shot(
+            json!({ "url": url, "width": 400, "height": 300, "selector": "#nothing", "origins": [] }),
+        ),
+        &[],
+        WITHIN,
+    );
+    assert_eq!(missing.unwrap_err(), "nothing on the page matches #nothing");
+    let refused = take(
+        &web,
+        &shot(json!({ "url": "http://127.0.0.1:9/", "width": 400, "height": 300, "origins": [] })),
+        &[],
+        WITHIN,
+    );
+    assert!(
+        refused
+            .unwrap_err()
+            .starts_with("the page didn't load: ERR_"),
+        "Chromium's code"
+    );
+    web.stop();
+}
+
+#[test]
+fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
+    use althar_web::beside::Beside;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("beside", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Notes</title></head><body><h1>Notes</h1><input id=note aria-label=Note>\
+         <script>console.log('page ready', 42); console.error('a warning to read')</script></body></html>",
+    );
+    let beside = Beside::new(web.clone(), overlay);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let keep = told.clone();
+    beside.on_change(Arc::new(move |owner: &str, page| {
+        keep.lock().unwrap().push((owner.to_owned(), page))
+    }));
+    let owner = json!("task_0123456789abcdef0123456789abcdef");
+    let call = |call: serde_json::Value| beside.call(&owner, &call);
+    let nothing = call(json!({ "op": "state" })).unwrap();
+    assert!(
+        nothing["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Nothing is open"),
+        "{nothing}"
+    );
+    let opened = call(json!({ "op": "open", "url": url })).unwrap();
+    assert_eq!(opened["text"], format!("Opened {url}, “Notes”."));
+    assert_eq!(told.lock().unwrap().len(), 1, "the window is told");
+    let snapshot = call(json!({ "op": "snapshot" })).unwrap();
+    assert!(
+        snapshot["text"]
+            .as_str()
+            .unwrap()
+            .contains("textbox \"Note\""),
+        "{snapshot}"
+    );
+    call(json!({ "op": "type", "target": { "ref": "e2" }, "text": "milk", "replace": false, "submit": false })).unwrap();
+    let value =
+        call(json!({ "op": "evaluate", "script": "document.getElementById('note').value" }))
+            .unwrap();
+    assert_eq!(value["text"], "milk");
+    let logs = call(json!({ "op": "logs", "since": 0, "kind": "console" })).unwrap();
+    let logs = logs["text"].as_str().unwrap();
+    assert!(
+        logs.contains("page ready 42") && logs.contains("a warning to read"),
+        "{logs}"
+    );
+    let phone = call(json!({ "op": "viewport", "viewport": "phone" })).unwrap();
+    assert!(phone["text"].as_str().unwrap().starts_with("The page is"));
+    let shot = call(json!({ "op": "screenshot", "fullPage": false })).unwrap();
+    assert!(
+        shot["picture"]["width"].as_u64().unwrap() < 600,
+        "at the phone's width: {}",
+        shot["picture"]["width"]
+    );
+    let state = call(json!({ "op": "state" })).unwrap();
+    assert_eq!(state["text"], format!("Open at {url}, “Notes”."));
+    let (_, watching) = beside
+        .watch("task_0123456789abcdef0123456789abcdef")
+        .unwrap();
+    assert!(
+        matches!(
+            watching.recv_timeout(WAIT).unwrap(),
+            PageEvent::Frame { .. }
+        ),
+        "a watcher gets the newest frame"
+    );
+    beside.settle(&["task_0123456789abcdef0123456789abcdef".to_owned()]);
+    assert_eq!(
+        beside.page_of("task_0123456789abcdef0123456789abcdef"),
+        None
+    );
+    web.stop();
+}
+
+#[test]
+fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("select", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let page_html = "<html><body style='margin:0;background:#fff'>\
+        <select id=pick style='position:absolute;left:20px;top:20px;width:160px;height:28px;font-size:16px'>\
+        <option>Apple</option><option>Banana</option><option>Cherry</option></select></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: format!(
+                    "data:text/html,{}",
+                    page_html.replace(' ', "%20").replace('#', "%23")
+                ),
+                width: 300,
+                height: 200,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .unwrap()["result"]["value"]
+            .clone()
+    };
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The newest frame before the list opens: below the select is white.
+    std::thread::sleep(Duration::from_millis(300));
+    let mut before = None;
+    while let Ok(event) = events.try_recv() {
+        if let PageEvent::Frame { pixels, .. } = event {
+            before = Some(pixels);
+        }
+    }
+    let before = before.expect("a frame");
+    let below = |pixels: &[u8]| pixels[(80 * 300 + 60) * 4..(80 * 300 + 60) * 4 + 4].to_vec();
+    assert_eq!(below(&before), [255, 255, 255, 255]);
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+        web.send(ToHelper::Mouse {
+            page,
+            kind,
+            x: 60.0,
+            y: 34.0,
+            button: Some(Button::Left),
+            clicks: 1,
+            modifiers: 0,
+        });
+    }
+    // Its list is drawn into the page's frame, where white was.
+    wait_for(
+        &events,
+        "the list drawn",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) != [255, 255, 255, 255]),
+    );
+    // Chosen from with the keys a person would press.
+    for key_code in [0x28, 0x28, 0x0d] {
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Down,
+            key_code,
+            native: 0,
+            character: None,
+            modifiers: 0,
+        });
+        web.send(ToHelper::Key {
+            page,
+            kind: KeyKind::Up,
+            key_code,
+            native: 0,
+            character: None,
+            modifiers: 0,
+        });
+    }
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.getElementById('pick').value") != "Cherry" && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(evaluate("document.getElementById('pick').value"), "Cherry");
+    // And the list goes from the frame once chosen.
+    wait_for(
+        &events,
+        "the list gone",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == [255, 255, 255, 255]),
     );
     web.stop();
 }

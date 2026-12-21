@@ -122,6 +122,11 @@ impl ThreadScreen {
         &self.thread_id
     }
 
+    /// The thread's task, once found among the cards: whose page shows beside it.
+    pub fn task(&self) -> Option<&str> {
+        self.task.as_deref()
+    }
+
     fn key(&self) -> CollectionKey {
         CollectionKey::items(self.thread_id.clone())
     }

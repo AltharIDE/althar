@@ -45,6 +45,8 @@ pub struct PageView {
     loading: bool,
     profile: Option<String>,
     page: Option<PageId>,
+    /// Whether the page is this view's, closed as it goes; an agent's page it only shows is not.
+    owns: bool,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -84,7 +86,77 @@ impl PageView {
         cx: &mut Context<Self>,
     ) -> Self {
         let (tell, heard) = async_channel::unbounded::<Heard>();
-        let hearing = cx.spawn(async move |this, cx| {
+        let hearing = Self::hearing(heard, cx);
+        let standing = if web.has_cef() {
+            Standing::Opening
+        } else {
+            Standing::Installing(State::Absent)
+        };
+        if let (false, Some(installer)) = (web.has_cef(), installer) {
+            let tell = tell.clone();
+            web.install(installer, move |state| {
+                let _ = tell.send_blocking(Heard::Install(state));
+            });
+        }
+        Self {
+            web,
+            url,
+            title: String::new(),
+            loading: false,
+            profile,
+            page: None,
+            owns: true,
+            standing,
+            frame: None,
+            stale: Vec::new(),
+            bounds: None,
+            focus: cx.focus_handle(),
+            frames: 0,
+            _hearing: hearing,
+            tell,
+        }
+    }
+
+    /// Shows a page someone else holds (an agent's, `althar_web::beside`), from what it says: laid out at the size this
+    /// view is given, and left open as the view goes.
+    pub fn watching(
+        web: Web,
+        page: PageId,
+        events: std::sync::mpsc::Receiver<PageEvent>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (tell, heard) = async_channel::unbounded::<Heard>();
+        let hearing = Self::hearing(heard, cx);
+        let forward = tell.clone();
+        std::thread::spawn(move || {
+            for event in events {
+                if forward.send_blocking(Heard::Page(event)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self {
+            web,
+            url: String::new(),
+            title: String::new(),
+            loading: false,
+            profile: None,
+            page: Some(page),
+            owns: false,
+            standing: Standing::Open,
+            frame: None,
+            stale: Vec::new(),
+            bounds: None,
+            focus: cx.focus_handle(),
+            frames: 0,
+            _hearing: hearing,
+            tell,
+        }
+    }
+
+    /// Hears what comes from off the view's thread, the newest frame of each batch alone.
+    fn hearing(heard: async_channel::Receiver<Heard>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             while let Ok(first) = heard.recv().await {
                 // Only the newest frame matters: those queued behind it are passed over.
                 let mut batch = vec![first];
@@ -112,34 +184,7 @@ impl PageView {
                     return;
                 }
             }
-        });
-        let standing = if web.has_cef() {
-            Standing::Opening
-        } else {
-            Standing::Installing(State::Absent)
-        };
-        if let (false, Some(installer)) = (web.has_cef(), installer) {
-            let tell = tell.clone();
-            web.install(installer, move |state| {
-                let _ = tell.send_blocking(Heard::Install(state));
-            });
-        }
-        Self {
-            web,
-            url,
-            title: String::new(),
-            loading: false,
-            profile,
-            page: None,
-            standing,
-            frame: None,
-            stale: Vec::new(),
-            bounds: None,
-            focus: cx.focus_handle(),
-            frames: 0,
-            _hearing: hearing,
-            tell,
-        }
+        })
     }
 
     pub fn page(&self) -> Option<PageId> {
@@ -339,7 +384,7 @@ impl Focusable for PageView {
 
 impl Drop for PageView {
     fn drop(&mut self) {
-        if let Some(page) = self.page {
+        if let (Some(page), true) = (self.page, self.owns) {
             self.web.close(page);
         }
     }

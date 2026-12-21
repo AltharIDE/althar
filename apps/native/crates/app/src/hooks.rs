@@ -148,6 +148,7 @@ async fn run(
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         ["page", "close"] => page_close(view, cx),
+        ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
                 .update(|cx| session.execute(line, cx))
@@ -400,6 +401,27 @@ async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
         })
         .await?;
     Ok(json!({ "value": answer["result"]["value"] }))
+}
+
+/// `agent <owner> <call>`: a call of the agents' browser tools on its owner's page, as the runtime sends one on the
+/// control channel (`{"op":"open","url":…}`), answered as the runtime would be.
+async fn agent(owner: &str, call: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let beside = crate::pages::beside().ok_or("no in-page driver in this build")?;
+    let call: Value = serde_json::from_str(call).map_err(|why| why.to_string())?;
+    let owner = Value::String(owner.to_owned());
+    let answer = cx
+        .background_executor()
+        .spawn(async move { beside.call(&owner, &call) })
+        .await?;
+    let mut answer = answer;
+    // A picture is long: the driver says its size, not its bytes.
+    if let Some(picture) = answer.get_mut("picture") {
+        picture["png"] = Value::String(format!(
+            "{} bytes of base64",
+            picture["png"].as_str().map_or(0, str::len)
+        ));
+    }
+    Ok(json!({ "answer": answer }))
 }
 
 /// `page close`: closes the page beside the conversation.

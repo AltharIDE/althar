@@ -41,8 +41,9 @@ fn is_127(host: &str) -> bool {
             .all(|part| !part.is_empty() && part.parse::<u8>().is_ok())
 }
 
-/// Whether a frame of a screenshot's page may be at `address`: one with nothing to fetch (`about:blank`, `data:`), or
-/// at one of the origins the shot may be of; none named is any.
+/// Whether a frame of a screenshot's page may be at `address`: one with nothing to fetch (`about:`, `data:`, `blob:`),
+/// or one `allowed` names, by its origin (`http://localhost:5173`) or by its scheme alone (`https:`, any page of it,
+/// as the runtime's `mayDraw` allows any HTTP page); none named is any.
 pub fn may_draw(address: &str, allowed: &[String]) -> bool {
     if allowed.is_empty() {
         return true;
@@ -51,9 +52,14 @@ pub fn may_draw(address: &str, allowed: &[String]) -> bool {
         return false;
     };
     match url.scheme() {
-        "about" => url.path() == "blank" || url.path() == "srcdoc",
-        "data" => true,
-        _ => {
+        "about" | "data" | "blob" => true,
+        scheme => {
+            if allowed
+                .iter()
+                .any(|one| one.strip_suffix(':') == Some(scheme))
+            {
+                return true;
+            }
             let origin = url.origin().ascii_serialization();
             allowed.iter().any(|one| {
                 Url::parse(one)
@@ -100,5 +106,9 @@ mod tests {
         assert!(!may_draw("http://localhost:5174/", &allowed));
         assert!(!may_draw("https://example.com/", &allowed));
         assert!(may_draw("https://example.com/", &[]), "none named is any");
+        let http = vec!["http:".to_owned(), "https:".to_owned()];
+        assert!(may_draw("https://example.com/a", &http), "any HTTP page");
+        assert!(!may_draw("file:///etc/passwd", &http));
+        assert!(!may_draw("althar-canvas://c1/v1/", &http));
     }
 }

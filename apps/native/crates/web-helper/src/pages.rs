@@ -151,6 +151,8 @@ fn handle(message: ToHelper) {
                     scale,
                     frames: Some(frames),
                     slot: 0,
+                    last: None,
+                    popup: None,
                 }),
             });
             let mut client = cef_page::client(shared.clone());

@@ -34,6 +34,7 @@
 
 pub mod addresses;
 pub mod agent;
+pub mod beside;
 pub mod bridge;
 pub mod canvases;
 pub mod cookies;
@@ -49,4 +50,5 @@ pub mod picked;
 pub mod process;
 pub mod protocol;
 pub mod rules;
+pub mod shots;
 pub mod web;
