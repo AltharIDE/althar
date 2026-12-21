@@ -166,12 +166,16 @@ pub fn cascade(
     let own = tree.node(node);
     let inherited = own.parent.map_or(0, |parent| tree.node(parent).scope.len());
     let mut found: Vec<(u32, u16, u32, Applied)> = Vec::new();
+    // The part's own module, its first class's: its component imports it before any consumer's, even where a part
+    // above it has a class of that module too (a card's `.cardTitle` under its `.card`, given `.title` by the card).
+    let part = own.classes.first().map(|(sheet, _)| *sheet);
     let mut try_rules = |sheet: &'static Sheet, at: usize, rules: &[u32]| {
-        // Where the module stands: base.css first, then a module only this element brings by the order of its
-        // classes, then those of the parts above it, the outermost last.
+        // Where the module stands: base.css first, then the part's own module, then a module only this element brings
+        // by the order of its classes, then those of the parts above it, the outermost last.
         let rank = match at {
             0 => 0,
-            at if at >= inherited => 1 + (at - inherited) as u16,
+            _ if part == Some(sheet.id) => 1,
+            at if at >= inherited => 2 + (at - inherited) as u16,
             at => 1000 + (inherited - at) as u16,
         };
         for index in rules {
@@ -627,6 +631,28 @@ mod tests {
             .expect("the button's transitions");
         assert_eq!(transitions[0].property, SharedString::from("background"));
         assert_eq!(transitions[0].duration, tokens::FAST);
+    }
+
+    /// A part's own module stands before a consumer's even where a part above has a class of it too: the board's
+    /// card title (`Board.module.css`' `.cardTitle`, 13.5px) under its `.card`, given BoardCard's `.title`, which
+    /// composes AcceptCard's (14px), is 14px, as the bundle orders them.
+    #[test]
+    fn a_consumers_class_wins_over_the_parts_own_module_used_above() {
+        static BOARD: Module = Module::new("board/Board/Board.module.css");
+        static CARD: Module = Module::new("board/BoardCard/BoardCard.module.css");
+        let media = light();
+        let mut tree = Tree::default();
+        let root = tree.add(None, root());
+        let (_, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+        let mut article = node("article", &BOARD, &["card"]);
+        article.class(CARD.sheet(), "card");
+        let article = tree.add(Some(root), article);
+        let (_, vars) = resolve(&tree, article, None, &vars, &media, false);
+        let mut title = node("button", &BOARD, &["cardTitle", "open"]);
+        title.class(CARD.sheet(), "title");
+        let title = tree.add(Some(article), title);
+        let css = resolve(&tree, title, None, &vars, &media, false).0;
+        assert_eq!(css.font_size, Some(Len::Px(14.)));
     }
 
     #[test]

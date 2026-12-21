@@ -5,60 +5,58 @@
 //! says how one is ported and shown to match. What the cards and rows share (`Board.module.css`'s card and row, and
 //! `CardTitle`) is [`card`].
 
-pub mod card;
-#[cfg(test)]
-mod harness;
-#[cfg(feature = "wip-board-card")]
-mod board_card;
+#[cfg(feature = "wip-cards")]
+mod accept_card;
+#[cfg(feature = "wip-cards")]
+mod artifact_tile;
 #[cfg(feature = "wip-board")]
 mod board;
+mod board_card;
+#[cfg(feature = "wip-cards")]
+mod call_card;
+pub mod card;
+#[cfg(feature = "wip-rows")]
+mod folded_row;
+#[cfg(test)]
+mod harness;
+#[cfg(feature = "wip-rows")]
+mod kept_row;
 #[cfg(feature = "wip-next")]
 mod next_line;
 #[cfg(feature = "wip-next")]
 mod next_row;
 #[cfg(feature = "wip-cards")]
-mod accept_card;
-#[cfg(feature = "wip-cards")]
-mod call_card;
-#[cfg(feature = "wip-cards")]
-mod work_card;
-#[cfg(feature = "wip-cards")]
-mod artifact_tile;
-#[cfg(feature = "wip-cards")]
 mod scratch_shelf;
 #[cfg(feature = "wip-rows")]
-mod folded_row;
-#[cfg(feature = "wip-rows")]
-mod kept_row;
+mod settle_ways;
 #[cfg(feature = "wip-rows")]
 mod settled_row;
-#[cfg(feature = "wip-rows")]
-mod settle_ways;
+#[cfg(feature = "wip-cards")]
+mod work_card;
 
-pub use card::{Card, CardTitle, Open, Shape};
-#[cfg(feature = "wip-board-card")]
-pub use board_card::*;
+#[cfg(feature = "wip-cards")]
+pub use accept_card::*;
+#[cfg(feature = "wip-cards")]
+pub use artifact_tile::*;
 #[cfg(feature = "wip-board")]
 pub use board::*;
+pub use board_card::*;
+#[cfg(feature = "wip-cards")]
+pub use call_card::*;
+pub use card::{BOARD, Open, Shape, card, card_title};
+#[cfg(feature = "wip-rows")]
+pub use folded_row::*;
+#[cfg(feature = "wip-rows")]
+pub use kept_row::*;
 #[cfg(feature = "wip-next")]
 pub use next_line::*;
 #[cfg(feature = "wip-next")]
 pub use next_row::*;
 #[cfg(feature = "wip-cards")]
-pub use accept_card::*;
-#[cfg(feature = "wip-cards")]
-pub use call_card::*;
-#[cfg(feature = "wip-cards")]
-pub use work_card::*;
-#[cfg(feature = "wip-cards")]
-pub use artifact_tile::*;
-#[cfg(feature = "wip-cards")]
 pub use scratch_shelf::*;
 #[cfg(feature = "wip-rows")]
-pub use folded_row::*;
-#[cfg(feature = "wip-rows")]
-pub use kept_row::*;
+pub use settle_ways::*;
 #[cfg(feature = "wip-rows")]
 pub use settled_row::*;
-#[cfg(feature = "wip-rows")]
-pub use settle_ways::*;
+#[cfg(feature = "wip-cards")]
+pub use work_card::*;

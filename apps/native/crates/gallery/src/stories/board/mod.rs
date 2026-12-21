@@ -9,7 +9,6 @@ pub mod accept_card;
 pub mod artifact_tile;
 #[cfg(feature = "wip-board")]
 pub mod board;
-#[cfg(feature = "wip-board-card")]
 pub mod board_card;
 #[cfg(feature = "wip-cards")]
 pub mod call_card;
@@ -33,7 +32,6 @@ pub mod work_card;
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
-    #[cfg(feature = "wip-board-card")]
     board_card::register(registry);
     #[cfg(feature = "wip-board")]
     board::register(registry);
