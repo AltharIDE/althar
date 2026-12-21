@@ -242,7 +242,8 @@ fn node_of(
     // A field of several lines keeps its lines, as Chromium gives its value.
     let value = aria["value"]
         .as_str()
-        .map(|value| match role == "MultilineTextInput" {
+        .map(|value| match role.ends_with("Input") {
+            // A field's value is what was typed, spaces and all, as Chromium gives it.
             true => value.to_owned(),
             false => collapse(value),
         })

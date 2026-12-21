@@ -363,7 +363,9 @@ their difference.
 # that moves is opened a second time on the motion clock for its motion.json (--no-motion leaves that out).
 bun apps/native/conformance/web/capture.ts --stories 'primitives-*' --themes light,dark --scales 1
 
-# The native side (--variants none,reduced adds reduced motion, the only variant it draws yet)
+# The native side (--variants none,reduced adds reduced motion, the only variant it draws yet). Its data
+# (crates/gallery/data: `bun run stories`, `bun run plays`) is generated first. A target dir serves one checkout:
+# Cargo takes another worktree's artifacts there for this one's, so a second checkout builds into its own.
 CARGO_TARGET_DIR=/home/user/native-target cargo run --release -p althar-gallery -- \
   capture --stories 'primitives-*' --themes light,dark --scales 1 --out apps/native/conformance/out/native
 
