@@ -136,9 +136,19 @@ impl RenderOnce for AgentsAway {
                     span
                 });
             if let Some(failed) = failed {
-                tile = tile.child(el(&STYLES, "failed").tag("span").element(
-                    Problem::new((tile_id.clone(), "problem"), failed).size(ProblemSize::Small),
-                ));
+                // `.failed` is the problem's own class on the web (`className`). The kit's `Problem` takes no class:
+                // its place in the grid is this span's, and the class's `padding-bottom: 4px` is given to the
+                // problem itself, so the alert is as tall as the web's.
+                tile = tile.child(
+                    el(&STYLES, "failed")
+                        .tag("span")
+                        .style("padding-bottom", "0")
+                        .element(
+                            Problem::new((tile_id.clone(), "problem"), failed)
+                                .size(ProblemSize::Small)
+                                .pb(gpui_kit::px(4.)),
+                        ),
+                );
             }
             tiles = tiles.child(tile);
         }
