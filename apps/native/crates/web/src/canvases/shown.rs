@@ -4,8 +4,8 @@
 //! [`crate::rules::reaches_althar`]).
 //!
 //! The window's canvas viewer, the cover, pins and the ground's messages (views.ts, boards.ts) come with the
-//! window's own canvas screens; what a navigation inside a view may do ([`super::views::canvas_navigation`]) is read
-//! here but the helper doesn't yet steer one.
+//! window's own canvas screens. A navigation inside the view goes on within its version, out to the person's
+//! browser for an HTTP page (the helper says it as a popup the window opens), and nowhere else.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 
-use super::address::canvas_host;
+use super::address::{canvas_address, canvas_host};
 use super::serve::serve_canvas;
 use super::views::{CanvasTarget, load_address};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
@@ -87,7 +87,8 @@ impl Canvases {
                 purpose: Purpose::Canvas,
                 profile: None,
                 listening,
-                allowed: Vec::new(),
+                // Its navigations stay within its version (the helper steers them, `rules::steer_canvas`).
+                allowed: vec![canvas_address(&target.canvas_id, target.version, "")],
             },
             move |event| {
                 if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {

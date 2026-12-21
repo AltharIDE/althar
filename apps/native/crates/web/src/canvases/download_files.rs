@@ -74,6 +74,7 @@ pub fn reserve_folder(parent: &Path, name: &str) -> std::io::Result<PathBuf> {
         } else {
             format!("{base}-{index}")
         });
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut made = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
