@@ -2295,6 +2295,12 @@ pub struct Interactivity {
 }
 
 impl Interactivity {
+    /// The accessible label given to this element, if one was: for a caller that names an element only where nothing
+    /// else has, as words name a link that has no `aria-label`.
+    pub fn given_label(&self) -> Option<&SharedString> {
+        self.aria.label.as_ref()
+    }
+
     /// Layout this element according to this interactivity state's configured styles
     pub fn request_layout(
         &mut self,

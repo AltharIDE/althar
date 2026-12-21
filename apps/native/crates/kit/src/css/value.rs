@@ -62,8 +62,9 @@ pub enum Len {
     /// `min(560px, 100%)`: a share, no more than a length.
     AtMost(f32, f32),
     /// `calc(100% + 8px)`: a share of its containing block and so much px. GPUI's lengths are one or the other, so
-    /// it is laid out as its share where nothing below says better: an inset of what is placed absolutely takes the
-    /// px as a margin on its side ([`Css::apply_box`]), and a move (`translate`) both.
+    /// only an inset and a move hold it: an inset of what is placed absolutely takes the px as a margin on its side
+    /// ([`Css::apply_box`]), and a move (`translate`) both. A size, a margin or a padding of it isn't read
+    /// ([`Css::declare`]), so what was declared before it stands rather than its share alone.
     Calc {
         px: f32,
         share: f32,
@@ -503,8 +504,10 @@ impl Css {
             "grid-auto-columns" => extra.auto_column_sizes = None,
             "grid-auto-flow" => extra.flow_column = None,
             "grid-column" => extra.column = None,
+            "grid-area" => (extra.area, extra.row, extra.column) = (None, None, None),
+            "grid-template-areas" => extra.areas = None,
+            "grid-template" => (extra.template_rows, extra.template_columns) = (None, None),
             "grid-row" => extra.row = None,
-            "grid-area" => (extra.row, extra.column) = (None, None),
             "container-type" => extra.container = None,
             "container-name" => extra.container_name = None,
             "container" => (extra.container, extra.container_name) = (None, None),
@@ -530,6 +533,21 @@ impl Css {
 
     /// Sets a property from its terms; whether it read them.
     fn property(&mut self, name: &str, terms: &[Term], reading: &Reading) -> bool {
+        // `calc()` of a share and px is held whole only by an inset and a move: GPUI's lengths are a share or px, and
+        // a size, a margin or a padding of the share alone would be wrong. Elsewhere it isn't read, so what an earlier
+        // declaration set stands, and it is named in `unread`.
+        let whole = matches!(
+            name,
+            "top" | "right" | "bottom" | "left" | "inset" | "translate" | "transform"
+        );
+        if !whole
+            && terms.iter().any(|term| {
+                matches!(term, Term::Function(calc, _) if calc == "calc")
+                    && matches!(length(term, reading), Some(Len::Calc { .. }))
+            })
+        {
+            return false;
+        }
         let one = || match terms {
             [one] => Some(one),
             _ => None,
@@ -980,9 +998,16 @@ impl Css {
                     _ => return false,
                 })
             }
-            // Its style is the inline formatting context's ([`Css::text_wrap`]).
-            "text-wrap" if matches!(ident(), Some("pretty" | "balance" | "stable")) => {}
-            "white-space" | "text-wrap" | "text-wrap-mode" => {
+            // The shorthand sets its mode, `wrap` unless it says `nowrap`, beside its style, which is the inline
+            // formatting context's ([`Css::text_wrap`]).
+            "text-wrap" => {
+                self.nowrap = Some(
+                    terms
+                        .iter()
+                        .any(|term| matches!(term, Term::Ident(word) if word == "nowrap")),
+                )
+            }
+            "white-space" | "text-wrap-mode" => {
                 self.nowrap = Some(matches!(ident(), Some("nowrap" | "pre")));
             }
             "text-align" => {
@@ -1214,9 +1239,15 @@ impl Css {
         let mut margin = self.margin;
         for (side, len) in self.inset.iter().enumerate() {
             if let (true, Some(Len::Calc { px: by, .. })) = (placed, len) {
+                let opposite = self.inset[(side + 2) % 4];
                 margin[side] = match margin[side] {
                     None => Some(Len::Px(*by)),
-                    Some(own) => own.px(em).map(|own| Len::Px(own + by)),
+                    // An `auto` margin is nothing where the opposite inset is `auto` too.
+                    Some(Len::Auto) if matches!(opposite, None | Some(Len::Auto)) => {
+                        Some(Len::Px(*by))
+                    }
+                    // One that centres it, or a share, stays, without the px: GPUI's length is one or the other.
+                    Some(own) => Some(own.px(em).map_or(own, |own| Len::Px(own + by))),
                 };
             }
         }
@@ -2125,5 +2156,65 @@ mod oklab_tests {
             ((r * 255.).round(), (g * 255.).round(), (b * 255.).round()),
             (140., 83., 162.)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(declarations: &[(&str, &str)]) -> Css {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let mut css = Css::default();
+        for (name, value) in declarations {
+            css.declare(name, value, &reading);
+        }
+        css
+    }
+
+    /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.
+    #[test]
+    fn text_wrap_sets_its_mode() {
+        let stable = read(&[("white-space", "nowrap"), ("text-wrap", "stable")]);
+        assert_eq!(stable.nowrap, Some(false));
+        assert_eq!(stable.white_space, Some(WhiteSpace::Normal));
+        let balanced = read(&[("text-wrap", "nowrap balance")]);
+        assert_eq!(balanced.nowrap, Some(true));
+        assert_eq!(balanced.white_space, Some(WhiteSpace::Nowrap));
+        assert_eq!(balanced.text_wrap, Some(TextWrap::Balance));
+        let kept = read(&[("white-space", "pre-wrap"), ("text-wrap", "balance")]);
+        assert_eq!(kept.white_space, Some(WhiteSpace::PreWrap));
+    }
+
+    /// A size of `calc()` of a share and px isn't read, and the size declared before it stands.
+    #[test]
+    fn calc_of_a_share_and_px_is_not_a_size() {
+        let css = read(&[("min-height", "30px"), ("min-height", "calc(46% + 38px)")]);
+        assert_eq!(css.min_height, Some(Len::Px(30.)));
+        assert_eq!(css.unread, ["min-height: calc(46% + 38px)"]);
+    }
+
+    /// An inset of `calc()` of a share and px on what is placed absolutely takes its px as a margin on its side, with
+    /// the margin's own: `auto` there is nothing, as the opposite inset is `auto` too, and a share stays.
+    #[test]
+    fn an_inset_of_calc_adds_its_px_to_the_margin() {
+        let margin = |own: &str| {
+            let css = read(&[
+                ("position", "absolute"),
+                ("bottom", "calc(100% + 8px)"),
+                ("margin-bottom", own),
+            ]);
+            let mut div = gpui_kit::div();
+            div = css.apply_box(div, 16.);
+            div.style().margin.bottom
+        };
+        assert_eq!(margin("auto"), Some(gpui_kit::px(8.).into()));
+        assert_eq!(margin("2px"), Some(gpui_kit::px(10.).into()));
+        assert_eq!(margin("10%"), Some(relative(0.1).into()));
     }
 }
