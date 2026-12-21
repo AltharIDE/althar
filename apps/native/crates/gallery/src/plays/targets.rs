@@ -292,6 +292,8 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
                 1 => Ok(Found::One(all.into_iter().next())),
                 0 if optional => Ok(Found::One(None)),
                 0 => Err("found nothing".into()),
+                // `querySelector` finds the first of however many match; `getBy…` exactly one.
+                _ if matches!(target.by, By::Selector(_)) => Ok(Found::One(all.into_iter().next())),
                 many => Err(format!("found {many}, not one")),
             }
         }

@@ -173,8 +173,10 @@ pub enum Assert {
     Required,
     Invalid,
     Empty,
-    /// `toHaveTextContent(text)`, or its text content exactly (`equals`).
+    /// `toHaveTextContent(text)`, or its text content exactly (`equals`), or how many times a pattern is found in it
+    /// (`times`: `text.match(/done/g)` has that length).
     Text {
+        times: Option<usize>,
         text: Option<Text>,
         equals: Option<String>,
     },
@@ -447,6 +449,15 @@ impl Text {
     }
 
     /// Whether any part of `text` is it: jest-dom's `toHaveTextContent`, which a string matches anywhere in.
+    /// How many times it is found in `text`, one after another, as `text.match(/…/g)` finds a pattern.
+    pub fn times_in(&self, text: &str) -> usize {
+        match self {
+            Text::Exact(want) | Text::Loose(want) if want.is_empty() => 0,
+            Text::Exact(want) | Text::Loose(want) => text.matches(want.as_str()).count(),
+            Text::Pattern(pattern) => pattern.find_iter(text).count(),
+        }
+    }
+
     pub fn found_in(&self, text: &str) -> bool {
         let text = collapse(text);
         match self {
@@ -708,6 +719,10 @@ fn check(value: &Value) -> Result<Check> {
         "invalid" => Assert::Invalid,
         "empty" => Assert::Empty,
         "text" => Assert::Text {
+            times: value
+                .get("times")
+                .and_then(Value::as_u64)
+                .map(|times| times as usize),
             text: optional_text(value, "text")?,
             equals: value
                 .get("equals")

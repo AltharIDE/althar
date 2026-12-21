@@ -144,9 +144,20 @@ impl<H: Host> Driver<'_, H> {
                 };
                 holds(empty, "it holds something")
             }
-            Assert::Text { text, equals } => {
+            Assert::Text {
+                text,
+                equals,
+                times,
+            } => {
                 let element = self.one(&target()?)?;
                 let content = targets::text_of(self.page()?, &element);
+                if let (Some(text), Some(times)) = (text, times) {
+                    let found = text.times_in(&content);
+                    return holds(
+                        found == *times,
+                        &format!("it is found {found} times in “{content}”"),
+                    );
+                }
                 match (text, equals) {
                     (_, Some(exactly)) => holds(
                         collapse(&content) == collapse(exactly),
@@ -214,11 +225,13 @@ impl<H: Host> Driver<'_, H> {
                         ),
                     };
                 }
+                // One the CSS engine drew it with is read whatever it is (an `img`'s `src`, a `data-*`); of the rest,
+                // only what a node publishes.
                 let node = self.node_of(&target()?)?;
-                if !Node::publishes(name) {
+                let has = node.attribute(name);
+                if has.is_none() && !Node::publishes(name) {
                     return fails(format!("native publishes no {name} attribute"));
                 }
-                let has = node.attribute(name);
                 match value {
                     None => holds(has.is_some(), &format!("it has no {name}")),
                     Some(value) => holds(

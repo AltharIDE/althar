@@ -322,7 +322,7 @@ ends.
 | --- | --- | --- |
 | `present`, `absent` | | `toBeInTheDocument()`, or `queryBy…` finding none (`toBeNull()`, `not.toBeInTheDocument()`) |
 | `visible`, `focused`, `disabled`, `checked`, `mixed`, `required`, `invalid`, `empty` | | `toBeVisible()`, `toHaveFocus()`, `toBeDisabled()` (`not`: `toBeEnabled()`), `toBeChecked()`, `toBePartiallyChecked()`, `toBeRequired()`, `toBeInvalid()`, `toBeEmptyDOMElement()` |
-| `text` | `text` (Text), or `equals` | `toHaveTextContent(text)`; its `textContent` exactly |
+| `text` | `text` (Text), or `equals`; `times` | `toHaveTextContent(text)`; its `textContent` exactly; with `times`, how many times its text has the pattern (`text.match(/done/g)` has that length) |
 | `attribute` | `name`, `value` (Text) | `toHaveAttribute(name, value)`; without `value`, that it has it |
 | `style` | `property`, `value`; `inline` | `toHaveStyle({ property: value })`, its computed style; with `inline`, its own (`el.style.width`), where a property not set is `""` |
 | `value`, `displayValue` | `value` | `toHaveValue(value)`, `toHaveDisplayValue([Text…])` |
