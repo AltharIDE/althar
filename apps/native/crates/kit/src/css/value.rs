@@ -480,7 +480,9 @@ impl Css {
                 };
                 self.border = sides.map(|len| len.px(13.));
             }
-            "border-color" => {
+            // One colour for every side, as the engine draws borders: a side's own colour is the border's.
+            "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
+            | "border-left-color" => {
                 let Some(colour) = one().and_then(|term| colour_of(term, reading)) else {
                     return false;
                 };

@@ -707,7 +707,7 @@ mod tests {
     fn an_element_with_a_class_has_the_attribute() {
         static MARKDOWN: Module = Module::new("thread/Markdown/Markdown.module.css");
         static TABLE: Module = Module::new("thread/Table/Table.module.css");
-        let media = Media::default();
+        let media = light();
         let padding = |classed: bool| {
             let mut tree = Tree::default();
             let root = tree.add(None, root());
