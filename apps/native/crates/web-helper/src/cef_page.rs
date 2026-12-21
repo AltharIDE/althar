@@ -453,6 +453,69 @@ wrap_download_handler! {
     }
 }
 
+wrap_permission_handler! {
+    struct PagePermissions {
+        shared: Arc<Shared>,
+    }
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> ::std::os::raw::c_int {
+            // No page gets the camera, the microphone or the screen (guards.ts): refused, and said where it was asked.
+            let has = |kind: MediaAccessPermissionTypes| requested_permissions & kind.get_raw() as u32 != 0;
+            let mut types = Vec::new();
+            if has(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE) {
+                types.push("video");
+            }
+            if has(MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE) {
+                types.push("audio");
+            }
+            let asked = if types.is_empty() { althar_web::guards::asked_of("display-capture", &[]) } else { althar_web::guards::asked_of("media", &types) };
+            if let Some(asked) = asked {
+                say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
+            }
+            if let Some(callback) = callback {
+                callback.cancel();
+            }
+            1
+        }
+
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            _requesting_origin: Option<&CefString>,
+            requested_permissions: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> ::std::os::raw::c_int {
+            let has = |kind: PermissionRequestTypes| requested_permissions & kind.get_raw() as u32 != 0;
+            let named = [
+                (PermissionRequestTypes::GEOLOCATION, "geolocation"),
+                (PermissionRequestTypes::NOTIFICATIONS, "notifications"),
+                (PermissionRequestTypes::CLIPBOARD, "clipboard-read"),
+                (PermissionRequestTypes::MIDI_SYSEX, "midiSysex"),
+            ];
+            for (kind, permission) in named {
+                if has(kind)
+                    && let Some(asked) = althar_web::guards::asked_of(permission, &[])
+                {
+                    say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
+                }
+            }
+            if let Some(callback) = callback {
+                callback.cont(PermissionRequestResult::DENY);
+            }
+            1
+        }
+    }
+}
+
 wrap_client! {
     struct PageClient {
         shared: Arc<Shared>,
@@ -473,6 +536,10 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(PageLife::new(self.shared.clone()))
+        }
+
+        fn permission_handler(&self) -> Option<PermissionHandler> {
+            Some(PagePermissions::new(self.shared.clone()))
         }
 
         fn download_handler(&self) -> Option<DownloadHandler> {
