@@ -209,6 +209,11 @@ async fn run(
             }
             _ => Err(format!("motion is reduce or full, not {motion}")),
         },
+        ["page", "open", url] => page_open(view, url, cx).await,
+        ["page", "state"] => Ok(cx.update(page_state)),
+        ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["page", "close"] => page_close(view, cx),
+        ["agent", owner, ..] => agent(owner, line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
         _ => {
             return cx
                 .update(|cx| session.execute(line, cx))
@@ -499,6 +504,116 @@ async fn through(
 /// How far down the conversation is scrolled, in px.
 fn scrolled(thread: &Entity<ThreadScreen>, cx: &App) -> f32 {
     f32::from(-thread.read(cx).list().scroll_px_offset_for_scrollbar().y)
+}
+
+thread_local! {
+    /// The page `page open` opened, while it shows.
+    static PAGE: std::cell::RefCell<Option<Entity<althar_web_view::PageView>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `page open <url>`: opens a page beside the conversation on show, as an agent's `page_open` does, fetching CEF the
+/// first time; answered once its first frame is drawn, or fails after five minutes (a first download).
+async fn page_open(
+    view: &Entity<WindowView>,
+    url: &str,
+    cx: &mut AsyncApp,
+) -> Result<Value, String> {
+    let thread = cx
+        .update(|cx| view.read(cx).shown_thread())
+        .ok_or("no conversation on show")?;
+    let owner = cx.update(|cx| thread.read(cx).thread_id().to_owned());
+    let page = cx.update(|cx| crate::pages::open_beside(&thread, url.to_owned(), Some(owner), cx));
+    PAGE.with(|shown| *shown.borrow_mut() = Some(page.clone()));
+    let by = cx.background_executor().now() + Duration::from_secs(300);
+    loop {
+        let (frames, standing) = cx.update(|cx| {
+            let page = page.read(cx);
+            (page.frames(), page.standing().clone())
+        });
+        if frames > 0 {
+            return Ok(cx.update(page_state));
+        }
+        if standing == althar_web_view::Standing::Gone {
+            return Err("the page didn't open".into());
+        }
+        if cx.background_executor().now() >= by {
+            return Err(format!("the page didn't draw: {standing:?}"));
+        }
+        cx.background_executor().timer(LOOK).await;
+    }
+}
+
+/// `page state`: how the page beside the conversation stands.
+fn page_state(cx: &mut App) -> Value {
+    let Some(page) = PAGE.with(|shown| shown.borrow().clone()) else {
+        return json!({ "page": null });
+    };
+    let running = cx.global::<crate::pages::Pages>().web.running();
+    let page = page.read(cx);
+    json!({
+        "page": {
+            "url": page.url(),
+            "title": page.title(),
+            "frames": page.frames(),
+            "standing": format!("{:?}", page.standing()),
+        },
+        "helper": running,
+    })
+}
+
+/// `page eval <script>`: runs a script in the page over its DevTools, as the runtime's tools drive a page.
+async fn page_eval(script: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let page = PAGE
+        .with(|shown| shown.borrow().clone())
+        .ok_or("no page open")?;
+    let devtools = cx
+        .update(|cx| {
+            let id = page.read(cx).page()?;
+            cx.global::<crate::pages::Pages>().web.devtools(id)
+        })
+        .ok_or("the page isn't open yet")?;
+    let script = script.to_owned();
+    let answer = cx
+        .background_executor()
+        .spawn(async move {
+            devtools.call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true, "awaitPromise": true }),
+                WAIT,
+            )
+        })
+        .await?;
+    Ok(json!({ "value": answer["result"]["value"] }))
+}
+
+/// `agent <owner> <call>`: a call of the agents' browser tools on its owner's page, as the runtime sends one on the
+/// control channel (`{"op":"open","url":…}`), answered as the runtime would be.
+async fn agent(owner: &str, call: &str, cx: &mut AsyncApp) -> Result<Value, String> {
+    let beside = crate::pages::beside().ok_or("no in-page driver in this build")?;
+    let call: Value = serde_json::from_str(call).map_err(|why| why.to_string())?;
+    let owner = Value::String(owner.to_owned());
+    let answer = cx
+        .background_executor()
+        .spawn(async move { beside.call(&owner, &call) })
+        .await?;
+    let mut answer = answer;
+    // A picture is long: the driver says its size, not its bytes.
+    if let Some(picture) = answer.get_mut("picture") {
+        picture["png"] = Value::String(format!(
+            "{} bytes of base64",
+            picture["png"].as_str().map_or(0, str::len)
+        ));
+    }
+    Ok(json!({ "answer": answer }))
+}
+
+/// `page close`: closes the page beside the conversation.
+fn page_close(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
+    PAGE.with(|shown| shown.borrow_mut().take());
+    if let Some(thread) = cx.update(|cx| view.read(cx).shown_thread()) {
+        thread.update(cx, |thread, cx| thread.set_beside(None, cx));
+    }
+    Ok(cx.update(page_state))
 }
 
 fn end(view: &Entity<WindowView>, cx: &mut AsyncApp) -> Result<Value, String> {
