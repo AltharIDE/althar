@@ -1,7 +1,7 @@
 //! What the kit's engine reads of an element's CSS beyond its box and its text: what moves it (`transition`,
 //! `animation`, `transform`), its outline, its cursor, a pseudo-element's `content`, and where it sits in a grid.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use althar_tokens::{CubicBezier, Easing, LinearPoint, Value as Token};
 use gpui_kit::{CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSize};
@@ -134,11 +134,20 @@ pub struct Extra {
     pub flow_column: Option<bool>,
     pub column: Option<Placement>,
     pub row: Option<Placement>,
+    /// `grid-area` by name: the area of its grid's `grid-template-areas` it fills, which its grid places it by.
+    pub area: Option<SharedString>,
+    /// `grid-template-areas`: each row's cells, by the name of the area each is in (`.` for none).
+    pub areas: Option<Rc<[Vec<SharedString>]>>,
     /// `container-type` other than `normal`, and its `container-name`.
     pub container: Option<bool>,
     pub container_name: Option<SharedString>,
+    /// Whether it is a container down the page too (`container-type: size`), for the units that are shares of a
+    /// container's height.
+    pub container_block: Option<bool>,
     pub aspect_ratio: Option<f32>,
     pub order: Option<i32>,
+    /// `writing-mode`: whether its lines read down the page and go right to left (`vertical-rl`).
+    pub vertical: Option<bool>,
 }
 
 const EASE: Easing = Easing::CubicBezier(CubicBezier::new(0.25, 0.1, 0.25, 1.));
@@ -459,11 +468,21 @@ impl Css {
                     };
                 }
                 self.text_wrap = Some(style);
-                // The shorthand's `nowrap`, for GPUI's own text, is read with the rest.
-                return match name {
-                    "text-wrap" => None,
-                    _ => Some(true),
-                };
+                if name == "text-wrap" {
+                    // The shorthand sets the mode too: `nowrap` where it says so, and `wrap` where it doesn't, the
+                    // way spaces collapse kept. `nowrap`, for GPUI's own text, is read with the rest.
+                    let nowrap = (terms.iter())
+                        .any(|term| matches!(term, Term::Ident(word) if word == "nowrap"));
+                    self.white_space = Some(match (nowrap, self.white_space) {
+                        (true, Some(WhiteSpace::Pre | WhiteSpace::PreWrap)) => WhiteSpace::Pre,
+                        (true, _) => WhiteSpace::Nowrap,
+                        (false, Some(WhiteSpace::Pre | WhiteSpace::PreWrap)) => WhiteSpace::PreWrap,
+                        (false, Some(WhiteSpace::PreLine)) => WhiteSpace::PreLine,
+                        (false, _) => WhiteSpace::Normal,
+                    });
+                    return None;
+                }
+                return Some(true);
             }
             "word-break" => {
                 self.word_break = Some(match terms {
@@ -696,21 +715,67 @@ impl Css {
             ),
             "grid-column" => set(&mut extra.column, placement(terms)),
             "grid-row" => set(&mut extra.row, placement(terms)),
-            "grid-area" => match area(terms) {
-                Some((row, column)) => {
-                    (extra.row, extra.column) = (Some(row), Some(column));
+            "grid-area" => match terms {
+                [Term::Ident(name)] if name != "auto" => {
+                    extra.area = Some(name.clone().into());
+                    (extra.row, extra.column) = (None, None);
                     true
                 }
-                None => false,
-            },
-            "container-type" => set(
-                &mut extra.container,
-                match ident {
-                    Some("normal") => Some(false),
-                    Some("inline-size" | "size") => Some(true),
-                    _ => None,
+                // `row-start / column-start / row-end / column-end`, each line a number, `span n` or `auto`.
+                _ => match area(terms) {
+                    Some((row, column)) => {
+                        extra.area = None;
+                        (extra.row, extra.column) = (Some(row), Some(column));
+                        true
+                    }
+                    None => false,
                 },
-            ),
+            },
+            "grid-template-areas" => {
+                let rows: Option<Vec<Vec<SharedString>>> = terms
+                    .iter()
+                    .map(|term| match term {
+                        Term::Quoted(row) => Some(
+                            row.split_ascii_whitespace()
+                                .map(|cell| SharedString::from(cell.to_owned()))
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .collect();
+                set(
+                    &mut extra.areas,
+                    rows.filter(|rows| !rows.is_empty()).map(Rc::from),
+                )
+            }
+            // `rows / columns`.
+            "grid-template" => {
+                let mut halves = terms.split(|term| *term == Term::Slash);
+                let (Some(rows), Some(columns), None) =
+                    (halves.next(), halves.next(), halves.next())
+                else {
+                    return Some(false);
+                };
+                let (Some(rows), Some(columns)) =
+                    (grid_tracks(rows, reading), grid_tracks(columns, reading))
+                else {
+                    return Some(false);
+                };
+                extra.template_rows = Some(rows);
+                extra.template_columns = Some(columns);
+                true
+            }
+            "container-type" => {
+                extra.container_block = Some(ident == Some("size"));
+                set(
+                    &mut extra.container,
+                    match ident {
+                        Some("normal") => Some(false),
+                        Some("inline-size" | "size") => Some(true),
+                        _ => None,
+                    },
+                )
+            }
             "container-name" => set(
                 &mut extra.container_name,
                 ident.map(|name| name.to_owned().into()),
@@ -720,6 +785,7 @@ impl Css {
                 [Term::Ident(name), Term::Slash, Term::Ident(kind)] => {
                     extra.container_name = Some(name.clone().into());
                     extra.container = Some(kind != "normal");
+                    extra.container_block = Some(kind == "size");
                     true
                 }
                 [Term::Ident(name)] => {
@@ -741,6 +807,16 @@ impl Css {
             "order" => set(
                 &mut extra.order,
                 one.and_then(number).map(|order| order as i32),
+            ),
+            // `sideways-rl` turns every letter, which is all `vertical-rl` does to the Latin the kit sets. Lines
+            // that go left to right (`vertical-lr`) aren't drawn.
+            "writing-mode" => set(
+                &mut extra.vertical,
+                match ident {
+                    Some("vertical-rl" | "sideways-rl") => Some(true),
+                    Some("horizontal-tb") => Some(false),
+                    _ => None,
+                },
             ),
             _ => return None,
         })
