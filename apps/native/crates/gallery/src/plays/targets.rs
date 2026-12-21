@@ -461,6 +461,38 @@ fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// The box round everything an element holds, drawn or laid out out of sight: the nodes and the CSS engine's
+/// elements in it, and the lines painted in it. `None` where it holds nothing.
+pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
+    let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
+    match element {
+        Element::Node(id) => {
+            let node = page.node(*id)?;
+            boxes.extend(
+                page.nodes
+                    .iter()
+                    .filter(|inner| inner.id != *id && page.holds(*id, inner.id))
+                    .map(|inner| inner.bounds),
+            );
+            let lines = page.lines.get(node.lines.clone()).unwrap_or_default();
+            boxes.extend(lines.iter().map(|line| line.bounds));
+        }
+        Element::Dom(at) => {
+            let index = dom_index(page, at)?;
+            let outer = &page.dom[index];
+            boxes.extend(
+                (0..page.dom.len())
+                    .filter(|&inner| inner != index && page.dom_holds(index, inner))
+                    .map(|inner| page.dom[inner].bounds),
+            );
+            let lines = page.lines.get(outer.lines.clone()).unwrap_or_default();
+            boxes.extend(lines.iter().map(|line| line.bounds));
+        }
+        _ => return None,
+    }
+    boxes.into_iter().reduce(|one, two| one.union(&two))
+}
+
 /// Whether `outer` holds `inner`, or is it (`contains`).
 pub fn holds(page: &Page, outer: &Element, inner: &Element) -> bool {
     match (outer, inner) {
@@ -519,5 +551,56 @@ pub fn order(page: &Page, element: &Element) -> Option<(usize, usize, usize)> {
             let element = &page.dom[index];
             (element.layer, element.lines.start, 0)
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::observe::Dom;
+    use gpui_kit::{Bounds, SharedString, point, px, size};
+
+    use super::{DomAt, Element, extent};
+    use crate::plays::page::Page;
+
+    fn element(tag: &str, bounds: Bounds<gpui_kit::Pixels>, parent: Option<usize>) -> Dom {
+        Dom {
+            tag: SharedString::from(tag.to_owned()),
+            classes: Vec::new(),
+            attrs: Vec::new(),
+            bounds,
+            parent,
+            layer: 0,
+            lines: 0..0,
+            visible: true,
+        }
+    }
+
+    /// A scroller 100 wide holding a row 250 wide, laid out whole: what it holds runs 250 from its left.
+    #[test]
+    fn what_an_element_holds_runs_past_its_box() {
+        let mut page = Page::default();
+        page.dom = vec![
+            element(
+                "div",
+                Bounds::new(point(px(10.), px(0.)), size(px(100.), px(20.))),
+                None,
+            ),
+            element(
+                "span",
+                Bounds::new(point(px(10.), px(0.)), size(px(250.), px(20.))),
+                Some(0),
+            ),
+        ];
+        let scroller = Element::Dom(DomAt {
+            key: "div.".into(),
+            nth: 0,
+        });
+        let runs = extent(&page, &scroller).expect("it holds the row");
+        assert_eq!(runs.right() - px(10.), px(250.));
+        let row = Element::Dom(DomAt {
+            key: "span.".into(),
+            nth: 0,
+        });
+        assert_eq!(extent(&page, &row), None);
     }
 }

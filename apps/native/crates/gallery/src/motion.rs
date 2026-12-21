@@ -42,6 +42,8 @@ struct Row {
     looped: Option<Looped>,
     /// Its background and its words' colour, where the kit's CSS engine painted it.
     colours: Option<(Option<Hsla>, Option<Hsla>)>,
+    /// The part a node goes by where it is gone by the end, as the web names it (`observe::Said::part`).
+    alias: Option<&'static str>,
 }
 
 /// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second).
@@ -157,6 +159,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 opacity: node.opacity,
                 looped: None,
                 colours: node.said.as_ref().map(|said| (said.background, said.color)),
+                alias: node.said.as_ref().and_then(|said| said.part),
             },
         ));
     }
@@ -175,6 +178,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 opacity: part.opacity,
                 looped: part.looped,
                 colours: None,
+                alias: None,
             },
         ));
     }
@@ -325,6 +329,13 @@ fn file(
         .enumerate()
         .map(|(at, node)| (node.id, at))
         .collect();
+    // The part a node goes by, from any sample that drew it.
+    let alias = |key: &Key| {
+        recorder
+            .samples
+            .iter()
+            .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
+    };
     let mut items = Vec::new();
     let mut moving = Vec::new();
     for key in &recorder.seen {
@@ -341,11 +352,14 @@ fn file(
             .last()
             .is_some_and(|(_, read)| read.contains_key(key));
         let item = match key {
-            Key::Node(id) => match index.get(id) {
-                // A node gone by the end isn't one of the case's: the web names it as a part, by what the kit
-                // doesn't have here.
-                Some(&at) => json!({ "index": at, "role": nodes[at].role, "name": nodes[at].name }),
-                None => continue,
+            Key::Node(id) => match (index.get(id), alias(key)) {
+                (Some(&at), _) => {
+                    json!({ "index": at, "role": nodes[at].role, "name": nodes[at].name })
+                }
+                // A node gone by the end isn't one of the case's: the web names it as a part, by its class, where
+                // the kit says it (an overlay's panel).
+                (None, Some(name)) => json!({ "part": name, "what": name, "gone": true }),
+                (None, None) => continue,
             },
             Key::Part(name) => {
                 let mut item = json!({ "part": name, "what": name });
@@ -362,7 +376,10 @@ fn file(
         return None;
     }
     let keyed = |key: &Key| match key {
-        Key::Node(id) => json!({ "index": index[id] }),
+        Key::Node(id) => match index.get(id) {
+            Some(at) => json!({ "index": at }),
+            None => json!({ "part": alias(key) }),
+        },
         Key::Part(name) => json!({ "part": name }),
     };
     let samples: Vec<Value> = recorder
@@ -584,6 +601,7 @@ mod tests {
         let tree =
             TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
         tree.update(althar_kit::init);
+        tree.update(gpui_kit::base::init);
         let viewport = size(px(900.), px(900.));
         let story = stories::select(&data, &["primitives-branchselect--finding".into()])
             .unwrap()
@@ -638,10 +656,13 @@ mod tests {
         assert_eq!(motion["settled"], true);
         // The play ran past the 13 samples the first second takes.
         assert!(motion["samples"].as_array().unwrap().len() >= 13);
+        // What moved is the popover's panel, gone by the end, which the web names by its class.
         let items = motion["items"].as_array().unwrap();
         assert!(
-            items.iter().any(|item| item.get("index").is_some()),
-            "no node among {items:?}"
+            items
+                .iter()
+                .any(|item| item["part"] == "panel" && item["gone"] == true),
+            "no panel among {items:?}"
         );
         assert!(motion.get("treeDiffers").is_none());
     }

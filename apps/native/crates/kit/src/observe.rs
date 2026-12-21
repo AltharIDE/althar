@@ -41,6 +41,8 @@ pub struct Said {
     pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
     /// The focus that is this part's where GPUI puts it on a part under it with no node (a field's input).
     pub focus: Option<gpui_kit::FocusHandle>,
+    /// The part the web's motion capture names it by where it is gone by the end (an overlay's `panel`): its class.
+    pub part: Option<&'static str>,
 }
 
 /// Says what the part observed next is ([`Said`]).

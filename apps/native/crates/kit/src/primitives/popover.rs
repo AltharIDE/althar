@@ -438,6 +438,11 @@ impl RenderOnce for Popover {
                     cx,
                 );
             }
+            // `.panel`, as the web's motion capture names it once it has gone.
+            crate::observe::say(crate::observe::Said {
+                part: Some("panel"),
+                ..Default::default()
+            });
             Anchored::new(
                 anchor,
                 Placing::new(props.placement, props.align),

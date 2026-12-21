@@ -1431,6 +1431,7 @@ impl Build {
                     color: look.colour,
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
+                    part: None,
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
