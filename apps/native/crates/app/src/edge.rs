@@ -9,7 +9,8 @@
 //!   an OS window once open (crates/window/PORTING.md), so there is nothing to keep.
 //! - **What the sheet draws stands in for the edge's screen** (renderer/features/edge, `EdgeView`: what waits listed as
 //!   the home lists it, answered there, the work in progress at its foot), which the window crate hasn't ported: it says
-//!   how many things wait and offers Open and Quit, as the mark's menu does.
+//!   how many things wait and offers Open and Quit, as the mark's menu does. The screen comes in through one seam,
+//!   [`Edge::draw_with`] (a [`SheetScreen`]), once the kit's `EdgeSheet` and the screen on it are ported.
 //! - **The sheet opens at the top right of the primary screen's work area**, as Electron's does on Linux, but not beside
 //!   the mark on a Mac or Windows, where Electron reads the tray's bounds: the mark's place can't be had in GPUI's
 //!   points (`toggle_sheet`).
@@ -32,9 +33,9 @@ use althar_window::views::style::{self, EDGE, GAP};
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Context, InteractiveElement, IntoElement,
-    ParentElement, Render, StatefulInteractiveElement, Styled, Window, WindowAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+    AnyView, AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Context, InteractiveElement,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window,
+    WindowAppearance, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
 
 use crate::tray::{self, Heard, Mark, Shown};
@@ -62,6 +63,8 @@ pub struct Edge {
     in_tray: Arc<AtomicBool>,
     /// The desktop's colour scheme, as its Settings portal says it (Linux): none until it says.
     scheme: Cell<Option<Scheme>>,
+    /// What the sheet is drawn with, once given.
+    screen: RefCell<Option<SheetScreen>>,
 }
 
 /// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
@@ -91,6 +94,7 @@ impl Edge {
             does,
             in_tray,
             scheme: Cell::new(None),
+            screen: RefCell::new(None),
         });
         // The panel's shade follows the desktop's scheme, and the mark is drawn again as it switches.
         let (switched, switches) = async_channel::unbounded();
@@ -127,6 +131,13 @@ impl Edge {
         })
         .detach();
         edge
+    }
+
+    /// Draws the sheet with the edge's screen from its next opening on, in place of the stand-in. Nothing calls it
+    /// until the edge's screen is ported.
+    #[allow(dead_code)]
+    pub fn draw_with(&self, screen: SheetScreen) {
+        *self.screen.borrow_mut() = Some(screen);
     }
 
     /// Whether Althar's mark is in the tray: where it is, closing the last window leaves Althar there.
@@ -279,9 +290,22 @@ impl Edge {
                     }
                 })
                 .detach();
+                let maker = edge.screen.borrow().clone();
+                let screen = maker.map(|make| {
+                    let opens = edge.clone();
+                    make(
+                        SheetAsk {
+                            waiting,
+                            open_app: Rc::new(move |cx: &mut App| opens.does.bring_forward(cx)),
+                        },
+                        window,
+                        cx,
+                    )
+                });
                 Sheet {
                     waiting,
                     edge: edge.clone(),
+                    screen,
                 }
             })
         });
@@ -307,6 +331,44 @@ impl Edge {
 pub struct Sheet {
     waiting: u64,
     edge: Rc<Edge>,
+    /// The edge's screen, where the app was given one ([`SheetScreen`]); the stand-in below where not.
+    screen: Option<AnyView>,
+}
+
+/// What the tray's sheet is drawn with: the edge's screen (renderer/features/edge's `EdgeView` on the kit's
+/// `EdgeSheet`: what waits as the home lists it, answered there, the work in progress at its foot), made as the sheet
+/// opens. The kit's EdgeSheet is being ported beside this (claude/native-kit-board-home-browser); until a screen is
+/// given ([`Edge::draw_with`]), the sheet draws its stand-in: how many wait, Open and Quit.
+pub type SheetScreen = Rc<dyn Fn(SheetAsk, &mut Window, &mut App) -> AnyView>;
+
+/// What the sheet's screen is given: how many wait as the mark counts them, and how to bring Althar's window forward
+/// (the `EdgeSheet`'s `onOpenApp`, and a need's line opening its thread after it).
+#[derive(Clone)]
+// Read by the edge's screen, which isn't given yet.
+#[allow(dead_code)]
+pub struct SheetAsk {
+    pub waiting: u64,
+    pub open_app: Rc<dyn Fn(&mut App)>,
+}
+
+/// Sizes the sheet to what it draws, as Electron's sheet is told its page's height (`althar:edge-size`): GPUI can't
+/// move a window, so it grows or shrinks from where it opened, which is where Electron's goes too while the mark's
+/// place is unknown (the top of the work area). Never taller than its screen's work area, less the gap at each end
+/// (`sheet_bounds`).
+fn fit(children: &[Bounds<gpui_kit::Pixels>], padding: f32, window: &mut Window, cx: &mut App) {
+    let (Some(first), Some(last)) = (children.first(), children.last()) else {
+        return;
+    };
+    let drawn = last.bottom() - first.top() + px(padding);
+    let room = window
+        .display(cx)
+        .map(|display| display.visible_bounds().size.height - px(SHEET.2 as f32 * 2.0))
+        .unwrap_or(drawn);
+    let height = drawn.min(room).ceil();
+    let now = window.bounds().size;
+    if (now.height - height).abs() > px(1.0) {
+        window.resize(size(now.width, height));
+    }
 }
 
 impl Drop for Sheet {
@@ -317,6 +379,13 @@ impl Drop for Sheet {
 
 impl Render for Sheet {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Sheet>) -> impl IntoElement {
+        if let Some(screen) = &self.screen {
+            return div()
+                .size_full()
+                .on_children_prepainted(|children, window, cx| fit(&children, 0.0, window, cx))
+                .child(screen.clone())
+                .into_any_element();
+        }
         let theme = style::theme();
         let said = &words().main.app.edge;
         let row = |id: &'static str, label: String| {
@@ -340,22 +409,7 @@ impl Render for Sheet {
             // Sized to what it draws, as Electron's sheet is told its page's height (`althar:edge-size`): GPUI can't move
             // a window, so it grows or shrinks from where it opened, which is where Electron's goes too while the mark's
             // place is unknown (the top of the work area).
-            .on_children_prepainted(|children, window, cx| {
-                let (Some(first), Some(last)) = (children.first(), children.last()) else {
-                    return;
-                };
-                let drawn = last.bottom() - first.top() + px(GAP * 2.0);
-                // Never taller than its screen's work area, less the gap at each end (`sheet_bounds`).
-                let room = window
-                    .display(cx)
-                    .map(|display| display.visible_bounds().size.height - px(SHEET.2 as f32 * 2.0))
-                    .unwrap_or(drawn);
-                let height = drawn.min(room).ceil();
-                let now = window.bounds().size;
-                if (now.height - height).abs() > px(1.0) {
-                    window.resize(size(now.width, height));
-                }
-            })
+            .on_children_prepainted(|children, window, cx| fit(&children, GAP * 2.0, window, cx))
             .bg(style::colour(theme.n_1))
             .text_color(style::colour(theme.t_1))
             .text_size(style::text())
@@ -384,5 +438,6 @@ impl Render for Sheet {
                     quit.does.quit(cx);
                 },
             )))
+            .into_any_element()
     }
 }
