@@ -197,73 +197,69 @@ impl ModelList {
     }
 }
 
+/// One part of a list of models in words: a model's chip, or the words that join it to the next.
+pub enum ModelListPart {
+    Model(Model),
+    Words(SharedString),
+}
+
 impl ModelList {
-    /// Each model once, by id.
-    fn once(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
+    /// Its parts in order, each model once, by id: for a consumer whose own line they join, as the web's `<span>` of
+    /// them does in its paragraph (`Led by A · reviewed by B and C`). Empty where it has no model.
+    pub fn parts(self) -> Vec<ModelListPart> {
         let mut once: Vec<ModelInfo> = Vec::new();
-        for model in models {
+        for model in self.models {
             if !once.iter().any(|other| other.id == model.id) {
                 once.push(model);
             }
         }
-        once
+        if once.is_empty() {
+            return Vec::new();
+        }
+        let joins = joins(once.len());
+        let mut parts = Vec::new();
+        for (index, model) in once.into_iter().enumerate() {
+            if !joins[index].is_empty() {
+                parts.push(ModelListPart::Words(joins[index].clone().into()));
+            }
+            parts.push(ModelListPart::Model(
+                Model::new((self.id.clone(), format!("{index}")), model)
+                    .short(self.short)
+                    .strong(self.strong)
+                    .inherits(self.inherits),
+            ));
+        }
+        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
+            parts.push(ModelListPart::Words(last.clone().into()));
+        }
+        parts
     }
 
     /// The list as a span of its caller's line, as the web's is: its words are the line's words, and each model
     /// is a box in the line, in a span of the caller's class, in that span's colour and weight
     /// ([`Model::inherits`]). The line breaks around a model as around a word.
     pub fn among(self, module: &'static Module, class: &'static str) -> El {
-        let once = ModelList::once(self.models);
-        let mut span = El::new().tag("span");
-        if once.is_empty() {
-            return span;
-        }
-        let joins = joins(once.len());
-        for (index, model) in once.into_iter().enumerate() {
-            if !joins[index].is_empty() {
-                span = span.text(joins[index].clone());
-            }
-            span = span.child(
-                el(module, class).tag("span").inline(
-                    Model::new((self.id.clone(), format!("{index}")), model)
-                        .short(self.short)
-                        .strong(self.strong)
-                        .inherits(true),
-                ),
-            );
-        }
-        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
-            span = span.text(last.clone());
-        }
-        span
+        self.inherits(true)
+            .parts()
+            .into_iter()
+            .fold(El::new().tag("span"), |span, part| match part {
+                ModelListPart::Words(words) => span.text(words),
+                ModelListPart::Model(model) => {
+                    span.child(el(module, class).tag("span").inline(model))
+                }
+            })
     }
 
     /// Its words and chips at the end of `line`, a line of other words: a list among words wraps with them, as the
-    /// web's `<span>` of them does in the line it is in. Nothing where there are no models.
+    /// web's `<span>` of them does in the line it is in: a chip is a box in the line, on the words' baseline, and
+    /// the line breaks around it as it does around a word. Nothing where there are no models.
     pub fn join(self, line: Inline) -> Inline {
-        let once = ModelList::once(self.models);
-        if once.is_empty() {
-            return line;
-        }
-        let joins = joins(once.len());
-        // Words and chips in one run of lines, as the web's span of them: a chip is a box in the line, on the
-        // words' baseline, and the line breaks around it as it does around a word.
-        let mut inline = line;
-        for (index, model) in once.into_iter().enumerate() {
-            if !joins[index].is_empty() {
-                inline = inline.text(joins[index].clone());
-            }
-            inline = inline.atom(
-                Model::new((self.id.clone(), format!("{index}")), model)
-                    .short(self.short)
-                    .strong(self.strong)
-                    .inherits(self.inherits),
-            );
-        }
-        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
-            inline = inline.text(last.clone());
-        }
-        inline
+        self.parts()
+            .into_iter()
+            .fold(line, |line, part| match part {
+                ModelListPart::Words(words) => line.text(words),
+                ModelListPart::Model(model) => line.atom(model),
+            })
     }
 }
 
@@ -348,13 +344,32 @@ impl RenderOnce for WithModels {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModelInfo, joins, split_by_models};
+    use super::{ModelInfo, ModelList, ModelListPart, joins, split_by_models};
 
     #[test]
     fn a_list_is_joined_as_the_words_join_one() {
         assert_eq!(joins(1), ["", ""]);
         assert_eq!(joins(2), ["", " and ", ""]);
         assert_eq!(joins(3), ["", ", ", " and ", ""]);
+    }
+
+    #[test]
+    fn a_list_gives_its_parts_each_model_once_with_the_words_between() {
+        let model = |id: &str| ModelInfo {
+            id: id.to_owned().into(),
+            ..ModelInfo::default()
+        };
+        let list = ModelList::new("list", vec![model("a"), model("b"), model("a")]);
+        let parts: Vec<String> = list
+            .parts()
+            .iter()
+            .map(|part| match part {
+                ModelListPart::Words(words) => words.to_string(),
+                ModelListPart::Model(_) => "[model]".to_owned(),
+            })
+            .collect();
+        assert_eq!(parts, ["[model]", " and ", "[model]"]);
+        assert!(ModelList::new("none", Vec::new()).parts().is_empty());
     }
 
     #[test]

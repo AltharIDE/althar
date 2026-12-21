@@ -5,7 +5,7 @@
 
 pub mod change_set;
 pub mod change_track;
-mod checks_wait;
+pub mod checks_wait;
 pub mod line_comments;
 pub mod merge_needs;
 pub mod no_outputs;

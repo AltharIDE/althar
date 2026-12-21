@@ -15,6 +15,7 @@ use althar_kit::{
     ActiveTheme as _,
     css::{El, Module, el},
     foundations::{Icon, IconName, picture::Picture},
+    observe::Observe as _,
     primitives::{Button, ButtonSize, ButtonVariant},
     theme::colour,
 };
@@ -360,8 +361,13 @@ impl RenderOnce for CommentBox {
         // It takes focus as it opens, with the caret at the end of what it holds.
         if !kept.read(cx).focused {
             kept.update(cx, |kept, _| kept.focused = true);
-            area.update(cx, |area, cx| area.focus(window, cx));
+            // Once it is drawn: focus given to a field not yet in the frame is dropped with that frame.
+            let area = area.clone();
+            window.defer(cx, move |window, cx| {
+                area.update(cx, |area, cx| area.focus(window, cx));
+            });
         }
+        let focus = gpui_kit::Focusable::focus_handle(area.read(cx), cx);
         let note = area.read(cx).value();
         let blank = note.trim().is_empty();
 
@@ -449,7 +455,20 @@ impl RenderOnce for CommentBox {
                 .aria_label(label.clone())
                 .aria_placeholder(text.placeholder)
                 .when(!blank, |field| field.aria_value(note.clone())))
-            .observed()
+            // The textarea's focus is the textbox's, as on the web: GPUI puts it on the input under this element,
+            // which has no node of its own.
+            .finish(move |host| {
+                althar_kit::observe::say(althar_kit::observe::Said {
+                    focus: Some(focus),
+                    attrs: vec![
+                        ("rows".into(), "3".into()),
+                        ("placeholder".into(), text.placeholder.into()),
+                        ("data-own-escape".into(), "".into()),
+                    ],
+                    ..Default::default()
+                });
+                host.observe().into_any_element()
+            })
             .element(gpui_kit::base::input::Textarea::new(&area));
 
         let form = el(&STYLES, "box")
