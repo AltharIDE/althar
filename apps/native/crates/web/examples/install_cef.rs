@@ -7,11 +7,18 @@ fn main() {
     let data = std::env::args().nth(1).expect("the data folder");
     let pin = this_pin().expect("a platform CEF builds for").clone();
     let agent = althar_shell::net::agent_for(&url_of(CDN, &pin), None);
-    let installer = Installer { data: data.into(), pin, cdn: CDN.to_owned(), agent };
+    let installer = Installer {
+        data: data.into(),
+        pin,
+        cdn: CDN.to_owned(),
+        agent,
+    };
     let mut last = String::new();
     let done = installer.install(&mut |state| {
         let line = match &state {
-            State::Downloading { got, total } => format!("downloading {}%", got * 100 / total.max(&1)),
+            State::Downloading { got, total } => {
+                format!("downloading {}%", got * 100 / total.max(&1))
+            }
             other => format!("{other:?}"),
         };
         if line != last {

@@ -33,12 +33,20 @@ pub struct Launch {
 impl Launch {
     /// The helper beside the running program, as the app's bundle or folder lays them out.
     pub fn beside_this(cef: PathBuf, cache: PathBuf) -> Self {
-        let name = if cfg!(windows) { "althar-web-helper.exe" } else { "althar-web-helper" };
+        let name = if cfg!(windows) {
+            "althar-web-helper.exe"
+        } else {
+            "althar-web-helper"
+        };
         let program = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
             .unwrap_or_else(|| PathBuf::from(name));
-        Self { program, cef, cache }
+        Self {
+            program,
+            cef,
+            cache,
+        }
     }
 
     /// The command that starts it, with what each platform needs to find CEF.
@@ -86,26 +94,41 @@ impl Process {
     ) -> io::Result<Self> {
         let mut child = launch.command().spawn()?;
         let stdin = child.stdin.take();
-        let stdout = child.stdout.take().ok_or_else(|| io::Error::other("the helper has no output"))?;
-        thread::Builder::new().name("web-helper-lines".into()).spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                match protocol::read::<FromHelper>(&line) {
-                    Ok(message) => heard(message),
-                    // CEF's own logging can land on stdout; it isn't ours to read.
-                    Err(_) => continue,
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("the helper has no output"))?;
+        thread::Builder::new()
+            .name("web-helper-lines".into())
+            .spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    match protocol::read::<FromHelper>(&line) {
+                        Ok(message) => heard(message),
+                        // CEF's own logging can land on stdout; it isn't ours to read.
+                        Err(_) => continue,
+                    }
                 }
-            }
-            ended();
-        })?;
-        Ok(Self { child: Mutex::new(child), stdin: Mutex::new(stdin) })
+                ended();
+            })?;
+        Ok(Self {
+            child: Mutex::new(child),
+            stdin: Mutex::new(stdin),
+        })
     }
 
     /// Sends a line; false where the helper is gone.
     pub fn send(&self, message: &ToHelper) -> bool {
-        let mut stdin = self.stdin.lock().unwrap_or_else(|poison| poison.into_inner());
-        let Some(pipe) = stdin.as_mut() else { return false };
-        let sent = pipe.write_all(protocol::line(message).as_bytes()).and_then(|()| pipe.flush());
+        let mut stdin = self
+            .stdin
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let Some(pipe) = stdin.as_mut() else {
+            return false;
+        };
+        let sent = pipe
+            .write_all(protocol::line(message).as_bytes())
+            .and_then(|()| pipe.flush());
         if sent.is_err() {
             *stdin = None;
         }
@@ -116,9 +139,15 @@ impl Process {
     pub fn stop(&self, grace: Duration) {
         self.send(&ToHelper::Quit);
         // Closing its input says the same to a helper that missed the line.
-        self.stdin.lock().unwrap_or_else(|poison| poison.into_inner()).take();
+        self.stdin
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
         let deadline = Instant::now() + grace;
-        let mut child = self.child.lock().unwrap_or_else(|poison| poison.into_inner());
+        let mut child = self
+            .child
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         while Instant::now() < deadline {
             if matches!(child.try_wait(), Ok(Some(_))) {
                 return;
@@ -131,7 +160,10 @@ impl Process {
 
     /// The helper's process id, for the memory budget.
     pub fn id(&self) -> u32 {
-        self.child.lock().unwrap_or_else(|poison| poison.into_inner()).id()
+        self.child
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .id()
     }
 }
 
@@ -147,13 +179,26 @@ mod tests {
 
     #[test]
     fn the_helper_finds_cef_where_it_was_unpacked() {
-        let launch = Launch { program: "helper".into(), cef: "/data/web/cef".into(), cache: "/cache".into() };
+        let launch = Launch {
+            program: "helper".into(),
+            cef: "/data/web/cef".into(),
+            cache: "/cache".into(),
+        };
         let command = launch.command();
         let env: Vec<(String, String)> = command
             .get_envs()
-            .filter_map(|(key, value)| Some((key.to_string_lossy().into_owned(), value?.to_string_lossy().into_owned())))
+            .filter_map(|(key, value)| {
+                Some((
+                    key.to_string_lossy().into_owned(),
+                    value?.to_string_lossy().into_owned(),
+                ))
+            })
             .collect();
-        let get = |key: &str| env.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone());
+        let get = |key: &str| {
+            env.iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
         assert_eq!(get("ALTHAR_CEF_DIR").as_deref(), Some("/data/web/cef"));
         assert_eq!(get("ALTHAR_WEB_CACHE").as_deref(), Some("/cache"));
         #[cfg(target_os = "linux")]
@@ -166,14 +211,32 @@ mod tests {
         // A stand-in that says it is ready and echoes nothing: `sh` printing one line of the protocol.
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("helper");
-        std::fs::write(&script, "#!/bin/sh\necho 'not ours'\necho '{\"is\":\"ready\",\"version\":\"x\"}'\nread line\n").unwrap();
+        std::fs::write(
+            &script,
+            "#!/bin/sh\necho 'not ours'\necho '{\"is\":\"ready\",\"version\":\"x\"}'\nread line\n",
+        )
+        .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let launch = Launch { program: script, cef: dir.path().into(), cache: dir.path().into() };
+        let launch = Launch {
+            program: script,
+            cef: dir.path().into(),
+            cache: dir.path().into(),
+        };
         let (tell, heard) = std::sync::mpsc::channel();
         let (told_end, ended) = std::sync::mpsc::channel();
-        let process = Process::start(&launch, move |line| tell.send(line).unwrap(), move || told_end.send(()).unwrap()).unwrap();
-        assert_eq!(heard.recv_timeout(Duration::from_secs(5)).unwrap(), FromHelper::Ready { version: "x".into() });
+        let process = Process::start(
+            &launch,
+            move |line| tell.send(line).unwrap(),
+            move || told_end.send(()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            heard.recv_timeout(Duration::from_secs(5)).unwrap(),
+            FromHelper::Ready {
+                version: "x".into()
+            }
+        );
         process.stop(Duration::from_secs(5));
         ended.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(!process.send(&ToHelper::Quit), "gone");

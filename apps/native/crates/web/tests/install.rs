@@ -34,7 +34,10 @@ fn archive() -> Vec<u8> {
 }
 
 /// Serves `body` at any path, honouring a range; the first `cut` answers stop after half the body.
-fn serve(body: Vec<u8>, cut: usize) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<Vec<String>>>) {
+fn serve(
+    body: Vec<u8>,
+    cut: usize,
+) -> (String, Arc<AtomicUsize>, Arc<std::sync::Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", listener.local_addr().unwrap());
     let served = Arc::new(AtomicUsize::new(0));
@@ -57,10 +60,21 @@ fn serve(body: Vec<u8>, cut: usize) -> (String, Arc<AtomicUsize>, Arc<std::sync:
             }
             let n = count.fetch_add(1, Ordering::SeqCst);
             let rest = &body[from.min(body.len())..];
-            let status = if from > 0 { "206 Partial Content" } else { "200 OK" };
-            let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", rest.len());
+            let status = if from > 0 {
+                "206 Partial Content"
+            } else {
+                "200 OK"
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                rest.len()
+            );
             let _ = stream.write_all(head.as_bytes());
-            let send = if n < cut { &rest[..rest.len() / 2] } else { rest };
+            let send = if n < cut {
+                &rest[..rest.len() / 2]
+            } else {
+                rest
+            };
             let _ = stream.write_all(send);
             let _ = stream.flush();
         }
@@ -70,11 +84,18 @@ fn serve(body: Vec<u8>, cut: usize) -> (String, Arc<AtomicUsize>, Arc<std::sync:
 
 fn installer(data: &Path, cdn: String, body: &[u8], sha256: Option<&str>) -> Installer {
     let sha = sha256.map(str::to_owned).unwrap_or_else(|| {
-        Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect()
+        Sha256::digest(body)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     });
     Installer {
         data: data.to_owned(),
-        pin: Pin { platform: "linux64", size: body.len() as u64, sha256: Box::leak(sha.into_boxed_str()) },
+        pin: Pin {
+            platform: "linux64",
+            size: body.len() as u64,
+            sha256: Box::leak(sha.into_boxed_str()),
+        },
         cdn,
         agent: ureq::Agent::new_with_defaults(),
     }
@@ -89,21 +110,42 @@ fn a_download_cut_short_is_resumed_and_what_is_unpacked_is_kept() {
     let mut states = Vec::new();
     let first = installer.install(&mut |state| states.push(state));
     assert!(matches!(first, Err(Why::Network(_))), "{first:?}");
-    assert!(matches!(states.last(), Some(State::Failed(Why::Network(_)))));
-    assert!(states.iter().any(|state| matches!(state, State::Downloading { got, .. } if *got > 0)));
+    assert!(matches!(
+        states.last(),
+        Some(State::Failed(Why::Network(_)))
+    ));
+    assert!(
+        states
+            .iter()
+            .any(|state| matches!(state, State::Downloading { got, .. } if *got > 0))
+    );
 
     let mut states = Vec::new();
     let dir = installer.install(&mut |state| states.push(state)).unwrap();
-    assert_eq!(ranges.lock().unwrap().as_slice(), [format!("{}-", body.len() / 2)], "the second asks for the rest");
+    assert_eq!(
+        ranges.lock().unwrap().as_slice(),
+        [format!("{}-", body.len() / 2)],
+        "the second asks for the rest"
+    );
     let resumed = states.iter().find_map(|state| match state {
         State::Downloading { got, .. } => Some(*got),
         _ => None,
     });
-    assert_eq!(resumed, Some(body.len() as u64 / 2), "starts where it stopped");
+    assert_eq!(
+        resumed,
+        Some(body.len() as u64 / 2),
+        "starts where it stopped"
+    );
     assert!(states.contains(&State::Checking) && states.contains(&State::Unpacking));
     assert_eq!(states.last(), Some(&State::Ready { dir: dir.clone() }));
-    assert_eq!(std::fs::read(dir.join("libcef.so")).unwrap(), b"the library");
-    assert_eq!(std::fs::read(dir.join("locales/en-US.pak")).unwrap(), b"words");
+    assert_eq!(
+        std::fs::read(dir.join("libcef.so")).unwrap(),
+        b"the library"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("locales/en-US.pak")).unwrap(),
+        b"words"
+    );
     assert!(!dir.join("cef_app.h").exists() && !dir.join("include").exists());
 
     // Kept: the next launch fetches nothing.
@@ -121,7 +163,10 @@ fn an_archive_that_is_not_the_one_pinned_is_thrown_away() {
     let wrong = "0".repeat(64);
     let installer = installer(data.path(), cdn, &body, Some(&wrong));
     let mut states = Vec::new();
-    assert_eq!(installer.install(&mut |state| states.push(state)), Err(Why::Checksum));
+    assert_eq!(
+        installer.install(&mut |state| states.push(state)),
+        Err(Why::Checksum)
+    );
     assert_eq!(states.last(), Some(&State::Failed(Why::Checksum)));
     assert_eq!(installer.installed(), None);
     // Nothing kept to resume from: the next try fetches it whole.
@@ -133,5 +178,8 @@ fn an_archive_that_is_not_the_one_pinned_is_thrown_away() {
 fn a_server_that_cannot_be_reached_is_said() {
     let data = tempfile::tempdir().unwrap();
     let installer = installer(data.path(), "http://127.0.0.1:9".into(), b"x", None);
-    assert!(matches!(installer.install(&mut |_| ()), Err(Why::Network(_))));
+    assert!(matches!(
+        installer.install(&mut |_| ()),
+        Err(Why::Network(_))
+    ));
 }

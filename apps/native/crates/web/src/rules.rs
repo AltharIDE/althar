@@ -9,23 +9,36 @@ const LOOPBACK: &[&str] = &["localhost", "127.0.0.1", "[::1]", "::1", "0.0.0.0"]
 
 /// Whether a request reaches one of Althar's own listeners on this computer, which no page may.
 pub fn reaches_althar(address: &str, listening: &[u16]) -> bool {
-    let Ok(url) = Url::parse(address) else { return false };
+    let Ok(url) = Url::parse(address) else {
+        return false;
+    };
     if !matches!(url.scheme(), "http" | "https" | "ws" | "wss") {
         return false;
     }
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
-    let loopback = LOOPBACK.contains(&host.as_str()) || is_127(&host) || host.ends_with(".localhost");
+    let loopback =
+        LOOPBACK.contains(&host.as_str()) || is_127(&host) || host.ends_with(".localhost");
     if !loopback {
         return false;
     }
     // `Url` gives no port where it is the scheme's own.
-    let port = url.port().unwrap_or(if matches!(url.scheme(), "https" | "wss") { 443 } else { 80 });
+    let port = url
+        .port()
+        .unwrap_or(if matches!(url.scheme(), "https" | "wss") {
+            443
+        } else {
+            80
+        });
     listening.contains(&port)
 }
 
 fn is_127(host: &str) -> bool {
     let parts: Vec<&str> = host.split('.').collect();
-    parts.len() == 4 && parts[0] == "127" && parts[1..].iter().all(|part| !part.is_empty() && part.parse::<u8>().is_ok())
+    parts.len() == 4
+        && parts[0] == "127"
+        && parts[1..]
+            .iter()
+            .all(|part| !part.is_empty() && part.parse::<u8>().is_ok())
 }
 
 /// Whether a frame of a screenshot's page may be at `address`: one with nothing to fetch (`about:blank`, `data:`), or
@@ -34,13 +47,19 @@ pub fn may_draw(address: &str, allowed: &[String]) -> bool {
     if allowed.is_empty() {
         return true;
     }
-    let Ok(url) = Url::parse(address) else { return false };
+    let Ok(url) = Url::parse(address) else {
+        return false;
+    };
     match url.scheme() {
         "about" => url.path() == "blank" || url.path() == "srcdoc",
         "data" => true,
         _ => {
             let origin = url.origin().ascii_serialization();
-            allowed.iter().any(|one| Url::parse(one).map(|one| one.origin().ascii_serialization() == origin).unwrap_or(false))
+            allowed.iter().any(|one| {
+                Url::parse(one)
+                    .map(|one| one.origin().ascii_serialization() == origin)
+                    .unwrap_or(false)
+            })
         }
     }
 }
@@ -58,8 +77,14 @@ mod tests {
         assert!(reaches_althar("http://127.8.9.10:4100/", &listening));
         assert!(reaches_althar("http://app.localhost:4100/", &listening));
         assert!(reaches_althar("http://[::1]:4100/", &listening));
-        assert!(reaches_althar("https://localhost/", &listening), "443 is https's own");
-        assert!(!reaches_althar("http://localhost/", &listening), "80 isn't listened on");
+        assert!(
+            reaches_althar("https://localhost/", &listening),
+            "443 is https's own"
+        );
+        assert!(
+            !reaches_althar("http://localhost/", &listening),
+            "80 isn't listened on"
+        );
         assert!(!reaches_althar("http://127.0.0.1:5000/", &listening));
         assert!(!reaches_althar("https://example.com:4100/", &listening));
         assert!(!reaches_althar("althar-canvas://c1/v1/", &listening));

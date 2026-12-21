@@ -74,22 +74,34 @@ fn main() {
     #[cfg(target_os = "macos")]
     let _loader = {
         // On macOS CEF is a framework loaded by path: the one the download unpacked.
-        let framework = std::env::var_os("ALTHAR_CEF_DIR").map(PathBuf::from).unwrap_or_default();
-        let loader = cef::library_loader::LibraryLoader::new(&framework.join("Contents/MacOS/x"), false);
+        let framework = std::env::var_os("ALTHAR_CEF_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_default();
+        let loader =
+            cef::library_loader::LibraryLoader::new(&framework.join("Contents/MacOS/x"), false);
         assert!(loader.load(), "CEF's framework didn't load");
         loader
     };
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let mut app = HelperApp::new();
-    let code = execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut());
+    let code = execute_process(
+        Some(args.as_main_args()),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    );
     if code >= 0 {
         // One of CEF's subprocesses, done.
         std::process::exit(code);
     }
 
-    let cef_dir = std::env::var_os("ALTHAR_CEF_DIR").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::current_exe().ok().and_then(|exe| exe.parent().map(PathBuf::from)).unwrap_or_default()
-    });
+    let cef_dir = std::env::var_os("ALTHAR_CEF_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(PathBuf::from))
+                .unwrap_or_default()
+        });
     let cache = std::env::var_os("ALTHAR_WEB_CACHE")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("althar-web-cache"));
@@ -111,13 +123,21 @@ fn main() {
         background_color: 0xffff_ffff,
         ..Default::default()
     };
-    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+    if initialize(
+        Some(args.as_main_args()),
+        Some(&settings),
+        Some(&mut app),
+        std::ptr::null_mut(),
+    ) != 1
+    {
         eprintln!("althar-web-helper: CEF didn't start");
         std::process::exit(2);
     }
     schemes::serve();
     pages::set_cache(cache);
-    say(&FromHelper::Ready { version: althar_web::install::CEF_VERSION.to_owned() });
+    say(&FromHelper::Ready {
+        version: althar_web::install::CEF_VERSION.to_owned(),
+    });
 
     // The window's lines, read on a thread of their own and handed to CEF's UI thread, where every page lives.
     std::thread::spawn(|| {

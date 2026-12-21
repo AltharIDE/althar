@@ -33,7 +33,9 @@ pub struct Shared {
 
 impl Shared {
     fn view(&self) -> std::sync::MutexGuard<'_, View> {
-        self.view.lock().unwrap_or_else(|poison| poison.into_inner())
+        self.view
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 }
 

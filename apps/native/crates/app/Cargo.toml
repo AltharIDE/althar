@@ -12,6 +12,8 @@ althar-contract = { path = "../contract" }
 althar-shell = { path = "../shell" }
 althar-store = { path = "../store" }
 althar-window = { path = "../window" }
+althar-web = { path = "../web" }
+althar-web-view = { path = "../web-view" }
 althar-words = { path = "../words" }
 async-channel = "=2.5.0"
 # The window's connection is a socket the shell hands over: read on the contract's executor-free futures.

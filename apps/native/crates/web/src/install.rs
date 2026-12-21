@@ -128,7 +128,9 @@ impl State {
     /// How far along, from 0 to 1, for a progress bar: unpacking and checking count as done fetching.
     pub fn fraction(&self) -> Option<f32> {
         match self {
-            Self::Downloading { got, total } if *total > 0 => Some((*got as f64 / *total as f64).min(1.0) as f32),
+            Self::Downloading { got, total } if *total > 0 => {
+                Some((*got as f64 / *total as f64).min(1.0) as f32)
+            }
             Self::Checking | Self::Unpacking => Some(1.0),
             _ => None,
         }
@@ -151,11 +153,17 @@ const MARK: &str = ".althar-installed";
 impl Installer {
     /// The folder CEF is unpacked to.
     pub fn dir(&self) -> PathBuf {
-        self.data.join("web").join(format!("cef-{}-{}", short_version(), self.pin.platform))
+        self.data
+            .join("web")
+            .join(format!("cef-{}-{}", short_version(), self.pin.platform))
     }
 
     fn part(&self) -> PathBuf {
-        self.data.join("web").join(format!("cef-{}-{}.tar.bz2.part", short_version(), self.pin.platform))
+        self.data.join("web").join(format!(
+            "cef-{}-{}.tar.bz2.part",
+            short_version(),
+            self.pin.platform
+        ))
     }
 
     /// Whether CEF is there already, unpacked whole from the archive pinned.
@@ -212,7 +220,13 @@ impl Installer {
                 Err(error) => return Err(Why::Network(error.to_string())),
             };
             let resumed = response.status().as_u16() == 206;
-            let mut file = OpenOptions::new().create(true).append(resumed).write(true).truncate(!resumed).open(&part).map_err(disk)?;
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(resumed)
+                .write(true)
+                .truncate(!resumed)
+                .open(&part)
+                .map_err(disk)?;
             if !resumed {
                 have = 0;
             } else {
@@ -239,7 +253,9 @@ impl Installer {
             }
             file.flush().map_err(disk)?;
             if have < total {
-                return Err(Why::Network(format!("the download stopped at {have} of {total} bytes")));
+                return Err(Why::Network(format!(
+                    "the download stopped at {have} of {total} bytes"
+                )));
             }
         }
         self.check(&part, told)
@@ -271,7 +287,11 @@ impl Installer {
     /// its resources beside its library), then throws the archive away.
     fn unpack(&self, archive: &Path) -> Result<PathBuf, Why> {
         let dir = self.dir();
-        let unpacking = dir.with_file_name(format!("cef-{}-{}.unpacking", short_version(), self.pin.platform));
+        let unpacking = dir.with_file_name(format!(
+            "cef-{}-{}.unpacking",
+            short_version(),
+            self.pin.platform
+        ));
         let _ = fs::remove_dir_all(&unpacking);
         fs::create_dir_all(&unpacking).map_err(disk)?;
         let file = File::open(archive).map_err(disk)?;
@@ -280,7 +300,9 @@ impl Installer {
         for entry in tar.entries().map_err(disk)? {
             let mut entry = entry.map_err(disk)?;
             let path = entry.path().map_err(disk)?.into_owned();
-            let Some(inside) = runtime_path(&path) else { continue };
+            let Some(inside) = runtime_path(&path) else {
+                continue;
+            };
             let to = unpacking.join(inside);
             if let Some(parent) = to.parent() {
                 fs::create_dir_all(parent).map_err(disk)?;
@@ -305,7 +327,9 @@ fn short_version() -> &'static str {
 pub fn runtime_path(path: &Path) -> Option<PathBuf> {
     let mut parts = path.components();
     let _top = parts.next()?;
-    let Some(Component::Normal(kind)) = parts.next() else { return None };
+    let Some(Component::Normal(kind)) = parts.next() else {
+        return None;
+    };
     if kind != "Release" && kind != "Resources" {
         return None;
     }
@@ -331,19 +355,35 @@ mod tests {
     #[test]
     fn only_the_runtime_s_files_are_unpacked_and_none_leaves_the_folder() {
         let top = "cef_binary_x_linux64_minimal";
-        assert_eq!(runtime_path(Path::new(&format!("{top}/Release/libcef.so"))), Some(PathBuf::from("libcef.so")));
+        assert_eq!(
+            runtime_path(Path::new(&format!("{top}/Release/libcef.so"))),
+            Some(PathBuf::from("libcef.so"))
+        );
         assert_eq!(
             runtime_path(Path::new(&format!("{top}/Resources/locales/en-US.pak"))),
             Some(PathBuf::from("locales/en-US.pak"))
         );
-        assert_eq!(runtime_path(Path::new(&format!("{top}/include/cef_app.h"))), None);
+        assert_eq!(
+            runtime_path(Path::new(&format!("{top}/include/cef_app.h"))),
+            None
+        );
         assert_eq!(runtime_path(Path::new(&format!("{top}/Release/"))), None);
-        assert_eq!(runtime_path(Path::new(&format!("{top}/Release/../../etc/passwd"))), None);
+        assert_eq!(
+            runtime_path(Path::new(&format!("{top}/Release/../../etc/passwd"))),
+            None
+        );
     }
 
     #[test]
     fn every_platform_cef_builds_for_has_a_pin_and_an_address() {
-        for platform in ["linux64", "linuxarm64", "macosx64", "macosarm64", "windows64", "windowsarm64"] {
+        for platform in [
+            "linux64",
+            "linuxarm64",
+            "macosx64",
+            "macosarm64",
+            "windows64",
+            "windowsarm64",
+        ] {
             let pin = PINS.iter().find(|pin| pin.platform == platform).unwrap();
             assert_eq!(pin.sha256.len(), 64);
             assert!(url_of(CDN, pin).ends_with(&format!("_{platform}_minimal.tar.bz2")));
@@ -354,7 +394,14 @@ mod tests {
 
     #[test]
     fn a_progress_bar_reads_how_far_along() {
-        assert_eq!(State::Downloading { got: 25, total: 100 }.fraction(), Some(0.25));
+        assert_eq!(
+            State::Downloading {
+                got: 25,
+                total: 100
+            }
+            .fraction(),
+            Some(0.25)
+        );
         assert_eq!(State::Checking.fraction(), Some(1.0));
         assert_eq!(State::Absent.fraction(), None);
     }

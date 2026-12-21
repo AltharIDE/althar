@@ -7,9 +7,18 @@
 //! Electron's main process kept for pages and canvases (`apps/desktop/src/main/browser`, `canvases`), each module
 //! naming the file it ports.
 
+pub mod addresses;
+pub mod bridge;
+pub mod cookies;
+pub mod devices;
+pub mod drive;
+pub mod driving;
+pub mod element_words;
 pub mod frames;
+pub mod guards;
 pub mod install;
 pub mod lifetime;
+pub mod picked;
 pub mod process;
 pub mod protocol;
 pub mod rules;

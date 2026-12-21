@@ -69,11 +69,15 @@ fn waiting() -> std::sync::MutexGuard<'static, Option<HashMap<u64, Arc<Mutex<Ans
 
 /// The window's answer to a canvas request.
 pub fn respond(request: u64, status: u16, headers: Vec<(String, String)>, body: String) {
-    let Some(answer) = waiting().as_mut().and_then(|map| map.remove(&request)) else { return };
+    let Some(answer) = waiting().as_mut().and_then(|map| map.remove(&request)) else {
+        return;
+    };
     let mut answer = answer.lock().unwrap_or_else(|poison| poison.into_inner());
     answer.status = status;
     answer.headers = headers;
-    answer.body = base64::engine::general_purpose::STANDARD.decode(body).unwrap_or_default();
+    answer.body = base64::engine::general_purpose::STANDARD
+        .decode(body)
+        .unwrap_or_default();
     if let Some(Held(callback)) = answer.callback.take() {
         callback.cont();
     }

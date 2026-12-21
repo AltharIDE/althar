@@ -68,7 +68,12 @@ pub fn closed(page: PageId) {
 /// Acts on a page, if it is open. The page is taken out of the table first: what CEF does with it may call back into
 /// the table at once (closing a page tells `on_before_close` before `close_browser` returns).
 fn with_page(page: PageId, act: impl FnOnce(&Browser, &Arc<Shared>)) {
-    let found = PAGES.with(|pages| pages.borrow().get(&page).map(|found| (found.browser.clone(), found.shared.clone())));
+    let found = PAGES.with(|pages| {
+        pages
+            .borrow()
+            .get(&page)
+            .map(|found| (found.browser.clone(), found.shared.clone()))
+    });
     if let Some((browser, shared)) = found {
         act(&browser, &shared);
     }
@@ -93,7 +98,8 @@ fn context_for(purpose: Purpose, profile: Option<&str>) -> Option<RequestContext
         (Purpose::Beside, Some(profile), Some(root)) => {
             let path = Path::new(profile);
             // CEF keeps a profile only under its root; anything else is kept in memory.
-            path.starts_with(root).then(|| CefString::from(path.to_string_lossy().as_ref()))
+            path.starts_with(root)
+                .then(|| CefString::from(path.to_string_lossy().as_ref()))
         }
         _ => None,
     };
@@ -107,14 +113,28 @@ fn context_for(purpose: Purpose, profile: Option<&str>) -> Option<RequestContext
 
 fn handle(message: ToHelper) {
     match message {
-        ToHelper::Open { page, url, width, height, scale, purpose, frames, profile, listening, allowed } => {
+        ToHelper::Open {
+            page,
+            url,
+            width,
+            height,
+            scale,
+            purpose,
+            frames,
+            profile,
+            listening,
+            allowed,
+        } => {
             if QUITTING.with(Cell::get) || PAGES.with(|pages| pages.borrow().contains_key(&page)) {
                 return;
             }
             let frames = match Frames::open(Path::new(&frames)) {
                 Ok(frames) => frames,
                 Err(why) => {
-                    say(&FromHelper::Crashed { page, why: format!("its frames can't be opened: {why}") });
+                    say(&FromHelper::Crashed {
+                        page,
+                        why: format!("its frames can't be opened: {why}"),
+                    });
                     return;
                 }
             };
@@ -123,7 +143,13 @@ fn handle(message: ToHelper) {
                 purpose,
                 listening,
                 allowed,
-                view: Mutex::new(View { width, height, scale, frames: Some(frames), slot: 0 }),
+                view: Mutex::new(View {
+                    width,
+                    height,
+                    scale,
+                    frames: Some(frames),
+                    slot: 0,
+                }),
             });
             let mut client = cef_page::client(shared.clone());
             let window = WindowInfo {
@@ -131,7 +157,10 @@ fn handle(message: ToHelper) {
                 runtime_style: RuntimeStyle::ALLOY,
                 ..Default::default()
             };
-            let settings = BrowserSettings { windowless_frame_rate: 60, ..Default::default() };
+            let settings = BrowserSettings {
+                windowless_frame_rate: 60,
+                ..Default::default()
+            };
             let mut context = context_for(purpose, profile.as_deref());
             let Some(browser) = browser_host_create_browser_sync(
                 Some(&window),
@@ -141,7 +170,10 @@ fn handle(message: ToHelper) {
                 None,
                 context.as_mut(),
             ) else {
-                say(&FromHelper::Crashed { page, why: "CEF didn't make the page".into() });
+                say(&FromHelper::Crashed {
+                    page,
+                    why: "CEF didn't make the page".into(),
+                });
                 return;
             };
             let devtools = browser.host().and_then(|host| {
@@ -150,27 +182,41 @@ fn handle(message: ToHelper) {
             });
             crate::schemes::page_is(browser.identifier(), Some(page));
             PAGES.with(|pages| {
-                pages.borrow_mut().insert(page, Page { browser, shared, _devtools: devtools });
+                pages.borrow_mut().insert(
+                    page,
+                    Page {
+                        browser,
+                        shared,
+                        _devtools: devtools,
+                    },
+                );
             });
         }
-        ToHelper::Resize { page, width, height, scale, frames } => {
+        ToHelper::Resize {
+            page,
+            width,
+            height,
+            scale,
+            frames,
+        } => {
             with_page(page, |browser, shared| {
-                {
-                    let mut view = shared.view.lock().unwrap_or_else(|poison| poison.into_inner());
-                    let scale_changed = (view.scale - scale).abs() > f32::EPSILON;
-                    view.width = width;
-                    view.height = height;
-                    view.scale = scale;
-                    if let Some(frames) = frames.and_then(|path| Frames::open(Path::new(&path)).ok()) {
-                        view.frames = Some(frames);
+                let mut view = shared
+                    .view
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let scale_changed = (view.scale - scale).abs() > f32::EPSILON;
+                view.width = width;
+                view.height = height;
+                view.scale = scale;
+                if let Some(frames) = frames.and_then(|path| Frames::open(Path::new(&path)).ok()) {
+                    view.frames = Some(frames);
+                }
+                drop(view);
+                if let Some(host) = browser.host() {
+                    if scale_changed {
+                        host.notify_screen_info_changed();
                     }
-                    drop(view);
-                    if let Some(host) = browser.host() {
-                        if scale_changed {
-                            host.notify_screen_info_changed();
-                        }
-                        host.was_resized();
-                    }
+                    host.was_resized();
                 }
             });
         }
@@ -186,8 +232,20 @@ fn handle(message: ToHelper) {
             "stop" => browser.stop_load(),
             _ => {}
         }),
-        ToHelper::Mouse { page, kind, x, y, button, clicks, modifiers } => host(page, |host| {
-            let event = MouseEvent { x: x.round() as i32, y: y.round() as i32, modifiers };
+        ToHelper::Mouse {
+            page,
+            kind,
+            x,
+            y,
+            button,
+            clicks,
+            modifiers,
+        } => host(page, |host| {
+            let event = MouseEvent {
+                x: x.round() as i32,
+                y: y.round() as i32,
+                modifiers,
+            };
             match kind {
                 MouseKind::Move => host.send_mouse_move_event(Some(&event), 0),
                 MouseKind::Leave => host.send_mouse_move_event(Some(&event), 1),
@@ -198,15 +256,38 @@ fn handle(message: ToHelper) {
                         Button::Right => MouseButtonType::RIGHT,
                     };
                     let up = i32::from(kind == MouseKind::Up);
-                    host.send_mouse_click_event(Some(&event), button, up, clicks.clamp(1, 3) as i32);
+                    host.send_mouse_click_event(
+                        Some(&event),
+                        button,
+                        up,
+                        clicks.clamp(1, 3) as i32,
+                    );
                 }
             }
         }),
-        ToHelper::Wheel { page, x, y, dx, dy, modifiers } => host(page, |host| {
-            let event = MouseEvent { x: x.round() as i32, y: y.round() as i32, modifiers };
+        ToHelper::Wheel {
+            page,
+            x,
+            y,
+            dx,
+            dy,
+            modifiers,
+        } => host(page, |host| {
+            let event = MouseEvent {
+                x: x.round() as i32,
+                y: y.round() as i32,
+                modifiers,
+            };
             host.send_mouse_wheel_event(Some(&event), dx.round() as i32, dy.round() as i32);
         }),
-        ToHelper::Key { page, kind, key_code, native, character, modifiers } => host(page, |host| {
+        ToHelper::Key {
+            page,
+            kind,
+            key_code,
+            native,
+            character,
+            modifiers,
+        } => host(page, |host| {
             let unit = character.map(|c| {
                 let mut units = [0u16; 2];
                 c.encode_utf16(&mut units);
@@ -219,7 +300,11 @@ fn handle(message: ToHelper) {
                     KeyKind::Char => KeyEventType::CHAR,
                 },
                 modifiers,
-                windows_key_code: if kind == KeyKind::Char { i32::from(unit.unwrap_or(0)) } else { key_code },
+                windows_key_code: if kind == KeyKind::Char {
+                    i32::from(unit.unwrap_or(0))
+                } else {
+                    key_code
+                },
                 native_key_code: native,
                 character: unit.unwrap_or(0),
                 unmodified_character: unit.unwrap_or(0),
@@ -235,14 +320,24 @@ fn handle(message: ToHelper) {
         ToHelper::Devtools { page, message } => host(page, |host| {
             host.send_dev_tools_message(Some(message.as_bytes()));
         }),
-        ToHelper::Respond { request, status, headers, body } => {
+        ToHelper::Respond {
+            request,
+            status,
+            headers,
+            body,
+        } => {
             crate::schemes::respond(request, status, headers, body);
         }
         ToHelper::Close { page } => host(page, |host| host.close_browser(1)),
         ToHelper::Quit => {
             QUITTING.with(|quitting| quitting.set(true));
-            let hosts: Vec<BrowserHost> =
-                PAGES.with(|pages| pages.borrow().values().filter_map(|page| page.browser.host()).collect());
+            let hosts: Vec<BrowserHost> = PAGES.with(|pages| {
+                pages
+                    .borrow()
+                    .values()
+                    .filter_map(|page| page.browser.host())
+                    .collect()
+            });
             if hosts.is_empty() {
                 quit_message_loop();
             }

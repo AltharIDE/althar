@@ -184,7 +184,9 @@ pub enum ToHelper {
 #[serde(tag = "is", rename_all = "camelCase")]
 pub enum FromHelper {
     /// CEF started; the helper takes pages.
-    Ready { version: String },
+    Ready {
+        version: String,
+    },
     /// A frame is in slot `slot` of the page's mapping, `width` by `height` pixels.
     Painted {
         page: PageId,
@@ -283,7 +285,12 @@ mod tests {
         assert!(text.ends_with('\n'));
         assert!(text.contains("\"do\":\"open\""));
         assert_eq!(read::<ToHelper>(&text).unwrap(), open);
-        let painted = FromHelper::Painted { page: 3, slot: 1, width: 1600, height: 1200 };
+        let painted = FromHelper::Painted {
+            page: 3,
+            slot: 1,
+            width: 1600,
+            height: 1200,
+        };
         assert_eq!(read::<FromHelper>(&line(&painted)).unwrap(), painted);
     }
 

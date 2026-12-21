@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::frames::{self, Frames};
+use crate::install::{Installer, State};
 use crate::lifetime::{Act, Lifetime};
 use crate::process::{Launch, Process};
 use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
@@ -25,7 +26,11 @@ use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
     /// A frame, BGRA, `width` by `height` pixels.
-    Frame { width: u32, height: u32, pixels: Arc<Vec<u8>> },
+    Frame {
+        width: u32,
+        height: u32,
+        pixels: Arc<Vec<u8>>,
+    },
     /// Anything else the helper said of the page.
     Said(FromHelper),
     /// The helper went (crashed or stopped) with the page open.
@@ -59,6 +64,8 @@ pub enum OpenError {
 }
 
 type Listener = Arc<dyn Fn(PageEvent) + Send + Sync>;
+/// Who is told how CEF's download stands.
+type Told = Box<dyn Fn(State) + Send>;
 
 struct Page {
     frames: Arc<Frames>,
@@ -73,6 +80,7 @@ struct Inner {
     cache: PathBuf,
     run: String,
     cef: Mutex<Option<PathBuf>>,
+    installing: Mutex<Option<Vec<Told>>>,
     process: Mutex<Option<Arc<Process>>>,
     life: Mutex<Lifetime>,
     pages: Mutex<HashMap<PageId, Page>>,
@@ -100,6 +108,7 @@ impl Web {
                 cache,
                 run: run.into(),
                 cef: Mutex::new(None),
+                installing: Mutex::new(None),
                 process: Mutex::new(None),
                 life: Mutex::new(Lifetime::new()),
                 pages: Mutex::new(HashMap::new()),
@@ -118,6 +127,40 @@ impl Web {
         locked(&self.inner.cef).is_some()
     }
 
+    /// Fetches CEF where it isn't there yet, on a thread of its own, telling `told` how it stands; CEF is the Web's once
+    /// it is ready. A second ask while one is under way is told from then on, and nothing is fetched twice.
+    pub fn install(&self, installer: Installer, told: impl Fn(State) + Send + 'static) {
+        if let Some(dir) = installer.installed() {
+            self.set_cef(dir.clone());
+            told(State::Ready { dir });
+            return;
+        }
+        {
+            let mut installing = locked(&self.inner.installing);
+            if let Some(listeners) = installing.as_mut() {
+                listeners.push(Box::new(told));
+                return;
+            }
+            *installing = Some(vec![Box::new(told)]);
+        }
+        let web = self.clone();
+        let _ = thread::Builder::new()
+            .name("web-install".into())
+            .spawn(move || {
+                let done = installer.install(&mut |state| {
+                    if let Some(listeners) = locked(&web.inner.installing).as_ref() {
+                        for listener in listeners {
+                            listener(state.clone());
+                        }
+                    }
+                });
+                if let Ok(dir) = done {
+                    web.set_cef(dir);
+                }
+                locked(&web.inner.installing).take();
+            });
+    }
+
     /// Whether the helper is running, for tests and the memory budget.
     pub fn running(&self) -> bool {
         locked(&self.inner.process).is_some()
@@ -125,7 +168,9 @@ impl Web {
 
     /// The helper's process id, while it runs.
     pub fn helper_id(&self) -> Option<u32> {
-        locked(&self.inner.process).as_ref().map(|process| process.id())
+        locked(&self.inner.process)
+            .as_ref()
+            .map(|process| process.id())
     }
 
     /// The pointer is over something that opens a page: start the helper early.
@@ -137,8 +182,18 @@ impl Web {
     }
 
     fn profile_dir(&self, name: &str) -> Option<String> {
-        let clean = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && !name.is_empty();
-        clean.then(|| self.inner.cache.join("profiles").join(name).to_string_lossy().into_owned())
+        let clean = name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            && !name.is_empty();
+        clean.then(|| {
+            self.inner
+                .cache
+                .join("profiles")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        })
     }
 
     fn frames_path(&self, page: PageId, generation: u32) -> PathBuf {
@@ -146,7 +201,11 @@ impl Web {
     }
 
     /// Opens a page; `hear` gets its frames and lines, on a thread of the helper's.
-    pub fn open(&self, opening: Opening, hear: impl Fn(PageEvent) + Send + Sync + 'static) -> Result<PageId, OpenError> {
+    pub fn open(
+        &self,
+        opening: Opening,
+        hear: impl Fn(PageEvent) + Send + Sync + 'static,
+    ) -> Result<PageId, OpenError> {
         if !self.has_cef() {
             return Err(OpenError::NoCef);
         }
@@ -156,11 +215,20 @@ impl Web {
             (opening.height as f32 * opening.scale).ceil() as u32,
         );
         let path = self.frames_path(page, 0);
-        let made = Frames::create(&path, capacity.max(4)).map_err(|why| OpenError::NoFrames(why.to_string()))?;
-        let profile = opening.profile.as_deref().and_then(|name| self.profile_dir(name));
+        let made = Frames::create(&path, capacity.max(4))
+            .map_err(|why| OpenError::NoFrames(why.to_string()))?;
+        let profile = opening
+            .profile
+            .as_deref()
+            .and_then(|name| self.profile_dir(name));
         locked(&self.inner.pages).insert(
             page,
-            Page { frames: Arc::new(made), hear: Arc::new(hear), devtools: Arc::default(), generation: 0 },
+            Page {
+                frames: Arc::new(made),
+                hear: Arc::new(hear),
+                devtools: Arc::default(),
+                generation: 0,
+            },
         );
         let act = locked(&self.inner.life).opened();
         let process = match (act, self.process()) {
@@ -194,8 +262,14 @@ impl Web {
     }
 
     fn start(&self) -> Result<Arc<Process>, String> {
-        let cef = locked(&self.inner.cef).clone().ok_or_else(|| "CEF isn't installed".to_owned())?;
-        let launch = Launch { program: self.inner.program.clone(), cef, cache: self.inner.cache.clone() };
+        let cef = locked(&self.inner.cef)
+            .clone()
+            .ok_or_else(|| "CEF isn't installed".to_owned())?;
+        let launch = Launch {
+            program: self.inner.program.clone(),
+            cef,
+            cache: self.inner.cache.clone(),
+        };
         let which = self.inner.started.fetch_add(1, Ordering::SeqCst) + 1;
         let heard: Weak<Inner> = Arc::downgrade(&self.inner);
         let ended: Weak<Inner> = Arc::downgrade(&self.inner);
@@ -222,21 +296,23 @@ impl Web {
     /// Looks now and then whether the helper has outlived its pages.
     fn keep(&self) {
         let weak = Arc::downgrade(&self.inner);
-        let _ = thread::Builder::new().name("web-helper-keeper".into()).spawn(move || {
-            loop {
-                thread::sleep(Duration::from_millis(500));
-                let Some(inner) = weak.upgrade() else { return };
-                let web = Web { inner };
-                let act = locked(&web.inner.life).tick(Instant::now());
-                if act == Act::Stop {
-                    web.stop();
-                    return;
+        let _ = thread::Builder::new()
+            .name("web-helper-keeper".into())
+            .spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_millis(500));
+                    let Some(inner) = weak.upgrade() else { return };
+                    let web = Web { inner };
+                    let act = locked(&web.inner.life).tick(Instant::now());
+                    if act == Act::Stop {
+                        web.stop();
+                        return;
+                    }
+                    if !web.running() {
+                        return;
+                    }
                 }
-                if !web.running() {
-                    return;
-                }
-            }
-        });
+            });
     }
 
     /// Stops the helper now, with every page it has.
@@ -276,14 +352,24 @@ impl Web {
             | FromHelper::Closed { page }
             | FromHelper::Crashed { page, .. } => *page,
         };
-        let found = locked(&self.inner.pages)
-            .get(&page_id)
-            .map(|page| (page.frames.clone(), page.hear.clone(), page.devtools.clone()));
-        let Some((frames, hear, devtools)) = found else { return };
+        let found = locked(&self.inner.pages).get(&page_id).map(|page| {
+            (
+                page.frames.clone(),
+                page.hear.clone(),
+                page.devtools.clone(),
+            )
+        });
+        let Some((frames, hear, devtools)) = found else {
+            return;
+        };
         match line {
             FromHelper::Painted { slot, .. } => {
                 if let Some((width, height, pixels)) = frames.read(slot) {
-                    hear(PageEvent::Frame { width, height, pixels: Arc::new(pixels) });
+                    hear(PageEvent::Frame {
+                        width,
+                        height,
+                        pixels: Arc::new(pixels),
+                    });
                 }
             }
             FromHelper::Devtools { message, .. } => devtools.heard(&message),
@@ -308,11 +394,16 @@ impl Web {
 
     /// A page's new size, with a larger mapping where its frames outgrew the one it has.
     pub fn resize(&self, page: PageId, width: u32, height: u32, scale: f32) {
-        let needed = frames::bytes_for((width as f32 * scale).ceil() as u32, (height as f32 * scale).ceil() as u32);
+        let needed = frames::bytes_for(
+            (width as f32 * scale).ceil() as u32,
+            (height as f32 * scale).ceil() as u32,
+        );
         let mut grown = None;
         {
             let mut pages = locked(&self.inner.pages);
-            let Some(found) = pages.get_mut(&page) else { return };
+            let Some(found) = pages.get_mut(&page) else {
+                return;
+            };
             if needed > found.frames.capacity() {
                 let generation = found.generation + 1;
                 let path = self.frames_path(page, generation);
@@ -324,7 +415,13 @@ impl Web {
                 }
             }
         }
-        self.send(ToHelper::Resize { page, width, height, scale, frames: grown });
+        self.send(ToHelper::Resize {
+            page,
+            width,
+            height,
+            scale,
+            frames: grown,
+        });
     }
 
     /// Closes a page; its opener hears [`FromHelper::Closed`].
@@ -335,7 +432,11 @@ impl Web {
     /// The page's DevTools, while it is open.
     pub fn devtools(&self, page: PageId) -> Option<Devtools> {
         let state = locked(&self.inner.pages).get(&page)?.devtools.clone();
-        Some(Devtools { web: self.clone(), page, state })
+        Some(Devtools {
+            web: self.clone(),
+            page,
+            state,
+        })
     }
 
     /// How many pages are open.
@@ -359,11 +460,17 @@ struct DevtoolsState {
 
 impl DevtoolsState {
     fn heard(&self, message: &str) {
-        let Ok(value) = serde_json::from_str::<Value>(message) else { return };
+        let Ok(value) = serde_json::from_str::<Value>(message) else {
+            return;
+        };
         if let Some(id) = value.get("id").and_then(Value::as_u64) {
             if let Some(waiting) = locked(&self.waiting).remove(&id) {
                 let answer = match value.get("error") {
-                    Some(error) => Err(error.get("message").and_then(Value::as_str).unwrap_or("failed").to_owned()),
+                    Some(error) => Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("failed")
+                        .to_owned()),
                     None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
                 };
                 let _ = waiting.send(answer);
@@ -397,7 +504,10 @@ impl Devtools {
         let (tell, answer) = mpsc::channel();
         locked(&self.state.waiting).insert(id, tell);
         let message = json!({ "id": id, "method": method, "params": params });
-        self.web.send(ToHelper::Devtools { page: self.page, message: message.to_string() });
+        self.web.send(ToHelper::Devtools {
+            page: self.page,
+            message: message.to_string(),
+        });
         let answered = answer.recv_timeout(within);
         locked(&self.state.waiting).remove(&id);
         answered.unwrap_or_else(|_| Err(format!("{method} wasn't answered in time")))
@@ -453,7 +563,10 @@ mod tests {
         };
         assert_eq!(web.open(opening.clone(), |_| ()), Err(OpenError::NoCef));
         web.set_cef(dir.path().into());
-        assert!(matches!(web.open(opening, |_| ()), Err(OpenError::NotStarted(_))));
+        assert!(matches!(
+            web.open(opening, |_| ()),
+            Err(OpenError::NotStarted(_))
+        ));
         assert_eq!(web.pages(), 0);
         assert!(!web.running());
     }
@@ -461,7 +574,10 @@ mod tests {
     #[test]
     fn a_profile_is_a_folder_under_the_cache_and_never_a_path_out_of_it() {
         let web = Web::new("x".into(), "/cache".into(), "t");
-        assert_eq!(web.profile_dir("task-1").as_deref(), Some("/cache/profiles/task-1"));
+        assert_eq!(
+            web.profile_dir("task-1").as_deref(),
+            Some("/cache/profiles/task-1")
+        );
         assert_eq!(web.profile_dir("../etc"), None);
         assert_eq!(web.profile_dir(""), None);
     }
