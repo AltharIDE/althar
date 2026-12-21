@@ -88,6 +88,7 @@ fn main() {
     // Links to Althar (`althar://`), held until the window is open: the one it started on, a second launch's, and on a
     // Mac those the system hands over (as it may before the app is ready).
     let argv = std::env::args().collect::<Vec<_>>();
+    let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
     let links = Rc::new(RefCell::new(HeldLinks::new(
         SystemLinks,
         &argv,
@@ -206,7 +207,17 @@ fn main() {
             .detach();
         }
         shell.hold_stop_key(cx);
-        shell.open_window(cx);
+        // Opened by the system at login, Althar starts in the background with no window: the runtime and its
+        // automations run, and a window opens as the person asks (Electron's `startedAtLogin`).
+        if background {
+            shell.services.first_screen();
+            let held = shell.links.borrow_mut().windows_open();
+            for does in held {
+                shell.link_does(does, cx);
+            }
+        } else {
+            shell.open_window(cx);
+        }
         {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {

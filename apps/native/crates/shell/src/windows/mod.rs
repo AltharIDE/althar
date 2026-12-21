@@ -6,6 +6,7 @@
 //! each opens centred. A window asked for apart opens a step down and to the right of the one it was asked from
 //! ([`BESIDE`]), so the two don't hide each other.
 
+pub mod chrome;
 pub mod desktop;
 pub mod external;
 pub mod forward;
