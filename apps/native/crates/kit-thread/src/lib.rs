@@ -24,6 +24,7 @@ pub mod permission_answers;
 pub mod push_request;
 pub mod question;
 pub mod review;
+pub mod review_draft;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;

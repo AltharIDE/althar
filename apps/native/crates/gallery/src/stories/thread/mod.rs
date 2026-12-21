@@ -21,6 +21,7 @@ pub mod permission_answers;
 pub mod push_request;
 pub mod question;
 pub mod review;
+pub mod review_draft;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
@@ -53,4 +54,5 @@ pub fn register(registry: &mut Registry) {
     artifact_head::register(registry);
     save_to_repo::register(registry);
     review::register(registry);
+    review_draft::register(registry);
 }
