@@ -79,6 +79,8 @@ struct State {
     same: bool,
     saved_new: Option<String>,
     problem: Option<String>,
+    /// How many times its fields were put back, which names them afresh.
+    resets: u32,
 }
 
 /// Edit connection's model, for the saved workspace it was opened on.
@@ -100,6 +102,7 @@ impl Edit {
             same: false,
             saved_new: None,
             problem: None,
+            resets: 0,
         };
         Some(Rc::new(Edit {
             host,
@@ -249,5 +252,11 @@ impl Edit {
         state.target = state.kept.target.clone();
         state.options = options_of(&state.kept);
         state.phase = Phase::Idle;
+        state.resets += 1;
+    }
+
+    /// How many times its fields were put back: a field named by it shows what's kept again.
+    pub fn resets(&self) -> u32 {
+        self.state.borrow().resets
     }
 }

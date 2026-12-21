@@ -321,12 +321,13 @@ impl Shell {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_millis() as i64)
         });
-        let model = Manage::new(host, now);
+        let model = Manage::new(host.clone(), now);
         let shell = self.clone();
         let connecting = self.clone();
         let view = cx.new(|_| {
             ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx))
                 .on_connect(move |_, cx| connecting.connect_dialog(cx))
+                .on_edit(host)
         });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
