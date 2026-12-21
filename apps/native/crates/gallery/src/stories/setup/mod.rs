@@ -13,10 +13,12 @@ use crate::tree::{Props, Registry};
 mod agent_install;
 #[cfg(feature = "wip-setup-a")]
 mod agent_tabs;
-#[cfg(feature = "wip-setup-b")]
 mod agents_away;
 #[cfg(feature = "wip-setup-a")]
 mod app_version;
+mod connections;
+#[cfg(feature = "wip-setup-a")]
+mod conventions;
 mod empty_state;
 #[cfg(feature = "wip-setup-a")]
 mod instructions;
@@ -33,13 +35,15 @@ pub fn register(registry: &mut Registry) {
     preferences::register(registry);
     runtimes::register(registry);
     agent_install::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     agents_away::register(registry);
+    connections::register(registry);
     empty_state::register(registry);
     #[cfg(feature = "wip-setup-a")]
     app_version::register(registry);
     #[cfg(feature = "wip-setup-a")]
     agent_tabs::register(registry);
+    #[cfg(feature = "wip-setup-a")]
+    conventions::register(registry);
     #[cfg(feature = "wip-setup-a")]
     instructions::register(registry);
 }

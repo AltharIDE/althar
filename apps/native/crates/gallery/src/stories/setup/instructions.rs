@@ -21,7 +21,10 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn in_settings_page(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    InSettingsPage::provide(div().children(props.children())).into_any_element()
+    match props.children().into_iter().next() {
+        Some(child) => InSettingsPage::provide(child).into_any_element(),
+        None => div().into_any_element(),
+    }
 }
 
 fn shown(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
