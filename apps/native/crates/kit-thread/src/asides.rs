@@ -13,24 +13,26 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    ActiveTheme as _,
     aria::{Aria, AriaExt as _, HasPopup},
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::typed_title::typed_title,
-    ActiveTheme as _,
     observe::Observe as _,
     primitives::{
-        Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LiveDot, Popover,
-        Pressable, Align,
+        Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, Kbd, LiveDot,
+        Popover, Pressable, Reveal, Revealed,
     },
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, ElementId, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Subscription, Window, base::input::{Input, InputEditorStyle, InputEvent, InputState},
-    div, Focusable as _, ScrollHandle, prelude::FluentBuilder as _,
+    StyleRefinement, Styled, Subscription, Window,
+    base::input::{Input, InputEditorStyle, InputEvent, InputState},
+    div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -99,7 +101,9 @@ fn words_of(text: &str) -> Vec<(usize, usize)> {
             while alnum(at) {
                 at += 1;
             }
-            let joins = chars.get(at).is_some_and(|(_, c)| matches!(c, '\'' | '’' | '.' | '-'));
+            let joins = chars
+                .get(at)
+                .is_some_and(|(_, c)| matches!(c, '\'' | '’' | '.' | '-'));
             if joins && alnum(at + 1) {
                 at += 1;
             } else {
@@ -119,7 +123,9 @@ fn begins(word: &str, tokens: &[String]) -> bool {
 
 fn holds(text: &str, token: &str) -> bool {
     let tokens = [token.to_owned()];
-    words_of(text).into_iter().any(|(from, to)| begins(&text[from..to], &tokens))
+    words_of(text)
+        .into_iter()
+        .any(|(from, to)| begins(&text[from..to], &tokens))
 }
 
 /// A text in parts, the words that begin with one of the tokens marked.
@@ -131,13 +137,22 @@ pub fn parts_of(text: &str, tokens: &[String]) -> Vec<Part> {
             continue;
         }
         if from > at {
-            parts.push(Part { text: text[at..from].into(), hit: false });
+            parts.push(Part {
+                text: text[at..from].into(),
+                hit: false,
+            });
         }
-        parts.push(Part { text: text[from..to].into(), hit: true });
+        parts.push(Part {
+            text: text[from..to].into(),
+            hit: true,
+        });
         at = to;
     }
     if at < text.len() {
-        parts.push(Part { text: text[at..].into(), hit: false });
+        parts.push(Part {
+            text: text[at..].into(),
+            hit: false,
+        });
     }
     parts
 }
@@ -145,7 +160,9 @@ pub fn parts_of(text: &str, tokens: &[String]) -> Vec<Part> {
 /// A line from a few words before its first match, so the match is in sight.
 fn around(line: &str, tokens: &[String]) -> Vec<Part> {
     let spans = words_of(line);
-    let first = spans.iter().position(|(from, to)| begins(&line[*from..*to], tokens));
+    let first = spans
+        .iter()
+        .position(|(from, to)| begins(&line[*from..*to], tokens));
     let from = match first {
         Some(first) if first > 4 => spans[first - 3].0,
         _ => 0,
@@ -166,7 +183,11 @@ pub fn rows_of(
     query: &str,
 ) -> Vec<Row> {
     let t = words().kit.thread.aside_pill;
-    let tokens: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
+    let tokens: Vec<String> = query
+        .to_lowercase()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
     struct One {
         id: Option<String>,
         title: String,
@@ -198,11 +219,18 @@ pub fn rows_of(
     everyone.extend(older.iter().map(|one| from(one, true)));
     let mut found: Vec<(Row, bool)> = Vec::new();
     for one in everyone {
-        let name = if one.title.is_empty() { t.new_aside.to_owned() } else { one.title.clone() };
+        let name = if one.title.is_empty() {
+            t.new_aside.to_owned()
+        } else {
+            one.title.clone()
+        };
         let missing: Vec<&String> = tokens.iter().filter(|token| !holds(&name, token)).collect();
         // What was said in it, the last line first, then the passages the window holds.
         let passages: Vec<&String> = one.said.iter().chain(one.words.iter()).collect();
-        if missing.iter().any(|token| !passages.iter().any(|passage| holds(passage, token))) {
+        if missing
+            .iter()
+            .any(|token| !passages.iter().any(|passage| holds(passage, token)))
+        {
             continue;
         }
         let line = match missing.is_empty() {
@@ -232,7 +260,10 @@ pub fn rows_of(
     let mut rows: Vec<Row> = found.into_iter().map(|(row, _)| row).collect();
     rows.push(Row {
         id: Some("new".into()),
-        name: vec![Part { text: t.add.into(), hit: false }],
+        name: vec![Part {
+            text: t.add.into(),
+            hit: false,
+        }],
         untitled: false,
         running: false,
         older: false,
@@ -309,7 +340,10 @@ impl AsidePill {
     }
 
     /// Clears one, by its ×, or Delete on its name: it leaves at once. Without it, there is no ×.
-    pub fn on_clear(mut self, on: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> AsidePill {
+    pub fn on_clear(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> AsidePill {
         self.on_clear = Some(Rc::new(on));
         self
     }
@@ -355,7 +389,10 @@ impl AsidePill {
         self
     }
 
-    pub fn on_search(mut self, on: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> AsidePill {
+    pub fn on_search(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> AsidePill {
         self.on_search = Some(Rc::new(on));
         self
     }
@@ -371,7 +408,6 @@ impl Styled for AsidePill {
 #[derive(Default)]
 struct Kept {
     own: bool,
-    opening: usize,
 }
 
 impl RenderOnce for AsidePill {
@@ -385,19 +421,21 @@ impl IntoEl for AsidePill {
         let t = words().kit.thread.aside_pill;
         let id = self.id.clone();
         let kept = window.use_keyed_state((id.clone(), "kept"), cx, |_, _| Kept::default());
-        let (own, opening) = (kept.read(cx).own, kept.read(cx).opening);
+        let own = kept.read(cx).own;
         let shown = self.searching.unwrap_or(own);
         let controlled = self.searching.is_some();
         let set_shown: OnShown = {
-            let (kept, on_search, on_change) =
-                (kept.downgrade(), self.on_search.clone(), self.on_searching_change.clone());
+            let (kept, on_search, on_change) = (
+                kept.downgrade(),
+                self.on_search.clone(),
+                self.on_searching_change.clone(),
+            );
             Rc::new(move |next, window, cx| {
                 if let Some(kept) = kept.upgrade() {
                     kept.update(cx, |kept, _| {
                         if !controlled {
                             kept.own = next;
                         }
-                        kept.opening += 1;
                     });
                 }
                 if !next && let Some(on) = &on_search {
@@ -439,7 +477,7 @@ impl IntoEl for AsidePill {
             expanded: shown,
         };
         let search = Search {
-            id: (id.clone(), format!("search-{opening}")).into(),
+            id: (id.clone(), "search").into(),
             mark: self.mark.clone(),
             asides: self.asides.clone(),
             older: self.older.clone(),
@@ -451,16 +489,8 @@ impl IntoEl for AsidePill {
             on_choose: {
                 let (set_shown, on_pick, on_new) =
                     (set_shown.clone(), self.on_pick.clone(), self.on_new.clone());
-                let trigger = althar_kit::control::focus_handle(
-                    &(ElementId::from((id.clone(), "pop")), "trigger").into(),
-                    window,
-                    cx,
-                );
                 Rc::new(move |chosen: Option<String>, window, cx| {
                     set_shown(false, window, cx);
-                    // Focus goes back to the pill, as a popover returns it.
-                    let trigger = trigger.clone();
-                    window.on_next_frame(move |window, cx| trigger.focus(window, cx));
                     match chosen.as_deref() {
                         Some("new") => on_new(window, cx),
                         Some(chosen) => on_pick(Some(chosen.to_owned().into()), window, cx),
@@ -512,11 +542,13 @@ impl IntoEl for AsidePill {
         if let (Some(open), Some(on_clear)) = (&open, self.on_clear.clone()) {
             let which = open.id.clone();
             strip = strip.child(
-                el(&STYLES, "float").style("display", "inline-flex").styling(
-                    IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
-                        .size(IconButtonSize::Small)
-                        .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
-                ),
+                el(&STYLES, "float")
+                    .style("display", "inline-flex")
+                    .styling(
+                        IconButton::new((id.clone(), "clear"), IconName::Close, t.clear_one(&name))
+                            .size(IconButtonSize::Small)
+                            .on_click(move |_, window, cx| on_clear(which.clone(), window, cx)),
+                    ),
             );
         }
         let on_new = self.on_new.clone();
@@ -527,7 +559,11 @@ impl IntoEl for AsidePill {
         if let Some(keys) = self.new_kbd.clone() {
             add = add.kbd(keys);
         }
-        strip.child(el(&STYLES, "float").style("display", "inline-flex").styling(add))
+        strip.child(
+            el(&STYLES, "float")
+                .style("display", "inline-flex")
+                .styling(add),
+        )
     }
 }
 
@@ -545,7 +581,14 @@ struct Heading {
 
 impl althar_kit::primitives::Opener for Heading {
     fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
-        (HeadingButton { heading: self, focus: opening.focus }.into_any_element(), true)
+        (
+            HeadingButton {
+                heading: self,
+                focus: opening.focus,
+            }
+            .into_any_element(),
+            true,
+        )
     }
 }
 
@@ -558,7 +601,16 @@ struct HeadingButton {
 impl RenderOnce for HeadingButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = words().kit.thread.aside_pill;
-        let Heading { id, open, name, mark, count, at_work, on_clear, expanded } = self.heading;
+        let Heading {
+            id,
+            open,
+            name,
+            mark,
+            count,
+            at_work,
+            on_clear,
+            expanded,
+        } = self.heading;
         let forced = forced::take(Kind::new("button"));
         let mut pressable = Pressable::new(id.clone(), name.clone(), forced);
         pressable.focus = Some(self.focus);
@@ -585,9 +637,12 @@ impl RenderOnce for HeadingButton {
             .attr("aria-expanded", if expanded { "true" } else { "false" })
             .on(root.role(Role::Tab).aria_selected(true))
             .finish(|host| {
-                host.aria(Aria { has_popup: Some(HasPopup::Listbox), ..Aria::default() })
-                    .observe()
-                    .into_any_element()
+                host.aria(Aria {
+                    has_popup: Some(HasPopup::Listbox),
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
             });
         if let Some(open) = &open {
             heading = heading.attr("data-aside", open.id.clone());
@@ -603,17 +658,26 @@ impl RenderOnce for HeadingButton {
             Some(_) => {}
         }
         let shown: SharedString = match &open {
-            Some(open) if !open.title.is_empty() => {
-                typed_title((id.clone(), "title"), &name, open.by_agent.as_deref(), window, cx)
-            }
+            Some(open) if !open.title.is_empty() => typed_title(
+                (id.clone(), "title"),
+                &name,
+                open.by_agent.as_deref(),
+                window,
+                cx,
+            ),
             _ => name,
         };
         heading = heading
             .child(el(&STYLES, "name").tag("span").text(shown))
             .child(
-                el(&STYLES, "chev")
-                    .tag("svg")
-                    .styling(Icon::new(if expanded { IconName::ChevronU } else { IconName::ChevronD }).size(12.)),
+                el(&STYLES, "chev").tag("svg").styling(
+                    Icon::new(if expanded {
+                        IconName::ChevronU
+                    } else {
+                        IconName::ChevronD
+                    })
+                    .size(12.),
+                ),
             );
         if count > 0 {
             let mut badge = el(&STYLES, "count")
@@ -630,23 +694,13 @@ impl RenderOnce for HeadingButton {
 }
 
 /// What the search keeps: the row the keys are on, by the conversation it is of, and the field's changes it hears.
+#[derive(Default)]
 struct Searching {
     active: Option<String>,
     /// The row the list was last scrolled to, or the pointer chose (which is in sight already).
     scrolled: Option<String>,
-    scroll: ScrollHandle,
+    reveal: Reveal,
     subscription: Option<Subscription>,
-}
-
-impl Default for Searching {
-    fn default() -> Searching {
-        Searching {
-            active: None,
-            scrolled: None,
-            scroll: ScrollHandle::new(),
-            subscription: None,
-        }
-    }
 }
 
 type OnChoose = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
@@ -668,10 +722,14 @@ struct Search {
 
 /// The same as a class-bearing span: `.rowName` and `.said` hold them.
 fn holding(class: &'static str, parts: &[Part]) -> El {
-    parts.iter().fold(el(&STYLES, class).tag("span"), |span, part| match part.hit {
-        true => span.child(el(&STYLES, "hit").tag("mark").text(part.text.clone())),
-        false => span.text(part.text.clone()),
-    })
+    parts
+        .iter()
+        .fold(el(&STYLES, class).tag("span"), |span, part| {
+            match part.hit {
+                true => span.child(el(&STYLES, "hit").tag("mark").text(part.text.clone())),
+                false => span.text(part.text.clone()),
+            }
+        })
 }
 
 impl RenderOnce for Search {
@@ -727,10 +785,16 @@ impl RenderOnce for Search {
         // The row the keys are on is always in sight: as the search opens on a conversation far down the list, as
         // words filter it, and as the arrows move. Not for a row the pointer chose, which is under it already.
         let at_key = rows.get(at).map(key_of);
-        let scroll = kept.read(cx).scroll.clone();
-        let mut at_child = 0;
+        let reveal = kept.read(cx).reveal.clone();
+        if kept.read(cx).scrolled != at_key {
+            reveal.ask();
+            kept.update(cx, |kept, _| kept.scrolled = at_key.clone());
+        }
         let move_to = {
-            let (kept, keys) = (kept.downgrade(), rows.iter().map(key_of).collect::<Vec<_>>());
+            let (kept, keys) = (
+                kept.downgrade(),
+                rows.iter().map(key_of).collect::<Vec<_>>(),
+            );
             Rc::new(move |to: usize, window: &mut Window, cx: &mut App| {
                 if let (Some(kept), Some(key)) = (kept.upgrade(), keys.get(to)) {
                     kept.update(cx, |kept, _| {
@@ -795,15 +859,14 @@ impl RenderOnce for Search {
                 .id((id.clone(), "list"))
                 .role(Role::ListBox)
                 .aria_label(t.label)
-                .track_scroll(&scroll))
+                .track_scroll(reveal.scroll()))
             .observed();
-        let mut children = 0;
         for (index, row) in rows.iter().enumerate() {
             let key = key_of(row);
             if !typed && row.older && index > 0 && !rows[index - 1].older {
                 let count = self.older.len();
-                let mut group = el(&STYLES, "group")
-                    .child(El::new().tag("span").text(t.older(count as f64)));
+                let mut group =
+                    el(&STYLES, "group").child(El::new().tag("span").text(t.older(count as f64)));
                 if let Some(on) = self.on_clear_older.clone() {
                     let (ids, group_id): (Vec<SharedString>, ElementId) = (
                         self.older.iter().map(|one| one.id.clone()).collect(),
@@ -812,11 +875,9 @@ impl RenderOnce for Search {
                     let label = SharedString::from(t.clear_older(count as f64));
                     group = group.element(lazy(move |window, cx| {
                         let forced = forced::take(Kind::new("button"));
-                        let mut pressable =
-                            Pressable::new(group_id.clone(), label.clone(), forced);
-                        pressable.on_click = Some(Rc::new(move |_, window, cx| {
-                            on(ids.clone(), window, cx)
-                        }));
+                        let mut pressable = Pressable::new(group_id.clone(), label.clone(), forced);
+                        pressable.on_click =
+                            Some(Rc::new(move |_, window, cx| on(ids.clone(), window, cx)));
                         let (root, pointer) = pressable.build(window, cx);
                         El::new()
                             .tag("button")
@@ -828,27 +889,26 @@ impl RenderOnce for Search {
                     }));
                 }
                 list = list.child(group);
-                children += 1;
             }
             if row.id.as_deref() == Some("new") {
                 if typed && index == 0 {
                     list = list.child(
-                        el(&STYLES, "none").tag("p").text(t.none_found(query.trim())),
+                        el(&STYLES, "none")
+                            .tag("p")
+                            .text(t.none_found(query.trim())),
                     );
-                    children += 1;
                 }
-                list = list.child(
-                    el(&STYLES, "rule").attr("aria-hidden", "true"),
-                );
-                children += 1;
+                list = list.child(el(&STYLES, "rule").attr("aria-hidden", "true"));
             }
             let lead = match (&row.id, row.running) {
                 (None, _) => Some((self.mark)(window, cx)),
-                (Some(new), _) if new == "new" => Some(
-                    Icon::new(IconName::Plus).size(13.).into_any_element(),
-                ),
+                (Some(new), _) if new == "new" => {
+                    Some(Icon::new(IconName::Plus).size(13.).into_any_element())
+                }
                 (Some(_), true) => Some(
-                    LiveDot::new((id.clone(), format!("dot-{key}"))).pulse(true).into_any_element(),
+                    LiveDot::new((id.clone(), format!("dot-{key}")))
+                        .pulse(true)
+                        .into_any_element(),
                 ),
                 _ => None,
             };
@@ -891,15 +951,15 @@ impl RenderOnce for Search {
                     .aria_label(row_name(row))
                     .aria_selected(index == at)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_move({
-                        move |_, window, cx| on_move(window, cx)
-                    })
+                    .on_mouse_move(move |_, window, cx| on_move(window, cx))
                     .on_click(move |_, window, cx| choose(window, cx)))
                 .observed();
             if is_current {
                 one = one.attr("data-current", "true");
             }
-            one = one.child(with(el(&STYLES, "lead").tag("span"), lead)).child(text);
+            one = one
+                .child(with(el(&STYLES, "lead").tag("span"), lead))
+                .child(text);
             if let Some(ago) = &row.ago {
                 one = one.child(el(&STYLES, "ago").tag("span").text(ago.clone()));
             }
@@ -907,15 +967,7 @@ impl RenderOnce for Search {
                 el(&STYLES, "check").tag("span"),
                 is_current.then(|| Icon::new(IconName::Check).size(12.).into_any_element()),
             ));
-            if index == at {
-                at_child = children;
-            }
-            list = list.child(one);
-            children += 1;
-        }
-        if kept.read(cx).scrolled != at_key {
-            scroll.scroll_to_item(at_child);
-            kept.update(cx, |kept, _| kept.scrolled = at_key);
+            list = list.element(Revealed::new(one, index == at, &reveal));
         }
         div().flex().flex_col().child(line).child(list)
     }
@@ -931,7 +983,12 @@ fn with(el: El, element: Option<AnyElement>) -> El {
 
 /// A row's name as the web gives it: what its blocks hold, a space between them.
 fn row_name(row: &Row) -> SharedString {
-    let text = |parts: &[Part]| parts.iter().map(|part| part.text.as_str()).collect::<String>();
+    let text = |parts: &[Part]| {
+        parts
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<String>()
+    };
     let mut blocks = vec![text(&row.name)];
     if let Some(said) = &row.said {
         blocks.push(text(said));
@@ -1007,7 +1064,11 @@ mod tests {
     use super::*;
 
     fn tokens(query: &str) -> Vec<String> {
-        query.to_lowercase().split_whitespace().map(str::to_owned).collect()
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
     }
 
     fn aside(id: &str, title: &str, said: Option<&str>, words: &[&str]) -> Aside {
@@ -1023,7 +1084,10 @@ mod tests {
     #[test]
     fn words_join_across_marks_between_letters() {
         let text = "payments/client.ts isn't a file-name";
-        let found: Vec<&str> = words_of(text).into_iter().map(|(from, to)| &text[from..to]).collect();
+        let found: Vec<&str> = words_of(text)
+            .into_iter()
+            .map(|(from, to)| &text[from..to])
+            .collect();
         assert_eq!(found, ["payments", "client.ts", "isn't", "a", "file-name"]);
     }
 
@@ -1033,8 +1097,14 @@ mod tests {
         assert_eq!(
             parts,
             [
-                Part { text: "Stripe API ".into(), hit: false },
-                Part { text: "version".into(), hit: true },
+                Part {
+                    text: "Stripe API ".into(),
+                    hit: false
+                },
+                Part {
+                    text: "version".into(),
+                    hit: true
+                },
             ]
         );
     }
@@ -1049,7 +1119,12 @@ mod tests {
 
     #[test]
     fn with_nothing_typed_every_conversation_is_listed_with_a_new_aside_at_the_foot() {
-        let rows = rows_of(&[aside("a1", "One", None, &[])], &[aside("a2", "Two", None, &[])], &[], "");
+        let rows = rows_of(
+            &[aside("a1", "One", None, &[])],
+            &[aside("a2", "Two", None, &[])],
+            &[],
+            "",
+        );
         let ids: Vec<_> = rows.iter().map(|row| row.id.as_deref()).collect();
         assert_eq!(ids, [None, Some("a1"), Some("a2"), Some("new")]);
         assert!(rows[2].older && !rows[1].older);
@@ -1058,7 +1133,12 @@ mod tests {
     #[test]
     fn words_typed_find_by_name_first_then_by_what_was_said() {
         let asides = [
-            aside("a1", "Stripe API version", Some("Done."), &["Which webhook handlers?"]),
+            aside(
+                "a1",
+                "Stripe API version",
+                Some("Done."),
+                &["Which webhook handlers?"],
+            ),
             aside("a2", "Is the webhook signature checked twice?", None, &[]),
             aside("a3", "Refunds", Some("Refund ledger"), &[]),
         ];

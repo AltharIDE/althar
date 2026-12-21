@@ -526,3 +526,16 @@ mod tests {
         assert!(!is_terminal_error("terrors"));
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The web's `Terminal/terminal.test.ts` (8 cases: 7 are `tests` above, and "tidyTerminalLines on structured
+    //! output" is `tidy_keeps_an_indented_number_where_it_sits`), `terminalClipboard.test.ts` (1 case) and
+    //! `terminalSession.test.ts` (21 cases).
+    //!
+    //! Skipped, all of `terminalClipboard.test.ts` and `terminalSession.test.ts`: their subject is
+    //! `chrome/TerminalView/session` (`TerminalSession`, which holds an xterm.js terminal in the DOM: OSC 52 and the
+    //! navigator's clipboard, its keys, `document.fonts`, `clientWidth`, drag-and-drop of a `File`, `themeOf` of the
+    //! page's CSS variables). It belongs to the `chrome` area, outside `kit-thread`, and has no counterpart here: the
+    //! thread's `Terminal` draws what a command printed, as lines, and takes no keys, clipboard or drops.
+}

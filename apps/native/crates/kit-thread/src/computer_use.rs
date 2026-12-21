@@ -27,8 +27,7 @@ use althar_kit_reads::{
 use althar_words::{Part, words};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    StatefulInteractiveElement as _,
-    SharedString, Window, div,
+    SharedString, StatefulInteractiveElement as _, Window, div,
 };
 use serde::{Deserialize, Serialize};
 
@@ -193,10 +192,7 @@ impl IntoEl for ComputerUse {
         let root = el(&STYLES, "root")
             .tag("section")
             .attr("data-rhythm", Rhythm::Live.name())
-            .on(div()
-                .id(id.clone())
-                .role(Role::Region)
-                .aria_label(t.label))
+            .on(div().id(id.clone()).role(Role::Region).aria_label(t.label))
             .observed();
         let ended = self.phase == ComputerPhase::Stopped;
         if ended {
@@ -206,7 +202,11 @@ impl IntoEl for ComputerUse {
         if let (Some(ask), Some(answered)) = (&self.ask, &self.answered)
             && answered.ask == ask.id
         {
-            let said = if answered.allow { t.allowed } else { t.declined };
+            let said = if answered.allow {
+                t.allowed
+            } else {
+                t.declined
+            };
             return root.element(
                 AskAnswered::new((id, "answered"), said)
                     .denied(!answered.allow)
@@ -236,11 +236,7 @@ fn asking(this: &ComputerUse, ask: ComputerAsk) -> AskCard {
         SharedString::from(t.kicker),
     )
     .what(ask.reason.clone())
-    .child(
-        el(&STYLES, "scope")
-            .tag("p")
-            .text(t.scope(ask.display)),
-    );
+    .child(el(&STYLES, "scope").tag("p").text(t.scope(ask.display)));
     if let Some(error) = this.error.clone() {
         card = card.child(
             el(&STYLES, "problem")
@@ -301,9 +297,9 @@ fn session(
     let id = this.id.clone();
     let ended = this.phase == ComputerPhase::Stopped;
     let mark = match this.phase {
-        ComputerPhase::Active | ComputerPhase::Asking => {
-            el(&STYLES, "mark").tag("span").element(LiveDot::new((id.clone(), "dot")))
-        }
+        ComputerPhase::Active | ComputerPhase::Asking => el(&STYLES, "mark")
+            .tag("span")
+            .element(LiveDot::new((id.clone(), "dot"))),
         ComputerPhase::Paused => el(&STYLES, "mark")
             .tag("span")
             .element(Icon::new(IconName::Pause).size(12.)),

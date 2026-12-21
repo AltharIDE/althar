@@ -16,6 +16,7 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/Turn/Turn.tsx", "Turn", super::turn::part),
     ("src/thread/Turn/Turn.tsx", "Prose", super::turn::prose_part),
     ("src/thread/Tool/Tool.tsx", "Tool", super::tool::part),
+    ("src/thread/Tool/Tool.tsx", "ToolGroup", super::tool::group),
     ("src/thread/Arrived/Arrived.tsx", "Arrived", super::arrived::part),
     ("src/thread/AltharLine/AltharLine.tsx", "AltharLine", super::althar_line::part),
     ("src/thread/ModelMove/ModelMove.tsx", "ModelMove", super::model_move::part),
@@ -62,6 +63,13 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/Graph/Graph.tsx", "GraphStrip", super::graph::strip),
 ];
 
+/// A story's own components that are parts of the flow and can't be read from their first render, by file and name.
+const LOCAL_PARTS: &[(&str, &str, MakePart)] = &[(
+    "src/thread/WorkedFor/WorkedFor.stories.tsx",
+    "EditedRouter",
+    super::worked_for::edited_router,
+)];
+
 /// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
 pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
     let mut all = Vec::new();
@@ -72,6 +80,14 @@ pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
             && let crate::data::ElementKind::Local(Some(renders)) = &element.kind
         {
             let inside = Node::flatten(renders, &node.scope().child(&*element.name));
+            // One that reads what only the place it is drawn in gives (the thread's shell) is made here, as a part.
+            if let Some((_, _, make)) = LOCAL_PARTS.iter().find(|(file, name, _)| {
+                *file == &*node.scope().drawing().file && *name == &*element.name
+            }) && let Some(props) = node.props()
+            {
+                all.push(Held::El(make(&props, window, cx)));
+                continue;
+            }
             // One with a builder of its own (a harness that keeps state) is drawn by it, as ever.
             let built = crate::tree::registry()
                 .local_of(&node.scope().drawing().file, &element.name)

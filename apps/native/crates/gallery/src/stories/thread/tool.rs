@@ -9,7 +9,7 @@ use althar_kit_thread::{
     part::IntoEl as _,
     tool::{Tool, ToolGroup},
 };
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use gpui_kit::{App, IntoElement, Window};
 
 use super::flow::held;
 use crate::tree::{Props, Registry};
@@ -20,7 +20,9 @@ pub fn register(registry: &mut Registry) {
     registry.component(TOOL, "Tool", |props, window, cx| {
         part(props, window, cx).into_any_element()
     });
-    registry.component(TOOL, "ToolGroup", group);
+    registry.component(TOOL, "ToolGroup", |props, window, cx| {
+        group(props, window, cx).into_any_element()
+    });
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
@@ -65,12 +67,12 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     tool.into_el(window, cx)
 }
 
-fn group(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn group(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let mut group = ToolGroup::new(props.id(), props.text("summary"))
         .default_open(props.bool("defaultOpen"))
         .held(held(props.nodes("children"), window, cx));
     if let Some(took) = props.str("took") {
         group = group.took(took.to_owned());
     }
-    group.into_any_element()
+    group.into_el(window, cx)
 }

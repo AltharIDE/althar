@@ -46,7 +46,12 @@ pub fn pill(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let on_new = props.handler("onNew");
     let mut pill = AsidePill::new(
         id,
-        move |_, _| HalftoneMark::new((mark_id.clone(), "mark")).size(size).rise(rise).into_any_element(),
+        move |_, _| {
+            HalftoneMark::new((mark_id.clone(), "mark"))
+                .size(size)
+                .rise(rise)
+                .into_any_element()
+        },
         props.get::<Vec<Aside>>("asides").unwrap_or_default(),
         props.get::<SharedString>("current"),
         move |picked, _, _| {
@@ -61,7 +66,11 @@ pub fn pill(props: &Props, window: &mut Window, cx: &mut App) -> El {
         },
     )
     .older(props.get::<Vec<Aside>>("older").unwrap_or_default())
-    .coordinator_words(props.get::<Vec<SharedString>>("coordinatorWords").unwrap_or_default());
+    .coordinator_words(
+        props
+            .get::<Vec<SharedString>>("coordinatorWords")
+            .unwrap_or_default(),
+    );
     if let Some(on) = props.handler("onClear") {
         pill = pill.on_clear(move |id, _, _| on.call(id.to_string()));
     }

@@ -570,3 +570,132 @@ mod tests {
         assert_eq!(option("codex", false).key(), "codex");
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The cases of the web's `RateLimit.test.tsx`, all four.
+
+    use althar_kit::primitives::ModelInfo;
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::{RateLimit, RateLimitOption};
+    use crate::flow_test::{Count, app, named, names, open, press, says};
+
+    fn option(id: &str, name: &str, note: &str, busy: bool) -> RateLimitOption {
+        RateLimitOption {
+            model: ModelInfo {
+                id: id.to_owned().into(),
+                name: name.to_owned().into(),
+                short: name.to_owned().into(),
+                ..Default::default()
+            },
+            note: note.to_owned().into(),
+            busy,
+            ..Default::default()
+        }
+    }
+
+    fn options(codex_busy: bool) -> Vec<RateLimitOption> {
+        vec![
+            option("codex", "Codex", "via Codex", codex_busy),
+            option("gemini", "Gemini 3 Pro", "via Gemini CLI", false),
+        ]
+    }
+
+    /// The buttons named as `^Continue with .*{model}`.
+    fn continuing(model: &str, cx: &mut gpui_kit::VisualTestContext) -> Vec<String> {
+        names(Role::Button, cx)
+            .into_iter()
+            .filter(|name| name.starts_with("Continue with ") && name.contains(model))
+            .collect()
+    }
+
+    #[test]
+    fn it_offers_the_next_free_model_when_the_one_it_offered_goes_out() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            RateLimit::new("limit", "Claude Code", Some("14:00".into()))
+                .options(options(false))
+                .on_swap(|_, _, _| {})
+                .into_any_element()
+        });
+        assert_eq!(continuing("Codex", cx).len(), 1);
+
+        let mut app = crate::flow_test::app();
+        let cx = open(&mut app, |_, _| {
+            RateLimit::new("limit", "Claude Code", Some("14:00".into()))
+                .options(options(true))
+                .on_swap(|_, _, _| {})
+                .into_any_element()
+        });
+        assert_eq!(continuing("Gemini", cx).len(), 1);
+        assert!(!says("No other model is free now.", cx));
+    }
+
+    #[test]
+    fn it_draws_work_that_waits_on_its_own_in_ink_with_every_way_on_and_goes_on_without_a_review_as_asked()
+     {
+        let mut app = app();
+        let skip = Count::default();
+        let cx = open(&mut app, {
+            let skip = skip.clone();
+            move |_, _| {
+                let skip = skip.clone();
+                RateLimit::new("limit", "Claude Code", Some("14:00".into()))
+                    .step("Review")
+                    .held(true)
+                    .options(options(false))
+                    .on_swap(|_, _, _| {})
+                    .on_wait(|_, _| {})
+                    .on_skip(move |_, _| skip.bump())
+                    .into_any_element()
+            }
+        });
+        assert_eq!(continuing("Codex", cx).len(), 1);
+        assert!(named(Role::Button, "Wait until 14:00", cx).is_some());
+        press(Role::Button, "Skip the review", cx);
+        assert_eq!(skip.get(), 1);
+        assert!(says("Skipped the review", cx));
+    }
+
+    #[test]
+    fn it_opens_work_that_waits_on_its_own_again_kept_waiting_so_it_can_still_be_moved_on() {
+        let mut app = app();
+        let swap = Count::default();
+        let cx = open(&mut app, {
+            let swap = swap.clone();
+            move |_, _| {
+                let swap = swap.clone();
+                RateLimit::new("limit", "Claude Code", Some("14:00".into()))
+                    .held(true)
+                    .options(options(false))
+                    .on_swap(move |_, _, _| swap.bump())
+                    .on_wait(|_, _| {})
+                    .into_any_element()
+            }
+        });
+        press(Role::Button, "Wait until 14:00", cx);
+        assert!(says("Waiting until 14:00", cx));
+        press(Role::Button, "Pick another model", cx);
+        let name = names(Role::Button, cx)
+            .into_iter()
+            .find(|name| name.starts_with("Continue with"))
+            .expect("the swap again");
+        press(Role::Button, &name, cx);
+        assert_eq!(swap.get(), 1);
+    }
+
+    #[test]
+    fn it_keeps_an_ask_answered_with_wait_folded() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            RateLimit::new("limit", "Claude Code", Some("14:00".into()))
+                .options(options(false))
+                .on_swap(|_, _, _| {})
+                .on_wait(|_, _| {})
+                .into_any_element()
+        });
+        press(Role::Button, "Wait until 14:00", cx);
+        assert!(named(Role::Button, "Pick another model", cx).is_none());
+    }
+}

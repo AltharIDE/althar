@@ -113,3 +113,45 @@ impl IntoEl for NoteDetails {
             .finish(move |host| Disclosure::new(id).child(host).into_any_element())
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The web's `NoteDetails.test.tsx`, three cases: two ("says its line, with the raw answer folded until Details
+    //! is opened" and "has no Details where it has no answer") are in `althar_line.rs`'s `window_tests`, which draws
+    //! the line they are of. The third, the block that wraps, is here. The tag (`PRE`) and class (`body`) it reads
+    //! are the DOM's own: what is drawn is read instead.
+
+    use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use super::NoteDetails;
+    use crate::{
+        flow_test::{app, open, press, says, texts},
+        part::IntoEl as _,
+    };
+
+    #[test]
+    fn it_keeps_the_answer_pretty_printed_in_a_block_that_wraps_rather_than_scrolls_sideways() {
+        let long = "x".repeat(200);
+        let raw = format!("{{\n  \"status\": 200,\n  \"url\": \"https://github.com/{long}\"\n}}");
+        let mut app = app();
+        let cx = open(&mut app, move |window, cx| {
+            div()
+                .w(px(320.))
+                .child(NoteDetails::new("details", raw.clone()).into_el(window, cx))
+                .into_any_element()
+        });
+        press(Role::Button, "Details", cx);
+        // Pretty-printed: its lines stay as they were broken.
+        assert!(says("\"status\": 200", cx));
+        // Wrapped at the column: the long line is more than one, and none holds it whole.
+        let lines = texts(cx);
+        let wrapped: Vec<&String> = lines.iter().filter(|line| line.contains("xxxx")).collect();
+        assert!(wrapped.len() > 1, "the long line wraps: {wrapped:?}");
+        assert!(wrapped.iter().all(|line| !line.contains(&long)));
+        let seen: usize = wrapped
+            .iter()
+            .map(|line| line.matches('x').count())
+            .sum();
+        assert_eq!(seen, 200, "nothing of it is lost");
+    }
+}

@@ -455,4 +455,99 @@ mod window_tests {
         });
         assert!(says("working · 43s", cx));
     }
+
+    // The `WorkShots` cases of the web's `Round.test.tsx` (lines 133–162). The first stops at what the host is asked to
+    // open: the lightbox that shows it ("2 of 2") is `althar-kit-reads`'.
+
+    fn picture(id: &str, name: &str) -> crate::shots::Shot {
+        crate::shots::Shot {
+            id: id.to_owned().into(),
+            image: althar_kit_reads::shell::ImageRef {
+                name: name.to_owned().into(),
+                src: Some(name.to_owned().into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn it_shows_what_the_lead_looked_at_small_each_opening_full_size_with_the_others() {
+        use std::{cell::RefCell, rc::Rc};
+
+        use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
+
+        use super::WorkShots;
+
+        let opened: Rc<RefCell<Vec<(String, Vec<String>)>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let opened = opened.clone();
+            move |_, _| {
+                let opened = opened.clone();
+                let shell = ThreadShell {
+                    open_image: Some(Rc::new(move |image, set, _, _| {
+                        opened.borrow_mut().push((
+                            image.name.to_string(),
+                            set.unwrap_or_default()
+                                .iter()
+                                .map(|image| image.name.to_string())
+                                .collect(),
+                        ));
+                    })),
+                    ..Default::default()
+                };
+                ThreadShellProvider::new(
+                    shell,
+                    WorkShots::new(
+                        "shots",
+                        vec![picture("b", "before.png"), picture("a", "after.png")],
+                    ),
+                )
+                .into_any_element()
+            }
+        });
+        press(Role::Button, "View after.png full size", cx);
+        assert_eq!(
+            *opened.borrow(),
+            vec![(
+                "after.png".to_owned(),
+                vec!["before.png".to_owned(), "after.png".to_owned()]
+            )]
+        );
+    }
+
+    #[test]
+    fn it_doesnt_open_them_without_a_lightbox_or_one_not_kept_and_draws_nothing_with_none() {
+        use std::rc::Rc;
+
+        use althar_kit_reads::shell::{ImageStatus, ThreadShell, ThreadShellProvider};
+
+        use super::WorkShots;
+        use crate::flow_test::texts;
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            WorkShots::new("shots", vec![picture("a", "after.png")]).into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+
+        let mut app = self::app();
+        let cx = open(&mut app, |_, _| {
+            let mut gone = picture("g", "gone.png");
+            gone.image.status = Some(ImageStatus::Failed);
+            let shell = ThreadShell {
+                open_image: Some(Rc::new(|_, _, _, _| {})),
+                ..Default::default()
+            };
+            ThreadShellProvider::new(shell, WorkShots::new("shots", vec![gone]))
+                .into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+
+        let mut app = self::app();
+        let cx = open(&mut app, |_, _| {
+            WorkShots::new("shots", Vec::new()).into_any_element()
+        });
+        assert!(texts(cx).is_empty());
+    }
 }

@@ -552,7 +552,13 @@ impl ParentElement for ToolGroup {
 }
 
 impl RenderOnce for ToolGroup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl IntoEl for ToolGroup {
+    fn into_el(self, _: &mut Window, _: &mut App) -> El {
         let id = self.id.clone();
         let row_id: ElementId = (id.clone(), "row").into();
         let (summary, took) = (self.summary, self.took);
@@ -561,15 +567,10 @@ impl RenderOnce for ToolGroup {
             None => summary.clone(),
         };
         let body = holding(el(&STYLES, "groupBody"), self.children);
-        let mut group = Disclosure::new(id).default_open(self.default_open);
-        if let Some(open) = self.open {
-            group = group.open(open);
-        }
-        if let Some(on) = self.on_open_change {
-            group = group.on_open_change(move |next, window, cx| on(next, window, cx));
-        }
-        group
-            .child(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
+        let (open, default_open, on) = (self.open, self.default_open, self.on_open_change);
+        // The disclosure's own block, which what holds the group spaces as any part.
+        El::new()
+            .element(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
                 let forced = forced::take(Kind::new("button"));
                 let mut pressable = Pressable::new(row_id.clone(), name, forced);
                 pressable.focus = Some(opening.focus);
@@ -592,7 +593,18 @@ impl RenderOnce for ToolGroup {
                     true,
                 )
             }))))
-            .child(Fold::new().child(body))
+            .element(Fold::new().child(body))
+            .on(div().id((id.clone(), "group")))
+            .finish(move |host| {
+                let mut group = Disclosure::new(id).default_open(default_open);
+                if let Some(open) = open {
+                    group = group.open(open);
+                }
+                if let Some(on) = on {
+                    group = group.on_open_change(move |next, window, cx| on(next, window, cx));
+                }
+                group.child(host).into_any_element()
+            })
     }
 }
 
@@ -706,7 +718,8 @@ mod window_tests {
                             Tool::new("a", ToolKind::Read, "Read", "src/a.ts"),
                             window,
                             cx,
-                        )]),
+                        )])
+                        .into_el(window, cx),
                 )
                 .into_any_element()
         });

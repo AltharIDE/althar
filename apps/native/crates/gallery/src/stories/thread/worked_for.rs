@@ -45,3 +45,18 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
 pub fn now_part(props: &Props, _: &mut Window, _: &mut App) -> El {
     work_now(props.get::<IconName>("icon"), props.text("children"))
 }
+
+/// The stories' `<EditedRouter />`: an edit whose path opens the file beside the thread, where the shell it is drawn in
+/// opens documents. The export read its first render outside any shell, where it opens nothing.
+pub fn edited_router(props: &Props, window: &mut Window, cx: &mut App) -> El {
+    use althar_kit::{foundations::vocabulary::ToolKind, primitives::Delta};
+    use althar_kit_reads::shell::thread_shell;
+    use althar_kit_thread::tool::Tool;
+
+    let mut tool = Tool::new(props.id(), ToolKind::Edit, "Edited", "src/refunds/router.ts")
+        .meta_element(Delta::new().added(14).removed(3), "+14 −3");
+    if thread_shell().open_doc.is_some() {
+        tool = tool.on_open_target(|_, _| {});
+    }
+    tool.into_el(window, cx)
+}

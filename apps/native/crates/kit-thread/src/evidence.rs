@@ -356,3 +356,194 @@ mod tests {
         assert_eq!(kind_words(EvidenceKind::TestRun), "Test run");
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The cases of the web's `Evidence.test.tsx`, all six. The first stops at what the host is asked to open (the set
+    //! and the picture, by the captions): the lightbox that shows it ("2 of 2", Escape) is `althar-kit-reads`' and
+    //! tested there.
+
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::foundations::vocabulary::EvidenceKind;
+    use althar_kit_reads::shell::{ImageRef, ImageStatus, ThreadShell, ThreadShellProvider};
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::{Evidence, EvidencePiece};
+    use crate::flow_test::{app, named, names, open, press, says, texts};
+
+    fn shot(id: &str, caption: &str, name: &str) -> EvidencePiece {
+        EvidencePiece::Picture {
+            id: id.to_owned().into(),
+            kind: EvidenceKind::Screenshot,
+            caption: caption.to_owned().into(),
+            shot: ImageRef {
+                name: name.to_owned().into(),
+                src: Some(format!("{name}.png").into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn run() -> EvidencePiece {
+        EvidencePiece::Output {
+            id: "run".into(),
+            kind: EvidenceKind::TestRun,
+            caption: "The tests".into(),
+            command: Some("bun run test".into()),
+            exit: Some(1.),
+            lines: vec!["1 failed".into()],
+            earlier: None,
+            omitted: None,
+        }
+    }
+
+    #[test]
+    fn it_opens_its_screenshots_in_the_lightbox_as_one_set_by_their_captions() {
+        let opened: Rc<RefCell<Vec<(String, Vec<String>)>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let opened = opened.clone();
+            move |_, _| {
+                let opened = opened.clone();
+                let shell = ThreadShell {
+                    open_image: Some(Rc::new(move |image, set, _, _| {
+                        opened.borrow_mut().push((
+                            image.label.map(|label| label.to_string()).unwrap_or_default(),
+                            set.unwrap_or_default()
+                                .iter()
+                                .map(|image| {
+                                    image.label.clone().map(|label| label.to_string()).unwrap_or_default()
+                                })
+                                .collect(),
+                        ));
+                    })),
+                    ..Default::default()
+                };
+                ThreadShellProvider::new(
+                    shell,
+                    Evidence::new(
+                        "evidence",
+                        vec![
+                            shot("before", "Before", "before"),
+                            shot("after", "After the fix", "after"),
+                            run(),
+                        ],
+                    ),
+                )
+                .into_any_element()
+            }
+        });
+        press(Role::Button, "View After the fix full size", cx);
+        assert_eq!(
+            *opened.borrow(),
+            vec![(
+                "After the fix".to_owned(),
+                vec!["Before".to_owned(), "After the fix".to_owned()]
+            )]
+        );
+    }
+
+    #[test]
+    fn it_folds_what_a_run_printed_under_its_row_which_says_how_it_exited() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Evidence::new("evidence", vec![run()]).into_any_element()
+        });
+        let row = named(Role::Button, "What it printed: The tests", cx).expect("the row");
+        assert_eq!(row.node.is_expanded(), Some(false));
+        assert!(says("Test run", cx) && says("The tests", cx) && says("exit 1", cx));
+        assert!(!says("1 failed", cx));
+        press(Role::Button, "What it printed: The tests", cx);
+        let row = named(Role::Button, "What it printed: The tests", cx).expect("the row");
+        assert_eq!(row.node.is_expanded(), Some(true));
+        assert!(says("bun run test", cx));
+        assert!(says("1 failed", cx));
+        // The row says the exit; the output doesn't say it again.
+        let said = texts(cx)
+            .iter()
+            .filter(|line| line.contains("exit 1"))
+            .count();
+        assert_eq!(said, 1);
+    }
+
+    #[test]
+    fn it_lists_what_couldnt_be_shown_alone_where_nothing_was() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Evidence::new("evidence", Vec::new())
+                .unverified(vec!["Not tried with a real microphone".into()])
+                .into_any_element()
+        });
+        assert_eq!(names(Role::Heading, cx), vec!["UNVERIFIED".to_owned()]);
+        assert_eq!(names(Role::ListItem, cx).len(), 1);
+        assert!(says("Not tried with a real microphone", cx));
+    }
+
+    #[test]
+    fn it_shows_a_note_as_said_a_picture_not_kept_as_still_and_nothing_with_nothing_to_show() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let mut gone = shot("gone", "Gone", "gone");
+            if let EvidencePiece::Picture { shot, .. } = &mut gone {
+                shot.status = Some(ImageStatus::Failed);
+            }
+            let shell = ThreadShell {
+                open_image: Some(Rc::new(|_, _, _, _| {})),
+                ..Default::default()
+            };
+            ThreadShellProvider::new(
+                shell,
+                Evidence::new(
+                    "evidence",
+                    vec![
+                        EvidencePiece::Note {
+                            id: "note".into(),
+                            kind: EvidenceKind::Note,
+                            caption: "A typo: nothing to show".into(),
+                            text: None,
+                        },
+                        gone,
+                    ],
+                ),
+            )
+            .into_any_element()
+        });
+        assert!(says("A typo: nothing to show", cx));
+        assert!(names(Role::Button, cx).is_empty());
+
+        let mut app = crate::flow_test::app();
+        let cx = open(&mut app, |_, _| {
+            Evidence::new("evidence", Vec::new()).into_any_element()
+        });
+        assert!(names(Role::Heading, cx).is_empty());
+        assert!(texts(cx).is_empty());
+    }
+
+    #[test]
+    fn what_the_task_built_leads_the_finished_view_above_the_proof_and_what_is_unverified() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Evidence::new("evidence", vec![run()])
+                .built("A retry button.\n\n- Try it offline.")
+                .unverified(vec!["Not in Safari".into()])
+                .into_any_element()
+        });
+        assert_eq!(
+            names(Role::Heading, cx),
+            vec!["WHAT IT BUILT", "EVIDENCE", "UNVERIFIED"]
+        );
+        assert!(says("Try it offline.", cx));
+    }
+
+    #[test]
+    fn what_the_task_built_shows_alone_where_nothing_was_shown() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Evidence::new("evidence", Vec::new())
+                .built("A prototype at localhost:5173.")
+                .into_any_element()
+        });
+        assert_eq!(names(Role::Heading, cx), vec!["WHAT IT BUILT"]);
+    }
+}
