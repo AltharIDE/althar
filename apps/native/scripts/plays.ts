@@ -198,6 +198,8 @@ interface Target {
   readonly body?: true
   /** The nearest element with this role that holds `of`, or is it (`of.closest('li')`). */
   readonly closest?: string
+  /** An element next to `of` in the document: its parent, the element before or after it, or its children (all). */
+  readonly walk?: 'parent' | 'previous' | 'next' | 'children'
   readonly of?: Target
   /** The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew. */
   readonly selector?: string
@@ -237,6 +239,9 @@ type V =
       readonly prop: 'text' | 'value' | 'checked' | 'disabled' | 'focused' | 'focusWithin' | 'tag'
       readonly attribute?: never
     }
+  /** An element's inline style (`el.style`), and one property of it (`el.style.width`, `el.style.getPropertyValue('--w')`). */
+  | { readonly k: 'style'; readonly t: Target }
+  | { readonly k: 'prop'; readonly t: Target; readonly prop: 'style'; readonly attribute: string }
   /** An element's box, as getBoundingClientRect gives it: measured when read, or as it was when the play kept it. */
   | { readonly k: 'rect'; readonly t: Target; readonly measured?: string }
   /** A number measured from the page: a box's edge or size, a scroll, and sums of them (README, "Plays", measures). */
@@ -1141,6 +1146,8 @@ const assertion = (
             ? { assert: 'attribute', target, name: subject.attribute, not: !negated }
             : { assert: 'attribute', target, name: subject.attribute, value: String(want as string | number | boolean), ...not },
         )
+      else if (subject.prop === 'style' && (typeof want === 'string' || typeof want === 'number'))
+        out.push({ assert: 'style', target, property: subject.attribute, value: String(want), inline: true, ...not })
       else if (subject.prop === 'hasAttribute' && typeof want === 'boolean')
         out.push({ assert: 'attribute', target, name: subject.attribute, ...(want === negated ? { not: true } : {}) })
       else if (
@@ -1331,7 +1338,16 @@ const assertion = (
         }
         return unported("containing something it didn't find")
       }
-      case 'toHaveStyle':
+      case 'toHaveStyle': {
+        // Its computed style, a property at a time, as an object of them says it.
+        const want = args[0] ? evaluate(args[0], env, run, out) : undefined
+        if (want?.k !== 'static' || typeof want.v !== 'object' || want.v === null) return unported(`its CSS (${matcher} of a string)`)
+        for (const [name, value] of Object.entries(want.v as Record<string, unknown>)) {
+          const property = name.replace(/[A-Z]/g, (capital) => `-${capital.toLowerCase()}`)
+          out.push({ assert: 'style', target, property, value: String(value), ...not })
+        }
+        return
+      }
       case 'toHaveClass':
         return unported(`its CSS (${matcher})`)
       default:
@@ -1437,8 +1453,16 @@ const member = (value: V, name: string, run: Run): V => {
       if (name === 'checked' || name === 'disabled') return { k: 'prop', t: value.t, prop: name }
       if (name === 'ownerDocument') return { k: 'document' }
       if (name === 'tagName' || name === 'nodeName') return { k: 'prop', t: value.t, prop: 'tag' }
+      if (name === 'parentElement' || name === 'parentNode') return { k: 'el', t: { walk: 'parent', of: value.t } }
+      if (name === 'previousElementSibling') return { k: 'el', t: { walk: 'previous', of: value.t }, maybe: true }
+      if (name === 'nextElementSibling') return { k: 'el', t: { walk: 'next', of: value.t }, maybe: true }
+      if (name === 'children') return { k: 'els', t: { walk: 'children', of: value.t, all: true } }
+      if (name === 'childElementCount') return { k: 'count', t: { walk: 'children', of: value.t, all: true } }
+      if (name === 'style') return { k: 'style', t: value.t }
       if (ELEMENT_MEASURES[name]) return { k: 'measure', m: { ...(ELEMENT_MEASURES[name] as Record<string, Json>), of: value.t as Json } }
       return unported(`an element's ${name}`)
+    case 'style':
+      return { k: 'prop', t: value.t, prop: 'style', attribute: name.replace(/[A-Z]/g, (capital) => `-${capital.toLowerCase()}`) }
     case 'els':
     case 'texts':
       if (name === 'length') return { k: 'count', t: value.t }
@@ -1777,6 +1801,11 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
     if (method === 'getBoundingClientRect') return { k: 'rect', t: owner.t }
     if (method === 'getClientRects') return unported(`a measurement of each line (${method})`)
     return unported(`an element's ${method}`)
+  }
+  if (owner.k === 'style' && method === 'getPropertyValue') {
+    const name = args[0] ? evaluate(args[0], env, run, out) : undefined
+    if (name?.k !== 'static' || typeof name.v !== 'string') return unported('a style property worked out from the page')
+    return { k: 'prop', t: owner.t, prop: 'style', attribute: name.v }
   }
   if (owner.k === 'texts' && method === 'at') {
     const index = args[0] ? evaluate(args[0], env, run, out) : undefined
