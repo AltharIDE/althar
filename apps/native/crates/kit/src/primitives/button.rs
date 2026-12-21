@@ -20,8 +20,11 @@ use crate::{
     observe::Observe,
     primitives::{
         Kbd, Spinner, SpinnerSize, SpinnerTone,
+        dialog::submit_form,
+        handlers::Then,
         pressable::{ClickHandler, Pressable},
     },
+    slot::{Slottable, Slotted},
     theme::colour,
 };
 
@@ -99,6 +102,10 @@ pub struct Button {
     forced: Forced,
     /// In a card's strip of next steps (`NextStep`'s `.press`), and whether in violet.
     strip: Option<bool>,
+    /// `type="submit"`: pressed, it submits the form it is in.
+    submit: bool,
+    /// What a part wrapping it puts on it ([`Slottable`]).
+    slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -120,6 +127,8 @@ impl Button {
             focus: None,
             forced: forced::take(Kind::new("button")),
             strip: None,
+            submit: false,
+            slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
     }
@@ -176,6 +185,13 @@ impl Button {
     /// What it shows in place of its words: its name is still its words.
     pub fn content(mut self, content: impl IntoElement) -> Button {
         self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// `type="submit"`: pressed, after its own `on_click`, it submits the form it is in (a [`crate::primitives::Dialog`]
+    /// with `on_submit`), as a `<button type="submit">` does. Outside a form it is a button like any other.
+    pub fn submit(mut self, submit: bool) -> Button {
+        self.submit = submit;
         self
     }
 
@@ -315,9 +331,21 @@ fn look(variant: ButtonVariant, hovered: bool, active: bool, busy: bool, cx: &Ap
     }
 }
 
+/// Put in a slot, as Radix's trigger props itself onto `<Button>`: what the part says goes on the button's own root,
+/// and the part's handlers are heard after the button's.
+impl Slottable for Button {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        let focusable = !self.props.disabled;
+        (self.into_any_element(), focusable)
+    }
+}
+
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let mut slot = std::mem::take(&mut self.slot);
+        let has_popup = slot.popup.or(self.has_popup);
         let ButtonProps {
             variant,
             size,
@@ -331,12 +359,17 @@ impl RenderOnce for Button {
         let (root, pointer) = Pressable {
             disabled,
             ignores_presses: busy,
-            on_click: self.on_click.clone(),
+            on_click: pressed_then(
+                self.on_click.clone(),
+                slot.on_click.take(),
+                self.submit.then(submit_form).flatten(),
+            ),
             focus: self.focus.clone(),
             tab_index: self.tab_index,
             pressed: self.pressed,
             expanded: self.expanded,
             description: self.description.clone(),
+            slot,
             ..Pressable::new(id.clone(), self.name(), self.forced)
         }
         .build(window, cx);
@@ -443,12 +476,34 @@ impl RenderOnce for Button {
             })
             .aria(Aria {
                 disabled: disabled || busy,
-                has_popup: self.has_popup,
+                has_popup,
                 ..Aria::default()
             })
             .observe();
         scaled(button, scale)
     }
+}
+
+/// A press heard as the web hears it: the button's own `onClick`, the one a slot composed after it, then the form's
+/// submit, its default action.
+fn pressed_then(
+    own: Option<ClickHandler>,
+    slotted: Option<ClickHandler>,
+    submit: Option<Then>,
+) -> Option<ClickHandler> {
+    if submit.is_none() && slotted.is_none() {
+        return own;
+    }
+    Some(Rc::new(
+        move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            for on in own.iter().chain(&slotted) {
+                on(event, window, cx);
+            }
+            if let Some(submit) = &submit {
+                submit(window, cx);
+            }
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -509,6 +564,59 @@ mod tests {
             assert!(node.is_disabled());
             assert_eq!(node.role(), gpui_kit::Role::Button);
         }
+    }
+
+    /// `type="submit"` in a form: its own press, then the form's submit; a plain button there submits nothing.
+    #[test]
+    fn as_a_submit_it_submits_the_form_it_is_in() {
+        use std::rc::Rc;
+
+        use gpui_kit::{ParentElement, Styled};
+
+        use crate::primitives::{dialog::Form, provide::Provide};
+
+        let (presses, submits) = (Count::default(), Count::default());
+        let mut app = app();
+        let (pressed, submitted) = (presses.clone(), submits.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (pressed, submitted) = (pressed.clone(), submitted.clone());
+            let form = Form::new(Rc::new(move |_, _| submitted.bump()));
+            Provide::new(
+                Rc::new(form),
+                gpui_kit::div()
+                    .flex()
+                    .child(
+                        Button::new("save", "Save")
+                            .submit(true)
+                            .on_click(move |_, _, _| pressed.bump()),
+                    )
+                    .child(Button::new("cancel", "Cancel")),
+            )
+            .into_any_element()
+        });
+        click(inside(10., 10.), cx);
+        assert_eq!((presses.get(), submits.get()), (1, 1));
+        keys("enter", cx);
+        assert_eq!((presses.get(), submits.get()), (2, 2));
+        // Cancel, beside it, is a plain button.
+        click(inside(80., 10.), cx);
+        assert_eq!(submits.get(), 2);
+    }
+
+    #[test]
+    fn as_a_submit_outside_a_form_it_is_a_button() {
+        let presses = Count::default();
+        let mut app = app();
+        let pressed = presses.clone();
+        let cx = open(&mut app, move |_, _| {
+            let pressed = pressed.clone();
+            Button::new("save", "Save")
+                .submit(true)
+                .on_click(move |_, _, _| pressed.bump())
+                .into_any_element()
+        });
+        click(inside(10., 10.), cx);
+        assert_eq!(presses.get(), 1);
     }
 
     #[test]

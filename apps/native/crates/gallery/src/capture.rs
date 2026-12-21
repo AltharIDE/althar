@@ -15,7 +15,7 @@ use std::{
 use althar_kit::{Appearance, Theme, clock, observe};
 use anyhow::{Context as _, Result, anyhow, bail};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, TestAppContext,
+    AnyWindowHandle, App, AppContext as _, Bounds, HeadlessAppContext, Pixels, TestAppContext,
     TestDispatcher, VisualTestContext, Window, px, size,
 };
 
@@ -24,8 +24,9 @@ use crate::{
     case::{self, Case, Rect, Size},
     data::{Data, Story},
     frame::{StoryView, frame_width},
+    plays::{self, Played},
     stories,
-    tree::Frame,
+    tree::{Drawing, Frame},
 };
 
 /// How long a case may take to settle, and the frames it is stepped in: a 60 Hz display's.
@@ -60,6 +61,9 @@ pub fn run(options: Options) -> Result<()> {
     // Loads the fonts into the text system both apps share.
     pixels.update(althar_kit::init);
     let tree = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
+    // What gpui-base sets up as the app does (a field's keys: Backspace, Ctrl-A, Home, End), for a play's keys.
+    pixels.update(gpui_kit::base::init);
+    tree.update(gpui_kit::base::init);
 
     let (mut captured, mut skipped, mut failed) = (0, 0, 0);
     for story in selected {
@@ -146,43 +150,18 @@ fn capture(
     };
     let drawing = || -> Result<_> { Ok(Rc::new(stories::drawing(data, story, frame, shown)?)) };
 
-    // The tree, the boxes and the text.
-    tree.update(|cx| Theme::set(shown, cx));
-    let root = Rc::new(Cell::new(None));
-    let window: AnyWindowHandle = tree
-        .clone()
-        .open_window(viewport, {
-            let root = root.clone();
-            let drawing = drawing()?;
-            let layout = story.layout;
-            move |_, _| StoryView::new(drawing, layout, root)
-        })
-        .into();
-    let mut screen_reader = VisualTestContext::from_window(window, tree);
-    screen_reader.simulate_scale_factor_change(scale);
-    screen_reader.simulate_accessibility_activation();
-    let settled = settle(&mut InTree { cx: tree, window })?;
-    let (a11y, recorded, lines) = tree.clone().update_window(window, |_, window, cx| {
-        observe::begin_frame(window);
-        window.keep_painted_text(true);
-        window.refresh();
-        window.draw(cx).clear(cx);
-        let viewport = Bounds::new(Default::default(), window.viewport_size());
-        (
-            window.debug_a11y_tree_json(),
-            observe::nodes(window),
-            case::painted(window.take_painted_text(), viewport),
-        )
-    })?;
-    tree.clone()
-        .update_window(window, |_, window, _| window.remove_window())?;
-    tree.run_until_parked();
-    // A story that draws nothing has an empty root, as on the web.
-    let root = root.get().unwrap_or_default();
-    let a11y =
-        a11y.context("GPUI built no accessibility tree: the screen reader didn't connect")?;
+    // The tree, the boxes and the text, where the story's play leaves them.
+    let Read {
+        a11y,
+        recorded,
+        lines,
+        root,
+        settled,
+        played,
+        tape,
+    } = read_tree(tree, drawing()?, story, shown, viewport, scale)?;
 
-    // The pixels.
+    // The pixels, where the same input leaves them.
     pixels.update(|cx| Theme::set(shown, cx));
     let drawn = drawing()?;
     let window: AnyWindowHandle = pixels
@@ -191,7 +170,10 @@ fn capture(
         })?
         .into();
     pixels.simulate_window_scale_factor_change(window, scale);
+    pixels.update_window(window, |_, window, _| window.activate_window())?;
     pixels.run_until_parked();
+    settle(&mut InPixels { cx: pixels, window })?;
+    let diverged = plays::replay(&tape, pixels, window)?;
     settle(&mut InPixels { cx: pixels, window })?;
     pixels.update_window(window, |_, window, cx| {
         window.refresh();
@@ -216,8 +198,77 @@ fn capture(
         settled,
         nodes: case::nodes(&a11y, &recorded, root)?,
         texts: case::texts(&lines, root),
+        play: played.map(|played| Played { diverged, ..played }),
     };
     write(dir, &case, shot)
+}
+
+/// What the test app reads of a story: the accessibility tree, the parts the kit recorded, the lines of text painted,
+/// the story's root, and whether it settled; how its play went, and the tape of what the play did to the window.
+struct Read {
+    a11y: String,
+    recorded: Vec<observe::Node>,
+    lines: Vec<case::Line>,
+    root: Bounds<Pixels>,
+    settled: bool,
+    played: Option<Played>,
+    tape: Vec<plays::Op>,
+}
+
+/// The story drawn in the test app, with a screen reader, until it settles; its play run, and settled again; then a
+/// frame read.
+fn read_tree(
+    tree: &TestAppContext,
+    drawing: Rc<Drawing>,
+    story: &Story,
+    shown: Appearance,
+    viewport: gpui_kit::Size<Pixels>,
+    scale: f32,
+) -> Result<Read> {
+    tree.update(|cx| Theme::set(shown, cx));
+    let root = Rc::new(Cell::new(None));
+    let window: AnyWindowHandle = tree
+        .clone()
+        .open_window(viewport, {
+            let (drawing, root, layout) = (drawing.clone(), root.clone(), story.layout);
+            move |_, _| StoryView::new(drawing, layout, root)
+        })
+        .into();
+    let mut screen_reader = VisualTestContext::from_window(window, tree);
+    screen_reader.simulate_scale_factor_change(scale);
+    screen_reader.simulate_accessibility_activation();
+    // The window has the system's focus, as the browser's page has: what moving focus sets going is heard.
+    tree.clone()
+        .update_window(window, |_, window, _| window.activate_window())?;
+    settle(&mut InTree { cx: tree, window })?;
+    let (played, tape) = plays::play(story, &drawing, root.clone(), tree, window, viewport)?;
+    let settled = settle(&mut InTree { cx: tree, window })?;
+    let (a11y, recorded, lines) = tree.clone().update_window(window, |_, window, cx| {
+        observe::begin_frame(window);
+        window.keep_painted_text(true);
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let viewport = Bounds::new(Default::default(), window.viewport_size());
+        (
+            window.debug_a11y_tree_json(),
+            observe::nodes(window),
+            // Each part takes the lines painted inside it as it paints: the frame's lines are all of them, in order.
+            case::painted(observe::painted_text(window), viewport),
+        )
+    })?;
+    tree.clone()
+        .update_window(window, |_, window, _| window.remove_window())?;
+    tree.run_until_parked();
+    Ok(Read {
+        a11y: a11y.context("GPUI built no accessibility tree: the screen reader didn't connect")?,
+        recorded,
+        lines,
+        // A story that draws nothing has an empty root, as on the web.
+        root: root.get().unwrap_or_default(),
+        settled,
+        played,
+        tape,
+    })
 }
 
 /// A window in one of the two apps, for [`settle`].
@@ -295,4 +346,59 @@ fn write(dir: &Path, case: &Case, shot: image::RgbaImage) -> Result<()> {
         .to_rgb8()
         .save(dir.join("shot.png"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use althar_kit::Appearance;
+    use gpui_kit::{TestAppContext, TestDispatcher, accesskit, px, size};
+
+    use super::read_tree;
+    use crate::{case, data::Data, frame::frame_width, stories, tree::Frame};
+
+    /// Each part with a role takes the lines painted inside it as it paints, so a case reads the frame's lines from
+    /// the kit's record of them: each heading's words are among its texts.
+    #[test]
+    fn a_case_has_the_words_painted_inside_a_part_with_a_role() {
+        let data = Data::new();
+        let story = stories::select(&data, &["primitives-heading--all-states".into()])
+            .unwrap()
+            .remove(0);
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        let tree =
+            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
+        tree.update(althar_kit::init);
+        let viewport = size(px(900.), px(900.));
+        let frame = Frame {
+            width: frame_width(story.layout, viewport.width),
+            viewport,
+        };
+        let drawing = stories::drawing(&data, &story, frame, Appearance::Light).unwrap();
+        let read = read_tree(
+            &tree,
+            Rc::new(drawing),
+            &story,
+            Appearance::Light,
+            viewport,
+            1.,
+        )
+        .unwrap();
+        tree.quit();
+
+        let headings: Vec<_> = read
+            .recorded
+            .iter()
+            .filter(|node| node.node.role() == accesskit::Role::Heading)
+            .collect();
+        assert_eq!(headings.len(), 4);
+        assert!(headings.iter().all(|heading| !heading.lines.is_empty()));
+        // Each heading's words, on one line or wrapped onto two.
+        let said = case::texts(&read.lines, read.root)
+            .into_iter()
+            .filter(|text| text.text.starts_with("Checkout"))
+            .count();
+        assert_eq!(said, 4);
+    }
 }

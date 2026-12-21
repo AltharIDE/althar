@@ -97,27 +97,31 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 stage = stage.m(px(-4.)).p(px(4.)).rounded(px(8.)).bg(rgb(0x1d1c21));
             }
             // `.stage > * { min-width: 0 }`: a part as wide as its cell shrinks to it. A GPUI parent can't style its
-            // child, so the child sits in a box that can.
-            let node = div()
-                .flex()
-                .flex_col()
-                .min_w(px(0.))
+            // child, so each child sits in a box that can; a fragment's nodes are each the stage's child, set apart
+            // by its gap.
+            let stage = stage.children(cell.nodes("node").into_iter().map(|node| {
                 // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                 // stage's row inside it.
-                .when(grows(cell.raw("node")), |node| node.flex_1().flex_row())
-                .children(cell.node("node"));
+                let grows = grows(node.value());
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w(px(0.))
+                    .when(grows, |item| item.flex_1().flex_row())
+                    .child(node)
+            }));
             let rules = force
                 .map(|force| drawing.pseudo.for_cell(Some(force)))
                 .unwrap_or_default();
-            let node = match rules.is_empty() {
-                true => node.into_any_element(),
+            let stage = match rules.is_empty() {
+                true => stage.into_any_element(),
                 false => forced::scope(
                     Rc::new(CellForcer::new(
                         cell.scope().path().as_ref().into(),
                         rules,
                         drawing.counts.clone(),
                     )),
-                    node,
+                    stage,
                 )
                 .into_any_element(),
             };
@@ -143,7 +147,7 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                         // `text-transform: uppercase`
                         .child(Case::Upper.of(state)),
                 )
-                .child(stage.child(node))
+                .child(stage)
         }));
     Width {
         inner: grid.into_any_element(),

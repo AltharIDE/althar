@@ -15,7 +15,7 @@ use althar_tokens::{self as tokens, Gradient, Value as Token};
 use gpui_kit::{
     AbsoluteLength, BoxShadow, DefiniteLength, Div, FontFeatures, FontStyle, FontWeight, Hsla,
     Length, Overflow, Position, SharedString, Styled, TextAlign, TextOverflow, WhiteSpace,
-    linear_color_stop, linear_gradient, point, px, relative,
+    line_height_normal, linear_color_stop, linear_gradient, point, px, relative,
 };
 
 use crate::data::Value;
@@ -114,6 +114,8 @@ pub enum Align {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineHeight {
+    /// `normal`: the font's own ascent, descent and line gap ([`line_height_normal`]).
+    Normal,
     Times(f32),
     Len(Len),
 }
@@ -645,7 +647,7 @@ impl Css {
             "font-style" => self.italic = Some(ident() == Some("italic")),
             "line-height" => {
                 self.line_height = Some(match one() {
-                    Some(Term::Ident(normal)) if normal == "normal" => return true,
+                    Some(Term::Ident(normal)) if normal == "normal" => LineHeight::Normal,
                     Some(term) => match number(term) {
                         Some(times) => LineHeight::Times(times),
                         None => match length(term, reading) {
@@ -771,7 +773,7 @@ impl Css {
         self.weight = Some(weight_set.unwrap_or(400.));
         self.italic = Some(italic);
         self.font_size = Some(size);
-        self.line_height = Some(line.unwrap_or(LineHeight::Times(NORMAL_LINE)));
+        self.line_height = Some(line.unwrap_or(LineHeight::Normal));
         self.fonts = Some(fonts);
         true
     }
@@ -981,10 +983,16 @@ impl Css {
             });
         }
         match self.line_height {
+            Some(LineHeight::Normal) => div.text_style().line_height = Some(line_height_normal()),
             Some(LineHeight::Times(times)) => div.text_style().line_height = Some(relative(times)),
             Some(LineHeight::Len(len)) => {
-                div.text_style().line_height =
-                    Some(px(len.px(em).unwrap_or(em * NORMAL_LINE)).into())
+                div.text_style().line_height = Some(match len {
+                    // A percentage is of the font's size.
+                    Len::Percent(share) => relative(share),
+                    _ => len
+                        .px(em)
+                        .map_or(line_height_normal(), |line| px(line).into()),
+                })
             }
             None => {}
         }
@@ -1038,9 +1046,6 @@ pub fn px_of(value: &str, reading: &Reading) -> Option<f32> {
         _ => None,
     }
 }
-
-/// `line-height: normal`, as Chromium sets it for Inter: its ascent and descent, times the font's size.
-pub const NORMAL_LINE: f32 = 1.21;
 
 /// React's style key as CSS names it: `paddingTop` is `padding-top`, `WebkitLineClamp` `-webkit-line-clamp`.
 pub fn kebab(key: &str) -> String {
