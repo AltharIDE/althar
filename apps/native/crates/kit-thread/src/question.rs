@@ -1251,4 +1251,462 @@ mod tests {
         assert_eq!(key_of(0).as_deref(), Some("1"));
         assert_eq!(key_of(9), None);
     }
+
+    #[test]
+    fn joins_what_was_said_as_a_phrase() {
+        let t = words().kit.thread.question;
+        assert_eq!(t.join(&[]), "");
+        assert_eq!(t.join(&["Postgres"]), "Postgres");
+        assert_eq!(t.join(&["Slack", "email"]), "Slack and email");
+        assert_eq!(
+            t.join(&["Slack", "email", "a page"]),
+            "Slack, email and a page"
+        );
+    }
+
+    /// The web's cases, pressed and typed as a person does, in GPUI's test window.
+    mod window {
+        use std::cell::RefCell;
+
+        use gpui_kit::{AnyElement, Styled as _, VisualTestContext, px};
+
+        use super::*;
+        use crate::harness::{
+            all, app, find, frame, key, node, open, page, press, press_on, text_of, type_words,
+            with_role,
+        };
+
+        const OVER_LIMIT: &str = r#"{
+            "id": "over-limit",
+            "question": "Should a partner over the limit get the refund queued, or refused?",
+            "options": [
+                { "id": "refuse", "label": "Refuse with 429 and Retry-After",
+                  "note": "The partner retries after the window, as charges already do. Nothing new to run or watch." },
+                { "id": "queue", "label": "Queue it and return 202",
+                  "note": "The refund goes through once the limit allows. Goes against the project note that refunds never wait." }
+            ]
+        }"#;
+        const DATABASE: &str = r#"{
+            "id": "store",
+            "header": "Database",
+            "question": "Which database should the refund queue live in?",
+            "options": [
+                { "id": "postgres", "label": "Postgres, beside refunds",
+                  "note": "One migration, in the database refunds already use. Retries poll the table." },
+                { "id": "redis", "label": "Redis streams",
+                  "note": "Fastest to consume, but a new service to run and back up." },
+                { "id": "sqs", "label": "SQS, as payouts use",
+                  "note": "The same setup as payouts. Needs an AWS role for the refunds service." }
+            ]
+        }"#;
+        const WAITING: &str = r#"{
+            "id": "wait",
+            "header": "Waiting",
+            "question": "How long may a queued refund wait before it is refused after all?",
+            "options": [
+                { "id": "15m", "label": "15 minutes", "note": "Covers a burst over the limit; anything longer is refused." },
+                { "id": "1h", "label": "An hour", "note": "Covers the partner’s hourly batch." },
+                { "id": "day", "label": "Until the end of the day",
+                  "note": "Waits until midnight UTC, when the partner’s limit resets." }
+            ]
+        }"#;
+        const WHO_HEARS: &str = r#"{
+            "id": "notify",
+            "header": "Who hears",
+            "question": "Who should hear when a refund has waited over 15 minutes?",
+            "multiple": true,
+            "options": [
+                { "id": "partner", "label": "The partner",
+                  "note": "Through a new refund.delayed webhook, which they have to subscribe to." },
+                { "id": "success", "label": "Partner success", "note": "A message in their Slack channel." },
+                { "id": "oncall", "label": "The on-call engineer", "note": "A page, at any hour." }
+            ]
+        }"#;
+        const FIRST_PARTNER: &str = r#"{
+            "id": "first-partner",
+            "question": "Which partner should try the queue first?",
+            "options": []
+        }"#;
+
+        const REFUSE: &str = "Refuse with 429 and Retry-After";
+        const POSTGRES: &str = "Postgres, beside refunds";
+        const REDIS: &str = "Redis streams";
+
+        type Log = Rc<RefCell<Vec<QuestionAnswer>>>;
+        type Given = Rc<RefCell<QuestionProps>>;
+
+        fn t() -> QuestionText {
+            words().kit.thread.question
+        }
+
+        /// A question's props: `parts`, and the rest as the web's JSON says it.
+        fn props(parts: &[QuestionPart], rest: &str) -> Given {
+            let mut props: QuestionProps = serde_json::from_str(rest).unwrap();
+            props.parts = parts.to_vec();
+            Rc::new(RefCell::new(props))
+        }
+
+        fn answer(json: &str) -> QuestionAnswer {
+            serde_json::from_str(json).unwrap()
+        }
+
+        /// The question of `props` as they are at each frame, 700 px wide, its answers written in `answers` and what
+        /// Undo takes back in `undone`.
+        fn shown(
+            props: &Given,
+            answers: &Log,
+            undone: Option<&Log>,
+        ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+            let (props, answers, undone) = (props.clone(), answers.clone(), undone.cloned());
+            move |_, _| {
+                let answers = answers.clone();
+                let mut question = Question::new("question", props.borrow().clone())
+                    .on_answer(move |answer, _, _| answers.borrow_mut().push(answer.clone()));
+                if let Some(undone) = undone.clone() {
+                    question = question
+                        .on_undo(move |answer, _, _| undone.borrow_mut().push(answer.clone()));
+                }
+                div().w(px(700.)).child(question).into_any_element()
+            }
+        }
+
+        /// A question of `props`, shown, and the frame after it: where it is brought to be answered, its first choice
+        /// has focus, as a key on the web's form finds it.
+        fn asked<'a>(
+            app: &'a mut gpui_kit::TestAppContext,
+            props: &Given,
+            answers: &Log,
+        ) -> &'a mut VisualTestContext {
+            let cx = open(app, shown(props, answers, None));
+            frame(cx);
+            cx
+        }
+
+        /// A press on Answer, named with its key as a screen reader says it.
+        fn submit(cx: &mut VisualTestContext) {
+            press(Role::Button, &format!("{} ↵", t().answer), cx);
+        }
+
+        fn checked(role: Role, name: &str, cx: &mut VisualTestContext) -> bool {
+            node(role, name, cx).node.toggled() == Some(accesskit::Toggled::True)
+        }
+
+        fn none_checked(cx: &mut VisualTestContext) -> bool {
+            with_role(Role::RadioButton, cx)
+                .iter()
+                .all(|radio| radio.node.toggled() == Some(accesskit::Toggled::False))
+        }
+
+        fn alerts(cx: &mut VisualTestContext) -> Vec<String> {
+            with_role(Role::Alert, cx)
+                .iter()
+                .map(|alert| text_of(alert, cx))
+                .collect()
+        }
+
+        /// What the own-words field of the question at `at` holds.
+        fn own_words(at: usize, cx: &mut VisualTestContext) -> Option<String> {
+            all(Role::TextInput, t().other_field, cx)[at]
+                .node
+                .value()
+                .map(str::to_owned)
+        }
+
+        /// A key with a modifier, a digit past the options and a letter pick nothing; a digit in a field is typed.
+        #[test]
+        fn ignores_keys_with_a_modifier_keys_past_the_options_and_keys_typed_into_a_field() {
+            let mut app = app();
+            let given = props(&[part(OVER_LIMIT)], r#"{ "focusOnMount": true }"#);
+            let cx = asked(&mut app, &given, &Log::default());
+            key("cmd-2", cx);
+            key("7", cx);
+            key("x", cx);
+            assert!(none_checked(cx));
+            press(Role::TextInput, t().other_field, cx);
+            type_words("1", cx);
+            assert_eq!(own_words(0, cx).as_deref(), Some("1"));
+            assert!(!checked(Role::RadioButton, REFUSE, cx));
+        }
+
+        /// The key after the options' picks the person's own words, and what is typed next goes to their field.
+        #[test]
+        fn picks_something_else_with_its_key_and_puts_focus_in_its_field() {
+            let mut app = app();
+            let given = props(
+                &[part(OVER_LIMIT)],
+                r#"{ "focusOnMount": true, "defaultPick": { "over-limit": { "optionIds": ["refuse"] } } }"#,
+            );
+            let cx = asked(&mut app, &given, &Log::default());
+            assert!(checked(Role::RadioButton, REFUSE, cx));
+            key("3", cx);
+            assert!(checked(Role::RadioButton, t().other, cx));
+            assert!(!checked(Role::RadioButton, REFUSE, cx));
+            type_words("x", cx);
+            assert_eq!(own_words(0, cx).as_deref(), Some("x"));
+        }
+
+        /// An option's name is its label, and its note describes it and shows.
+        #[test]
+        fn names_each_option_by_what_it_is_and_describes_it_by_what_it_means() {
+            let database = part(DATABASE);
+            let mut app = app();
+            let given = props(std::slice::from_ref(&database), "{}");
+            let cx = asked(&mut app, &given, &Log::default());
+            let postgres = node(Role::RadioButton, POSTGRES, cx);
+            assert_eq!(
+                postgres.node.description(),
+                database.options[0].note.as_deref()
+            );
+            assert!(page(cx).contains(database.options[1].note.as_deref().unwrap()));
+        }
+
+        /// A digit picks in the question focus is in, and in none while focus is on Answer.
+        #[test]
+        fn with_several_questions_picks_only_in_the_one_with_focus() {
+            let mut app = app();
+            let given = props(
+                &[part(DATABASE), part(WAITING)],
+                r#"{ "focusOnMount": true }"#,
+            );
+            let cx = asked(&mut app, &given, &Log::default());
+            // from the first question's radios: its own words, the second's radios, its own words, Answer
+            for _ in 0..4 {
+                key("tab", cx);
+            }
+            key("1", cx);
+            assert!(none_checked(cx));
+            key("shift-tab", cx);
+            key("shift-tab", cx);
+            key("2", cx);
+            assert!(checked(Role::RadioButton, "An hour", cx));
+            assert!(!checked(Role::RadioButton, POSTGRES, cx));
+        }
+
+        /// Digits tick and untick the boxes, the last their own words, which go out trimmed beside the boxes ticked.
+        #[test]
+        fn toggles_several_picks_and_their_own_words_with_keys() {
+            let answers = Log::default();
+            let mut app = app();
+            let given = props(&[part(WHO_HEARS)], r#"{ "focusOnMount": true }"#);
+            let cx = asked(&mut app, &given, &answers);
+            key("1", cx);
+            key("3", cx);
+            key("1", cx);
+            key("4", cx);
+            assert!(checked(Role::CheckBox, t().other, cx));
+            // the field has focus: what is typed goes to it
+            type_words("  Finance, once a day  ", cx);
+            key("enter", cx);
+            assert_eq!(
+                *answers.borrow(),
+                [answer(
+                    r#"{ "notify": { "optionIds": ["oncall"], "words": "Finance, once a day" } }"#
+                )]
+            );
+        }
+
+        /// Own words unticked go out with the answer no more than none written.
+        #[test]
+        fn leaves_out_own_words_that_are_switched_off_or_empty() {
+            let answers = Log::default();
+            let mut app = app();
+            let given = props(
+                &[part(WHO_HEARS)],
+                r#"{ "focusOnMount": true,
+                     "defaultPick": { "notify": { "optionIds": ["success"], "words": "Finance" } } }"#,
+            );
+            let cx = asked(&mut app, &given, &answers);
+            assert!(checked(Role::CheckBox, t().other, cx));
+            key("4", cx);
+            assert!(!checked(Role::CheckBox, t().other, cx));
+            submit(cx);
+            assert_eq!(
+                answers.borrow().last(),
+                Some(&answer(r#"{ "notify": { "optionIds": ["success"] } }"#))
+            );
+        }
+
+        /// While it answers, a digit picks nothing, Answer sends nothing, and its field takes no words.
+        #[test]
+        fn ignores_keys_and_enter_while_the_answer_is_on_its_way() {
+            let answers = Log::default();
+            let mut app = app();
+            let given = props(
+                &[part(OVER_LIMIT)],
+                r#"{ "answer": null, "answering": true, "focusOnMount": true }"#,
+            );
+            let cx = asked(&mut app, &given, &answers);
+            key("1", cx);
+            key("enter", cx);
+            submit(cx);
+            assert!(!checked(Role::RadioButton, REFUSE, cx));
+            assert!(answers.borrow().is_empty());
+            assert!(
+                node(Role::TextInput, t().other_field, cx)
+                    .node
+                    .is_disabled()
+            );
+        }
+
+        /// One pick, several, words, and picks or words: each is asked for in its own words, the first with focus.
+        #[test]
+        fn says_each_kind_of_question_needs_its_own_kind_of_answer() {
+            let first_partner = part(FIRST_PARTNER);
+            let parts = [
+                QuestionPart {
+                    words: Some(false),
+                    ..part(DATABASE)
+                },
+                QuestionPart {
+                    words: Some(false),
+                    ..part(WHO_HEARS)
+                },
+                first_partner.clone(),
+                QuestionPart {
+                    id: "notify-words".into(),
+                    ..part(WHO_HEARS)
+                },
+            ];
+            let mut app = app();
+            let given = props(&parts, "{}");
+            let cx = asked(&mut app, &given, &Log::default());
+            submit(cx);
+            assert_eq!(
+                alerts(cx),
+                [
+                    t().missing_pick,
+                    t().missing_many_pick,
+                    t().missing_words,
+                    t().missing_many
+                ]
+            );
+            assert!(all(Role::RadioButton, t().other, cx).is_empty());
+            let words = node(Role::TextInput, &first_partner.question, cx);
+            assert!(words.node.invalid().is_some());
+            press_on(&words, cx);
+            type_words("Acme", cx);
+            let words = node(Role::TextInput, &first_partner.question, cx);
+            assert!(!words.node.invalid().is_some());
+            assert_eq!(alerts(cx).len(), 3);
+        }
+
+        /// Answer puts focus on the first question still to answer: Space there picks its first option.
+        #[test]
+        fn says_each_kind_of_question_needs_its_own_kind_of_answer_from_the_first() {
+            let mut app = app();
+            let given = props(&[part(DATABASE), part(WAITING)], "{}");
+            let cx = asked(&mut app, &given, &Log::default());
+            submit(cx);
+            key("space", cx);
+            assert!(checked(Role::RadioButton, POSTGRES, cx));
+        }
+
+        /// Its own words picked and left blank are no answer, and it says what it needs.
+        #[test]
+        fn counts_something_else_picked_with_nothing_written_as_no_answer() {
+            let answers = Log::default();
+            let mut app = app();
+            let given = props(&[part(OVER_LIMIT)], "{}");
+            let cx = asked(&mut app, &given, &answers);
+            press(Role::RadioButton, t().other, cx);
+            press(Role::TextInput, t().other_field, cx);
+            type_words("   ", cx);
+            submit(cx);
+            assert!(answers.borrow().is_empty());
+            assert_eq!(alerts(cx), [t().missing]);
+        }
+
+        /// Several questions are named by how many they are, with nothing said over the first but its own name.
+        #[test]
+        fn names_several_questions_by_the_count_and_none_above_them_when_the_agent_said_nothing() {
+            let database = part(DATABASE);
+            let mut app = app();
+            let given = props(&[database.clone(), part(WAITING)], "{}");
+            let cx = asked(&mut app, &given, &Log::default());
+            let name = format!("{} · {}", t().kicker, t().count(2.));
+            let form = node(Role::Form, &name, cx);
+            let header = database.header.as_deref().unwrap();
+            assert!(
+                text_of(&form, cx).starts_with(&format!("{header}{}", database.question)),
+                "{}",
+                text_of(&form, cx)
+            );
+        }
+
+        /// An answer reads as a phrase of its options' names and its words; an option it doesn't know, as its id.
+        #[test]
+        fn says_each_answer_as_one_phrase_an_id_it_cant_name_as_itself_and_a_question_left_out_as_not_answered()
+         {
+            let mut app = app();
+            let given = props(
+                &[part(DATABASE), part(WAITING), part(WHO_HEARS)],
+                r#"{ "defaultAnswer": {
+                    "store": { "optionIds": ["cockroach"] },
+                    "notify": { "optionIds": ["partner", "success"], "words": "Finance" }
+                } }"#,
+            );
+            let cx = asked(&mut app, &given, &Log::default());
+            let read = page(cx);
+            assert!(read.contains("cockroach"), "{read}");
+            assert!(read.contains(t().not_answered));
+            assert!(read.contains(&t().join(&["The partner", "Partner success", "Finance"])));
+        }
+
+        /// Answered, its first line alone offers Undo, which gives the answer back and asks again as it was left.
+        #[test]
+        fn offers_undo_once_on_the_first_line_and_asks_again_with_what_was_picked() {
+            let (answers, undone) = (Log::default(), Log::default());
+            let mut app = app();
+            let given = props(&[part(DATABASE), part(WAITING)], "{}");
+            let cx = open(&mut app, shown(&given, &answers, Some(&undone)));
+            press(Role::RadioButton, REDIS, cx);
+            let wait_words = all(Role::TextInput, t().other_field, cx).remove(1);
+            press_on(&wait_words, cx);
+            type_words("Until the next payout run", cx);
+            submit(cx);
+            let given = answer(
+                r#"{ "store": { "optionIds": ["redis"] },
+                     "wait": { "optionIds": [], "words": "Until the next payout run" } }"#,
+            );
+            assert_eq!(*answers.borrow(), std::slice::from_ref(&given));
+            assert_eq!(all(Role::Button, t().undo, cx).len(), 1);
+            press(Role::Button, t().undo, cx);
+            assert_eq!(*undone.borrow(), [given]);
+            assert!(checked(Role::RadioButton, REDIS, cx));
+            assert_eq!(
+                own_words(1, cx).as_deref(),
+                Some("Until the next payout run")
+            );
+        }
+
+        /// Withdrawn with focus nowhere in it, focus stays nowhere, and no reason is no more than not answered.
+        #[test]
+        fn leaves_focus_alone_when_withdrawn_with_focus_elsewhere_and_says_no_reason_when_there_is_none()
+         {
+            let over_limit = part(OVER_LIMIT);
+            let mut app = app();
+            let given = props(std::slice::from_ref(&over_limit), "{}");
+            let cx = asked(&mut app, &given, &Log::default());
+            given.borrow_mut().withdrawn = Some("".into());
+            frame(cx);
+            frame(cx);
+            assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+            assert!(find(Role::Form, t().kicker, cx).is_none());
+            assert_eq!(
+                page(cx),
+                format!("{} {}", over_limit.question, t().not_answered)
+            );
+        }
+
+        /// With no question to answer, Answer gives an answer to none.
+        #[test]
+        fn draws_no_question_when_given_none() {
+            let answers = Log::default();
+            let mut app = app();
+            let given = props(&[], "{}");
+            let cx = asked(&mut app, &given, &answers);
+            submit(cx);
+            assert_eq!(*answers.borrow(), [QuestionAnswer::new()]);
+        }
+    }
 }

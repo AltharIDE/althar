@@ -143,3 +143,65 @@ pub(crate) fn says(words: &str, cx: &mut VisualTestContext) -> bool {
             .any(|line| line.text.contains(words))
     })
 }
+
+/// The words painted inside `node`, its lines put end to end as a page's `textContent` has them.
+pub(crate) fn text_of(node: &Node, cx: &mut VisualTestContext) -> String {
+    cx.update(|window, _| {
+        althar_kit::observe::painted_text(window)[node.lines.clone()]
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect()
+    })
+}
+
+/// Every word the last frame painted, its lines joined by a space: what `says` can't find where a sentence wraps.
+pub(crate) fn page(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, _| {
+        althar_kit::observe::painted_text(window)
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+/// The parts with the role `role`, whatever their names, in the order they were drawn.
+pub(crate) fn with_role(role: Role, cx: &mut VisualTestContext) -> Vec<Node> {
+    nodes(cx)
+        .into_iter()
+        .filter(|node| node.node.role() == role)
+        .collect()
+}
+
+/// What the kit's CSS engine said `node`'s attribute `name` is, as `aria-busy`.
+pub(crate) fn attr(node: &Node, name: &str) -> Option<String> {
+    node.said.as_ref().and_then(|said| {
+        said.attrs
+            .iter()
+            .find(|(key, _)| key.as_ref() == name)
+            .map(|(_, value)| value.to_string())
+    })
+}
+
+/// Every word the last frame painted, its lines put end to end, as a page's `textContent` has them.
+pub(crate) fn content(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, _| {
+        althar_kit::observe::painted_text(window)
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect()
+    })
+}
+
+/// A key still held down, as it repeats: its press again, with no letting go.
+pub(crate) fn held_key(key: &str, cx: &mut VisualTestContext) {
+    let keystroke =
+        cx.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+    cx.simulate_event(KeyDownEvent {
+        keystroke,
+        is_held: true,
+        prefer_character_input: false,
+    });
+    frame(cx);
+    after(Duration::from_millis(400), cx);
+}

@@ -1316,23 +1316,27 @@ impl RenderOnce for Permissions {
             t,
         }
         .render(window, cx);
+        // The web stacks them by `z-index`: the card over the first peek, over the second. The engine draws no
+        // `z-index`, so they are made in that order, the furthest first, each peek with the name the web's order
+        // gives it and the opacity `.peek + .peek` gives the second.
         let mut stack = el(&STYLES, "stack")
             .id(named(&id, "stack-box"))
-            .style("padding-bottom", format!("{}px", peeks * 7))
-            .element(card);
-        for k in 0..2 {
+            .style("padding-bottom", format!("{}px", peeks * 7));
+        for k in (0..2).rev() {
             let mut peek = el(&STYLES, "peek")
                 .tag("i")
                 .attr("aria-hidden", "true")
                 .style("bottom", format!("{}px", peeks.saturating_sub(k + 1) * 7))
                 .style("left", format!("{}px", 10 * (k + 1)))
                 .style("right", format!("{}px", 10 * (k + 1)))
-                .style("z-index", (2 - k).to_string());
+                .style("opacity", if k == 0 { "1" } else { "0.7" });
             if k >= peeks {
                 peek = peek.class(&STYLES, "gone");
             }
-            stack = stack.element(peek.into_any_element().part("peek"));
+            let name = if k == 0 { "peek" } else { "peek#2" };
+            stack = stack.element(peek.into_any_element().part(name));
         }
+        let stack = stack.element(card);
         stack.into_any_element().part("stack").into_any_element()
     }
 }
@@ -1558,5 +1562,463 @@ mod tests {
         let through: IrreversibleThrough =
             serde_json::from_str(r#"{ "command": "git push --force" }"#).unwrap();
         assert!(matches!(through, IrreversibleThrough::Command { .. }));
+    }
+
+    /// The web's cases, pressed and typed as a person does, in GPUI's test window.
+    mod window {
+        use std::cell::RefCell;
+
+        use gpui_kit::{Styled as _, TestAppContext, VisualTestContext, px};
+
+        use super::*;
+        use crate::harness::{
+            after, all, app, content, find, frame, held_key, key, open, press, type_words,
+            with_role,
+        };
+
+        const CMD: &str = "pnpm replay --env staging --from 2026-09-25 refunds";
+        const KIND: &str = "anything that reaches staging";
+        const PROJECT: &str = "Kestrel";
+        const EVERY: &str = r#""offers": ["allow_once", "allow_always", "deny", "deny_always"]"#;
+
+        type Log = Rc<RefCell<Vec<PermissionAnswer>>>;
+        type Each = Rc<RefCell<Vec<(SharedString, PermissionAnswer)>>>;
+
+        fn t() -> PermissionText {
+            words().kit.thread.permission
+        }
+
+        /// The fixture's request (`STAGING`), which reaches staging, with `more` of its own.
+        fn staging(more: &str) -> PermissionRequest {
+            let mut request: PermissionRequest =
+                serde_json::from_str(&format!("{{ {more} }}")).unwrap();
+            request.id = "replay-staging".into();
+            request.step = Some("Verify on staging".into());
+            request.what = "Run a command that reaches staging".into();
+            request.cmd = CMD.into();
+            request.prefix = Some("pnpm replay".into());
+            request.why =
+                Some("Passed to you by the lead: staging is on Kestrel’s always-ask list.".into());
+            request.kind = Some(KIND.into());
+            request
+        }
+
+        /// The fixture's three requests (`REQUESTS`), from three steps.
+        fn requests() -> Vec<PermissionRequest> {
+            vec![
+                staging(""),
+                request(
+                    r#"{ "id": "curl-staging", "step": "Verify on staging", "what": "Fetch a page on staging",
+                         "cmd": "curl https://staging.kestrel.dev/health", "prefix": "curl https://staging.kestrel.dev",
+                         "why": "Staging is on Kestrel’s always-ask list.", "kind": "anything that reaches staging" }"#,
+                ),
+                request(
+                    r#"{ "id": "docs-publish", "step": "Docs", "what": "Publish a preview of the docs",
+                         "cmd": "pnpm docs:publish --preview", "why": "Publishing is on Kestrel’s always-ask list." }"#,
+                ),
+            ]
+        }
+
+        /// A permission's props: `request`, in Kestrel, and the rest as the web's JSON says it.
+        fn props(request: PermissionRequest, rest: &str) -> PermissionProps {
+            let mut props: PermissionProps = serde_json::from_str(rest).unwrap();
+            props.request = request;
+            props.project = PROJECT.into();
+            props
+        }
+
+        const FOCUSED: &str = r#"{ "focusOnMount": true }"#;
+
+        fn answer(json: &str) -> PermissionAnswer {
+            serde_json::from_str(json).unwrap()
+        }
+
+        fn once() -> PermissionAnswer {
+            PermissionAnswer::once(CMD.into())
+        }
+
+        /// The permission of `props` 700 px wide, shown, and the frame after it; its answers are written in
+        /// `answers`, and what Undo takes back in `undone`, where it is given one.
+        fn asked<'a>(
+            app: &'a mut TestAppContext,
+            props: PermissionProps,
+            answers: &Log,
+            undone: Option<&Log>,
+        ) -> &'a mut VisualTestContext {
+            let (answers, undone) = (answers.clone(), undone.cloned());
+            let cx = open(app, move |_, _| {
+                let answers = answers.clone();
+                let mut permission = Permission::new("permission", props.clone())
+                    .on_answer(move |answer, _, _| answers.borrow_mut().push(answer.clone()));
+                if let Some(undone) = undone.clone() {
+                    permission = permission
+                        .on_undo(move |answer, _, _| undone.borrow_mut().push(answer.clone()));
+                }
+                div().w(px(700.)).child(permission).into_any_element()
+            });
+            frame(cx);
+            cx
+        }
+
+        /// A stack of `items` 700 px wide, each answer written in `answers` with its request's id, and what Undo
+        /// takes back in `undone`, where it is given one.
+        fn stacked<'a>(
+            app: &'a mut TestAppContext,
+            items: Vec<PermissionRequest>,
+            answers: &Each,
+            undone: Option<&Each>,
+        ) -> &'a mut VisualTestContext {
+            let (answers, undone) = (answers.clone(), undone.cloned());
+            let cx = open(app, move |_, _| {
+                let answers = answers.clone();
+                let mut stack = Permissions::new("permissions", items.clone(), PROJECT).on_answer(
+                    move |request, answer, _, _| {
+                        answers
+                            .borrow_mut()
+                            .push((request.id.clone(), answer.clone()))
+                    },
+                );
+                if let Some(undone) = undone.clone() {
+                    stack = stack.on_undo(move |request, answer, _, _| {
+                        undone
+                            .borrow_mut()
+                            .push((request.id.clone(), answer.clone()))
+                    });
+                }
+                div().w(px(700.)).child(stack).into_any_element()
+            });
+            frame(cx);
+            cx
+        }
+
+        /// Past the yes beat and the fold.
+        fn settle(cx: &mut VisualTestContext) {
+            after(Duration::from_secs(1), cx);
+            frame(cx);
+        }
+
+        /// A press on the card's button, named with its key as a screen reader says it.
+        fn submit(verb: &str, cx: &mut VisualTestContext) {
+            press(Role::Button, &format!("{verb} ↵"), cx);
+        }
+
+        fn radio(decision: Decision) -> &'static str {
+            option_words(&t(), decision, false)
+        }
+
+        fn checked(decision: Decision, cx: &mut VisualTestContext) -> bool {
+            find(Role::RadioButton, radio(decision), cx)
+                .is_some_and(|radio| radio.node.toggled() == Some(accesskit::Toggled::True))
+        }
+
+        fn form(cx: &mut VisualTestContext) -> bool {
+            with_role(Role::Form, cx).iter().any(|form| {
+                form.node
+                    .label()
+                    .is_some_and(|name| name.starts_with(t().kicker))
+            })
+        }
+
+        /// A digit picks the answer at its place, and Enter gives it, folding the card to what was said.
+        #[test]
+        fn answers_with_the_number_keys_and_enter() {
+            let answers = Log::default();
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), FOCUSED), &answers, None);
+            key("2", cx);
+            key("enter", cx);
+            settle(cx);
+            assert_eq!(
+                *answers.borrow(),
+                [answer(&format!(
+                    r#"{{ "decision": "allow_always", "cmd": "{CMD}", "scope": "exact" }}"#
+                ))]
+            );
+            assert!(content(cx).contains(t().decided.allow_always));
+        }
+
+        /// Enter repeating as it is held gives no answer; pressed afresh, one.
+        #[test]
+        fn ignores_enter_held_down_only_a_fresh_press_answers() {
+            let answers = Log::default();
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), FOCUSED), &answers, None);
+            held_key("enter", cx);
+            assert!(answers.borrow().is_empty());
+            key("enter", cx);
+            assert_eq!(answers.borrow().len(), 1);
+        }
+
+        /// Told to, it shows with focus on the answer picked: Enter answers with it.
+        #[test]
+        fn takes_focus_as_it_shows_when_told_on_the_answer_picked_so_enter_answers_at_once() {
+            let answers = Log::default();
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), FOCUSED), &answers, None);
+            assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+            assert!(checked(Decision::AllowOnce, cx));
+            key("enter", cx);
+            assert_eq!(*answers.borrow(), [once()]);
+        }
+
+        /// Not told to, it takes no focus.
+        #[test]
+        fn leaves_focus_where_it_is_unless_told() {
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), "{}"), &Log::default(), None);
+            assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+        }
+
+        /// A no goes with what to do instead, shows it, and Undo gives it back and asks again.
+        #[test]
+        fn denies_with_a_note_and_undo_brings_the_card_back() {
+            let (answers, undone) = (Log::default(), Log::default());
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), "{}"), &answers, Some(&undone));
+            press(Role::RadioButton, radio(Decision::Deny), cx);
+            // the note has focus: what is typed goes to it
+            type_words("Use the snapshot", cx);
+            submit(t().deny, cx);
+            settle(cx);
+            let denied = answer(&format!(
+                r#"{{ "decision": "deny", "cmd": "{CMD}", "note": "Use the snapshot" }}"#
+            ));
+            assert_eq!(*answers.borrow(), std::slice::from_ref(&denied));
+            assert!(content(cx).contains("Use the snapshot"));
+            press(Role::Button, t().undo, cx);
+            assert_eq!(*undone.borrow(), [denied]);
+            assert!(form(cx));
+        }
+
+        /// An answer nobody can take back has no Undo.
+        #[test]
+        fn has_no_undo_when_the_consumer_cannot_take_an_answer_back() {
+            let mut app = app();
+            let given =
+                format!(r#"{{ "defaultAnswer": {{ "decision": "allow_once", "cmd": "{CMD}" }} }}"#);
+            let cx = asked(&mut app, props(staging(""), &given), &Log::default(), None);
+            assert!(content(cx).contains(t().decided.allow_once));
+            assert!(all(Role::Button, t().undo, cx).is_empty());
+        }
+
+        /// An always chooses among its scopes only where the request carries more than the command itself.
+        #[test]
+        fn offers_a_prefix_only_when_the_request_carries_one() {
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), "{}"), &Log::default(), None);
+            press(Role::RadioButton, radio(Decision::AllowAlways), cx);
+            assert!(!with_role(Role::ComboBox, cx).is_empty());
+            let plain = PermissionRequest {
+                prefix: None,
+                kind: None,
+                ..staging("")
+            };
+            let cx = asked(&mut app, props(plain, "{}"), &Log::default(), None);
+            press(Role::RadioButton, radio(Decision::AllowAlways), cx);
+            assert!(with_role(Role::ComboBox, cx).is_empty());
+        }
+
+        /// A no with nothing said instead shows the command it refused.
+        #[test]
+        fn shows_a_denial_without_a_note_as_its_command() {
+            let mut app = app();
+            let given = format!(
+                r#"{{ "defaultAnswer": {{ "decision": "deny", "cmd": "{CMD}", "note": "" }} }}"#
+            );
+            let cx = asked(&mut app, props(staging(""), &given), &Log::default(), None);
+            assert!(content(cx).contains(CMD));
+        }
+
+        /// An always says how far it reaches: the kind, the command, or what it starts with.
+        #[test]
+        fn says_each_scope_of_an_always() {
+            let said = |request: PermissionRequest, scope: &str| {
+                let mut app = app();
+                let given = format!(
+                    r#"{{ "defaultAnswer": {{ "decision": "allow_always", "cmd": "{CMD}", "scope": "{scope}" }} }}"#
+                );
+                let cx = asked(&mut app, props(request, &given), &Log::default(), None);
+                content(cx)
+            };
+            let unkind = PermissionRequest {
+                kind: None,
+                ..staging("")
+            };
+            let starting: String = t()
+                .prefix_said("pnpm replay".to_owned())
+                .into_iter()
+                .map(|part| match part {
+                    Part::Words(words) => words.into_owned(),
+                    Part::Item(prefix) => prefix,
+                })
+                .collect();
+            assert!(said(staging(""), "kind").contains(KIND));
+            assert!(said(unkind, "kind").contains(t().exact));
+            assert!(said(staging(""), "exact").contains(t().exact));
+            let prefix = said(staging(""), "prefix");
+            assert!(prefix.contains(&starting), "{prefix}");
+        }
+
+        /// Only the agent's answers are offered, by their places, and a never goes out with how far it reaches.
+        #[test]
+        fn offers_what_the_agent_offers_and_a_never_answers_with_its_scope() {
+            let answers = Log::default();
+            let mut app = app();
+            let request = staging(r#""offers": ["allow_once", "deny_always"]"#);
+            let cx = asked(&mut app, props(request, FOCUSED), &answers, None);
+            assert!(find(Role::RadioButton, radio(Decision::AllowAlways), cx).is_none());
+            key("2", cx);
+            submit(t().deny, cx);
+            settle(cx);
+            assert_eq!(
+                *answers.borrow(),
+                [answer(&format!(
+                    r#"{{ "decision": "deny_always", "cmd": "{CMD}", "scope": "exact" }}"#
+                ))]
+            );
+        }
+
+        /// While it folds, another Enter and another pick change nothing: it was answered once.
+        #[test]
+        fn answers_once_even_when_enter_is_pressed_again_while_it_folds() {
+            let answers = Log::default();
+            let mut app = app();
+            let cx = asked(&mut app, props(staging(""), FOCUSED), &answers, None);
+            // each key without the wait `key` gives the card to fold in
+            for pressed in ["enter", "enter", "2"] {
+                cx.simulate_keystrokes(pressed);
+                frame(cx);
+            }
+            settle(cx);
+            assert_eq!(*answers.borrow(), [once()]);
+        }
+
+        /// A never offers the kind alone, and keeps it, whatever scope an always was to start on.
+        #[test]
+        fn offers_an_always_only_by_the_scopes_that_would_hold_and_each_answer_keeps_one_it_offers()
+        {
+            let answers = Log::default();
+            let mut app = app();
+            let request = staging(&format!(
+                r#"{EVERY}, "scopes": {{ "allow_always": ["exact", "prefix"], "deny_always": ["kind"] }}"#
+            ));
+            let given = r#"{ "defaultScope": "prefix" }"#;
+            let cx = asked(&mut app, props(request, given), &answers, None);
+            // The kind is offered for never alone, and the prefix picked for always isn't one never can keep.
+            press(Role::RadioButton, radio(Decision::DenyAlways), cx);
+            assert!(content(cx).contains(KIND));
+            submit(t().deny, cx);
+            settle(cx);
+            assert_eq!(
+                *answers.borrow(),
+                [answer(&format!(
+                    r#"{{ "decision": "deny_always", "cmd": "{CMD}", "scope": "kind" }}"#
+                ))]
+            );
+        }
+
+        /// An always that offers the prefix it starts on answers with it.
+        #[test]
+        fn keeps_the_prefix_picked_where_that_answer_offers_it() {
+            let answers = Log::default();
+            let mut app = app();
+            let given = r#"{ "defaultScope": "prefix" }"#;
+            let cx = asked(&mut app, props(staging(EVERY), given), &answers, None);
+            press(Role::RadioButton, radio(Decision::AllowAlways), cx);
+            submit(t().allow, cx);
+            settle(cx);
+            assert_eq!(
+                *answers.borrow(),
+                [answer(&format!(
+                    r#"{{ "decision": "allow_always", "cmd": "{CMD}", "scope": "prefix" }}"#
+                ))]
+            );
+        }
+
+        /// An always that could keep nothing isn't offered, even to start on: the first answer is picked.
+        #[test]
+        fn leaves_out_an_always_with_no_scope_to_keep_and_starts_on_the_first_answer_offered_instead()
+         {
+            let mut app = app();
+            let request = staging(&format!(r#"{EVERY}, "scopes": {{ "allow_always": [] }}"#));
+            let given = r#"{ "defaultDecision": "allow_always" }"#;
+            let cx = asked(&mut app, props(request, given), &Log::default(), None);
+            assert!(find(Role::RadioButton, radio(Decision::AllowAlways), cx).is_none());
+            assert!(checked(Decision::AllowOnce, cx));
+        }
+
+        /// One scope to keep is said, not chosen; the command alone goes unsaid, with the project it is kept in.
+        #[test]
+        fn says_the_one_scope_it_would_keep_and_nothing_where_that_is_this_command_alone() {
+            let mut app = app();
+            let request = staging(r#""scopes": { "allow_always": ["kind"] }"#);
+            let cx = asked(&mut app, props(request, "{}"), &Log::default(), None);
+            assert!(content(cx).contains(KIND));
+            assert!(with_role(Role::ComboBox, cx).is_empty());
+            let request = staging(r#""scopes": { "allow_always": ["exact"] }"#);
+            let cx = asked(&mut app, props(request, "{}"), &Log::default(), None);
+            assert!(!content(cx).contains(&t().in_project(PROJECT)));
+        }
+
+        /// A stack of one has no place among others, folds to what was said, and Undo gives the answer back.
+        #[test]
+        fn folds_a_stack_of_one_as_one_card_with_undo() {
+            let undone = Each::default();
+            let mut app = app();
+            let cx = stacked(&mut app, vec![staging("")], &Each::default(), Some(&undone));
+            assert!(!content(cx).contains(&t().position(1., 1.)));
+            submit(t().allow, cx);
+            settle(cx);
+            assert!(content(cx).contains(t().decided.allow_once));
+            press(Role::Button, t().undo, cx);
+            assert_eq!(*undone.borrow(), [("replay-staging".into(), once())]);
+            assert!(form(cx));
+        }
+
+        /// Allow all leaves the card in front for its beat, then folds to how many were allowed.
+        #[test]
+        fn beats_the_card_in_front_once_for_allow_all_then_folds() {
+            let mut app = app();
+            let cx = stacked(&mut app, requests(), &Each::default(), None);
+            let all = cx.update(|_, _| t().allow_all(3.));
+            let button = crate::harness::node(Role::Button, &all, cx);
+            cx.simulate_click(button.bounds.center(), gpui_kit::Modifiers::none());
+            frame(cx);
+            // The front card stays for its beat.
+            assert!(form(cx));
+            settle(cx);
+            assert!(content(cx).contains(&t().stack_done(3., 0.)));
+        }
+
+        /// Each answer brings the next card, Allow all answers what is left, and Undo starts the stack again.
+        #[test]
+        fn goes_through_the_stack_and_allow_all_answers_the_rest() {
+            let (answers, undone) = (Each::default(), Each::default());
+            let mut app = app();
+            let cx = stacked(&mut app, requests(), &answers, Some(&undone));
+            assert!(content(cx).contains(&t().position(1., 3.)));
+            press(Role::RadioButton, radio(Decision::Deny), cx);
+            submit(t().deny, cx);
+            settle(cx);
+            assert!(content(cx).contains(&t().position(2., 3.)));
+            press(Role::Button, &t().allow_all(2.), cx);
+            settle(cx);
+            assert_eq!(answers.borrow().len(), 3);
+            assert!(content(cx).contains(&t().stack_done(2., 1.)));
+            press(Role::Button, t().undo, cx);
+            assert!(content(cx).contains(&t().position(1., 3.)));
+        }
+
+        /// With nothing denied, the stack's line counts what was allowed alone.
+        #[test]
+        fn says_only_what_was_allowed_when_nothing_was_denied() {
+            let mut app = app();
+            let mut two = requests();
+            two.truncate(2);
+            let cx = stacked(&mut app, two, &Each::default(), None);
+            press(Role::Button, &t().allow_all(2.), cx);
+            settle(cx);
+            assert!(content(cx).contains(&t().stack_done(2., 0.)));
+        }
     }
 }

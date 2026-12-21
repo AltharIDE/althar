@@ -391,4 +391,159 @@ mod tests {
         let props: TablePanelProps = serde_json::from_str(r#"{ "path": "a.csv" }"#).unwrap();
         assert_eq!(props.source, None);
     }
+
+    /// The web's cases, pressed and typed as a person does, in GPUI's test window.
+    mod window {
+        use gpui_kit::{Role, accesskit};
+
+        use super::*;
+        use crate::harness::{all, app, find, key, node, nodes, open, press, says};
+
+        fn table() -> TableRef {
+            TableRef {
+                head: vec!["day".into(), "refunds".into()],
+                rows: vec![vec!["2026-11-02".into(), "14".into()]],
+                total: Some(1),
+            }
+        }
+
+        fn source() -> CodeRead {
+            CodeRead {
+                text: "day,refunds\n2026-11-02,14\n".into(),
+                from: 1,
+                total: 2,
+                cut: false,
+            }
+        }
+
+        /// A panel of `props`, in a room 700 by 500.
+        fn shown(props: TablePanelProps) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+            move |_, _| {
+                div()
+                    .w(px(700.))
+                    .h(px(500.))
+                    .child(TablePanel::new("panel", props.clone(), |_, _| {}).on_open(|_, _| {}))
+                    .into_any_element()
+            }
+        }
+
+        fn props(path: &str) -> TablePanelProps {
+            serde_json::from_str(&format!(r#"{{ "path": "{path}" }}"#)).unwrap()
+        }
+
+        /// By `m` it shows the other way, from anywhere in it that isn't a field; a modifier's `m` is another key.
+        #[test]
+        fn switches_between_the_table_and_its_source_by_m_but_not_as_the_person_types_nor_with_a_modifier()
+         {
+            let t = words().kit.thread.table_panel;
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(table()),
+                    source: Some(Some(source())),
+                    ..props("r.csv")
+                }),
+            );
+            // focus goes into the panel, as the web's test puts it on this button
+            press(Role::Button, t.open, cx);
+            key(&format!("cmd-{}", t.show_key), cx);
+            assert!(find(Role::ColumnHeader, "day", cx).is_some());
+            key(t.show_key, cx);
+            assert!(
+                nodes(cx)
+                    .iter()
+                    .all(|node| node.node.role() != Role::ColumnHeader)
+            );
+            assert_eq!(
+                node(Role::RadioButton, t.source, cx).node.toggled(),
+                Some(accesskit::Toggled::True)
+            );
+            press(Role::RadioButton, t.table, cx);
+            assert!(find(Role::ColumnHeader, "day", cx).is_some());
+        }
+
+        /// What is wrong stands over the source, with no way to switch; a source that can't be read isn't said.
+        #[test]
+        fn shows_the_source_alone_under_what_is_wrong_where_it_doesnt_read_as_a_table_and_no_source_where_it_cant_be_read()
+         {
+            let t = words().kit.thread.table_panel;
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    error: Some("This file doesn’t read as a table.".into()),
+                    source: Some(Some(source())),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says("This file doesn’t read as a table.", cx));
+            assert!(says("2026-11-02,14", cx));
+            assert!(
+                nodes(cx)
+                    .iter()
+                    .all(|node| node.node.role() != Role::RadioGroup)
+            );
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    error: Some("This file isn’t in the task’s worktree.".into()),
+                    source: Some(None),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says("This file isn’t in the task’s worktree.", cx));
+            assert!(!says("2026-11-02,14", cx));
+            assert!(!says(t.unsourced, cx));
+        }
+
+        /// A table whose source can't be read says so in its place, with nothing to copy.
+        #[test]
+        fn says_its_source_cant_be_shown_where_it_reads_as_a_table_but_not_as_written() {
+            let t = words().kit.thread.table_panel;
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(table()),
+                    source: Some(None),
+                    default_way: Some(TableWay::Source),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says(t.unsourced, cx));
+            let copy = words().kit.primitives.copy_button.copy;
+            assert!(all(Role::Button, copy, cx).is_empty());
+        }
+
+        /// While more rows may come it says nothing of those held; once none do, how many of all show.
+        #[test]
+        fn says_how_many_of_all_the_rows_show_once_it_holds_no_more_of_them() {
+            let t = words().kit.thread.table_panel;
+            let held = t.held(1., 12_480.);
+            let all_rows = TableRef {
+                total: Some(12_480),
+                ..table()
+            };
+            let mut app = app();
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(all_rows.clone()),
+                    more: true,
+                    ..props("r.csv")
+                }),
+            );
+            assert!(!says(&held, cx));
+            let cx = open(
+                &mut app,
+                shown(TablePanelProps {
+                    table: Some(all_rows),
+                    ..props("r.csv")
+                }),
+            );
+            assert!(says(&held, cx));
+            assert!(says(&t.rows(12_480.), cx));
+        }
+    }
 }
