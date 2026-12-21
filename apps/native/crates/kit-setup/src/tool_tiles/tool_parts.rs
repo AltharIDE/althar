@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _},
     css::{El, el},
     forced::{self, Kind},
     foundations::{Brand, BrandChip, BrandMark, Icon, IconName, ProjectMark},
@@ -31,6 +32,14 @@ use crate::{
 };
 
 type Do = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A status's politeness: a browser reads `role="status"` as a polite live region.
+pub(super) fn polite() -> Aria {
+    Aria {
+        live: Some(gpui_kit::accesskit::Live::Polite),
+        ..Aria::default()
+    }
+}
 type Turn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// Who gets a tool and where, in a line: off, or its roles and, where there are several projects and it isn't a
@@ -597,12 +606,12 @@ impl RenderOnce for TilesLoading {
             );
         }
         // `role="status" aria-busy="true"`: a status has no name of its own; its hidden words are what it says.
-        div()
-            .id(id)
-            .role(Role::Status)
-            .child(VisuallyHidden::new(self.label))
-            .child(grid)
-            .observe()
+        El::new()
+            .attr("aria-busy", "true")
+            .on(div().id(id).role(Role::Status))
+            .finish(|status| status.aria(polite()).observe().into_any_element())
+            .element(VisuallyHidden::new(self.label))
+            .element(grid)
     }
 }
 

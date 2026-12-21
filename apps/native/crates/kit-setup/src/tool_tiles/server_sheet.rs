@@ -12,6 +12,7 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    aria::AriaExt as _,
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName},
@@ -344,8 +345,14 @@ impl RenderOnce for ServerSheet {
                 }
                 (None, None) => {
                     let mut files = el(&STYLES, "files")
+                        .attr("aria-busy", "true")
                         .on(div().id((id.clone(), "reading")).role(Role::Status))
-                        .observed()
+                        .finish(|status| {
+                            status
+                                .aria(super::tool_parts::polite())
+                                .observe()
+                                .into_any_element()
+                        })
                         .element(VisuallyHidden::new(t.reading));
                     for agent in &agents {
                         files = files.element(
