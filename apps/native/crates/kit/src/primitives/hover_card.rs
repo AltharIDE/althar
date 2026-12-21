@@ -426,7 +426,7 @@ impl RenderOnce for HoverCard {
             }));
         }
 
-        // Focus from the keyboard opens it at once; focus leaving shuts it.
+        // Focus opens it at once, unless a press on it brought the focus; focus leaving shuts it.
         let focused = trigger_focus.is_focused(window);
         let (was_focused, pressed) = {
             let kept = card_kept.read(cx);
@@ -442,7 +442,9 @@ impl RenderOnce for HoverCard {
                     card_kept.update(cx, |kept, _| kept.escaped = false);
                     Pop::sample((id.clone(), "pop"), true, window, cx);
                 }
-                true if !pressed && window.last_input_was_keyboard() => {
+                // Any focus but a press's own, as Radix opens it: the keyboard's, and focus put there (given back
+                // as a dialog shuts, or by what moves it).
+                true if !pressed => {
                     card_kept.update(cx, |kept, _| kept.delayed = false);
                     let changer = changer.clone();
                     window.defer(cx, move |window, cx| changer.change(true, window, cx));
@@ -907,6 +909,28 @@ mod plays {
         after(Duration::ZERO, cx);
         assert_eq!(tips(cx), ["Add"]);
         after(Duration::from_millis(400), cx);
+        assert!(tips(cx).is_empty());
+    }
+
+    /// Focus put on what it names opens its tip, as Radix opens one on any focus (given back as a dialog shuts);
+    /// focus a press on it brings opens none.
+    #[test]
+    fn focus_put_there_opens_its_tip_and_a_press_does_not() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+        });
+        // Put there, with no key pressed: the window's next stop.
+        cx.update(|window, cx| window.focus_next(cx));
+        after(Duration::ZERO, cx);
+        after(Duration::from_millis(50), cx);
+        assert_eq!(tips(cx), ["Add"]);
+        cx.update(|window, cx| window.blur(cx));
+        after(Duration::from_millis(400), cx);
+        assert!(tips(cx).is_empty());
+        // Pressed, it takes the focus and shows no tip for it.
+        crate::primitives::harness::click(inside(10., 10.), cx);
+        after(Duration::from_millis(50), cx);
         assert!(tips(cx).is_empty());
     }
 
