@@ -1,13 +1,21 @@
 //! `setup/Accounts`: `<Accounts agent accounts onSignIn? onRename? onMove? onRemove? removed? onSignOut? onAdd?
 //! signIn? />`.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
-use althar_kit_setup::{AccountEntry, Accounts, AccountsSignIn, Removed};
-use gpui_kit::{App, IntoElement, SharedString, Window, div};
+use althar_kit_setup::{
+    AccountEntry, AccountSignIn, AccountSignInProps, AccountSignInStep, Accounts, AccountsSignIn,
+    Removed,
+};
+use gpui_kit::{AnyElement, App, IntoElement, SharedString, Task, Window, div};
 
 use super::setting_parts::heading_level;
-use crate::tree::{Props, Registry};
+use crate::{
+    data::Data,
+    tree::{Props, Registry},
+};
+
+const SIGN_IN_STORIES: &str = "src/setup/Accounts/AccountSignIn.stories.tsx";
 
 pub fn register(registry: &mut Registry) {
     registry.component(
@@ -20,6 +28,7 @@ pub fn register(registry: &mut Registry) {
         "AccountSignIn",
         account_sign_in,
     );
+    registry.local(SIGN_IN_STORIES, "Walking", walking);
 }
 
 /// The accounts as a story's props give them.
@@ -80,11 +89,14 @@ pub(super) fn accounts(props: &Props) -> Accounts {
 }
 
 /// `<AccountSignIn agent position account? step ways … />`: the sheet a sign-in gives its line of the list.
-pub(super) fn account_sign_in(props: &Props, _: &mut Window, _: &mut App) -> gpui_kit::AnyElement {
-    use althar_kit_setup::{AccountSignIn, AccountSignInProps};
+pub(super) fn account_sign_in(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    sheet(props, props.de::<AccountSignInProps>(), true).into_any_element()
+}
 
-    let mut sheet = AccountSignIn::new(props.id(), props.de::<AccountSignInProps>());
-    if let Some(heard) = props.handler("onWay") {
+/// The sheet of `given`, telling the story's handlers what it hears; its `onWay` too where `way` is set.
+fn sheet(props: &Props, given: AccountSignInProps, way: bool) -> AccountSignIn {
+    let mut sheet = AccountSignIn::new(props.id(), given);
+    if way && let Some(heard) = props.handler("onWay") {
         sheet = sheet.on_way(move |way, _, _| heard.call(way));
     }
     macro_rules! says {
@@ -111,5 +123,86 @@ pub(super) fn account_sign_in(props: &Props, _: &mut Window, _: &mut App) -> gpu
     does!("onBack", on_back);
     says!("onDone", on_done);
     does!("onCancel", on_cancel);
-    sheet.into_any_element()
+    sheet
+}
+
+thread_local! {
+    static DATA: Data = Data::new();
+}
+
+/// What `Walking` keeps: the step its sign-in is at, and the timers that walk it on.
+struct Walk {
+    step: AccountSignInStep,
+    timers: Option<Task<()>>,
+}
+
+/// The stories' own `Walking`: a sign-in from the browser to a name, as a consumer drives it, in the list as
+/// `InTheList` draws it (a new account, after Codex's plans and before its key). A way chosen is told to the story's
+/// `onWay` and opens the browser's step; 150 ms on it is checking, and 300 ms on it is named.
+fn walking(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let mut given = props.de::<AccountSignInProps>();
+    let first = given.step.clone();
+    let walk = window.use_keyed_state((id.clone(), "walk"), cx, |_, _| Walk {
+        step: first,
+        timers: None,
+    });
+    given.step = walk.read(cx).step.clone();
+    let heard = props.handler("onWay");
+    let node = sheet(props, given, false)
+        .on_way(move |way, window, cx| {
+            if let Some(heard) = &heard {
+                heard.call(way);
+            }
+            let weak = walk.downgrade();
+            let task = window.spawn(cx, async move |cx| {
+                for step in [
+                    AccountSignInStep::Checking { key: false },
+                    AccountSignInStep::Named {
+                        name: "weekend".into(),
+                        who: Some("you@weekend.dev".into()),
+                        paid: Some("ChatGPT Plus".into()),
+                        placed: None,
+                        saving: false,
+                    },
+                ] {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(150))
+                        .await;
+                    let Some(walk) = weak.upgrade() else { return };
+                    let going = cx.update(|window, cx| {
+                        walk.update(cx, |walk, _| walk.step = step);
+                        window.refresh();
+                    });
+                    if going.is_err() {
+                        return;
+                    }
+                }
+            });
+            walk.update(cx, |walk, cx| {
+                walk.step = AccountSignInStep::Browser {
+                    host: "chatgpt.com".into(),
+                    link: None,
+                    paste: false,
+                    paste_error: None,
+                };
+                walk.timers = Some(task);
+                cx.notify();
+            });
+        })
+        .into_any_element();
+    let accounts = DATA
+        .with(|data| data.fixture("setup/setup#/ACCOUNTS"))
+        .expect("the accounts' fixture is exported");
+    Accounts::new(
+        (id, "accounts"),
+        "Codex",
+        Props::new(&accounts, props.scope().clone()).de::<Vec<AccountEntry>>(),
+    )
+    .sign_in(AccountsSignIn {
+        account: None,
+        at: Some(4),
+        node,
+    })
+    .into_any_element()
 }
