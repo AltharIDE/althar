@@ -43,6 +43,9 @@ pub struct Said {
     pub focus: Option<gpui_kit::FocusHandle>,
     /// The part the web's motion capture names it by where it is gone by the end (an overlay's `panel`): its class.
     pub part: Option<&'static str>,
+    /// It goes round for as long as it's shown, as an animation that runs for ever does: the part named after it
+    /// ([`ObservePart::part`]) loops ([`Looped`]).
+    pub looped: Option<Looped>,
 }
 
 /// Says what the part observed next is ([`Said`]).
@@ -222,10 +225,14 @@ pub trait ObservePart: gpui_kit::Element + Sized {
     fn part(self, name: &'static str) -> NamedPart<Self> {
         #[cfg(feature = "test-support")]
         {
+            // What was said of it stays for the part observed round it, if any: only whether it loops is taken.
+            let said = recording::SAID.take();
+            let looping = said.as_ref().and_then(|said| said.looped);
+            recording::SAID.set(said);
             recording::Observed {
                 inner: self,
                 part: Some(name),
-                looping: None,
+                looping,
                 said: None,
                 dom: None,
             }
