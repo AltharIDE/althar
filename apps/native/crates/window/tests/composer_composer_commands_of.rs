@@ -15,7 +15,16 @@ use serde_json::json;
 
 type Said = Rc<RefCell<Vec<String>>>;
 
-fn recording() -> (Said, Rc<dyn Fn(&str)>) {
+/// Each run asked, by the way it runs (none: the project's own).
+type Ran = Rc<RefCell<Vec<Option<String>>>>;
+
+/// What a run command is given to run with.
+type OnRun = Rc<dyn Fn(Option<&str>)>;
+
+/// What a command is given to say with.
+type Says = Rc<dyn Fn(&str)>;
+
+fn recording() -> (Said, Says) {
     let said: Said = Rc::default();
     let kept = said.clone();
     (
@@ -251,10 +260,9 @@ fn runnable(change: impl FnOnce(&mut Runnable)) -> Runnable {
 
 #[test]
 fn run_runs_the_project_as_it_runs_by_default_with_nothing_to_pick() {
-    let ran: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+    let ran: Ran = Rc::default();
     let kept = ran.clone();
-    let on_run: Rc<dyn Fn(Option<&str>)> =
-        Rc::new(move |id| kept.borrow_mut().push(id.map(str::to_owned)));
+    let on_run: OnRun = Rc::new(move |id| kept.borrow_mut().push(id.map(str::to_owned)));
     let only = run_command_of(&[runnable(|_| {})], on_run.clone());
     assert!(only.options.is_none());
     assert_eq!(only.now.as_deref(), Some("bun run dev"));
@@ -265,10 +273,9 @@ fn run_runs_the_project_as_it_runs_by_default_with_nothing_to_pick() {
 
 #[test]
 fn run_offers_each_way_to_run_it_named_as_it_is_named() {
-    let ran: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+    let ran: Ran = Rc::default();
     let kept = ran.clone();
-    let on_run: Rc<dyn Fn(Option<&str>)> =
-        Rc::new(move |id| kept.borrow_mut().push(id.map(str::to_owned)));
+    let on_run: OnRun = Rc::new(move |id| kept.borrow_mut().push(id.map(str::to_owned)));
     let command = run_command_of(
         &[
             runnable(|_| {}),

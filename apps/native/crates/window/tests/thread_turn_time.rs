@@ -1,16 +1,21 @@
 //! `tests/renderer/shared/thread/turnTime.test.tsx`, ported where it checks what the helpers give.
 //!
 //! The case that gives a turn block its `spent` (`gives a turn over the time its items' turns kept, and none to one at
-//! work`) is `blocks_of`'s, in `thread_thread.rs`. `names the part that took most on the line, and opens to every part`
+//! work`) is `blocks_of`'s, and is at the end of this file. `names the part that took most on the line, and opens to every part`
 //! renders the kit's `WorkedFor`: only a view can check it.
+
+mod thread_fixtures;
 
 use std::collections::HashMap;
 
-use althar_contract::TurnTime;
+use althar_contract::{ThreadItem, TurnTime};
+use althar_window::shared::thread::blocks::{Block, ThreadSource, blocks_of};
 use althar_window::shared::thread::turn_time::{
     Spent, Went, duration, line_of, most_of, spent_of, spent_words, turns_by_id, went_words,
 };
+use indexmap::IndexMap;
 use serde_json::{Value, json};
+use thread_fixtures::*;
 
 fn turn(id: &str, times: Value) -> TurnTime {
     let mut base =
@@ -141,4 +146,38 @@ fn where_a_turns_time_went_says_each_part_of_a_second_or_more_and_names_the_one_
     .expect("time kept");
     assert_eq!(most_of(&handed).as_deref(), Some("40s handing over"));
     assert_eq!(duration(3_725_000.0), "1h 2m");
+}
+
+fn in_turn(item: &ThreadItem, id: &str) -> ThreadItem {
+    with(item, json!({ "turn": id }))
+}
+
+#[test]
+fn where_a_turns_time_went_gives_a_turn_over_the_time_its_items_turns_kept_and_none_to_one_at_work()
+{
+    let thread = [
+        you("Add a retry"),
+        in_turn(&thinks("Where is the call?"), "t1"),
+        in_turn(&says("Done: it retries."), "t1"),
+    ];
+    let turns = kept(vec![turn(
+        "t1",
+        json!({ "place": 190_000, "work": 40_000 }),
+    )]);
+    let spent_of = |running: bool| {
+        let source = ThreadSource {
+            items: &thread,
+            turn_running: running,
+            turns: Some(&turns),
+            ..ThreadSource::default()
+        };
+        let shown = blocks_of(&source, &IndexMap::new(), &|_| "just now".to_owned(), NOW);
+        let Block::Turn(block) = &shown[1] else {
+            panic!("a turn")
+        };
+        block.spent.clone()
+    };
+    let over = spent_of(false).expect("its time");
+    assert_eq!((over.total, over.place), (230_000.0, 190_000.0));
+    assert_eq!(spent_of(true), None);
 }

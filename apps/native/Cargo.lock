@@ -550,6 +550,7 @@ dependencies = [
  "gpui-kit",
  "indexmap",
  "jiff 1.1.1",
+ "regex",
  "rusty-leveldb",
  "serde",
  "serde_json",
