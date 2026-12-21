@@ -1,9 +1,9 @@
 //! `primitives/Heading`: a heading at the rank it is given.
 
 use gpui_kit::{
-    App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Refineable,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window,
-    div,
+    App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, div,
 };
 
 use crate::observe::Observe;
@@ -61,6 +61,8 @@ pub struct Heading {
     text: SharedString,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
+    /// Where focus can be sent, as the web's `tabIndex={-1}` and a ref: never a stop of Tab's.
+    focus: Option<FocusHandle>,
 }
 
 impl Heading {
@@ -74,7 +76,15 @@ impl Heading {
             level,
             text: text.into(),
             style: StyleRefinement::default(),
+            focus: None,
         }
+    }
+
+    /// The heading takes focus where it is sent there through this handle, as the web's `tabIndex={-1}` with a ref:
+    /// a part that opens out lands focus on its title, so a screen reader says where it is.
+    pub fn focus(mut self, focus: &FocusHandle) -> Heading {
+        self.focus = Some(focus.clone());
+        self
     }
 }
 
@@ -103,6 +113,9 @@ impl RenderOnce for Heading {
             .font_weight(FontWeight::BOLD)
             .my(font_size * margin);
         heading.style().refine(&self.style);
+        if let Some(focus) = &self.focus {
+            heading = heading.track_focus(focus);
+        }
         heading.child(self.text).observe()
     }
 }
@@ -112,7 +125,10 @@ mod tests {
     use gpui_kit::{IntoElement, accesskit};
 
     use super::{Heading, HeadingLevel};
-    use crate::primitives::harness::{app, nodes, open};
+    use crate::{
+        control::focus_handle,
+        primitives::harness::{app, frame, keys, nodes, open},
+    };
 
     const LEVELS: [HeadingLevel; 6] = [
         HeadingLevel::H1,
@@ -145,5 +161,32 @@ mod tests {
     fn steps_one_rank_down_stopping_at_six() {
         let below: Vec<usize> = LEVELS.iter().map(|level| level.below().rank()).collect();
         assert_eq!(below, [2, 3, 4, 5, 6, 6]);
+    }
+
+    /// As the web's `tabIndex={-1}` with a ref: focus lands on it where it is sent, and Tab never stops there.
+    #[test]
+    fn it_takes_focus_where_it_is_sent_and_is_no_stop_of_tabs() {
+        let mut app = app();
+        let kept = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let keep = kept.clone();
+        let cx = open(&mut app, move |window, cx| {
+            let focus = focus_handle(&"title-focus".into(), window, cx);
+            *keep.borrow_mut() = Some(focus.clone());
+            Heading::new("title", HeadingLevel::H2, "Agents")
+                .focus(&focus)
+                .into_any_element()
+        });
+        let focus = kept.borrow().clone().unwrap();
+        keys("tab", cx);
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
+        cx.update(|window, cx| focus.focus(window, cx));
+        frame(cx);
+        assert!(cx.update(|window, _| focus.is_focused(window)));
+        // Still the heading it was, for a screen reader to say.
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == accesskit::Role::Heading)
+        );
     }
 }

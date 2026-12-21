@@ -113,7 +113,7 @@ pub use overlay::{
     Placement, WithOverlay, after_frame, current_layer, focus_first, loop_tab, overlaid,
 };
 pub use panel::Panel;
-pub use path::{Path, visible_path};
+pub use path::{Path, spoken_path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize, ProblemWords};
