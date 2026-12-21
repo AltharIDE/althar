@@ -230,6 +230,8 @@ pub struct Css {
     pub nowrap: Option<bool>,
     pub text_align: Option<TextAlign>,
     pub ellipsis: Option<bool>,
+    /// `box-decoration-break: clone`: an inline element's border, padding and corners on every line it takes.
+    pub decoration_clone: Option<bool>,
     pub line_clamp: Option<usize>,
     /// `white-space`, whole (`nowrap` above is whether it is `nowrap` or `pre`); it inherits.
     pub white_space: Option<WhiteSpace>,
@@ -468,6 +470,7 @@ impl Css {
             "scale" => self.scale = None,
             "text-decoration" | "text-decoration-line" => self.underline = None,
             "text-overflow" => self.ellipsis = None,
+            "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
             "transition" => (extra.transitions, extra.transition_duration) = (None, None),
@@ -1016,6 +1019,9 @@ impl Css {
                 })
             }
             "text-overflow" => self.ellipsis = Some(ident() == Some("ellipsis")),
+            "box-decoration-break" | "-webkit-box-decoration-break" => {
+                self.decoration_clone = Some(ident() == Some("clone"))
+            }
             "-webkit-line-clamp" | "line-clamp" => {
                 let Some(lines) = one().and_then(number) else {
                     return false;
