@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 17:47:50 +0000
-Subject: [PATCH 17/19] box-sizing: content-box, passed to Taffy
+Subject: [PATCH 23/25] box-sizing: content-box, passed to Taffy
 
 Style gains box_sizing (BoxSizing::BorderBox, the default, or ContentBox), which
 Taffy takes: with content-box an element's size, min_size and max_size are its
@@ -13,7 +13,7 @@ containing block's too (width: 100% with a padding either side).
  2 files changed, 28 insertions(+)
 
 diff --git a/gpui/src/style.rs b/gpui/src/style.rs
-index 5269c1d..8b704ee 100644
+index 268c57d..765f408 100644
 --- a/gpui/src/style.rs
 +++ b/gpui/src/style.rs
 @@ -356,6 +356,9 @@ pub struct Style {
@@ -26,7 +26,7 @@ index 5269c1d..8b704ee 100644
      /// How should the position of this element be tweaked relative to the layout defined?
      #[refineable]
      pub inset: Edges<Length>,
-@@ -999,6 +1002,7 @@ impl Default for Style {
+@@ -1020,6 +1023,7 @@ impl Default for Style {
              restrict_scroll_to_axis: false,
              scrollbar_width: AbsoluteLength::default(),
              position: Position::Relative,
@@ -34,7 +34,7 @@ index 5269c1d..8b704ee 100644
              inset: Edges::auto(),
              margin: Edges::<Length>::zero(),
              padding: Edges::<DefiniteLength>::zero(),
-@@ -1544,6 +1548,28 @@ impl From<Overflow> for taffy::style::Overflow {
+@@ -1572,6 +1576,28 @@ impl From<Overflow> for taffy::style::Overflow {
      }
  }
  

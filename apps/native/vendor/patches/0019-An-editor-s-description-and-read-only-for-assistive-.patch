@@ -1,0 +1,198 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 16:04:03 +0000
+Subject: [PATCH 19/25] An editor's description and read-only, for assistive
+ technology
+
+GPUI's elements gain aria_readonly, AccessKit's read-only flag. gpui-base's
+InputAccessibility gains a description, read after the editor's name, role
+and value, and read-only, which an editor made read-only exposes anyway; its
+test snapshots read the flag.
+---
+ gpui-base/src/input/base/state.rs | 64 +++++++++++++++++++++++++++++++
+ gpui-base/src/test_support.rs     |  8 ++++
+ gpui/src/elements/div.rs          | 11 ++++++
+ 3 files changed, 83 insertions(+)
+
+diff --git a/gpui-base/src/input/base/state.rs b/gpui-base/src/input/base/state.rs
+index b2f4a58..9166c3a 100644
+--- a/gpui-base/src/input/base/state.rs
++++ b/gpui-base/src/input/base/state.rs
+@@ -674,6 +674,8 @@ pub struct InputAccessibility {
+     accessibility_id: Option<SharedString>,
+     expanded: Option<bool>,
+     value_exposed: bool,
++    description: Option<SharedString>,
++    read_only: bool,
+ }
+ 
+ impl InputAccessibility {
+@@ -685,9 +687,33 @@ impl InputAccessibility {
+             accessibility_id: None,
+             expanded: None,
+             value_exposed: true,
++            description: None,
++            read_only: false,
+         }
+     }
+ 
++    /// What assistive technology reads after the editor's name, role and value: a hint, such as what the composer
++    /// sends to.
++    pub fn with_description(mut self, description: Option<SharedString>) -> Self {
++        self.description = description;
++        self
++    }
++
++    /// Exposes the editor as read-only (`aria-readonly`), as one whose words can be read and selected but not changed
++    /// is, though the editor itself takes input. An editor made read-only (`InputState::set_readonly`) says so anyway.
++    pub fn with_read_only(mut self, read_only: bool) -> Self {
++        self.read_only = read_only;
++        self
++    }
++
++    pub fn description(&self) -> Option<&SharedString> {
++        self.description.as_ref()
++    }
++
++    pub fn read_only(&self) -> bool {
++        self.read_only
++    }
++
+     pub fn with_label(mut self, label: Option<SharedString>) -> Self {
+         self.label = label;
+         self
+@@ -6219,6 +6245,12 @@ impl<M: InputModeKind> InputBaseState<M> {
+                     .when_some(accessibility.expanded, |this, expanded| {
+                         this.aria_expanded(expanded)
+                     })
++                    .when_some(accessibility.description.clone(), |this, description| {
++                        this.aria_description(description)
++                    })
++                    .when(accessibility.read_only || self.readonly, |this| {
++                        this.aria_readonly(true)
++                    })
+                     .when_some(exposed_text, |this, text| this.aria_value(text))
+                     .when_some(text_runs, |this, runs| {
+                         this.a11y_synthetic_children(move |builder| runs.push(builder))
+@@ -6479,6 +6511,38 @@ mod tests {
+         assert_eq!(state.read_with(cx, |state, _| state.value()), "masked🦀");
+     }
+ 
++    #[gpui::test]
++    fn accessibility_projects_a_description_and_read_only(cx: &mut TestAppContext) {
++        cx.update(crate::init);
++        let (state, cx) =
++            cx.add_window_view(|window, cx| crate::input::InputState::new(window, cx));
++        for (read_only, readonly_state, exposed) in [
++            (false, false, None),
++            (true, false, Some(true)),
++            (false, true, Some(true)),
++        ] {
++            cx.update(|window, cx| {
++                state.update(cx, |state, cx| {
++                    state.set_accessibility(
++                        InputAccessibility::new(Some(gpui::Role::MultilineTextInput))
++                            .with_label(Some("Message".into()))
++                            .with_description(Some("Sends to the lead".into()))
++                            .with_read_only(read_only),
++                    );
++                    state.readonly = readonly_state;
++                    cx.notify();
++                });
++                window.draw(cx).clear(cx);
++                let editor = crate::test_support::snapshots(window)
++                    .into_iter()
++                    .find(|node| node.role() == Some(gpui::Role::MultilineTextInput))
++                    .expect("an editor node");
++                assert_eq!(editor.description(), Some("Sends to the lead"));
++                assert_eq!(editor.read_only(), exposed);
++            });
++        }
++    }
++
+     #[gpui::test]
+     fn accessibility_projects_the_expanded_state(cx: &mut TestAppContext) {
+         cx.update(crate::init);
+diff --git a/gpui-base/src/test_support.rs b/gpui-base/src/test_support.rs
+index 724fc21..130f00f 100644
+--- a/gpui-base/src/test_support.rs
++++ b/gpui-base/src/test_support.rs
+@@ -36,6 +36,7 @@ pub struct ElementSnapshot {
+     focused: Option<bool>,
+     focus_action: bool,
+     disabled: Option<bool>,
++    read_only: Option<bool>,
+     label: Option<SharedString>,
+     description: Option<SharedString>,
+     placeholder: Option<SharedString>,
+@@ -67,6 +68,7 @@ impl fmt::Debug for ElementSnapshot {
+             .field("focused", focused)
+             .field("focus_action", &self.focus_action)
+             .field("disabled", &self.disabled)
++            .field("read_only", &self.read_only)
+             .field("label", &self.label)
+             .field("description", &self.description)
+             .field("placeholder", &self.placeholder)
+@@ -133,6 +135,10 @@ impl ElementSnapshot {
+     pub fn disabled(&self) -> Option<bool> {
+         self.disabled
+     }
++    /// Whether the element's value can be read but not changed; `None` where it doesn't say so.
++    pub fn read_only(&self) -> Option<bool> {
++        self.read_only
++    }
+     /// The accessibility label; it can intentionally differ from visible text.
+     pub fn label(&self) -> Option<&str> {
+         self.label.as_deref()
+@@ -239,6 +245,7 @@ impl Registration {
+             focused: semantics.focused,
+             focus_action: semantics.focus_action,
+             disabled: semantics.disabled,
++            read_only: semantics.read_only,
+             label: semantics.label.clone(),
+             description: semantics.description.clone(),
+             placeholder: semantics.placeholder.clone(),
+@@ -532,6 +539,7 @@ impl<E: Element<PrepaintState = Option<Hitbox>> + InteractiveElement> Element fo
+                 .map(|focus| focus.contains_focused(window, cx)),
+             focus_action: node.supports_action(gpui::accesskit::Action::Focus),
+             disabled: node.is_disabled().then_some(true),
++            read_only: node.is_read_only().then_some(true),
+             label: node.label().map(|label| label.to_owned().into()),
+             description: node.description().map(|text| text.to_owned().into()),
+             placeholder: node.placeholder().map(|text| text.to_owned().into()),
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 3cea912..56caaf5 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -1448,6 +1448,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+         self
+     }
+ 
++    /// Set that this element's value can be read and selected but not changed (`aria-readonly`), as a read-only
++    /// text field is.
++    fn aria_readonly(mut self, read_only: bool) -> Self {
++        self.interactivity().aria.read_only = read_only;
++        self
++    }
++
+     /// Set the toggled state for this element.
+     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
+         self.interactivity().aria.toggled = Some(toggled);
+@@ -2199,6 +2206,7 @@ pub(crate) struct AriaProperties {
+     pub(crate) keyshortcuts: Option<SharedString>,
+     pub(crate) selected: Option<bool>,
+     pub(crate) expanded: Option<bool>,
++    pub(crate) read_only: bool,
+     pub(crate) toggled: Option<accesskit::Toggled>,
+     pub(crate) numeric_value: Option<f64>,
+     pub(crate) min_numeric_value: Option<f64>,
+@@ -3676,6 +3684,9 @@ impl Interactivity {
+         if let Some(expanded) = self.aria.expanded {
+             node.set_expanded(expanded);
+         }
++        if self.aria.read_only {
++            node.set_read_only();
++        }
+         if let Some(toggled) = self.aria.toggled {
+             node.set_toggled(toggled);
+         }
