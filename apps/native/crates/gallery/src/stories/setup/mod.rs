@@ -11,15 +11,20 @@ use gpui_kit::{App, SharedString, Window};
 use crate::tree::{Props, Registry};
 
 mod about_althar;
+mod accounts;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
 mod app_version;
 #[cfg(feature = "wip-setup-a")]
+mod connect_card;
+#[cfg(feature = "wip-setup-a")]
 mod connect_parts;
 mod connections;
 mod conventions;
 mod empty_state;
+#[cfg(feature = "wip-setup-a")]
+mod first_connections;
 mod instructions;
 mod model_switches;
 mod plans_and_reviews;
@@ -48,6 +53,7 @@ pub mod task_folders;
 pub mod upstream_offer;
 
 pub fn register(registry: &mut Registry) {
+    accounts::register(registry);
     settings_nav::register(registry);
     setting_parts::register(registry);
     upstream_offer::register(registry);
@@ -69,6 +75,10 @@ pub fn register(registry: &mut Registry) {
     connections::register(registry);
     #[cfg(feature = "wip-setup-a")]
     connect_parts::register(registry);
+    #[cfg(feature = "wip-setup-a")]
+    connect_card::register(registry);
+    #[cfg(feature = "wip-setup-a")]
+    first_connections::register(registry);
     empty_state::register(registry);
     model_switches::register(registry);
     about_althar::register(registry);

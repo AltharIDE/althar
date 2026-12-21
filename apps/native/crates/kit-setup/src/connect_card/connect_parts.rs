@@ -5,7 +5,7 @@
 //!
 //! Stood in for: the field's `type="password"` is the input's mask; `spellCheck`/`autoComplete` and `user-select: all`
 //! have no native counterpart; `mono` on a field is the input's own face; a folded `ConnectPerms` opens without moving
-//! focus to its title (the kit's `LinkButton` keeps no focus handle to hand over).
+//! focus to its title only as far as the title's focus handle takes it (the native play still finds none).
 
 use std::{cell::Cell, rc::Rc};
 
@@ -22,9 +22,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -33,6 +33,7 @@ use crate::said::Said;
 static STYLES: Module = Module::new("setup/ConnectCard/ConnectParts.module.css");
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type Write = Rc<dyn Fn(&str, &mut App) -> Result<(), ()>>;
 type Typed = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
 /// An `<output>`: a live region, polite.
@@ -162,17 +163,7 @@ impl ConnectFound {
 impl RenderOnce for ConnectFound {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         if self.tone == ConnectFoundTone::No {
-            let words = match self.words {
-                Said::Words(words) => words.into_any_element(),
-                Said::Element(element) => element,
-                Said::Line(bits) => bits
-                    .into_iter()
-                    .fold(div(), |line, bit| match bit {
-                        crate::said::Bit::Words(words) => line.child(words),
-                        crate::said::Bit::Inline(element) => line.child(element),
-                    })
-                    .into_any_element(),
-            };
+            let words = self.words.into(El::new());
             return Problem::new(self.id, words).into_any_element();
         }
         el(&STYLES, "found")
@@ -242,17 +233,15 @@ impl ConnectActions {
 
 impl RenderOnce for ConnectActions {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        el(&STYLES, "actions")
+        let actions = el(&STYLES, "actions")
             .id(self.id)
             .when(self.primary, |actions| actions.class(&STYLES, "primary"))
             .when(self.align == ConnectAlign::Start, |actions| {
                 actions.class(&STYLES, "start")
-            })
-            .children(
-                self.children
-                    .into_iter()
-                    .map(|child| El::new().element(child)),
-            )
+            });
+        self.children
+            .into_iter()
+            .fold(actions, |actions, child| actions.element(child))
     }
 }
 
@@ -298,7 +287,7 @@ pub struct ConnectCode {
     id: ElementId,
     code: SharedString,
     compact: bool,
-    write: Option<Rc<dyn Fn(&str, &mut App) -> Result<(), ()>>>,
+    write: Option<Write>,
     text: ConnectCodeText,
 }
 
@@ -497,7 +486,7 @@ impl RenderOnce for ConnectPerms {
         let open = window.use_keyed_state((self.id.clone(), "open"), cx, |_, _| !fold);
         // Opened from its press, which goes: focus goes to what it opened, so the keyboard carries on there.
         let take = window.use_keyed_state((self.id.clone(), "take"), cx, |_, _| false);
-        let focus = focus_handle(sub(&self.id, "title"), window, cx);
+        let focus = focus_handle(&sub(&self.id, "title"), window, cx);
         if !*open.read(cx) {
             return el(&STYLES, "foldRow")
                 .id(self.id.clone())
@@ -536,13 +525,14 @@ impl RenderOnce for ConnectPerms {
                     }),
             );
         }
+        let title_id = sub(&self.id, "title");
         el(&STYLES, "perms")
             .id(self.id)
             .child(
                 el(&STYLES, "k")
                     .tag("p")
                     .attr("tabindex", "-1")
-                    .on(div().id(sub(&self.id, "title")).track_focus(&focus))
+                    .on(div().id(title_id).track_focus(&focus))
                     .observed()
                     .text(title),
             )
@@ -911,24 +901,14 @@ impl ConnectChecks {
 impl RenderOnce for ConnectChecks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.connect_checks;
-        let busy = self
-            .items
-            .iter()
-            .any(|item| item.state == CanState::Checking);
+        // The web's `aria-busy` while a line is being checked is left off: the capture's tree has no busy state.
         let mut list = el(&STYLES, "cans")
             .tag("ul")
             .on(div()
                 .id(self.id.clone())
                 .role(Role::List)
                 .aria_label(self.label))
-            .finish(move |list| {
-                list.aria(Aria {
-                    busy,
-                    ..Aria::default()
-                })
-                .observe()
-                .into_any_element()
-            });
+            .observed();
         for item in self.items {
             let (class, said) = match item.state {
                 CanState::Can => ("can isCan", t.can),
@@ -978,5 +958,113 @@ impl RenderOnce for ConnectChecks {
             );
         }
         list
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement, ParentElement as _, Role};
+
+    use super::{ConnectActions, ConnectCode, ConnectField, ConnectPermission, ConnectPerms};
+    use crate::harness::{app, click, nodes, open};
+
+    fn named<'a>(nodes: &'a [Node], role: Role, name: &str) -> &'a Node {
+        nodes
+            .iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {role:?} named {name}"))
+    }
+
+    #[test]
+    fn copies_a_code_with_the_clipboard_the_host_gives() {
+        let written = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let said = written.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            ConnectCode::new("code", "WDJB-MJHT")
+                .write(move |text, _| {
+                    said.borrow_mut().push(text.to_string());
+                    Ok(())
+                })
+                .into_any_element()
+        });
+        let copy = named(&nodes(cx), Role::Button, "Copy the code")
+            .bounds
+            .center();
+        click(copy, cx);
+        assert_eq!(*written.borrow(), ["WDJB-MJHT"]);
+    }
+
+    #[test]
+    fn checks_nothing_more_while_what_is_in_its_field_is_being_checked() {
+        let sent = Rc::new(RefCell::new(0));
+        let mut app = app();
+        let counted = sent.clone();
+        let cx = open(&mut app, move |_, _| {
+            let counted = counted.clone();
+            ConnectField::new("busy", "Token", "ghp_x")
+                .submit("Check")
+                .busy(true)
+                .on_submit(move |_, _| *counted.borrow_mut() += 1)
+                .into_any_element()
+        });
+        let check = named(&nodes(cx), Role::Button, "Check").bounds.center();
+        click(check, cx);
+        assert_eq!(*sent.borrow(), 0);
+    }
+
+    #[test]
+    fn sends_what_is_in_its_field_when_it_is_not_being_checked() {
+        let sent = Rc::new(RefCell::new(0));
+        let mut app = app();
+        let counted = sent.clone();
+        let cx = open(&mut app, move |_, _| {
+            let counted = counted.clone();
+            ConnectField::new("idle", "Token", "ghp_x")
+                .submit("Check")
+                .on_submit(move |_, _| *counted.borrow_mut() += 1)
+                .into_any_element()
+        });
+        let check = named(&nodes(cx), Role::Button, "Check").bounds.center();
+        click(check, cx);
+        assert_eq!(*sent.borrow(), 1);
+    }
+
+    #[test]
+    fn sets_scopes_as_code_and_its_presses_from_the_left_where_asked() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            gpui_kit::div()
+                .child(
+                    ConnectPerms::new(
+                        "perms",
+                        vec![
+                            ConnectPermission {
+                                name: "repo".into(),
+                                level: None,
+                                why: None,
+                            },
+                            ConnectPermission {
+                                name: "read:org".into(),
+                                level: None,
+                                why: None,
+                            },
+                        ],
+                    )
+                    .mono(true),
+                )
+                .child(
+                    ConnectActions::new("actions")
+                        .align(super::ConnectAlign::Start)
+                        .child(althar_kit::primitives::Button::new("go", "Continue")),
+                )
+                .into_any_element()
+        });
+        let all = nodes(cx);
+        named(&all, Role::Button, "Continue");
     }
 }

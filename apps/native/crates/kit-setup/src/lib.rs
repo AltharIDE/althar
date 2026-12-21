@@ -5,6 +5,7 @@
 //! says how one is ported and shown to match.
 
 mod about_althar;
+mod accounts;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
@@ -16,6 +17,8 @@ mod connections;
 pub mod control_center;
 mod conventions;
 mod empty_state;
+#[cfg(feature = "wip-setup-a")]
+mod first_connections;
 #[cfg(test)]
 mod harness;
 mod instructions;
@@ -45,22 +48,32 @@ mod tracker_binding;
 pub mod upstream_offer;
 
 pub use about_althar::{AboutHeader, HelpImprove};
+pub use accounts::{
+    AccountEnds, AccountEntry, AccountPlace, AccountProvider, AccountState, Accounts,
+    AccountsSignIn, Paid, Removed,
+};
 pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
 pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
 pub use agents_away::AgentsAway;
 pub use app_version::{AppVersion, AppVersionProps};
 #[cfg(feature = "wip-setup-a")]
 pub use connect_card::{
-    ConnectActions, ConnectAlign, ConnectCan, ConnectChecks, ConnectClip, ConnectCode,
-    ConnectCodeText, ConnectFacts, ConnectFactsRow, ConnectField, ConnectFieldType, ConnectFound,
-    ConnectFoundTone, ConnectPermission, ConnectPerms, ConnectPermsText, ConnectRun, ConnectSteps,
-    ConnectStepsText, ConnectText, ConnectTone, ConnectWaiting,
+    ConnectActions, ConnectAlign, ConnectCan, ConnectCard, ConnectCardAlign, ConnectChecks,
+    ConnectClip, ConnectCode, ConnectCodeText, ConnectFacts, ConnectFactsRow, ConnectField,
+    ConnectFieldType, ConnectFound, ConnectFoundTone, ConnectPager, ConnectPermission,
+    ConnectPerms, ConnectPermsText, ConnectRun, ConnectSteps, ConnectStepsText, ConnectText,
+    ConnectTone, ConnectWaiting, ConnectWayOption, ConnectWays,
 };
 pub use connections::{Connections, ServiceConnection, ServiceOption};
 pub use conventions::{
     Found, NamingRule, NamingRuleText, RepositoryNaming, RepositoryTemplate, TemplateSources,
 };
 pub use empty_state::{EmptyState, EmptyStateVariant};
+#[cfg(feature = "wip-setup-a")]
+pub use first_connections::{
+    FirstConnections, FirstConnectionsCantPush, FirstConnectionsHost, FirstConnectionsRow,
+    FirstConnectionsService,
+};
 pub use instructions::{Instructions, InstructionsShown};
 pub use model_switches::{ModelSwitches, SwitchedModel};
 pub use plans_and_reviews::{
