@@ -5,4 +5,5 @@
 
 pub mod elsewhere;
 pub mod foot;
+pub mod tabs;
 pub mod workspaces;

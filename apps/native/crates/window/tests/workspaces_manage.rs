@@ -294,3 +294,104 @@ mod connect {
         );
     }
 }
+
+mod edit {
+    use super::*;
+    use althar_client::elsewhere::model::CheckedWorkspace;
+    use althar_window::features::workspaces::edit::{Edit, EditHost, OptionField, Phase};
+
+    /// An app whose check finds the workspace `finds` is, and refuses a change where `refuse` says.
+    struct Host {
+        finds: RefCell<String>,
+        refuse: RefCell<Option<String>>,
+        changed: RefCell<Vec<(String, String)>>,
+        saved: RefCell<Vec<(String, String)>>,
+        asked: RefCell<Vec<SshTarget>>,
+    }
+
+    impl EditHost for Host {
+        fn inspect(&self, target: &SshTarget) -> BoxedLocal<Result<CheckedWorkspace, String>> {
+            self.asked.borrow_mut().push(target.clone());
+            let checked = CheckedWorkspace {
+                check_id: format!("check-{}", self.asked.borrow().len()),
+                workspace_id: self.finds.borrow().clone(),
+                host_device_id: format!("dev_{}", "2".repeat(32)),
+                api_version: 2,
+                version: "1.0".into(),
+                target: target.target.clone(),
+            };
+            Box::pin(async move { Ok(checked) })
+        }
+        fn change(&self, id: &str, check_id: &str) -> Result<(), String> {
+            self.changed.borrow_mut().push((id.into(), check_id.into()));
+            self.refuse.borrow().clone().map_or(Ok(()), Err)
+        }
+        fn save(&self, check_id: &str, name: &str) -> Result<(), String> {
+            self.saved.borrow_mut().push((check_id.into(), name.into()));
+            Ok(())
+        }
+    }
+
+    fn host(finds: &str) -> Rc<Host> {
+        Rc::new(Host {
+            finds: RefCell::new(finds.into()),
+            refuse: RefCell::new(None),
+            changed: RefCell::default(),
+            saved: RefCell::default(),
+            asked: RefCell::default(),
+        })
+    }
+
+    #[test]
+    fn keeps_a_host_with_the_same_workspace_at_once_with_its_options() {
+        let workspace = saved("1", "kestrel");
+        let host = host(&workspace.workspace_id);
+        let edit = Edit::new(host.clone(), workspace.clone()).expect("over SSH");
+        assert!(!edit.dirty());
+        edit.set_target("ops@kestrel.example");
+        edit.set_option(OptionField::Port, " 2222 ");
+        assert!(edit.dirty());
+        block_on(edit.save());
+        assert_eq!(host.asked.borrow()[0].port, Some(2222));
+        assert_eq!(edit.kept().target, "ops@kestrel.example");
+        assert!(edit.same() && !edit.dirty());
+        assert_eq!(
+            *host.changed.borrow(),
+            [(workspace.id.clone(), "check-1".to_owned())]
+        );
+    }
+
+    #[test]
+    fn puts_the_connection_back_where_the_app_refuses_it() {
+        let workspace = saved("1", "kestrel");
+        let host = host(&workspace.workspace_id);
+        *host.refuse.borrow_mut() = Some("Couldn't save it.".into());
+        let edit = Edit::new(host.clone(), workspace).expect("over SSH");
+        edit.set_target("elsewhere.example");
+        block_on(edit.save());
+        assert_eq!(edit.kept().target, "kestrel.example");
+        assert!(!edit.same() && edit.dirty());
+        assert_eq!(edit.problem().as_deref(), Some("Couldn't save it."));
+    }
+
+    #[test]
+    fn offers_to_save_another_workspace_beside_it_and_keeps_its_own() {
+        let workspace = saved("1", "kestrel");
+        let host = host(&format!("home_{}", "9".repeat(32)));
+        let edit = Edit::new(host.clone(), workspace).expect("over SSH");
+        edit.set_target("ops@osprey.example");
+        block_on(edit.save());
+        assert!(edit.other().is_some() && host.changed.borrow().is_empty());
+        edit.save_new();
+        assert_eq!(
+            *host.saved.borrow(),
+            [("check-1".to_owned(), "osprey".to_owned())]
+        );
+        assert_eq!(edit.saved_new().as_deref(), Some("osprey"));
+        assert_eq!(edit.target(), "kestrel.example");
+        assert_eq!(edit.phase(), Phase::Idle);
+        // Typing again says nothing of it.
+        edit.set_target("k");
+        assert_eq!(edit.saved_new(), None);
+    }
+}

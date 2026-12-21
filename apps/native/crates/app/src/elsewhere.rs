@@ -376,3 +376,28 @@ impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces
         Box::pin(async move { controller.pair(owner, &code, &name).await })
     }
 }
+
+impl althar_window::features::workspaces::edit::EditHost for AppWorkspaces {
+    fn inspect(
+        &self,
+        target: &althar_contract::transport::ssh::SshTarget,
+    ) -> BoxedLocal<Result<althar_client::elsewhere::model::CheckedWorkspace, String>> {
+        let controller = self.elsewhere.controller().clone();
+        let (owner, target) = (self.owner, serde_json::to_value(target).unwrap_or_default());
+        Box::pin(async move { controller.inspect(owner, &target).await })
+    }
+
+    fn change(&self, id: &str, check_id: &str) -> Result<(), String> {
+        let (id, check_id) = (serde_json::json!(id), serde_json::json!(check_id));
+        self.elsewhere
+            .controller()
+            .change(self.owner, &id, &check_id)
+    }
+
+    fn save(&self, check_id: &str, name: &str) -> Result<(), String> {
+        let (check_id, name) = (serde_json::json!(check_id), serde_json::json!(name));
+        self.elsewhere
+            .controller()
+            .save(self.owner, &check_id, &name)
+    }
+}
