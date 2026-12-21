@@ -14,11 +14,9 @@ pub fn register(registry: &mut Registry) {
 }
 
 fn checks_wait(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let leave = props.handler("onLeave");
-    ChecksWait::new(props.id(), props.de::<ChecksWaitProps>(), move |_, _| {
-        if let Some(leave) = &leave {
-            leave.call(());
-        }
-    })
-    .into_any_element()
+    let mut wait = props.placed(ChecksWait::new(props.id(), props.de::<ChecksWaitProps>()));
+    if let Some(on) = props.handler("onLeave") {
+        wait = wait.on_leave(move |_, _| on.call(()));
+    }
+    wait.into_any_element()
 }
