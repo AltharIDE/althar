@@ -298,6 +298,39 @@ fn code_span(node: &Node) -> Option<El> {
     })
 }
 
+/// A story's own link among a line's words (`<a href>`), or a bare `<span>` of words with links among them: a span
+/// of the line, as React renders it into the part, so the part's module styles it and it breaks with the words. The
+/// link's host carries its role, named by its words.
+fn link_span(node: &Node) -> Option<El> {
+    use althar_kit::aria::AriaExt as _;
+    use gpui_kit::{InteractiveElement as _, Role, StatefulInteractiveElement as _, div};
+    let element = node.element().filter(|element| element.is_html())?;
+    let bare = ["className", "style", "role", "onClick"]
+        .iter()
+        .all(|name| element.props.get(name).is_none());
+    let href = element.props.get("href").and_then(|href| href.str());
+    let mut span = match (&*element.name, href) {
+        ("a", Some(href)) if bare => El::new()
+            .tag("a")
+            .attr("href", href.to_owned())
+            .on(div().id(node.scope().id()).role(Role::Link))
+            .observed(),
+        ("span", None) if bare => El::new().tag("span"),
+        _ => return None,
+    };
+    let mut linked = &*element.name == "a";
+    for kid in node.props()?.nodes("children") {
+        span = match kid.text() {
+            Some(text) => span.text(text),
+            None => {
+                linked = true;
+                span.child(link_span(&kid)?)
+            }
+        };
+    }
+    linked.then_some(span)
+}
+
 /// One of a line's nodes, made: words, a part of the flow that sits in the line (whose own CSS places it there), what
 /// else sits in it as an inline box, or a block.
 pub enum Piece {
@@ -315,7 +348,7 @@ pub fn pieces(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Piece>
             if let Some(text) = node.text() {
                 return Piece::Text(text);
             }
-            if let Some(code) = code_span(&node) {
+            if let Some(code) = code_span(&node).or_else(|| link_span(&node)) {
                 return Piece::Part(code);
             }
             let make = PARTS
@@ -355,7 +388,7 @@ pub fn fill_parts(el: El, nodes: Vec<Node>, window: &mut Window, cx: &mut App) -
 /// sits in a line of them as an inline box, and anything else as a block.
 pub fn fill(mut el: El, nodes: Vec<Node>) -> El {
     for node in nodes {
-        if let Some(code) = code_span(&node) {
+        if let Some(code) = code_span(&node).or_else(|| link_span(&node)) {
             el = el.child(code);
             continue;
         }
