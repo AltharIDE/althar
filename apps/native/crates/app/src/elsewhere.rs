@@ -299,3 +299,46 @@ fn ssh_tools() -> Option<PathBuf> {
         None
     }
 }
+
+/// The app's workspaces, as a window's Manage workspaces reaches them (the renderer's `window.althar.workspaces`): for
+/// the window it is shown in, by its owner.
+pub struct AppWorkspaces {
+    pub elsewhere: Rc<Elsewhere>,
+    pub owner: Owner,
+}
+
+impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspaces {
+    fn overview(&self) -> Option<althar_client::elsewhere::model::WorkspacesOverview> {
+        self.elsewhere.controller().overview().ok()
+    }
+
+    fn here(&self) -> Option<althar_client::elsewhere::model::WorkspaceState> {
+        Some(self.elsewhere.controller().state(self.owner))
+    }
+
+    fn open(&self, id: &str, project_id: Option<&str>) {
+        let project = project_id.map(|project| serde_json::json!(project));
+        if let Err(why) = self.elsewhere.controller().open(
+            self.owner,
+            &serde_json::json!(id),
+            project.as_ref(),
+            None,
+            None,
+            None,
+        ) {
+            eprintln!("a workspace didn't open: {why}");
+        }
+    }
+
+    fn forget(&self, id: &str) -> BoxedLocal<Result<(), String>> {
+        let connections = self.elsewhere.connections.clone();
+        let (owner, id) = (self.owner, serde_json::json!(id));
+        Box::pin(async move { connections.forget(owner, &id).await })
+    }
+
+    fn restore(&self, id: &str) -> BoxedLocal<Result<(), String>> {
+        let connections = self.elsewhere.connections.clone();
+        let (owner, id) = (self.owner, serde_json::json!(id));
+        Box::pin(async move { connections.restore(owner, &id).await })
+    }
+}

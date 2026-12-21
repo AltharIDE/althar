@@ -1,0 +1,340 @@
+//! Manage workspaces, drawn (the renderer's `ManageWorkspaces.tsx`): the kit's dialog, this computer first, then each
+//! saved workspace's row with its ⋯ menu and its projects' shelf, and Undo under them after a Forget, laid out by the
+//! renderer's own `ManageWorkspaces.module.css` through the kit's engine.
+//!
+//! Stood in for until they're ported: the rename field and the connection's editor (the menu has neither yet), Connect
+//! a workspace (Add opens nothing yet), the security key's setup, and `ListMotion`'s rows growing in.
+
+use std::rc::Rc;
+
+use althar_client::elsewhere::model::WorkspaceProjects;
+use althar_kit::css::{El, Module, el};
+use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
+use althar_kit::primitives::{
+    Button, ButtonSize, ButtonVariant, Dialog, IconButton, IconButtonSize, LiveDot, Menu, MenuItem,
+    MenuTone, Problem,
+};
+use althar_words::words;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, Context, InteractiveElement, IntoElement, ParentElement, Render, Role,
+    StatefulInteractiveElement as _, Window, div,
+};
+
+use super::manage::{Liveness, Manage, Row};
+
+static STYLES: Module = Module::new("renderer/features/workspaces/ManageWorkspaces.module.css");
+
+/// What closes the dialog.
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Manage workspaces, as a window shows it over its screens.
+pub struct ManageWorkspaces {
+    model: Rc<Manage>,
+    close: Close,
+}
+
+impl ManageWorkspaces {
+    pub fn new(
+        model: Rc<Manage>,
+        close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> ManageWorkspaces {
+        ManageWorkspaces {
+            model,
+            close: Rc::new(close),
+        }
+    }
+}
+
+fn ink_of(name: &str) -> ProjectInk {
+    serde_json::from_value(serde_json::Value::String(name.to_owned())).unwrap_or(ProjectInk::Clay)
+}
+
+/// A workspace's projects, as marks; or why there are none to show.
+fn shelf(
+    key: &str,
+    projects: Option<WorkspaceProjects>,
+    live: bool,
+    local: bool,
+    open: Rc<dyn Fn(Option<String>)>,
+) -> El {
+    let text = words().app.connections.manage_workspaces;
+    let Some(projects) = projects else {
+        return el(&STYLES, "empty").tag("p").text(if local {
+            text.unread_local
+        } else {
+            text.unread
+        });
+    };
+    if projects.list.is_empty() {
+        return el(&STYLES, "empty").tag("p").text(text.new_project);
+    }
+    let alive = live && projects.live;
+    let mut shelf = el(&STYLES, "shelf")
+        .tag("ul")
+        .when(!alive, |it| it.attr("data-rest", "true"));
+    for project in projects.list {
+        let opening = open.clone();
+        let id = project.id.clone();
+        shelf = shelf.child(
+            El::new().tag("li").child(
+                el(&STYLES, "project")
+                    .tag("button")
+                    .on(div()
+                        .id(format!("project-{key}-{}", project.id))
+                        .role(Role::Button)
+                        .on_click(move |_, _, _| opening(Some(id.clone()))))
+                    .observed()
+                    .child(
+                        el(&STYLES, "mark").styling(
+                            ProjectMark::new(project.id.clone(), ink_of(&project.ink))
+                                .size(28.)
+                                .running(alive && project.working > 0)
+                                .yours(alive && project.yours > 0)
+                                .quiet(!alive),
+                        ),
+                    )
+                    .child(
+                        el(&STYLES, "projectName")
+                            .tag("span")
+                            .text(project.name.clone()),
+                    )
+                    .when(alive, |button| {
+                        button.child(
+                            el(&STYLES, "doing").tag("span").text(
+                                words()
+                                    .app
+                                    .connections
+                                    .manage_workspaces
+                                    .doing(project.working as f64, project.yours as f64),
+                            ),
+                        )
+                    }),
+            ),
+        );
+    }
+    shelf
+}
+
+impl ManageWorkspaces {
+    fn row(&self, row: Row, cx: &mut Context<ManageWorkspaces>) -> El {
+        let text = words().app.connections.manage_workspaces;
+        let workspace = row.workspace.clone();
+        let id = workspace.id.clone();
+        let glyph = match (row.live, &workspace.reach) {
+            (Liveness::Down, _) => IconName::Unlinked,
+            (_, althar_client::elsewhere::model::Reach::Wsl { .. }) => IconName::Terminal,
+            _ => IconName::Home,
+        };
+        let model = self.model.clone();
+        let close = self.close.clone();
+        let opening: Rc<dyn Fn(Option<String>)> = {
+            let model = model.clone();
+            let id = id.clone();
+            Rc::new(move |project| model.open(&id, project.as_deref()))
+        };
+        let mut menu = Menu::new(
+            format!("more-{id}"),
+            IconButton::new(
+                format!("more-button-{id}"),
+                IconName::More,
+                text.more(&workspace.name),
+            )
+            .size(IconButtonSize::Small),
+            workspace.name.clone(),
+        );
+        if !row.own {
+            let opening = opening.clone();
+            let close = close.clone();
+            menu = menu.child(MenuItem::new(text.open).icon(IconName::External).on_select(
+                move |_, window, cx| {
+                    close(window, cx);
+                    opening(None);
+                },
+            ));
+        }
+        let forgetting = {
+            let model = model.clone();
+            let workspace = workspace.clone();
+            let entity = cx.entity().downgrade();
+            move |_: althar_kit::primitives::MenuPick, _: &mut Window, cx: &mut App| {
+                let going = model.forget(&workspace);
+                // Gone at once; told again once the app has forgotten it, or couldn't.
+                if let Some(shown) = entity.upgrade() {
+                    shown.update(cx, |_, cx| cx.notify());
+                }
+                let entity = entity.clone();
+                cx.spawn(async move |cx| {
+                    going.await;
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+        };
+        menu = menu.child(
+            MenuItem::new(text.forget)
+                .icon(IconName::Remove)
+                .tone(MenuTone::Danger)
+                .on_select(forgetting),
+        );
+        el(&STYLES, "workspace")
+            .tag("li")
+            .child(
+                el(&STYLES, "head")
+                    .child(
+                        el(&STYLES, "glyph")
+                            .tag("span")
+                            .when(row.live == Liveness::Down, |it| {
+                                it.attr("data-down", "true")
+                            })
+                            .child(El::new().tag("svg").styling(Icon::new(glyph).size(15.))),
+                    )
+                    .child(
+                        el(&STYLES, "words")
+                            .tag("span")
+                            .child(el(&STYLES, "name").tag("span").text(workspace.name.clone()))
+                            .child(el(&STYLES, "host").tag("span").text(row.place.clone())),
+                    )
+                    .child(
+                        el(&STYLES, "status")
+                            .tag("span")
+                            .when(row.live == Liveness::Down, |it| {
+                                it.attr("data-down", "true")
+                            })
+                            .when(row.live == Liveness::Live, |status| {
+                                status
+                                    .element(LiveDot::new(format!("live-{id}")).into_any_element())
+                            })
+                            .when(row.live == Liveness::Connecting, |status| {
+                                status.element(
+                                    LiveDot::new(format!("live-{id}"))
+                                        .ping(true)
+                                        .into_any_element(),
+                                )
+                            })
+                            .when(row.live == Liveness::Down, |status| {
+                                status.child(el(&STYLES, "dropped").tag("span"))
+                            })
+                            .text(row.status.clone()),
+                    )
+                    .element(menu.into_any_element()),
+            )
+            .child(shelf(
+                &id,
+                row.projects,
+                row.live == Liveness::Live,
+                false,
+                {
+                    let close = close.clone();
+                    Rc::new(move |project| {
+                        let _ = &close;
+                        opening(project)
+                    })
+                },
+            ))
+    }
+}
+
+impl Render for ManageWorkspaces {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<ManageWorkspaces>,
+    ) -> impl IntoElement {
+        let text = words().app.connections.manage_workspaces;
+        let close = self.close.clone();
+        let done = self.close.clone();
+        let model = self.model.clone();
+        let rows: Vec<Row> = model.rows();
+        let mut list = el(&STYLES, "workspaces").tag("ul").child(
+            el(&STYLES, "workspace")
+                .tag("li")
+                .child(
+                    el(&STYLES, "head")
+                        .child(
+                            el(&STYLES, "glyph").tag("span").child(
+                                El::new()
+                                    .tag("svg")
+                                    .styling(Icon::new(IconName::Computer).size(15.)),
+                            ),
+                        )
+                        .child(
+                            el(&STYLES, "words")
+                                .tag("span")
+                                .child(el(&STYLES, "name").tag("span").text(text.this_computer)),
+                        )
+                        .when(model.here_is_local(), |head| {
+                            head.child(
+                                el(&STYLES, "status")
+                                    .tag("span")
+                                    .element(LiveDot::new("live-local").into_any_element())
+                                    .text(text.this_window),
+                            )
+                        }),
+                )
+                .child(shelf("local", model.local_projects(), true, true, {
+                    let model = model.clone();
+                    Rc::new(move |project| model.open("local", project.as_deref()))
+                })),
+        );
+        for row in rows {
+            list = list.child(self.row(row, cx));
+        }
+        list = list.child(
+            el(&STYLES, "workspace").tag("li").child(
+                el(&STYLES, "add")
+                    .tag("button")
+                    .on(div().id("connect-workspace").role(Role::Button))
+                    .observed()
+                    .child(
+                        el(&STYLES, "glyph").tag("span").child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Plus).size(15.)),
+                        ),
+                    )
+                    .text(text.connect),
+            ),
+        );
+        let undo = model.last().map(|last| {
+            let model = model.clone();
+            let entity = cx.entity().downgrade();
+            el(&STYLES, "undo")
+                .tag("output")
+                .child(
+                    el(&STYLES, "undoWords")
+                        .tag("span")
+                        .text(text.forgot(&last.workspace.name)),
+                )
+                .element(
+                    Button::new("undo-forget", text.undo)
+                        .size(ButtonSize::Small)
+                        .variant(ButtonVariant::Quiet)
+                        .on_click(move |_, _, cx| {
+                            let back = model.undo();
+                            let entity = entity.clone();
+                            cx.spawn(async move |cx| {
+                                back.await;
+                                let _ = entity.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                        })
+                        .into_any_element(),
+                )
+        });
+        let problem = model.problem();
+        Dialog::new("manage-workspaces", text.title, move |window, cx| {
+            close(window, cx)
+        })
+        .width(600.)
+        .tall(true)
+        .actions([Button::new("manage-done", text.done)
+            .on_click(move |_, window, cx| done(window, cx))
+            .into_any_element()])
+        .child(list.into_any_element())
+        .when_some(problem, |dialog, problem| {
+            dialog.child(Problem::new("manage-problem", problem).into_any_element())
+        })
+        .when_some(undo, |dialog, undo| dialog.child(undo.into_any_element()))
+    }
+}

@@ -32,6 +32,8 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions};
+use althar_window::features::workspaces::manage::Manage;
+use althar_window::features::workspaces::manage_view::ManageWorkspaces;
 use althar_window::navigation::{At, Place};
 use althar_window::state::{self, Saved};
 use althar_window::views::{Ask, Frame, WindowView};
@@ -284,6 +286,34 @@ impl Shell {
         self.workspaces
             .standing(id)
             .map(|standing| format!("{standing:?}"))
+    }
+
+    /// Shows Manage workspaces over the window on show, for its workspace, or takes it away.
+    pub(crate) fn manage(self: &Rc<Shell>, open: bool, cx: &mut App) {
+        let Some(frame) = self.frame.borrow().clone() else {
+            return;
+        };
+        if !open {
+            frame.update(cx, |frame, cx| frame.show_over(None, cx));
+            return;
+        }
+        let shown = frame.read(cx).shown_id().to_owned();
+        let Some(owner) = self.elsewhere.owner_of(&shown) else {
+            return;
+        };
+        let host = Rc::new(elsewhere::AppWorkspaces {
+            elsewhere: self.elsewhere.clone(),
+            owner,
+        });
+        let now = Rc::new(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as i64)
+        });
+        let model = Manage::new(host, now);
+        let shell = self.clone();
+        let view = cx.new(|_| ManageWorkspaces::new(model, move |_, cx| shell.manage(false, cx)));
+        frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
     }
 
     /// The window on show in the OS window.

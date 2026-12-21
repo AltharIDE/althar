@@ -36,13 +36,21 @@ mod tests {
             .unwrap_or_default();
         let mut unread = Vec::new();
         let mut read = 0;
-        for path in sheet::paths().into_iter().filter(|path| path.starts_with("renderer/")) {
+        for path in sheet::paths()
+            .into_iter()
+            .filter(|path| path.starts_with("renderer/"))
+        {
             let sheet = sheet::sheet(path).expect(path);
             read += 1;
             unread.extend(sheet.unread.iter().map(|what| format!("{path}: {what}")));
             assert!(sheet.rank > kits_last, "{path} stands after the kit's");
         }
         assert_eq!(read, 56, "the renderer's 56 modules");
-        assert!(unread.is_empty(), "{} unread:\n{}", unread.len(), unread.join("\n"));
+        assert!(
+            unread.is_empty(),
+            "{} unread:\n{}",
+            unread.len(),
+            unread.join("\n")
+        );
     }
 }
