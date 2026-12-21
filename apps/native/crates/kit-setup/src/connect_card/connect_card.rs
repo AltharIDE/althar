@@ -16,7 +16,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Brand, BrandChip, BrandMark, Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{Heading, HeadingLevel, Pressable, VisuallyHidden},
 };
 use althar_words::words;
@@ -164,6 +164,9 @@ impl RenderOnce for ConnectCard {
             chip_wrap = chip_wrap.child(
                 el(&STYLES, "tick")
                     .tag("span")
+                    // Named as the web's motion names it, by its class: it pops in as the card is done.
+                    .on(div().id((self.id.clone(), "tick")))
+                    .finish(|tick| tick.part("tick").into_any_element())
                     .child(
                         El::new()
                             .tag("svg")
