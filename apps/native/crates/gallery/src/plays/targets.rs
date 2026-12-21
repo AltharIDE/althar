@@ -478,7 +478,23 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                         .text
                         .strip_suffix('…')
                         .is_some_and(|kept| own.starts_with(kept.trim_end()));
-                owned[at] && (block.text.contains(own) || cut)
+                // With no words of its own, the words are its spans': found by the span that says them.
+                let spans = || {
+                    (0..page.dom.len()).any(|span| {
+                        page.is_span(span)
+                            && owned[span]
+                            && page.dom[span].parent == Some(at)
+                            && block
+                                .text
+                                .contains(super::script::collapse(&page.dom[span].text).trim())
+                    })
+                };
+                // Painted in capitals by a `text-transform`, they are the element's words all the same.
+                let capitals = block.text.contains(&own.to_uppercase());
+                match owned[at] {
+                    true => block.text.contains(own) || cut || capitals,
+                    false => spans(),
+                }
             })
     };
     for block in page
@@ -513,6 +529,8 @@ fn says(block: &Block, words: &str, text: &Text) -> bool {
     }
     if let (Text::Exact(want), Some(kept)) = (text, words.strip_suffix('…'))
         && block.cut
+        // Cut to the "…" alone, they say nothing of what they were.
+        && !kept.trim_end().is_empty()
         && want.starts_with(kept.trim_end())
         && want.len() > kept.trim_end().len()
     {
@@ -781,6 +799,37 @@ mod tests {
             found,
             super::Found::One(Some(Element::Dom(DomAt {
                 key: "span.".into(),
+                nth: 0
+            })))
+        );
+    }
+
+    /// Words painted in capitals by a `text-transform` are their element's, found once by the words it holds; and a
+    /// line cut to its "…" alone says nothing a query could find.
+    #[test]
+    fn capitals_are_their_elements_and_a_bare_ellipsis_says_nothing() {
+        let block = |text: &str, lines: std::ops::Range<usize>, cut| crate::plays::page::Block {
+            text: text.into(),
+            lines,
+            bounds: Bounds::default(),
+            opacity: 1.,
+            node: None,
+            layer: 0,
+            cut,
+        };
+        let mut page = Page::default();
+        let mut head = element("div", Bounds::default(), None);
+        head.text = "Then".into();
+        head.lines = 0..1;
+        page.dom = vec![head];
+        page.blocks = vec![block("THEN", 0..1, false), block("…", 1..2, true)];
+        let target =
+            crate::plays::script::Target::read(&serde_json::json!({ "text": "Then" })).unwrap();
+        let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
+        assert_eq!(
+            found,
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "div.".into(),
                 nth: 0
             })))
         );
