@@ -7,12 +7,18 @@
 
 mod change_set;
 mod change_track;
+#[cfg(test)]
+mod harness;
+mod line_comments;
 pub(crate) mod merge_needs;
 mod no_outputs;
+mod ship_button;
 mod usage;
 
 pub use change_set::*;
 pub use change_track::*;
+pub use line_comments::*;
 pub use merge_needs::*;
 pub use no_outputs::*;
+pub use ship_button::*;
 pub use usage::*;
