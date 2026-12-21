@@ -18,9 +18,9 @@ use althar_kit::{
 };
 use althar_words::{types::TableText, words};
 use gpui_kit::{
-    App, ElementId, Entity, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div, font,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, Entity, InteractiveElement, IntoElement, RenderOnce, Role, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
+    font, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -149,6 +149,8 @@ pub struct Table {
     least: Option<(f32, f32)>,
     /// Its place in the Tab order (`tabIndex`): 0 unless a consumer takes it out.
     tab_index: isize,
+    /// What its consumer follows its scroll by (the web's `ref` and `onScroll` on its box).
+    scroll: Option<ScrollHandle>,
     style: StyleRefinement,
 }
 
@@ -163,6 +165,7 @@ impl Table {
             label: None,
             least: None,
             tab_index: 0,
+            scroll: None,
             style: StyleRefinement::default(),
         }
     }
@@ -212,6 +215,13 @@ impl Table {
 
     pub fn text(mut self, text: TableText) -> Table {
         self.text = text;
+        self
+    }
+
+    /// Its box scrolls on this handle, so its consumer reads how far it is scrolled and how much there is: the web's
+    /// `ref` and `onScroll`. A scroll draws the window again, which is when the consumer reads it.
+    pub fn track_scroll(mut self, scroll: &ScrollHandle) -> Table {
+        self.scroll = Some(scroll.clone());
         self
     }
 
@@ -283,6 +293,7 @@ impl RenderOnce for Table {
             label,
             least: heights,
             tab_index,
+            scroll,
             style,
         } = self;
         let count = rows
@@ -532,7 +543,8 @@ impl RenderOnce for Table {
                     wrap.track_focus(&focus.clone().tab_stop(false))
                 })
                 .when(props.fill, |wrap| wrap.overflow_scroll())
-                .when(!props.fill, |wrap| wrap.overflow_x_scroll()))
+                .when(!props.fill, |wrap| wrap.overflow_x_scroll())
+                .when_some(scroll, |wrap, scroll| wrap.track_scroll(&scroll)))
             .observed()
             .refine(&style)
             .child(table);
