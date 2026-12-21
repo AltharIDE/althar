@@ -26,14 +26,17 @@ use althar_kit::{
         Align, Button, ButtonSize, ButtonVariant, HoverCard, IconButton, IconButtonSize, Placement,
         Popover, Problem, ProblemSize, Spinner, SpinnerSize, VisuallyHidden, branch_nameable,
     },
-    text::Typed as _,
+    text::{
+        Typed as _,
+        inline::{Inline, Span, WhiteSpace},
+    },
     theme::colour,
 };
 use althar_words::{types::RunPlaceText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Window,
+    AnyElement, App, ElementId, Entity, Focusable as _, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
@@ -511,6 +514,8 @@ struct Finding {
     /// What its field's changes are told to.
     on_query: Option<On<SharedString>>,
     subscription: Option<(usize, Subscription)>,
+    /// The opening whose field has been given focus, as Radix's auto focus gives it once the panel mounts.
+    focused: Option<usize>,
 }
 
 /// The chip beside Run, and the places it opens on: `RunPlacePicker::new("place", props).on_pick(…)`.
@@ -593,6 +598,7 @@ impl RenderOnce for RunPlacePicker {
             active: 0,
             on_query: None,
             subscription: None,
+            focused: None,
         });
         let opened = props.open.unwrap_or(finding.read(cx).open);
         let set_open: On<bool> = {
@@ -704,6 +710,12 @@ impl Places {
                     .default_value(props.default_query.clone())
             },
         );
+        if self.finding.read(cx).focused != Some(opening) {
+            self.finding
+                .update(cx, |finding, _| finding.focused = Some(opening));
+            let field = input.read(cx).focus_handle(cx);
+            window.on_next_frame(move |window, cx| field.focus(window, cx));
+        }
         if let Some(query) = &props.query
             && input.read(cx).value().as_ref() != query.as_str()
         {
@@ -859,6 +871,8 @@ impl Places {
                 .child(
                     div()
                         .id((id.clone(), "find"))
+                        // The field's focus is the combobox's, as the web's `<input role="combobox">` is one element.
+                        .track_focus(&input.read(cx).focus_handle(cx))
                         .role(Role::EditableComboBox)
                         .aria_label(t.find)
                         .aria_placeholder(t.find)
@@ -1431,39 +1445,26 @@ impl Places {
     }
 }
 
-/// Words of a line that change font part-way, the mono ones at `.mono`'s 0.94em, on one baseline, the last cut short
-/// where the line runs out. GPUI shapes a line in one font size, so each font's run is a box of its own beside the
-/// last, as inline boxes in a line (the kit's inline formatting context is still to come).
-fn inline(pieces: Vec<(String, bool)>, size: f32, window: &Window) -> gpui_kit::Div {
-    let mut runs: Vec<(String, bool)> = Vec::new();
+/// Words of a line that change font part-way, the mono ones at `.mono`'s 0.94em, on one baseline: one line of the
+/// kit's inline formatting context, as the web's spans in a line. The line doesn't wrap, and is cut where it runs out
+/// (the context draws no `text-overflow` yet, so a cut line has no ellipsis).
+fn inline(pieces: Vec<(String, bool)>, size: f32, _: &Window) -> gpui_kit::Div {
+    let mut line = Inline::new().white_space(WhiteSpace::Nowrap);
     for (text, mono) in pieces {
-        match runs.last_mut() {
-            Some((last, was)) if *was == mono => last.push_str(&text),
-            _ => runs.push((text, mono)),
-        }
+        line = match mono {
+            true => line.span(
+                Span::new().family(Family::Mono).text_size(px(size * MONO)),
+                |line| line.text(text),
+            ),
+            false => line.text(text),
+        };
     }
-    let strut = baseline(Family::Sans, size, window);
-    let mono_drop = strut - baseline(Family::Mono, size * MONO, window);
     div()
-        .flex()
-        .items_start()
         .min_w(px(0.))
         .overflow_hidden()
         .whitespace_nowrap()
         .text_size(px(size))
-        .children(runs.into_iter().map(|(text, mono)| {
-            div()
-                .when(mono, |run| run.mt(px(mono_drop)))
-                .flex_shrink(1.)
-                .min_w(px(0.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .when(mono, |run| {
-                    run.family(Family::Mono).text_size(px(size * MONO))
-                })
-                .child(text)
-        }))
+        .child(line)
 }
 
 /// Where the baseline of a line of `family` at `size` sits in its line box, at the root's line height: how a line of
