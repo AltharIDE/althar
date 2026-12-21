@@ -19,10 +19,11 @@ use althar_web::install::{Installer, State};
 use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
 use althar_web::web::{Opening, PageEvent, Web};
 use gpui_kit::{
-    App, Bounds, Context, Corners, ElementInputHandler, EntityInputHandler, FocusHandle, Focusable,
-    Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, RenderImage, Rgba,
-    ScrollDelta, ScrollEvent, SharedString, Styled, Task, UTF16Selection, Window, canvas, div, px,
+    App, Bounds, Context, Corners, CursorStyle, ElementInputHandler, EntityInputHandler,
+    FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
+    Render, RenderImage, Rgba, ScrollDelta, ScrollEvent, SharedString, Styled, Task,
+    UTF16Selection, Window, canvas, div, px,
 };
 
 /// How the page stands, as its bar shows it.
@@ -51,6 +52,8 @@ pub struct PageView {
     marked: Option<String>,
     /// Where the composition is on the page, in points, as the page says it.
     caret: Option<Bounds<Pixels>>,
+    /// The pointer the page asks for over itself.
+    cursor: CursorStyle,
     standing: Standing,
     frame: Option<Arc<RenderImage>>,
     /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
@@ -112,6 +115,7 @@ impl PageView {
             owns: true,
             marked: None,
             caret: None,
+            cursor: CursorStyle::Arrow,
             standing,
             frame: None,
             stale: Vec::new(),
@@ -151,6 +155,7 @@ impl PageView {
             owns: false,
             marked: None,
             caret: None,
+            cursor: CursorStyle::Arrow,
             standing: Standing::Open,
             frame: None,
             stale: Vec::new(),
@@ -599,6 +604,7 @@ impl Render for PageView {
                     .overflow_hidden()
                     .bg(gpui_kit::white())
                     .track_focus(&self.focus)
+                    .cursor(self.cursor)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {

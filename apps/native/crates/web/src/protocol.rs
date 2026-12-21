@@ -239,6 +239,12 @@ pub enum FromHelper {
         page: PageId,
         url: String,
     },
+    /// An address that opens in the person's own browser, not here: a sign-in of one of Althar's services, as
+    /// Electron's `goOutside` sent it.
+    Outside {
+        page: PageId,
+        url: String,
+    },
     /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
     Request {
         page: PageId,

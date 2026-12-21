@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use althar_web::addresses::FrameKind;
+use althar_web::guards::{self, Verdict};
 use althar_web::protocol::{FromHelper, PageId, Purpose};
 use althar_web::rules;
 use base64::Engine;
@@ -53,6 +55,8 @@ struct Answer {
     body: Vec<u8>,
     at: usize,
     callback: Option<Held<Callback>>,
+    /// The window answered before CEF was told to wait for it.
+    answered: bool,
 }
 
 /// A CEF object held across threads: CEF's ref-counted objects may be used from any thread.
@@ -78,8 +82,9 @@ pub fn respond(request: u64, status: u16, headers: Vec<(String, String)>, body: 
     answer.body = base64::engine::general_purpose::STANDARD
         .decode(body)
         .unwrap_or_default();
-    if let Some(Held(callback)) = answer.callback.take() {
-        callback.cont();
+    match answer.callback.take() {
+        Some(Held(callback)) => callback.cont(),
+        None => answer.answered = true,
     }
 }
 
@@ -102,11 +107,17 @@ wrap_resource_handler! {
             };
             let url = CefString::from(&request.url()).to_string();
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            self.answer.lock().unwrap_or_else(|poison| poison.into_inner()).callback = Some(Held(callback.clone()));
+            // Held while the request is asked and the wait set up: an answer that comes at once waits for this, and
+            // is then read here, at once, rather than continuing a wait CEF hasn't started.
+            let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
             waiting().get_or_insert_with(HashMap::new).insert(id, self.answer.clone());
-            // Answered later, as the window's answer comes.
-            *handle_request = 0;
             say(&FromHelper::Request { page, request: id, url });
+            if answer.answered {
+                *handle_request = 1;
+            } else {
+                answer.callback = Some(Held(callback.clone()));
+                *handle_request = 0;
+            }
             1
         }
 
@@ -195,6 +206,19 @@ wrap_resource_request_handler! {
     }
 
     impl ResourceRequestHandler {
+        fn resource_handler(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            request: Option<&mut Request>,
+        ) -> Option<ResourceHandler> {
+            // A canvas's file, answered by the window: here, where the request's page is known, rather than by a
+            // factory registered on each page's context, which CEF doesn't always have in place for its first load.
+            let url = CefString::from(&request?.url()).to_string();
+            url.starts_with("althar-canvas:")
+                .then(|| CanvasResource::new(Some(self.shared.page), Arc::new(Mutex::new(Answer::default()))))
+        }
+
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
@@ -234,16 +258,37 @@ wrap_request_handler! {
             frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _user_gesture: ::std::os::raw::c_int,
-            _is_redirect: ::std::os::raw::c_int,
+            is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            // A canvas's page goes on within its version alone (`canvasNavigation`): an HTTP page goes to the person's
-            // browser instead, through the window; anything else nowhere. 1 cancels.
+            // 1 cancels.
             let main = frame.map(|frame| frame.is_main() != 0).unwrap_or(true);
+            let Some(request) = request else { return 0 };
+            let url = CefString::from(&request.url()).to_string();
+            if self.shared.purpose == Purpose::Beside {
+                // What the app asked for itself (an agent's `page_open`, the address bar) loads as asked; what the page
+                // does, a link, a form, a script or a redirect, goes through the guards (`guards.ts`'s `navigation`).
+                let source = request.transition_type().get_raw() & TransitionType::SOURCE_MASK.get_raw();
+                if is_redirect == 0 && source == TransitionType::EXPLICIT.get_raw() {
+                    return 0;
+                }
+                let at = if main { FrameKind::Top } else { FrameKind::Frame };
+                return match guards::navigation(&url, at) {
+                    Verdict::Go => 0,
+                    Verdict::SignIn(_) => {
+                        say(&FromHelper::Outside { page: self.shared.page, url });
+                        1
+                    }
+                    Verdict::Refuse(refusal) => {
+                        say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into() });
+                        1
+                    }
+                };
+            }
+            // A canvas's page goes on within its version alone (`canvasNavigation`): an HTTP page goes to the person's
+            // browser instead, through the window; anything else nowhere.
             if self.shared.purpose != Purpose::Canvas || self.shared.allowed.is_empty() || !main {
                 return 0;
             }
-            let Some(request) = request else { return 0 };
-            let url = CefString::from(&request.url()).to_string();
             match rules::steer_canvas(&url, &self.shared.allowed) {
                 rules::Steer::Go => 0,
                 rules::Steer::Outside => {
