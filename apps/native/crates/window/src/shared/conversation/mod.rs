@@ -1,9 +1,11 @@
 //! The renderer's `shared/conversation`: the one conversation model every screen with a thread and a composer stands on
 //! (AGENTS.md, "A screen with a conversation"): the thread and what the person does in it ([`model`]), who leads it
-//! ([`lead`]).
+//! ([`lead`]), what its composer says ([`composer`], [`picks`]).
 
+pub mod composer;
 pub mod lead;
 pub mod model;
+pub mod picks;
 
 pub use lead::{Lead, Saying};
 pub use model::{Conversation, ConversationOf, Head};
