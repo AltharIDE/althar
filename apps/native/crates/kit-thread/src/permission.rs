@@ -631,8 +631,11 @@ impl Card<'_> {
                         .text((i + 1).to_string()),
                 )
                 .child(El::new().tag("span").text(option_words(&t, d, false)));
+            // a part of its own: its edge eases as it is pointed at and picked, which the web's capture samples
             let mut option = el(&STYLES, "option")
                 .id(named(&radio_id, "option"))
+                .on(div().id(named(&radio_id, "option")))
+                .finish(|option| option.part("option").into_any_element())
                 .when(on, |option| option.class(&STYLES, "on"))
                 .child(label);
             if pointer.focus_visible {
