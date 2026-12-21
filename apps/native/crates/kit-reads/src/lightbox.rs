@@ -188,7 +188,9 @@ impl ImageView {
             }
             _ if image.view.is_some() && !failed => {
                 let view = image.view.clone().expect("a view");
-                classed(El::new().tag("span")).element(ViewOf(view))
+                // a span around a block: what it holds is laid out in the frame, as an inline box split around
+                // a block is
+                classed(El::new().tag("span").style("display", "contents")).element(ViewOf(view))
             }
             // a src it couldn't draw has failed as a load fails
             _ => {
