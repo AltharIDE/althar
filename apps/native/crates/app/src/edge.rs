@@ -19,6 +19,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use althar_shell::edge::{Rect, SheetInput, Size, find_tray, gdbus, sheet_bounds, tray_items};
 use althar_window::views::style::{self, EDGE, GAP};
@@ -51,6 +53,8 @@ pub struct Edge {
     opening: Cell<bool>,
     heard: async_channel::Sender<Heard>,
     does: Rc<dyn EdgeDoes>,
+    /// Whether the mark is in the tray, for what reads it off the window's thread (quitting).
+    in_tray: Arc<AtomicBool>,
 }
 
 /// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
@@ -69,7 +73,7 @@ fn shows_tray() -> bool {
 impl Edge {
     /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), and
     /// the mark put there once it says.
-    pub fn start(does: Rc<dyn EdgeDoes>, cx: &mut App) -> Rc<Edge> {
+    pub fn start(does: Rc<dyn EdgeDoes>, in_tray: Arc<AtomicBool>, cx: &mut App) -> Rc<Edge> {
         let (heard, hearing) = async_channel::unbounded();
         let edge = Rc::new(Edge {
             mark: RefCell::new(None),
@@ -78,6 +82,7 @@ impl Edge {
             opening: Cell::new(false),
             heard,
             does,
+            in_tray,
         });
         let (found, finding) = async_channel::bounded(1);
         let asked = std::thread::Builder::new()
@@ -160,6 +165,7 @@ impl Edge {
             return;
         }
         *self.mark.borrow_mut() = tray::put(self.shown(cx), self.heard.clone());
+        self.in_tray.store(self.in_tray(), Ordering::SeqCst);
     }
 
     fn hear(self: &Rc<Edge>, heard: Heard, cx: &mut App) {

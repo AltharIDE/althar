@@ -6,10 +6,12 @@
 //! each opens centred. A window asked for apart opens a step down and to the right of the one it was asked from
 //! ([`BESIDE`]), so the two don't hide each other.
 
+pub mod desktop;
 pub mod external;
 pub mod forward;
 pub mod menu;
 pub mod places;
+pub mod scheme;
 
 /// A window's size as it opens, in points.
 pub const OPENS_AT: (f32, f32) = (1280.0, 840.0);
