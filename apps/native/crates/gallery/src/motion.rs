@@ -548,6 +548,15 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     {
         return true;
     }
+    // A box that jumps where the layout changes (a press opens what's under it) and stays: no transition or animation
+    // of its own moves it, as one would through boxes between where it was and where it goes.
+    let boxes: Vec<_> = pairs.iter().map(|(row, _)| row.bounds).collect();
+    let between = boxes
+        .windows(3)
+        .any(|three| three[1] != three[0] && three[1] != three[2]);
+    if !between {
+        return false;
+    }
     // Where its parent's transform puts it: its box where both settle, scaled and moved as its parent's was.
     let Some(&(rest, Some(parent_rest))) = pairs.last() else {
         return true;
@@ -646,6 +655,41 @@ mod tests {
     use crate::{
         capture::open_in_tree, case, data::Data, frame::frame_width, plays, stories, tree::Frame,
     };
+
+    /// A box the layout moves at once (a press opens what's above it) isn't moving of itself, as no transition of its
+    /// own moves it; one that passes through boxes between is.
+    #[test]
+    fn a_box_that_jumps_moves_not_of_itself() {
+        use std::collections::HashMap;
+
+        use gpui_kit::point;
+
+        use super::{Key, Recorder, Row, moves_itself};
+
+        let row = |height: f32| Row {
+            bounds: Bounds::new(point(px(0.), px(0.)), size(px(100.), px(height))),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::default(),
+        };
+        let key = Key::Node(1);
+        let recorded = |heights: &[f32]| Recorder {
+            now: std::time::Duration::ZERO,
+            samples: heights
+                .iter()
+                .enumerate()
+                .map(|(at, height)| (at as u64 * 16, HashMap::from([(key.clone(), row(*height))])))
+                .collect(),
+            seen: vec![key.clone()],
+            interactions: Vec::new(),
+            asked: 0,
+            parents: HashMap::new(),
+        };
+        assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
+        assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
+    }
 
     /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
     /// `motion.json`: the samples after the play read the tree as the play left it, not one that has published

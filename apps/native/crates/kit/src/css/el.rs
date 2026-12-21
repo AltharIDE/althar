@@ -1226,7 +1226,9 @@ impl Build {
             let runs = (elapsed - delay).as_secs_f32() / duration.as_secs_f32();
             (runs.min(count), runs < count)
         };
-        if live && !paused {
+        // One that runs for ever doesn't ask while the gallery samples motion, which draws every frame itself and
+        // doesn't wait for it, as the web's doesn't wait for an infinite CSS animation.
+        if live && !paused && !(count.is_infinite() && crate::foundations::loops::sampled()) {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -1687,6 +1689,20 @@ impl Build {
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
                     part: None,
+                    // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
+                    looped: css
+                        .extra
+                        .animations
+                        .as_ref()
+                        .is_some_and(|animations| {
+                            animations.iter().any(|animation| {
+                                css.extra
+                                    .animation_count
+                                    .unwrap_or(animation.count)
+                                    .is_infinite()
+                            })
+                        })
+                        .then(crate::observe::Looped::default),
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
@@ -2393,6 +2409,39 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Image).size.width), 500.);
         assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 500.);
         assert_eq!(content_box((540., 80.), (40., 38.)), (500., 42.));
+    }
+
+    /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animation_that_runs_for_ever_loops() {
+        use crate::observe::ObservePart as _;
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .id("dot")
+                .on(div().id("dot"))
+                .finish(|dot| dot.part("dot").into_any_element())
+                .style("width", "100px")
+                .style("height", "100px")
+                .style("animation", "ping 1s linear infinite")
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let dot = parts
+            .iter()
+            .find(|part| part.name == "dot")
+            .expect("the dot");
+        assert!(dot.looped.is_some());
+        crate::foundations::loops::sample(true);
+        let asked = cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.simulate_next_frame(cx)
+        });
+        crate::foundations::loops::sample(false);
+        assert_eq!(asked, 0);
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on
