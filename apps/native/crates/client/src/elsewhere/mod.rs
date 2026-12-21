@@ -5,6 +5,8 @@
 //! connection. What is secret (a device's key, the key a window signs with as a workspace's owner) stays with the
 //! shell, which hands a connection only something that signs.
 //!
+//! - [`attention`]: what a workspace says needs the person, heard on this computer as its own runtime's is.
+//! - [`servers`]: this computer's own MCP servers, added to a workspace after the person chooses them in a system dialog.
 //! - [`model`]: what the window and the shell share, in the JSON shape Electron's Althar kept.
 //! - [`connections`]: one connection for each saved workspace a window follows, and what each window is told of it.
 //! - [`dialing`]: a workspace as it is dialed, through Althar's relay only while the account is on.
@@ -15,6 +17,7 @@
 //! - [`store`]: the workspaces saved on this computer, in homes.json.
 //! - [`ports`]: what it needs from outside the client: the shell's keys, the contract's transports, the system.
 
+pub mod attention;
 pub mod cancel;
 pub mod connections;
 pub mod controller;
@@ -23,4 +26,5 @@ pub mod glances;
 pub mod model;
 pub mod pairing;
 pub mod ports;
+pub mod servers;
 pub mod store;
