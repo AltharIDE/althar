@@ -198,12 +198,8 @@ impl ModelList {
 }
 
 /// One part of a list of models in words: a model's chip, or the words that join it to the next.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "a list's few parts, each taken apart as it is drawn: a chip in a box of its own would save nothing"
-)]
 pub enum ModelListPart {
-    Model(Model),
+    Model(Box<Model>),
     Words(SharedString),
 }
 
@@ -226,12 +222,12 @@ impl ModelList {
             if !joins[index].is_empty() {
                 parts.push(ModelListPart::Words(joins[index].clone().into()));
             }
-            parts.push(ModelListPart::Model(
+            parts.push(ModelListPart::Model(Box::new(
                 Model::new((self.id.clone(), format!("{index}")), model)
                     .short(self.short)
                     .strong(self.strong)
                     .inherits(self.inherits),
-            ));
+            )));
         }
         if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
             parts.push(ModelListPart::Words(last.clone().into()));
@@ -249,7 +245,7 @@ impl ModelList {
             .fold(El::new().tag("span"), |span, part| match part {
                 ModelListPart::Words(words) => span.text(words),
                 ModelListPart::Model(model) => {
-                    span.child(el(module, class).tag("span").inline(model))
+                    span.child(el(module, class).tag("span").inline(*model))
                 }
             })
     }
@@ -262,7 +258,7 @@ impl ModelList {
             .into_iter()
             .fold(line, |line, part| match part {
                 ModelListPart::Words(words) => line.text(words),
-                ModelListPart::Model(model) => line.atom(model),
+                ModelListPart::Model(model) => line.atom(*model),
             })
     }
 }
