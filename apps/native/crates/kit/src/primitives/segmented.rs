@@ -114,6 +114,8 @@ pub struct Segmented {
     id: ElementId,
     props: SegmentedProps,
     on_change: Option<OnChange>,
+    /// An option's padding on either side, where a consumer's module sets its own (`.efforts [role='radio']`).
+    inline_padding: Option<f32>,
     style: StyleRefinement,
 }
 
@@ -131,8 +133,15 @@ impl Segmented {
                 value,
             },
             on_change: None,
+            inline_padding: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// An option's padding on either side in place of its own 9 px, as a consumer's module sets it on the options.
+    pub fn option_padding(mut self, inline: f32) -> Segmented {
+        self.inline_padding = Some(inline);
+        self
     }
 
     pub fn props(mut self, props: SegmentedProps) -> Segmented {
@@ -321,6 +330,7 @@ impl RenderOnce for Segmented {
                 tab_stop: stop == Some(index),
                 group: group.clone(),
                 measure: measured[index].clone(),
+                inline_padding: self.inline_padding,
             };
             match tip {
                 None => rows.push(part.make(None, window, cx)),
@@ -384,6 +394,7 @@ struct Part {
     after_selection: bool,
     group: Roving,
     measure: Rc<Cell<Option<Bounds<Pixels>>>>,
+    inline_padding: Option<f32>,
 }
 
 impl Part {
@@ -473,7 +484,11 @@ impl Part {
             })
             .map(|part| match option.icon {
                 Some(icon) => part.element(Icon::new(icon).size(14.)),
-                None => part.text(option.label.clone()),
+                None => part
+                    .when_some(self.inline_padding, |part, inline| {
+                        part.style("padding-inline", format!("{inline}px"))
+                    })
+                    .text(option.label.clone()),
             })
             .when_some(dot, |part, dot| part.child(dot))
             .when_some(option.kbd.clone(), |part, kbd| {

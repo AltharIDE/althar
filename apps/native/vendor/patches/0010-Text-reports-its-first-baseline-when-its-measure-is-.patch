@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 13:55:59 +0000
+Subject: [PATCH 10/12] Text reports its first baseline when its measure is
+ cached
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A text measured again at the widths it was measured at returned its size from the cache without
+reporting its first baseline, so Taffy aligned it by its bottom: GPUI measures a line cut with
+"…" again at the width it was cut at, and that measure had none. The cached path reports the
+baseline the first measure did.
+---
+ gpui/src/elements/text.rs | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 041050c..f8d5747 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -719,6 +719,19 @@ impl TextMeasure {
+             && wrap_width == text_layout.wrap_width
+             && truncate_width == text_layout.truncate_width
+         {
++            // Measured as before, it has the same first baseline, which this measure reports
++            // as the first did: a line cut with "…" is measured again at the width it was cut at.
++            if let Some(first) = text_layout.lines.first() {
++                let layout = &first.layout.unwrapped_layout;
++                let scale_factor = self.scale_factor;
++                window.report_first_baseline(
++                    crate::baseline_in_line(
++                        text_layout.line_height * scale_factor,
++                        layout.ascent * scale_factor,
++                        layout.descent * scale_factor,
++                    ) / scale_factor,
++                );
++            }
+             return size;
+         }
+ 

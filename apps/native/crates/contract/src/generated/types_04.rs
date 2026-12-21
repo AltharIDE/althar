@@ -1,5 +1,5 @@
 // Written by apps/native/scripts/contract.ts from packages/contracts/api.schema.json. Don't edit it: run the script.
-//! The wire's types, HeardAutomationView to MachineChats.
+//! The wire's types, GrantWorkspaceFolderPayload to LinkedTask.
 
 #[allow(unused_imports)]
 use std::collections::BTreeMap;
@@ -13,6 +13,344 @@ use serde_json::{Map, Value};
 use super::*;
 #[allow(unused_imports)]
 use crate::wire::{Flag, Float, Lit, Never};
+
+/// What `GrantWorkspaceFolder` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GrantWorkspaceFolderPayload {
+    pub path: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `GrantedFolder`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GrantedFolder {
+    pub grant: String,
+    pub r#where: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `GraphRound`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GraphRound {
+    #[serde(rename = "changedAt")]
+    pub changed_at: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Option<String>,
+    #[serde(rename = "followUp")]
+    pub follow_up: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helpers: Option<Vec<GraphRoundHelper>>,
+    pub id: String,
+    pub said: Option<GraphRoundSaid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ships: Option<bool>,
+    pub steps: Vec<GraphStep>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `GraphRound`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GraphRoundHelper {
+    #[serde(rename = "agentId")]
+    pub agent_id: String,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Option<String>,
+    pub id: String,
+    pub model: Option<String>,
+    pub name: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: String,
+    pub state: GraphRoundHelperState,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `GraphRound`, as the wire has it.
+    pub enum GraphRoundHelperState {
+        Working = "working",
+        Done = "done",
+        Stopped = "stopped",
+        Failed = "failed",
+    }
+}
+
+/// Part of `GraphRound`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct GraphRoundSaid {
+    #[serde(rename = "itemId")]
+    pub item_id: String,
+    pub relayed: bool,
+    pub text: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `GraphStep`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GraphStep {
+    pub added: bool,
+    #[serde(rename = "agentId")]
+    pub agent_id: Option<String>,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Option<String>,
+    pub hold: Option<GraphStepHold>,
+    pub id: String,
+    pub iteration: i64,
+    pub key: HomeEventStepResultStep,
+    pub model: Option<String>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Option<String>,
+    pub state: GraphStepState,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `GraphStep`, as the wire has it.
+    pub enum GraphStepHold {
+        UsageLimit = "usage_limit",
+        AgentUnavailable = "agent_unavailable",
+        MachineBusy = "machine_busy",
+    }
+}
+
+literals! {
+    /// The contract's `GraphStepState`.
+    pub enum GraphStepState {
+        Done = "done",
+        Running = "running",
+        Waiting = "waiting",
+        Held = "held",
+        Failed = "failed",
+        Cancelled = "cancelled",
+        Next = "next",
+    }
+}
+
+/// What `HandOverHeld` takes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HandOverHeldPayload {
+    #[serde(rename = "accountId", default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    #[serde(rename = "agentId")]
+    pub agent_id: String,
+    #[serde(rename = "commandId")]
+    pub command_id: CommandId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `Handed`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct Handed {
+    pub files: Vec<HandedFile>,
+    pub pictures: Vec<Picture>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `Handed`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HandedFile {
+    pub add: Option<Float>,
+    pub path: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+tagged_union! {
+    /// The contract's `HeardAttention`. Told apart by `_tag`. A newer workspace may send others: `Unknown` holds it whole.
+    pub enum HeardAttention by "_tag", open Unknown {
+        Nudge(HeardAttentionNudge) = "Nudge",
+        Waiting(HeardAttentionWaiting) = "Waiting",
+        Working(HeardAttentionWorking) = "Working",
+    }
+}
+
+/// Part of `HeardAttention`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardAttentionNudge {
+    #[serde(rename = "_tag")]
+    pub tag: Lit<{ lit::NUDGE }>,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<HeardAttentionNudgeCopy>,
+    pub key: String,
+    pub kind: HeardAttentionNudgeKind,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardAttention`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardAttentionNudgeCopy {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<BTreeMap<String, String>>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+open_literals! {
+    /// Part of `HeardAttention`, as the wire has it. A newer workspace may send others: `Unknown` holds one.
+    pub enum HeardAttentionNudgeKind / Unknown {
+        Call = "call",
+        Stopped = "stopped",
+        Ready = "ready",
+    }
+}
+
+tagged_union! {
+    /// Part of `HeardAttention`, as the wire has it. Told apart by `kind`. A newer workspace may send others: `Unknown` holds it whole.
+    pub enum HeardAttentionRequest by "kind", open Unknown {
+        AttentionRequest(AttentionRequest) = "permission" | "stuck" | "question" | "checkout",
+    }
+}
+
+/// Part of `HeardAttention`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardAttentionWaiting {
+    #[serde(rename = "_tag")]
+    pub tag: Lit<{ lit::WAITING }>,
+    pub count: i64,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardAttention`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct HeardAttentionWorking {
+    #[serde(rename = "_tag")]
+    pub tag: Lit<{ lit::WORKING }>,
+    pub working: bool,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `HeardAutomationCard`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardAutomationCard {
+    pub ask: Option<HeardAutomationCardAsk>,
+    #[serde(rename = "automationId")]
+    pub automation_id: String,
+    pub definition: HeardAutomationDefinition,
+    #[serde(rename = "nextAt")]
+    pub next_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+    pub state: AutomationState,
+    pub was: Option<HeardAutomationDefinition>,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// Part of `HeardAutomationCard`, as the wire has it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardAutomationCardAsk {
+    pub done: bool,
+    pub what: HeardAutomationCardAskWhat,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `HeardAutomationCard`, as the wire has it.
+    pub enum HeardAutomationCardAskWhat {
+        Resume = "resume",
+        Run = "run",
+    }
+}
+
+/// The contract's `HeardAutomationDefinition`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardAutomationDefinition {
+    #[serde(rename = "allowEverything")]
+    pub allow_everything: bool,
+    pub late: AutomationLate,
+    pub lead: AutomationStep,
+    pub minutes: AutomationMinutes,
+    pub name: String,
+    pub prompt: String,
+    pub schedule: HeardSchedule,
+    pub work: AutomationWork,
+    pub zone: String,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The contract's `HeardAutomationSummary`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HeardAutomationSummary {
+    pub id: String,
+    pub latest: Vec<AutomationRun>,
+    pub name: String,
+    #[serde(rename = "newPushes", default, skip_serializing_if = "Option::is_none")]
+    pub new_pushes: Option<Flag<true>>,
+    #[serde(rename = "nextAt")]
+    pub next_at: Option<String>,
+    #[serde(rename = "pauseReason")]
+    pub pause_reason: Option<String>,
+    #[serde(rename = "pausedBy")]
+    pub paused_by: Option<HeardAutomationSummaryPausedBy>,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub prompt: String,
+    #[serde(rename = "reviewRequested", default, skip_serializing_if = "Option::is_none")]
+    pub review_requested: Option<Flag<true>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
+    pub schedule: HeardSchedule,
+    pub state: AutomationState,
+    pub work: HeardAutomationSummaryWork,
+    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+literals! {
+    /// Part of `HeardAutomationSummary`, as the wire has it.
+    pub enum HeardAutomationSummaryPausedBy {
+        Person = "person",
+        Itself = "itself",
+    }
+}
+
+literals! {
+    /// Part of `HeardAutomationSummary`, as the wire has it.
+    pub enum HeardAutomationSummaryWork {
+        Task = "task",
+        Review = "review",
+    }
+}
 
 /// The contract's `HeardAutomationView`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1875,304 +2213,6 @@ pub struct LinkedTask {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub title: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListAgentCommands` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListAgentCommandsPayload {
-    #[serde(rename = "agentId")]
-    pub agent_id: String,
-    #[serde(rename = "threadId")]
-    pub thread_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListArtifactsDrawing` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListArtifactsDrawingPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListCanvases` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListCanvasesPayload {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub archived: Option<bool>,
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListClientDevices` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListClientDevicesPayload {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<ClientDeviceId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit: Option<i64>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListContainers` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListContainersPayload {
-    #[serde(rename = "connectionId")]
-    pub connection_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `ListEditorsItem`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListEditorsItem {
-    pub id: String,
-    pub name: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListHostRepositories` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListHostRepositoriesPayload {
-    #[serde(rename = "connectionId")]
-    pub connection_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListIssues` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListIssuesPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListLaunches` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListLaunchesPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListPresets` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListPresetsPayload {
-    #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListProjectWorkers` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListProjectWorkersPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListRepositoryFolders` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListRepositoryFoldersPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    #[serde(rename = "repositoryId")]
-    pub repository_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListRepositoryOwners` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListRepositoryOwnersPayload {
-    #[serde(rename = "connectionId")]
-    pub connection_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListTasks` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListTasksPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `ListTerminals` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct ListTerminalsPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `Load`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct Load {
-    pub althar: Option<LoadOwn>,
-    pub cpu: Float,
-    pub history: Vec<LoadPoint>,
-    #[serde(rename = "memoryTotal")]
-    pub memory_total: Float,
-    #[serde(rename = "memoryUsed")]
-    pub memory_used: Float,
-    pub pressure: Option<MemoryPressure>,
-    pub shares: Option<Vec<LoadShare>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub swap: Option<LoadSwap>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LoadOwn`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LoadOwn {
-    pub cpu: Float,
-    pub memory: Float,
-    pub processes: i64,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LoadPoint`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LoadPoint {
-    pub cpu: Float,
-    pub work: Float,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `LoadShare`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LoadShare {
-    pub agent: Option<LoadShareAgent>,
-    pub cpu: Float,
-    pub kind: LoadShareKind,
-    pub memory: Float,
-    pub processes: i64,
-    pub project: String,
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    #[serde(rename = "taskId")]
-    pub task_id: Option<String>,
-    #[serde(rename = "threadId")]
-    pub thread_id: Option<String>,
-    pub title: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `Load`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LoadShareAgent {
-    pub id: String,
-    pub name: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-literals! {
-    /// Part of `Load`, as the wire has it.
-    pub enum LoadShareKind {
-        Task = "task",
-        Coordinator = "coordinator",
-        Run = "run",
-    }
-}
-
-/// Part of `Load`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LoadSwap {
-    pub total: Float,
-    pub used: Float,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `LookElsewhere` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LookElsewherePayload {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grant: Option<String>,
-    #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// What `LookForConflicts` takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct LookForConflictsPayload {
-    #[serde(rename = "commandId")]
-    pub command_id: CommandId,
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// The contract's `Machine`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct Machine {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chats: Option<MachineChats>,
-    pub cores: i64,
-    pub disk: Option<MachineDisk>,
-    pub git: Option<String>,
-    pub memory: Float,
-    pub system: String,
-    /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Part of `Machine`, as the wire has it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct MachineChats {
-    pub computer: String,
-    #[serde(rename = "projectId")]
-    pub project_id: String,
     /// What a newer workspace sends that this client doesn't know, kept so it goes back as it came.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

@@ -6,7 +6,7 @@ use std::time::Duration;
 use althar_tokens::{CubicBezier, Easing, LinearPoint, Value as Token};
 use gpui_kit::{CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSize};
 
-use crate::text::inline::{VerticalAlign, WhiteSpace, WordBreak};
+use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 
 use super::{
     Css, Len, Reading, Term, colour_of, expand,
@@ -309,6 +309,9 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
         (Len::Px(zero), other) | (other, Len::Px(zero)) if zero == 0. => Some(other),
         (Len::Percent(to), Len::Percent(by)) => Some(Len::Percent(to + by)),
         (Len::Em(to), Len::Em(by)) => Some(Len::Em(to + by)),
+        (Len::Px(px), Len::Percent(share)) | (Len::Percent(share), Len::Px(px)) => {
+            Some(Len::Calc { px, share })
+        }
         _ => None,
     };
     for term in terms {
@@ -363,6 +366,44 @@ fn placement(terms: &[Term]) -> Option<Placement> {
     sides.next().is_none().then_some(placed)
 }
 
+/// `grid-area: <row-start> / <column-start> / <row-end> / <column-end>`, each a line, `span <n>` or `auto`: its row
+/// and its column.
+fn area(terms: &[Term]) -> Option<(Placement, Placement)> {
+    let sides: Vec<&[Term]> = terms.split(|term| *term == Term::Slash).collect();
+    if sides.is_empty() || sides.len() > 4 {
+        return None;
+    }
+    let side = |at: usize| -> Option<Option<&[Term]>> {
+        match sides.get(at) {
+            None => Some(None),
+            Some(terms) => Some(Some(*terms)),
+        }
+    };
+    let line = |terms: Option<&[Term]>| -> Option<(Option<i16>, Option<u16>)> {
+        match terms {
+            None => Some((None, None)),
+            Some([Term::Ident(auto)]) if auto == "auto" => Some((None, None)),
+            Some([Term::Number(line)]) => Some((Some(*line as i16), None)),
+            Some([Term::Ident(span), Term::Number(count)]) if span == "span" => {
+                Some((None, Some(*count as u16)))
+            }
+            Some(_) => None,
+        }
+    };
+    let placed = |start: Option<&[Term]>, end: Option<&[Term]>| -> Option<Placement> {
+        let (start, start_span) = line(start)?;
+        let (end, end_span) = line(end)?;
+        Some(Placement {
+            start,
+            end,
+            span: end_span.or(start_span),
+        })
+    };
+    let row = placed(side(0)?, side(2)?)?;
+    let column = placed(side(1)?, side(3)?)?;
+    Some((row, column))
+}
+
 fn cursor(name: &str) -> Option<CursorStyle> {
     Some(match name {
         "default" | "auto" | "progress" | "wait" => CursorStyle::Arrow,
@@ -402,6 +443,27 @@ impl Css {
                 };
                 // `nowrap`, for GPUI's own text, is read with the rest.
                 return None;
+            }
+            "text-wrap" | "text-wrap-style" => {
+                let mut style = TextWrap::Auto;
+                for term in terms {
+                    let Term::Ident(word) = term else {
+                        return Some(false);
+                    };
+                    style = match word.as_str() {
+                        "auto" | "stable" => TextWrap::Auto,
+                        "balance" => TextWrap::Balance,
+                        "pretty" => TextWrap::Pretty,
+                        "wrap" | "nowrap" if name == "text-wrap" => style,
+                        _ => return Some(false),
+                    };
+                }
+                self.text_wrap = Some(style);
+                // The shorthand's `nowrap`, for GPUI's own text, is read with the rest.
+                return match name {
+                    "text-wrap" => None,
+                    _ => Some(true),
+                };
             }
             "word-break" => {
                 self.word_break = Some(match terms {
@@ -634,6 +696,13 @@ impl Css {
             ),
             "grid-column" => set(&mut extra.column, placement(terms)),
             "grid-row" => set(&mut extra.row, placement(terms)),
+            "grid-area" => match area(terms) {
+                Some((row, column)) => {
+                    (extra.row, extra.column) = (Some(row), Some(column));
+                    true
+                }
+                None => false,
+            },
             "container-type" => set(
                 &mut extra.container,
                 match ident {
@@ -675,5 +744,20 @@ impl Css {
             ),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod area_tests {
+    use super::*;
+
+    #[test]
+    fn an_area_places_its_row_and_its_column() {
+        let one = Placement {
+            start: Some(1),
+            ..Placement::default()
+        };
+        assert_eq!(area(&terms("1 / 1")), Some((one, one)));
+        assert_eq!(area(&terms("1 / 2 / 3 / 4 / 5")), None);
     }
 }

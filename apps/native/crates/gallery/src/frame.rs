@@ -9,11 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use althar_kit::{ActiveTheme, forced, text::Typed, theme::colour};
+use althar_kit::{
+    ActiveTheme, forced,
+    text::{Typed, inline::Inline},
+    theme::colour,
+};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div, px,
 };
 
 use crate::{
@@ -92,12 +95,12 @@ impl Render for StoryView {
             union: self.root.clone(),
         });
         // The decorator: `<div className="ch-root"><Story /></div>`.
-        let ch_root = div()
-            .root_type(&theme)
-            .when(inline, |root| {
-                root.flex().flex_row().flex_wrap().items_center()
-            })
-            .children(story);
+        // Inline-level, they are atoms of a line on the root's strut, on its baseline as Chromium sets them.
+        let ch_root = div().root_type(&theme);
+        let ch_root = match inline {
+            true => ch_root.child(story.fold(Inline::new(), |line, node| line.atom(node))),
+            false => ch_root.children(story),
+        };
         let rules = self.drawing.pseudo.for_cell(None);
         let ch_root: AnyElement = match rules.is_empty() {
             true => ch_root.into_any_element(),
@@ -119,11 +122,17 @@ impl Render for StoryView {
         match self.layout {
             Layout::Padded => page.p(padding).child(ch_root),
             // `.sb-main-centered`: a flex column filling the frame, `#storybook-root` in its middle by `margin: auto`.
-            Layout::Centered => page
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().p(padding).child(ch_root)),
+            // Auto margins, not centring: a story taller or wider than the frame starts at its top and left, as
+            // Chromium gives an auto margin no room where there is none.
+            Layout::Centered => {
+                let mut root = div().p(padding).child(ch_root);
+                let margin = &mut root.style().margin;
+                margin.top = Some(gpui_kit::Length::Auto);
+                margin.bottom = Some(gpui_kit::Length::Auto);
+                margin.left = Some(gpui_kit::Length::Auto);
+                margin.right = Some(gpui_kit::Length::Auto);
+                page.flex().flex_col().child(root)
+            }
             Layout::Fullscreen => page.child(ch_root),
         }
     }
