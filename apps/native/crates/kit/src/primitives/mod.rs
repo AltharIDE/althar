@@ -109,7 +109,8 @@ pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
 pub use notice::{Notice, NoticeProps};
 pub use overlay::{
-    Align, EscapeKey, OWN_ESCAPE, OpenWith, Opener, Opening, Outside, Placement, overlaid,
+    Align, EscapeKey, InLayer, Layer, OWN_ESCAPE, OnEscape, OpenWith, Opener, Opening, Outside,
+    Placement, WithOverlay, after_frame, current_layer, focus_first, loop_tab, overlaid,
 };
 pub use panel::Panel;
 pub use path::{Path, visible_path};

@@ -1,0 +1,743 @@
+//! `thread/Lightbox`: images at full size, over everything, and the picture a reference draws (`ImageView`).
+//!
+//! A modal dialog: focus stays inside it while it is open, Escape or a press outside closes it, and focus goes back to
+//! what had it. With a set, the arrow keys and the buttons beside the name move between them, and the position is
+//! said. A press or Z shows the picture at its actual size, scrolling where it is larger than the window.
+//!
+//! The frame's size is worked out here as Lightbox.module.css works it out (`.image`'s `min()` of the picture's own
+//! width, the window's and the height the caption leaves, at the picture's shape): the engine reads neither
+//! `aspect-ratio` nor `calc()` of a custom property times a length. The caption's height is measured as it is drawn,
+//! as the web's observer measures it. Saving the one showing (`onSave`) and an animated picture's play aren't drawn
+//! yet; an animated one shows its poster.
+
+use std::{rc::Rc, sync::Arc};
+
+use althar_kit::{
+    css::{El, Module, el},
+    foundations::{IconName, picture::Picture},
+    observe::{Observe as _, ObservePart as _},
+    primitives::{
+        ActionButton, ActionTone, InLayer, Layer, OnEscape, WithOverlay, after_frame,
+        current_layer, loop_tab,
+    },
+};
+use althar_tokens as tokens;
+use althar_words::{
+    types::{ImageViewText, LightboxText},
+    words,
+};
+use gpui_kit::{
+    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
+    px,
+};
+
+use crate::shell::{ImageRef, ImageStatus};
+
+static STYLES: Module = Module::new("thread/Lightbox/Lightbox.module.css");
+
+/// A `data:` address's bytes as text, where it carries an SVG document: percent-encoded or as it is.
+pub fn svg_of(src: &str) -> Option<String> {
+    let rest = src.strip_prefix("data:image/svg+xml")?;
+    let (head, body) = rest.split_once(',')?;
+    if head.contains(";base64") {
+        return None;
+    }
+    let bytes = body.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' && at + 3 <= bytes.len() {
+            let hex = std::str::from_utf8(&bytes[at + 1..at + 3]).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// An SVG document's own size, as its root's `width` and `height` say it: what a browser takes as its natural size.
+pub fn natural_size(svg: &str) -> Option<(f32, f32)> {
+    let root = &svg[svg.find("<svg")?..];
+    let root = &root[..root.find('>')?];
+    let attr = |name: &str| -> Option<f32> {
+        let at = root.find(&format!(" {name}=\""))? + name.len() + 3;
+        let value = &root[at..];
+        value[..value.find('"')?]
+            .trim_end_matches("px")
+            .parse()
+            .ok()
+    };
+    Some((attr("width")?, attr("height")?))
+}
+
+/// How a picture sits in its box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    #[default]
+    Contain,
+    Cover,
+}
+
+/// An image as a reference draws it: the picture at its src, with its words as alt text, or the stand-in it carries;
+/// still on its way, a box that breathes; not to be had, its name and why.
+#[derive(IntoElement)]
+pub struct ImageView {
+    image: ImageRef,
+    class: Option<(&'static Module, &'static str)>,
+    /// Draws the smaller copy where there is one, as Shots does.
+    thumb: bool,
+    /// Its picture is there already; else it fades in as it is first drawn.
+    loaded: bool,
+    text: ImageViewText,
+}
+
+impl ImageView {
+    pub fn new(image: ImageRef) -> ImageView {
+        ImageView {
+            image,
+            class: None,
+            thumb: false,
+            loaded: true,
+            text: words().kit.thread.image_view,
+        }
+    }
+
+    /// A class of the consumer's module on what it draws, as its `className`.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> ImageView {
+        self.class = Some((module, class));
+        self
+    }
+
+    pub fn thumb(mut self, thumb: bool) -> ImageView {
+        self.thumb = thumb;
+        self
+    }
+
+    /// Whether its picture is there already: one that isn't fades in as it is first drawn.
+    pub fn loaded(mut self, loaded: bool) -> ImageView {
+        self.loaded = loaded;
+        self
+    }
+}
+
+impl ImageView {
+    /// What it draws, as an element of the tree.
+    pub fn el(self) -> El {
+        let ImageView {
+            image,
+            class,
+            thumb,
+            loaded,
+            text,
+        } = self;
+        let classed = |el: El| match class {
+            Some((module, class)) => el.class(module, class),
+            None => el,
+        };
+        let src = match thumb {
+            true => image.thumb.clone().or(image.src.clone()),
+            false => image.src.clone(),
+        };
+        if image.status == Some(ImageStatus::Loading) {
+            return classed(
+                el(&STYLES, "waiting")
+                    .tag("span")
+                    .attr("data-state", "loading")
+                    .attr("aria-hidden", "true"),
+            );
+        }
+        let failed = image.status == Some(ImageStatus::Failed);
+        let shown = match (&src, failed) {
+            (Some(src), false) => {
+                let src = match image.animated {
+                    true => image.poster.clone().unwrap_or(src.clone()),
+                    false => src.clone(),
+                };
+                Some(svg_of(&src))
+            }
+            _ => None,
+        };
+        match shown {
+            Some(Some(svg)) => {
+                let alt = image.alt.clone().unwrap_or(image.name.clone());
+                let id = SharedString::from(format!("img-{}", image.name));
+                classed(
+                    el(&STYLES, "img")
+                        .tag("img")
+                        .attr("data-state", "loaded")
+                        // A browser decodes it the frame it is drawn and fades it in over `--fast` from there, as
+                        // `.img[data-state='loaded']`'s transition does: here, as one animation from its first frame.
+                        .when(!loaded, |img| {
+                            img.style("animation", "in var(--fast) var(--ease)")
+                        })
+                        .id(id.clone())
+                        .on(div().id(id).role(Role::Image).aria_label(alt))
+                        .observed()
+                        .element(Picture::new(svg)),
+                )
+            }
+            _ if image.view.is_some() && !failed => {
+                let view = image.view.clone().expect("a view");
+                classed(El::new().tag("span")).element(ViewOf(view))
+            }
+            // a src it couldn't draw has failed as a load fails
+            _ => {
+                let failed = failed || image.src.is_some();
+                let mut none = classed(el(&STYLES, "none").tag("span"));
+                if failed {
+                    none = none.attr("data-state", "failed");
+                }
+                none = none.child(
+                    El::new()
+                        .tag("span")
+                        .text(image.alt.clone().unwrap_or(image.name.clone())),
+                );
+                if failed {
+                    none = none.child(el(&STYLES, "why").tag("span").text(text.failed));
+                }
+                none
+            }
+        }
+    }
+}
+
+/// A stand-in a reference carries, made each frame.
+#[derive(IntoElement)]
+struct ViewOf(crate::shell::ImageView);
+
+impl RenderOnce for ViewOf {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.make(window, cx)
+    }
+}
+
+impl RenderOnce for ImageView {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.el()
+    }
+}
+
+/// What a lightbox keeps across frames.
+#[derive(Default)]
+struct Kept {
+    at: Option<usize>,
+    /// The one at actual size, until another shows.
+    actual: Option<SharedString>,
+    /// The one it was showing, so actual size lasts for one showing.
+    seen: Option<SharedString>,
+    caption: Option<f32>,
+    /// The animated one playing: motion is the person's to start.
+    playing: Option<SharedString>,
+    layer: Option<Layer>,
+    focused: bool,
+}
+
+/// Images at full size, over everything. Mount it to open it.
+#[derive(IntoElement)]
+pub struct Lightbox {
+    id: ElementId,
+    images: Vec<ImageRef>,
+    index: Option<usize>,
+    default_index: usize,
+    on_index_change: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
+    on_close: Rc<dyn Fn(&mut Window, &mut App)>,
+    on_open: Option<Rc<dyn Fn(&ImageRef, &mut Window, &mut App)>>,
+    text: LightboxText,
+}
+
+impl Lightbox {
+    pub fn new(
+        id: impl Into<ElementId>,
+        images: Vec<ImageRef>,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Lightbox {
+        Lightbox {
+            id: id.into(),
+            images,
+            index: None,
+            default_index: 0,
+            on_index_change: None,
+            on_close: Rc::new(on_close),
+            on_open: None,
+            text: words().kit.thread.lightbox,
+        }
+    }
+
+    /// Which one shows; with `on_index_change`, the parent drives it.
+    pub fn index(mut self, index: usize) -> Lightbox {
+        self.index = Some(index);
+        self
+    }
+
+    /// Which one shows first, where the lightbox keeps it.
+    pub fn default_index(mut self, index: usize) -> Lightbox {
+        self.default_index = index;
+        self
+    }
+
+    pub fn on_index_change(
+        mut self,
+        on: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Lightbox {
+        self.on_index_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Opens the image in the system's viewer. Without it, there is no such button.
+    pub fn on_open(mut self, on: impl Fn(&ImageRef, &mut Window, &mut App) + 'static) -> Lightbox {
+        self.on_open = Some(Rc::new(on));
+        self
+    }
+}
+
+/// The frame's size, as `.image` works it out: the picture's own shape where its size is known (or at actual size),
+/// else 16:9; never wider than the picture, the window less 80 px, or what the height left after the caption allows.
+pub fn frame_size(
+    viewport: (f32, f32),
+    caption: f32,
+    known: Option<(f32, f32)>,
+    actual: bool,
+) -> (f32, f32) {
+    let (width, height) = viewport;
+    let room = caption + 12. + (0.12 * height).min(80.);
+    let tall = (height - room).max(120.);
+    if let (Some((w, h)), true) = (known, actual) {
+        return (w.min(width - 80.), h.min(tall));
+    }
+    let (w, ratio) = match known {
+        Some((w, h)) if h > 0. => (w, w / h),
+        _ => (1280., 16. / 9.),
+    };
+    let shown = w.min(width - 80.).min(tall * ratio);
+    (shown, shown / ratio)
+}
+
+/// The dialog's box, kept as its layer's, where a press is inside it.
+#[derive(IntoElement)]
+struct Measure {
+    child: AnyElement,
+    layer: Option<Layer>,
+}
+
+impl RenderOnce for Measure {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let layer = self.layer;
+        div().relative().child(self.child).child(
+            canvas(
+                {
+                    let layer = layer.clone();
+                    move |bounds, window, _| {
+                        if let Some(layer) = &layer {
+                            layer.set_bounds(window.paint_scale().map_bounds(bounds));
+                        }
+                    }
+                },
+                move |_, _, window, _| {
+                    if let Some(layer) = &layer {
+                        layer.listen(window);
+                    }
+                },
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        )
+    }
+}
+
+impl RenderOnce for Lightbox {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Lightbox {
+            id,
+            images,
+            index,
+            default_index,
+            on_index_change,
+            on_close,
+            on_open,
+            text: t,
+        } = self;
+        let child =
+            |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
+        let kept: Entity<Kept> = window.use_keyed_state(child("kept"), cx, |_, _| Kept::default());
+        let count = images.len();
+        if count == 0 {
+            return WithOverlay::new(div().size(px(0.)), None, tokens::Z_DIALOG);
+        }
+        let at = index.unwrap_or_else(|| kept.read(cx).at.unwrap_or(default_index));
+        let shown = at.min(count - 1);
+        let image = images[shown].clone();
+        let several = count > 1;
+        let natural = image
+            .src
+            .as_deref()
+            .and_then(svg_of)
+            .and_then(|svg| natural_size(&svg));
+        let upfront = image
+            .width
+            .zip(image.height)
+            .filter(|(w, h)| *w > 0. && *h > 0.);
+        let known = upfront.or(natural);
+        // actual size lasts for one showing: another image, and back, starts fitted
+        let key = image.src.clone().unwrap_or(image.name.clone());
+        if kept.read(cx).seen.as_ref() != Some(&key) {
+            kept.update(cx, |kept, _| {
+                kept.seen = Some(key.clone());
+                kept.actual = None;
+                kept.playing = None;
+            });
+        }
+        let zoomed = known.is_some() && kept.read(cx).actual.as_ref() == Some(&key);
+        let viewport = window.viewport_size();
+        let room = (f32::from(viewport.width), f32::from(viewport.height));
+        let caption = kept.read(cx).caption.unwrap_or(40.);
+        let shaped = if upfront.is_some() || zoomed {
+            known
+        } else {
+            None
+        };
+        let (frame_w, frame_h) = frame_size(room, caption, shaped, zoomed);
+        let figure_w = frame_w.max((568_f32).min(room.0 - 72.) - 8.);
+        let name: SharedString = image.label.clone().unwrap_or(image.name.clone());
+
+        // Moves to another, as the parent drives it or as it keeps it.
+        let go: Rc<dyn Fn(usize, &mut Window, &mut App)> = {
+            let kept = kept.clone();
+            let on_index_change = on_index_change.clone();
+            Rc::new(move |to, window, cx| {
+                kept.update(cx, |kept, _| kept.at = Some(to));
+                if let Some(on) = &on_index_change {
+                    on(to, window, cx);
+                }
+                window.refresh();
+            })
+        };
+        let zoom: Rc<dyn Fn(&mut Window, &mut App)> = {
+            let (kept, key) = (kept.clone(), key.clone());
+            let can = known.is_some();
+            Rc::new(move |window, cx| {
+                if can {
+                    kept.update(cx, |kept, _| {
+                        kept.actual = match kept.actual.as_ref() == Some(&key) {
+                            true => None,
+                            false => Some(key.clone()),
+                        }
+                    });
+                    window.refresh();
+                }
+            })
+        };
+
+        // The layer it opens in: Escape and a press outside close it.
+        if kept.read(cx).layer.is_none() {
+            let close = on_close.clone();
+            let on_escape: OnEscape = Rc::new(move |_, window, cx| {
+                close(window, cx);
+                true
+            });
+            let layer = Layer::open(current_layer(), on_escape, window, cx);
+            kept.update(cx, |kept, _| kept.layer = Some(layer));
+        }
+        let layer = kept.read(cx).layer.clone();
+        if let Some(layer) = &layer {
+            let close = on_close.clone();
+            layer.on_outside(Rc::new(move |event, window, cx| {
+                if event.button == MouseButton::Left && !event.modifiers.control {
+                    close(window, cx);
+                }
+            }));
+        }
+
+        // The picture, in its frame.
+        // Each picture fades in as it comes, kept by its own id: one moved to, and back, comes again.
+        let picture = ImageView::new(image.clone()).loaded(false).el();
+        let measured = known.is_some() && upfront.is_none() && !zoomed;
+        let picture = match (zoomed, measured, known) {
+            (true, _, Some((w, h))) => picture
+                .style("width", format!("{w}px"))
+                .style("height", format!("{h}px")),
+            (false, true, Some((w, h))) => {
+                // `max-height: min(100%, …)` of a frame whose height comes of its shape reads as none in Chromium:
+                // only its width holds it.
+                let scale = 1_f32.min(frame_w / w);
+                picture
+                    .style("width", format!("{}px", w * scale))
+                    .style("height", format!("{}px", h * scale))
+            }
+            _ => picture,
+        };
+        let mut frame = el(&STYLES, "image")
+            .style("width", format!("{frame_w}px"))
+            .style("height", format!("{frame_h}px"))
+            .when(known.is_some(), |frame| frame.attr("data-sized", ""))
+            .when(measured, |frame| {
+                frame
+                    .attr("data-measured", "")
+                    .style("display", "flex")
+                    .style("align-items", "center")
+                    .style("justify-content", "center")
+            })
+            .when(zoomed, |frame| frame.attr("data-actual", ""));
+        let clicked = zoom.clone();
+        frame = frame
+            .on(div()
+                .id(child("frame"))
+                .on_click(move |_, window, cx| clicked(window, cx)))
+            .child(picture);
+
+        // Its caption: the name, cut after three lines, what is known of it, and what can be done.
+        let mut facts = el(&STYLES, "facts");
+        if let Some(meta) = &image.meta {
+            facts = facts.child(el(&STYLES, "meta").tag("span").text(meta.clone()));
+        }
+        if several {
+            facts = facts.child(
+                el(&STYLES, "position")
+                    .tag("span")
+                    .text(t.position((shown + 1) as f64, count as f64)),
+            );
+        }
+        let words_el = el(&STYLES, "words")
+            .child(
+                el(&STYLES, "name")
+                    .tag("h2")
+                    .on(div()
+                        .id(child("name"))
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(name.clone()))
+                    .observed()
+                    .text(name.clone()),
+            )
+            .child(facts);
+        let mut actions = el(&STYLES, "actions").tag("span");
+        if image.animated {
+            let playing = kept.read(cx).playing.as_ref() == Some(&key);
+            let (kept, key) = (kept.clone(), key.clone());
+            actions = actions.element(
+                ActionButton::new(child("play"), if playing { t.pause } else { t.play })
+                    .icon(if playing {
+                        IconName::Pause
+                    } else {
+                        IconName::Play
+                    })
+                    .pressed(playing)
+                    .tone(ActionTone::OnDark)
+                    .on_click(move |_, window, cx| {
+                        kept.update(cx, |kept, _| {
+                            kept.playing = (!playing).then(|| key.clone());
+                        });
+                        window.refresh();
+                    }),
+            );
+        }
+        if several {
+            let (back, on) = (go.clone(), go.clone());
+            actions = actions
+                .element(
+                    ActionButton::icon_only(child("previous"), IconName::ChevronL, t.previous)
+                        .tone(ActionTone::OnDark)
+                        .on_click(move |_, window, cx| {
+                            back((shown + count - 1) % count, window, cx)
+                        }),
+                )
+                .element(
+                    ActionButton::icon_only(child("next"), IconName::Chevron, t.next)
+                        .tone(ActionTone::OnDark)
+                        .on_click(move |_, window, cx| on((shown + 1) % count, window, cx)),
+                );
+        }
+        if let Some(open) = on_open {
+            let image = image.clone();
+            actions = actions.element(
+                ActionButton::new(child("open"), t.open)
+                    .icon(IconName::External)
+                    .tone(ActionTone::OnDark)
+                    .on_click(move |_, window, cx| open(&image, window, cx)),
+            );
+        }
+        let close_focus = althar_kit::control::focus_handle(&child("close"), window, cx);
+        let close = on_close.clone();
+        actions = actions.element(
+            ActionButton::new(child("close"), t.close)
+                .icon(IconName::Close)
+                .kbd(t.close_key)
+                .tone(ActionTone::OnDark)
+                .track_focus(&close_focus)
+                .on_click(move |_, window, cx| close(window, cx)),
+        );
+        // The close button has focus as it opens, as its autoFocus gives it.
+        if !kept.read(cx).focused {
+            kept.update(cx, |kept, _| kept.focused = true);
+            let focus = close_focus.clone();
+            after_frame(window, cx, move |window, cx| focus.focus(window, cx));
+        }
+        let told = kept.clone();
+        let caption_el = el(&STYLES, "caption")
+            .tag("figcaption")
+            .child(words_el)
+            .child(actions)
+            .element(
+                canvas(
+                    move |bounds, window, cx| {
+                        let height = f32::from(bounds.size.height);
+                        if told.read(cx).caption != Some(height) {
+                            told.update(cx, |kept, _| kept.caption = Some(height));
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            );
+        let figure = el(&STYLES, "figure")
+            .tag("figure")
+            .style("width", format!("{figure_w}px"))
+            .child(frame)
+            .child(caption_el);
+
+        let content = althar_kit::control::focus_handle(&child("content"), window, cx);
+        let keys = {
+            let (content, go, zoom) = (content.clone(), go.clone(), zoom.clone());
+            move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                let key = &event.keystroke;
+                if key.key == "tab" {
+                    loop_tab(&content, key.modifiers.shift, window, cx);
+                    window.prevent_default();
+                    return;
+                }
+                if key.modifiers.platform || key.modifiers.control || key.modifiers.alt {
+                    return;
+                }
+                let to = match key.key.as_str() {
+                    "z" => {
+                        zoom(window, cx);
+                        return;
+                    }
+                    "right" if several => (shown + 1) % count,
+                    "left" if several => (shown + count - 1) % count,
+                    "home" if several => 0,
+                    "end" if several => count - 1,
+                    _ => return,
+                };
+                go(to, window, cx);
+            }
+        };
+        let mut dialog = el(&STYLES, "dialog")
+            .id(child("content"))
+            .global("ch-root")
+            .attr("data-fade", "")
+            .style("position", "relative")
+            .style("margin", "0")
+            .style("width", format!("{}px", figure_w + 8.))
+            .on(div()
+                .id(child("content"))
+                .role(Role::Dialog)
+                .aria_label(name.clone())
+                .track_focus(&content)
+                .on_key_down(keys))
+            .observed()
+            .child(figure);
+        // another one showing is said, by name and place
+        if several {
+            // Hidden but for a screen reader: where the web's visually hidden box is, with no height, its words
+            // painted clear (GPUI paints nothing of what is clipped away whole, and so records no box for it).
+            dialog = dialog.element(
+                div().relative().h(px(0.)).ml(px(-1.)).child(
+                    div()
+                        .id(child("moved"))
+                        .role(Role::Status)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .whitespace_nowrap()
+                        .opacity(0.)
+                        .child(t.moved(&name, (shown + 1) as f64, count as f64))
+                        .observe(),
+                ),
+            );
+        }
+
+        let overlay = div()
+            .id(child("overlay"))
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(viewport.width)
+            .h(viewport.height)
+            .child(
+                el(&STYLES, "overlay")
+                    .attr("data-fade", "")
+                    .id(child("scrim"))
+                    .on(div().id(child("scrim")))
+                    .finish(|scrim| scrim.part("overlay").into_any_element())
+                    .style("position", "absolute")
+                    .style("top", "0")
+                    .style("left", "0")
+                    .style("width", "100%")
+                    .style("height", "100%"),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Measure {
+                        child: dialog.into_any_element(),
+                        layer: layer.clone(),
+                    }),
+            )
+            .occlude();
+        WithOverlay::new(
+            // the page has nothing of it: it is all over the page, as the web's is in a portal
+            div().size(px(0.)),
+            Some(InLayer::new(layer, overlay).into_any_element()),
+            tokens::Z_DIALOG,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_an_svg_a_data_address_carries() {
+        let svg = svg_of("data:image/svg+xml;charset=utf-8,%3Csvg%20width%3D%2240%22%20height%3D%2220%22%3E%3C%2Fsvg%3E")
+            .expect("a document");
+        assert_eq!(svg, r#"<svg width="40" height="20"></svg>"#);
+        assert_eq!(natural_size(&svg), Some((40., 20.)));
+        assert_eq!(svg_of("data:image/png;base64,AAAA"), None);
+    }
+
+    #[test]
+    fn a_frame_takes_the_room_the_caption_leaves() {
+        // the gallery's 1440 × 900 in a 900 × 900 window: the window's width less 80, at its shape
+        assert_eq!(
+            frame_size((900., 900.), 40., Some((1440., 900.)), false),
+            (820., 512.5)
+        );
+        // unknown, a 16:9 frame
+        let (w, h) = frame_size((900., 900.), 40., None, false);
+        assert!((w / h - 16. / 9.).abs() < 1e-4);
+        // a tall picture is held to the height the caption leaves
+        let (w, h) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
+        assert!((h - (900. - 40. - 12. - 80.)).abs() < 1e-3 && w < 390.);
+        // at actual size, its own size within the window
+        assert_eq!(
+            frame_size((900., 900.), 40., Some((240., 120.)), true),
+            (240., 120.)
+        );
+    }
+}

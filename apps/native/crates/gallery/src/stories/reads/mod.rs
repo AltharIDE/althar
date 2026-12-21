@@ -9,6 +9,7 @@ use crate::tree::Registry;
 pub mod checked;
 pub mod diff;
 pub mod finding_note;
+pub mod lightbox;
 pub mod markdown;
 pub mod table;
 
@@ -16,6 +17,7 @@ pub fn register(registry: &mut Registry) {
     checked::register(registry);
     diff::register(registry);
     finding_note::register(registry);
+    lightbox::register(registry);
     markdown::register(registry);
     table::register(registry);
 }

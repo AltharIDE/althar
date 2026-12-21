@@ -13,6 +13,7 @@ pub mod code;
 pub mod diff;
 pub mod finding_note;
 pub mod inked;
+pub mod lightbox;
 pub mod markdown;
 pub mod shell;
 pub mod table;
