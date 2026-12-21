@@ -28,6 +28,9 @@ pub struct Launch {
     pub cef: PathBuf,
     /// The root of every page's profile and CEF's own cache.
     pub cache: PathBuf,
+    /// On Linux, Chromium's headless platform rather than the session's own (whose clipboard is the system's): where
+    /// the session's failed to start.
+    pub headless: bool,
 }
 
 impl Launch {
@@ -46,6 +49,7 @@ impl Launch {
             program,
             cef,
             cache,
+            headless: false,
         }
     }
 
@@ -58,6 +62,9 @@ impl Launch {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if self.headless {
+            command.env("ALTHAR_WEB_PLATFORM", "headless");
+        }
         let search = if cfg!(target_os = "linux") {
             Some("LD_LIBRARY_PATH")
         } else if cfg!(windows) {
@@ -183,6 +190,7 @@ mod tests {
             program: "helper".into(),
             cef: "/data/web/cef".into(),
             cache: "/cache".into(),
+            headless: false,
         };
         let command = launch.command();
         let env: Vec<(String, String)> = command
@@ -222,6 +230,7 @@ mod tests {
             program: script,
             cef: dir.path().into(),
             cache: dir.path().into(),
+            headless: false,
         };
         let (tell, heard) = std::sync::mpsc::channel();
         let (told_end, ended) = std::sync::mpsc::channel();

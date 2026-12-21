@@ -76,6 +76,10 @@ wrap_app! {
 #[cfg(target_os = "linux")]
 fn linux_platform() -> &'static str {
     let has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    // The app names one where the session's own failed to start before (`althar_web::web`).
+    if std::env::var("ALTHAR_WEB_PLATFORM").as_deref() == Ok("headless") {
+        return "headless";
+    }
     if has("WAYLAND_DISPLAY") {
         "wayland"
     } else if has("DISPLAY") {
