@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 17:47:50 +0000
+Subject: [PATCH 17/19] box-sizing: content-box, passed to Taffy
+
+Style gains box_sizing (BoxSizing::BorderBox, the default, or ContentBox), which
+Taffy takes: with content-box an element's size, min_size and max_size are its
+content box's, and its padding and border are added around them, a share of the
+containing block's too (width: 100% with a padding either side).
+---
+ gpui/src/style.rs | 26 ++++++++++++++++++++++++++
+ gpui/src/taffy.rs |  2 ++
+ 2 files changed, 28 insertions(+)
+
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 5269c1d..8b704ee 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -356,6 +356,9 @@ pub struct Style {
+     // Position properties
+     /// What should the `position` value of this struct use as a base offset?
+     pub position: Position,
++    /// Which box `size`, `min_size` and `max_size` measure: the border box, or, as CSS's `box-sizing: content-box`,
++    /// the content box, with the padding and the border added around it.
++    pub box_sizing: BoxSizing,
+     /// How should the position of this element be tweaked relative to the layout defined?
+     #[refineable]
+     pub inset: Edges<Length>,
+@@ -999,6 +1002,7 @@ impl Default for Style {
+             restrict_scroll_to_axis: false,
+             scrollbar_width: AbsoluteLength::default(),
+             position: Position::Relative,
++            box_sizing: BoxSizing::BorderBox,
+             inset: Edges::auto(),
+             margin: Edges::<Length>::zero(),
+             padding: Edges::<DefiniteLength>::zero(),
+@@ -1544,6 +1548,28 @@ impl From<Overflow> for taffy::style::Overflow {
+     }
+ }
+ 
++/// Which box an element's `size`, `min_size` and `max_size` measure, as CSS's `box-sizing`.
++///
++/// [`BoxSizing::BorderBox`] is the default value, in contrast to the default behavior in CSS.
++#[derive(Copy, Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
++// Copy of taffy::style type of the same name, to derive JsonSchema.
++pub enum BoxSizing {
++    /// The sizes are the border box's: the padding and the border are inside them.
++    #[default]
++    BorderBox,
++    /// The sizes are the content box's: the padding and the border are added around them.
++    ContentBox,
++}
++
++impl From<BoxSizing> for taffy::style::BoxSizing {
++    fn from(value: BoxSizing) -> Self {
++        match value {
++            BoxSizing::BorderBox => Self::BorderBox,
++            BoxSizing::ContentBox => Self::ContentBox,
++        }
++    }
++}
++
+ impl From<Position> for taffy::style::Position {
+     fn from(value: Position) -> Self {
+         match value {
+diff --git a/gpui/src/taffy.rs b/gpui/src/taffy.rs
+index a2cb44b..9e943c3 100644
+--- a/gpui/src/taffy.rs
++++ b/gpui/src/taffy.rs
+@@ -761,6 +761,7 @@ layout_style! {
+     overflow: Point<crate::Overflow>,
+     scrollbar_width: AbsoluteLength,
+     position: crate::Position,
++    box_sizing: crate::BoxSizing,
+     inset: Edges<Length>,
+     size: Size<Length>,
+     min_size: Size<Length>,
+@@ -912,6 +913,7 @@ impl LayoutStyle {
+             overflow: self.overflow.into(),
+             scrollbar_width: self.scrollbar_width.to_taffy(rem_size, scale_factor),
+             position: self.position.into(),
++            box_sizing: self.box_sizing.into(),
+             inset: self.inset.to_taffy(rem_size, scale_factor),
+             size: self.size.to_taffy(rem_size, scale_factor),
+             min_size: self.min_size.to_taffy(rem_size, scale_factor),

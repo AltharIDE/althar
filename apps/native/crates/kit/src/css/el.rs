@@ -1264,7 +1264,12 @@ impl Build {
         let css = &self.styles[at];
         let inline = match css.display {
             Some(display) => display == Display::Inline,
-            None => inline_tag(&self.tree.node(part.node).tag),
+            // A button, a field or a picture is a box of its own in its line (`inline-block` in a browser's own
+            // sheet, or replaced): its padding is inside its height, and its words never wrap with the line's.
+            None => {
+                let tag = &*self.tree.node(part.node).tag;
+                inline_tag(tag) && !atomic_tag(tag)
+            }
         };
         // A link among words (`<a>` on its host, with its role and handlers) is one too: its host stands for it
         // ([`Span::host`]), and what its states change of its words changes at once, without its transition.
@@ -1362,6 +1367,20 @@ impl Build {
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
         );
+        // `align-items: safe center` and, in a grid, `justify-items: safe center`: which of its items' margins centre
+        // them. A column's cross axis runs across.
+        let column = matches!(css.display, Some(Display::Flex | Display::InlineFlex))
+            && matches!(
+                css.flex_direction,
+                Some(gpui_kit::FlexDirection::Column | gpui_kit::FlexDirection::ColumnReverse)
+            );
+        let safe_down = flow
+            && css.extra.safe_align == Some(true)
+            && css.align_items == Some(super::Align::Center);
+        let down_sides = if column { [3, 1] } else { [0, 2] };
+        let safe_across = matches!(css.display, Some(Display::Grid | Display::InlineGrid))
+            && css.extra.safe_justify == Some(true)
+            && css.justify_items == Some(super::Align::Center);
         let mut held: Vec<AnyElement> = Vec::with_capacity(kids.len() + 3);
         let mut run: Vec<Piece> = Vec::new();
         let clips = css
@@ -1469,6 +1488,32 @@ impl Build {
                     {
                         let mut placed = (*self.styles[kid]).clone();
                         (placed.extra.row, placed.extra.column) = (Some(row), Some(column));
+                        self.styles[kid] = Rc::new(placed);
+                    }
+                    // `safe center`: an item centred by `auto` margins, which take only what room there is, so one
+                    // that overflows starts at its container's edge.
+                    if (safe_down || safe_across)
+                        && self.styles[kid].position != Some(gpui_kit::Position::Absolute)
+                    {
+                        let mut placed = (*self.styles[kid]).clone();
+                        let none = |margin: Option<Len>| matches!(margin, None | Some(Len::Px(0.)));
+                        for (safe, sides, justify) in
+                            [(safe_down, down_sides, false), (safe_across, [3, 1], true)]
+                        {
+                            let own = match justify {
+                                true => &mut placed.justify_self,
+                                false => &mut placed.align_self,
+                            };
+                            if safe
+                                && own.is_none()
+                                && sides.iter().all(|&side| none(placed.margin[side]))
+                            {
+                                *own = Some(super::Align::Start);
+                                for side in sides {
+                                    placed.margin[side] = Some(Len::Auto);
+                                }
+                            }
+                        }
                         self.styles[kid] = Rc::new(placed);
                     }
                     let style = self.styles[kid].clone();
@@ -1706,6 +1751,15 @@ fn inline_tag(tag: &str) -> bool {
             | "bdo"
             | "meter"
             | "progress"
+    )
+}
+
+/// The tags among [`inline_tag`]'s that are a box of their own in the line, never a span of its words: a browser's
+/// own sheet makes a form control `inline-block`, and a picture is replaced.
+fn atomic_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "button" | "input" | "select" | "textarea" | "img" | "svg" | "meter" | "progress"
     )
 }
 
@@ -2666,6 +2720,150 @@ mod tests {
         assert_eq!(f32::from(row.origin.x - edge.origin.x), -8.);
         assert_eq!(f32::from(row.size.width - edge.size.width), 16.);
         assert_eq!(f32::from(tall.size.height), 30.);
+    }
+
+    /// `box-sizing: content-box`: a size is the content box's, the padding and the border added around it, so a row
+    /// `width: 100%` with a padding either side and as much negative margin reaches into its parent's gutters
+    /// (ChangeSet's `.line`, Evidence's `.row`), and a `min-height` is that of what it holds. Chromium gives the row
+    /// below 316 by 38, 8 px left of its parent's edge, as a block's child, a flex item and a grid item.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_content_box_adds_its_padding_to_its_sizes() {
+        let row = |id: &'static str, role: Role| {
+            seen(id, role, "auto")
+                .style("box-sizing", "content-box")
+                .style("width", "100%")
+                .style("min-height", "28px")
+                .style("margin", "0 -8px")
+                .style("padding", "5px 8px")
+        };
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .w(px(300.))
+                .pl(px(50.))
+                .child(
+                    El::new()
+                        .id("outer")
+                        .child(seen("edge", Role::Heading, "10px"))
+                        .child(row("block", Role::Image))
+                        .child(
+                            El::new()
+                                .id("column")
+                                .style("display", "flex")
+                                .style("flex-direction", "column")
+                                .child(row("flex", Role::Note)),
+                        )
+                        .child(
+                            El::new()
+                                .id("grid")
+                                .style("display", "grid")
+                                .child(row("cell", Role::Figure)),
+                        )
+                        .child(
+                            seen("fixed", Role::Article, "20px")
+                                .style("box-sizing", "content-box")
+                                .style("width", "40px")
+                                .style("padding", "3px")
+                                .style("border", "2px solid red"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let edge = bounds_of(cx, Role::Heading);
+        for role in [Role::Image, Role::Note, Role::Figure] {
+            let row = bounds_of(cx, role);
+            assert_eq!(f32::from(row.origin.x - edge.origin.x), -8., "{role:?}");
+            assert_eq!(f32::from(row.size.width - edge.size.width), 16., "{role:?}");
+            assert_eq!(f32::from(row.size.height), 38., "{role:?}");
+        }
+        let fixed = bounds_of(cx, Role::Article);
+        assert_eq!(f32::from(fixed.size.width), 50.);
+        assert_eq!(f32::from(fixed.size.height), 30.);
+    }
+
+    /// BackCrumb's title as a button: an inline block in a heading that cuts what overflows, pulled out by its
+    /// padding with `margin: 0 -6px` and `max-width: calc(100% + 12px)`. Chromium gives it its words and its padding
+    /// either side, 6 px past the heading's edges, and the heading's line height within its own padding.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_button_pulled_out_by_its_padding_keeps_it() {
+        static CRUMB: Module = Module::new("chrome/BackCrumb/BackCrumb.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(600.))
+                .child(
+                    el(&CRUMB, "crumb").tag("nav").global("ch-root").child(
+                        el(&CRUMB, "here").child(
+                            el(&CRUMB, "title")
+                                .tag("h1")
+                                .id("title")
+                                .on(div().id("title").role(Role::Heading))
+                                .observed()
+                                .child(
+                                    el(&CRUMB, "rename")
+                                        .tag("button")
+                                        .id("rename")
+                                        .on(div().id("rename").role(Role::Button))
+                                        .observed()
+                                        .text("Repair token refresh on privilege change"),
+                                ),
+                        ),
+                    ),
+                )
+                .into_any_element()
+        });
+        let title = bounds_of(cx, Role::Heading);
+        let rename = bounds_of(cx, Role::Button);
+        assert_eq!(f32::from(title.origin.x - rename.origin.x), 6.);
+        assert_eq!(f32::from(rename.size.width - title.size.width), 12.);
+        // 13 px at 1.45 is 18.84375 as Chromium keeps a line's height, and 2 px above and below.
+        assert_eq!(f32::from(rename.size.height), 22.84375);
+    }
+
+    /// `place-items: safe center` (Media's room): what fits is centred, and what overflows starts at the edge, where
+    /// the scroll reaches it, as Chromium places it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_safe_centre_starts_what_overflows_at_the_edge() {
+        let room = |id: &'static str, held: &'static str, role: Role, side: &'static str| {
+            El::new()
+                .id(id)
+                .on(div().id(id).role(role))
+                .observed()
+                .style("display", "grid")
+                .style("place-items", "safe center")
+                .style("overflow", "auto")
+                .style("width", "100px")
+                .style("height", "100px")
+                .child(
+                    El::new()
+                        .id(held)
+                        .on(div().id(held).role(Role::Image))
+                        .observed()
+                        .style("width", side)
+                        .style("height", side),
+                )
+        };
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .w(px(300.))
+                .child(room("fits", "fits-held", Role::Heading, "40px"))
+                .child(room("overflows", "overflows-held", Role::Note, "140px"))
+                .into_any_element()
+        });
+        let boxes: Vec<_> = nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Image)
+            .map(|node| node.bounds)
+            .collect();
+        let (fits, overflows) = (bounds_of(cx, Role::Heading), bounds_of(cx, Role::Note));
+        assert_eq!(f32::from(boxes[0].origin.x - fits.origin.x), 30.);
+        assert_eq!(f32::from(boxes[0].origin.y - fits.origin.y), 30.);
+        assert_eq!(f32::from(boxes[1].origin.x - overflows.origin.x), 0.);
+        assert_eq!(f32::from(boxes[1].origin.y - overflows.origin.y), 0.);
     }
 
     /// `translate` by a percentage moves by a share of the element's own size, and by a fraction of a pixel it is
