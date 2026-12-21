@@ -1,0 +1,98 @@
+//! `thread/AltharLine`: Althar saying something the person should know, in a task's thread: a conflict with the
+//! default branch, checks that failed, a pull request opened. One plain line with its name, so it reads as someone
+//! speaking; what failed is said as a problem, in the danger colour with its mark.
+//!
+//! What the web folds under the line, a host's raw answer (`details`, `NoteDetails`) and the failed checks' logs
+//! (`logs`, `FailedLogs`), are parts of their own that are not ported yet: they are given to [`AltharLine::under`]
+//! as elements once they are.
+
+use althar_kit::{
+    css::{El, Module, el},
+    primitives::Problem,
+};
+use althar_words::words;
+use gpui_kit::{AnyElement, App, ElementId, IntoElement, RenderOnce, Window};
+
+use crate::part::IntoEl;
+
+static STYLES: Module = Module::new("thread/AltharLine/AltharLine.module.css");
+
+/// How the line says what it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Info,
+    /// Something that failed and is now the person's: said as a Problem.
+    Warning,
+}
+
+type Fill = Box<dyn FnOnce(El) -> El>;
+
+#[derive(IntoElement)]
+pub struct AltharLine {
+    id: ElementId,
+    tone: Tone,
+    children: Fill,
+    under: Vec<AnyElement>,
+}
+
+impl AltharLine {
+    /// `children` fills what the line says: its words, and what sits among them.
+    pub fn new(id: impl Into<ElementId>, children: impl FnOnce(El) -> El + 'static) -> AltharLine {
+        AltharLine {
+            id: id.into(),
+            tone: Tone::Info,
+            children: Box::new(children),
+            under: Vec::new(),
+        }
+    }
+
+    pub fn tone(mut self, tone: Tone) -> AltharLine {
+        self.tone = tone;
+        self
+    }
+
+    /// What the line is built on, folded under it, as its own part.
+    pub fn under(mut self, under: impl IntoElement) -> AltharLine {
+        self.under.push(under.into_any_element());
+        self
+    }
+}
+
+impl RenderOnce for AltharLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl IntoEl for AltharLine {
+    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+        let t = words().kit.thread.althar_line;
+        let line = el(&STYLES, "line")
+            .tag("p")
+            .child(el(&STYLES, "name").tag("span").text(t.name));
+        let line = match self.tone {
+            Tone::Warning => {
+                let words = (self.children)(El::new().tag("span"));
+                line.child(
+                    // `.problem` is a flex row of its own, which the class given it leaves as it is.
+                    el(&STYLES, "problem")
+                        .tag("span")
+                        .style("display", "flex")
+                        // `line-height: inherit` is not read through a styled component yet: the line's own.
+                        .style("line-height", "1.5")
+                        .styling(Problem::new((self.id, "problem"), words)),
+                )
+            }
+            Tone::Info => line.child((self.children)(el(&STYLES, "words").tag("span"))),
+        };
+        if self.under.is_empty() {
+            return line;
+        }
+        self.under
+            .into_iter()
+            .fold(el(&STYLES, "with").child(line), |with, under| {
+                with.element(under)
+            })
+    }
+}

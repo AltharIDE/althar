@@ -6,12 +6,30 @@
 use crate::tree::Registry;
 
 pub mod flow;
+mod step;
+mod inline;
+mod snippet;
+mod terminal;
 mod thread;
 mod tool;
 mod turn;
+mod althar_line;
+mod arrived;
+mod you;
+mod not_brought_in;
+mod thread_skeleton;
 
 pub fn register(registry: &mut Registry) {
+    inline::register(registry);
+    snippet::register(registry);
+    terminal::register(registry);
+    step::register(registry);
     thread::register(registry);
     tool::register(registry);
     turn::register(registry);
+    you::register(registry);
+    thread_skeleton::register(registry);
+    not_brought_in::register(registry);
+    arrived::register(registry);
+    althar_line::register(registry);
 }

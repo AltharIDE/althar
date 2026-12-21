@@ -1,0 +1,514 @@
+{
+  "cases": {
+    "thread-altharline--all-states/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--all-states/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--errand-lines/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--errand-lines/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-linked-elsewhere-dark/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-linked-elsewhere-dark/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-linked-elsewhere/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-linked-elsewhere/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-not-repaired-dark/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-not-repaired-dark/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-not-repaired/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--folder-not-repaired/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--long-note-open/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--long-note-open/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--missing-mcp-on-older-worker/dark@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--missing-mcp-on-older-worker/light@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--missing-mcp-on-worker/dark@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--missing-mcp-on-worker/light@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--queue-take-out-before/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out-before/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out-logs/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out-logs/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out-unclaimed/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out-unclaimed/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--queue-take-out/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--said/dark@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--said/light@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--started-a-task/dark@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--started-a-task/light@1": {
+      "result": "pass",
+      "failed": []
+    },
+    "thread-altharline--teardown-failed-dark/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--teardown-failed-dark/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--teardown-failed/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--teardown-failed/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--with-details/dark@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    },
+    "thread-altharline--with-details/light@1": {
+      "result": "fail",
+      "failed": [
+        {
+          "rule": "tree",
+          "accepted": false
+        },
+        {
+          "rule": "boxes",
+          "accepted": false
+        },
+        {
+          "rule": "texts",
+          "accepted": false
+        },
+        {
+          "rule": "motion",
+          "accepted": false
+        },
+        {
+          "rule": "play",
+          "accepted": false
+        }
+      ]
+    }
+  },
+  "onlyWeb": [],
+  "onlyNative": []
+}
