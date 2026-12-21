@@ -313,6 +313,54 @@ impl<A: LinkApp> HeldLinks<A> {
     }
 }
 
+/// The command Windows opens an `althar://` link with, as Electron's `setAsDefaultProtocolClient` writes it: the app,
+/// and the link as its one argument.
+pub fn open_command(program: &std::path::Path) -> String {
+    format!("\"{}\" \"%1\"", program.display())
+}
+
+/// Windows' own record of who opens a scheme's links, under the person's classes
+/// (`HKCU\Software\Classes\althar`), as Electron's `isDefaultProtocolClient` reads it and `setAsDefaultProtocolClient`
+/// writes it: `URL:althar` with an empty `URL Protocol`, and `shell\open\command` opening this app with the link.
+/// Unverified: there is no Windows runner.
+#[cfg(windows)]
+pub struct RegistryLinks {
+    pub packaged: bool,
+}
+
+#[cfg(windows)]
+impl LinkApp for RegistryLinks {
+    fn is_packaged(&self) -> bool {
+        self.packaged
+    }
+    fn is_default_protocol_client(&self, protocol: &str) -> bool {
+        let Ok(program) = std::env::current_exe() else {
+            return false;
+        };
+        windows_registry::CURRENT_USER
+            .open(format!(
+                "Software\\Classes\\{protocol}\\shell\\open\\command"
+            ))
+            .and_then(|key| key.get_string(""))
+            .is_ok_and(|command| command.eq_ignore_ascii_case(&open_command(&program)))
+    }
+    fn set_as_default_protocol_client(&self, protocol: &str) -> bool {
+        let Ok(program) = std::env::current_exe() else {
+            return false;
+        };
+        let classes = format!("Software\\Classes\\{protocol}");
+        let written = (|| {
+            let key = windows_registry::CURRENT_USER.create(&classes)?;
+            key.set_string("", format!("URL:{protocol}"))?;
+            key.set_string("URL Protocol", "")?;
+            windows_registry::CURRENT_USER
+                .create(format!("{classes}\\shell\\open\\command"))?
+                .set_string("", open_command(&program))
+        })();
+        written.is_ok()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -615,6 +663,14 @@ mod tests {
         assert_eq!(
             read(&draft_link_of("p", &"😀".repeat(DRAFT_LINK_TEXT + 1))),
             said_no(Refusal::TooLong)
+        );
+    }
+
+    #[test]
+    fn opens_a_link_with_the_app_and_the_link_as_its_one_argument_as_windows_is_told() {
+        assert_eq!(
+            open_command(std::path::Path::new(r"C:\Program Files\Althar\Althar.exe")),
+            r#""C:\Program Files\Althar\Althar.exe" "%1""#
         );
     }
 }

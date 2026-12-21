@@ -332,6 +332,25 @@ impl Render for Sheet {
             .flex_col()
             .gap(px(GAP / 2.0))
             .p(px(GAP))
+            // Sized to what it draws, as Electron's sheet is told its page's height (`althar:edge-size`): GPUI can't move
+            // a window, so it grows or shrinks from where it opened, which is where Electron's goes too while the mark's
+            // place is unknown (the top of the work area).
+            .on_children_prepainted(|children, window, cx| {
+                let (Some(first), Some(last)) = (children.first(), children.last()) else {
+                    return;
+                };
+                let drawn = last.bottom() - first.top() + px(GAP * 2.0);
+                // Never taller than its screen's work area, less the gap at each end (`sheet_bounds`).
+                let room = window
+                    .display(cx)
+                    .map(|display| display.visible_bounds().size.height - px(SHEET.2 as f32 * 2.0))
+                    .unwrap_or(drawn);
+                let height = drawn.min(room).ceil();
+                let now = window.bounds().size;
+                if (now.height - height).abs() > px(1.0) {
+                    window.resize(size(now.width, height));
+                }
+            })
             .bg(style::colour(theme.n_1))
             .text_color(style::colour(theme.t_1))
             .text_size(style::text())

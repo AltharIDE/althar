@@ -481,6 +481,7 @@ dependencies = [
  "futures-lite",
  "global-hotkey",
  "gpui-kit",
+ "image",
  "ksni",
  "libc",
  "png",
