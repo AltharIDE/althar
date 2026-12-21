@@ -35,6 +35,8 @@ pub mod update_ready;
 pub mod updates;
 pub mod window_buttons;
 pub mod work_status;
+#[cfg(feature = "composer")]
+pub mod move_task;
 
 use crate::tree::Registry;
 
@@ -71,5 +73,7 @@ pub fn register(registry: &mut Registry) {
     offline::register(registry);
     sign_in_ends::register(registry);
     update_ready::register(registry);
+    #[cfg(feature = "composer")]
+    move_task::register(registry);
     let _ = registry;
 }
