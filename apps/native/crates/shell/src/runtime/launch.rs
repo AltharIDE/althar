@@ -2,18 +2,14 @@
 //! (docs/plans/native/main.md, 1.2), and its end of the control channel on fd 3.
 
 use std::ffi::{OsStr, OsString};
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Child, Command, Stdio};
 
-// Nothing starts the runtime on Windows yet, its host standing on Unix socket pairs: the launch is held to real Node
-// by its own test until the host is ported.
 #[cfg(windows)]
-#[cfg_attr(not(test), allow(dead_code, unused_imports))]
 mod windows;
 #[cfg(windows)]
-#[allow(unused_imports)]
 pub use windows::{PipeEnd, Spawned, control_pipe, spawn};
 
 use super::RuntimeOptions;
@@ -290,6 +286,83 @@ pub fn spawn(
     // The app's copy goes at once: the runtime then holds the only one, and the channel ends when it does.
     drop(control);
     child
+}
+
+/// The app's end of the control channel: a socket pair's on Unix, a named pipe's on Windows ([`PipeEnd`]). The host reads,
+/// writes, clones and shuts down either by the same calls.
+#[cfg(unix)]
+pub type Pipe = std::os::unix::net::UnixStream;
+/// The app's end of the control channel: a socket pair's on Unix, a named pipe's on Windows ([`PipeEnd`]). The host reads,
+/// writes, clones and shuts down either by the same calls.
+#[cfg(windows)]
+pub type Pipe = PipeEnd;
+
+/// The runtime's process, as the host watches it: the same on every platform, whatever started it.
+pub struct Process {
+    #[cfg(unix)]
+    child: Child,
+    #[cfg(windows)]
+    spawned: Spawned,
+}
+
+/// One of the runtime's outputs, for runtime.log.
+type Output = Box<dyn Read + Send>;
+
+impl Process {
+    pub fn pid(&self) -> u32 {
+        #[cfg(unix)]
+        return self.child.id();
+        #[cfg(windows)]
+        return self.spawned.pid;
+    }
+
+    /// Its stdout and its stderr, each once.
+    pub fn outputs(&mut self) -> (Option<Output>, Option<Output>) {
+        #[cfg(unix)]
+        let (out, err) = (self.child.stdout.take(), self.child.stderr.take());
+        #[cfg(windows)]
+        let (out, err) = (self.spawned.stdout.take(), self.spawned.stderr.take());
+        (
+            out.map(|out| Box::new(out) as Output),
+            err.map(|err| Box::new(err) as Output),
+        )
+    }
+
+    /// Whether it has ended, without waiting: none while it runs, else its exit code, which a process a signal ended
+    /// has none of.
+    pub fn exited(&mut self) -> io::Result<Option<Option<i32>>> {
+        #[cfg(unix)]
+        return Ok(self.child.try_wait()?.map(|status| status.code()));
+        // Windows' code is 32 bits unsigned, read as std reads it: the same bits, signed.
+        #[cfg(windows)]
+        return Ok(self.spawned.exited()?.map(|code| Some(code as i32)));
+    }
+
+    /// Ends it at once.
+    pub fn kill(&mut self) -> io::Result<()> {
+        #[cfg(unix)]
+        return self.child.kill();
+        #[cfg(windows)]
+        return self.spawned.kill();
+    }
+}
+
+/// Starts the runtime as [`launching`] says, on a control channel made for this launch alone: the app's end of it, and
+/// the process. The runtime's end is its fd 3, and the app keeps no copy of it, so the channel ends when the runtime
+/// does.
+pub fn start(node: &Path, launching: Launching) -> io::Result<(Pipe, Process)> {
+    #[cfg(unix)]
+    {
+        let (ours, theirs) = Pipe::pair()?;
+        let child = spawn(node, launching, theirs)?;
+        Ok((ours, Process { child }))
+    }
+    #[cfg(windows)]
+    {
+        let (ours, theirs) = control_pipe()?;
+        let spawned = spawn(node, launching, theirs)?;
+        Ok((ours, Process { spawned }))
+    }
 }
 
 /// Keeps other processes of the person's out of the app's: on Linux, none may attach to it to read its memory or take

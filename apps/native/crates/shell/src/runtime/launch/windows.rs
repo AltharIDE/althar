@@ -23,9 +23,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use windows_sys::Win32::Foundation::{
-    DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
-    ERROR_PIPE_CONNECTED, FALSE, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE,
-    HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, TRUE, WAIT_OBJECT_0,
+    DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, FALSE, GENERIC_READ, GENERIC_WRITE,
+    GetLastError, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation, TRUE,
+    WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -34,8 +35,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, CreatePipe, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-    PIPE_TYPE_BYTE, PIPE_WAIT,
+    ConnectNamedPipe, CreateNamedPipeW, CreatePipe, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateEventW, CreateProcessW,
@@ -83,10 +84,28 @@ fn inheritable() -> SECURITY_ATTRIBUTES {
     }
 }
 
+/// Whether an error says the pipe is over: the runtime's end closed, or the app cut it ([`PipeEnd::shutdown`]).
+fn over(error: u32) -> bool {
+    matches!(
+        error,
+        ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA
+    )
+}
+
 /// The app's end of the control channel: overlapped reads and writes on a duplex named pipe, each waited for.
 pub struct PipeEnd(OwnedHandle);
 
 impl PipeEnd {
+    /// Cuts the channel, for every handle on this end, as shutting a socket down does both ways: a read waiting on
+    /// another thread ends, and the runtime finds its end broken.
+    pub fn shutdown(&self, _how: std::net::Shutdown) -> io::Result<()> {
+        // SAFETY: the server end of the pipe, which this owns.
+        if unsafe { DisconnectNamedPipe(raw(&self.0)) } == 0 {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+
     /// Another handle on the same end, for a reader and a writer on threads of their own.
     pub fn try_clone(&self) -> io::Result<PipeEnd> {
         let mut copy: HANDLE = std::ptr::null_mut();
@@ -121,7 +140,7 @@ impl PipeEnd {
             // SAFETY: reads this thread's last error.
             match unsafe { GetLastError() } {
                 ERROR_IO_PENDING => {}
-                ERROR_BROKEN_PIPE => return Ok(0),
+                error if over(error) => return Ok(0),
                 _ => return Err(last_error()),
             }
         }
@@ -129,7 +148,7 @@ impl PipeEnd {
         // SAFETY: waits for the operation started on `overlapped`, which is still alive.
         if unsafe { GetOverlappedResult(handle, &overlapped, &mut moved, TRUE) } == 0 {
             // SAFETY: reads this thread's last error.
-            if unsafe { GetLastError() } == ERROR_BROKEN_PIPE {
+            if over(unsafe { GetLastError() }) {
                 return Ok(0);
             }
             return Err(last_error());
@@ -244,6 +263,7 @@ pub struct Spawned {
 
 impl Spawned {
     /// Waits for it to end: its exit code.
+    #[cfg(test)]
     pub fn wait(&self) -> io::Result<u32> {
         // SAFETY: the process handle this owns.
         if unsafe { WaitForSingleObject(raw(&self.process), INFINITE) } != WAIT_OBJECT_0 {
@@ -255,6 +275,22 @@ impl Spawned {
             return Err(last_error());
         }
         Ok(code)
+    }
+
+    /// Its exit code, once it has ended; none while it runs. Never waits.
+    pub fn exited(&self) -> io::Result<Option<u32>> {
+        // SAFETY: the process handle this owns.
+        match unsafe { WaitForSingleObject(raw(&self.process), 0) } {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => return Ok(None),
+            _ => return Err(last_error()),
+        }
+        let mut code = 0u32;
+        // SAFETY: the process handle this owns, ended.
+        if unsafe { GetExitCodeProcess(raw(&self.process), &mut code) } == 0 {
+            return Err(last_error());
+        }
+        Ok(Some(code))
     }
 
     /// Ends it at once, as `Child::kill` does.

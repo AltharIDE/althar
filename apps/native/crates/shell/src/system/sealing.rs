@@ -119,7 +119,8 @@ pub fn protect_connection_credential(
     keyring.open(&sealed).map_err(why)
 }
 
-/// A new password for the keyring, as Chromium makes one: sixteen random bytes, in base64.
+/// A new password for the keyring, as Chromium makes one: sixteen random bytes, in base64. Windows' DPAPI keeps none.
+#[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn new_password() -> String {
     STANDARD.encode(uuid::Uuid::new_v4().as_bytes())
 }

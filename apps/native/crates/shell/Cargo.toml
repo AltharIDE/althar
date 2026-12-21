@@ -41,11 +41,12 @@ regex = "=1.13.2"
 flate2 = "=1.1.11"
 crc32fast = "=1.5.6"
 
-[target.'cfg(unix)'.dependencies]
-libc = "=0.2.192"
 # The app's own connection to the runtime (`runtime_process::attention`), read with the API's client as a window's is.
 async-io = "=2.7.0"
 futures-lite = "=2.7.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
 
 # The session bus, for the Secret Service, notifications, keeping the computer awake and the launcher's count: zbus and
 # oo7 with the features GPUI's Linux platform builds them with, so the app builds each once.

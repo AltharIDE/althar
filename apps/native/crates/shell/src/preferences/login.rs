@@ -55,7 +55,7 @@ mod platform {
         let program = std::env::current_exe()?;
         key.set_string(
             NAME,
-            &format!("\"{}\" {}", program.display(), super::HIDDEN),
+            format!("\"{}\" {}", program.display(), super::HIDDEN),
         )
         .map_err(std::io::Error::other)
     }

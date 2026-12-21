@@ -5,11 +5,9 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io;
 use std::mem::discriminant;
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
-use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -22,10 +20,11 @@ use super::control::{Ask, FromRuntime, Said, ToRuntime};
 use super::frames::{
     decode, encode, kind_in, read_channel, read_frame, write_channel, write_frame,
 };
-use super::launch::{find_bundle, find_node, keep_to_itself, launching, spawn};
+use super::launch::{self, Pipe, Process, find_bundle, find_node, keep_to_itself, launching};
 use super::log::RuntimeLog;
 use super::proxy;
 use super::restarts::{AfterExit, Exited, Restarts};
+use super::stream::{self, Stream};
 use super::{Role, RuntimeEvent, RuntimeOptions};
 
 /// How long a runtime asked to stop has before it is killed: every session stopped and recorded takes a moment.
@@ -117,7 +116,7 @@ struct Window {
     /// The bytes of it not yet written to the stream.
     held: Arc<AtomicUsize>,
     /// The shell's end of the window's stream, to end it by.
-    end: UnixStream,
+    end: Stream,
 }
 
 enum Command {
@@ -236,13 +235,13 @@ impl Runtime {
     /// Opens a window's connection to the API, on the running runtime. The stream carries the API's frames, from the
     /// server's ready, `[0]`, which comes once the runtime is ready; it ends as the runtime does, after which a window
     /// connects again.
-    pub fn connect_window(&self) -> io::Result<UnixStream> {
+    pub fn connect_window(&self) -> io::Result<Stream> {
         self.connect(Role::Window, CONNECT_WAIT)
     }
 
     /// Opens a connection as `role`, waiting at most `wait` for a runtime to be running: one that is stopping, or whose
     /// pipe has ended, is as none, and the next is waited for.
-    pub fn connect(&self, role: Role, wait: Duration) -> io::Result<UnixStream> {
+    pub fn connect(&self, role: Role, wait: Duration) -> io::Result<Stream> {
         let by = Instant::now() + wait;
         let mut state = self.shared.state();
         loop {
@@ -394,8 +393,8 @@ impl Launch {
     /// Opens a connection on the pipe: the runtime hears `open-window` before any frame of it, as the pipe keeps order.
     /// The app gets one end of a stream of its own; the shell keeps the other, and a thread each way passes the frames.
     /// None where the launch is stopping or has ended.
-    fn connect(self: &Arc<Self>, role: Role) -> io::Result<Option<UnixStream>> {
-        let (app, ours) = UnixStream::pair()?;
+    fn connect(self: &Arc<Self>, role: Role) -> io::Result<Option<Stream>> {
+        let (app, ours) = stream::pair()?;
         let (deliver, delivered) = mpsc::sync_channel::<Vec<u8>>(MOST_HELD);
         let held = Arc::new(AtomicUsize::new(0));
         let c = {
@@ -433,7 +432,7 @@ impl Launch {
     fn pass(
         self: &Arc<Self>,
         c: u32,
-        ours: UnixStream,
+        ours: Stream,
         delivered: Receiver<Vec<u8>>,
         held: Arc<AtomicUsize>,
     ) -> io::Result<()> {
@@ -550,7 +549,7 @@ fn supervise(
             return finish(shared, None);
         }
         number += 1;
-        let (launch, mut child) = match start(shared, number, &options(), own) {
+        let (launch, mut process) = match start(shared, number, &options(), own) {
             Ok(started) => started,
             Err(error) => {
                 shared.say(&format!("The runtime couldn't start: {error}"));
@@ -562,7 +561,7 @@ fn supervise(
                 return finish(shared, None);
             }
         };
-        let stopped = watch(shared, &launch, &mut child, commands);
+        let stopped = watch(shared, &launch, &mut process, commands);
         launch.end(shared);
         let exited = {
             let mut state = shared.state();
@@ -606,37 +605,22 @@ fn start(
     number: u32,
     options: &RuntimeOptions,
     own: &Sender<Command>,
-) -> io::Result<(Arc<Launch>, Child)> {
+) -> io::Result<(Arc<Launch>, Process)> {
     let node = find_node(options.node.as_deref())?;
     let bundle = find_bundle(options.bundle.as_deref())?;
     let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let system = proxy::system(&|name| std::env::var(name).ok());
-    let (ours, theirs) = UnixStream::pair()?;
-    let mut child = spawn(
+    let (ours, mut process) = launch::start(
         &node,
         launching(options, &node, &bundle, &inherited, system),
-        theirs,
     )?;
-    for (stream, tag, name) in [
-        (
-            child
-                .stdout
-                .take()
-                .map(|out| Box::new(out) as Box<dyn Read + Send>),
-            None,
-            "althar-runtime-stdout",
-        ),
-        (
-            child
-                .stderr
-                .take()
-                .map(|err| Box::new(err) as Box<dyn Read + Send>),
-            Some("stderr"),
-            "althar-runtime-stderr",
-        ),
+    let (stdout, stderr) = process.outputs();
+    for (output, tag, name) in [
+        (stdout, None, "althar-runtime-stdout"),
+        (stderr, Some("stderr"), "althar-runtime-stderr"),
     ] {
-        if let Some(stream) = stream {
-            shared.log.keep(stream, tag, name)?;
+        if let Some(output) = output {
+            shared.log.keep(output, tag, name)?;
         }
     }
     let (tell, outgoing) = mpsc::channel::<(u32, Vec<u8>)>();
@@ -650,7 +634,7 @@ fn start(
                 }
             }
         })?;
-    let launch = Arc::new(Launch::new(number, child.id(), tell));
+    let launch = Arc::new(Launch::new(number, process.pid(), tell));
     {
         let shared = shared.clone();
         let launch = launch.clone();
@@ -692,12 +676,12 @@ fn start(
         launch: number,
         pid: launch.pid,
     });
-    Ok((launch, child))
+    Ok((launch, process))
 }
 
 /// Out of step with the runtime, as a frame's length no frame may have: the pipe is cut, which the runtime hears as the
 /// app gone, and stops.
-fn cut(shared: &Shared, pipe: &UnixStream, error: &io::Error) {
+fn cut(shared: &Shared, pipe: &Pipe, error: &io::Error) {
     shared.say(&format!("The pipe to the runtime broke: {error}"));
     let _ = pipe.shutdown(Shutdown::Both);
 }
@@ -706,7 +690,7 @@ fn cut(shared: &Shared, pipe: &UnixStream, error: &io::Error) {
 fn watch(
     shared: &Shared,
     launch: &Launch,
-    child: &mut Child,
+    process: &mut Process,
     commands: &Receiver<Command>,
 ) -> Stopped {
     let mut kill_at: Option<Instant> = None;
@@ -725,13 +709,8 @@ fn watch(
             | Err(RecvTimeoutError::Timeout)
             | Err(RecvTimeoutError::Disconnected) => {}
         }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return Stopped {
-                    code: status.code(),
-                    killed,
-                };
-            }
+        match process.exited() {
+            Ok(Some(code)) => return Stopped { code, killed },
             Ok(None) => {}
             Err(error) => shared.say(&format!("The runtime couldn't be waited on: {error}")),
         }
@@ -740,7 +719,7 @@ fn watch(
                 "The runtime didn't stop within {}s: killed",
                 SHUTDOWN_GRACE.as_secs()
             ));
-            let _ = child.kill();
+            let _ = process.kill();
             killed = true;
         }
     }
