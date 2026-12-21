@@ -15,6 +15,11 @@ pub fn register(registry: &mut Registry) {
         "Accounts",
         |props, _, _| accounts(props).into_any_element(),
     );
+    registry.component(
+        "src/setup/Accounts/AccountSignIn.tsx",
+        "AccountSignIn",
+        account_sign_in,
+    );
 }
 
 /// The accounts as a story's props give them.
@@ -72,4 +77,39 @@ pub(super) fn accounts(props: &Props) -> Accounts {
         accounts = accounts.on_add(move |_, _| heard.call(()));
     }
     accounts
+}
+
+/// `<AccountSignIn agent position account? step ways … />`: the sheet a sign-in gives its line of the list.
+pub(super) fn account_sign_in(props: &Props, _: &mut Window, _: &mut App) -> gpui_kit::AnyElement {
+    use althar_kit_setup::{AccountSignIn, AccountSignInProps};
+
+    let mut sheet = AccountSignIn::new(props.id(), props.de::<AccountSignInProps>());
+    if let Some(heard) = props.handler("onWay") {
+        sheet = sheet.on_way(move |way, _, _| heard.call(way));
+    }
+    macro_rules! says {
+        ($prop:literal, $method:ident) => {
+            if let Some(heard) = props.handler($prop) {
+                sheet = sheet.$method(move |said, _, _| heard.call(said.to_string()));
+            }
+        };
+    }
+    macro_rules! does {
+        ($prop:literal, $method:ident) => {
+            if let Some(heard) = props.handler($prop) {
+                sheet = sheet.$method(move |_, _| heard.call(()));
+            }
+        };
+    }
+    says!("onEnterprise", on_enterprise);
+    does!("onOpen", on_open);
+    does!("onCheck", on_check);
+    says!("onPaste", on_paste);
+    says!("onKey", on_key);
+    says!("onAdopt", on_adopt);
+    does!("onChooseFolder", on_choose_folder);
+    does!("onBack", on_back);
+    says!("onDone", on_done);
+    does!("onCancel", on_cancel);
+    sheet.into_any_element()
 }

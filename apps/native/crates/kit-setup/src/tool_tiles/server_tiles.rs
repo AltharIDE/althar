@@ -402,11 +402,21 @@ impl RenderOnce for ServerTiles {
             )
             .brand(server.brand);
             match waits {
-                Some((tone, words)) => tile = tile.line(TileLine::new(Some(tone), words)),
+                Some((tone, words)) => {
+                    let needs = match tone {
+                        TileTone::Yours => format!(" , {}", althar_words::words().kit.setup.control_line.yours),
+                        TileTone::Failed => String::new(),
+                    };
+                    tile = tile
+                        .opens_name(format!("{} {words}{needs}", server.name))
+                        .line(TileLine::new(Some(tone), words));
+                }
                 None => {
                     let line = reach_of(server, &self.projects, tw);
                     if !line.is_empty() {
-                        tile = tile.line(SharedString::from(line));
+                        tile = tile
+                            .opens_name(format!("{} {line}", server.name))
+                            .line(SharedString::from(line));
                     }
                 }
             }

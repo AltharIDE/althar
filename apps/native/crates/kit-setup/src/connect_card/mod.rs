@@ -1,5 +1,9 @@
 //! `setup/ConnectCard`: the card of a walk in to a service, and the parts a step of it is made of.
 
+#[allow(
+    clippy::module_inception,
+    reason = "the web's ConnectCard.tsx is in ConnectCard/, as the module and its file are named"
+)]
 mod connect_card;
 mod connect_parts;
 
