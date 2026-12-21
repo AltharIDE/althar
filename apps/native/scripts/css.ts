@@ -1,10 +1,12 @@
 /*
  * The kit's CSS, compiled for the native kit's style engine (apps/native/crates/kit/src/css): every CSS module of
- * packages/ui/src and base.css, read here once and written as records the engine reads without parsing CSS's
- * structure again. It writes
+ * packages/ui/src and base.css, and the window's own (apps/desktop/src/renderer's), read here once and written as
+ * records the engine reads without parsing CSS's structure again. It writes
  *
  *   apps/native/crates/kit/src/css/compiled.txt      the components' modules and styles/base.css
  *   apps/native/crates/gallery/data/css/stories.txt  the stories' own modules (*.stories.module.css)
+ *   apps/native/crates/window/src/styles/compiled.txt  the window's screens' modules, by their path under
+ *                                                    apps/desktop/src (`renderer/features/…`), ranked after the kit's
  *
  * and with `--check` writes nothing and fails where a file isn't what it would write.
  *
@@ -12,9 +14,11 @@
  *
  * A file is lines, each a record by its first letter:
  *
- *   S <path> [<rank>]          a sheet, by its path under packages/ui/src, and where it stands in the cascade: the
- *                              order the bundle loads it in (base.css 0; a story's own module has none, and stands
- *                              after the kit's). Everything to the next S is its
+ *   S <path> [<rank>]          a sheet, by its path under packages/ui/src (the window's under apps/desktop/src), and
+ *                              where it stands in the cascade: the order the bundle loads it in (base.css 0; a
+ *                              story's own module has none, and stands after the kit's; the window's stand after
+ *                              every one of the kit's, in the order the window's bundle loads them). Everything to the
+ *                              next S is its
  *   Q <n> media <terms>        a condition rules below name by its number: a media query as its terms, all of which
  *   Q <n> container <name|-> <terms>   must hold (`width<=640`, `reduced-motion=reduce`, `hover=none`), a container
  *   Q <n> starting             query, or @starting-style
@@ -34,9 +38,12 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 
 const root = resolve(import.meta.dir, '../../..')
 const kit = join(root, 'packages/ui/src')
+const desktop = join(root, 'apps/desktop/src')
+const renderer = join(desktop, 'renderer')
 const outputs = {
   kit: join(root, 'apps/native/crates/kit/src/css/compiled.txt'),
   stories: join(root, 'apps/native/crates/gallery/data/css/stories.txt'),
+  window: join(root, 'apps/native/crates/window/src/styles/compiled.txt'),
 }
 
 function stop(where: string, why: string): never {
@@ -189,7 +196,8 @@ function condition(prelude: string, where: string): string | undefined {
   return undefined
 }
 
-function sheet(path: string): string[] {
+/** A sheet's records: `path` as it is named, read from `file` (the kit's own path under packages/ui/src). */
+function sheet(path: string, file = join(kit, path)): string[] {
   const where = path
   const lines: string[] = [`S ${path}`]
   const conditions: string[] = []
@@ -205,6 +213,7 @@ function sheet(path: string): string[] {
     const written: string[] = []
     for (const item of declarations) {
       if (item.name === 'composes') {
+        if (file !== join(kit, path)) stop(where, "composes outside the kit, which the window's sheet does not read")
         const single = selectors?.length === 1 ? /^\.([\w-]+)$/.exec(selectors[0]!) : null
         if (!single) stop(where, `composes under ${selectors?.join(', ')}`)
         const from = /^(.*?)\s+from\s+['"](.*)['"]$/.exec(item.value)
@@ -275,7 +284,7 @@ function sheet(path: string): string[] {
       }
     }
   }
-  const css = uncommented(readFileSync(join(kit, path), 'utf8'))
+  const css = uncommented(readFileSync(file, 'utf8'))
   walk(items(css, 0, where).items, [])
   conditions.forEach((text, at) => lines.push(`Q ${at + 1} ${text}`))
   return [...lines, ...body]
@@ -370,8 +379,75 @@ function ranks(): Map<string, number> {
   return order
 }
 
+/** Every file under `folder` whose name `keep` takes, by its path under `base`. */
+function under(base: string, folder: string, keep: (name: string) => boolean, found: string[] = []): string[] {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name)
+    if (entry.isDirectory()) under(base, path, keep, found)
+    else if (keep(entry.name)) found.push(relative(base, path).split(sep).join('/'))
+  }
+  return found
+}
+
+/**
+ * Where each of the window's CSS modules stands: after every one of the kit's (`from`), in the order the window's
+ * bundle loads them, as `ranks` finds the kit's: from its entry, main.tsx, each file's own imports followed in the order
+ * it writes them, each once, what it imports with `import()` after everything imported outright, and a file it never
+ * reaches after that. A package's import is the kit's, ranked already.
+ */
+function windowRanks(from: number): Map<string, number> {
+  const order = new Map<string, number>()
+  const seen = new Set<string>()
+  const later: string[] = []
+  const importedHere = (file: string, specifier: string) => {
+    if (!specifier.startsWith('.')) return undefined
+    const base = relative(desktop, resolve(dirname(join(desktop, file)), specifier))
+      .split(sep)
+      .join('/')
+    if (base.startsWith('..')) return undefined
+    const tries = /\.(css|tsx?)$/.test(base) ? [base] : [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]
+    return tries.find((path) => existsSync(join(desktop, path)))
+  }
+  const place = (css: string) => {
+    if (!order.has(css)) order.set(css, from + order.size)
+  }
+  const visit = (file: string) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    if (file.endsWith('.module.css')) return place(file)
+    if (!/\.tsx?$/.test(file)) return
+    const code = readFileSync(join(desktop, file), 'utf8')
+    const statement = /^\s*(?:import|export)\s+(type\s+)?(?:([^;'"()=]*?)\s+from\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/gm
+    for (const [, type, names, specifier, dynamic] of code.matchAll(statement)) {
+      if (dynamic) {
+        const path = importedHere(file, dynamic)
+        if (path) later.push(path)
+        continue
+      }
+      if (type) continue
+      const bindings = /^\{([^}]*)\}$/.exec(names?.trim() ?? '')?.[1]
+      const listed = bindings
+        ?.split(',')
+        .map((one) => one.trim())
+        .filter(Boolean)
+      if (listed?.length && listed.every((one) => one.startsWith('type '))) continue
+      const path = importedHere(file, specifier!)
+      if (path) visit(path)
+    }
+  }
+  visit('renderer/main.tsx')
+  while (later.length) visit(later.shift()!)
+  const kept = (name: string) => /\.tsx?$/.test(name) && !/\.(stories|test|bench)\./.test(name)
+  for (const file of under(desktop, renderer, kept).sort()) visit(file)
+  for (const css of windowModules) place(css)
+  return order
+}
+
+const windowModules = under(desktop, renderer, (name) => name.endsWith('.module.css')).sort()
+
 const all = modules(kit).sort()
 const rank = ranks()
+const windowRank = windowRanks(rank.size)
 const ranked = (path: string) => {
   const lines = sheet(path)
   if (rank.has(path)) lines[0] = `S ${path} ${rank.get(path)}`
@@ -380,7 +456,15 @@ const ranked = (path: string) => {
 const head = '# Written by apps/native/scripts/css.ts from packages/ui/src: never edited by hand.'
 const written = {
   kit: [head, ...['styles/base.css', ...all.filter((path) => !path.includes('.stories.'))].flatMap(ranked)],
-  stories: [head, ...all.filter((path) => path.includes('.stories.')).flatMap(sheet)],
+  stories: [head, ...all.filter((path) => path.includes('.stories.')).flatMap((path) => sheet(path))],
+  window: [
+    '# Written by apps/native/scripts/css.ts from apps/desktop/src/renderer: never edited by hand.',
+    ...windowModules.flatMap((path) => {
+      const lines = sheet(path, join(desktop, path))
+      lines[0] = `S ${path} ${windowRank.get(path)}`
+      return lines
+    }),
+  ],
 }
 
 const check = process.argv.includes('--check')

@@ -256,7 +256,18 @@ fn grows(node: Option<&Value>) -> bool {
             .next()
             .and_then(|grow| grow.parse::<f64>().ok())
             .is_some_and(|grow| grow > 0.),
-        _ => false,
+        // Its root's own class grows it (`.form { flex: 1 }`), as the export's placing says.
+        _ => element.placing.as_deref().is_some_and(|placing| {
+            placing.split(';').any(|declaration| {
+                let mut parts = declaration.splitn(2, ':');
+                parts.next().map(str::trim) == Some("flex")
+                    && parts
+                        .next()
+                        .and_then(|value| value.split_whitespace().next())
+                        .and_then(|grow| grow.parse::<f64>().ok())
+                        .is_some_and(|grow| grow > 0.)
+            })
+        }),
     }
 }
 

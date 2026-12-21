@@ -19,22 +19,23 @@ use std::rc::Rc;
 
 use althar_kit::{
     ActiveTheme,
-    fonts::Family,
+    css::{El, Module, el},
     foundations::{Icon, IconName},
     primitives::{
         ActionButton, ActionSize, Align, Button, ButtonSize, Field, LinkButton, LiveDot, Menu,
         MenuItem, Placement, Popover, Spinner, SpinnerSize, VisuallyHidden,
     },
-    text::Typed as _,
     theme::colour,
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
+
+static STYLES: Module = Module::new("chrome/RunButton/RunButton.module.css");
 
 /// What adding a target is heard by: the way it was asked for.
 type OnAdd = Rc<dyn Fn(AddWay, &mut Window, &mut App)>;
@@ -552,53 +553,50 @@ impl RenderOnce for RunButton {
             .into_any_element();
         }
 
-        let theme = cx.theme().tokens;
         let status = status_of(&targets);
         // After Run, short, a failure first; each says the whole of it to a screen reader.
-        let status_span = |bad: bool| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .pl(px(8.))
-                .border_l_1()
-                .border_color(colour(theme.line))
-                .text_size(px(11.5))
-                .text_color(colour(if bad { theme.danger } else { theme.t_2 }))
+        let count = |count: usize| {
+            El::new()
+                .tag("span")
+                .attr("aria-hidden", "true")
+                .text(count.to_string())
         };
         let after = if status.failed > 0 {
             Some(
-                status_span(true)
-                    .child(Icon::new(IconName::Close).size(9.))
-                    .child(div().child(status.failed.to_string()))
-                    .child(VisuallyHidden::new(t.failed(status.failed as f64))),
+                el(&STYLES, "status bad")
+                    .tag("span")
+                    .child(
+                        El::new()
+                            .tag("svg")
+                            .styling(Icon::new(IconName::Close).size(9.)),
+                    )
+                    .child(count(status.failed))
+                    .element(VisuallyHidden::new(t.failed(status.failed as f64))),
             )
         } else if status.live > 0 {
             Some(
-                status_span(false)
-                    .child(LiveDot::new((id.clone(), "live")))
-                    .child(div().child(status.live.to_string()))
-                    .child(VisuallyHidden::new(t.live(status.live as f64)))
+                el(&STYLES, "status")
+                    .tag("span")
+                    .element(LiveDot::new((id.clone(), "live")))
+                    .child(count(status.live))
+                    .element(VisuallyHidden::new(t.live(status.live as f64)))
                     .when(status.coming, |status| {
-                        status.child(Spinner::new((id.clone(), "coming")).size(SpinnerSize::Small))
+                        status
+                            .element(Spinner::new((id.clone(), "coming")).size(SpinnerSize::Small))
                     }),
             )
         } else if status.coming {
             Some(
-                status_span(false)
-                    .child(Spinner::new((id.clone(), "coming")).size(SpinnerSize::Small))
-                    .child(VisuallyHidden::new(t.coming)),
+                el(&STYLES, "status")
+                    .tag("span")
+                    .element(Spinner::new((id.clone(), "coming")).size(SpinnerSize::Small))
+                    .element(VisuallyHidden::new(t.coming)),
             )
         } else {
             None
         };
-        let said = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .whitespace_nowrap()
-            .child(t.run)
-            .children(after);
+        // `<span className={s.said}>`: Run, and what comes after it.
+        let said = el(&STYLES, "said").tag("span").text(t.run).children(after);
         let button = Button::new((id.clone(), "button"), t.run)
             .size(ButtonSize::Small)
             .icon(IconName::Play)
@@ -663,9 +661,8 @@ struct RunList {
 }
 
 impl RenderOnce for RunList {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.chrome.run_button;
-        let theme = cx.theme().tokens;
         let id = self.id.clone();
         let long = self.targets.len() > LONG;
         let (order, words_typed, at, opened) = {
@@ -693,9 +690,6 @@ impl RenderOnce for RunList {
                 .contains(&typed)
         });
         let point = at.min(shown.len().saturating_sub(1));
-        // The viewport's height, for `min(600px, 72vh)` and the long list's `min(540px, 70vh)`.
-        let vh = f32::from(window.viewport_size().height) / 100.;
-
         let call = |on: &Option<OnId>, target: &SharedString| {
             let (on, target) = (on.clone(), target.clone());
             move |window: &mut Window, cx: &mut App| {
@@ -709,51 +703,44 @@ impl RenderOnce for RunList {
             let (keys, shown_keys) = (self.kept.clone(), shown.clone());
             let (on_run, on_open) = (self.on_run.clone(), self.on_open.clone());
             let typing = self.kept.clone();
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(9.))
-                .h(px(42.))
-                .pl(px(14.))
-                .pr(px(12.))
-                .border_b_1()
-                .border_color(colour(theme.line))
-                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                    let key = &event.keystroke;
-                    if key.modifiers.modified() {
-                        return;
-                    }
-                    let last = shown_keys.len().saturating_sub(1);
-                    let point = keys.read(cx).at.min(last);
-                    match key.key.as_str() {
-                        "down" => keys.update(cx, |kept, _| kept.at = (point + 1).min(last)),
-                        "up" => keys.update(cx, |kept, _| kept.at = point.saturating_sub(1)),
-                        "enter" => {
-                            if let Some(target) = shown_keys.get(point) {
-                                let on = match primary(target) {
-                                    Some(Primary::Run) => &on_run,
-                                    Some(Primary::Open) => &on_open,
-                                    None => &None,
-                                };
-                                if let Some(on) = on {
-                                    on(&target.id, window, cx);
+            // `<div className={s.field}>`, on a `div` that hears the arrows and Enter before the field does.
+            el(&STYLES, "field")
+                .on_div(
+                    div().capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        if key.modifiers.modified() {
+                            return;
+                        }
+                        let last = shown_keys.len().saturating_sub(1);
+                        let point = keys.read(cx).at.min(last);
+                        match key.key.as_str() {
+                            "down" => keys.update(cx, |kept, _| kept.at = (point + 1).min(last)),
+                            "up" => keys.update(cx, |kept, _| kept.at = point.saturating_sub(1)),
+                            "enter" => {
+                                if let Some(target) = shown_keys.get(point) {
+                                    let on = match primary(target) {
+                                        Some(Primary::Run) => &on_run,
+                                        Some(Primary::Open) => &on_open,
+                                        None => &None,
+                                    };
+                                    if let Some(on) = on {
+                                        on(&target.id, window, cx);
+                                    }
                                 }
                             }
+                            _ => return,
                         }
-                        _ => return,
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    window.refresh();
-                })
-                .child(
-                    Icon::new(IconName::Search)
-                        .size(13.)
-                        .flex_none()
-                        .text_color(colour(theme.t_3)),
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        window.refresh();
+                    }),
                 )
                 .child(
+                    el(&STYLES, "quietGlyph")
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Search).size(13.)),
+                )
+                .element(
                     // A long list opens on its field, the first the popover focuses: you arrive typing.
                     Field::new((id.clone(), format!("find-{opened}")))
                         .placeholder(t.find)
@@ -766,7 +753,8 @@ impl RenderOnce for RunList {
                             });
                             window.refresh();
                         })
-                        // `.field input`: no box of its own, in the line's 13px.
+                        // `.field input`: no box of its own, in the line's 13px. The kit's Field is not an element
+                        // of this module's tree, so it is told here what the selector says.
                         .flex_1()
                         .min_w(px(0.))
                         .h(px(13. * althar_tokens::root::LINE_HEIGHT))
@@ -779,42 +767,37 @@ impl RenderOnce for RunList {
                 )
         });
 
-        let lines: Vec<AnyElement> = shown
-            .iter()
-            .enumerate()
-            .map(|(n, target)| {
-                let kept = self.kept.clone();
-                Line {
-                    id: (id.clone(), format!("line-{}", target.id)).into(),
-                    target: target.clone(),
-                    at: long && n == point,
-                    on_point: long.then(|| {
-                        Rc::new(move |window: &mut Window, cx: &mut App| {
-                            if kept.read(cx).at != n {
-                                kept.update(cx, |kept, _| kept.at = n);
-                                window.refresh();
-                            }
-                        }) as Then
-                    }),
-                    on_run: Rc::new(call(&self.on_run, &target.id)),
-                    on_stop: Rc::new(call(&self.on_stop, &target.id)),
-                    on_open: Rc::new(call(&self.on_open, &target.id)),
-                    on_clear: self
-                        .on_clear
-                        .as_ref()
-                        .map(|_| Rc::new(call(&self.on_clear, &target.id)) as Then),
-                }
-                .into_any_element()
-            })
-            .collect();
-        let none = shown.is_empty().then(|| {
-            div()
-                .py(px(12.))
-                .px(px(10.))
-                .text_size(px(12.5))
-                .text_color(colour(theme.t_3))
-                .child(t.none(words_typed.trim()))
-        });
+        let mut lines = el(&STYLES, "lines");
+        for (n, target) in shown.iter().enumerate() {
+            let kept = self.kept.clone();
+            lines = lines.element(Line {
+                id: (id.clone(), format!("line-{}", target.id)).into(),
+                target: target.clone(),
+                at: long && n == point,
+                on_point: long.then(|| {
+                    Rc::new(move |window: &mut Window, cx: &mut App| {
+                        if kept.read(cx).at != n {
+                            kept.update(cx, |kept, _| kept.at = n);
+                            window.refresh();
+                        }
+                    }) as Then
+                }),
+                on_run: Rc::new(call(&self.on_run, &target.id)),
+                on_stop: Rc::new(call(&self.on_stop, &target.id)),
+                on_open: Rc::new(call(&self.on_open, &target.id)),
+                on_clear: self
+                    .on_clear
+                    .as_ref()
+                    .map(|_| Rc::new(call(&self.on_clear, &target.id)) as Then),
+            });
+        }
+        if shown.is_empty() {
+            lines = lines.child(
+                el(&STYLES, "none")
+                    .tag("p")
+                    .text(t.none(words_typed.trim())),
+            );
+        }
 
         let way = |key: &str, label: &'static str, icon: IconName, then: Then| {
             ActionButton::new((id.clone(), key.to_owned()), label)
@@ -822,45 +805,22 @@ impl RenderOnce for RunList {
                 .icon(icon)
                 .on_click(move |_, window, cx| then(window, cx))
         };
-        let ways = div()
-            .flex()
-            .flex_none()
-            .gap(px(4.))
-            .py(px(6.))
-            .px(px(8.))
-            .border_t_1()
-            .border_color(colour(theme.line))
-            .child(way("add", t.add, IconName::Plus, self.on_add.clone()))
-            .child(way("edit", t.edit, IconName::List, self.on_edit.clone()))
+        let ways = el(&STYLES, "ways")
+            .element(way("add", t.add, IconName::Plus, self.on_add.clone()))
+            .element(way("edit", t.edit, IconName::List, self.on_edit.clone()))
             .when_some(self.on_terminal.clone(), |ways, then| {
-                ways.child(way("terminal", t.terminal, IconName::Terminal, then))
+                ways.element(way("terminal", t.terminal, IconName::Terminal, then))
             });
 
-        let scroll = div()
-            .id((id.clone(), "scroll"))
-            .flex()
-            .flex_col()
-            .min_h(px(0.))
-            .overflow_y_scroll()
-            .map(|scroll| match long {
-                true => scroll.flex_1(),
-                false => scroll.flex_grow(0.).flex_shrink(1.),
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .p(px(6.))
-                    .children(lines)
-                    .children(none),
-            );
-        div()
-            .flex()
-            .flex_col()
-            .max_h(px((72. * vh).min(600.)))
-            .when(long, |list| list.h(px((70. * vh).min(540.))))
+        // `.scroll`: GPUI's scroll host (`overflow-y: auto` is its wheel), under an id to keep its offset by.
+        el(&STYLES, "list")
+            .when(long, |list| list.class(&STYLES, "long"))
             .children(field)
-            .child(scroll)
+            .child(
+                el(&STYLES, "scroll")
+                    .on(div().id((id.clone(), "scroll")).overflow_y_scroll())
+                    .child(lines),
+            )
             .child(ways)
     }
 }
@@ -884,7 +844,7 @@ struct Line {
 #[derive(Default)]
 struct Parts {
     glyph: Option<AnyElement>,
-    state: Option<AnyElement>,
+    state: Vec<El>,
     since: Option<SharedString>,
     acts: Vec<AnyElement>,
     why: Option<SharedString>,
@@ -893,9 +853,8 @@ struct Parts {
 }
 
 impl RenderOnce for Line {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.chrome.run_button;
-        let theme = cx.theme().tokens;
         let id = self.id.clone();
         let target = &self.target;
         let name = label_of(target);
@@ -913,43 +872,20 @@ impl RenderOnce for Line {
                 .on_click(then(on))
                 .into_any_element()
         });
-        let quiet = |words: SharedString| {
-            div()
-                .text_color(colour(theme.t_3))
-                .whitespace_nowrap()
-                .child(words)
-                .into_any_element()
-        };
-        let bad = |words: SharedString| {
-            div()
-                .text_color(colour(theme.danger))
-                .whitespace_nowrap()
-                .child(words)
-                .into_any_element()
-        };
-        let command = |words: SharedString| {
-            div()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .whitespace_nowrap()
-                .family(Family::Mono)
-                .text_size(px(11.5))
-                .text_color(colour(theme.t_3))
-                .child(words)
-                .into_any_element()
-        };
+        let quiet = |words: SharedString| el(&STYLES, "quiet").tag("span").text(words);
+        let bad = |words: SharedString| el(&STYLES, "bad").tag("span").text(words);
+        let command = |words: SharedString| el(&STYLES, "command").tag("code").text(words);
         let run = target.run.as_ref();
         let parts = match run {
             Some(run) if run.state == RunState::Unfetched => Parts {
                 failed: true,
                 glyph: Some(
-                    Icon::new(IconName::Offline)
-                        .size(12.)
-                        .text_color(colour(theme.danger))
+                    el(&STYLES, "bad")
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Offline).size(12.))
                         .into_any_element(),
                 ),
-                state: Some(bad(t.unfetched.into())),
+                state: vec![bad(t.unfetched.into())],
                 since: run.since.clone(),
                 acts: std::iter::once(
                     action("retry", t.retry)
@@ -967,13 +903,13 @@ impl RenderOnce for Line {
                         .size(SpinnerSize::Small)
                         .into_any_element(),
                 ),
-                state: Some(quiet(
+                state: vec![quiet(
                     match run.state {
                         RunState::Fetching => t.fetching,
                         _ => t.starting,
                     }
                     .into(),
-                )),
+                )],
                 // A fetch can't be stopped; a start can, once there is one.
                 acts: (run.state == RunState::Starting && !run.pending)
                     .then(|| {
@@ -988,46 +924,27 @@ impl RenderOnce for Line {
             },
             Some(run) if run.state == RunState::Running => Parts {
                 glyph: Some(LiveDot::new((id.clone(), "live")).into_any_element()),
-                state: Some(match &run.url {
-                    None => quiet(match &run.on {
+                state: match &run.url {
+                    None => vec![quiet(match &run.on {
                         None => t.up.into(),
                         Some(on) => t.up_on(on).into(),
-                    }),
-                    Some(url) => div()
-                        .flex()
-                        .items_center()
-                        .min_w(px(0.))
-                        .child(
-                            LinkButton::new((id.clone(), "url"), url.clone())
-                                .trailing(Icon::new(IconName::External).size(10.))
-                                .description(t.open(url))
-                                .on_click(then(&self.on_open))
-                                .flex()
-                                .items_center()
-                                .gap(px(4.))
-                                .min_w(px(0.))
-                                .overflow_hidden()
-                                .text_size(px(12.5))
-                                .whitespace_nowrap(),
-                        )
-                        .when_some(run.on.clone(), |state, on| {
-                            // Where a run on a worker runs, after its preview's link: gives way first.
-                            state.child(
-                                div()
-                                    .flex_grow(0.)
-                                    .flex_shrink(1.)
-                                    .min_w(px(0.))
-                                    .ml(px(8.))
-                                    .overflow_hidden()
-                                    .text_size(px(12.))
-                                    .text_color(colour(theme.t_3))
-                                    .text_ellipsis()
-                                    .whitespace_nowrap()
-                                    .child(t.on(&on)),
-                            )
-                        })
-                        .into_any_element(),
-                }),
+                    })],
+                    Some(url) => {
+                        // `<LinkButton className={s.url}>`, then where it runs on a worker, which gives way first.
+                        let mut state = vec![
+                            el(&STYLES, "url").styling(
+                                LinkButton::new((id.clone(), "url"), url.clone())
+                                    .trailing(Icon::new(IconName::External).size(10.))
+                                    .description(t.open(url))
+                                    .on_click(then(&self.on_open)),
+                            ),
+                        ];
+                        if let Some(on) = &run.on {
+                            state.push(el(&STYLES, "on").tag("span").text(t.on(on)));
+                        }
+                        state
+                    }
+                },
                 since: run.since.clone(),
                 acts: vec![
                     action("stop", t.stop)
@@ -1040,12 +957,12 @@ impl RenderOnce for Line {
             Some(run) if crashed(run) => Parts {
                 failed: true,
                 glyph: Some(
-                    Icon::new(IconName::Close)
-                        .size(11.)
-                        .text_color(colour(theme.danger))
+                    el(&STYLES, "bad")
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Close).size(11.))
                         .into_any_element(),
                 ),
-                state: Some(bad(t.exited(run.code).into())),
+                state: vec![bad(t.exited(run.code).into())],
                 since: run.since.clone(),
                 acts: std::iter::once(
                     action("again", t.again)
@@ -1059,29 +976,30 @@ impl RenderOnce for Line {
             },
             _ => Parts {
                 rest: true,
+                // `.hollow`'s `border-radius: 50%` isn't drawn by the engine: the ring is written here.
                 glyph: Some(
                     div()
                         .size(px(7.))
                         .rounded_full()
                         .border(px(1.5))
-                        .border_color(colour(theme.line_3))
+                        .border_color(colour(cx.theme().tokens.line_3))
                         .into_any_element(),
                 ),
                 state: match run {
-                    Some(run) if run.state == RunState::Ended => Some(quiet(
+                    Some(run) if run.state == RunState::Ended => vec![quiet(
                         match run.stopped {
                             true => t.stopped(run.since.as_deref().unwrap_or("")),
                             false => t.finished(run.since.as_deref().unwrap_or("")),
                         }
                         .into(),
-                    )),
+                    )],
                     _ if target.name.is_some() => {
-                        Some(command(short_command(&target.command).into()))
+                        vec![command(short_command(&target.command).into())]
                     }
                     // Unnamed, its name is its command, cut: the whole of it beside, so two that end the same read
                     // apart.
-                    _ if name.as_ref() == target.command.trim() => None,
-                    _ => Some(command(target.command.clone())),
+                    _ if name.as_ref() == target.command.trim() => Vec::new(),
+                    _ => vec![command(target.command.clone())],
                 },
                 acts: vec![
                     action("start", t.start)
@@ -1094,112 +1012,38 @@ impl RenderOnce for Line {
             },
         };
 
-        // `max-width: 24ch`, in the name's own font.
-        let weight = if parts.rest {
-            FontWeight::NORMAL
-        } else {
-            FontWeight::MEDIUM
-        };
-        let ch = {
-            let mut font = window.text_style().font();
-            font.family = Family::Sans.name();
-            font.weight = weight;
-            let font_id = window.text_system().resolve_font(&font);
-            window
-                .text_system()
-                .ch_advance(font_id, px(13.))
-                .map(f32::from)
-                .unwrap_or(13. * 0.6)
-        };
-        let has_why = parts.why.is_some();
-        let line = div()
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .when(!has_why, |line| line.min_h(px(36.)))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .w(px(16.))
-                    .items_center()
-                    .justify_center()
-                    .children(parts.glyph),
-            )
-            .child(
-                div()
-                    .flex_grow(0.)
-                    .flex_shrink(1.)
-                    .min_w(px(0.))
-                    .max_w(px(24. * ch))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .font_weight(weight)
-                    .text_color(colour(if parts.rest { theme.t_2 } else { theme.t_1 }))
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .children(parts.state),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_size(px(11.5))
-                    .text_color(colour(theme.t_3))
-                    .whitespace_nowrap()
-                    .children(parts.since),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(2.))
-                    .children(parts.acts),
-            );
-        let background = match (self.at, parts.failed) {
-            (true, _) => Some(colour(theme.hover_paper)),
-            _ => None,
-        };
-        div()
-            .id(id.clone())
-            .flex()
-            .flex_col()
-            .justify_center()
-            .pl(px(10.))
-            .pr(px(6.))
-            .rounded(px(8.))
-            .text_size(px(13.))
-            .when(has_why, |row| row.pb(px(6.)))
-            .when_some(background, |row, background| row.bg(background))
-            .when(!self.at, |row| {
-                row.hover(|style| style.bg(colour(theme.hover_faint)))
-            })
+        // `<div className={cx(s.row, rest && s.rest, failed && s.failedRow, at && s.at)} onMouseMove>`: a grid of
+        // glyph, name, state, since and actions, the reason a fetch failed under it.
+        el(&STYLES, "row")
+            .when(parts.rest, |row| row.class(&STYLES, "rest"))
+            .when(parts.failed, |row| row.class(&STYLES, "failedRow"))
+            .when(self.at, |row| row.class(&STYLES, "at"))
+            .id(id)
             .when_some(self.on_point, |row, point| {
-                row.on_mouse_move(move |_, window, cx| point(window, cx))
+                row.on_div(div().on_mouse_move(move |_, window, cx| point(window, cx)))
             })
-            .child(line)
+            .child(
+                el(&STYLES, "glyph")
+                    .tag("span")
+                    .when_some(parts.glyph, |glyph, element| glyph.element(element)),
+            )
+            .child(el(&STYLES, "name").tag("span").text(name.clone()))
+            .child(el(&STYLES, "state").tag("span").children(parts.state))
+            .child(
+                el(&STYLES, "since")
+                    .tag("span")
+                    .when_some(parts.since, |since, words| since.text(words)),
+            )
+            .child(
+                parts
+                    .acts
+                    .into_iter()
+                    .fold(el(&STYLES, "acts").tag("span"), |acts, act| {
+                        acts.element(act)
+                    }),
+            )
             .when_some(parts.why, |row, why| {
-                // Under the line, from the name's column to the end.
-                row.child(
-                    div()
-                        .mt(px(-6.))
-                        .ml(px(16. + 10.))
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(px(12.))
-                        .text_color(colour(theme.t_2))
-                        .child(why),
-                )
+                row.child(el(&STYLES, "why").tag("span").text(why))
             })
     }
 }

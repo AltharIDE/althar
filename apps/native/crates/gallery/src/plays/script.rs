@@ -182,6 +182,12 @@ pub enum Assert {
         name: String,
         value: Option<Text>,
     },
+    /// A property of its style: its inline style (`el.style`), or as computed (`toHaveStyle`).
+    Style {
+        property: String,
+        value: String,
+        inline: bool,
+    },
     Value(Value),
     DisplayValue(Vec<Text>),
     Name(Option<Text>),
@@ -281,8 +287,22 @@ pub enum By {
         role: String,
         of: Box<Target>,
     },
+    /// An element next to `of` in the document, among those the kit's CSS engine drew (`parentElement`, …).
+    Walk {
+        walk: Walk,
+        of: Box<Target>,
+    },
     /// The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew.
     Selector(String),
+}
+
+/// A step through the document from an element: to its parent, the element before or after it, or its children.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Walk {
+    Parent,
+    Previous,
+    Next,
+    Children,
 }
 
 /// `getByRole`'s filters of a node's states, where the target gives them.
@@ -634,6 +654,14 @@ fn check(value: &Value) -> Result<Check> {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
         },
+        "style" => Assert::Style {
+            property: text_at(value, "property")?,
+            value: text_at(value, "value")?,
+            inline: value
+                .get("inline")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        },
         "attribute" => Assert::Attribute {
             name: text_at(value, "name")?,
             value: optional_text(value, "value")?,
@@ -769,6 +797,17 @@ impl Target {
             By::Body
         } else if let Some(selector) = value.get("selector").and_then(Value::as_str) {
             By::Selector(selector.to_owned())
+        } else if let Some(walk) = value.get("walk").and_then(Value::as_str) {
+            By::Walk {
+                walk: match walk {
+                    "parent" => Walk::Parent,
+                    "previous" => Walk::Previous,
+                    "next" => Walk::Next,
+                    "children" => Walk::Children,
+                    other => bail!("no walk of the document is {other}"),
+                },
+                of: Box::new(target_at(value, "of")?),
+            }
         } else if let Some(role) = value.get("closest").and_then(Value::as_str) {
             By::Closest {
                 role: role.to_owned(),
