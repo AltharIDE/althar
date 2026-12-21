@@ -6,12 +6,8 @@
 
 #[cfg(test)]
 mod harness;
-#[cfg(feature = "wip-browser")]
 mod page_frame;
-#[cfg(feature = "wip-browser")]
 mod page_panel;
 
-#[cfg(feature = "wip-browser")]
 pub use page_frame::*;
-#[cfg(feature = "wip-browser")]
 pub use page_panel::*;

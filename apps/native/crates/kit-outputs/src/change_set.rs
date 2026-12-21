@@ -443,9 +443,86 @@ fn opening_fold(
 
 /// Its checks, as one line opening to them: failed, held for the person, running, or passed, and how they went.
 pub fn checks_line(id: &ElementId, checks: &[ChangeCheck], went: Option<ChecksWent>) -> El {
-    let t = &words().kit.outputs.change_set;
+    checks_line_of(id, checks, went, ChecksWords::Set)
+}
+
+/// Whose words a checks line says: a change set's, or a track's, which names each repository's checks.
+#[derive(Clone, Copy)]
+pub enum ChecksWords<'a> {
+    Set,
+    Track(&'a str),
+}
+
+/// [`checks_line`], in a track's words where it is a track's.
+pub fn checks_line_of(
+    id: &ElementId,
+    checks: &[ChangeCheck],
+    went: Option<ChecksWent>,
+    whose: ChecksWords<'_>,
+) -> El {
+    let set = &words().kit.outputs.change_set;
+    let track = &words().kit.outputs.change_track;
+    let is_track = matches!(whose, ChecksWords::Track(_));
+    let checks_word: String = match whose {
+        ChecksWords::Set => set.checks.to_owned(),
+        ChecksWords::Track(name) => track.checks_of(name),
+    };
+    let no_checks = if is_track {
+        track.no_checks
+    } else {
+        set.no_checks
+    };
+    let failed_words = |names: &[&str]| {
+        if is_track {
+            track.checks_failed(names)
+        } else {
+            set.checks_failed(names)
+        }
+    };
+    let held_words = |name: &str| {
+        if is_track {
+            track.checks_held(name)
+        } else {
+            set.checks_held(name)
+        }
+    };
+    let running_words = |passed: f64, total: f64| {
+        if is_track {
+            track.checks_running(passed, total)
+        } else {
+            set.checks_running(passed, total)
+        }
+    };
+    let passed_words = |n: f64, skipped: Option<f64>| {
+        if is_track {
+            track.checks_passed(n, skipped)
+        } else {
+            set.checks_passed(n, skipped)
+        }
+    };
+    let went_words = |went: &Went| {
+        if is_track {
+            track.went(went)
+        } else {
+            set.went(went)
+        }
+    };
+    let whole_words = |said: &str, how: &str| {
+        if is_track {
+            track.checks_whole(said, how)
+        } else {
+            set.checks_whole(said, how)
+        }
+    };
+    let label_words = |checks: &str, said: &str| {
+        if is_track {
+            track.checks_label(checks, said)
+        } else {
+            set.checks_label(checks, said)
+        }
+    };
     if checks.is_empty() {
-        return el(&SET, "line quiet").tag("p").text(t.no_checks);
+        return el(&SET, "line quiet").tag("p").text(no_checks);
     }
     let failed: Vec<&str> = checks
         .iter()
@@ -465,25 +542,21 @@ pub fn checks_line(id: &ElementId, checks: &[ChangeCheck], went: Option<ChecksWe
     let (mark, said, tone) = if !failed.is_empty() {
         (
             El::new().element(Icon::new(IconName::Close).size(12.)),
-            t.checks_failed(&failed),
+            failed_words(&failed),
             "bad",
         )
     } else if let Some(held) = held {
-        (
-            el(&SET, "you").tag("span"),
-            t.checks_held(&held.name),
-            "held",
-        )
+        (el(&SET, "you").tag("span"), held_words(&held.name), "held")
     } else if passed < checks.len() {
         (
             El::new().element(LiveDot::new((id.clone(), "live")).ping(true)),
-            t.checks_running(passed as f64, checks.len() as f64),
+            running_words(passed as f64, checks.len() as f64),
             "running",
         )
     } else {
         (
             El::new().element(Icon::new(IconName::Check).size(12.)),
-            t.checks_passed(checks.len() as f64, Some(skipped as f64)),
+            passed_words(checks.len() as f64, Some(skipped as f64)),
             "good",
         )
     };
@@ -492,14 +565,14 @@ pub fn checks_line(id: &ElementId, checks: &[ChangeCheck], went: Option<ChecksWe
         .then_some(went)
         .flatten()
         .map(|went| {
-            t.went(&Went {
+            went_words(&Went {
                 pushes: went.pushes as f64,
                 fixes: went.fixes as f64,
             })
         });
     let whole = match &how {
         None => said.clone(),
-        Some(how) => t.checks_whole(&said, how),
+        Some(how) => whole_words(&said, how),
     };
     let parts = vec![
         el(&SET, "mark").tag("span").child(mark),
@@ -513,7 +586,7 @@ pub fn checks_line(id: &ElementId, checks: &[ChangeCheck], went: Option<ChecksWe
     let inside = el(&SET, "list").element(Checks::new((id.clone(), "checks"), checks.to_vec()));
     El::new().element(opening_fold(
         (id.clone(), "checks-line").into(),
-        t.checks_label(t.checks, &whole).into(),
+        label_words(&checks_word, &whole).into(),
         "line opens",
         tone,
         parts,
@@ -708,7 +781,13 @@ pub fn folders_of(files: &[ChangedFile]) -> Vec<Folder> {
 const LISTED: usize = 20;
 
 /// A folder's files, their paths from it, each its button to its diff named by its whole path.
-fn files_in(id: ElementId, folder: &Folder, most: u32, on_open: Option<OpenFile>) -> El {
+fn files_in(
+    id: ElementId,
+    folder: &Folder,
+    most: u32,
+    on_open: Option<OpenFile>,
+    prefix: Option<SharedString>,
+) -> El {
     let t = &words().kit.outputs.change_set;
     let base = folder.path.clone();
     let whole = move |path: &str| match base.is_empty() {
@@ -728,7 +807,10 @@ fn files_in(id: ElementId, folder: &Folder, most: u32, on_open: Option<OpenFile>
         .collect();
     let mut changes = FileChanges::new(id, files).most(most);
     let words_whole = whole.clone();
-    changes = changes.open_words(move |path| t.open_file(&words_whole(path)));
+    changes = changes.open_words(move |path| match &prefix {
+        Some(prefix) => t.open_file(&format!("{prefix}/{}", words_whole(path))),
+        None => t.open_file(&words_whole(path)),
+    });
     if let Some(open) = on_open {
         changes = changes.on_open(move |path, window, cx| open(&whole(&path), window, cx));
     }
@@ -745,6 +827,7 @@ pub struct ChangeFiles {
     folders: usize,
     most: Option<u32>,
     on_open: Option<OpenFile>,
+    prefix: Option<SharedString>,
 }
 
 impl ChangeFiles {
@@ -760,7 +843,14 @@ impl ChangeFiles {
             folders: 6,
             most: None,
             on_open: None,
+            prefix: None,
         }
+    }
+
+    /// What each file's button names before its path: its repository, on a track of several.
+    pub fn prefix(mut self, prefix: impl Into<SharedString>) -> ChangeFiles {
+        self.prefix = Some(prefix.into());
+        self
     }
 
     pub fn folders(mut self, folders: usize) -> ChangeFiles {
@@ -804,6 +894,7 @@ impl RenderOnce for ChangeFiles {
                         },
                         scale,
                         self.on_open,
+                        self.prefix,
                     )
                 }
                 Some(groups) => el(&SET, "groups").children(groups.iter().map(|folder| {
@@ -823,6 +914,7 @@ impl RenderOnce for ChangeFiles {
                             folder,
                             scale,
                             self.on_open.clone(),
+                            self.prefix.clone(),
                         ))
                 })),
             };
@@ -866,6 +958,7 @@ impl RenderOnce for ChangeFiles {
                     folder,
                     scale,
                     self.on_open.clone(),
+                    self.prefix.clone(),
                 ));
                 El::new().element(opening_fold(
                     key,
