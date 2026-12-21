@@ -1795,10 +1795,12 @@ impl Core {
         let cloned = self.cloned_edges();
         let room = |line: usize| wrap.map(|wrap| self.room(line, wrap) + slack);
         let mut breaks = self.greedy(&room, &cloned, usize::MAX);
-        // Chromium rebreaks no lines where one overflows, or a span's decoration is cloned.
+        // Chromium rebreaks no lines where one overflows, or a span's decoration is cloned, or a clamp cuts the
+        // paragraph short: what a clamp keeps is the first lines as they first fit.
         if let Some(wrap) = wrap
             && !breaks.overflowed
             && !self.spans.iter().any(|span| span.cloned)
+            && self.clamp.is_none_or(|lines| breaks.ends.len() <= lines)
         {
             match self.wrap {
                 TextWrap::Pretty => self.pretty(&mut breaks.ends, wrap, &cloned),
@@ -3199,6 +3201,45 @@ mod tests {
             px(40.),
             "a box that fits is as wide as it is"
         );
+    }
+
+    /// A paragraph a clamp cuts short keeps its first lines as they first fit: Chromium neither balances nor
+    /// prettifies it. One the clamp leaves whole is balanced as ever.
+    #[test]
+    fn a_clamped_paragraph_breaks_first_fit() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let words = "A new version is ready with fixes for the review panel and the status line when a \
+                     workspace is asleep or far away from here today ok";
+        let first_line =
+            |wrap: TextWrap, clamp: Option<usize>, cx: &mut gpui_kit::VisualTestContext| {
+                cx.update(|window, _| window.keep_painted_text(true));
+                cx.draw(
+                    point(px(0.), px(0.)),
+                    size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                    |_, cx| {
+                        let theme = *cx.theme();
+                        let mut inline = Inline::new().text_wrap(wrap).text(words);
+                        if let Some(clamp) = clamp {
+                            inline = inline.line_clamp(clamp);
+                        }
+                        div().root_type(&theme).w(px(260.)).child(inline)
+                    },
+                );
+                let lines = cx.update(|window, _| window.take_painted_text());
+                (lines[0].text.to_string(), lines.len())
+            };
+        let (plain, count) = first_line(TextWrap::Auto, None, cx);
+        assert!(count > 2, "{count} lines");
+        let (balanced, _) = first_line(TextWrap::Balance, None, cx);
+        assert_ne!(balanced, plain, "balancing shortens the first line");
+        assert_eq!(
+            first_line(TextWrap::Balance, Some(2), cx),
+            (plain.clone(), 2)
+        );
+        assert_eq!(first_line(TextWrap::Pretty, Some(2), cx).0, plain);
+        assert_eq!(first_line(TextWrap::Balance, Some(count), cx).0, balanced);
     }
 
     /// Balancing by bisection never takes more lines than first-fit: it bisects from the block's own width, rounded

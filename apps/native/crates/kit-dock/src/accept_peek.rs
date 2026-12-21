@@ -199,7 +199,7 @@ impl RenderOnce for AcceptPeek {
             .child(
                 el(&STYLES, "model")
                     .tag("span")
-                    .element(Model::new((id.clone(), "lead"), props.lead.clone()).strong(true)),
+                    .element(Model::new((id.clone(), "lead"), props.lead.clone()).inherits(true)),
             )
             .when(!props.reviewers.is_empty(), |by| {
                 by.child(
@@ -207,10 +207,8 @@ impl RenderOnce for AcceptPeek {
                         .tag("span")
                         .text(format!(" · {} ", text.reviewed))
                         .child(
-                            el(&STYLES, "model").tag("span").element(
-                                ModelList::new((id.clone(), "reviewers"), props.reviewers.clone())
-                                    .strong(true),
-                            ),
+                            ModelList::new((id.clone(), "reviewers"), props.reviewers.clone())
+                                .among(&STYLES, "model"),
                         ),
                 )
             });

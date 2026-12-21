@@ -2,7 +2,7 @@
 //! written, kept as so much px, so many em, so many line heights and so much of the containing block until what
 //! they come to can be one [`Len`].
 
-use super::{Len, Reading, Term, expand, length, number, terms};
+use super::{Len, Reading, Term, expand, length, number_in, terms};
 
 /// A sum of a number and lengths in each unit a `calc()` keeps apart.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -62,7 +62,7 @@ impl Sum {
 }
 
 fn unit(term: &Term, reading: &Reading) -> Option<Sum> {
-    if let Some(number) = number(term) {
+    if let Some(number) = number_in(term, reading) {
         return Some(Sum {
             number,
             ..Sum::default()
