@@ -4,10 +4,12 @@
 
 pub mod kept;
 pub mod place;
+pub mod tabs;
 pub mod timing;
 
 pub use kept::{KEEP, Kept, KeptScreen, key_of};
 pub use place::{At, Place, ProjectSearch};
+pub use tabs::{Kept as KeptTabs, TabPlace, Tabs, Where};
 pub use timing::{Opening, PENDING_AFTER, PENDING_AT_LEAST, REST, Resting, Shows};
 
 /// The window's way between places: the place asked for, the screens kept, the place opening while its screen is read,
