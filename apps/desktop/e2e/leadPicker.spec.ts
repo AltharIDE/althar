@@ -38,6 +38,10 @@ test("a plan card's pickers stay within their row beside the board, through pick
     const plan = conversation.locator('[data-rhythm="card"]').filter({
       has: page.getByText('Rework how the cache expires', { exact: true }),
     })
+    // Held once the coordinator's turn has ended: its last word comes under the card after it, and the thread moves for it, so a
+    // press made meanwhile lands where the button was, and the plan starts at the end of its countdown (#1009).
+    await expect(conversation.getByText(/^Planned rework-how-the-cache-expires\./)).toBeVisible()
+    await still(page)
     await plan.getByRole('button', { name: 'Hold', exact: true }).click()
     await expect(plan.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
     await still(page)
@@ -56,8 +60,8 @@ test("a plan card's pickers stay within their row beside the board, through pick
     await expect(lead).toBeVisible()
     const row = conversation.locator('li', { hasText: 'Implement' })
     const at = (await row.boundingBox())!
-    // Pressed near the row's right end.
-    await page.mouse.click(at.x + at.width - 40, at.y + at.height / 2)
+    // Pressed near the row's right end: where the row is as it is pressed, once it holds still, not where it was measured.
+    await row.click({ position: { x: at.width - 40, y: at.height / 2 } })
     const picker = page.getByRole('dialog', { name: /Lead for this task model and effort/ })
     await expect(picker).toBeVisible()
     await still(page)
