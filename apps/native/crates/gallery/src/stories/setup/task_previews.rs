@@ -220,7 +220,23 @@ fn setting_row(props: &Props) -> SettingRow {
             _ => gpui_kit::Empty.into_any_element(),
         }
     });
-    if let Some(note) = super::said(props, "note") {
+    // Words and then the line of the projects that differ: the line is a block of its own under the words.
+    let parts = props.nodes("note");
+    let under = parts.len() > 1
+        && parts
+            .iter()
+            .any(|part| part.is("src/setup/TaskPreviews/DiffersLine.tsx", "DiffersLine"));
+    if under {
+        row = row.note(
+            parts
+                .into_iter()
+                .fold(div(), |note, part| match part.text() {
+                    Some(words) => note.child(words),
+                    None => note.child(part),
+                })
+                .into_any_element(),
+        );
+    } else if let Some(note) = super::said(props, "note") {
         row = row.note(note);
     }
     if let Some(glyph) = props.node("glyph") {
