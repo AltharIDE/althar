@@ -206,4 +206,50 @@ mod tests {
         );
         assert_eq!(said(&props(None, None, true, 1), &t), (None, t.next.into()));
     }
+
+    /// Drawn: a status, its ticks one picture named by how many passed, and Don't merge, which says so.
+    #[test]
+    fn draws_its_ticks_its_words_and_its_way_out() {
+        use std::cell::Cell;
+
+        use gpui_kit::accesskit;
+
+        use crate::harness::{app, click, nodes, open};
+
+        let t = words().kit.outputs.checks_wait;
+        let left = Rc::new(Cell::new(0));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let left = left.clone();
+            move |_, _| {
+                let left = left.clone();
+                ChecksWait::new("wait", props(Some(1.), Some(3.), false, 3), move |_, _| {
+                    left.set(left.get() + 1)
+                })
+                .into_any_element()
+            }
+        });
+        let all = nodes(cx);
+        assert!(
+            all.iter()
+                .any(|node| node.node.role() == accesskit::Role::Status)
+        );
+        let ticks = all
+            .iter()
+            .find(|node| node.node.role() == accesskit::Role::Image)
+            .expect("its ticks");
+        assert_eq!(ticks.node.label(), Some("1 of 3 passed"));
+        // Three ticks, 4 px each, 2 px between.
+        assert_eq!(f32::from(ticks.bounds.size.width), 16.);
+        let leave = all
+            .iter()
+            .find(|node| {
+                node.node.role() == accesskit::Role::Button && node.node.label() == Some(t.leave)
+            })
+            .expect("its way out")
+            .bounds
+            .center();
+        click(leave, cx);
+        assert_eq!(left.get(), 1);
+    }
 }

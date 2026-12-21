@@ -6,5 +6,7 @@
 //! says how one is ported and shown to match.
 
 pub mod checks_wait;
+#[cfg(test)]
+mod harness;
 
 pub use checks_wait::{CheckState, ChecksWait, ChecksWaitCheck, ChecksWaitProps};
