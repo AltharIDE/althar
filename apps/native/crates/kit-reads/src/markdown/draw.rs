@@ -6,7 +6,10 @@
 //! Not yet drawn as the web draws them: a ```mermaid block's drawing (its source shows, as before it is drawn), the
 //! names in code a thread's host finds, a link's own press, and the list's markers.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -20,7 +23,11 @@ use gpui_kit::{
 use markdown::mdast::{AlignKind, Node};
 use regex::Regex;
 
-use crate::table::{Cell, ColumnAlign, Table};
+use crate::{
+    code::{CodeRef, FoundCode, PLAIN_PATH, may_be_code, plain_paths},
+    shell::{CodeShell, FoundNames},
+    table::{Cell, ColumnAlign, Table},
+};
 
 static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 static CODE: Module = Module::new("primitives/Code/Code.module.css");
@@ -77,6 +84,11 @@ pub struct Drawing<'a> {
     pub text: &'a MarkdownText,
     /// How many elements that need an id it has made, for the next one's.
     pub made: usize,
+    /// What the names in the text name, as the thread's host found them, and the host that opens them.
+    pub found: Option<Rc<FoundNames>>,
+    pub code: Option<Rc<CodeShell>>,
+    /// Inside a link, where a name can't open a file.
+    pub in_link: bool,
     /// Drawing inside a quote or a loose list's item, where a paragraph keeps the browser's own margins: the module
     /// sets those only of the text's own blocks.
     pub nested: bool,
@@ -250,6 +262,7 @@ impl Drawing<'_> {
             .map(|cell| {
                 let children = cell.children().cloned().unwrap_or_default();
                 let (id, base, text, made) = (self.id.clone(), self.base, *self.text, self.made);
+                let (found, code) = (self.found.clone(), self.code.clone());
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
                 Cell::drawn(words_of(cell), move |el| {
@@ -258,6 +271,9 @@ impl Drawing<'_> {
                         base,
                         text: &text,
                         made,
+                        found: found.clone(),
+                        code: code.clone(),
+                        in_link: false,
                         nested: false,
                     }
                     .inline(el, &children)
@@ -293,7 +309,7 @@ impl Drawing<'_> {
     pub fn inline(&mut self, mut parent: El, nodes: &[Node]) -> El {
         for node in nodes {
             parent = match node {
-                Node::Text(text) => parent.text(text.value.clone()),
+                Node::Text(text) => self.words(parent, &text.value),
                 Node::Strong(strong) => {
                     parent.child(self.inline(El::new().tag("strong"), &strong.children))
                 }
@@ -309,17 +325,33 @@ impl Drawing<'_> {
                         &del.children,
                     ),
                 ),
-                Node::InlineCode(code) => {
-                    parent.child(el(&CODE, "code").tag("code").text(code.value.clone()))
-                }
+                Node::InlineCode(code) => match self.named(&code.value) {
+                    Some(found) => {
+                        let id = self.next_id("ref");
+                        parent.inline(CodeRef {
+                            id,
+                            found,
+                            plain: false,
+                            code: self.code.clone(),
+                        })
+                    }
+                    None => parent.child(el(&CODE, "code").tag("code").text(code.value.clone())),
+                },
                 Node::Break(_) => parent.text("\n"),
                 Node::Link(link) if safe_href(&link.url) => {
+                    let in_link = std::mem::replace(&mut self.in_link, true);
                     let link_el = self.inline(El::new().tag("a"), &link.children);
+                    self.in_link = in_link;
                     parent.child(
                         link_el.element(VisuallyHidden::new(format!(" {}", self.text.new_tab))),
                     )
                 }
-                Node::Link(link) => self.inline(parent, &link.children),
+                Node::Link(link) => {
+                    let in_link = std::mem::replace(&mut self.in_link, true);
+                    let parent = self.inline(parent, &link.children);
+                    self.in_link = in_link;
+                    parent
+                }
                 Node::LinkReference(link) => self.inline(parent, &link.children),
                 Node::Image(image) => parent.text(image.alt.clone()),
                 Node::ImageReference(image) => parent.text(image.alt.clone()),
@@ -332,6 +364,76 @@ impl Drawing<'_> {
         }
         parent
     }
+}
+
+impl Drawing<'_> {
+    /// What a name names, where the host found it and it isn't inside a link.
+    fn named(&self, name: &str) -> Option<FoundCode> {
+        if self.in_link {
+            return None;
+        }
+        self.found.as_ref()?.get(name).cloned()
+    }
+
+    /// Words, with the paths written into them that name code as the files they name.
+    fn words(&mut self, mut parent: El, text: &str) -> El {
+        if self.found.is_none() || self.in_link {
+            return parent.text(text.to_owned());
+        }
+        let mut at = 0;
+        for found in PLAIN_PATH.find_iter(text).filter_map(Result::ok) {
+            let Some(named) = self.named(found.as_str()) else {
+                continue;
+            };
+            if found.start() > at {
+                parent = parent.text(text[at..found.start()].to_owned());
+            }
+            let id = self.next_id("ref");
+            parent = parent.inline(CodeRef {
+                id,
+                found: named,
+                plain: true,
+                code: self.code.clone(),
+            });
+            at = found.end();
+        }
+        if at < text.len() {
+            parent = parent.text(text[at..].to_owned());
+        }
+        parent
+    }
+}
+
+/// The names a text's blocks may name code by, in order: what is in backticks, and paths written into its words; none
+/// in a link, a code block or HTML.
+pub fn code_names_in(nodes: &[Node]) -> Vec<SharedString> {
+    fn walk(nodes: &[Node], names: &mut Vec<SharedString>) {
+        for node in nodes {
+            match node {
+                Node::Link(_) | Node::LinkReference(_) | Node::Code(_) | Node::Html(_) => {}
+                Node::InlineCode(code) => {
+                    if may_be_code(&code.value) {
+                        names.push(code.value.clone().into());
+                    }
+                }
+                Node::Text(text) => names.extend(
+                    plain_paths(&text.value)
+                        .into_iter()
+                        .map(|path| SharedString::from(path.to_owned())),
+                ),
+                node => {
+                    if let Some(children) = node.children() {
+                        walk(children, names);
+                    }
+                }
+            }
+        }
+    }
+    let mut names = Vec::new();
+    walk(nodes, &mut names);
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    names
 }
 
 /// Whether a link may be one: http or https.

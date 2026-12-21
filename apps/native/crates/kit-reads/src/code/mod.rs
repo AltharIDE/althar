@@ -5,9 +5,11 @@
 #[allow(clippy::module_inception)]
 mod code;
 mod code_lines;
+mod code_ref;
 mod code_view;
 
 pub use code_lines::{CodeLines, shown_lines};
+pub use code_ref::{CodeRef, code_ref, where_of};
 pub use code_view::{CodePeek, Editor, OnGo, code_title};
 
 pub use code::{
