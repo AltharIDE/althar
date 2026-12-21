@@ -1,0 +1,272 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 16:43:23 +0000
+Subject: [PATCH 14/22] An underline as far below the baseline as its style
+ says
+
+UnderlineStyle gains offset: how far below the baseline the glyphs are drawn on
+the underline's top sits, for text set by CSS (text-underline-offset, with the gap
+Chromium leaves under the baseline). None keeps it where the font's descent puts it.
+The struct literals that name every field, here and in gpui-base and gpui-component,
+give it.
+---
+ gpui-base/src/input/base/diagnostic_tests.rs |  3 +++
+ gpui-base/src/input/base/element.rs          |  6 ++++++
+ gpui-base/src/input/editor/decorations.rs    |  1 +
+ gpui-component/src/diff/mod.rs               |  1 +
+ gpui/src/randomized_element_tree.rs          |  1 +
+ gpui/src/style.rs                            |  9 +++++++++
+ gpui/src/text_system/line.rs                 | 13 ++++++++++++-
+ gpui/src/window.rs                           |  4 ++++
+ 8 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/gpui-base/src/input/base/diagnostic_tests.rs b/gpui-base/src/input/base/diagnostic_tests.rs
+index 26bc0c9..2d38ddf 100644
+--- a/gpui-base/src/input/base/diagnostic_tests.rs
++++ b/gpui-base/src/input/base/diagnostic_tests.rs
+@@ -168,6 +168,7 @@ fn diagnostic_tags_preserve_syntax_and_severity(cx: &mut TestAppContext) {
+                         thickness: px(1.),
+                         color: Some(color),
+                         wavy: true,
++                        offset: None,
+                     });
+                 assert_eq!(run.underline, underline, "{severity:?}: {name}");
+                 assert_eq!(
+@@ -192,6 +193,7 @@ fn overlapping_diagnostic_tags_fade_once_and_keep_other_underlines(cx: &mut Test
+         thickness: px(2.),
+         color: Some(gpui::green()),
+         wavy: false,
++        offset: None,
+     };
+ 
+     cx.update(|_, cx| {
+@@ -258,6 +260,7 @@ fn overlapping_diagnostic_tags_fade_once_and_keep_other_underlines(cx: &mut Test
+                 thickness: px(1.),
+                 color: Some(gpui::red()),
+                 wavy: true,
++                offset: None,
+             }),
+         );
+         for run in [first, second] {
+diff --git a/gpui-base/src/input/base/element.rs b/gpui-base/src/input/base/element.rs
+index 8015a50..7dcffc5 100644
+--- a/gpui-base/src/input/base/element.rs
++++ b/gpui-base/src/input/base/element.rs
+@@ -62,6 +62,7 @@ fn diagnostic_highlight_style(
+             color: Some(color),
+             thickness: px(1.),
+             wavy: true,
++            offset: None,
+         }),
+         strikethrough: deprecated.then_some(StrikethroughStyle {
+             thickness: px(1.),
+@@ -4335,6 +4336,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+                 thickness: px(1.),
+                 color: Some(text_color),
+                 wavy: false,
++                offset: None,
+             }),
+             strikethrough: None,
+         };
+@@ -6361,6 +6363,7 @@ mod tests {
+                                 color: Some(gpui::red()),
+                                 thickness: px(1.),
+                                 wavy: false,
++                                offset: None,
+                             }),
+                             ..Default::default()
+                         },
+@@ -10415,6 +10418,7 @@ mod tests {
+             thickness: px(1.),
+             color: Some(gpui::black()),
+             wavy: false,
++            offset: None,
+         };
+ 
+         let runs = [0..4, 4..10]
+@@ -10443,6 +10447,7 @@ mod tests {
+             thickness: px(1.),
+             color: Some(gpui::black()),
+             wavy: false,
++            offset: None,
+         };
+ 
+         let runs = split_run_for_ime_underline(
+@@ -10470,6 +10475,7 @@ mod tests {
+             thickness: px(1.),
+             color: Some(gpui::black()),
+             wavy: false,
++            offset: None,
+         };
+         let text = Rope::from("abcdef");
+         let mask_len = MASK_CHAR.len_utf8();
+diff --git a/gpui-base/src/input/editor/decorations.rs b/gpui-base/src/input/editor/decorations.rs
+index aea9e5b..be3eb71 100644
+--- a/gpui-base/src/input/editor/decorations.rs
++++ b/gpui-base/src/input/editor/decorations.rs
+@@ -1222,6 +1222,7 @@ mod tests {
+                 thickness: gpui::px(1.),
+                 color: Some(gpui::red()),
+                 wavy: true,
++                offset: None,
+             }),
+             ..Default::default()
+         };
+diff --git a/gpui-component/src/diff/mod.rs b/gpui-component/src/diff/mod.rs
+index 6d5b8a7..4ccb256 100644
+--- a/gpui-component/src/diff/mod.rs
++++ b/gpui-component/src/diff/mod.rs
+@@ -1944,6 +1944,7 @@ fn line_highlights(
+                         thickness: px(1.),
+                         color: span.foreground(),
+                         wavy: false,
++                        offset: None,
+                     }),
+                     ..Default::default()
+                 },
+diff --git a/gpui/src/randomized_element_tree.rs b/gpui/src/randomized_element_tree.rs
+index 479de50..4335166 100644
+--- a/gpui/src/randomized_element_tree.rs
++++ b/gpui/src/randomized_element_tree.rs
+@@ -2395,6 +2395,7 @@ fn render_rich_text(
+                         thickness: px(1.0),
+                         color: Some(text_style.highlight_color),
+                         wavy: false,
++                        offset: None,
+                     }),
+                     strikethrough: Some(StrikethroughStyle {
+                         thickness: px(1.0),
+diff --git a/gpui/src/style.rs b/gpui/src/style.rs
+index 5269c1d..feb6f6d 100644
+--- a/gpui/src/style.rs
++++ b/gpui/src/style.rs
+@@ -1059,6 +1059,12 @@ pub struct UnderlineStyle {
+ 
+     /// Whether the underline should be wavy, like in a spell checker.
+     pub wavy: bool,
++
++    /// How far below the baseline its top is, where its text is set by CSS
++    /// (`text-underline-offset`, with the gap Chromium leaves under the baseline): a whole
++    /// number of the device's pixels, worked out by who sets it. `None` puts it where the
++    /// font's descent does.
++    pub offset: Option<Pixels>,
+ }
+ 
+ /// The properties that can be applied to a strikethrough.
+@@ -1584,6 +1590,7 @@ mod tests {
+                 thickness: px(2.),
+                 color: Some(red()),
+                 wavy: true,
++                offset: None,
+             }),
+         };
+         let expected_style = style_b;
+@@ -1616,6 +1623,7 @@ mod tests {
+                 thickness: px(4.),
+                 color: None,
+                 wavy: false,
++                offset: None,
+             }),
+         };
+ 
+@@ -1634,6 +1642,7 @@ mod tests {
+                 thickness: px(4.),
+                 color: None,
+                 wavy: false,
++                offset: None,
+             }),
+         };
+ 
+diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
+index 39d705b..ce14118 100644
+--- a/gpui/src/text_system/line.rs
++++ b/gpui/src/text_system/line.rs
+@@ -741,12 +741,19 @@ fn paint_line(
+                             }
+                         }
+                         if let Some(run_underline) = style_run.underline.as_ref() {
++                            // Where its style says, under the baseline the glyphs are drawn on, or
++                            // where the font's descent puts it.
++                            let below = match run_underline.offset {
++                                Some(offset) => baseline_offset.y + offset,
++                                None => underline_y_offset,
++                            };
+                             current_underline.get_or_insert((
+-                                point(glyph_origin.x, glyph_origin.y + underline_y_offset),
++                                point(glyph_origin.x, glyph_origin.y + below),
+                                 UnderlineStyle {
+                                     color: Some(run_underline.color.unwrap_or(style_run.color)),
+                                     thickness: run_underline.thickness,
+                                     wavy: run_underline.wavy,
++                                    offset: run_underline.offset,
+                                 },
+                                 style_run_start..style_run_start + style_run.len as usize,
+                             ));
+@@ -1227,6 +1234,7 @@ mod tests {
+                 thickness: px(1.),
+                 color: Some(hsla(0., 1., 0.5, 1.)),
+                 wavy: true,
++                offset: None,
+             };
+             let last_style = UnderlineStyle {
+                 color: Some(hsla(0.5, 1., 0.5, 1.)),
+@@ -1375,6 +1383,7 @@ mod tests {
+                 thickness: px(1.),
+                 color: Some(black()),
+                 wavy: true,
++                offset: None,
+             };
+             let last_style = UnderlineStyle {
+                 wavy: false,
+@@ -1454,6 +1463,7 @@ mod tests {
+                 thickness: px(1.),
+                 color: Some(black()),
+                 wavy: true,
++                offset: None,
+             };
+             for zero_advance in [false, true] {
+                 let line = underline_test_line(
+@@ -1846,6 +1856,7 @@ mod tests {
+                 thickness: px(1.),
+                 color: Some(black()),
+                 wavy: false,
++                offset: None,
+             };
+             let plain = DecorationRun {
+                 len: GLYPHS as u32 - 1,
+diff --git a/gpui/src/window.rs b/gpui/src/window.rs
+index 56a5898..254a259 100644
+--- a/gpui/src/window.rs
++++ b/gpui/src/window.rs
+@@ -11370,6 +11370,7 @@ mod tests {
+                                 thickness: px(thickness as f32 / 4.),
+                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
+                                 wavy,
++                                offset: None,
+                             };
+                             let bounds = Bounds::new(
+                                 point(snap(origin), snap(-origin)),
+@@ -11455,6 +11456,7 @@ mod tests {
+                 thickness: px(1.),
+                 color: None,
+                 wavy: true,
++                offset: None,
+             };
+             let origin = point(px(2.888_183_8), px(15.357_917));
+             let width = px(23.848_145) - origin.x;
+@@ -11497,6 +11499,7 @@ mod tests {
+                 thickness: px(2.),
+                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
+                 wavy: true,
++                offset: None,
+             };
+             let origin = point(px(-1.25), px(9.25));
+             let width = px(24.);
+@@ -11555,6 +11558,7 @@ mod tests {
+                 thickness: px(1.),
+                 color: None,
+                 wavy: true,
++                offset: None,
+             };
+             let origin = point(px(-4.), px(-1.));
+             let width = px(8.);
