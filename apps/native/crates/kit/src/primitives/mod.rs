@@ -51,7 +51,7 @@ mod resize_handle;
 mod retheme;
 mod reveal;
 pub mod ring;
-mod roving;
+pub mod roving;
 mod segmented;
 mod select;
 mod side_panel;

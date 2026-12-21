@@ -114,6 +114,8 @@ pub struct Segmented {
     id: ElementId,
     props: SegmentedProps,
     on_change: Option<OnChange>,
+    /// An option's padding on either side, where a consumer's module sets its own (`.efforts [role='radio']`).
+    inline_padding: f32,
     style: StyleRefinement,
 }
 
@@ -131,8 +133,15 @@ impl Segmented {
                 value,
             },
             on_change: None,
+            inline_padding: 9.,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// An option's padding on either side in place of its own 9 px, as a consumer's module sets it on the options.
+    pub fn option_padding(mut self, inline: f32) -> Segmented {
+        self.inline_padding = inline;
+        self
     }
 
     pub fn props(mut self, props: SegmentedProps) -> Segmented {
@@ -319,6 +328,7 @@ impl RenderOnce for Segmented {
                 sliding,
                 group: group.clone(),
                 measure: measured[index].clone(),
+                inline_padding: self.inline_padding,
             };
             match tip {
                 None => children.push(part.make(None, window, cx)),
@@ -373,6 +383,7 @@ struct Part {
     sliding: bool,
     group: Roving,
     measure: Rc<Cell<Option<Bounds<Pixels>>>>,
+    inline_padding: f32,
 }
 
 impl Part {
@@ -450,7 +461,10 @@ impl Part {
             .map(|part| match option.icon {
                 Some(icon) => part.flex_none().w(px(30.)).child(Icon::new(icon).size(14.)),
                 // `flex: 1 1 auto`: each as wide as its words, and the room left shared out evenly.
-                None => part.flex_auto().px(px(9.)).child(option.label.clone()),
+                None => part
+                    .flex_auto()
+                    .px(px(self.inline_padding))
+                    .child(option.label.clone()),
             })
             .child(DotSlot {
                 id: (id.clone(), "dot").into(),
@@ -611,7 +625,8 @@ impl RenderOnce for DotSlot {
             cx,
         );
         let Some(kind) = shown.filter(|_| openness > 0. || self.dot.is_some()) else {
-            return div().into_any_element();
+            // No dot is nothing in the option's row, as the web renders none: out of flow, so it takes no gap.
+            return div().absolute().into_any_element();
         };
         let ink = match kind {
             Dot::New => theme.t_3,
