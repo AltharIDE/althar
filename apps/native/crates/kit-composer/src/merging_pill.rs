@@ -6,8 +6,11 @@
 //!
 //! What it doesn't do as the web does:
 //!
-//! - The pill and the card reshape into each other on the web (`lib/motion/edgeMorph`); the kit's `edge_morph` is
-//!   drawn by the place that owns the edge, the Composer's, so here each shape is drawn as it stands.
+//! - The pill and the card reshape into each other through the kit's `edge_morph`, on an edge of the pill's own: the
+//!   web's edge is the composer's, so what else floats there glides too, which here it doesn't. Folding back, what only
+//!   the card has (its titles, where each stands) goes at once: only the pill has a still copy to fade from.
+//! - The web reads a piece's text size as drawn from its box over its whole-pixel height; the pill's words are given
+//!   that size here ([`PILL_WORDS`]), so they open into the card's as the web's do, and fold back a hair off them.
 //! - The tokens keep to one line, and those with no room are marked `data-cut` and wait in the card, with "…" after
 //!   the last that fits. The web reads which wrapped past the line from the page; here it is read from the frame
 //!   where all of them are laid out, once for a set of rows ([`Cut`]), so a pill that is given more room later keeps
@@ -19,7 +22,7 @@
 //!   the conversation the pill floats over (`data-floats-host`), which has no counterpart here.
 //! - Words of its own (`text`) aren't carried: a consumer that words these differently changes the words.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::HashSet, rc::Rc, time::Instant};
 
 use althar_kit::{
     control::{Pointer, focus_handle},
@@ -29,14 +32,21 @@ use althar_kit::{
         Icon, IconName,
         merge_line::{MergeLineState, merge_line_text},
     },
-    observe::Observe as _,
+    motion::{
+        MOVE,
+        edge_morph::{Edge, edge_morph},
+        reduced_motion,
+    },
+    observe::{Observe as _, ObservePart as _},
     primitives::{LiveDot, Pressable, VisuallyHidden},
 };
 use althar_words::words;
 use gpui_kit::{
-    App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AvailableSpace, Bounds, Div, Element, ElementId, Entity, FocusHandle,
+    GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
+    LayoutId, MouseButton, ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString,
+    Stateful, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _, px, size,
 };
 use serde::Deserialize;
 
@@ -50,6 +60,208 @@ const CARD_FOOT: f32 = 4.;
 const HEAD: f32 = 34.;
 /// The least its rows ever get: one, which scrolls to the others.
 const ONE_ROW: f32 = 30.;
+
+/// The pill's text size (`.pill`), and the card's (`.card`): a mark's, which meets its match by centres.
+const PILL_FONT: f32 = 11.5;
+const CARD_FONT: f32 = 12.5;
+/// The pill's words as the web reads them drawn: their size by their line's height (1.45 of it) over that height in
+/// whole pixels, as `shootEdge` has it of an inline box.
+const PILL_WORDS: f32 = PILL_FONT * (PILL_FONT * 1.45) / 17.;
+
+/// A piece of the kit's CSS engine named as the web names it, inside what moves it, so it is read where it is drawn.
+/// The card's are named and the pill's aren't: the capture knows a part by its name alone, and would read the pill's
+/// name and the card's as one that jumped.
+struct Named(Stateful<Div>, Option<&'static str>);
+
+impl Styled for Named {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl IntoElement for Named {
+    type Element = AnyElement;
+
+    fn into_element(self) -> AnyElement {
+        match self.1 {
+            Some(name) => self.0.part(name).into_any_element(),
+            None => self.0.into_any_element(),
+        }
+    }
+}
+
+/// Words or a mark both shapes have (`data-m`): it glides from where its match stood.
+fn piece(
+    el: El,
+    edge: &Edge,
+    id: &ElementId,
+    key: String,
+    center: bool,
+    font: f32,
+    part: Option<&'static str>,
+) -> El {
+    let edge = edge.clone();
+    el.on(div().id((id.clone(), key.clone())))
+        .finish(move |host| {
+            edge.piece(key, center, px(font), Named(host, part))
+                .into_any_element()
+        })
+}
+
+/// What only one shape has (`data-m-in`): it fades in once what travels has all but landed.
+fn fresh(el: El, edge: &Edge, id: &ElementId, key: String, part: &'static str) -> El {
+    let part = Some(part);
+    let edge = edge.clone();
+    el.on(div().id((id.clone(), key.clone())))
+        .finish(move |host| edge.fresh(key, Named(host, part)))
+}
+
+/// The surface (`data-m-box`): the kit's, reshaping, in the style its CSS gives it.
+fn reshaping(
+    el: El,
+    edge: &Edge,
+    id: &ElementId,
+    key: String,
+    read: Entity<Read>,
+    turned: bool,
+    named: bool,
+) -> El {
+    let edge = edge.clone();
+    el.on(div().id((id.clone(), "surface")))
+        .finish(move |mut host| {
+            let mut surface = edge.surface(key);
+            *surface.style() = host.style().clone();
+            SurfaceRead {
+                surface: surface.into_any_element(),
+                probe: None,
+                read,
+                turned,
+                named,
+            }
+            .into_any_element()
+        })
+}
+
+/// Where the surface is drawn, for the gallery's motion capture: the kit's surface paints its box between its two
+/// shapes without saying where, so the same box is worked out here, on the same timing from the same frame, and an
+/// empty part named `surface` is laid in it.
+#[derive(Default)]
+struct Read {
+    open: Option<bool>,
+    shown: Option<Bounds<Pixels>>,
+    from: Option<(Bounds<Pixels>, Instant)>,
+}
+
+struct SurfaceRead {
+    surface: AnyElement,
+    probe: Option<AnyElement>,
+    read: Entity<Read>,
+    /// The shape changed this frame.
+    turned: bool,
+    /// Whether it is read: the card's is ([`Named`]).
+    named: bool,
+}
+
+impl Element for SurfaceRead {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.surface.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let now = cx.background_executor().now();
+        let travel = !reduced_motion(cx);
+        let turned = self.turned;
+        let drawn = self.read.update(cx, |read, _| {
+            if turned {
+                read.from = read.shown.filter(|_| travel).map(|shown| (shown, now));
+            }
+            let between = read.from.and_then(|(from, since)| {
+                let elapsed = now.saturating_duration_since(since);
+                (!MOVE.done(elapsed)).then(|| {
+                    let progress = MOVE.progress(elapsed);
+                    Bounds::new(
+                        from.origin + (bounds.origin - from.origin) * progress,
+                        size(
+                            from.size.width + (bounds.size.width - from.size.width) * progress,
+                            from.size.height + (bounds.size.height - from.size.height) * progress,
+                        ),
+                    )
+                })
+            });
+            if between.is_none() {
+                read.from = None;
+            }
+            let drawn = between.unwrap_or(bounds);
+            read.shown = Some(drawn);
+            drawn
+        });
+        self.surface.prepaint(window, cx);
+        if !self.named {
+            return;
+        }
+        // Laid out in the window rather than moved there, as GPUI moves an element by whole pixels.
+        let mut probe = div()
+            .size_full()
+            .child(
+                div()
+                    .absolute()
+                    .left(drawn.origin.x)
+                    .top(drawn.origin.y)
+                    .w(drawn.size.width)
+                    .h(drawn.size.height)
+                    .part("surface"),
+            )
+            .into_any_element();
+        probe.prepaint_as_root(
+            Point::default(),
+            window.viewport_size().map(AvailableSpace::Definite),
+            window,
+            cx,
+        );
+        self.probe = Some(probe);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.surface.paint(window, cx);
+        if let Some(probe) = &mut self.probe {
+            probe.paint(window, cx);
+        }
+    }
+}
 
 /// One on its way.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -142,6 +354,9 @@ struct Cut {
     /// What the rows were when it was read.
     rows: Vec<(SharedString, MergeLineState)>,
     measured: bool,
+    /// The frames it was laid out whole before it was read: the first lays the edge out before its width is
+    /// known to what is sized by it (`40cqi`), so the second is the one read.
+    laid: u8,
     cut: Vec<bool>,
 }
 
@@ -257,21 +472,49 @@ impl RenderOnce for MergingPill {
             handed.update(cx, |handed, _| *handed = false);
             (if open { &head_focus } else { &pill_focus }).focus(window, cx);
         }
+        // Its pieces' names on the edge, its own, so two pills' never meet in a morph.
+        let own = format!("{:?}", id);
+        let edge = edge_morph(
+            (id.clone(), "edge"),
+            if open { "open" } else { "folded" },
+            window,
+            cx,
+        );
+        let read = window.use_keyed_state((id.clone(), "surface"), cx, |_, _| Read::default());
+        let turned = read.update(cx, |read, _| {
+            read.open.replace(open).is_some_and(|was| was != open)
+        });
         let named_branch = branch.clone();
         let name_words = |tag_class: &'static str| {
             let mut words = el(&STYLES, tag_class)
                 .tag("span")
-                .attr("data-m", format!("{:?}name", id))
+                .attr("data-m", format!("{own}name"))
                 .text(name);
             if let Some(branch) = &named_branch {
                 words = words.child(el(&STYLES, "mono").tag("span").text(format!(" {branch}")));
             }
-            words
+            piece(
+                words,
+                &edge,
+                &id,
+                format!("{own}name"),
+                false,
+                if open { CARD_FONT } else { PILL_WORDS },
+                open.then_some("name"),
+            )
         };
         let surface = || {
-            el(&STYLES, "surface")
-                .tag("span")
-                .attr("aria-hidden", "true")
+            reshaping(
+                el(&STYLES, "surface")
+                    .tag("span")
+                    .attr("aria-hidden", "true"),
+                &edge,
+                &id,
+                own.clone(),
+                read.clone(),
+                turned,
+                open,
+            )
         };
 
         if !open {
@@ -282,6 +525,7 @@ impl RenderOnce for MergingPill {
                 named,
                 name_words("name"),
                 surface(),
+                edge.clone(),
                 pill_id,
                 pill_focus,
                 toggle,
@@ -322,7 +566,7 @@ impl RenderOnce for MergingPill {
             .on(head_press)
             .finish(|button| button.observe().into_any_element())
             .child(name_words("name"))
-            .child(
+            .child(fresh(
                 el(&STYLES, "fold")
                     .tag("span")
                     .attr("aria-hidden", "true")
@@ -331,7 +575,11 @@ impl RenderOnce for MergingPill {
                             .tag("svg")
                             .styling(Icon::new(IconName::ChevronD).size(12.)),
                     ),
-            );
+                &edge,
+                &id,
+                format!("{own}fold"),
+                "fold",
+            ));
 
         let on_url = self.on_open_url.clone();
         let items = rows.iter().map(|row| {
@@ -342,27 +590,59 @@ impl RenderOnce for MergingPill {
             };
             let drawn = |link: bool| {
                 let mut parts = vec![
-                    el(&STYLES, "rowMark")
-                        .tag("span")
-                        .child(mark(row, &id, "row")),
-                    el(&STYLES, "rowName").tag("span").child(
+                    piece(
+                        el(&STYLES, "rowMark")
+                            .tag("span")
+                            .child(mark(row, &id, "row")),
+                        &edge,
+                        &id,
+                        format!("{own}mark-{}", row.key),
+                        true,
+                        CARD_FONT,
+                        Some("rowMark"),
+                    ),
+                    el(&STYLES, "rowName").tag("span").child(piece(
                         El::new()
                             .class(&STYLES, "number")
                             .when(row.url.is_none(), |e| e.class(&STYLES, "unnumbered"))
                             .tag("span")
                             .text(row.label.clone()),
-                    ),
+                        &edge,
+                        &id,
+                        format!("{own}label-{}", row.key),
+                        false,
+                        CARD_FONT,
+                        Some("number"),
+                    )),
                 ];
                 if !row.title.is_empty() {
                     let name = parts.remove(1);
                     parts.insert(
                         1,
-                        name.child(el(&STYLES, "title").tag("span").text(row.title.clone())),
+                        name.child(fresh(
+                            el(&STYLES, "title").tag("span").text(row.title.clone()),
+                            &edge,
+                            &id,
+                            format!("{own}title-{}", row.key),
+                            "title",
+                        )),
                     );
                 }
-                parts.push(el(&STYLES, "state").tag("span").text(row.said()));
+                parts.push(fresh(
+                    el(&STYLES, "state").tag("span").text(row.said()),
+                    &edge,
+                    &id,
+                    format!("{own}state-{}", row.key),
+                    "state",
+                ));
                 if let Some(note) = note.as_ref().filter(|note| !note.is_empty()) {
-                    parts.push(el(&STYLES, "note").tag("span").text(sentence(note)));
+                    parts.push(fresh(
+                        el(&STYLES, "note").tag("span").text(sentence(note)),
+                        &edge,
+                        &id,
+                        format!("{own}note-{}", row.key),
+                        "note",
+                    ));
                 }
                 let _ = link;
                 parts
@@ -482,7 +762,7 @@ impl RenderOnce for MergingPill {
             .child(head)
             .child(list)
             .element(measure);
-        card.into_any_element()
+        edge.scope(card).into_any_element()
     }
 }
 
@@ -508,11 +788,12 @@ impl MergingPill {
     fn pill(
         self,
         rows: Vec<MergingRow>,
-        _branch: Option<SharedString>,
+        branch: Option<SharedString>,
         leaving: bool,
         named: String,
         name: El,
         surface: El,
+        edge: Edge,
         pill_id: ElementId,
         focus: FocusHandle,
         toggle: OnOpenChange,
@@ -521,6 +802,7 @@ impl MergingPill {
     ) -> gpui_kit::AnyElement {
         let t = &words().kit.composer.merging_pill;
         let id = self.id.clone();
+        let own = format!("{:?}", id);
         let parts: Vec<String> = rows
             .iter()
             .map(|row| t.row(&row.label, &row.said()))
@@ -546,6 +828,7 @@ impl MergingPill {
                 *cut = Cut {
                     rows: keys,
                     measured: false,
+                    laid: 0,
                     cut: vec![false; rows.len()],
                 }
             });
@@ -569,6 +852,7 @@ impl MergingPill {
                 .top_0()
                 .left_0()
                 .size_full();
+                let cut_now = now.cut.get(at).copied().unwrap_or(false);
                 let mut token = El::new().class(&STYLES, "token");
                 if let Some(tone) = row.tone() {
                     token = token.class(&STYLES, tone);
@@ -589,12 +873,39 @@ impl MergingPill {
                             format!("{} {}", row.label, row.title)
                         },
                     )
-                    .child(
-                        el(&STYLES, "mark")
+                    .child({
+                        let mark = el(&STYLES, "mark")
                             .tag("span")
-                            .child(mark(row, &id, "pill")),
-                    )
-                    .child(el(&STYLES, "label").tag("span").text(row.label.clone()))
+                            .child(mark(row, &id, "pill"));
+                        // One with no room isn't shown: it has nowhere to glide from.
+                        match cut_now {
+                            true => mark,
+                            false => piece(
+                                mark,
+                                &edge,
+                                &id,
+                                format!("{own}mark-{}", row.key),
+                                true,
+                                PILL_FONT,
+                                None,
+                            ),
+                        }
+                    })
+                    .child({
+                        let label = el(&STYLES, "label").tag("span").text(row.label.clone());
+                        match cut_now {
+                            true => label,
+                            false => piece(
+                                label,
+                                &edge,
+                                &id,
+                                format!("{own}label-{}", row.key),
+                                false,
+                                PILL_WORDS,
+                                None,
+                            ),
+                        }
+                    })
                     .element(measure)
             }))
             .element({
@@ -606,6 +917,11 @@ impl MergingPill {
                         }
                         let tops = tops.borrow();
                         if tops.iter().filter(|top| top.is_some()).count() < count {
+                            return;
+                        }
+                        if cut.read(cx).laid == 0 {
+                            cut.update(cx, |cut, _| cut.laid = 1);
+                            window.refresh();
                             return;
                         }
                         let first = tops[0].unwrap_or(0.);
@@ -625,7 +941,7 @@ impl MergingPill {
                 .size(px(0.))
             });
 
-        el(&STYLES, "pill")
+        let pill = el(&STYLES, "pill")
             .when(leaving, |e| e.class(&STYLES, "going"))
             .tag("button")
             .attr("type", "button")
@@ -642,9 +958,89 @@ impl MergingPill {
                     .tag("span")
                     .attr("aria-hidden", "true")
                     .text("…"),
-            )
-            .into_any_element()
+            );
+        // Once it opens, a still copy of it fades where it was, what moved on into the card hidden in it.
+        let still = {
+            let (id, cut, branch) = (id.clone(), now.cut.clone(), branch.clone());
+            move |here: &HashSet<SharedString>, _: &mut Window, _: &mut App| {
+                still_pill(&id, &rows, &cut, branch.as_ref(), leaving, here)
+            }
+        };
+        edge.scope(edge.ghost(still, pill)).into_any_element()
     }
+}
+
+/// The folded pill as it stood, still: nothing of it takes a press, and what is `here` on the edge yet is hidden.
+fn still_pill(
+    id: &ElementId,
+    rows: &[MergingRow],
+    cut: &[bool],
+    branch: Option<&SharedString>,
+    leaving: bool,
+    here: &HashSet<SharedString>,
+) -> AnyElement {
+    let t = &words().kit.composer.merging_pill;
+    let own = format!("{:?}", id);
+    let hidden = |el: El, key: String| match here.contains(key.as_str()) {
+        true => el.style("visibility", "hidden"),
+        false => el,
+    };
+    let mut name =
+        el(&STYLES, "name")
+            .tag("span")
+            .text(if branch.is_none() { t.merging } else { t.into });
+    if let Some(branch) = branch {
+        name = name.child(el(&STYLES, "mono").tag("span").text(format!(" {branch}")));
+    }
+    let cutting = cut.iter().any(|cut| *cut);
+    let tokens = el(&STYLES, "tokens")
+        .tag("span")
+        .when(cutting, |e| e.attr("data-cutting", ""))
+        .children(rows.iter().enumerate().map(|(at, row)| {
+            let mut token = El::new().class(&STYLES, "token");
+            if let Some(tone) = row.tone() {
+                token = token.class(&STYLES, tone);
+            }
+            if row.later() {
+                token = token.class(&STYLES, "later");
+            }
+            token
+                .tag("span")
+                .when(cut.get(at).copied().unwrap_or(false), |e| {
+                    e.attr("data-cut", "")
+                })
+                .child(hidden(
+                    el(&STYLES, "mark")
+                        .tag("span")
+                        .child(mark(row, id, "still")),
+                    format!("{own}mark-{}", row.key),
+                ))
+                .child(hidden(
+                    el(&STYLES, "label").tag("span").text(row.label.clone()),
+                    format!("{own}label-{}", row.key),
+                ))
+        }));
+    el(&STYLES, "pill")
+        .when(leaving, |e| e.class(&STYLES, "going"))
+        .tag("button")
+        .attr("type", "button")
+        .on(div().id((id.clone(), "still")))
+        .finish(|button| button.part("pill").into_any_element())
+        .child(hidden(
+            el(&STYLES, "surface")
+                .tag("span")
+                .attr("aria-hidden", "true"),
+            own.clone(),
+        ))
+        .child(hidden(name, format!("{own}name")))
+        .child(tokens)
+        .child(
+            el(&STYLES, "more")
+                .tag("span")
+                .attr("aria-hidden", "true")
+                .text("…"),
+        )
+        .into_any_element()
 }
 
 /// Why one came back, for the composer's notice line while its pill is folded: the first sent back or in conflict, or
@@ -690,7 +1086,7 @@ mod tests {
 
     use std::cell::{Cell, RefCell};
 
-    use gpui_kit::{ParentElement as _, accesskit::Role};
+    use gpui_kit::accesskit::Role;
 
     use super::*;
     use crate::harness::{app, classed, click, frame, keys, lines, open, with_role, words_of};
