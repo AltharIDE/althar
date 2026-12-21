@@ -3,8 +3,8 @@
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement, IntoElement, OverflowWrap, ParentElement,
-    Refineable, RenderOnce, Role, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -13,6 +13,7 @@ use crate::{
     aria::{Aria, AriaExt, Live},
     foundations::{Icon, IconName},
     observe::Observe,
+    text::inline::{Inline, TextWrap},
     theme::colour,
 };
 
@@ -43,8 +44,9 @@ pub struct ProblemProps {
 /// its shape as well as its colour, and what fixes it beside them. Announced as it appears (`role="alert"`, which is
 /// assertive).
 ///
-/// CSS's `text-wrap: pretty` has no counterpart in GPUI: its lines break where they fill. A long path breaks anywhere
-/// rather than running past the edge (`overflow-wrap: anywhere`).
+/// Its words given as words are set in lines broken as `.problem`'s `text-wrap: pretty` breaks them, through the
+/// kit's inline layout ([`ProblemWords`]); an element given in their place breaks its own. A long path breaks
+/// anywhere rather than running past the edge (`overflow-wrap: anywhere`).
 #[derive(IntoElement)]
 pub struct Problem {
     id: ElementId,
@@ -55,12 +57,68 @@ pub struct Problem {
     style: StyleRefinement,
 }
 
+/// What a problem says: plain words, which it sets itself, or an element the caller made of them.
+pub trait ProblemWords {
+    fn into_words(self) -> AnyElement;
+}
+
+/// Words: one run of lines, broken as `text-wrap: pretty` breaks them, where GPUI's own text breaks a line where
+/// it fills.
+fn pretty(words: SharedString) -> AnyElement {
+    Inline::new()
+        .text_wrap(TextWrap::Pretty)
+        .text(words)
+        .into_any_element()
+}
+
+impl ProblemWords for SharedString {
+    fn into_words(self) -> AnyElement {
+        pretty(self)
+    }
+}
+
+impl ProblemWords for String {
+    fn into_words(self) -> AnyElement {
+        pretty(self.into())
+    }
+}
+
+impl ProblemWords for &'static str {
+    fn into_words(self) -> AnyElement {
+        pretty(self.into())
+    }
+}
+
+impl ProblemWords for AnyElement {
+    fn into_words(self) -> AnyElement {
+        self
+    }
+}
+
+impl ProblemWords for gpui_kit::Div {
+    fn into_words(self) -> AnyElement {
+        self.into_any_element()
+    }
+}
+
+impl ProblemWords for crate::css::El {
+    fn into_words(self) -> AnyElement {
+        self.into_any_element()
+    }
+}
+
+impl ProblemWords for Inline {
+    fn into_words(self) -> AnyElement {
+        self.into_any_element()
+    }
+}
+
 impl Problem {
     /// What went wrong, in plain words: "Claude Code is signed out.", not "Authentication required".
-    pub fn new(id: impl Into<ElementId>, words: impl IntoElement) -> Problem {
+    pub fn new(id: impl Into<ElementId>, words: impl ProblemWords) -> Problem {
         Problem {
             id: id.into(),
-            words: words.into_any_element(),
+            words: words.into_words(),
             action: None,
             props: ProblemProps::default(),
             style: StyleRefinement::default(),
@@ -169,5 +227,50 @@ impl RenderOnce for Problem {
                 ..Aria::default()
             })
             .observe()
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use gpui_kit::{AvailableSpace, point, size};
+
+    use super::*;
+    use crate::{primitives::harness::app, text::Typed as _};
+
+    /// Its words are broken as `text-wrap: pretty` breaks them: where first-fit would leave "again." alone on the
+    /// last line, the word before comes down to it, as Chromium sets KeptRow's failure. At no width is the last
+    /// word left alone.
+    #[test]
+    fn its_words_break_as_pretty_breaks_them() {
+        let mut app = app();
+        let mut wrapped = 0;
+        for width in (240..440).step_by(4) {
+            let cx = app.add_empty_window();
+            cx.simulate_scale_factor_change(1.);
+            cx.update(|window, _| window.keep_painted_text(true));
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    div().root_type(&theme).w(px(width as f32)).child(
+                        Problem::new(
+                            "failed",
+                            "Althar couldn’t stop what the task left running. Try Done again.",
+                        )
+                        .size(ProblemSize::Small),
+                    )
+                },
+            );
+            // The problem is observed, and takes the lines painted inside it.
+            let lines = cx.update(|window, _| crate::observe::painted_text(window));
+            let words: Vec<&str> = lines.iter().map(|line| line.text.as_ref()).collect();
+            wrapped += usize::from(words.len() == 2);
+            assert_ne!(words.last(), Some(&"again."), "{width}: {words:?}");
+        }
+        assert!(
+            wrapped > 10,
+            "it wrapped onto two lines at {wrapped} widths"
+        );
     }
 }
