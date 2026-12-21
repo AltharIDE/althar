@@ -7,14 +7,17 @@
 
 use std::rc::Rc;
 
+use althar_kit::css::Module;
 use althar_kit::primitives::{Button, ButtonVariant, Dialog, Field, FieldError, Problem};
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
+    App, ElementId, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window,
 };
 use serde::Deserialize;
 
-use crate::sheet::{Then, bulleted};
+use crate::sheet::{self, Then, bulleted};
+
+static STYLES: Module = Module::new("chrome/AttachPullRequest/AttachPullRequest.module.css");
 
 /// `width={460}`.
 const WIDTH: f32 = 460.;
@@ -143,31 +146,23 @@ impl RenderOnce for AttachPullRequest {
                     })
                     .into_any_element()
             };
-            let mut items = vec![
-                div()
-                    .child(t.start_from(&start.name, &start.source))
-                    .into_any_element(),
-            ];
+            let mut items = vec![SharedString::from(t.start_from(&start.name, &start.source))];
             if start.own > 0 {
-                items.push(div().child(t.keeps(start.own.into())).into_any_element());
+                items.push(t.keeps(start.own.into()).into());
             }
             let mut dialog = Dialog::new(id.clone(), t.start_title(&start.name), close)
                 .description(t.start_description(&start.name))
                 .holding(props.busy)
                 .width(WIDTH)
                 .actions([cancel, attach])
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(14.))
-                        .child(bulleted((id.clone(), "list"), items, true, cx))
-                        .children(
-                            props
-                                .error
-                                .map(|error| Problem::new((id.clone(), "error"), error)),
-                        ),
-                );
+                .child({
+                    let body =
+                        sheet::body(&STYLES).child(bulleted(&STYLES, (id.clone(), "list"), items));
+                    match props.error {
+                        Some(error) => body.element(Problem::new((id.clone(), "error"), error)),
+                        None => body,
+                    }
+                });
             if let Some(back) = self.on_back {
                 dialog = dialog.on_back(move |window, cx| back(window, cx));
             }

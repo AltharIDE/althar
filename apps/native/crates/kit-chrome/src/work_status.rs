@@ -658,6 +658,32 @@ mod tests {
         assert_eq!(harness::texts(cx), ["Nothing here needs you"]);
     }
 
+    /// Rings the dot of what needs you only where asked, and never the running one: the ring is `.ping::after`,
+    /// the dot's part that loops.
+    #[test]
+    fn rings_the_dot_of_what_needs_you_only_where_asked() {
+        let rings = |ring: bool| {
+            let mut app = harness::app();
+            let cx = harness::open(
+                &mut app,
+                shown(
+                    WorkStatusProps {
+                        ring,
+                        ..props(3, 1)
+                    },
+                    Some(Rc::new(Cell::new(0))),
+                    Vec::new(),
+                ),
+            );
+            cx.update(|window, _| althar_kit::observe::parts(window))
+                .into_iter()
+                .filter(|part| part.name == "dot::after")
+                .count()
+        };
+        assert_eq!(rings(false), 0);
+        assert_eq!(rings(true), 1);
+    }
+
     /// With none to list it opens the first without a preview.
     #[test]
     fn opens_the_first_without_a_preview() {
