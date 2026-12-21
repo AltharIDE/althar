@@ -2,22 +2,28 @@
 //! workspace first, then every other with how it stands, Reconnect where the window's connection dropped, and Connect a
 //! workspace and Manage workspaces under them.
 //!
-//! Stood in for until they're ported: the chrome's `ChromeButton` that opens it (a quiet kit button with the
-//! workspace's name), the violet dot before what waits on the person (the number alone), opening one apart, and the
-//! workers' and phones' items.
+//! The chip that opens it is the renderer's own leading chip, by its `Workspaces.module.css`: the workspace's glyph,
+//! name and how its connection stands. Stood in for until they're ported: the chip's spinner while a workspace opens in
+//! its place and its dot where another needs the person, the violet dot before what waits on the person (the number
+//! alone), opening one apart, and the workers' and phones' items.
 
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspacesOverview};
+use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName};
-use althar_kit::primitives::{
-    Align, Button, ButtonSize, ButtonVariant, Menu, MenuGroup, MenuItem, MenuSeparator,
-};
+use althar_kit::primitives::{Align, Menu, MenuGroup, MenuItem, MenuSeparator};
 use althar_words::words;
-use gpui_kit::{App, ParentElement, Window};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, InteractiveElement as _, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement as _, Window, div,
+};
 
 use super::manage::{opened_ago, where_of};
 use super::menu::{AHome, Standing, goes_elsewhere, others_of, standing_of};
+
+static STYLES: Module = Module::new("renderer/features/workspaces/Workspaces.module.css");
 
 /// What a press in it does.
 pub type Then = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -60,11 +66,39 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> Menu {
         .remote
         .as_ref()
         .map_or(this, |remote| remote.name.as_str());
-    let state = given.dropped.is_some().then_some("disconnected");
-    let chip = Button::new("workspaces-chip", name.to_owned())
-        .size(ButtonSize::Small)
-        .variant(ButtonVariant::Quiet)
-        .aria_label(text.chip(name, state, text.label));
+    // How its connection stands, after its name, for a screen reader.
+    let state = given.remote.as_ref().map(|remote| match &remote.reach {
+        _ if given.dropped.is_some() => "disconnected",
+        Reach::Wsl { .. } => "wsl",
+        Reach::Ssh { .. } => "ssh",
+        Reach::Https { .. } => "connected",
+    });
+    let down = given.dropped.is_some();
+    let glyph = match &given.remote {
+        _ if down => IconName::Unlinked,
+        None => IconName::Computer,
+        Some(remote) => glyph_of(remote),
+    };
+    let chip = el(&STYLES, "chip leading")
+        .tag("button")
+        .on(div()
+            .id("workspaces-chip")
+            .role(Role::Button)
+            .aria_label(text.chip(name, state, text.label)))
+        .id("workspaces-chip")
+        .observed()
+        .when(down, |chip| chip.attr("data-down", "true"))
+        .child(El::new().tag("svg").styling(Icon::new(glyph).size(15.)))
+        .child(el(&STYLES, "chipName").tag("span").text(name.to_owned()))
+        .when(down, |chip| {
+            chip.child(el(&STYLES, "chipDown").tag("span").text(text.disconnected))
+        })
+        .child(
+            el(&STYLES, "chev")
+                .tag("svg")
+                .styling(Icon::new(IconName::ChevronD).size(12.)),
+        )
+        .into_any_element();
     let saved = overview
         .map(|overview| overview.workspaces.clone())
         .unwrap_or_default();
