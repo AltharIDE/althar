@@ -116,6 +116,7 @@ pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
+pub use provide::{Provide, provided};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
 pub use select::{Select, SelectOption, SelectProps, SelectVariant};
