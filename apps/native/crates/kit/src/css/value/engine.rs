@@ -11,7 +11,7 @@ use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 use super::{
     Css, Len, Reading, Term, colour_of, expand,
     layout::{auto_tracks, grid_tracks},
-    length, number, terms, tracks,
+    length, number, sides, terms, tracks,
 };
 
 /// One property's `transition`.
@@ -42,12 +42,15 @@ pub struct Animation {
     pub paused: bool,
 }
 
-/// A `transform`, as far as the kit's motion draws one: moved, and scaled the same both ways about its origin.
+/// A `transform`, as far as the kit's motion draws one: moved, scaled the same both ways and turned by quarters
+/// about its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub x: Len,
     pub y: Len,
     pub scale: f32,
+    /// `rotate()`, in quarter turns clockwise: -1 for `-90deg`.
+    pub turns: i8,
 }
 
 impl Transform {
@@ -55,7 +58,20 @@ impl Transform {
         x: Len::Px(0.),
         y: Len::Px(0.),
         scale: 1.,
+        turns: 0,
     };
+}
+
+/// An angle that is a whole number of quarter turns short of a full one (`90deg`, `-90deg`, `180deg`, `270deg`,
+/// `0.5turn`), as quarters clockwise: what a turn at paint time draws. Any other angle isn't read.
+fn quarters(term: &Term) -> Option<i8> {
+    let quarters = match term {
+        Term::Number(zero) if *zero == 0. => 0.,
+        Term::Dimension(degrees, unit) if unit == "deg" => degrees / 90.,
+        Term::Dimension(turns, unit) if unit == "turn" => turns * 4.,
+        _ => return None,
+    };
+    (quarters.fract() == 0. && quarters.abs() < 4.).then_some(quarters as i8)
 }
 
 /// `vertical-align`: a keyword, or how far above the baseline (a share is of the line's height).
@@ -110,6 +126,11 @@ pub struct Extra {
     /// `animation-play-state` set on its own, over every animation's: whether they are paused.
     pub animation_paused: Option<bool>,
     pub transform: Option<Transform>,
+    /// `rotate`, the property, in quarter turns clockwise.
+    pub rotate: Option<i8>,
+    /// `clip-path: inset()`: how far in from its top, right, bottom and left what it paints is cut, a share being
+    /// of its box; `Some(None)` for `none`.
+    pub clip: Option<Option<[Len; 4]>>,
     /// `translate`, the property.
     pub translate: Option<(Len, Len)>,
     /// `transform-origin`, each a share of the box (0.5 its middle).
@@ -343,6 +364,10 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
             ("scale", 2) if number(&args[0]) == number(&args[1]) => {
                 found.scale *= number(&args[0])?
             }
+            // A move written after a turn is along the turned axes, which isn't read.
+            ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0 => {
+                return None;
+            }
             ("translate" | "translatex", 1) => found.x = add(found.x, len(0)?)?,
             ("translatey", 1) => found.y = add(found.y, len(0)?)?,
             ("translate" | "translate3d", 2 | 3) => {
@@ -350,6 +375,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.y = add(found.y, len(1)?)?;
             }
             ("translatez", 1) => {}
+            ("rotate" | "rotatez", 1) => found.turns = (found.turns + quarters(&args[0])?) % 4,
             _ => return None,
         }
     }
@@ -597,6 +623,32 @@ impl Css {
                 },
             ),
             "transform" => set(&mut extra.transform, transform(terms, reading)),
+            "rotate" => set(
+                &mut extra.rotate,
+                match ident {
+                    Some("none") => Some(0),
+                    _ => one.and_then(quarters),
+                },
+            ),
+            // `inset()` of lengths and shares of the box, with square corners; `round`, and any other shape, isn't
+            // read.
+            "clip-path" => set(
+                &mut extra.clip,
+                match terms {
+                    [Term::Ident(none)] if none == "none" => Some(None),
+                    [Term::Function(inset, inner)] if inset == "inset" => {
+                        expand(self::terms(inner), reading, 0)
+                            .and_then(|terms| sides(&terms, reading))
+                            .filter(|sides| {
+                                sides.iter().all(|side| {
+                                    matches!(side, Len::Px(_) | Len::Em(_) | Len::Percent(_))
+                                })
+                            })
+                            .map(Some)
+                    }
+                    _ => None,
+                },
+            ),
             "translate" => {
                 let lens: Option<Vec<Len>> =
                     terms.iter().map(|term| length(term, reading)).collect();

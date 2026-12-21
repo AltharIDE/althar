@@ -182,6 +182,15 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    is the window manager's drawing of the non-client area (`DWMWA_NCRENDERING_POLICY`), off or left to the window's
    style. The kit's `tests/panel.rs` asks the system on a real desktop: the window under a point, the screen's pixel
    after the window changed colour, and the window manager's own attribute.
+30. **A line kept for a test says how it was turned** (`gpui`, `test-support` only). A line painted under patch 16's
+   quarter turn is kept with its box turned, and nothing said so: what read its baseline, ascent and descent took
+   them down from the box's top, as on a line set across, and a rail's name down the board was read 16 px tall and
+   as wide as its line. `PaintedText::turns` is the quarter turns clockwise it was painted under, so the gallery
+   reads a vertical line's glyphs leftwards from its box's right.
+31. **A line kept for a test is boxed in LayoutUnits** (`gpui`, `test-support` only). The kept line's box ran from
+   its first glyph's start to its last's end as floats, so words that are a whole row were a hair narrower than
+   layout has them and than Chromium's range box: its left is rounded down to a 64th of a device pixel and its
+   right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
 
 ### What the patches don't do yet
 

@@ -1277,6 +1277,13 @@ impl Core {
         stretch.line.x_for_index(at - stretch.range.start)
     }
 
+    /// A text's width as layout takes it: its glyphs' advances rounded up to a LayoutUnit, a 64th of a device
+    /// pixel (`ShapeResult::SnappedWidth`, `LayoutUnit::FromFloatCeil`), less the hair a sum of floats is over.
+    fn snapped(&self, width: Pixels) -> Pixels {
+        let units = f32::from(width) * self.scale * 64.;
+        px((units - 1. / 64.).ceil() / 64. / self.scale)
+    }
+
     fn next_tab(&self, x: Pixels, style: usize) -> Pixels {
         let stop = self.styles[style].space * self.tab_size;
         if stop <= px(0.) {
@@ -1790,8 +1797,9 @@ impl Core {
     /// Breaks the context into lines no wider than `wrap`, as its `text-wrap` asks, and places what each holds; a
     /// line clamp keeps the first few, and an ellipsis cuts short a line that overflows.
     fn lay_out(&self, wrap: Option<Pixels>, window: &Window) -> Laid {
-        // As GPUI's text allows: the width comes back from layout through the device's pixels, a hair short.
-        let slack = px(1. / 2048. / self.scale);
+        // A line fits where it is up to a LayoutUnit, a 64th of a device pixel, over its room, as Chromium's
+        // line breaker has it (`LineBreaker::AvailableWidthToFit` adds an epsilon to the width it has).
+        let slack = px(1. / 64. / self.scale);
         let cloned = self.cloned_edges();
         let room = |line: usize| wrap.map(|wrap| self.room(line, wrap) + slack);
         let mut breaks = self.greedy(&room, &cloned, usize::MAX);
@@ -1969,24 +1977,66 @@ impl Core {
             } else {
                 self.shape_words(words.first, words.range.clone(), window)
             };
+            // Each text is an item of its own to Chromium, though it shapes them together (a text node of the web
+            // kit's, or a span's words): as wide as its glyphs' advances rounded up to a LayoutUnit
+            // (`ShapeResult::SnappedWidth`), and the next begins where it ends.
+            let parts: Vec<(usize, Range<usize>)> = (self.pieces[words.first..].iter())
+                .enumerate()
+                .take_while(|(_, piece)| piece.at < words.range.end)
+                .filter(|(_, piece)| piece.kind == Kind::Text)
+                .map(|(index, piece)| {
+                    let part = piece.at.max(words.range.start)..piece.end.min(words.range.end);
+                    (words.first + index, part)
+                })
+                .filter(|(_, part)| part.start < part.end)
+                .collect();
+            let mut starts_at: Vec<(usize, Pixels)> = Vec::with_capacity(parts.len() + 1);
+            let mut at_x = words.x;
+            if parts.len() == 1 {
+                let width = self.snapped(shaped.width);
+                starts_at.push((words.range.start, at_x));
+                line.frags.push(Frag {
+                    x: at_x,
+                    top: px(0.),
+                    width,
+                    part: Part::Text {
+                        line: shaped,
+                        style: first.style,
+                        range: words.range.clone(),
+                    },
+                });
+                at_x += width;
+            } else {
+                let mut cursor = shaped.cursor();
+                for (piece, part) in parts {
+                    let own = cursor.take_until(part.end - words.range.start);
+                    let width = self.snapped(own.width);
+                    starts_at.push((part.start, at_x));
+                    line.frags.push(Frag {
+                        x: at_x,
+                        top: px(0.),
+                        width,
+                        part: Part::Text {
+                            line: own,
+                            style: self.pieces[piece].style,
+                            range: part,
+                        },
+                    });
+                    at_x += width;
+                }
+            }
+            starts_at.push((words.range.end, at_x));
+            // A span's edge among the words is where the text after it begins.
             for (held, starts, at) in words.edges {
-                let edge = words.x + shaped.x_for_index(at - words.range.start);
+                let edge = (starts_at.iter().rev())
+                    .find(|(offset, _)| *offset <= at)
+                    .map_or(words.x, |(_, x)| *x);
                 match starts {
                     true => line.boxes[held].x.start = edge,
                     false => line.boxes[held].x.end = edge,
                 }
             }
-            *x = words.x + shaped.width;
-            line.frags.push(Frag {
-                x: words.x,
-                top: px(0.),
-                width: shaped.width,
-                part: Part::Text {
-                    line: shaped,
-                    style: first.style,
-                    range: words.range,
-                },
-            });
+            *x = at_x;
         };
         for index in from.piece..self.pieces.len().min(to.piece + 1) {
             let piece = &self.pieces[index];
@@ -2098,7 +2148,7 @@ impl Core {
                     };
                     match printed {
                         0 => px(0.),
-                        printed => frag.x + line.x_for_index(printed),
+                        printed => frag.x + self.snapped(line.x_for_index(printed)),
                     }
                 }
                 Part::Atom(_) => frag.x + frag.width,
@@ -2423,18 +2473,21 @@ impl Element for Inline {
                 element.prepaint_at(origin, window, cx);
             });
         }
-        // Each span's host over its box on the first line it reaches.
+        // Each span's host over its boxes on every line it reaches, as a browser boxes a link that wraps: from
+        // its first line's top to its last's bottom, as wide as the widest reach of its lines.
         let boxes: Vec<Option<Bounds<Pixels>>> = {
             let core = self.layout.0.borrow();
             let laid = core.as_ref().and_then(|core| Some((core, core.drawn()?)));
             (self.hosts.iter())
                 .map(|(span, ..)| {
                     let (core, laid) = laid?;
-                    (laid.lines.iter()).find_map(|line| {
-                        (line.boxes.iter())
-                            .find(|held| held.span == *span)
-                            .map(|held| core.box_bounds(line, held))
-                    })
+                    (laid.lines.iter())
+                        .flat_map(|line| {
+                            (line.boxes.iter())
+                                .filter(|held| held.span == *span)
+                                .map(move |held| core.box_bounds(line, held))
+                        })
+                        .reduce(|all, one| all.union(&one))
                 })
                 .collect()
         };
@@ -3266,10 +3319,15 @@ mod tests {
                 cx.update(|window, _| {
                     let mut core = layout.0.borrow_mut();
                     let laid = core.as_mut().unwrap().at_width(wrap, window);
-                    (laid.size.width, laid.lines.len())
+                    // Its first line's advance as it was shaped, which layout rounds up to a layout unit.
+                    let advance = match &laid.lines[0].frags[0].part {
+                        Part::Text { line, .. } => line.width,
+                        Part::Atom(_) => unreachable!("the line is words"),
+                    };
+                    (advance, laid.lines.len())
                 })
             };
-        // A first line whose width falls short of a layout unit by less than half of one.
+        // A first line whose advance falls short of a layout unit by less than half of one.
         let (wrap, words) = [
             "Read", "Run", "Ask", "Open", "Keep", "Send", "Make", "Plan", "Take", "Look",
         ]
@@ -3410,6 +3468,106 @@ mod tests {
             (width - 113.78).abs() < 0.2,
             "{width}px wide, Chromium's 113.78 ({found})"
         );
+    }
+
+    /// Each text is an item of its own to Chromium, as wide as its own advance rounded up to a 64th of a pixel, and
+    /// the next begins where it ends: "+" and "48" side by side (the two text nodes React makes of `+{count}`) are a
+    /// 64th wider than "+48" in one, though they are shaped, and kerned, together. The widths are Chromium's, of
+    /// two text nodes and of one in the kit's fonts with the root's letter-spacing; the line painted is as wide.
+    #[test]
+    fn each_text_is_as_wide_as_its_own_advance_rounded_up() {
+        let cases: [(Family, f32, &[&str], f32, f32); 4] = [
+            (Family::Mono, 11., &["+", "48"], 19.625, 19.609375),
+            (Family::Mono, 11., &["\u{2212}", "9"], 13.09375, 13.078125),
+            (
+                Family::Sans,
+                11.5,
+                &["\u{b7} ", "localhost:5173"],
+                82.890625,
+                82.875,
+            ),
+            (
+                Family::Sans,
+                13.,
+                &["All ", "3", " checks passed"],
+                121.8125,
+                121.796875,
+            ),
+        ];
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        for (family, font_size, parts, apart, whole) in cases {
+            let split =
+                (parts.iter()).fold(Inline::new(), |inline, part| inline.text(part.to_string()));
+            let joined = Inline::new().text(parts.concat());
+            let layouts = [split.layout(), joined.layout()];
+            let mut rows = Some([split, joined]);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    // The root's letter-spacing is of its own size, and inherited as that length.
+                    div().root_type(&theme).child(
+                        div()
+                            .family(family)
+                            .text_size(px(font_size))
+                            .w(px(400.))
+                            .children(rows.take().unwrap()),
+                    )
+                },
+            );
+            let painted = cx.update(|window, _| window.take_painted_text());
+            for (index, wanted) in [apart, whole].into_iter().enumerate() {
+                let laid: f32 = layouts[index].lines()[0].0.size.width.into();
+                let drawn: f32 = painted[index].bounds.size.width.into();
+                assert_eq!(
+                    (laid, drawn),
+                    (wanted, wanted),
+                    "{parts:?}, {} text(s), laid out and painted",
+                    [parts.len(), 1][index]
+                );
+            }
+        }
+    }
+
+    /// `white-space: pre` keeps the spaces that end a line, before a newline and at the paragraph's end alike: they
+    /// are as wide as letters, and the block is as wide as they make its lines. The widths are Chromium's, of a flex
+    /// item in the root's type.
+    #[test]
+    fn pre_keeps_the_spaces_that_end_its_lines() {
+        let cases: [(&str, &[f32]); 4] = [
+            ("Hello   ", &[41.78125]),
+            ("Hello   \nab", &[41.78125, 15.140625]),
+            ("Hello   \nab  ", &[41.78125, 22.3125]),
+            ("a\n   ", &[7.25, 10.78125]),
+        ];
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        for (words, wanted) in cases {
+            let inline = Inline::new().white_space(WhiteSpace::Pre).text(words);
+            let layout = inline.layout();
+            let mut inline = Some(inline);
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                |_, cx| {
+                    let theme = *cx.theme();
+                    div()
+                        .root_type(&theme)
+                        .flex()
+                        .w(px(300.))
+                        .child(inline.take().unwrap())
+                },
+            );
+            let widths: Vec<f32> = (layout.lines().iter())
+                .map(|(bounds, _)| bounds.size.width.into())
+                .collect();
+            assert_eq!(widths, wanted, "{words:?}");
+        }
     }
 
     /// Plain text breaks where Chromium breaks it: never after a slash, after a hyphen between letters, and the
