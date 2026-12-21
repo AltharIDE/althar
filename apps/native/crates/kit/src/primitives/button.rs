@@ -25,9 +25,6 @@ use crate::{
 
 static STYLES: Module = Module::new("primitives/Button/Button.module.css");
 
-/// `.button:disabled { opacity: 0.45 }`, for the presses that aren't drawn from their modules yet.
-pub(crate) const DISABLED_OPACITY: f32 = 0.45;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ButtonVariant {
