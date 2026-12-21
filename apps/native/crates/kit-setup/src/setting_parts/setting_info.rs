@@ -67,6 +67,7 @@ impl RenderOnce for SettingInfo {
         let card = match self.card {
             Said::Words(words) => words.into_any_element(),
             Said::Element(element) => element,
+            line @ Said::Line(_) => line.into(althar_kit::css::El::new()).into_any_element(),
         };
         HoverCard::new(
             self.id.clone(),

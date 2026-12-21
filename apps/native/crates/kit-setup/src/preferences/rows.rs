@@ -23,7 +23,7 @@ use crate::{
 /// given.
 #[derive(IntoElement)]
 pub struct SettingList {
-    children: Vec<AnyElement>,
+    children: Vec<Kid>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -43,9 +43,56 @@ impl SettingList {
     }
 }
 
+impl SettingList {
+    /// Adds a setting that is several rows, each a row of this list ([`SettingRows`]).
+    pub fn rows(mut self, rows: impl SettingRows) -> SettingList {
+        self.children.push(Kid::Rows(Box::new(rows)));
+        self
+    }
+
+    /// [`SettingList::rows`], of rows already boxed.
+    pub fn rows_boxed(mut self, rows: Box<dyn SettingRows>) -> SettingList {
+        self.children.push(Kid::Rows(rows));
+        self
+    }
+}
+
 impl ParentElement for SettingList {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+        self.children.extend(elements.into_iter().map(Kid::One));
+    }
+}
+
+/// A setting the web renders as a fragment: one row or several, each a child of the list or the section it is put
+/// in, so the rules between rows fall between them. Which rows it is depends on where it is drawn: on a settings
+/// page (`page`), or in a frame of another's.
+pub trait SettingRows: 'static {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El>;
+}
+
+/// What a list or a section holds: an element, or a setting's rows, made as it is drawn.
+pub(crate) enum Kid {
+    One(AnyElement),
+    Rows(Box<dyn SettingRows>),
+}
+
+impl Kid {
+    /// Puts each kid in `el`, in order: a setting's rows as elements of its tree, so the rules between two rows
+    /// (`.row + .row`) see both; anything else as it is.
+    pub(crate) fn into(
+        kids: Vec<Kid>,
+        mut el: El,
+        page: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
+        for kid in kids {
+            el = match kid {
+                Kid::One(one) => el.element(one),
+                Kid::Rows(rows) => el.children(rows.rows(page, window, cx)),
+            };
+        }
+        el
     }
 }
 
@@ -56,16 +103,14 @@ impl Styled for SettingList {
 }
 
 impl RenderOnce for SettingList {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut list = match in_settings_page() {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let page = in_settings_page();
+        let list = match page {
             true => el(&PARTS, "rows"),
             false => el(&STYLES, "list"),
         }
         .refine(&self.style);
-        for child in self.children {
-            list = list.element(child);
-        }
-        list
+        Kid::into(self.children, list, page, window, cx)
     }
 }
 
@@ -80,11 +125,23 @@ pub struct SettingGroup {
     action: Option<AnyElement>,
     /// The name's rank in the page's outline: one under the page's own.
     heading_level: HeadingLevel,
-    children: Vec<AnyElement>,
+    children: Vec<Kid>,
     style: StyleRefinement,
 }
 
 impl SettingGroup {
+    /// Adds a setting that is several rows, each a child of this section ([`SettingRows`]).
+    pub fn rows(mut self, rows: impl SettingRows) -> SettingGroup {
+        self.children.push(Kid::Rows(Box::new(rows)));
+        self
+    }
+
+    /// [`SettingGroup::rows`], of rows already boxed.
+    pub fn rows_boxed(mut self, rows: Box<dyn SettingRows>) -> SettingGroup {
+        self.children.push(Kid::Rows(rows));
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> SettingGroup {
         SettingGroup {
             id: id.into(),
@@ -115,7 +172,7 @@ impl SettingGroup {
 
 impl ParentElement for SettingGroup {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        self.children.extend(elements);
+        self.children.extend(elements.into_iter().map(Kid::One));
     }
 }
 
@@ -126,9 +183,10 @@ impl Styled for SettingGroup {
 }
 
 impl RenderOnce for SettingGroup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
         let page = in_settings_page();
+        let children = self.children;
         // A region named by its heading (`aria-labelledby`).
         let host = div()
             .id(id.clone())
@@ -141,10 +199,7 @@ impl RenderOnce for SettingGroup {
         );
         if page {
             let about = words().kit.setup.setting_group.about(&self.title);
-            let mut body = el(&PARTS, "sectionBody");
-            for child in self.children {
-                body = body.element(child);
-            }
+            let body = Kid::into(children, el(&PARTS, "sectionBody"), page, window, cx);
             return el(&PARTS, "section")
                 .tag("section")
                 .on(host)
@@ -170,7 +225,7 @@ impl RenderOnce for SettingGroup {
                 )
                 .child(body);
         }
-        let mut group = el(&STYLES, "group")
+        let group = el(&STYLES, "group")
             .tag("section")
             .on(host)
             .observed()
@@ -188,10 +243,7 @@ impl RenderOnce for SettingGroup {
                         head.child(el(&STYLES, "groupAction").element(action))
                     }),
             );
-        for child in self.children {
-            group = group.element(child);
-        }
-        group
+        Kid::into(children, group, page, window, cx)
     }
 }
 
@@ -285,11 +337,12 @@ impl Styled for SettingRow {
     }
 }
 
-impl RenderOnce for SettingRow {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl SettingRow {
+    /// The row as an element of the tree it is put in: on a settings page (`page`), or in a frame of another's.
+    pub fn into_el(self, page: bool, window: &mut Window, cx: &mut App) -> El {
         let id = self.id;
         let title = self.title;
-        if in_settings_page() {
+        if page {
             // A note that is words is cut; what isn't plain text is kept as the line.
             let (line, rest) = match self.note {
                 Some(Said::Words(note)) => {
@@ -376,6 +429,18 @@ impl RenderOnce for SettingRow {
             .when_some(self.under, |row, under| {
                 row.child(el(&STYLES, "under").element(under))
             })
+    }
+}
+
+impl RenderOnce for SettingRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(in_settings_page(), window, cx)
+    }
+}
+
+impl SettingRows for SettingRow {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
+        vec![self.into_el(page, window, cx)]
     }
 }
 
@@ -467,5 +532,18 @@ impl SettingSwitch {
 impl RenderOnce for SettingSwitch {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         self.row
+    }
+}
+
+impl SettingRows for SettingSwitch {
+    fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
+        vec![self.row.into_el(page, window, cx)]
+    }
+}
+
+impl SettingSwitch {
+    /// The switch's row ([`SettingRow::into_el`]).
+    pub fn into_el(self, page: bool, window: &mut Window, cx: &mut App) -> El {
+        self.row.into_el(page, window, cx)
     }
 }

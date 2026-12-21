@@ -4,16 +4,42 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
+mod agent_install;
+#[cfg(feature = "wip-setup-a")]
+mod agent_tabs;
+#[cfg(feature = "wip-setup-b")]
+mod agents_away;
+#[cfg(feature = "wip-setup-a")]
+mod app_version;
+mod empty_state;
 #[cfg(test)]
 mod harness;
+#[cfg(feature = "wip-setup-a")]
+mod instructions;
 mod preferences;
+mod runtimes;
 mod said;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
 
-pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};
-pub use said::Said;
+pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
+#[cfg(feature = "wip-setup-a")]
+pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
+#[cfg(feature = "wip-setup-b")]
+pub use agents_away::AgentsAway;
+#[cfg(feature = "wip-setup-a")]
+pub use app_version::{AppVersion, AppVersionProps};
+pub use empty_state::{EmptyState, EmptyStateVariant};
+#[cfg(feature = "wip-setup-a")]
+pub use instructions::{Instructions, InstructionsShown};
+pub use preferences::{
+    CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
+    NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
+};
+pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
+pub use runtimes::{PinnedDownload, RuntimeEntry, Runtimes};
+pub use said::{Bit, Said};
 pub use setting_parts::{
     CutNote, InSettingsPage, PARTS, SettingDrill, SettingFigure, SettingFigures,
     SettingFiguresProps, SettingInfo, SettingItem, SettingItemProps, SettingItems, SettingMore,
