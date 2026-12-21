@@ -514,10 +514,14 @@ one does (GPUI's own quitting off a Mac is off), keeps one app per profile on
 Windows too, holds `althar://` links until a window is open, puts its mark in
 the tray (ksni on Linux, since `tray-icon` needs GTK there; `tray-icon` on a
 Mac and Windows) with its sheet and menu, sets the app menu and its shortcuts,
-holds Cmd/Ctrl+Shift+Esc, and opens a notification's thread when it is
-clicked. Not yet: the edge's screen in the sheet, the island round a Mac's
-notch (a GPUI patch: a non-activating panel above the menu bar that lets the
-pointer through), Linux's window chrome per desktop and the panel's shade
-(`desktopChrome.ts`, `colorScheme.ts`), a draft link put in its composer, the
-in-tray notice and Quit's question, text zoom, and what Cmd/Ctrl+Shift+Esc
+holds Cmd/Ctrl+Shift+Esc, opens a notification's thread when it is clicked,
+quits through the shell's quitting (Quit's question in GPUI's prompt with the
+kit's words until the kit's dialog is ported, the in-tray notice once), draws
+the mark for the panel's shade, and starts in the background when opened at
+login. `desktop.ts` and `desktopChrome.ts` are ported, but the window keeps
+the system's frame until the kit's `WindowButtons` and `TitleBar` are. Not
+yet: the edge's screen in the sheet and the sheet beside the mark, the island
+round a Mac's notch (a GPUI patch: a non-activating panel above the menu bar
+that lets the pointer through), a draft link put in its composer, the window's
+light and dark following Appearance, text zoom, and what Cmd/Ctrl+Shift+Esc
 stops (computer use, still a Node helper main starts).

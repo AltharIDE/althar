@@ -10,6 +10,9 @@
 //! - **What the sheet draws stands in for the edge's screen** (renderer/features/edge, `EdgeView`: what waits listed as
 //!   the home lists it, answered there, the work in progress at its foot), which the window crate hasn't ported: it says
 //!   how many things wait and offers Open and Quit, as the mark's menu does.
+//! - **The sheet opens at the top right of the primary screen's work area**, as Electron's does on Linux, but not beside
+//!   the mark on a Mac or Windows, where Electron reads the tray's bounds: the mark's place can't be had in GPUI's
+//!   points (`toggle_sheet`).
 //! - **The island round a Mac's notch isn't drawn.** It needs a non-activating panel above the menu bar that lets the
 //!   pointer through where it draws nothing (Electron's `panel` type, `screen-saver` level, `setIgnoreMouseEvents`
 //!   with the pointer watched every 80 ms); GPUI's Mac windows have no such level or pass-through, which takes a patch
@@ -231,8 +234,10 @@ impl Edge {
         };
         let area = display.visible_bounds();
         let place = sheet_bounds(&SheetInput {
-            // Neither ksni nor tray-icon off Windows says where the mark is: the sheet goes to the top right, as
-            // Electron's does where the tray gives no bounds (Linux).
+            // Where the mark is isn't known in GPUI's points: a StatusNotifierItem never says (Electron's Linux tray
+            // gives no bounds either), and tray-icon says it in physical pixels, which GPUI's displays give no scale
+            // to turn into points. So the sheet goes to the top right of the primary screen's work area, as Electron's
+            // does where the tray gives no bounds; beside the mark on a Mac and Windows is still to come.
             mark: None,
             work_area: Rect {
                 x: f64::from(f32::from(area.origin.x)),
