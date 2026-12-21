@@ -61,5 +61,96 @@
     "rules": ["motion"],
     "reason": "The dialog's height differs by 0.03 px (828.2 against 828.23): Chromium sets the caption's two lines in 1/64 px layout units, GPUI in floats; every box is within the boxes rule's pixel, but motion holds sizes to 0.02 px",
     "by": "native-kit-reads"
+  },
+  {
+    "case": "setup-repositorymap--many-hosts/*@*",
+    "component": "RepositoryMap",
+    "rules": ["play"],
+    "reason": "The play's first step spreads a querySelectorAll into an array to read the hosts' tops, which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-repositorymap--nowhere-yet/*@*",
+    "component": "RepositoryMap",
+    "rules": ["play"],
+    "reason": "The play's step walks the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-repositorymap--stays-here/*@*",
+    "component": "RepositoryMap",
+    "rules": ["play"],
+    "reason": "The play's second step walks the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-repositorymap--sign-in-again/*@*",
+    "component": "RepositoryMap",
+    "rules": ["play"],
+    "reason": "The play asks a host's region for 'Its sign-in stopped working', its DOM text; the line is cut with '\u2026' beside its button on both sides, and the native play runner reads the line as painted, cut, so it doesn't find the whole words",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-taskpreviews-roundspreview--one-round/*@*",
+    "component": "RoundsPreview",
+    "rules": ["play"],
+    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-taskpreviews-roundspreview--two-rounds/*@*",
+    "component": "RoundsPreview",
+    "rules": ["play"],
+    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-taskpreviews-roundspreview--three-rounds/*@*",
+    "component": "RoundsPreview",
+    "rules": ["play"],
+    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-taskpreviews-roundspreview--five-rounds/*@*",
+    "component": "RoundsPreview",
+    "rules": ["play"],
+    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-taskpreviews-roundspreview--dark/*@*",
+    "component": "RoundsPreview",
+    "rules": ["play"],
+    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-taskpreviews-pullrequestpreview--no-seal-no-tracker/*@*",
+    "component": "PullRequestPreview",
+    "rules": ["play"],
+    "reason": "The play looks for an <img> by CSS (querySelector), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-edgemini--round-the-notch/*@*",
+    "component": "EdgeMini",
+    "rules": ["play"],
+    "reason": "The play looks for [aria-hidden] by CSS (querySelector), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-phones-pairphone--waiting/*@*",
+    "component": "PairPhone",
+    "rules": ["play"],
+    "reason": "The play's second step looks for the text of CODE, a value the story works out, which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-projectpulse--empty/*@*",
+    "component": "ProjectPulse",
+    "rules": ["play"],
+    "reason": "The play counts the empty days by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
   }
 ]

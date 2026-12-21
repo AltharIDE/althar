@@ -126,6 +126,7 @@ impl RenderOnce for Switch {
             ..Pressable::new(id.clone(), label.unwrap_or_default(), self.forced)
         }
         .build(window, cx);
+        let knob = id.clone();
         el(&STYLES, "switch")
             .tag("button")
             .attr("aria-checked", if checked { "true" } else { "false" })
@@ -147,11 +148,11 @@ impl RenderOnce for Switch {
                     .into_any_element()
             })
             .refine(&self.style)
-            // `.knob`, as the web's motion capture names what its slide moves.
             .child(
                 el(&STYLES, "knob")
                     .tag("span")
-                    .on(div().id("knob"))
+                    .on(div().id((knob, "knob")))
+                    // Named as the web's motion names it, by its class: it slides as the switch turns.
                     .finish(|knob| knob.part("knob").into_any_element()),
             )
     }
