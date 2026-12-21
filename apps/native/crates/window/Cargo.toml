@@ -42,13 +42,7 @@ default = ["views"]
 # The views, on GPUI: the window as it draws. Everything else (navigation, the data layer's window side, the shared view
 # models) builds and is tested without it: `cargo test -p althar-window --no-default-features`, which also checks that
 # no view model reaches for GPUI.
-views = [
-    "dep:gpui-kit",
-    "dep:async-channel",
-    "dep:althar-tokens",
-    "dep:althar-kit",
-    "dep:althar-kit-chrome",
-]
+views = ["dep:gpui-kit", "dep:async-channel", "dep:althar-tokens", "dep:althar-kit", "dep:althar-kit-chrome"]
 # What the native app's test driver finds the window's parts by: each observed for its role and label. Never in a
 # release.
 test-hooks = ["views", "gpui-kit/driver"]
