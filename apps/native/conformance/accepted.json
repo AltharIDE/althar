@@ -222,5 +222,19 @@
     "rules": ["play"],
     "reason": "The play looks for [aria-hidden] by CSS (querySelector), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
     "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-phones-pairphone--waiting/*@*",
+    "component": "PairPhone",
+    "rules": ["play"],
+    "reason": "The play's second step looks for the text of CODE, a value the story works out, which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
+  },
+  {
+    "case": "setup-projectpulse--empty/*@*",
+    "component": "ProjectPulse",
+    "rules": ["play"],
+    "reason": "The play counts the empty days by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
+    "by": "native-kit-setup-places"
   }
 ]
