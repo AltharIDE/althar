@@ -150,12 +150,23 @@ impl RenderOnce for ReviewLine {
             return review.child(line(row));
         }
         review = review.attr("data-state", if is_open { "open" } else { "closed" });
+        // a button is as wide as what it holds, as a browser lays one out
         let row = line(el(&STYLES, "row").tag("button"));
+        // Its name, as a browser makes it of what it holds: the model's "·" a flex item of its own, the others' in
+        // their words' lines.
+        let mut name = format!("{} · {}", t.review, props.model.name);
+        if !said.is_empty() {
+            name.push_str(&format!(" ·{said}"));
+        }
+        if let Some(settled) = props.settled.clone().filter(|settled| !settled.is_empty()) {
+            name.push_str(&format!(" ·{settled}"));
+        }
         let press = child("press");
         let trigger = OpenWith(Box::new(move |opening| {
             let mut host = div()
                 .id(press.clone())
                 .role(Role::Button)
+                .aria_label(SharedString::from(name))
                 .track_focus(&opening.focus);
             if let Some(expanded) = opening.expanded {
                 host = host.aria_expanded(expanded);
@@ -170,7 +181,8 @@ impl RenderOnce for ReviewLine {
                     opened.update(cx, |open, _| *open = now);
                     window.refresh();
                 })
-                .child(DisclosureTrigger::new(trigger))
+                // a button is as wide as what it holds: a row keeps it so, where GPUI would stretch it
+                .child(div().flex().child(DisclosureTrigger::new(trigger)))
                 .child(
                     Fold::new().bleed(false).child(
                         children

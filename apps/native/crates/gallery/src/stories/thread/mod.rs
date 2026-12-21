@@ -11,6 +11,7 @@ pub mod document;
 pub mod push_request;
 pub mod review_line;
 pub mod review_offer;
+pub mod reviewer;
 
 pub fn register(registry: &mut Registry) {
     checkout_ask::register(registry);
@@ -19,4 +20,5 @@ pub fn register(registry: &mut Registry) {
     push_request::register(registry);
     review_line::register(registry);
     review_offer::register(registry);
+    reviewer::register(registry);
 }
