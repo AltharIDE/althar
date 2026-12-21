@@ -60,7 +60,14 @@ pub fn build(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 .pb(px(24.))
                 .children(nodes),
         );
-    shell(frame)
+    // `.frame` is a container (`container-type: inline-size`): what is wider than the words, a lead's screenshots,
+    // measures the room the thread has (`100cqw`).
+    shell(
+        althar_kit::css::El::new()
+            .id("thread-frame")
+            .style("container-type", "inline-size")
+            .element(frame),
+    )
 }
 
 /// The frame inside the thread's working shell: a document, an image and a step's thread open from it.
