@@ -176,6 +176,28 @@ impl<'a> Props<'a> {
         self.at.id()
     }
 
+    /// A string prop a story's own component keeps in `useState` and sets through the handler `setter`, where its
+    /// first render passes that state's setter (which the export writes as `nothing`): kept from frame to frame from
+    /// what the first render gave, and set by what the component gives the setter, as React's state is. `None` where
+    /// the handler isn't such a setter, so the prop is the story's as it is.
+    pub fn held(
+        &self,
+        key: &str,
+        setter: &str,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) -> Option<gpui_kit::Entity<Option<SharedString>>> {
+        if &*self.function(setter)?.name != "nothing" {
+            return None;
+        }
+        let first: Option<SharedString> = self.str(key).map(|value| value.to_owned().into());
+        Some(window.use_keyed_state(
+            (self.id(), SharedString::from(format!("held {key}"))),
+            cx,
+            |_, _| first,
+        ))
+    }
+
     /// What the story is drawn into.
     pub fn frame(&self) -> Frame {
         self.at.drawing().frame

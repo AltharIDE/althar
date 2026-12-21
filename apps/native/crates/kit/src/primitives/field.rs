@@ -83,6 +83,8 @@ pub struct Field {
     id: ElementId,
     props: FieldProps,
     area: bool,
+    /// Whether it finds in a list it opened, as a `combobox` does.
+    combobox: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
     forced: Forced,
@@ -109,11 +111,19 @@ impl Field {
             id,
             props: FieldProps::default(),
             area,
+            combobox: false,
             description: None,
             on_change: None,
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A field that finds in the list it opened (`role="combobox"`, `aria-expanded`, `aria-haspopup="listbox"`): a
+    /// select's or a branch picker's search.
+    pub fn combobox(mut self) -> Field {
+        self.combobox = true;
+        self
     }
 
     pub fn props(mut self, props: FieldProps) -> Field {
@@ -384,11 +394,12 @@ impl RenderOnce for Field {
 
         let mut field = div()
             .id(self.id.clone())
-            .role(if self.area {
-                Role::MultilineTextInput
-            } else {
-                Role::TextInput
+            .role(match (self.combobox, self.area) {
+                (true, _) => Role::ComboBox,
+                (false, true) => Role::MultilineTextInput,
+                (false, false) => Role::TextInput,
             })
+            .when(self.combobox, |field| field.aria_expanded(true))
             .when_some(name, |field, name| field.aria_label(name))
             .when_some(description, |field, description| {
                 field.aria_description(description)
@@ -462,6 +473,7 @@ impl RenderOnce for Field {
             .aria(Aria {
                 disabled,
                 invalid,
+                has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
             })
             .observe()

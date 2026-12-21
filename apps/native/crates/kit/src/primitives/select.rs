@@ -691,6 +691,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
             })
             .child(
                 Field::new((id.clone(), "find"))
+                    .combobox()
                     .placeholder(text.search)
                     .aria_label(text.search)
                     .w_full()
