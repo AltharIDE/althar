@@ -6,11 +6,12 @@ use std::rc::Rc;
 use althar_kit::{
     css::{Module, el},
     foundations::IconName,
+    observe::ObservePart as _,
     primitives::{Heading, HeadingLevel, IconButton, IconButtonSize},
 };
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, Window,
-    prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString,
+    Window, div, prelude::FluentBuilder as _,
 };
 
 use super::PARTS;
@@ -85,6 +86,9 @@ impl RenderOnce for SettingDrill {
         }
         el(&PARTS, "drill").id(id.clone()).child(
             el(&CONTROL, "detail")
+                .on(div().id((id.clone(), "detail")))
+                // Named as the web's motion names it, by its class: it grows in as it opens.
+                .finish(|detail| detail.part("detail").into_any_element())
                 .child(
                     el(&CONTROL, "detailHead")
                         .tag("header")
