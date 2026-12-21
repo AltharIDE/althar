@@ -31,7 +31,7 @@ use althar_contract::{ApiError, Client, ClientIdentity, ClientRole, Handshake, w
 use althar_store::sync::Options as StoreOptions;
 use althar_store::testing::TestRuntime;
 use futures_lite::AsyncRead;
-use futures_lite::future::BoxedLocal;
+use futures_lite::future::{BoxedLocal, block_on};
 use serde_json::json;
 
 fn workspace_id() -> String {
@@ -249,6 +249,9 @@ impl Sign for Signs {
 #[derive(Default)]
 struct FakeKeys {
     owner: RefCell<Option<String>>,
+    /// The ids whose keys are kept, and whether forgetting one fails.
+    kept: Rc<RefCell<Vec<String>>>,
+    refuse_forget: Cell<bool>,
 }
 
 impl Keys for FakeKeys {
@@ -265,8 +268,23 @@ impl Keys for FakeKeys {
         Box::pin(async { Ok(Rc::new(Signs) as Signer) })
     }
 
-    fn forget(&self, _id: &str) -> BoxedLocal<Result<Option<Restore>, String>> {
-        unimplemented!()
+    fn forget(&self, id: &str) -> BoxedLocal<Result<Option<Restore>, String>> {
+        if self.refuse_forget.get() {
+            return Box::pin(async { Err("The keyring is locked.".to_owned()) });
+        }
+        let kept = self.kept.clone();
+        let id = id.to_owned();
+        let had = kept.borrow().contains(&id);
+        kept.borrow_mut().retain(|one| *one != id);
+        Box::pin(async move {
+            Ok(had.then(|| {
+                let restore: Restore = Box::new(move || {
+                    kept.borrow_mut().push(id);
+                    Box::pin(async { Ok(()) })
+                });
+                restore
+            }))
+        })
     }
 
     fn owner(&self, _workspace_id: &str) -> BoxedLocal<Option<OwnerKey>> {
@@ -572,4 +590,29 @@ fn names_the_windows_whose_workspace_was_dialed_through_the_relay_too_once_for_d
     dials.dialed("4", &dialed(&relayed, false));
     assert_eq!(dials.take(), vec!["1".to_owned()]);
     assert!(dials.take().is_empty());
+}
+
+#[test]
+fn forgets_a_paired_workspaces_key_with_it_and_puts_both_back_on_undo() {
+    let at = fixture();
+    let workspace = paired(None);
+    let store = althar_client::elsewhere::store::SavedWorkspaces::new(at._profile.path());
+    store.save(&workspace).unwrap();
+    at.keys.kept.borrow_mut().push(workspace.id.clone());
+    at.connections.follow(1, WindowWorkspace::Local).unwrap();
+    let id = json!(workspace.id);
+    block_on(at.connections.forget(1, &id)).unwrap();
+    assert!(at.controller.list().unwrap().is_empty());
+    assert!(at.keys.kept.borrow().is_empty(), "its key went with it");
+    block_on(at.connections.restore(1, &id)).unwrap();
+    assert_eq!(at.controller.list().unwrap(), vec![workspace.clone()]);
+    assert_eq!(
+        *at.keys.kept.borrow(),
+        vec![workspace.id.clone()],
+        "its key came back first"
+    );
+    // Where its key can't be forgotten, the workspace stays.
+    at.keys.refuse_forget.set(true);
+    assert!(block_on(at.connections.forget(1, &id)).is_err());
+    assert_eq!(at.controller.list().unwrap(), vec![workspace]);
 }

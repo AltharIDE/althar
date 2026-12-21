@@ -17,7 +17,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use althar_client::elsewhere::attention::{
@@ -26,6 +26,7 @@ use althar_client::elsewhere::attention::{
 use althar_client::elsewhere::cancel::Cancel;
 use althar_client::elsewhere::connections::{self, Connections};
 use althar_client::elsewhere::controller::{self, Controller, Opening, Owner};
+use althar_client::elsewhere::glances::WorkspaceGlances;
 use althar_client::elsewhere::model::WindowWorkspace;
 use althar_client::elsewhere::pairing::{Pairing, pairer};
 use althar_client::elsewhere::ports::{Keys, Transports};
@@ -188,15 +189,34 @@ impl Elsewhere {
         options.now = now.clone();
         let keys: Rc<dyn Keys> =
             Rc::new(ThreadedKeys::start(profile.to_owned(), window.to_owned()));
-        let saved = Rc::new(SavedWorkspaces::new(profile));
+        // The controller, once it's made: what pairing and the glances ask of it.
+        let made: Rc<RefCell<Weak<Controller>>> = Rc::new(RefCell::new(Weak::new()));
+        let wanting = made.clone();
         options.pair = Some(pairer(Pairing {
             keys: keys.clone(),
             transports: transports.clone(),
-            used: Rc::new(move || Ok(saved.list()?.into_iter().map(|one| one.id).collect())),
+            // A key of a code run out is kept for a workspace saved, or one that can be put back.
+            used: Rc::new(move || match wanting.borrow().upgrade() {
+                Some(controller) => Ok(controller.wanted()?.0.into_iter().collect()),
+                None => Ok(Vec::new()),
+            }),
             computer_name: computer_name(),
             now,
         }));
+        // What Manage workspaces draws each workspace by, kept across launches: wanted for the workspaces saved, and
+        // those that can be put back, which the controller knows once it's made.
+        let asked = made.clone();
+        let glances = Rc::new(WorkspaceGlances::new(
+            profile,
+            options.now.clone(),
+            Rc::new(move || match asked.borrow().upgrade() {
+                Some(controller) => controller.wanted(),
+                None => Ok(Default::default()),
+            }),
+        ));
+        options.glances = Some(glances);
         let controller = Controller::new(options);
+        *made.borrow_mut() = Rc::downgrade(&controller);
         let connections = Connections::new(connections::Options {
             controller,
             workspaces,
