@@ -39,7 +39,9 @@ fn wait_for(
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         if let Ok(event) = events.recv_timeout(Duration::from_millis(100)) {
-            if std::env::var_os("ALTHAR_WEB_DEBUG").is_some() && !matches!(event, PageEvent::Frame { .. }) {
+            if std::env::var_os("ALTHAR_WEB_DEBUG").is_some()
+                && !matches!(event, PageEvent::Frame { .. })
+            {
                 eprintln!("heard {event:?}");
             }
             if found(&event) {
@@ -300,29 +302,50 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
                             ("content-type".into(), "text/html; charset=utf-8".into()),
                             ("x-content-type-options".into(), "nosniff".into()),
                         ],
-                        body: if found { base64::engine::general_purpose::STANDARD.encode(&html) } else { String::new() },
+                        body: if found {
+                            base64::engine::general_purpose::STANDARD.encode(&html)
+                        } else {
+                            String::new()
+                        },
                     });
                 }
                 let _ = tell.send(event);
             },
         )
         .unwrap();
-    wait_for(&events, "a refused request", |event| {
-        matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains(&port.to_string()))
-    });
-    wait_for(&events, "the canvas's title", |event| {
-        matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "kept out")
-    });
+    wait_for(
+        &events,
+        "a refused request",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains(&port.to_string())),
+    );
+    wait_for(
+        &events,
+        "the canvas's title",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "kept out"),
+    );
     let devtools = web.devtools(page).unwrap();
     let origin = devtools
-        .call("Runtime.evaluate", json!({ "expression": "location.origin", "returnByValue": true }), WAIT)
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "location.origin", "returnByValue": true }),
+            WAIT,
+        )
         .unwrap();
-    assert_eq!(origin["result"]["value"], "althar-canvas://c1", "the canvas is its own origin");
+    assert_eq!(
+        origin["result"]["value"], "althar-canvas://c1",
+        "the canvas is its own origin"
+    );
     // Exported as a PDF, as a canvas's download prints it.
     let pdf = devtools
-        .call("Page.printToPDF", json!({ "printBackground": true, "preferCSSPageSize": true }), WAIT)
+        .call(
+            "Page.printToPDF",
+            json!({ "printBackground": true, "preferCSSPageSize": true }),
+            WAIT,
+        )
         .unwrap();
-    let pdf = base64::engine::general_purpose::STANDARD.decode(pdf["data"].as_str().unwrap()).unwrap();
+    let pdf = base64::engine::general_purpose::STANDARD
+        .decode(pdf["data"].as_str().unwrap())
+        .unwrap();
     assert_eq!(&pdf[0..4], b"%PDF");
     web.stop();
 }
@@ -350,7 +373,11 @@ fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
             let _ = stream.read(&mut buffer);
             let body = "<html><head><title>Here</title></head><body>here<script>\
                         setTimeout(()=>location='http://127.0.0.2:9/elsewhere',50)</script></body></html>";
-            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
         }
     });
     let here = format!("http://127.0.0.1:{port}/");
@@ -372,15 +399,118 @@ fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
             },
         )
         .unwrap();
-    wait_for(&events, "the refused navigation", |event| {
-        matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains("elsewhere"))
-    });
+    wait_for(
+        &events,
+        "the refused navigation",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains("elsewhere")),
+    );
     let devtools = web.devtools(page).unwrap();
     let at = devtools
-        .call("Runtime.evaluate", json!({ "expression": "location.href", "returnByValue": true }), WAIT)
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "location.href", "returnByValue": true }),
+            WAIT,
+        )
         .unwrap();
-    assert_eq!(at["result"]["value"], here.as_str(), "still where it was asked to be");
-    let shot = devtools.call("Page.captureScreenshot", json!({ "format": "png" }), WAIT).unwrap();
+    assert_eq!(
+        at["result"]["value"],
+        here.as_str(),
+        "still where it was asked to be"
+    );
+    let shot = devtools
+        .call("Page.captureScreenshot", json!({ "format": "png" }), WAIT)
+        .unwrap();
     assert!(shot["data"].as_str().unwrap().len() > 100);
+    web.stop();
+}
+
+#[test]
+fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    // The in-page driver, as Electron's build makes it (`vp build --config vite.overlay.config.ts` in apps/desktop).
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    use althar_web::agent::Agent;
+    use althar_web::bridge::{PageCall, call_of};
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        cache.path().into(),
+        format!("agent-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let form = "<html><head><title>Sign up</title></head><body><h1>Sign up</h1>\
+        <label>Name <input id=name></label> <button id=go onclick=\"document.getElementById('said').textContent='Hello, '+document.getElementById('name').value\">Sign up</button>\
+        <p id=said></p></body></html>";
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: format!(
+                    "data:text/html,{}",
+                    form.replace('#', "%23").replace(' ', "%20")
+                ),
+                width: 600,
+                height: 400,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    let devtools = web.devtools(page).unwrap();
+    let agent = Agent::new(&devtools, &overlay, false);
+    // Each call read as the runtime's tools send it, every field checked (bridge.rs), then carried out.
+    let run = |call: serde_json::Value| {
+        let call: PageCall = call_of(&call).unwrap_or_else(|why| panic!("{why}"));
+        agent.run(&call)
+    };
+    let snapshot = run(json!({ "op": "snapshot" })).unwrap().text;
+    eprintln!("{snapshot}");
+    assert!(snapshot.contains("Sign up"), "{snapshot}");
+    assert!(snapshot.contains("textbox"), "{snapshot}");
+    let typed = run(json!({ "op": "type", "target": { "selector": "#name" }, "text": "Grace", "replace": true, "submit": false })).unwrap();
+    assert!(typed.text.starts_with("Typed 5"), "{}", typed.text);
+    run(json!({ "op": "click", "target": { "selector": "#go" }, "button": "left", "double": false })).unwrap();
+    let waited = run(json!({ "op": "wait", "text": "Hello, Grace", "seconds": 10 })).unwrap();
+    assert_eq!(waited.text, "It came about.");
+    let read =
+        run(json!({ "op": "evaluate", "script": "document.getElementById('said').textContent" }))
+            .unwrap();
+    assert_eq!(read.text, "Hello, Grace");
+    run(json!({ "op": "press", "key": "ControlOrMeta+A", "target": { "selector": "#name" } }))
+        .unwrap();
+    let shot =
+        run(json!({ "op": "screenshot", "target": { "selector": "#go" }, "fullPage": false }))
+            .unwrap();
+    let picture = shot.picture.unwrap();
+    assert!(
+        picture.width > 20 && picture.width < 200 && picture.height < 80,
+        "the button alone: {picture:?}"
+    );
+    let whole = run(json!({ "op": "screenshot", "fullPage": true }))
+        .unwrap()
+        .picture
+        .unwrap();
+    assert_eq!(whole.width, 600);
+    assert!(
+        run(json!({ "op": "open", "url": "https://example.com/" })).is_err(),
+        "the window's to do"
+    );
     web.stop();
 }

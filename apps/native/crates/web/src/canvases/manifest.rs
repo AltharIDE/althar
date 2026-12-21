@@ -61,7 +61,12 @@ fn extension_of(path: &str) -> String {
     let lower = path.to_lowercase();
     let tail = lower.rsplit_once('.').map(|(_, tail)| tail);
     match tail {
-        Some(tail) if !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) => {
+        Some(tail)
+            if !tail.is_empty()
+                && tail
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) =>
+        {
             tail.to_string()
         }
         _ => String::new(),
@@ -100,7 +105,12 @@ pub struct CanvasFile {
 
 impl CanvasFile {
     pub fn new(path: &str, sha256: &str, size: u64, kind: &str) -> Self {
-        CanvasFile { path: path.into(), sha256: sha256.into(), size: size.into(), kind: kind.into() }
+        CanvasFile {
+            path: path.into(),
+            sha256: sha256.into(),
+            size: size.into(),
+            kind: kind.into(),
+        }
     }
 
     /// The size as a JS number reads it.
@@ -118,7 +128,10 @@ pub struct CanvasManifest {
 
 /// Whether a value is a digest: 64 lowercase hex characters.
 pub fn is_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Where the artifact store at `root` keeps a digest's bytes. The digest must be one (`is_digest`).
@@ -142,7 +155,10 @@ pub fn manifest_at(root: &Path, digest: &str) -> Option<CanvasManifest> {
         return None;
     }
     let manifest: CanvasManifest = serde_json::from_slice(&bytes).ok()?;
-    MANIFESTS.lock().ok()?.insert(digest.to_string(), manifest.clone());
+    MANIFESTS
+        .lock()
+        .ok()?
+        .insert(digest.to_string(), manifest.clone());
     Some(manifest)
 }
 
@@ -172,7 +188,11 @@ pub fn manifest_bytes(manifest: &CanvasManifest) -> Vec<u8> {
     let mut files = manifest.files.clone();
     // JS compares strings by UTF-16 code units.
     files.sort_by(|a, b| a.path.encode_utf16().cmp(b.path.encode_utf16()));
-    serde_json::to_vec(&CanvasManifest { entry: manifest.entry.clone(), files }).unwrap_or_default()
+    serde_json::to_vec(&CanvasManifest {
+        entry: manifest.entry.clone(),
+        files,
+    })
+    .unwrap_or_default()
 }
 
 /// Forgets the manifests read: for tests.
