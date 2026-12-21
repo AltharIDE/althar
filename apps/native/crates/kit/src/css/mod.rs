@@ -11,6 +11,7 @@
 //!   theme's tokens and the custom properties set above it.
 
 pub mod el;
+mod marker;
 pub mod resolve;
 pub mod select;
 pub mod sheet;
