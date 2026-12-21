@@ -6,23 +6,23 @@
 
 use std::rc::Rc;
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    App, CursorStyle, DispatchPhase, ElementId, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
-    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
+    App, DispatchPhase, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::primitives::handlers::Then;
 use crate::{
-    ActiveTheme,
-    control::{Pointer, eased, focus_handle},
+    control::{Pointer, focus_handle},
+    css::{Module, State, el},
     forced::{self, Kind},
     observe::Observe,
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/ResizeHandle/ResizeHandle.module.css");
 
 /// Which edge of its column it is on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -145,7 +145,6 @@ impl RenderOnce for ResizeHandle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
         let props = self.props;
-        let theme = cx.theme().tokens;
         let kept: Entity<Kept> = window.use_keyed_state((id.clone(), "drag"), cx, |_, cx| {
             // Gone mid-drag, what it marked isn't left marked.
             cx.on_release(|kept: &mut Kept, cx| {
@@ -163,15 +162,6 @@ impl RenderOnce for ResizeHandle {
         let forced = forced::take(Kind::new("div").role("separator"));
         let pointer = Pointer::read(&id, &focus, forced, window, cx);
         let dragging = kept.read(cx).drag.is_some();
-        let line = match (
-            pointer.focus_visible,
-            pointer.hovered || pointer.held || dragging,
-        ) {
-            (true, _) => colour(theme.signal),
-            (false, true) => colour(theme.line_3),
-            (false, false) => colour(tokens::Rgba::TRANSPARENT),
-        };
-        let line = eased((id.clone(), "line"), line, window, cx);
         let sign = match props.edge {
             Edge::End => 1.,
             Edge::Start => -1.,
@@ -283,31 +273,12 @@ impl RenderOnce for ResizeHandle {
             .size_full()
         };
 
-        let mut handle = div()
+        let host = div()
             .id(id.clone())
             .role(Role::Splitter)
             .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
             .aria_label(props.label.clone())
             .track_focus(&focus)
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(9.))
-            .map(|handle| match props.edge {
-                Edge::End => handle.right(px(-5.)),
-                Edge::Start => handle.left(px(-5.)),
-            })
-            .cursor(CursorStyle::ResizeLeftRight)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(px(3.))
-                    .w(px(3.))
-                    .bg(line),
-            )
-            .child(follow)
             .on_key_down(key)
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 if event.click_count >= 2 {
@@ -322,20 +293,30 @@ impl RenderOnce for ResizeHandle {
                     }
                 })
             });
-        handle = Pointer::track(&id, handle, window, cx);
-        handle.style().refine(&self.style);
+        let host = Pointer::track(&id, host, window, cx);
         // `aria-valuenow`, `-valuemin` and `-valuemax`: attributes Chromium's tree doesn't carry for a separator, so
-        // neither does this one's; a play reads them as the web's element has them.
+        // neither does this one's; a play reads them as the web's element has them, from the attributes the engine
+        // says of it.
         let number = |value: f32| SharedString::from(format!("{value}"));
-        crate::observe::say(crate::observe::Said {
-            attrs: vec![
-                ("aria-valuenow".into(), number(clamp(props.value, min, max))),
-                ("aria-valuemin".into(), number(min)),
-                ("aria-valuemax".into(), number(min.max(max))),
-            ],
-            ..Default::default()
-        });
-        handle.observe()
+        el(&STYLES, "handle")
+            .class(
+                &STYLES,
+                match props.edge {
+                    Edge::End => "end",
+                    Edge::Start => "start",
+                },
+            )
+            .attr("aria-valuenow", number(clamp(props.value, min, max)))
+            .attr("aria-valuemin", number(min))
+            .attr("aria-valuemax", number(min.max(max)))
+            .id(id.clone())
+            .pointer(pointer)
+            // Dragged, it stays pressed wherever the pointer goes, as under pointer capture.
+            .state(State::Active, pointer.held || dragging)
+            .on(host)
+            .element(follow)
+            .finish(|host| host.observe().into_any_element())
+            .refine(&self.style)
     }
 }
 
