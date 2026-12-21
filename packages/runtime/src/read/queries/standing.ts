@@ -453,9 +453,12 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           -- Whether its lead has had a turn yet: before its first, no agent has worked on it.
           (SELECT count(*) FROM turn_deliveries d WHERE d.thread_id = t.id) AS turns,
           -- Its folder being set up (Setups.ts): whether by the setup kept for its repository (1), else the install its
-          -- lockfile names (0); null for none under way.
+          -- lockfile names (0); null for none under way. Begun since its lead's last turn was asked for, as its folder opens
+          -- again on its worker when it is resumed: what its next turn waits for, never one left open from before.
           (SELECT json_extract(i.content, '$.kept') FROM thread_items i WHERE i.thread_id = t.id AND i.kind = 'setup'
-            AND json_extract(i.content, '$.ended') IS NULL ORDER BY i.sequence DESC LIMIT 1) AS setting_up,
+            AND json_extract(i.content, '$.ended') IS NULL
+            AND i.created_at >= coalesce((SELECT max(d.requested_at) FROM turn_deliveries d WHERE d.thread_id = t.id), '')
+            ORDER BY i.sequence DESC LIMIT 1) AS setting_up,
           -- A step admitted and not yet running, or a session still starting: its agent is on its way.
           (SELECT count(*) FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
             WHERE e.run_id = r.id AND a.state = 'admitted')
@@ -614,9 +617,10 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
           : yield* sql<{ state: string }>`
               SELECT state FROM turn_deliveries WHERE thread_id = ${task.threadId} ORDER BY requested_at DESC, rowid DESC LIMIT 1`
       const cutShort = lastTurn?.state === 'interrupted' && task.held === null
-      // Before its lead's first turn no agent has worked on it: its folder still being set up, or its plan started, it is
-      // under way, its lead on its way, never stopped. Its first turn waits for the setup.
-      const settingUp = task.turns === 0 && task.settingUp !== null
+      // Its folder being set up, before its lead's first turn or as it is resumed, its lead's next turn waiting for it: under
+      // way, its lead on its way, never stopped. Not while its lead is in a turn, which a setup begun meanwhile doesn't stop.
+      const settingUp = task.settingUp !== null && !Option.exists(lead, (session) => session.turnRunning)
+      // Before its lead's first turn no agent has worked on it: its plan started, it is under way, never stopped.
       const unstarted = task.turns === 0 && (task.planState === 'accepted' || task.runState === 'running')
       const read = links ?? (yield* linksOf(taskId))
       const { issue, issueConnection, fromIssues: issues, changes } = read

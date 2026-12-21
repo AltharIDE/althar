@@ -481,6 +481,7 @@ version = "0.0.0"
 dependencies = [
  "althar-client",
  "althar-contract",
+ "althar-kit",
  "althar-shell",
  "althar-store",
  "althar-window",
