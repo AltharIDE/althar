@@ -3745,6 +3745,23 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
+    /// Where each glyph and SVG of the most recently rendered frame's scene is drawn, in scaled
+    /// pixels: its box as its own transformation leaves it, a turn's too
+    /// ([`Self::with_paint_turn`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_glyph_bounds(&self) -> Vec<Bounds<ScaledPixels>> {
+        let scene = &self.rendered_frame.scene;
+        let monochrome = scene
+            .monochrome_sprites
+            .iter()
+            .map(|sprite| sprite.transformation.transform_bounds(sprite.bounds));
+        let subpixel = scene
+            .subpixel_sprites
+            .iter()
+            .map(|sprite| sprite.transformation.transform_bounds(sprite.bounds));
+        monochrome.chain(subpixel).collect()
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);
@@ -5215,6 +5232,69 @@ impl Window {
         self.paint_scale = previous.then(PaintScale::about(scale, origin));
         let result = f(self);
         self.paint_scale = previous;
+        result
+    }
+
+    /// Turns what `f` paints a quarter turn clockwise about `pivot` (in the current element
+    /// space), so what would read rightwards reads downwards, as a line of CSS's
+    /// `writing-mode: vertical-rl` is its horizontal line turned: boxes with their corners,
+    /// borders and shadows, glyphs and SVGs, and underlines, each a bar. An emoji and an image
+    /// keep their own way up in their turned box, and paths aren't turned. About a pivot at a
+    /// whole device pixel each pixel of a glyph lands on a pixel, as Skia's turned glyphs do.
+    ///
+    /// Call it around an element's paint alone. Hitboxes aren't turned, so what is turned
+    /// should hear no pointer: prepaint it where its hitboxes can't be hit. A line kept for a
+    /// test ([`Self::keep_painted_text`]) has the box it was drawn in, turned.
+    pub fn with_paint_turn<R>(
+        &mut self,
+        pivot: Point<Pixels>,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        // Under a scale set outside it, the turn is about where the scale draws the pivot.
+        let pivot = self.paint_scale.map_point(pivot);
+        let turn = TransformationMatrix::quarter_turn(pivot.scale(self.scale_factor()));
+        let outer = self.next_frame.scene.turn;
+        self.next_frame.scene.turn = Some(outer.map_or(turn, |outer| outer.compose(turn)));
+        // Clips set inside are where their elements are before the turn: so is the one around
+        // them, turned back.
+        let mask = self.content_mask().bounds;
+        let unturned = Bounds::from_corners(
+            point(
+                pivot.x - pivot.y + mask.top(),
+                pivot.y + pivot.x - mask.right(),
+            ),
+            point(
+                pivot.x - pivot.y + mask.bottom(),
+                pivot.y + pivot.x - mask.left(),
+            ),
+        );
+        self.content_mask_stack.push(ContentMask { bounds: unturned });
+        #[cfg(any(test, feature = "test-support"))]
+        let kept = self.painted_text.as_ref().map(Vec::len);
+        let result = f(self);
+        self.content_mask_stack.pop();
+        self.next_frame.scene.turn = outer;
+        #[cfg(any(test, feature = "test-support"))]
+        if let (Some(kept), Some(painted)) = (kept, self.painted_text.as_mut()) {
+            let turned = |bounds: Bounds<Pixels>| {
+                Bounds::from_corners(
+                    point(
+                        pivot.x + pivot.y - bounds.bottom(),
+                        pivot.y - pivot.x + bounds.left(),
+                    ),
+                    point(
+                        pivot.x + pivot.y - bounds.top(),
+                        pivot.y - pivot.x + bounds.right(),
+                    ),
+                )
+            };
+            for line in painted.iter_mut().skip(kept) {
+                line.bounds = turned(line.paint_scale.map_bounds(line.bounds));
+                line.content_mask = turned(line.content_mask);
+                line.paint_scale = PaintScale::default();
+            }
+        }
         result
     }
 
@@ -11370,6 +11450,7 @@ mod tests {
                                 thickness: px(thickness as f32 / 4.),
                                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                                 wavy,
+                                offset: None,
                             };
                             let bounds = Bounds::new(
                                 point(snap(origin), snap(-origin)),
@@ -11455,6 +11536,7 @@ mod tests {
                 thickness: px(1.),
                 color: None,
                 wavy: true,
+                offset: None,
             };
             let origin = point(px(2.888_183_8), px(15.357_917));
             let width = px(23.848_145) - origin.x;
@@ -11497,6 +11579,7 @@ mod tests {
                 thickness: px(2.),
                 color: Some(hsla(0.25, 0.5, 0.75, 0.5)),
                 wavy: true,
+                offset: None,
             };
             let origin = point(px(-1.25), px(9.25));
             let width = px(24.);
@@ -11555,6 +11638,7 @@ mod tests {
                 thickness: px(1.),
                 color: None,
                 wavy: true,
+                offset: None,
             };
             let origin = point(px(-4.), px(-1.));
             let width = px(8.);

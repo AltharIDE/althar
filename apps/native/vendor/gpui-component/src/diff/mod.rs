@@ -1944,6 +1944,7 @@ fn line_highlights(
                         thickness: px(1.),
                         color: span.foreground(),
                         wavy: false,
+                        offset: None,
                     }),
                     ..Default::default()
                 },
