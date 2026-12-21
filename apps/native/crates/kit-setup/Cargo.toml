@@ -14,6 +14,7 @@ althar-words = { path = "../words" }
 gpui-kit.workspace = true
 jiff.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 althar-kit = { path = "../kit", features = ["test-support"] }

@@ -476,6 +476,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

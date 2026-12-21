@@ -305,3 +305,140 @@ fn glyph(icon: IconName) -> El {
         .tag("svg")
         .styling(Icon::new(icon).size(GLYPH))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement, Role, accesskit::AriaCurrent};
+    use serde_json::json;
+
+    use super::{SettingsNav, SettingsNavProps};
+    use crate::harness::{app, click, nodes, open};
+
+    fn groups() -> serde_json::Value {
+        json!([
+            [
+                { "id": "agents", "title": "Agents", "icon": "agents", "yours": true },
+                { "id": "hosts", "title": "Code hosts and trackers", "icon": "plug" },
+            ],
+            [{ "id": "about", "title": "About Althar", "icon": "down" }],
+        ])
+    }
+
+    fn props(groups: serde_json::Value, value: &str) -> SettingsNavProps {
+        serde_json::from_value(json!({ "label": "Settings", "groups": groups, "value": value }))
+            .expect("the sections read")
+    }
+
+    fn named<'a>(nodes: &'a [Node], role: Role, name: &str) -> &'a Node {
+        nodes
+            .iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {role:?} named {name}"))
+    }
+
+    #[test]
+    fn lists_the_sections_in_their_groups_the_one_open_said_to_be_the_page() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SettingsNav::new("nav", props(groups(), "hosts")).into_any_element()
+        });
+        let nodes = nodes(cx);
+        named(&nodes, Role::Navigation, "Settings");
+        let lists = nodes
+            .iter()
+            .filter(|node| node.node.role() == Role::List)
+            .count();
+        assert_eq!(lists, 2);
+        assert_eq!(
+            named(&nodes, Role::Button, "Code hosts and trackers")
+                .node
+                .aria_current(),
+            Some(AriaCurrent::Page)
+        );
+        let agents = nodes
+            .iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node
+                        .node
+                        .label()
+                        .is_some_and(|name| name.starts_with("Agents"))
+            })
+            .expect("Agents");
+        assert_eq!(agents.node.aria_current(), None);
+    }
+
+    #[test]
+    fn says_after_its_name_that_something_in_a_section_needs_the_person() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SettingsNav::new("nav", props(groups(), "hosts")).into_any_element()
+        });
+        let nodes = nodes(cx);
+        // As Chromium names the button from what it holds: the hidden words a space after the name.
+        named(&nodes, Role::Button, "Agents , needs you");
+        named(&nodes, Role::Button, "About Althar");
+    }
+
+    #[test]
+    fn hands_on_the_section_pressed() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            SettingsNav::new("nav", props(groups(), "hosts"))
+                .on_change(move |id, _, _| said.borrow_mut().push(id.to_string()))
+                .into_any_element()
+        });
+        let about = named(&nodes(cx), Role::Button, "About Althar")
+            .bounds
+            .center();
+        click(about, cx);
+        assert_eq!(*heard.borrow(), ["about"]);
+    }
+
+    #[test]
+    fn names_a_group_by_its_heading_where_it_has_one() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            let groups = json!([
+                { "title": "runner-1", "note": "Ubuntu 24.04.1 LTS", "sections": groups()[0] },
+                { "title": "This Mac", "sections": [{ "id": "look", "title": "Appearance", "icon": "image" }] },
+                groups()[1],
+            ]);
+            SettingsNav::new("nav", props(groups, "agents"))
+                .on_change(move |id, _, _| said.borrow_mut().push(id.to_string()))
+                .into_any_element()
+        });
+        let all = nodes(cx);
+        let home = named(&all, Role::List, "runner-1 , Ubuntu 24.04.1 LTS");
+        let agents = all
+            .iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node
+                        .node
+                        .label()
+                        .is_some_and(|name| name.starts_with("Agents"))
+            })
+            .expect("Agents");
+        assert!(home.bounds.contains(&agents.bounds.center()));
+        let mac = named(&all, Role::List, "This Mac");
+        let look = named(&all, Role::Button, "Appearance");
+        assert!(mac.bounds.contains(&look.bounds.center()));
+        click(look.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), ["look"]);
+        let lists = all
+            .iter()
+            .filter(|node| node.node.role() == Role::List)
+            .count();
+        assert_eq!(lists, 3);
+    }
+}
