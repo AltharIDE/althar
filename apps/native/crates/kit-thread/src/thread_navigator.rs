@@ -324,3 +324,252 @@ impl IntoEl for ThreadNavigator {
         })
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The cases of the web's `ThreadNavigator.test.tsx`, six, at the navigator itself: the host (`Thread`, its
+    //! scroller, `VirtualThread`) gives it its stops, the one being read and its reach, as `ThreadNavigator`'s builder
+    //! says, and answers `on_go`. Skipped of them, as the browser's or the host's: the scroller's `scrollTop` and the
+    //! `getBoundingClientRect` of the prompts, jsdom's `scrollHeight` and `clientHeight` mocks, and `requestAnimationFrame`:
+    //! "jumps within its own scroller" is read here as `on_go` and `aria-current`; "takes the person to a message whose
+    //! stop they pressed out of reach" as the stop's staying as it was while pressed, then `on_go`; "leaves short
+    //! conversations and empty chats clear" as the navigator's own `overflow` and its stops.
+
+    use std::{cell::{Cell, RefCell}, rc::Rc};
+
+    use althar_kit::control::focus_handle;
+    use gpui_kit::{
+        ElementId, IntoElement as _, Modifiers, MouseButton, Role, VisualTestContext,
+    };
+
+    use super::{ThreadNavigator, navigation::{Reach, ThreadStop}};
+    use crate::flow_test::{Count, after, app, frame, keys, named, names, nodes, open, says};
+
+    fn stop(at: usize, prompt: &str, reply: &str) -> ThreadStop {
+        ThreadStop {
+            id: format!("stop-{at}-{prompt}").into(),
+            key: format!("key-{at}").into(),
+            prompt: prompt.to_owned().into(),
+            reply: reply.to_owned().into(),
+        }
+    }
+
+    type Stops = Rc<RefCell<Vec<ThreadStop>>>;
+
+    fn conversation(reply: &str, earlier: bool) -> Vec<ThreadStop> {
+        let mut stops = Vec::new();
+        if earlier {
+            stops.push(stop(0, "Earlier question", "Earlier answer"));
+        }
+        stops.push(stop(1, "First question", reply));
+        stops.push(stop(2, "Second question", "Second answer"));
+        stops
+    }
+
+    fn long(count: usize) -> Vec<ThreadStop> {
+        (0..count)
+            .map(|at| stop(at, &format!("Question {}", at + 1), &format!("Answer {}", at + 1)))
+            .collect()
+    }
+
+    /// The stops of the window's navigator, as the host last gave them.
+    fn navigator<'a>(
+        app: &'a mut gpui_kit::TestAppContext,
+        stops: &Stops,
+        active: &Rc<RefCell<Option<String>>>,
+        reach: &Rc<Cell<Option<Reach>>>,
+        go: &Count,
+    ) -> &'a mut VisualTestContext {
+        let (stops, active, reach, go) = (stops.clone(), active.clone(), reach.clone(), go.clone());
+        open(app, move |_, _| {
+            let go = go.clone();
+            let mut nav = ThreadNavigator::new("nav", stops.borrow().clone())
+                .active(active.borrow().clone().map(Into::into))
+                .on_go(move |_, _, _| go.bump());
+            if let Some(reach) = reach.get() {
+                nav = nav.reach(reach);
+            }
+            nav.into_any_element()
+        })
+    }
+
+    fn handle(at: usize, cx: &mut VisualTestContext) -> gpui_kit::FocusHandle {
+        cx.update(|window, cx| {
+            let id: ElementId = (ElementId::from("nav"), format!("stop-{at}")).into();
+            focus_handle(&id, window, cx)
+        })
+    }
+
+    fn focus(at: usize, cx: &mut VisualTestContext) {
+        let handle = handle(at, cx);
+        cx.update(|window, cx| window.focus(&handle, cx));
+        frame(cx);
+        after(std::time::Duration::from_millis(400), cx);
+    }
+
+    fn focused(at: usize, cx: &mut VisualTestContext) -> bool {
+        let handle = handle(at, cx);
+        cx.update(|window, _| handle.is_focused(window))
+    }
+
+    fn stops_of(cx: &mut VisualTestContext) -> Vec<String> {
+        names(Role::Button, cx)
+            .into_iter()
+            .filter(|name| name.starts_with("Go to message"))
+            .collect()
+    }
+
+    /// Whether a stop's preview is ready: its trigger says whether it is open.
+    fn ready(name: &str, cx: &mut VisualTestContext) -> bool {
+        named(Role::Button, name, cx)
+            .unwrap_or_else(|| panic!("a stop named {name:?}"))
+            .node
+            .is_expanded()
+            .is_some()
+    }
+
+    #[test]
+    fn it_previews_a_message_and_its_answer_on_keyboard_focus_and_dismisses_on_escape() {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(conversation("First answer", false)));
+        let cx = navigator(&mut app, &stops, &Rc::default(), &Rc::default(), &Count::default());
+        assert_eq!(stops_of(cx).len(), 2);
+        focus(0, cx);
+        keys("end", cx);
+        assert!(focused(1, cx));
+        keys("home", cx);
+        assert!(focused(0, cx));
+        after(std::time::Duration::from_millis(400), cx);
+        assert!(says("First question", cx));
+        assert!(says("First answer", cx));
+        assert!(!says("Second answer", cx));
+        keys("escape", cx);
+        after(std::time::Duration::from_millis(600), cx);
+        assert!(!says("First answer", cx));
+    }
+
+    #[test]
+    fn it_updates_streaming_previews_and_indexes_earlier_messages_only_when_opened() {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(conversation("First answer", false)));
+        let cx = navigator(&mut app, &stops, &Rc::default(), &Rc::default(), &Count::default());
+        focus(0, cx);
+        *stops.borrow_mut() = conversation("The completed answer", true);
+        frame(cx);
+        assert_eq!(stops_of(cx).len(), 3);
+        // The focus stays on the stop it was on, which is the second now.
+        assert!(named(Role::Button, "Go to message 2: First question", cx).is_some());
+        assert!(focused(1, cx));
+        after(std::time::Duration::from_millis(400), cx);
+        assert!(says("The completed answer", cx));
+        *stops.borrow_mut() = conversation("Another update", false);
+        frame(cx);
+        assert_eq!(stops_of(cx).len(), 2);
+        assert!(!stops_of(cx).iter().any(|name| name.contains("Earlier question")));
+    }
+
+    #[test]
+    fn it_jumps_to_the_message_pressed_and_follows_which_message_is_being_read() {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(conversation("First answer", false)));
+        let (active, go) = (Rc::new(RefCell::new(None::<String>)), Count::default());
+        *active.borrow_mut() = Some(stops.borrow()[0].id.to_string());
+        let cx = navigator(&mut app, &stops, &active, &Rc::default(), &go);
+        let current = |name: &str, cx: &mut VisualTestContext| {
+            nodes(cx).into_iter().any(|node| {
+                node.node.label() == Some(name)
+                    && node.said.as_ref().is_some_and(|said| {
+                        said.attrs
+                            .iter()
+                            .any(|(key, value)| key == "aria-current" && value == "location")
+                    })
+            })
+        };
+        assert!(current("Go to message 1: First question", cx));
+        assert!(!current("Go to message 2: Second question", cx));
+        let second = named(Role::Button, "Go to message 2: Second question", cx).expect("the second");
+        crate::flow_test::click(second.bounds.center(), cx);
+        assert_eq!(go.get(), 1);
+        *active.borrow_mut() = Some(stops.borrow()[1].id.to_string());
+        frame(cx);
+        assert!(current("Go to message 2: Second question", cx));
+        *active.borrow_mut() = Some(stops.borrow()[0].id.to_string());
+        frame(cx);
+        assert!(current("Go to message 1: First question", cx));
+    }
+
+    #[test]
+    fn it_readies_the_previews_of_the_messages_its_view_can_reach_and_of_one_the_keys_come_to_from_afar() {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(long(100)));
+        let reach = Rc::new(Cell::new(Some(Reach::of(0., 400., 1500., 100))));
+        let cx = navigator(&mut app, &stops, &Rc::default(), &reach, &Count::default());
+        let all = stops_of(cx);
+        assert_eq!(all.len(), 100);
+        // A preview's trigger says whether it is open; a stop with none ready says nothing.
+        assert!(ready(&all[10], cx));
+        assert!(!ready(&all[60], cx));
+        assert!(ready(&all[99], cx));
+        // The keys come to a stop out of reach: it keeps the focus, and shows its preview as any stop does.
+        focus(80, cx);
+        assert!(focused(80, cx));
+        assert!(says("Answer 81", cx));
+        // Scrolled to, the stops in view are ready.
+        reach.set(Some(Reach::of(900., 400., 1500., 100)));
+        frame(cx);
+        assert!(ready("Go to message 61: Question 61", cx));
+    }
+
+    #[test]
+    fn it_takes_the_person_to_a_message_whose_stop_they_pressed_out_of_reach_drawing_the_stop_as_it_was_until_the_press_is_over()
+     {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(long(100)));
+        let reach = Rc::new(Cell::new(Some(Reach::of(0., 400., 1500., 100))));
+        let go = Count::default();
+        let cx = navigator(&mut app, &stops, &Rc::default(), &reach, &go);
+        let name = "Go to message 61: Question 61";
+        assert!(!ready(name, cx));
+        // Pressed, it takes the focus, as a button does, and the view scrolls to it: both would ready its preview.
+        let at = named(Role::Button, name, cx).expect("the stop").bounds.center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        focus(60, cx);
+        reach.set(Some(Reach::of(900., 400., 1500., 100)));
+        frame(cx);
+        // Released, the click lands on the tick the press began on: still there, as it was.
+        assert!(!ready(name, cx));
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        frame(cx);
+        assert_eq!(go.get(), 1);
+        // Then its preview is ready, and the focus stays on it: it shows, as on any stop focused.
+        after(std::time::Duration::from_millis(400), cx);
+        assert!(ready(name, cx));
+        assert!(focused(60, cx));
+        assert!(says("Answer 61", cx));
+    }
+
+    #[test]
+    fn it_leaves_short_conversations_and_empty_chats_clear() {
+        let mut app = app();
+        let stops: Stops = Rc::new(RefCell::new(conversation("First answer", false)));
+        let cx = open(&mut app, {
+            let stops = stops.clone();
+            move |_, _| {
+                ThreadNavigator::new("nav", stops.borrow().clone())
+                    .overflow(false)
+                    .into_any_element()
+            }
+        });
+        assert!(named(Role::Navigation, "Conversation navigation", cx).is_none());
+        *stops.borrow_mut() = Vec::new();
+        frame(cx);
+        assert!(named(Role::Navigation, "Conversation navigation", cx).is_none());
+
+        let mut app = crate::flow_test::app();
+        let cx = open(&mut app, |_, _| {
+            ThreadNavigator::new("nav", Vec::new()).into_any_element()
+        });
+        assert!(named(Role::Navigation, "Conversation navigation", cx).is_none());
+    }
+}
