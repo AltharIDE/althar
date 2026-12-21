@@ -2049,6 +2049,42 @@ mod tests {
         assert_eq!(left("Halyard", cx), before - 40.);
     }
 
+    /// Splits the window's buttons between its ends where the desktop does: one first, the other after what the bar
+    /// holds at its end.
+    #[test]
+    fn splits_the_windows_buttons_between_its_ends_where_the_desktop_does() {
+        use crate::window_buttons::{WindowButtonName, WindowButtonsLook, WindowControls};
+        let mut app = harness::app();
+        let cx = harness::open(&mut app, move |_, _| {
+            ProjectTabs::new(
+                "tabs",
+                ProjectTabsProps {
+                    tabs: Vec::new(),
+                    current: None,
+                    lights: Lights::Drawn,
+                    controls: Some(WindowControls {
+                        look: WindowButtonsLook::Kde,
+                        tone: None,
+                        start: vec![WindowButtonName::Close],
+                        end: vec![WindowButtonName::Maximize],
+                    }),
+                    ..ProjectTabsProps::default()
+                },
+            )
+            .on_select(|_, _, _| {})
+            .on_close(|_, _, _| {})
+            .end(althar_kit::primitives::Button::new("gear", "Gear"))
+            .into_any_element()
+        });
+        let names: Vec<String> = harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Button)
+            .filter_map(|node| node.node.label().map(str::to_owned))
+            .collect();
+        assert_eq!(names.first().map(String::as_str), Some("Close the window"));
+        assert_eq!(names[names.len() - 2..], ["Gear", "Maximize the window"]);
+    }
+
     /// Draws the window's own buttons where the system draws none, and hands each press on.
     #[test]
     fn draws_the_windows_own_buttons_and_hands_each_press_on() {
