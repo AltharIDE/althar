@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use althar_kit::{
     control::eased_number_over,
-    css::{El, Module, el},
+    css::{El, Module, State, el},
+    forced::{self, Kind},
     foundations::{Icon, IconName, icon::drawing, vocabulary::Verdict},
     observe::{Looped, ObservePart as _},
     primitives::{
@@ -21,7 +22,8 @@ use althar_words::{types::ReviewLineText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     Refineable as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Transformation, Window, div, px, radians, svg,
+    StyleRefinement, Styled, Transformation, Window, div, prelude::FluentBuilder as _, px, radians,
+    svg,
 };
 use serde::Deserialize;
 
@@ -212,6 +214,14 @@ impl RenderOnce for ReviewLine {
         review = review.attr("data-state", if is_open { "open" } else { "closed" });
         // a button is as wide as what it holds, as a browser lays one out
         let row = line(el(&STYLES, "row").tag("button"), window, cx);
+        // what a story forces on it, taken as it is made: its words ease as under the pointer
+        let forced = forced::take(Kind::new("button"));
+        let row = row
+            .when(forced.hover, |row| row.state(State::Hover, true))
+            .when(forced.pressed, |row| row.state(State::Active, true))
+            .when(forced.focus_visible, |row| {
+                row.state(State::FocusVisible, true)
+            });
         // Its name, as a browser makes it of what it holds: the model's "·" a flex item of its own, the others' in
         // their words' lines.
         let mut name = format!("{} · {}", t.review, props.model.name);
