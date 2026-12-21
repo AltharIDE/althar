@@ -27,6 +27,10 @@ use crate::control::PagesAsk;
 pub struct Pages {
     pub web: Web,
     /// Where CEF is fetched to and its profiles kept.
+    #[cfg_attr(
+        not(feature = "test-hooks"),
+        allow(dead_code, reason = "only the test hooks open a page yet")
+    )]
     pub data: PathBuf,
 }
 
@@ -119,6 +123,10 @@ fn installer(data: &Path) -> Option<Installer> {
 
 impl Pages {
     /// What fetches CEF, where this platform has one.
+    #[cfg_attr(
+        not(feature = "test-hooks"),
+        allow(dead_code, reason = "only the test hooks open a page yet")
+    )]
     pub fn installer(&self) -> Option<Installer> {
         installer(&self.data)
     }
@@ -301,6 +309,10 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
 }
 
 /// Opens a page beside the conversation on show, for its owner's profile.
+#[cfg_attr(
+    not(feature = "test-hooks"),
+    allow(dead_code, reason = "only the test hooks open a page yet")
+)]
 pub fn open_beside(
     thread: &Entity<ThreadScreen>,
     url: String,
