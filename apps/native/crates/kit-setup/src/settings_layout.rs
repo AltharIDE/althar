@@ -107,8 +107,12 @@ impl RenderOnce for SettingsLayout {
             .child(
                 el(&STYLES, "columns")
                     .child(
+                        // `position: sticky; top: 28px` keeps the side in sight while a long page scrolls. The kit's
+                        // CSS lays a sticky element out as a relative one, which its `top` would move down the
+                        // page: until it sticks, the side stands where it falls, its `top` unset here.
                         el(&STYLES, "side")
                             .tag("aside")
+                            .style("top", "0")
                             .on(div().id((id.clone(), "side")).role(Role::Complementary))
                             .observed()
                             .element(self.side),

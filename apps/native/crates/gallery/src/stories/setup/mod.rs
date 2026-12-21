@@ -7,12 +7,16 @@ use althar_kit_setup::Said;
 
 use crate::tree::{Props, Registry};
 
+mod preferences;
 mod setting_parts;
+mod settings_layout;
 mod settings_nav;
 
 pub fn register(registry: &mut Registry) {
     settings_nav::register(registry);
     setting_parts::register(registry);
+    settings_layout::register(registry);
+    preferences::register(registry);
 }
 
 /// A `ReactNode` prop as a part takes one that is most often words: its words where it is only words (a string, a
