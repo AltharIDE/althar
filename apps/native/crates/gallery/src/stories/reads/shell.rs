@@ -25,9 +25,8 @@ pub fn register(registry: &mut Registry) {
 
 /// What `thread-code--in-a-message`'s host finds its names name (`Code.stories.tsx`' `FOUND`).
 fn found_in_a_message() -> FoundNames {
-    let fixtures: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/fixtures/thread/code.json"))
-            .expect("the code fixtures");
+    // Read where the gallery runs, never in its build: the fixtures are generated (`crate::data::fixture_json`).
+    let fixtures = crate::data::fixture_json("thread/code");
     let of = |key: &str| -> FoundCode {
         serde_json::from_value(fixtures[key].clone()).expect("a found code")
     };
@@ -60,10 +59,7 @@ fn provider(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             // the story's peek: `<CodePeek found where={TASK} read={limitsRead} onBeside onGo />`
             peek: Rc::new(move |found, from, _, _| match in_a_message {
                 true => {
-                    let fixtures: serde_json::Value = serde_json::from_str(include_str!(
-                        "../../../data/fixtures/thread/code.json"
-                    ))
-                    .expect("the code fixtures");
+                    let fixtures = crate::data::fixture_json("thread/code");
                     let read: CodeRead =
                         serde_json::from_value(fixtures["limitsRead"].clone()).expect("a read");
                     let id = from.cloned().unwrap_or_else(|| "peek".into());
