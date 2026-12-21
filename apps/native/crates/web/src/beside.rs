@@ -213,12 +213,21 @@ impl Beside {
             let (page, standing) = self.open(owner, &asleep.url)?;
             self.loaded(page, &standing, None)?;
         }
-        if let Some(held) = locked(&self.pages).get_mut(&owner.id) {
+        // A page hidden draws nothing: while an agent acts on it, it draws (off screen), and is hidden again after.
+        let hidden = locked(&self.pages).get_mut(&owner.id).and_then(|held| {
             held.calls += 1;
+            (!held.shown && held.calls == 1).then_some(held.page)
+        });
+        if let Some(page) = hidden {
+            self.web.send(ToHelper::Shown { page, shown: true });
         }
         let done = self.run_awake(owner, call);
-        if let Some(held) = locked(&self.pages).get_mut(&owner.id) {
+        let still_hidden = locked(&self.pages).get_mut(&owner.id).and_then(|held| {
             held.calls = held.calls.saturating_sub(1);
+            (!held.shown && held.calls == 0).then_some(held.page)
+        });
+        if let (Some(page), Some(_)) = (still_hidden, hidden) {
+            self.web.send(ToHelper::Shown { page, shown: false });
         }
         self.sleep();
         done
@@ -233,11 +242,16 @@ impl Beside {
         {
             let _ = self.open(&named, &asleep.url);
         }
-        if let Some(held) = locked(&self.pages).get_mut(owner) {
+        let told = locked(&self.pages).get_mut(owner).map(|held| {
             if held.shown && !shown {
                 held.hidden_since = Instant::now();
             }
             held.shown = shown;
+            held.page
+        });
+        // Hidden, a page draws nothing and its timers slow, as a hidden view's in Electron.
+        if let Some(page) = told {
+            self.web.send(ToHelper::Shown { page, shown });
         }
         self.sleep();
     }

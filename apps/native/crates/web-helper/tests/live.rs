@@ -731,6 +731,11 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         call(json!({ "op": "dialog", "accept": true })).unwrap_err(),
         "No dialog is showing."
     );
+    // Its conversation shown and then hidden: hidden, it draws nothing, yet an agent's screenshot of it still comes.
+    beside.shown("task_0123456789abcdef0123456789abcdef", true);
+    beside.shown("task_0123456789abcdef0123456789abcdef", false);
+    let hidden_shot = call(json!({ "op": "screenshot", "fullPage": false })).unwrap();
+    assert!(hidden_shot["picture"]["width"].as_u64().unwrap() > 0);
     let (_, watching) = beside
         .watch("task_0123456789abcdef0123456789abcdef")
         .unwrap();
