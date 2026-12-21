@@ -120,3 +120,88 @@ impl RenderOnce for UpstreamOffer {
         card
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::UpstreamOffer;
+    use crate::harness::{Count, app, click, frame, nodes, open};
+
+    fn painted(cx: &mut gpui_kit::VisualTestContext) -> String {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
+
+    fn button(nodes: &[Node], name: &str) -> Node {
+        nodes
+            .iter()
+            .find(|node| node.node.role() == Role::Button && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no button named {name:?}"))
+            .clone()
+    }
+
+    #[test]
+    fn asks_says_what_stays_and_takes_either_answer() {
+        let (accept, not_now) = (Count::default(), Count::default());
+        let mut app = app();
+        let cx = open(&mut app, {
+            let (accept, not_now) = (accept.clone(), not_now.clone());
+            move |_, _| {
+                let (accept, not_now) = (accept.clone(), not_now.clone());
+                UpstreamOffer::new("offer", "AltharIDE/althar")
+                    .on_accept(move |_, _, _| accept.bump())
+                    .on_not_now(move |_, _, _| not_now.bump())
+                    .into_any_element()
+            }
+        });
+        let said = painted(cx);
+        assert!(said.contains(
+            "You can push to AltharIDE/althar now. Push new tasks’ branches there instead of your fork?"
+        ), "{said}");
+        assert!(
+            said.contains("Pull requests already open stay on your fork."),
+            "{said}"
+        );
+        let found = nodes(cx);
+        assert!(!found.iter().any(|node| node.node.role() == Role::Alert));
+        click(button(&found, "Not now").bounds.center(), cx);
+        assert_eq!(not_now.get(), 1);
+        let found = nodes(cx);
+        click(button(&found, "Push there").bounds.center(), cx);
+        assert_eq!(accept.get(), 1);
+        assert_eq!(not_now.get(), 1);
+    }
+
+    #[test]
+    fn says_why_an_answer_didnt_go_through() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            UpstreamOffer::new("offer", "AltharIDE/althar")
+                .on_accept(|_, _, _| {})
+                .on_not_now(|_, _, _| {})
+                .error("You can’t push there yet.")
+                .into_any_element()
+        });
+        let said = painted(cx);
+        let found = nodes(cx);
+        let alert = found
+            .iter()
+            .find(|node| node.node.role() == Role::Alert)
+            .expect("the alert");
+        let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+        let words: Vec<String> = lines[alert.lines.clone()]
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect();
+        assert_eq!(words.join(" "), "You can’t push there yet.", "{said}");
+    }
+}

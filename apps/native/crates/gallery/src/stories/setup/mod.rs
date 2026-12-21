@@ -43,10 +43,10 @@ mod skills;
 mod storage;
 mod tracker_binding;
 
-#[cfg(feature = "wip-b")]
 pub mod add_worker;
 pub mod charter;
 pub mod cloud;
+pub mod computers;
 pub mod control_center;
 pub mod edge_mini;
 pub mod new_project_defaults;
@@ -58,7 +58,6 @@ pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
-#[cfg(feature = "wip-a")]
 pub mod runnables;
 pub mod setup_timeline;
 pub mod setup_walk;
@@ -110,6 +109,7 @@ pub fn register(registry: &mut Registry) {
     conventions::register(registry);
     instructions::register(registry);
     task_folders::register(registry);
+    project_pulse::register(registry);
     skill_tiles::register(registry);
     skill_sheet::register(registry);
     server_tiles::register(registry);
@@ -117,12 +117,9 @@ pub fn register(registry: &mut Registry) {
     add_server_dialog::register(registry);
     agent_catalog::register(registry);
     other_tools::register(registry);
-    #[cfg(feature = "wip-b")]
-    project_pulse::register(registry);
     phones::register(registry);
-    #[cfg(feature = "wip-b")]
     add_worker::register(registry);
-    #[cfg(feature = "wip-a")]
+    computers::register(registry);
     runnables::register(registry);
 }
 

@@ -1033,3 +1033,412 @@ impl RenderOnce for RelayOffer {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{
+        AnyElement, App, IntoElement as _, ParentElement as _, Role, TestAppContext,
+        VisualTestContext, Window, accesskit::Toggled, div,
+    };
+
+    use super::{
+        RelayBand, RelayBandProps, RelayCard, RelayCardProps, RelayFar, RelayHere, RelayMissed,
+        RelayOffer, RelayOfferProps, RelayStage, RelayWire, WireStage, text,
+    };
+    use crate::harness::{Count, app, click, frame, nodes, open};
+
+    fn here() -> RelayHere {
+        RelayHere {
+            name: "MacBook Pro".into(),
+            place: Some("mara-mbp.local".into()),
+        }
+    }
+
+    /// Every word the window paints, its lines joined, as a page's text content.
+    fn painted(cx: &mut VisualTestContext) -> String {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let lines: Vec<String> = cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        });
+        lines
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The words painted inside a node.
+    fn words_in(node: &Node, cx: &mut VisualTestContext) -> String {
+        let lines = cx.update(|window, _| althar_kit::observe::painted_text(window));
+        lines[node.lines.clone()]
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn find(cx: &mut VisualTestContext, role: Role, name: &str) -> Option<Node> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+    }
+
+    fn of_role(cx: &mut VisualTestContext, role: Role) -> Vec<Node> {
+        nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == role)
+            .collect()
+    }
+
+    fn press(cx: &mut VisualTestContext, name: &str) {
+        let button =
+            find(cx, Role::Button, name).unwrap_or_else(|| panic!("no button named {name:?}"));
+        click(button.bounds.center(), cx);
+    }
+
+    /// What a test shows, and shows again changed: the window draws what the cell holds.
+    type Shown<T> = Rc<RefCell<T>>;
+
+    fn show<'a, T: Clone + 'static>(
+        app: &'a mut TestAppContext,
+        shown: &Shown<T>,
+        draw: impl Fn(T, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> &'a mut VisualTestContext {
+        let shown = shown.clone();
+        open(app, move |window, cx| {
+            draw(shown.borrow().clone(), window, cx)
+        })
+    }
+
+    fn card_props(stage: RelayStage) -> RelayCardProps {
+        RelayCardProps {
+            stage,
+            here: here(),
+            phone: None,
+            missed: None,
+            lit: false,
+        }
+    }
+
+    fn band_props(stage: RelayStage) -> RelayBandProps {
+        RelayBandProps {
+            stage,
+            here: here(),
+            phone: None,
+            missed: None,
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct Handlers {
+        turn_on: Count,
+        sign_in: Count,
+        new_key: Count,
+    }
+
+    fn offer(
+        at: RelayFar,
+        on: &Handlers,
+    ) -> impl Fn(RelayStage, &mut Window, &mut App) -> AnyElement + 'static {
+        let on = on.clone();
+        move |stage, _, _| {
+            let (turn_on, sign_in, new_key) =
+                (on.turn_on.clone(), on.sign_in.clone(), on.new_key.clone());
+            RelayOffer::new("offer", RelayOfferProps { stage, at })
+                .on_turn_on(move |_, _| turn_on.bump())
+                .on_sign_in(move |_, _| sign_in.bump())
+                .on_new_key(move |_, _| new_key.bump())
+                .into_any_element()
+        }
+    }
+
+    fn band(
+        on: &Handlers,
+        account: &Count,
+    ) -> impl Fn((RelayStage, Option<&'static str>), &mut Window, &mut App) -> AnyElement + 'static
+    {
+        let (on, account) = (on.clone(), account.clone());
+        move |(stage, under), _, _| {
+            let (turn_on, sign_in, new_key, account) = (
+                on.turn_on.clone(),
+                on.sign_in.clone(),
+                on.new_key.clone(),
+                account.clone(),
+            );
+            let band = RelayBand::new("band", band_props(stage))
+                .on_turn_on(move |_, _| turn_on.bump())
+                .on_sign_in(move |_, _| sign_in.bump())
+                .on_new_key(move |_, _| new_key.bump())
+                .on_account(move |_, _| account.bump());
+            match under {
+                Some(code) => band.under(div().child(code)).into_any_element(),
+                None => band.into_any_element(),
+            }
+        }
+    }
+
+    fn card(
+        changed: &Rc<RefCell<Vec<bool>>>,
+        new_key: &Count,
+    ) -> impl Fn(RelayCardProps, &mut Window, &mut App) -> AnyElement + 'static {
+        let (changed, new_key) = (changed.clone(), new_key.clone());
+        move |props, _, _| {
+            let (changed, new_key) = (changed.clone(), new_key.clone());
+            RelayCard::new("card", props)
+                .on_change(move |on, _, _| changed.borrow_mut().push(on))
+                .on_new_key(move |_, _| new_key.bump())
+                .into_any_element()
+        }
+    }
+
+    // The relay's card on the account.
+
+    #[test]
+    fn has_a_switch_only_where_someone_is_signed_in_here() {
+        for stage in [RelayStage::Out, RelayStage::Lapsed, RelayStage::Removed] {
+            let mut app = app();
+            let cx = show(
+                &mut app,
+                &Rc::new(RefCell::new(card_props(stage))),
+                card(&Default::default(), &Default::default()),
+            );
+            assert!(of_role(cx, Role::Switch).is_empty());
+        }
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            &Rc::new(RefCell::new(card_props(RelayStage::On))),
+            card(&Default::default(), &Default::default()),
+        );
+        let title = format!("Reach {} from anywhere", text().this);
+        let switch = find(cx, Role::Switch, &title).expect("the switch");
+        assert_eq!(switch.node.toggled(), Some(Toggled::True));
+    }
+
+    #[test]
+    fn says_what_still_works_where_it_stopped_with_the_sign_in() {
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            &Rc::new(RefCell::new(card_props(RelayStage::Lapsed))),
+            card(&Default::default(), &Default::default()),
+        );
+        assert!(painted(cx).contains(
+            "Stopped when your sign-in here ran out. Phones on its Wi-Fi still reach it."
+        ));
+    }
+
+    #[test]
+    fn turns_on_and_off_by_its_switch_and_a_copied_key_is_shut_out_by_a_new_one() {
+        let (changed, new_key) = (Rc::new(RefCell::new(Vec::new())), Count::default());
+        let shown = Rc::new(RefCell::new(card_props(RelayStage::Off)));
+        let mut app = app();
+        let cx = show(&mut app, &shown, card(&changed, &new_key));
+        let switch = of_role(cx, Role::Switch).remove(0);
+        click(switch.bounds.center(), cx);
+        assert_eq!(*changed.borrow(), [true]);
+        *shown.borrow_mut() = card_props(RelayStage::Copied);
+        painted(cx);
+        let alert = of_role(cx, Role::Alert).remove(0);
+        let said = words_in(&alert, cx);
+        let this = text().this;
+        assert!(
+            said.contains(&format!("Another computer is using {this}’s relay key")),
+            "{said}"
+        );
+        assert!(said.contains("Nobody got in with it"), "{said}");
+        press(cx, "Make a new key");
+        assert_eq!(new_key.get(), 1);
+    }
+
+    #[test]
+    fn says_a_phones_miss_from_away_only_while_its_off() {
+        let missed = Some(RelayMissed {
+            name: "Mara’s iPhone".into(),
+            when: "today at 08:12".into(),
+        });
+        let shown = Rc::new(RefCell::new(RelayCardProps {
+            missed: missed.clone(),
+            ..card_props(RelayStage::Off)
+        }));
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            &shown,
+            card(&Default::default(), &Default::default()),
+        );
+        assert!(
+            painted(cx)
+                .contains("Mara’s iPhone couldn’t reach it away from its Wi-Fi, today at 08:12.")
+        );
+        *shown.borrow_mut() = RelayCardProps {
+            missed,
+            ..card_props(RelayStage::Connecting { problem: None })
+        };
+        let said = painted(cx);
+        assert!(!said.contains("couldn’t reach it away"), "{said}");
+        assert!(said.contains("Connecting to the relay…"), "{said}");
+    }
+
+    #[test]
+    fn hides_its_drawing_from_assistive_technology_the_words_say_it() {
+        let shown = Rc::new(RefCell::new(RelayCardProps {
+            phone: Some("Mara’s iPhone".into()),
+            ..card_props(RelayStage::On)
+        }));
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            &shown,
+            card(&Default::default(), &Default::default()),
+        );
+        // The drawing paints the phone's name, and no node says it.
+        assert!(painted(cx).contains("Mara’s iPhone"));
+        assert!(nodes(cx).iter().all(|node| {
+            !node
+                .node
+                .label()
+                .is_some_and(|name| name.contains("Mara’s iPhone"))
+        }));
+        let title = format!("Reach {} from anywhere", text().this);
+        assert!(find(cx, Role::Region, &title).is_some_and(|region| region.visible));
+    }
+
+    // The wire.
+
+    #[test]
+    fn draws_a_worker_at_its_far_end_where_a_worker_is_what_reaches_it_and_a_phone_otherwise() {
+        type Wire = (WireStage, Option<&'static str>, RelayFar);
+        let shown: Shown<Wire> = Rc::new(RefCell::new((WireStage::Off, None, RelayFar::Worker)));
+        let mut app = app();
+        let cx = show(&mut app, &shown, |(stage, phone, far), _, _| {
+            RelayWire::new("wire", stage, here())
+                .phone(phone.map(Into::into))
+                .far(far)
+                .into_any_element()
+        });
+        let said = painted(cx);
+        assert!(said.contains("Your worker"), "{said}");
+        assert!(said.contains("On its network only"), "{said}");
+        *shown.borrow_mut() = (WireStage::On, None, RelayFar::Worker);
+        let said = painted(cx);
+        assert!(said.contains("Anywhere"), "{said}");
+        *shown.borrow_mut() = (WireStage::Off, Some("Mara’s iPhone"), RelayFar::Phone);
+        let said = painted(cx);
+        assert!(said.contains("Mara’s iPhone"), "{said}");
+        assert!(said.contains("On its Wi-Fi only"), "{said}");
+    }
+
+    // The band at the head of Computers.
+
+    #[test]
+    fn turns_it_on_in_place_and_signs_in_in_place_its_code_under_it() {
+        let on = Handlers::default();
+        let shown = Rc::new(RefCell::new((RelayStage::Off, None)));
+        let mut app = app();
+        let cx = show(&mut app, &shown, band(&on, &Default::default()));
+        press(cx, "Reach it from anywhere");
+        assert_eq!(on.turn_on.get(), 1);
+        *shown.borrow_mut() = (RelayStage::Out, None);
+        frame(cx);
+        press(cx, "Sign in");
+        assert_eq!(on.sign_in.get(), 1);
+        // While the code waits, it's under the band, and Sign in isn't offered twice.
+        *shown.borrow_mut() = (RelayStage::Out, Some("KX4-27Q"));
+        assert!(painted(cx).contains("KX4-27Q"));
+        assert!(find(cx, Role::Button, "Sign in").is_none());
+    }
+
+    #[test]
+    fn once_on_says_so_slimly_and_where_its_setting_is() {
+        let account = Count::default();
+        let shown = Rc::new(RefCell::new((RelayStage::On, None)));
+        let mut app = app();
+        let cx = show(&mut app, &shown, band(&Default::default(), &account));
+        let said = painted(cx);
+        assert!(
+            said.contains(&format!(
+                "{} is reachable from anywhere",
+                text().this_capital
+            )),
+            "{said}"
+        );
+        press(cx, "In your account");
+        assert_eq!(account.get(), 1);
+    }
+
+    // Pair a phone's line.
+
+    #[test]
+    fn offers_the_relay_where_it_isnt_on_and_says_nothing_once_it_is() {
+        let shown = Rc::new(RefCell::new(RelayStage::Out));
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            &shown,
+            offer(RelayFar::Phone, &Default::default()),
+        );
+        let said = painted(cx);
+        assert!(
+            said.contains(&format!(
+                "Sign in, and your phone reaches {} away from its Wi-Fi too. Free.",
+                text().this
+            )),
+            "{said}"
+        );
+        *shown.borrow_mut() = RelayStage::Lapsed;
+        frame(cx);
+        assert!(find(cx, Role::Button, "Sign in again").is_some_and(|button| button.visible));
+        *shown.borrow_mut() = RelayStage::On;
+        assert_eq!(painted(cx), "");
+    }
+
+    #[test]
+    fn speaks_of_a_worker_at_the_foot_of_add_a_worker() {
+        let this = text().this;
+        let shown = Rc::new(RefCell::new(RelayStage::Out));
+        let mut app = app();
+        let cx = show(
+            &mut app,
+            &shown,
+            offer(RelayFar::Worker, &Default::default()),
+        );
+        let said = painted(cx);
+        assert!(
+            said.contains(&format!(
+                "Sign in, and a worker away from {this}’s network reaches it through Althar’s relay. Free."
+            )),
+            "{said}"
+        );
+        *shown.borrow_mut() = RelayStage::Off;
+        let said = painted(cx);
+        assert!(
+            said.contains(&format!("Only a worker on {this}’s network reaches it.")),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn turned_on_from_it_says_so_once_its_on_rather_than_vanishing_under_the_press() {
+        let on = Handlers::default();
+        let shown = Rc::new(RefCell::new(RelayStage::Off));
+        let mut app = app();
+        let cx = show(&mut app, &shown, offer(RelayFar::Phone, &on));
+        press(cx, "Reach it from anywhere");
+        assert_eq!(on.turn_on.get(), 1);
+        *shown.borrow_mut() = RelayStage::Connecting { problem: None };
+        assert!(painted(cx).contains("Connecting to the relay…"));
+        *shown.borrow_mut() = RelayStage::On;
+        assert!(painted(cx).contains("Reachable from anywhere"));
+    }
+}
