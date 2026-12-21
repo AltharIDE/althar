@@ -188,7 +188,6 @@ pub(super) fn rows_of(
     cx: &mut App,
 ) -> Option<Box<dyn SettingRows>> {
     let props = node.props()?;
-    #[cfg(feature = "wip-setup-b")]
     if let Some(rows) = super::tracker_binding::rows_of(node, &props, window, cx) {
         return Some(rows);
     }

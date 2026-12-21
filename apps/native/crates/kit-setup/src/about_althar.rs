@@ -12,15 +12,16 @@ use althar_kit::{
     forced::{self, Kind},
     foundations::{Icon, IconName, Logo},
     observe::Observe as _,
-    primitives::{Button, ButtonSize, ButtonVariant, HeadingLevel, Pressable},
+    primitives::{Button, ButtonSize, ButtonVariant, HeadingLevel, Pressable, Switch},
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
+    div, prelude::FluentBuilder as _,
 };
 
-use crate::preferences::{SettingGroup, SettingList, SettingSwitch};
+use crate::preferences::{SettingGroup, SettingList, SettingRow};
 
 static STYLES: Module = Module::new("setup/AboutAlthar/AboutAlthar.module.css");
 
@@ -191,13 +192,18 @@ impl RenderOnce for AboutHeader {
                 .class(&STYLES, "report")
                 .on_click(move |_, window, cx| report(window, cx))
         });
-        el(&STYLES, "header").tag("header").child(head).child(
-            el(&STYLES, "ways")
-                .when_some(website, |ways, link| ways.child(link))
-                .when_some(notes, |ways, notes| ways.element(notes))
-                .when_some(community, |ways, link| ways.child(link))
-                .when_some(report, |ways, report| ways.element(report)),
-        )
+        el(&STYLES, "header")
+            .tag("header")
+            .on(div().id(id.clone()).role(Role::Banner))
+            .observed()
+            .child(head)
+            .child(
+                el(&STYLES, "ways")
+                    .when_some(website, |ways, link| ways.child(link))
+                    .when_some(notes, |ways, notes| ways.element(notes))
+                    .when_some(community, |ways, link| ways.child(link))
+                    .when_some(report, |ways, report| ways.element(report)),
+            )
     }
 }
 
@@ -305,9 +311,19 @@ impl RenderOnce for HelpImprove {
             t.note
         };
         let dnt = self.do_not_track;
+        // Each switch is described by the line under the panel, which a row without a line of its own can't say.
         let one = |key: &'static str, title: &'static str, on: bool, change: Option<Toggle>| {
-            SettingSwitch::build((self.id.clone(), key), title, on && !dnt, dnt, change)
-                .described(note)
+            let switch_id: ElementId = (ElementId::from((self.id.clone(), key)), "switch").into();
+            SettingRow::new((self.id.clone(), key), title, move |ids, _, _| {
+                let mut switch = Switch::new(switch_id, on && !dnt)
+                    .label(ids.labelled_by)
+                    .described_by(note)
+                    .disabled(dnt);
+                if let Some(change) = change {
+                    switch = switch.on_change(move |on, window, cx| change(on, window, cx));
+                }
+                switch.into_any_element()
+            })
         };
         SettingGroup::new(self.id.clone(), t.title)
             .heading_level(self.heading_level)

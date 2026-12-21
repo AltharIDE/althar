@@ -183,6 +183,10 @@ pub struct ControlGrid {
     columns: u32,
     row: Option<f32>,
     children: Vec<AnyElement>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
+    /// What it holds, for a screen reader: it is then a group by that name (`role="group"`, `aria-label`).
+    label: Option<(ElementId, SharedString)>,
 }
 
 impl ControlGrid {
@@ -191,6 +195,8 @@ impl ControlGrid {
             columns: 4,
             row: None,
             children: Vec::new(),
+            classes: Vec::new(),
+            label: None,
         }
     }
 
@@ -202,6 +208,22 @@ impl ControlGrid {
     /// A row's height, where it isn't the grid's own.
     pub fn row(mut self, row: f32) -> ControlGrid {
         self.row = Some(row);
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.grid}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> ControlGrid {
+        self.classes.push((module, class));
+        self
+    }
+
+    /// Names what it holds: a group by that name, as the web's `role="group"` and `aria-label` on it.
+    pub fn group(
+        mut self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+    ) -> ControlGrid {
+        self.label = Some((id.into(), label.into()));
         self
     }
 }
@@ -221,6 +243,15 @@ impl ParentElement for ControlGrid {
 impl RenderOnce for ControlGrid {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let mut grid = el(&STYLES, "grid").style("--columns", self.columns.to_string());
+        for (module, class) in self.classes {
+            grid = grid.class(module, class);
+        }
+        if let Some((id, label)) = self.label {
+            grid = grid
+                .attr("role", "group")
+                .on(gpui_kit::div().id(id).role(Role::Group).aria_label(label))
+                .observed();
+        }
         if let Some(row) = self.row {
             grid = grid.style("--row", format!("{row}px"));
         }
@@ -339,9 +370,17 @@ pub struct ControlToggle {
     place: Option<ControlPlace>,
     on_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
     on_open: Option<Press>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
 }
 
 impl ControlToggle {
+    /// Adds a class of the consumer's module, as `className={s.tile}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> ControlToggle {
+        self.classes.push((module, class));
+        self
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         title: impl Into<SharedString>,
@@ -358,6 +397,7 @@ impl ControlToggle {
             place: None,
             on_change: None,
             on_open: None,
+            classes: Vec::new(),
         }
     }
 
@@ -463,9 +503,11 @@ impl RenderOnce for ControlToggle {
                 )
             }
         };
-        placed(el(&STYLES, "module half toggle"), self.place)
-            .child(circle)
-            .child(words)
+        let module = self.classes.into_iter().fold(
+            el(&STYLES, "module half toggle"),
+            |module, (sheet, class)| module.class(sheet, class),
+        );
+        placed(module, self.place).child(circle).child(words)
     }
 }
 

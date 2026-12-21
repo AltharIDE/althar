@@ -10,7 +10,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
-    aria::AriaExt as _,
+    aria::{Aria, AriaExt as _, Live},
+    control::focus_handle,
     css::{El, Module, el},
     foundations::{CanState, Icon, IconName},
     observe::Observe as _,
@@ -21,8 +22,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -32,6 +34,16 @@ static STYLES: Module = Module::new("setup/ConnectCard/ConnectParts.module.css")
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Typed = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// An `<output>`: a live region, polite.
+fn polite(root: gpui_kit::Stateful<gpui_kit::Div>) -> AnyElement {
+    root.aria(Aria {
+        live: Some(Live::Polite),
+        ..Aria::default()
+    })
+    .observe()
+    .into_any_element()
+}
 
 fn sub(id: &ElementId, name: impl Into<SharedString>) -> ElementId {
     (id.clone(), name.into()).into()
@@ -49,12 +61,20 @@ pub enum ConnectTone {
     Hint,
 }
 
+/// One run of a line of words: plain, or bold (`<b>`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectRun {
+    Words(SharedString),
+    Bold(SharedString),
+}
+
 /// A line of the step's words. Bold within it names what matters: an account, an owner.
 #[derive(IntoElement)]
 pub struct ConnectText {
     id: ElementId,
     tone: ConnectTone,
     words: Said,
+    runs: Option<Vec<ConnectRun>>,
     style: StyleRefinement,
 }
 
@@ -64,7 +84,16 @@ impl ConnectText {
             id: id.into(),
             tone: ConnectTone::Body,
             words: words.into(),
+            runs: None,
             style: StyleRefinement::default(),
+        }
+    }
+
+    /// Words with bold runs among them, laid out in one line as the web's `<b>` is.
+    pub fn runs(id: impl Into<ElementId>, runs: Vec<ConnectRun>) -> ConnectText {
+        ConnectText {
+            runs: Some(runs),
+            ..ConnectText::new(id, "")
         }
     }
 
@@ -87,8 +116,14 @@ impl RenderOnce for ConnectText {
             ConnectTone::Note => "text note",
             ConnectTone::Hint => "text hint",
         };
-        self.words
-            .into(el(&STYLES, class).tag("p").id(self.id).refine(&self.style))
+        let line = el(&STYLES, class).tag("p").id(self.id).refine(&self.style);
+        match self.runs {
+            Some(runs) => runs.into_iter().fold(line, |line, run| match run {
+                ConnectRun::Words(words) => line.text(words),
+                ConnectRun::Bold(words) => line.child(El::new().tag("b").text(words)),
+            }),
+            None => self.words.into(line),
+        }
     }
 }
 
@@ -242,7 +277,7 @@ impl RenderOnce for ConnectWaiting {
         el(&STYLES, "wait")
             .tag("output")
             .on(div().id(self.id.clone()).role(Role::Status))
-            .observed()
+            .finish(polite)
             .element(Spinner::new(sub(&self.id, "spinner")).size(SpinnerSize::Small))
             .child(self.words.into(El::new().tag("span")))
     }
@@ -319,6 +354,8 @@ impl RenderOnce for ConnectCode {
             .when(self.compact, |code| code.class(&STYLES, "codeCompact"))
             .child(el(&STYLES, "codeText").tag("span").text(self.code))
             .element(button)
+            // The web's copy button is followed by its empty live region, a flex item the gap counts.
+            .child(El::new().tag("span"))
     }
 }
 
@@ -458,6 +495,9 @@ impl RenderOnce for ConnectPerms {
         let t = &words().kit.setup.connect_perms;
         let fold = self.fold;
         let open = window.use_keyed_state((self.id.clone(), "open"), cx, |_, _| !fold);
+        // Opened from its press, which goes: focus goes to what it opened, so the keyboard carries on there.
+        let take = window.use_keyed_state((self.id.clone(), "take"), cx, |_, _| false);
+        let focus = focus_handle(sub(&self.id, "title"), window, cx);
         if !*open.read(cx) {
             return el(&STYLES, "foldRow")
                 .id(self.id.clone())
@@ -465,6 +505,7 @@ impl RenderOnce for ConnectPerms {
                     LinkButton::new(sub(&self.id, "see"), t.see(self.rows.len() as f64))
                         .expanded(false)
                         .on_click(move |_, _, cx| {
+                            take.update(cx, |take, _| *take = true);
                             open.update(cx, |open, cx| {
                                 *open = true;
                                 cx.notify();
@@ -474,6 +515,10 @@ impl RenderOnce for ConnectPerms {
                 .into_any_element();
         }
         let title = self.text.title.unwrap_or_else(|| t.title.into());
+        if *take.read(cx) {
+            take.update(cx, |take, _| *take = false);
+            window.focus(&focus, cx);
+        }
         let mut sheet = el(&STYLES, "sheet")
             .tag("dl")
             .when(self.mono, |sheet| sheet.class(&STYLES, "mono"));
@@ -493,7 +538,14 @@ impl RenderOnce for ConnectPerms {
         }
         el(&STYLES, "perms")
             .id(self.id)
-            .child(el(&STYLES, "k").tag("p").attr("tabindex", "-1").text(title))
+            .child(
+                el(&STYLES, "k")
+                    .tag("p")
+                    .attr("tabindex", "-1")
+                    .on(div().id(sub(&self.id, "title")).track_focus(&focus))
+                    .observed()
+                    .text(title),
+            )
             .child(sheet)
             .into_any_element()
     }
@@ -593,7 +645,7 @@ impl RenderOnce for ConnectClip {
         el(&STYLES, "clip")
             .tag("output")
             .on(div().id(self.id.clone()).role(Role::Status))
-            .observed()
+            .finish(polite)
             .child(
                 el(&STYLES, "clipMark")
                     .tag("svg")
@@ -788,7 +840,12 @@ impl RenderOnce for ConnectField {
         });
         let row = el(&STYLES, "fieldRow")
             .tag("span")
-            .child(El::new().tag("input").styling(field))
+            .child(
+                El::new()
+                    .styling(field)
+                    .style("flex", "1")
+                    .style("min-width", "0"),
+            )
             .when_some(press, |row, press| row.element(press));
         let form = el(&STYLES, "field")
             .tag("form")
@@ -854,13 +911,24 @@ impl ConnectChecks {
 impl RenderOnce for ConnectChecks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.connect_checks;
+        let busy = self
+            .items
+            .iter()
+            .any(|item| item.state == CanState::Checking);
         let mut list = el(&STYLES, "cans")
             .tag("ul")
             .on(div()
                 .id(self.id.clone())
                 .role(Role::List)
                 .aria_label(self.label))
-            .observed();
+            .finish(move |list| {
+                list.aria(Aria {
+                    busy,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            });
         for item in self.items {
             let (class, said) = match item.state {
                 CanState::Can => ("can isCan", t.can),

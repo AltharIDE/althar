@@ -138,6 +138,8 @@ pub struct SettingGroup {
     /// The name's rank in the page's outline: one under the page's own.
     heading_level: HeadingLevel,
     children: Vec<Kid>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -145,6 +147,12 @@ impl SettingGroup {
     /// Adds a setting that is several rows, each a child of this section ([`SettingRows`]).
     pub fn rows(mut self, rows: impl SettingRows) -> SettingGroup {
         self.children.push(Kid::Rows(Box::new(rows)));
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.group}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SettingGroup {
+        self.classes.push((module, class));
         self
     }
 
@@ -162,6 +170,7 @@ impl SettingGroup {
             action: None,
             heading_level: HeadingLevel::H2,
             children: Vec::new(),
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -199,6 +208,14 @@ impl RenderOnce for SettingGroup {
         let id = self.id;
         let page = in_settings_page();
         let children = self.children;
+        let classes = self.classes;
+        let classed = move |section: El| {
+            classes
+                .into_iter()
+                .fold(section, |section, (module, class)| {
+                    section.class(module, class)
+                })
+        };
         // A region named by its heading (`aria-labelledby`).
         let host = div()
             .id(id.clone())
@@ -212,7 +229,7 @@ impl RenderOnce for SettingGroup {
         if page {
             let about = words().kit.setup.setting_group.about(&self.title);
             let body = Kid::into(children, el(&PARTS, "sectionBody"), page, window, cx);
-            return el(&PARTS, "section")
+            return classed(el(&PARTS, "section"))
                 .tag("section")
                 .on(host)
                 .observed()
@@ -237,7 +254,7 @@ impl RenderOnce for SettingGroup {
                 )
                 .child(body);
         }
-        let group = el(&STYLES, "group")
+        let group = classed(el(&STYLES, "group"))
             .tag("section")
             .on(host)
             .observed()

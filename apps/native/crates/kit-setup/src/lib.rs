@@ -4,7 +4,6 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
-#[cfg(feature = "wip-setup-b")]
 mod about_althar;
 mod agent_install;
 mod agent_tabs;
@@ -20,12 +19,10 @@ mod empty_state;
 #[cfg(test)]
 mod harness;
 mod instructions;
-#[cfg(feature = "wip-setup-b")]
 mod model_switches;
 pub mod new_project_defaults;
 #[cfg(feature = "wip-b")]
 pub mod phones;
-#[cfg(feature = "wip-setup-b")]
 mod plans_and_reviews;
 mod preferences;
 pub mod relay;
@@ -40,15 +37,13 @@ mod settings_nav;
 pub mod setup_timeline;
 pub mod setup_walk;
 mod skills;
-#[cfg(feature = "wip-setup-b")]
 mod storage;
 pub mod task_folder_place;
 pub mod task_folders;
-#[cfg(feature = "wip-setup-b")]
+pub mod tool_tiles;
 mod tracker_binding;
 pub mod upstream_offer;
 
-#[cfg(feature = "wip-setup-b")]
 pub use about_althar::{AboutHeader, HelpImprove};
 pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
 pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
@@ -58,7 +53,7 @@ pub use app_version::{AppVersion, AppVersionProps};
 pub use connect_card::{
     ConnectActions, ConnectAlign, ConnectCan, ConnectChecks, ConnectClip, ConnectCode,
     ConnectCodeText, ConnectFacts, ConnectFactsRow, ConnectField, ConnectFieldType, ConnectFound,
-    ConnectFoundTone, ConnectPermission, ConnectPerms, ConnectPermsText, ConnectSteps,
+    ConnectFoundTone, ConnectPermission, ConnectPerms, ConnectPermsText, ConnectRun, ConnectSteps,
     ConnectStepsText, ConnectText, ConnectTone, ConnectWaiting,
 };
 pub use connections::{Connections, ServiceConnection, ServiceOption};
@@ -67,9 +62,7 @@ pub use conventions::{
 };
 pub use empty_state::{EmptyState, EmptyStateVariant};
 pub use instructions::{Instructions, InstructionsShown};
-#[cfg(feature = "wip-setup-b")]
 pub use model_switches::{ModelSwitches, SwitchedModel};
-#[cfg(feature = "wip-setup-b")]
 pub use plans_and_reviews::{
     PlansAndReviews, PlansAndReviewsChange, PlansAndReviewsValue, RoundsOut,
 };
@@ -96,7 +89,5 @@ pub use settings_nav::{
     SettingsSection,
 };
 pub use skills::{SkillInstall, SkillReview, SkillReviewModel, SkillsFound};
-#[cfg(feature = "wip-setup-b")]
 pub use storage::{Storage, StorageFigure, StoragePlaceRow, storage_size};
-#[cfg(feature = "wip-setup-b")]
 pub use tracker_binding::{ContainerChoice, TrackerBinding, TrackerChoice};

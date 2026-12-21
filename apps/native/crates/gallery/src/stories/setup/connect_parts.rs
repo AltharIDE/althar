@@ -5,7 +5,7 @@ use althar_kit::css::El;
 use althar_kit_setup::{
     Bit, ConnectActions, ConnectAlign, ConnectCan, ConnectChecks, ConnectClip, ConnectCode,
     ConnectCodeText, ConnectFacts, ConnectFactsRow, ConnectField, ConnectFieldType, ConnectFound,
-    ConnectFoundTone, ConnectPerms, ConnectPermsText, ConnectPermission, ConnectSteps,
+    ConnectFoundTone, ConnectPermission, ConnectPerms, ConnectPermsText, ConnectRun, ConnectSteps,
     ConnectStepsText, ConnectText, ConnectTone, ConnectWaiting, Said,
 };
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
@@ -60,7 +60,30 @@ pub(super) fn rich(props: &Props, key: &str) -> Option<Said> {
     Some(Said::Line(nodes.into_iter().map(bit).collect()))
 }
 
+/// A line of words with bold runs, where that is all it holds.
+fn runs(props: &Props, key: &str) -> Option<Vec<ConnectRun>> {
+    props
+        .nodes(key)
+        .into_iter()
+        .map(|node| {
+            if let Some(text) = node.text() {
+                return Some(ConnectRun::Words(text));
+            }
+            let element = node.element()?;
+            (element.is_html() && matches!(&*element.name, "b" | "strong")).then(|| {
+                node.props()
+                    .map(|props| ConnectRun::Bold(props.text("children")))
+            })?
+        })
+        .collect()
+}
+
 fn connect_text(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    if let Some(runs) = runs(props, "children") {
+        return ConnectText::runs(props.id(), runs)
+            .tone(props.get("tone").unwrap_or(ConnectTone::Body))
+            .into_any_element();
+    }
     ConnectText::new(props.id(), rich(props, "children").unwrap_or("".into()))
         .tone(props.get("tone").unwrap_or(ConnectTone::Body))
         .into_any_element()
@@ -92,10 +115,13 @@ fn connect_code(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 }
 
 fn connect_steps(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let items = props.nodes("items").into_iter().map(|node| match node.text() {
-        Some(text) => Said::Words(text),
-        None => Said::Element(node.into_any_element()),
-    });
+    let items = props
+        .nodes("items")
+        .into_iter()
+        .map(|node| match node.text() {
+            Some(text) => Said::Words(text),
+            None => Said::Element(node.into_any_element()),
+        });
     ConnectSteps::new(props.id(), items)
         .text(props.get::<ConnectStepsText>("text").unwrap_or_default())
         .into_any_element()
@@ -104,7 +130,9 @@ fn connect_steps(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 fn connect_perms(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     ConnectPerms::new(
         props.id(),
-        props.get::<Vec<ConnectPermission>>("rows").unwrap_or_default(),
+        props
+            .get::<Vec<ConnectPermission>>("rows")
+            .unwrap_or_default(),
     )
     .fold(props.bool("fold"))
     .mono(props.bool("mono"))

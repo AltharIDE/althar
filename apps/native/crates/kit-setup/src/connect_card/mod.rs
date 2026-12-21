@@ -5,6 +5,6 @@ mod connect_parts;
 pub use connect_parts::{
     ConnectActions, ConnectAlign, ConnectCan, ConnectChecks, ConnectClip, ConnectCode,
     ConnectCodeText, ConnectFacts, ConnectFactsRow, ConnectField, ConnectFieldType, ConnectFound,
-    ConnectFoundTone, ConnectPermission, ConnectPerms, ConnectPermsText, ConnectSteps,
+    ConnectFoundTone, ConnectPermission, ConnectPerms, ConnectPermsText, ConnectRun, ConnectSteps,
     ConnectStepsText, ConnectText, ConnectTone, ConnectWaiting,
 };

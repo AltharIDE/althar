@@ -10,21 +10,18 @@ use gpui_kit::{App, SharedString, Window};
 
 use crate::tree::{Props, Registry};
 
-#[cfg(feature = "wip-setup-b")]
 mod about_althar;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
 mod app_version;
-mod connections;
 #[cfg(feature = "wip-setup-a")]
 mod connect_parts;
+mod connections;
 mod conventions;
 mod empty_state;
 mod instructions;
-#[cfg(feature = "wip-setup-b")]
 mod model_switches;
-#[cfg(feature = "wip-setup-b")]
 mod plans_and_reviews;
 mod preferences;
 mod runtimes;
@@ -32,9 +29,7 @@ mod setting_parts;
 mod settings_layout;
 mod settings_nav;
 mod skills;
-#[cfg(feature = "wip-setup-b")]
 mod storage;
-#[cfg(feature = "wip-setup-b")]
 mod tracker_binding;
 
 pub mod charter;
@@ -75,15 +70,10 @@ pub fn register(registry: &mut Registry) {
     #[cfg(feature = "wip-setup-a")]
     connect_parts::register(registry);
     empty_state::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     model_switches::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     about_althar::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     storage::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     plans_and_reviews::register(registry);
-    #[cfg(feature = "wip-setup-b")]
     tracker_binding::register(registry);
     app_version::register(registry);
     agent_tabs::register(registry);

@@ -280,16 +280,18 @@ impl RenderOnce for Storage {
                     .child(show),
             );
             // Nothing to free where the folder isn't there.
-            if lead && place.figure != StorageFigure::Missing {
-                if let Some(free) = &self.free_up {
-                    let on_free_up = free.on_free_up.clone();
-                    item = item.control(
-                        Button::new((item_id.clone(), "free"), t.free_up)
-                            .size(ButtonSize::Small)
-                            .trailing_icon(IconName::Arrow)
-                            .on_click(move |_, window, cx| on_free_up(window, cx)),
-                    );
-                }
+            let free = self
+                .free_up
+                .as_ref()
+                .filter(|_| lead && place.figure != StorageFigure::Missing);
+            if let Some(free) = free {
+                let on_free_up = free.on_free_up.clone();
+                item = item.control(
+                    Button::new((item_id.clone(), "free"), t.free_up)
+                        .size(ButtonSize::Small)
+                        .trailing_icon(IconName::Arrow)
+                        .on_click(move |_, window, cx| on_free_up(window, cx)),
+                );
             }
             if said {
                 let mut words_said = el(&STYLES, "said").tag("span");
