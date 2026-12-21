@@ -7,6 +7,15 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Child, Command, Stdio};
 
+// Nothing starts the runtime on Windows yet, its host standing on Unix socket pairs: the launch is held to real Node
+// by its own test until the host is ported.
+#[cfg(windows)]
+#[cfg_attr(not(test), allow(dead_code, unused_imports))]
+mod windows;
+#[cfg(windows)]
+#[allow(unused_imports)]
+pub use windows::{PipeEnd, Spawned, control_pipe, spawn};
+
 use super::RuntimeOptions;
 use super::proxy::{System, found, runtime_env};
 

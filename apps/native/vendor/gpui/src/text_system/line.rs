@@ -741,12 +741,19 @@ fn paint_line(
                             }
                         }
                         if let Some(run_underline) = style_run.underline.as_ref() {
+                            // Where its style says, under the baseline the glyphs are drawn on, or
+                            // where the font's descent puts it.
+                            let below = match run_underline.offset {
+                                Some(offset) => baseline_offset.y + offset,
+                                None => underline_y_offset,
+                            };
                             current_underline.get_or_insert((
-                                point(glyph_origin.x, glyph_origin.y + underline_y_offset),
+                                point(glyph_origin.x, glyph_origin.y + below),
                                 UnderlineStyle {
                                     color: Some(run_underline.color.unwrap_or(style_run.color)),
                                     thickness: run_underline.thickness,
                                     wavy: run_underline.wavy,
+                                    offset: run_underline.offset,
                                 },
                                 style_run_start..style_run_start + style_run.len as usize,
                             ));
@@ -1227,6 +1234,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(hsla(0., 1., 0.5, 1.)),
                 wavy: true,
+                offset: None,
             };
             let last_style = UnderlineStyle {
                 color: Some(hsla(0.5, 1., 0.5, 1.)),
@@ -1375,6 +1383,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(black()),
                 wavy: true,
+                offset: None,
             };
             let last_style = UnderlineStyle {
                 wavy: false,
@@ -1454,6 +1463,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(black()),
                 wavy: true,
+                offset: None,
             };
             for zero_advance in [false, true] {
                 let line = underline_test_line(
@@ -1846,6 +1856,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(black()),
                 wavy: false,
+                offset: None,
             };
             let plain = DecorationRun {
                 len: GLYPHS as u32 - 1,
