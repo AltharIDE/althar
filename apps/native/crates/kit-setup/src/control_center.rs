@@ -20,9 +20,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Window, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, IntoElement, ParentElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -34,6 +34,7 @@ fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
 }
 
 type Press = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type Turned = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// The module, picture or link last pressed, so it takes the focus back when the person steps back to all of them.
 #[derive(Default)]
@@ -337,7 +338,7 @@ pub struct ControlToggle {
     on: bool,
     glyph: AnyElement,
     place: Option<ControlPlace>,
-    on_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_change: Option<Turned>,
     on_open: Option<Press>,
 }
 

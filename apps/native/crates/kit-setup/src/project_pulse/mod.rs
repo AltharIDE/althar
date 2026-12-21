@@ -1,0 +1,493 @@
+//! `setup/ProjectPulse`: the head of a project's General: its mark and its name, changed in place, and its pulse, half
+//! a year of its merged work in its colour, a square a day and a column a week, the busiest day said under it until
+//! another is pointed at; under them, its inks as a strip that turns under a notch ([`InkStrip`]). An ink pointed at
+//! shows on the stage and the mark before it is chosen; after a roll the mark gives a small spring as it lands. Until
+//! the pulse is read, or where it couldn't be, the squares are drawn empty and nothing is counted. Each change goes
+//! out at once; the consumer shows it, and says when one didn't hold.
+//!
+//! What the engine doesn't draw, drawn here beside the tree: the stage's `radial-gradient` (a picture of the same
+//! gradient under its content), the squares' `color-mix(in oklch, …)` (mixed in [`pulse::mix_oklch`] and given as the
+//! square's own background), and the mark's `drop-shadow` filter. A new ink shows at once where the web's colours
+//! glide (`@property` on `--pulse-stage` and `--pulse-mark`).
+
+pub mod ink_strip;
+pub mod pulse;
+
+use std::{cell::Cell, collections::HashMap, rc::Rc};
+
+use althar_kit::{
+    ActiveTheme,
+    clock,
+    css::{El, Module, el},
+    foundations::{ProjectInk, ProjectMark, picture::Picture},
+    primitives::{Field, FieldError, Form, Problem, ProblemSize, Provide},
+};
+use althar_words::words;
+use gpui_kit::{
+    App, Entity, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, div,
+};
+use jiff::{Timestamp, civil::Date};
+use serde::Deserialize;
+
+pub use ink_strip::InkStrip;
+use pulse::{
+    PULSE_WEEKS, PulseDay, counted_from, day_name, day_of, mix_oklch, month_name, pulse_grid,
+    since_name,
+};
+
+static STYLES: Module = Module::new("setup/ProjectPulse/ProjectPulse.module.css");
+
+/// What a story's JSON gives it beside its handlers.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectPulseProps {
+    pub name: SharedString,
+    /// What its mark is drawn from: what stays when it is renamed, such as its id.
+    pub seed: SharedString,
+    pub ink: ProjectInk,
+    /// The other projects' names, by the ink each has.
+    pub taken: HashMap<ProjectInk, SharedString>,
+    /// How many of its tasks merged each day they did, over the grid's weeks; `None` until read, or where it couldn't
+    /// be.
+    pub days: Option<Vec<PulseDay>>,
+    /// When the project was made: the count starts there where that is within the grid.
+    pub since: Option<Timestamp>,
+    /// The day the grid ends on: today, unless given.
+    pub today: Option<Timestamp>,
+    /// The day pointed at to begin with, `YYYY-MM-DD`.
+    pub default_pointed: Option<String>,
+    /// Why the last change didn't hold.
+    pub error: Option<SharedString>,
+}
+
+impl Default for ProjectPulseProps {
+    fn default() -> ProjectPulseProps {
+        ProjectPulseProps {
+            name: SharedString::default(),
+            seed: SharedString::default(),
+            ink: ProjectInk::Teal,
+            taken: HashMap::new(),
+            days: None,
+            since: None,
+            today: None,
+            default_pointed: None,
+            error: None,
+        }
+    }
+}
+
+type Rename = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+type Ink = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
+
+/// The head of a project's General.
+#[derive(IntoElement)]
+pub struct ProjectPulse {
+    id: ElementId,
+    props: ProjectPulseProps,
+    on_rename: Option<Rename>,
+    on_ink: Option<Ink>,
+    style: StyleRefinement,
+}
+
+impl ProjectPulse {
+    pub fn new(id: impl Into<ElementId>, props: ProjectPulseProps) -> ProjectPulse {
+        ProjectPulse {
+            id: id.into(),
+            props,
+            on_rename: None,
+            on_ink: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// A new name, trimmed, and different from the one it has.
+    pub fn on_rename(
+        mut self,
+        on: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> ProjectPulse {
+        self.on_rename = Some(Rc::new(on));
+        self
+    }
+
+    /// An ink chosen: at once, a roll's as it starts.
+    pub fn on_ink(
+        mut self,
+        on: impl Fn(ProjectInk, &mut Window, &mut App) + 'static,
+    ) -> ProjectPulse {
+        self.on_ink = Some(Rc::new(on));
+        self
+    }
+}
+
+impl Styled for ProjectPulse {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// What the head keeps between frames.
+struct Pulse {
+    /// What is typed, until it is kept or put back; `None` while the field shows the name.
+    draft: Option<SharedString>,
+    problem: Option<&'static str>,
+    /// Which field is drawn: a new one, with the name, replaces what was typed.
+    reset: u32,
+    /// The ink pointed at on the strip, and the one a roll set out from, held on the stage until it lands.
+    pointed: Option<ProjectInk>,
+    held: Option<ProjectInk>,
+    landed: u32,
+    day: Option<usize>,
+    /// Hearing the field's focus leave, while something is typed.
+    heard: Option<Subscription>,
+    refocus: Rc<Cell<bool>>,
+}
+
+/// Keeps what was typed: a new name goes out; one cleared stays to be fixed after Enter, and goes back when focus
+/// leaves.
+fn keep(
+    pulse: &Entity<Pulse>,
+    leaving: bool,
+    name: &SharedString,
+    on_rename: &Option<Rename>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(draft) = pulse.read(cx).draft.clone() else {
+        return;
+    };
+    let trimmed = draft.trim();
+    if trimmed.is_empty() {
+        pulse.update(cx, |pulse, _| {
+            if leaving {
+                pulse.draft = None;
+                pulse.problem = None;
+                pulse.heard = None;
+                pulse.reset += 1;
+            } else {
+                pulse.problem = Some(words().kit.setup.project_pulse.empty);
+            }
+        });
+        window.refresh();
+        return;
+    }
+    let trimmed = SharedString::from(trimmed.to_owned());
+    pulse.update(cx, |pulse, _| {
+        pulse.draft = None;
+        pulse.problem = None;
+        pulse.heard = None;
+        pulse.reset += 1;
+        pulse.refocus.set(!leaving);
+    });
+    if trimmed != *name
+        && let Some(on_rename) = on_rename
+    {
+        on_rename(&trimmed, window, cx);
+    }
+    window.refresh();
+}
+
+/// A project colour as the theme has it, as `rgb()` bytes.
+fn project_rgb(cx: &App, ink: ProjectInk) -> [f32; 3] {
+    let theme = cx.theme().tokens;
+    match theme.get(&format!("--project-{}", ink.as_str())) {
+        Some(althar_tokens::Value::Colour(colour)) => [colour.r, colour.g, colour.b],
+        _ => [0., 0., 0.],
+    }
+}
+
+fn css_rgb([r, g, b]: [f32; 3]) -> String {
+    format!(
+        "rgb({},{},{})",
+        (r * 255.).round(),
+        (g * 255.).round(),
+        (b * 255.).round()
+    )
+}
+
+/// The stage's light: `radial-gradient(50% 90% at 10% 0%, <ink> 20%, transparent 70%)`.
+fn light(ink: [f32; 3]) -> String {
+    let [r, g, b] = ink.map(|channel| (channel * 255.).round());
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1" viewBox="0 0 1 1" preserveAspectRatio="none"><defs><radialGradient id="g" cx="0" cy="0" r="1" gradientTransform="translate(0.1 0) scale(0.5 0.9)"><stop offset="0" stop-color="rgb({r},{g},{b})" stop-opacity="0.2"/><stop offset="0.7" stop-color="rgb({r},{g},{b})" stop-opacity="0"/></radialGradient></defs><rect width="1" height="1" fill="url(#g)"/></svg>"#
+    )
+}
+
+fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
+    ElementId::from((id.clone(), part.into()))
+}
+
+fn date_of(at: Timestamp) -> Date {
+    clock::zone().to_datetime(at).date()
+}
+
+impl RenderOnce for ProjectPulse {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let said = &words().kit.setup.project_pulse;
+        let id = self.id.clone();
+        let props = self.props;
+        let today = props.today.map_or_else(|| date_of(clock::now()), date_of);
+        let grid = pulse_grid(props.days.as_deref(), today);
+        let first_day = props.default_pointed.as_ref().and_then(|pointed| {
+            grid.cells
+                .iter()
+                .position(|cell| &day_of(cell.at) == pointed)
+        });
+        let pulse = window.use_keyed_state((id.clone(), "pulse"), cx, |_, _| Pulse {
+            draft: None,
+            problem: None,
+            reset: 0,
+            pointed: None,
+            held: None,
+            landed: 0,
+            day: first_day,
+            heard: None,
+            refocus: Rc::new(Cell::new(false)),
+        });
+        let (draft, problem, reset, pointed, held, landed, day, refocus) = {
+            let pulse = pulse.read(cx);
+            (
+                pulse.draft.clone(),
+                pulse.problem,
+                pulse.reset,
+                pulse.pointed,
+                pulse.held,
+                pulse.landed,
+                pulse.day,
+                pulse.refocus.clone(),
+            )
+        };
+        let shown = pointed.or(held).unwrap_or(props.ink);
+        let name = props.name.clone();
+
+        // What is under the grid: the day pointed at, or the busiest.
+        let says = match day.and_then(|day| grid.cells.get(day)) {
+            Some(cell) if cell.merged.is_some() => Some(said.day(
+                &day_name(cell.at),
+                f64::from(cell.merged.unwrap_or(0)),
+            )),
+            _ => grid.busiest.and_then(|at| {
+                let cell = &grid.cells[at];
+                cell.merged
+                    .map(|merged| said.busiest(&said.day(&day_name(cell.at), f64::from(merged))))
+            }),
+        };
+        let count = grid.total.map(|total| {
+            let from = counted_from(&grid, props.since.map(date_of), today);
+            said.merged(f64::from(total), &since_name(from, today))
+        });
+
+        // The field: a new one each time what was typed is kept or put back.
+        let field_id = sub(&id, format!("name-{reset}-{name}"));
+        let mut field = Field::new(field_id)
+            .aria_label(said.name)
+            .default_value(name.to_string())
+            .invalid(problem.is_some())
+            .focus_when(refocus)
+            .on_change({
+                let pulse = pulse.downgrade();
+                let (name, on_rename) = (name.clone(), self.on_rename.clone());
+                move |value, window, cx| {
+                    let Some(pulse) = pulse.upgrade() else { return };
+                    let value = value.clone();
+                    pulse.update(cx, |pulse, _| {
+                        pulse.draft = Some(value);
+                        pulse.problem = None;
+                    });
+                    if pulse.read(cx).heard.is_none()
+                        && let Some(line) = window.focused(cx)
+                    {
+                        let (leaving, name, on_rename) =
+                            (pulse.downgrade(), name.clone(), on_rename.clone());
+                        let heard = window.on_focus_out(&line, cx, move |_, window, cx| {
+                            if let Some(pulse) = leaving.upgrade() {
+                                keep(&pulse, true, &name, &on_rename, window, cx);
+                            }
+                        });
+                        pulse.update(cx, |pulse, _| pulse.heard = Some(heard));
+                    }
+                    window.refresh();
+                }
+            });
+        if let Some(problem) = problem {
+            field = field.description(problem);
+        }
+
+        // The squares: their level's colour, mixed in oklch as the module says.
+        let theme = cx.theme().tokens;
+        let ground = [theme.n_3.r, theme.n_3.g, theme.n_3.b];
+        let ink = project_rgb(cx, shown);
+        let level_colour = |level: u8| -> Option<String> {
+            let share = match level {
+                1 => 0.32,
+                2 => 0.56,
+                3 => 0.80,
+                _ => return None,
+            };
+            Some(css_rgb(mix_oklch(ink, share, ground)))
+        };
+        let cells = grid.cells.iter().enumerate().map(|(index, cell)| {
+            let (over, off) = (pulse.clone(), pulse.clone());
+            let mut square = el(&STYLES, "")
+                .tag("i")
+                .attr("data-day", index.to_string())
+                .attr("data-level", cell.level.to_string())
+                .style("--week", (index / 7).to_string())
+                .on(div().id(sub(&id, format!("day-{index}"))).on_hover(
+                    move |inside, window, cx| {
+                        let target = if *inside { &over } else { &off };
+                        target.update(cx, |pulse, _| {
+                            if *inside {
+                                pulse.day = Some(index);
+                            } else if pulse.day == Some(index) {
+                                pulse.day = None;
+                            }
+                        });
+                        window.refresh();
+                    },
+                ));
+            if let Some(colour) = level_colour(cell.level) {
+                square = square.style("background", colour);
+            }
+            square
+        });
+        let months = grid.weeks.iter().map(|week| {
+            let month = el(&STYLES, "").tag("span");
+            match week.month {
+                Some(at) => month.text(month_name(at)),
+                None => month,
+            }
+        });
+
+        let on_ink = self.on_ink.clone();
+        let strip = InkStrip::new(sub(&id, "inks"), props.ink, {
+            let on_ink = on_ink.clone();
+            move |ink, window, cx| {
+                if let Some(on_ink) = &on_ink {
+                    on_ink(ink, window, cx);
+                }
+            }
+        })
+        .taken(props.taken.iter().map(|(ink, whose)| (*ink, whose.clone())).collect())
+        .on_point({
+            let pulse = pulse.clone();
+            move |ink, window, cx| {
+                pulse.update(cx, |pulse, _| pulse.pointed = ink);
+                window.refresh();
+            }
+        })
+        .on_roll({
+            let pulse = pulse.clone();
+            move |from, window, cx| {
+                pulse.update(cx, |pulse, _| pulse.held = Some(from));
+                window.refresh();
+            }
+        })
+        .on_land({
+            let pulse = pulse.clone();
+            move |window, cx| {
+                pulse.update(cx, |pulse, _| {
+                    pulse.held = None;
+                    pulse.landed += 1;
+                });
+                window.refresh();
+            }
+        });
+
+        let mut mark = el(&STYLES, "mark").styling(ProjectMark::new(props.seed.clone(), shown).size(72.));
+        if landed > 0 {
+            mark = mark.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
+        }
+        let who = el(&STYLES, "who")
+            .child(mark)
+            .child(el(&STYLES, "name").styling(field))
+            .map_some(problem, |who, problem| {
+                who.element(FieldError::new(sub(&id, "problem"), problem))
+            })
+            .map_some(count, |who, count| {
+                who.child(el(&STYLES, "count").tag("span").text(count))
+            });
+        let chart = el(&STYLES, "chart")
+            .child(
+                el(&STYLES, "months")
+                    .attr("aria-hidden", "true")
+                    .children(months),
+            )
+            .child(
+                el(&STYLES, "grid")
+                    .on(div()
+                        .id(sub(&id, "grid"))
+                        .role(Role::Image)
+                        .aria_label(said.chart(grid.total.map(f64::from), PULSE_WEEKS as f64)))
+                    .observed()
+                    .children(cells),
+            )
+            .child(el(&STYLES, "says").tag("span").map_some(says, |says, words| says.text(words)));
+        let stage = el(&STYLES, "stage")
+            // The page's shade, under the light the stage's `radial-gradient` would put on it.
+            .style("background", "var(--n-2)")
+            .style("position", "relative")
+            .child(
+                el(&STYLES, "")
+                    .style("position", "absolute")
+                    .style("top", "0")
+                    .style("left", "0")
+                    .style("width", "100%")
+                    .style("height", "100%")
+                    .element(Picture::new(light(ink))),
+            )
+            .child(who)
+            .child(chart);
+        let key = {
+            let (pulse, name, on_rename) = (pulse.clone(), name.clone(), self.on_rename.clone());
+            let _ = (&name, &on_rename);
+            move |event: &gpui_kit::KeyDownEvent, window: &mut Window, cx: &mut App| {
+                // Escape puts back what was typed before it closes anything; with nothing typed, it goes on out.
+                if event.keystroke.key == "escape" && pulse.read(cx).draft.is_some() {
+                    cx.stop_propagation();
+                    pulse.update(cx, |pulse, _| {
+                        pulse.draft = None;
+                        pulse.problem = None;
+                        pulse.heard = None;
+                        pulse.reset += 1;
+                        pulse.refocus.set(true);
+                    });
+                    window.refresh();
+                }
+            }
+        };
+        let root = el(&STYLES, "pulse")
+            .on(div().id(id.clone()).on_key_down(key))
+            .refine(&self.style)
+            .style("--pulse-stage", format!("var(--project-{})", shown.as_str()))
+            .style("--pulse-mark", format!("var(--mark-{})", shown.as_str()))
+            .child(stage)
+            .element(strip)
+            .map_some(props.error.filter(|error| !error.is_empty()), |root, error| {
+                root.child(
+                    el(&STYLES, "problem")
+                        .styling(Problem::new(sub(&id, "error"), error).size(ProblemSize::Small)),
+                )
+            });
+        // Enter, in the field, keeps what was typed.
+        let submit = {
+            let (pulse, name, on_rename) = (pulse.clone(), name, self.on_rename);
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                keep(&pulse, false, &name, &on_rename, window, cx)
+            })
+        };
+        Provide::new(Rc::new(Form::new(submit)), root)
+    }
+}
+
+/// `Option::map` on a builder that goes on where there is nothing.
+trait MapSome: Sized {
+    fn map_some<T>(self, value: Option<T>, then: impl FnOnce(Self, T) -> Self) -> Self {
+        match value {
+            Some(value) => then(self, value),
+            None => self,
+        }
+    }
+}
+
+impl MapSome for El {}

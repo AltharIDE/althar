@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use althar_kit::{
     ActiveTheme,
-    css::{El, Module, el},
+    control::focus_handle,
+    css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     observe::ObservePart as _,
@@ -268,12 +269,18 @@ impl RenderOnce for PhoneList {
             };
             let danger = |link: LinkButton| link.rest(colour(theme.danger), colour(theme.line_2));
             let removes = self.on_remove.is_some() || stops;
+            // `.remove:focus-within`: a press on either of its buttons, or Tab to one, shows both.
+            let within = [("stop", stops), ("remove", self.on_remove.is_some())]
+                .into_iter()
+                .filter(|(_, there)| *there)
+                .any(|(part, _)| focus_handle(&sub(part), window, cx).is_focused(window));
             el(&STYLES, "row")
                 .tag("li")
                 .when(phone.fresh, |row| row.attr("data-fresh", ""))
                 .when(approval.is_some(), |row| row.attr("data-tall", ""))
                 .on(div().id(sub("row")).role(Role::ListItem))
                 .observed()
+                .id(sub("row"))
                 .child(
                     el(&STYLES, "share")
                         .tag("span")
@@ -303,6 +310,7 @@ impl RenderOnce for PhoneList {
                     row.child(
                         el(&STYLES, "remove")
                             .tag("span")
+                            .state(State::FocusWithin, within)
                             .on(div().id(sub("remove-part")))
                             .finish(|host| host.part("remove").into_any_element())
                             .when(stops, |remove| {
@@ -400,5 +408,55 @@ impl RenderOnce for PhoneList {
             .child(list)
             .children(remove_dialog)
             .children(stop_dialog)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{IntoElement as _, Modifiers};
+    use serde_json::json;
+
+    use super::{PhoneList, PhoneListProps};
+    use crate::harness::{after, app, frame, open};
+
+    fn props() -> PhoneListProps {
+        serde_json::from_value(json!({
+            "workspace": "This Mac",
+            "phones": [
+                { "id": "a", "name": "iPhone", "paired": "Today" },
+                { "id": "b", "name": "Pixel 9", "paired": "12 Oct" },
+            ],
+        }))
+        .expect("the phones read")
+    }
+
+    #[test]
+    fn remove_shows_on_a_hovered_row() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            PhoneList::new("phones", props())
+                .on_remove(|_, _, _| {})
+                .into_any_element()
+        });
+        let removes = |cx: &mut gpui_kit::VisualTestContext| -> Vec<f32> {
+            cx.update(|window, _| {
+                althar_kit::observe::parts(window)
+                    .iter()
+                    .map(|part| part.opacity)
+                    .collect()
+            })
+        };
+        assert_eq!(removes(cx), vec![0., 0.]);
+        let button = crate::harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.label() == Some("Remove"))
+            .nth(1)
+            .expect("the second Remove");
+        cx.simulate_mouse_move(button.bounds.center(), None, Modifiers::none());
+        frame(cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(removes(cx), vec![0., 1.]);
     }
 }

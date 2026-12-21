@@ -15,6 +15,8 @@ mod settings_nav;
 pub mod charter;
 pub mod control_center;
 pub mod new_project_defaults;
+#[cfg(feature = "wip-a")]
+pub mod project_pulse;
 #[cfg(feature = "wip-b")]
 pub mod phones;
 pub mod relay;
@@ -44,6 +46,8 @@ pub fn register(registry: &mut Registry) {
     new_project_defaults::register(registry);
     preferences::register(registry);
     task_folders::register(registry);
+    #[cfg(feature = "wip-a")]
+    project_pulse::register(registry);
     #[cfg(feature = "wip-b")]
     phones::register(registry);
 }

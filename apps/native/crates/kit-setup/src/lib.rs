@@ -9,6 +9,8 @@ pub mod control_center;
 #[cfg(test)]
 mod harness;
 pub mod new_project_defaults;
+#[cfg(feature = "wip-a")]
+pub mod project_pulse;
 #[cfg(feature = "wip-b")]
 pub mod phones;
 mod preferences;
