@@ -15,6 +15,8 @@ use anyhow::Result;
 use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
 use serde_json::{Value, json};
 
+use althar_kit::observe::Looped;
+
 use crate::{
     capture::open_in_tree,
     case,
@@ -35,10 +37,9 @@ const FRAME_NS: u64 = 1_000_000_000 / 60;
 struct Row {
     bounds: Bounds<Pixels>,
     opacity: f32,
-    /// Whether it loops for ever, so the capture doesn't wait for it to settle.
-    looping: bool,
-    /// How far it is turned, in degrees, where it turns: `bounds` is its box before.
-    rotate: Option<f32>,
+    /// Where it loops for ever, where it is in its round: the capture doesn't wait for it to settle. `bounds` is its
+    /// box before it is turned or scaled.
+    looped: Option<Looped>,
     /// Its background and its words' colour, where the kit's CSS engine painted it.
     colours: Option<(Option<Hsla>, Option<Hsla>)>,
 }
@@ -133,7 +134,7 @@ impl Recorder {
             [.., one, two] => {
                 let settling = |read: &HashMap<Key, Row>| -> HashMap<Key, Row> {
                     read.iter()
-                        .filter(|(_, row)| !row.looping)
+                        .filter(|(_, row)| row.looped.is_none())
                         .map(|(key, row)| (key.clone(), *row))
                         .collect()
                 };
@@ -154,8 +155,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             Row {
                 bounds: node.bounds,
                 opacity: node.opacity,
-                looping: false,
-                rotate: None,
+                looped: None,
                 colours: node.said.as_ref().map(|said| (said.background, said.color)),
             },
         ));
@@ -173,8 +173,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             Row {
                 bounds: part.bounds,
                 opacity: part.opacity,
-                looping: part.looping,
-                rotate: part.rotate,
+                looped: part.looped,
                 colours: None,
             },
         ));
@@ -377,7 +376,13 @@ fn file(
                     } else {
                         1.
                     };
-                    entry["opacity"] = json!(round(row.opacity, 1000.));
+                    let looped = row.looped.unwrap_or_default();
+                    // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
+                    let (scale, opacity) = (
+                        looped.scale.unwrap_or(scale),
+                        row.opacity * looped.opacity.unwrap_or(1.),
+                    );
+                    entry["opacity"] = json!(round(opacity, 1000.));
                     entry["dx"] = json!(round(here.0 - there.0, 100.));
                     entry["dy"] = json!(round(here.1 - there.1, 100.));
                     entry["scale"] = json!(round(scale, 10000.));
@@ -387,20 +392,27 @@ fn file(
                             entry["color"] = json!(hex(Some(color)));
                         }
                     }
-                    // A part turned is boxed as a browser boxes it: the box round its turned corners.
-                    let drawn = match row.rotate {
-                        Some(degrees) => {
-                            entry["rotate"] = json!(round(degrees, 100.));
-                            turned(row.bounds, degrees)
-                        }
-                        None => row.bounds,
-                    };
-                    entry["box"] = json!({
-                        "x": round(f32::from(drawn.origin.x - root.origin.x), 100.),
-                        "y": round(f32::from(drawn.origin.y - root.origin.y), 100.),
-                        "width": round(f32::from(drawn.size.width), 100.),
-                        "height": round(f32::from(drawn.size.height), 100.),
-                    });
+                    if let Some(degrees) = looped.rotate {
+                        entry["rotate"] = json!(round(degrees, 100.));
+                    }
+                    // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
+                    // round its turned corners, and one scaled, scaled.
+                    if !looped.pseudo {
+                        let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
+                        let drawn = match looped.scale {
+                            Some(scale) => Bounds::centered_at(
+                                drawn.center(),
+                                gpui_kit::size(drawn.size.width * scale, drawn.size.height * scale),
+                            ),
+                            None => drawn,
+                        };
+                        entry["box"] = json!({
+                            "x": round(f32::from(drawn.origin.x - root.origin.x), 100.),
+                            "y": round(f32::from(drawn.origin.y - root.origin.y), 100.),
+                            "width": round(f32::from(drawn.size.width), 100.),
+                            "height": round(f32::from(drawn.size.height), 100.),
+                        });
+                    }
                     Some(entry)
                 })
                 .collect();
@@ -497,10 +509,7 @@ fn differ(one: &Row, two: &Row) -> bool {
         || !near(one.bounds.origin.y, two.bounds.origin.y)
         || !near(one.bounds.size.width, two.bounds.size.width)
         || !near(one.bounds.size.height, two.bounds.size.height)
-        || one
-            .rotate
-            .zip(two.rotate)
-            .is_some_and(|(a, b)| (a - b).abs() >= 0.005)
+        || one.looped != two.looped
         || one.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))))
             != two.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))))
 }

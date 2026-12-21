@@ -197,9 +197,14 @@ impl Kept {
     }
 
     fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus(cx).is_focused(window)
+    }
+
+    /// The input's focus: what the field takes.
+    fn focus(&self, cx: &App) -> gpui_kit::FocusHandle {
         match self {
-            Kept::Line(state) => state.read(cx).focus_handle(cx).is_focused(window),
-            Kept::Lines(state) => state.read(cx).focus_handle(cx).is_focused(window),
+            Kept::Line(state) => state.read(cx).focus_handle(cx),
+            Kept::Lines(state) => state.read(cx).focus_handle(cx),
         }
     }
 
@@ -389,6 +394,9 @@ impl RenderOnce for Field {
                 field.aria_description(description)
             })
             .when(!value.is_empty(), |field| field.aria_value(value.clone()))
+            // The input's focus is the textbox's: a screen reader, and a play, find focus on it, as on the web's
+            // input. The input under it, drawn after, still hears the keys.
+            .when(!disabled, |field| field.track_focus(&kept.focus(cx)))
             .when(!placeholder.is_empty(), |field| {
                 field.aria_placeholder(placeholder.clone())
             })
