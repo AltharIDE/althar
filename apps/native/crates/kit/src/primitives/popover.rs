@@ -10,12 +10,13 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseDownEvent,
+    ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
+use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::HasPopup,
@@ -273,7 +274,8 @@ impl RenderOnce for Popover {
                 self.on_interact_outside.clone(),
                 kept.read(cx).anchor.clone(),
             );
-            layer.on_outside(Rc::new(move |at, window, cx| {
+            layer.on_outside(Rc::new(move |event: &MouseDownEvent, window, cx| {
+                let at = event.position;
                 let mut outside = Outside::new(at);
                 if let Some(on) = &on {
                     on(&mut outside, window, cx);
@@ -396,20 +398,15 @@ impl RenderOnce for Popover {
                 .opacity(pop.opacity)
                 .when(props.padded, |panel| panel.px(px(12.)).py(px(11.)))
                 .when_some(props.width, |panel, width| panel.w(px(width)))
-                .on_key_down({
-                    let panel = panel_focus.clone();
-                    move |event: &KeyDownEvent, window, cx| {
-                        let key = &event.keystroke;
-                        if key.key == "tab"
-                            && !key.modifiers.control
-                            && !key.modifiers.alt
-                            && !key.modifiers.platform
-                        {
-                            loop_tab(&panel, key.modifiers.shift, window, cx);
-                            cx.stop_propagation();
+                .on_tab(
+                    {
+                        let panel = panel_focus.clone();
+                        move |back, window, cx| {
+                            loop_tab(&panel, back, window, cx);
                         }
-                    }
-                })
+                    },
+                    cx,
+                )
                 .when(hover, |panel| {
                     let changer = changer.clone();
                     panel.on_hover(move |entered, window, cx| match *entered {
@@ -472,6 +469,7 @@ impl RenderOnce for PopoverClose {
             return self.child;
         };
         Trigger::new(self.child, Rc::new(Cell::new(None)))
+            .id("close")
             .on_click(move |_, window, cx| close_layer(layer, window, cx))
             .on_key_up(move |event, window, cx| {
                 let key = &event.keystroke;

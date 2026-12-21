@@ -15,6 +15,7 @@ mod capture;
 mod case;
 mod data;
 mod frame;
+mod plays;
 mod roles;
 mod stories;
 mod storybook;

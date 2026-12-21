@@ -1,0 +1,649 @@
+//! Actions as a person makes them (`data/README.md`, "Actions"), through the window as the platform hands it input:
+//! the pointer moved to the middle of what it presses, pressed and let go; keys pressed, held and let go, and the
+//! browser's own Tab where nothing took it; the wheel turned over a scroller. Nothing calls a part's handlers itself.
+//! What a person can't do to the window (give a file input its files, fire an event no input makes) fails the step,
+//! saying so.
+
+use std::{collections::HashSet, path::PathBuf, time::Duration};
+
+use gpui_kit::{
+    ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px,
+};
+use serde_json::Value;
+
+use super::{
+    driver::{Driver, FRAME, PATIENCE, Run, Stop, fails},
+    host::{Host, Op},
+    keys::{self, Key},
+    script::{Action, Caret, Choice, Target},
+    targets::{self, Element},
+};
+use crate::data::Value as Data;
+
+/// How many Tab stops `focus()` walks before it gives up on reaching an element.
+const STOPS: usize = 200;
+
+impl<H: Host> Driver<'_, H> {
+    pub(super) fn act(&mut self, action: &Action) -> Run<()> {
+        match action {
+            Action::Click { target, count } => {
+                let element = self.one(target)?;
+                self.press(&element, *count)
+            }
+            Action::Hover(target) => {
+                let element = self.one(target)?;
+                let at = self.spot(&element)?;
+                self.pointer_to(at)
+            }
+            Action::Unhover(target) => {
+                self.one(target)?;
+                // Where the web's runner leaves it: the page's corner.
+                self.pointer_to(point(px(0.), px(0.)))
+            }
+            Action::Type {
+                target,
+                text,
+                skip_click,
+                selection,
+            } => {
+                let element = self.one(target)?;
+                if !skip_click {
+                    self.press(&element, 1)?;
+                }
+                match selection {
+                    Some((start, end)) => self.select(Caret::At(*start), Caret::At(*end))?,
+                    // user-event types at the end of what the field holds, wherever the press put the caret.
+                    None if self.in_words()? => self.to_end(false)?,
+                    None => {}
+                }
+                self.keys(text)
+            }
+            Action::Keyboard(keys) => self.keys(keys),
+            Action::Clear(target) => {
+                let element = self.one(target)?;
+                self.focus(&element)?;
+                self.press_with("a", secondary())?;
+                self.press_with("backspace", Modifiers::none())
+            }
+            Action::Tab { shift } => match shift {
+                true => self.press_with("tab", Modifiers::shift()),
+                false => self.press_with("tab", Modifiers::none()),
+            },
+            Action::Paste(text) => self.paste(text),
+            Action::Select { options, .. } => {
+                for option in options {
+                    match option {
+                        Choice::Target(target) => {
+                            let element = self.one(target)?;
+                            self.press(&element, 1)?;
+                            self.after_action()?;
+                        }
+                        Choice::Value(value) => {
+                            return fails(format!(
+                                "native has no select element to choose “{value}” in by its value"
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Action::Upload(_) => fails(
+                "native can't give a file input its files: a person picks them in the system's dialog",
+            ),
+            Action::Focus(target) => {
+                let element = self.one(target)?;
+                self.focus(&element)
+            }
+            Action::Blur(target) => {
+                let element = self.one(target)?;
+                self.blur(&element)
+            }
+            Action::Fire {
+                event,
+                target,
+                init,
+            } => self.fire(event, target, init),
+            Action::Scroll {
+                target,
+                top,
+                left,
+                into,
+            } => self.scroll(target, *top, *left, *into),
+            Action::Caret { target, start, end } => {
+                let element = self.one(target)?;
+                self.focus(&element)?;
+                self.select(*start, *end)
+            }
+            Action::Wait { ms, frames } => {
+                if let Some(ms) = ms {
+                    self.advance(Duration::from_millis(*ms))?;
+                }
+                for _ in 0..frames.unwrap_or(0) {
+                    self.op(Op::Tick(FRAME))?;
+                    self.frame()?;
+                }
+                Ok(())
+            }
+            Action::ClearCalls(spy) => {
+                let Some(name) = self.mock(spy) else {
+                    return fails(format!("the story has no mock {spy}"));
+                };
+                let made = self.drawing.calls.of(&name).len();
+                self.cleared.insert(name, made);
+                Ok(())
+            }
+        }
+    }
+
+    /// The name a mock of the story's args is called by, from the arg it is (`question.onAnswer`).
+    pub(super) fn mock(&self, path: &str) -> Option<String> {
+        let mut at = Some(&self.drawing.args);
+        for key in path.split('.') {
+            at = at.and_then(|value| value.get(key));
+        }
+        match at {
+            Some(Data::Fn(function)) => Some(function.name.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Where a person presses an element: the middle of its box, where the pixels' window must have drawn its part
+    /// too (`Op::Aim`). A press outside the viewport, which a person couldn't make, is counted (`synthetic`).
+    fn spot(&mut self, element: &Element) -> Run<Point<Pixels>> {
+        let page = self.page()?;
+        let Some(bounds) = targets::bounds(page, element) else {
+            return fails("it isn't there to press");
+        };
+        let part = match element {
+            Element::Node(id) => Some(*id),
+            Element::Text(at) => at.node,
+            Element::Root | Element::Body => None,
+        };
+        let aim = part
+            .and_then(|id| page.node(id))
+            .map(|node| (node.id, node.bounds));
+        let centre = bounds.center();
+        if !page.viewport.contains(&centre) {
+            self.played.synthetic += 1;
+        }
+        if let Some((node, bounds)) = aim {
+            self.op(Op::Aim { node, bounds })?;
+        }
+        Ok(centre)
+    }
+
+    /// A press as a person makes it: the pointer moved to the middle of the element, then pressed and let go, `count`
+    /// times over (a double press, a triple).
+    fn press(&mut self, element: &Element, count: usize) -> Run<()> {
+        let at = self.spot(element)?;
+        self.pointer_to(at)?;
+        for click in 1..=count.max(1) {
+            self.button(at, click, true)?;
+            self.button(at, click, false)?;
+        }
+        Ok(())
+    }
+
+    /// The pointer's button pressed, or let go, where it is; then a frame.
+    fn button(&mut self, at: Point<Pixels>, click_count: usize, down: bool) -> Run<()> {
+        let (button, position, modifiers) = (MouseButton::Left, at, self.modifiers);
+        let event = match down {
+            true => PlatformInput::MouseDown(MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            }),
+            false => PlatformInput::MouseUp(MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+            }),
+        };
+        self.op(Op::Input(event))?;
+        self.moved = true;
+        self.settle_input()
+    }
+
+    /// The pointer moved to `to`, then a frame: what it is over now shows so.
+    pub(super) fn pointer_to(&mut self, to: Point<Pixels>) -> Run<()> {
+        self.op(Op::Input(PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: None,
+            modifiers: self.modifiers,
+        })))?;
+        self.moved = true;
+        self.settle_input()
+    }
+
+    /// What one piece of input set going done, and a frame drawn, so what it moved (focus, a field's input handler,
+    /// a part's place) is where the next piece finds it.
+    fn settle_input(&mut self) -> Run<()> {
+        self.op(Op::Park)?;
+        self.frame()?;
+        Ok(())
+    }
+
+    /// What `focus()` does, as a person's keys do it: Tab from stop to stop until focus is on the element. One no Tab
+    /// stop reaches (focused only by a script) native can't put focus on.
+    fn focus(&mut self, element: &Element) -> Run<()> {
+        let Element::Node(id) = *element else {
+            return fails("only a part of the page takes focus");
+        };
+        let mut seen = HashSet::new();
+        loop {
+            let page = self.page()?;
+            if page.focus.is_some_and(|focus| page.holds(id, focus)) {
+                return Ok(());
+            }
+            if !seen.insert(page.focus) || seen.len() > STOPS {
+                return fails(
+                    "native can't put focus on it as `focus()` does: no Tab stop reaches it",
+                );
+            }
+            self.op(Op::FocusNext)?;
+            self.settle_input()?;
+        }
+    }
+
+    /// What `blur()` does: focus put down, where it is on the element.
+    fn blur(&mut self, element: &Element) -> Run<()> {
+        let page = self.page()?;
+        let on = match *element {
+            Element::Node(id) => page.focus.is_some_and(|focus| page.holds(id, focus)),
+            _ => false,
+        };
+        if on {
+            self.op(Op::Blur)?;
+        }
+        Ok(())
+    }
+
+    /// Whether focus is in words a person types into, holding some already: a field with a value.
+    fn in_words(&mut self) -> Run<bool> {
+        let page = self.page()?;
+        Ok(page.focus.and_then(|id| page.node(id)).is_some_and(|node| {
+            matches!(node.role, Some("textbox" | "searchbox" | "combobox"))
+                && node.value.as_deref().is_some_and(|value| !value.is_empty())
+        }))
+    }
+
+    /// The caret to the start of a field's words, or its end, by keys; selecting on the way where `selecting`.
+    fn to_start(&mut self, selecting: bool) -> Run<()> {
+        let (key, modifiers) = match cfg!(target_os = "macos") {
+            true => ("up", Modifiers::command()),
+            false => ("home", Modifiers::control()),
+        };
+        self.press_with(key, with_shift(modifiers, selecting))
+    }
+
+    fn to_end(&mut self, selecting: bool) -> Run<()> {
+        let (key, modifiers) = match cfg!(target_os = "macos") {
+            true => ("down", Modifiers::command()),
+            false => ("end", Modifiers::control()),
+        };
+        self.press_with(key, with_shift(modifiers, selecting))
+    }
+
+    /// `setSelectionRange(start, end)`, by keys: to the start, along to `start`, then selecting along to `end`.
+    fn select(&mut self, start: Caret, end: Caret) -> Run<()> {
+        let Caret::At(start) = start else {
+            return self.to_end(false);
+        };
+        self.to_start(false)?;
+        for _ in 0..start {
+            self.press_with("right", Modifiers::none())?;
+        }
+        match end {
+            Caret::End => self.to_end(true),
+            Caret::At(end) => {
+                for _ in start..end {
+                    self.press_with("right", Modifiers::shift())?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// user-event's keys, each pressed as a person presses it, a frame after each.
+    fn keys(&mut self, text: &str) -> Run<()> {
+        let keys = keys::parse(text).map_err(|error| Stop::Play(format!("{error:#}")))?;
+        for key in keys {
+            match key {
+                Key::Char(char) => self.typed(char)?,
+                Key::Press(name) if keys::modifier(&name).is_some() => {
+                    self.modifier(&name, true)?;
+                    self.modifier(&name, false)?;
+                }
+                Key::Press(name) => match typed_by(&name) {
+                    Some(char) => self.typed(char)?,
+                    None => {
+                        self.key_down(&name, Modifiers::none())?;
+                        self.key_up(&name)?;
+                    }
+                },
+                Key::Down(name) => {
+                    match keys::modifier(&name) {
+                        Some(_) => self.modifier(&name, true)?,
+                        None => {
+                            self.key_down(&name, Modifiers::none())?;
+                        }
+                    }
+                    if !self.held.contains(&name) {
+                        self.held.push(name);
+                    }
+                }
+                Key::Up(name) => {
+                    match keys::modifier(&name) {
+                        Some(_) => self.modifier(&name, false)?,
+                        None => self.key_up(&name)?,
+                    }
+                    self.held.retain(|held| *held != name);
+                }
+            }
+            self.settle_input()?;
+        }
+        Ok(())
+    }
+
+    /// Every key still held let go, the last held first: what the play's end does.
+    pub(super) fn let_go(&mut self) -> Run<()> {
+        for key in std::mem::take(&mut self.held).into_iter().rev() {
+            match keys::modifier(&key) {
+                Some(_) => self.modifier(&key, false)?,
+                None => self.key_up(&key)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// A character typed: its key pressed with its text, which goes to what has focus where nothing takes the key.
+    fn typed(&mut self, char: char) -> Run<()> {
+        match char {
+            '\t' => return self.press_with("tab", Modifiers::none()),
+            '\n' | '\r' => return self.press_with("enter", Modifiers::none()),
+            _ => {}
+        }
+        let mut modifiers = self.modifiers;
+        modifiers.shift |= char.is_uppercase();
+        let plain =
+            !(modifiers.control || modifiers.platform || modifiers.alt || modifiers.function);
+        let key = match char {
+            ' ' => "space".to_owned(),
+            char => char.to_lowercase().collect(),
+        };
+        let keystroke = Keystroke {
+            modifiers,
+            key,
+            key_char: plain.then(|| char.to_string()),
+        };
+        self.op(Op::Keystroke(keystroke.clone()))?;
+        self.op(Op::Input(PlatformInput::KeyUp(KeyUpEvent { keystroke })))?;
+        Ok(())
+    }
+
+    /// A key pressed and let go with `extra` modifiers held for it alone (a shortcut), then a frame.
+    fn press_with(&mut self, key: &str, extra: Modifiers) -> Run<()> {
+        self.key_down(key, extra)?;
+        self.key_up(key)?;
+        self.settle_input()
+    }
+
+    /// A key pressed down; whether nothing took it. A Tab nothing took moves focus as the browser's own does.
+    fn key_down(&mut self, key: &str, extra: Modifiers) -> Run<bool> {
+        let modifiers = self.modifiers | extra;
+        let done = self.op(Op::Input(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers,
+                key: key.to_owned(),
+                key_char: None,
+            },
+            is_held: self.held.iter().any(|held| held == key),
+            prefer_character_input: false,
+        })))?;
+        let plain = !(modifiers.control || modifiers.platform || modifiers.alt);
+        if key == "tab" && done.propagated && plain {
+            self.op(match modifiers.shift {
+                true => Op::FocusPrev,
+                false => Op::FocusNext,
+            })?;
+        }
+        Ok(done.propagated)
+    }
+
+    fn key_up(&mut self, key: &str) -> Run<()> {
+        self.op(Op::Input(PlatformInput::KeyUp(KeyUpEvent {
+            keystroke: Keystroke {
+                modifiers: self.modifiers,
+                key: key.to_owned(),
+                key_char: None,
+            },
+        })))?;
+        Ok(())
+    }
+
+    /// A modifier held down, or let go.
+    fn modifier(&mut self, name: &str, down: bool) -> Run<()> {
+        let held = match name {
+            "shift" => &mut self.modifiers.shift,
+            "control" => &mut self.modifiers.control,
+            "alt" => &mut self.modifiers.alt,
+            _ => &mut self.modifiers.platform,
+        };
+        *held = down;
+        self.op(Op::Input(PlatformInput::ModifiersChanged(
+            ModifiersChangedEvent {
+                modifiers: self.modifiers,
+                ..Default::default()
+            },
+        )))?;
+        Ok(())
+    }
+
+    /// A paste, as a person pastes: the text on the clipboard, and the shortcut. Where nothing takes it, the text
+    /// goes in as typed, as the web's runner inserts it.
+    fn paste(&mut self, text: &str) -> Run<()> {
+        self.op(Op::Clipboard(text.to_owned()))?;
+        let untaken = self.key_down("v", secondary())?;
+        self.key_up("v")?;
+        self.settle_input()?;
+        if untaken {
+            for char in text.chars() {
+                self.typed(char)?;
+                self.settle_input()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A scroller's `scrollTop` or `scrollLeft` set, as a person sets it: the wheel turned over it by as far as the
+    /// play scrolls it from where it scrolled it last. `scrollIntoView()` of what already shows moves nothing.
+    fn scroll(
+        &mut self,
+        target: &Target,
+        top: Option<f32>,
+        left: Option<f32>,
+        into: bool,
+    ) -> Run<()> {
+        let element = self.one(target)?;
+        let page = self.page()?;
+        let Some(bounds) = targets::bounds(page, &element) else {
+            return fails("it isn't there to scroll");
+        };
+        if into {
+            let shows = page.viewport.contains(&bounds.origin)
+                && page.viewport.contains(&bounds.bottom_right());
+            return match shows {
+                true => Ok(()),
+                false => fails("native can't scroll a part into view as `scrollIntoView()` does"),
+            };
+        }
+        let Element::Node(id) = element else {
+            return fails("only a part of the page scrolls");
+        };
+        let (was_top, was_left) = self.scrolled.get(&id).copied().unwrap_or_default();
+        let (top, left) = (top.unwrap_or(was_top), left.unwrap_or(was_left));
+        self.wheel(
+            bounds.center(),
+            point(px(was_left - left), px(was_top - top)),
+        )?;
+        self.scrolled.insert(id, (top, left));
+        Ok(())
+    }
+
+    /// The wheel turned over `at`: by `delta` as GPUI has it, the content moving down where it is positive.
+    fn wheel(&mut self, at: Point<Pixels>, delta: Point<Pixels>) -> Run<()> {
+        self.op(Op::Input(PlatformInput::Scroll(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(delta),
+            modifiers: self.modifiers,
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        })))?;
+        self.moved = true;
+        self.settle_input()
+    }
+
+    /// `fireEvent[event](target, init)`, as the input that makes the event: a press, the pointer over it or off it,
+    /// the wheel, a key, focus, files dragged over it and dropped. An animation or a transition said to have ended
+    /// is let end.
+    fn fire(&mut self, event: &str, target: &Target, init: &Value) -> Run<()> {
+        let element = self.one(target)?;
+        match event {
+            "click" => {
+                let at = self.spot(&element)?;
+                self.button(at, 1, true)?;
+                self.button(at, 1, false)
+            }
+            "mouseDown" | "pointerDown" | "mouseUp" | "pointerUp" => {
+                let at = self.spot(&element)?;
+                self.button(at, 1, event.ends_with("Down"))
+            }
+            "mouseMove" | "mouseOver" | "mouseEnter" | "pointerMove" | "pointerOver"
+            | "pointerEnter" => {
+                let at = self.spot(&element)?;
+                self.pointer_to(at)
+            }
+            "mouseLeave" | "mouseOut" | "pointerLeave" | "pointerOut" => {
+                self.pointer_to(point(px(-1.), px(-1.)))
+            }
+            "wheel" => {
+                let at = self.spot(&element)?;
+                let delta = |key: &str| -(init[key].as_f64().unwrap_or(0.) as f32);
+                self.wheel(at, point(px(delta("deltaX")), px(delta("deltaY"))))
+            }
+            "keyDown" | "keyUp" => {
+                if init["isComposing"] == Value::Bool(true) {
+                    return fails(
+                        "native can't press a key while an input method composes text: GPUI's test window has none",
+                    );
+                }
+                let key = keys::named(init["key"].as_str().unwrap_or_default())
+                    .map_err(|error| Stop::Play(format!("{error:#}")))?;
+                let flag = |key: &str| init[key] == Value::Bool(true);
+                let extra = Modifiers {
+                    control: flag("ctrlKey"),
+                    alt: flag("altKey"),
+                    shift: flag("shiftKey"),
+                    platform: flag("metaKey"),
+                    function: false,
+                };
+                match event {
+                    "keyDown" => self.key_down(&key, extra).map(|_| ())?,
+                    _ => self.key_up(&key)?,
+                }
+                self.settle_input()
+            }
+            "focus" | "focusIn" => self.focus(&element),
+            "blur" | "focusOut" => self.blur(&element),
+            "transitionEnd" | "animationEnd" => {
+                let until = self.elapsed + PATIENCE;
+                while self.elapsed < until {
+                    self.op(Op::Tick(FRAME))?;
+                    if self.frame()? == 0 {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            "dragEnter" | "dragOver" | "drop" | "dragLeave" => self.drag(event, &element, init),
+            "paste" => fails(
+                "native can't paste files: GPUI's clipboard holds text, and a person's paste of a file is the system's",
+            ),
+            other => fails(format!(
+                "native can't fire {other}: no input a person makes is that event alone"
+            )),
+        }
+    }
+
+    /// Files dragged over the element from outside the window, and dropped, or taken away.
+    fn drag(&mut self, event: &str, element: &Element, init: &Value) -> Run<()> {
+        let at = self.spot(element)?;
+        if !self.dragging && event != "dragLeave" {
+            let paths = files(init).map_err(|error| Stop::Play(format!("{error:#}")))?;
+            self.op(Op::Input(PlatformInput::FileDrop(FileDropEvent::Entered {
+                position: at,
+                paths: ExternalPaths(paths.into()),
+            })))?;
+            self.dragging = true;
+        }
+        let event = match event {
+            "dragEnter" | "dragOver" => FileDropEvent::Pending { position: at },
+            "drop" => FileDropEvent::Submit { position: at },
+            _ => FileDropEvent::Exited,
+        };
+        if matches!(event, FileDropEvent::Submit { .. } | FileDropEvent::Exited) {
+            self.dragging = false;
+        }
+        self.op(Op::Input(PlatformInput::FileDrop(event)))?;
+        self.moved = true;
+        self.settle_input()
+    }
+}
+
+/// The modifier a shortcut takes on this platform: ⌘ on a Mac, Ctrl elsewhere (Playwright's `ControlOrMeta`).
+fn secondary() -> Modifiers {
+    match cfg!(target_os = "macos") {
+        true => Modifiers::command(),
+        false => Modifiers::control(),
+    }
+}
+
+fn with_shift(mut modifiers: Modifiers, shift: bool) -> Modifiers {
+    modifiers.shift |= shift;
+    modifiers
+}
+
+/// The character a key named alone types (`{a}`, `{Space}`), where it types one.
+fn typed_by(name: &str) -> Option<char> {
+    let mut chars = name.chars();
+    match (name, chars.next(), chars.next()) {
+        ("space", _, _) => Some(' '),
+        (_, Some(one), None) => Some(one),
+        _ => None,
+    }
+}
+
+/// The files a drag carries (`dataTransfer.files`), each made on disk with its name and size, as a person drags real
+/// files from the system's.
+fn files(init: &Value) -> anyhow::Result<Vec<PathBuf>> {
+    let folder = std::env::temp_dir().join("althar-gallery-drops");
+    std::fs::create_dir_all(&folder)?;
+    let Some(files) = init["dataTransfer"]["files"].as_array() else {
+        return Ok(Vec::new());
+    };
+    files
+        .iter()
+        .map(|file| {
+            let name = file["$file"].as_str().unwrap_or("file");
+            let path = folder.join(name);
+            let size = file["size"].as_u64().unwrap_or(0) as usize;
+            std::fs::write(&path, vec![b'x'; size])?;
+            Ok(path)
+        })
+        .collect()
+}

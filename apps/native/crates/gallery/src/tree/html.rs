@@ -13,7 +13,8 @@ use althar_kit::{observe::Observe as _, slot::Slotted};
 use gpui_kit::{
     AnyElement, DefiniteLength, Div, FlexDirection, InteractiveElement as _, IntoElement,
     ParentElement, Refineable as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, StyledText, TextRun, TextStyle, Window, div, point, px, relative, scaled,
+    Styled, StyledText, TextRun, TextStyle, Window, div, line_height_normal, point, px, relative,
+    scaled,
 };
 
 use super::{
@@ -22,7 +23,7 @@ use super::{
     props::Node,
     registry::{Class, registry},
 };
-use crate::data::{Element, Value};
+use crate::data::{Element, ElementKind, Value};
 
 /// The tags the gallery draws; anything else is a story it can't draw yet.
 pub const TAGS: &[&str] = &[
@@ -233,7 +234,7 @@ pub fn draw(
     }
     let nodes = match tag {
         "svg" | "iframe" | "input" | "textarea" | "br" | "hr" => Vec::new(),
-        _ => Props::new(&element.props, inner.clone()).nodes("children"),
+        _ => Props::new(&element.props, inner.with_placed(true)).nodes("children"),
     };
 
     part = match tag {
@@ -339,7 +340,7 @@ fn accessible(
     let words = || {
         let mut words = String::new();
         if let Some(children) = props.get("children") {
-            words_of(children, &mut words);
+            shown_words_of(children, at, &mut words);
         }
         collapse(&words).trim().to_owned()
     };
@@ -369,7 +370,7 @@ fn accessible(
         (None, "main") => (Role::Main, label.map(str::to_owned), None),
         (None, "figure") => (
             Role::Figure,
-            label.map(str::to_owned).or_else(|| figcaption(props)),
+            label.map(str::to_owned).or_else(|| figcaption(props, at)),
             None,
         ),
         (None, "output") => (Role::Status, label.map(str::to_owned), None),
@@ -393,7 +394,7 @@ fn accessible(
 }
 
 /// A figure's name: its caption's words.
-fn figcaption(props: &Value) -> Option<String> {
+fn figcaption(props: &Value, at: &Scope) -> Option<String> {
     let mut words = String::new();
     let mut find = |value: &Value| {
         let mut stack = vec![value];
@@ -401,9 +402,7 @@ fn figcaption(props: &Value) -> Option<String> {
             match value {
                 Value::Array(items) => stack.extend(items.iter().rev()),
                 Value::Element(element) if &*element.name == "figcaption" => {
-                    if let Some(children) = element.props.get("children") {
-                        words_of(children, &mut words);
-                    }
+                    shown_words_of(value, at, &mut words);
                     return;
                 }
                 _ => {}
@@ -415,7 +414,39 @@ fn figcaption(props: &Value) -> Option<String> {
     (!words.is_empty()).then_some(words)
 }
 
-/// The words of a tree, as a name is computed from content.
+/// The words of a tree as a name computed from content reads them in Chromium: as they are shown, each in the
+/// `text-transform` it has where it is (an `h3` in `uppercase` is named "SURFACES").
+fn shown_words_of(value: &Value, at: &Scope, words: &mut String) {
+    match value {
+        Value::String(text) => match at.case() {
+            Some(case) => words.push_str(&case.of(text)),
+            None => words.push_str(text),
+        },
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| shown_words_of(item, at, words)),
+        Value::Element(element) => {
+            let at = match &element.kind {
+                ElementKind::Html => match read(element, at).css.case {
+                    Some(case) => at.with_case(case),
+                    None => at.clone(),
+                },
+                _ => at.clone(),
+            };
+            match &element.kind {
+                ElementKind::Local(Some(render)) => shown_words_of(render, &at, words),
+                _ => {
+                    if let Some(children) = element.props.get("children") {
+                        shown_words_of(children, &at, words);
+                    }
+                }
+            }
+        }
+        other => words_of(other, words),
+    }
+}
+
+/// The words of a tree, as they are written.
 fn words_of(value: &Value, words: &mut String) {
     match value {
         Value::String(text) => words.push_str(text),
@@ -736,6 +767,61 @@ fn level(node: &Node, among_words: bool, at: &Scope) -> Level {
     }
 }
 
+/// Whether an element is inline-level on the web: an HTML element by its display, a kit component by its root's
+/// ([`is_inline`]). A story's own component is drawn as what it renders, each of which is asked in its turn.
+pub fn inline_level(element: &Element, at: &Scope) -> bool {
+    match &element.kind {
+        ElementKind::Html => read(element, at)
+            .css
+            .display
+            .unwrap_or(Display::Inline)
+            .inline(),
+        ElementKind::Component(_) => is_inline(element),
+        ElementKind::Local(_) => false,
+    }
+}
+
+/// The box an inline-level element sits in where a component lays it out ([`super::draw`]), as wide as it is: with what
+/// of its root's CSS places it among its parent's children (how it grows and aligns in a flex parent, how wide it is),
+/// so a flex parent places it as it would its root. An HTML element's is its own CSS; a kit component's, its root's as
+/// the export found it (`placing`).
+pub fn placing(element: &Element, at: &Scope, window: &Window) -> Div {
+    let css = match &element.kind {
+        ElementKind::Html => read(element, at).css,
+        _ => {
+            let mut css = Css::default();
+            if let Some(placing) = &element.placing {
+                let drawing = at.drawing();
+                let var = |name: &str| at.var(name);
+                css.read_text(
+                    placing,
+                    &Reading {
+                        theme: drawing.appearance.tokens(),
+                        var: &var,
+                        viewport: (
+                            f32::from(drawing.frame.viewport.width),
+                            f32::from(drawing.frame.viewport.height),
+                        ),
+                    },
+                );
+            }
+            css
+        }
+    };
+    let item = Css {
+        grow: css.grow,
+        shrink: css.shrink,
+        basis: css.basis,
+        align_self: css.align_self,
+        width: css.width,
+        min_width: css.min_width,
+        max_width: css.max_width,
+        ..Css::default()
+    };
+    let em = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
+    item.apply_box(div().flex(), em)
+}
+
 /// Whether an element is a kit component whose root is inline-level on the web (`inline-flex`, `inline-block`, an
 /// inline `svg`), so it lies in a line as wide as it is: as the export found its root's display, or, where it
 /// couldn't follow it, as its area registered it (`Registry::inline`).
@@ -1024,7 +1110,7 @@ fn svg(part: Div, element: &Element, at: &Scope) -> Div {
                 .top(px(y - size * 0.97))
                 .text_size(px(size))
                 .whitespace_nowrap()
-                .line_height(px(size * 1.21))
+                .line_height(line_height_normal())
                 .child(words);
             if let Some(fill) = colour(props.get("fill")) {
                 text = text.text_color(fill);

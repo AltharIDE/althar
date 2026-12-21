@@ -21,6 +21,8 @@ use gpui_kit::{
 use serde::Deserialize;
 
 use crate::primitives::handlers::{Asks, On};
+use crate::primitives::reveal::{Reveal, Revealed};
+use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
@@ -194,10 +196,10 @@ struct SelectKept {
     forget: Option<Task<()>>,
     /// Where the press that opened it went down, until its release.
     press: Option<Point<Pixels>>,
-    /// That release came too near where it went down to choose.
-    release_ignored: bool,
     /// A press on the field while the list was open closed it; the field's own press is the same press.
     swallow: bool,
+    /// The list's scroll, which keeps the option a key moved to in sight.
+    reveal: Reveal,
 }
 
 /// What the field and every option need.
@@ -209,6 +211,7 @@ struct Choosing {
     on_change: Option<OnChange>,
     changer: Changer,
     kept: gpui_kit::Entity<SelectKept>,
+    reveal: Reveal,
 }
 
 impl Choosing {
@@ -237,7 +240,12 @@ impl Choosing {
         if option.disabled {
             return;
         }
-        if let Some(on) = &self.on_change {
+        // Told only of a change, as Radix's controllable state tells it.
+        if let Some(on) = self
+            .on_change
+            .as_ref()
+            .filter(|_| self.value.as_ref() != Some(&option.value))
+        {
             on(option.value.clone(), window, cx);
         }
         self.changer.change(false, window, cx);
@@ -310,6 +318,7 @@ impl RenderOnce for Select {
             on_change: self.on_change.clone(),
             changer: changer.clone(),
             kept: select_kept.clone(),
+            reveal: select_kept.read(cx).reveal.clone(),
         };
 
         let on_escape = {
@@ -328,14 +337,16 @@ impl RenderOnce for Select {
                 // It opens on the value chosen.
                 let (choosing, content) = (choosing.clone(), content_focus.clone());
                 after_frame(window, cx, move |window, cx| match choosing.first() {
-                    Some(first) => choosing.focuses[first].focus(window, cx),
+                    Some(first) => {
+                        choosing.focuses[first].focus(window, cx);
+                        choosing.reveal.ask();
+                    }
                     None => content.focus(window, cx),
                 });
             }
             Change::Shut => {
                 select_kept.update(cx, |kept, _| {
                     kept.press = None;
-                    kept.release_ignored = false;
                 });
                 if self.return_focus.as_ref().is_none_or(|back| back(cx)) {
                     let trigger = trigger_focus.clone();
@@ -352,7 +363,8 @@ impl RenderOnce for Select {
                 kept.read(cx).anchor.clone(),
                 select_kept.clone(),
             );
-            layer.on_outside(Rc::new(move |at, window, cx| {
+            layer.on_outside(Rc::new(move |event: &MouseDownEvent, window, cx| {
+                let at = event.position;
                 // A press on the field closes it, as any press outside does, and does nothing more.
                 if anchor.get().is_some_and(|anchor| anchor.contains(&at)) {
                     select_kept.update(cx, |kept, _| kept.swallow = true);
@@ -466,6 +478,7 @@ impl RenderOnce for Select {
                 .id((id.clone(), "content"))
                 .role(Role::ListBox)
                 .track_focus(&content_focus)
+                .track_scroll(choosing.reveal.scroll())
                 .root_type(cx.theme())
                 .relative()
                 .flex()
@@ -487,6 +500,8 @@ impl RenderOnce for Select {
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     content_key(&keys, event, window, cx)
                 })
+                // Tab stays in the list, as Radix's select content prevents it.
+                .on_tab(|_, _, _| {}, cx)
                 .child(
                     // Where the list is, and the release of the press that opened it.
                     canvas(
@@ -508,9 +523,10 @@ impl RenderOnce for Select {
                                         .abs()
                                         .max((event.position.y - at.y).abs());
                                     let near = moved <= px(DRAG);
-                                    choosing
-                                        .kept
-                                        .update(cx, |kept, _| kept.release_ignored = near);
+                                    // Too near where it went down, the release chooses nothing (Radix prevents it).
+                                    if near {
+                                        window.prevent_default();
+                                    }
                                     let inside = content_bounds
                                         .get()
                                         .is_some_and(|bounds| bounds.contains(&event.position));
@@ -546,6 +562,8 @@ struct Search {
     open: Option<bool>,
     query: String,
     active: usize,
+    /// The list's scroll, which keeps the option the keys are on in sight.
+    reveal: Reveal,
 }
 
 /// A long list behind a field that finds in it: a popover holding a field over a listbox. Typing narrows the list, the
@@ -578,6 +596,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
         .as_ref()
         .and_then(|value| options.iter().position(|option| option.value == *value));
     let at = search.read(cx).active.min(found.len().saturating_sub(1));
+    let reveal = search.read(cx).reveal.clone();
 
     let on_change = select.on_change.clone();
     let set_open: On<bool> = {
@@ -589,6 +608,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 if next {
                     search.query.clear();
                     search.active = chosen.unwrap_or(0);
+                    search.reveal.ask();
                 }
             });
             if let Some(on) = &on_open_change {
@@ -604,7 +624,8 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
             if option.disabled {
                 return;
             }
-            if let Some(on) = &on_change {
+            // Told only of a change, as Radix's controllable state tells it.
+            if let Some(on) = on_change.as_ref().filter(|_| chosen != Some(index)) {
                 on(option.value.clone(), window, cx);
             }
             set_open(false, window, cx);
@@ -650,9 +671,13 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                 let at = keys.read(cx).active.min(found.len().saturating_sub(1));
                 match key.key.as_str() {
                     "down" => keys.update(cx, |search, _| {
-                        search.active = (at + 1).min(found.len().saturating_sub(1))
+                        search.active = (at + 1).min(found.len().saturating_sub(1));
+                        search.reveal.ask();
                     }),
-                    "up" => keys.update(cx, |search, _| search.active = at.saturating_sub(1)),
+                    "up" => keys.update(cx, |search, _| {
+                        search.active = at.saturating_sub(1);
+                        search.reveal.ask();
+                    }),
                     "enter" => {
                         if let Some(index) = found.get(at) {
                             choose(*index, window, cx);
@@ -689,7 +714,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
             let checked = chosen == Some(*index);
             let (hover, press) = (search.clone(), choose.clone());
             let index = *index;
-            div()
+            let item = div()
                 .id((id.clone(), format!("found-{}", option.value)))
                 .role(Role::ListBoxOption)
                 .aria_label(option.label.clone())
@@ -731,12 +756,13 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
                     disabled: option.disabled,
                     ..Aria::default()
                 })
-                .observe()
-                .into_any_element()
+                .observe();
+            Revealed::new(item, place == at, &reveal).into_any_element()
         })
         .collect();
     let list = div()
         .id((id.clone(), "options"))
+        .track_scroll(reveal.scroll())
         .role(Role::ListBox)
         .aria_label(props.label.clone().unwrap_or(text.search.into()))
         .flex()
@@ -1016,11 +1042,6 @@ fn field(
 /// The list's keys: Tab stays; letters find; the arrows, Home and End move, without going round.
 fn content_key(choosing: &Choosing, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let key = &event.keystroke;
-    if key.key == "tab" {
-        window.prevent_default();
-        cx.stop_propagation();
-        return;
-    }
     let modified = key.modifiers.control || key.modifiers.alt || key.modifiers.platform;
     let current = choosing
         .focuses
@@ -1031,11 +1052,12 @@ fn content_key(choosing: &Choosing, event: &KeyDownEvent, window: &mut Window, c
             .key_char
             .as_ref()
             .filter(|typed| typed.chars().count() == 1)
-        && !(key.key == "space" && choosing.typing_ahead(cx))
-        && key.key != "space"
+        // Space chooses, but while letters are being typed it is one of them, as in Radix's typeahead.
+        && (key.key != "space" || choosing.typing_ahead(cx))
     {
         if let Some(next) = choosing.type_ahead(typed, current, window, cx) {
             choosing.focuses[next].focus(window, cx);
+            choosing.reveal.ask();
         }
         cx.stop_propagation();
         return;
@@ -1059,6 +1081,7 @@ fn content_key(choosing: &Choosing, event: &KeyDownEvent, window: &mut Window, c
     };
     if let Some(next) = next {
         choosing.focuses[enabled[next]].focus(window, cx);
+        choosing.reveal.ask();
         window.prevent_default();
         cx.stop_propagation();
     }
@@ -1088,6 +1111,7 @@ impl Item {
         } = self;
         let theme = cx.theme().tokens;
         let focus = choosing.focuses[index].clone();
+        let reveal = choosing.reveal.clone();
         let disabled = option.disabled;
         let pointer = Pointer::read(&id, &focus, forced::Forced::default(), window, cx);
         let highlighted = focus.is_focused(window);
@@ -1146,11 +1170,9 @@ impl Item {
                     }
                 })
                 .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                    if up.kept.read(cx).release_ignored {
-                        up.kept.update(cx, |kept, _| kept.release_ignored = false);
-                        return;
+                    if !window.default_prevented() {
+                        up.choose(index, window, cx);
                     }
-                    up.choose(index, window, cx);
                 })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
@@ -1164,12 +1186,129 @@ impl Item {
                     }
                 })
             });
-        Pointer::track(&id, item, window, cx)
+        let item = Pointer::track(&id, item, window, cx)
             .aria(Aria {
                 disabled,
                 ..Aria::default()
             })
-            .observe()
-            .into_any_element()
+            .observe();
+        Revealed::new(item, highlighted, &reveal).into_any_element()
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{IntoElement, SharedString, VisualTestContext, accesskit};
+
+    use super::{Select, SelectOption};
+    use crate::primitives::harness::{Count, after, app, click, keys, nodes, open};
+
+    fn options(count: usize) -> Vec<SelectOption> {
+        (1..=count)
+            .map(|at| SelectOption {
+                value: SharedString::from(format!("{at}")),
+                label: SharedString::from(format!("Choice {at}")),
+                disabled: false,
+            })
+            .collect()
+    }
+
+    fn named(
+        role: accesskit::Role,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> crate::observe::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    /// A press opens it; a press on another option chooses it; a press on the one chosen closes it unchanged.
+    #[test]
+    fn a_press_chooses_and_only_a_change_is_told() {
+        let chosen = Count::default();
+        let app = Box::leak(Box::new(app()));
+        let told = chosen.clone();
+        let cx = open(app, move |_, _| {
+            let told = told.clone();
+            Select::new("choice", options(5), Some("1".into()))
+                .label("Choice")
+                .on_change(move |_, _, _| told.bump())
+                .into_any_element()
+        });
+        let field = named(accesskit::Role::ComboBox, "Choice", cx).bounds;
+        click(field.center(), cx);
+        after(Duration::from_secs(1), cx);
+        let first = named(accesskit::Role::ListBoxOption, "Choice 1", cx).bounds;
+        click(first.center(), cx);
+        after(Duration::from_secs(1), cx);
+        assert_eq!(chosen.get(), 0);
+        assert!(
+            nodes(cx)
+                .iter()
+                .all(|node| node.node.role() != accesskit::Role::ListBoxOption)
+        );
+        click(field.center(), cx);
+        after(Duration::from_secs(1), cx);
+        let third = named(accesskit::Role::ListBoxOption, "Choice 3", cx).bounds;
+        click(third.center(), cx);
+        after(Duration::from_secs(1), cx);
+        assert_eq!(chosen.get(), 1);
+    }
+
+    /// Tab stays in the open list, as Radix's select content prevents it, in the app's window too.
+    #[test]
+    fn tab_stays_in_the_list() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            Select::new("choice", options(5), Some("2".into()))
+                .label("Choice")
+                .default_open(true)
+                .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+        let before = focused(cx);
+        assert!(before.is_some());
+        keys("tab", cx);
+        assert_eq!(focused(cx), before);
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == accesskit::Role::ListBoxOption)
+        );
+    }
+
+    /// The arrows keep the option they move to in sight, as Radix scrolls it into view.
+    #[test]
+    fn the_arrows_scroll_to_the_option() {
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            Select::new("choice", options(80), Some("1".into()))
+                .label("Choice")
+                .default_open(true)
+                .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        let list = nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == accesskit::Role::ListBox)
+            .expect("the list")
+            .bounds;
+        keys("end", cx);
+        after(Duration::ZERO, cx);
+        let last = named(accesskit::Role::ListBoxOption, "Choice 80", cx).bounds;
+        assert!(
+            last.bottom() <= list.bottom() + gpui_kit::px(0.5),
+            "{last:?} in {list:?}"
+        );
+        assert!(last.top() >= list.top(), "{last:?} in {list:?}");
+        keys("home", cx);
+        after(Duration::ZERO, cx);
+        let first = named(accesskit::Role::ListBoxOption, "Choice 1", cx).bounds;
+        assert!(first.top() >= list.top(), "{first:?} in {list:?}");
     }
 }
