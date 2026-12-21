@@ -298,15 +298,13 @@ describe('a step on a model its agent stops listing', () => {
           Effect.sync(() => held.entered),
           (entered) => entered,
         )
-        const stopping = yield* Effect.forkChild(sessions.stop(made.threadId))
-        yield* Effect.sleep(Duration.millis(100))
+        // The stop answers without waiting for the try, which it cuts short, however the agent's list comes back after.
+        yield* sessions.stop(made.threadId).pipe(Effect.timeout(Duration.seconds(10)))
         held.release()
-        yield* Fiber.join(stopping).pipe(Effect.timeout(Duration.seconds(10)))
         const failed = yield* Fiber.join(starting)
         const said = 'summary' in failed ? String(failed.summary) : ''
-        // Back on its list, the try that started is let go; still missing, it says so, and nothing is handed on.
-        if (back) assert.strictEqual(said, 'Stopped while it waited for its agent to list its model again.')
-        else assert.include(said, 'It stopped listing GPT-6.2 Sol')
+        // The try let go, the wait says it was stopped, and nothing is handed on.
+        assert.strictEqual(said, 'Stopped while it waited for its agent to list its model again.')
         assert.isTrue(Option.isNone(yield* sessions.running(made.threadId)))
         // Nothing was handed on to Claude Code.
         const sql = yield* SqlClient.SqlClient
