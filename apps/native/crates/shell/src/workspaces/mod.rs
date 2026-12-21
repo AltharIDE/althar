@@ -10,7 +10,8 @@
 //! - [`owner`]: the person's window made the owner of a workspace it sets up or updates over SSH (`claim-owner`).
 //! - [`update`]: a workspace updated from its window, over SSH or through wsl.exe.
 //! - [`wsl`]: WSL's distros on this PC, the keepers that keep one running, and its folders as Windows reaches them.
-//! - [`transports`]: what reaches a workspace elsewhere: OpenSSH's bridge, run off the window's thread.
+//! - [`transports`]: what reaches a workspace elsewhere: OpenSSH's bridge, as the SSH account's socket or as the
+//!   workspace's owner, and a paired workspace's TLS and WebSocket, each run off the window's thread.
 //! - [`setup`]: a workspace set up over SSH, or in a WSL distro, one at a time for the whole app.
 //! - [`editors`]: this computer's editors opening a workspace's files over SSH or WSL, by their links.
 //! - [`workers`]: a worker added over SSH from Settings › Computers, and an agent's sign-in there.
