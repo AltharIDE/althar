@@ -155,8 +155,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    (`IDWriteFontResource::CreateFontFaceReference`), and the face is laid out from a collection of that one
    reference, by patch 23's route, so the layout hands back the same instance; one of the app's own fonts that
    varies in weight answers for every weight of its axis. The kit's `tests/directwrite.rs` holds both patches on
-   Windows: the kit's fonts by their own metrics, each weight wider than the one before, and Bahnschrift wider at
-   each of seven weights its family names three of.
+   Windows: the kit's fonts by their own metrics, each weight wider than the one before, and one of Windows' own
+   variable fonts wider at each of seven weights, of which its family names three (every one installed is measured
+   and said; Bahnschrift's letters are as wide at 400, 600 and 700, so it proves nothing either way).
 25. **DirectWrite kerns a font given features** (`gpui_platform_windows`). A range of a layout given a typography is
    shaped with that typography's features alone, and the one made for every font named `liga`, `clig` and `calt`
    but not `kern`: once patch 23 drew Inter, every pair was set unkerned, "Reads ana's branch" 115.09 px wide where

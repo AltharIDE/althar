@@ -4,8 +4,8 @@
 //! however it ends, so one left by a crash never keeps the next out.
 //!
 //! On Unix the first listens on a socket in the folder. Windows' std has no Unix socket, so there the first listens on
-//! a loopback port it writes in the folder with a secret of its own, which a second launch must say first (unverified,
-//! no runner): the folder is the person's own, so only they can read the secret.
+//! a loopback port it writes in the folder with a secret of its own, which a second launch must say first (held by this
+//! file's test on CI's Windows): the folder is the person's own, so only they can read the secret.
 
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(unix)]
