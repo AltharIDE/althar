@@ -293,7 +293,7 @@ impl RenderOnce for Popover {
             }));
         }
 
-        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
         let (anchor, placed, hovered, pressed) = {
             let kept = kept.read(cx);
             (
