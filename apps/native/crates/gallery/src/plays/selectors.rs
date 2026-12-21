@@ -281,6 +281,8 @@ mod tests {
             layer: 0,
             lines: 0..0,
             visible: true,
+            text: SharedString::default(),
+            spans: Vec::new(),
         }
     }
 

@@ -107,6 +107,23 @@ pub struct DomSaid {
     pub tag: gpui_kit::SharedString,
     pub classes: Vec<gpui_kit::SharedString>,
     pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// Its own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
+    pub text: gpui_kit::SharedString,
+    /// The elements set as spans in its line of text, which draw no element of their own.
+    pub spans: Vec<DomSpan>,
+}
+
+/// An element the engine sets in a line of text as a span (`<code>` in a sentence): it draws no element of its own,
+/// so it is recorded with the element whose words it is in.
+#[derive(Clone, Debug, Default)]
+pub struct DomSpan {
+    pub tag: gpui_kit::SharedString,
+    pub classes: Vec<gpui_kit::SharedString>,
+    pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+    /// Its own words, as [`DomSaid::text`].
+    pub text: gpui_kit::SharedString,
+    /// The span it is in, by its index among the element's spans; `None` for one directly in the element.
+    pub parent: Option<usize>,
 }
 
 /// An element the kit's CSS engine draws, recorded as the web's element it stands for ([`DomSaid`]): its box, what
@@ -327,6 +344,10 @@ mod recording {
         /// The lines painted inside it, as indices into [`painted_text`].
         pub lines: Range<usize>,
         pub visible: bool,
+        /// Its own words ([`super::DomSaid::text`]).
+        pub text: gpui_kit::SharedString,
+        /// The spans in its line of text ([`super::DomSaid::spans`]).
+        pub spans: Vec<super::DomSpan>,
     }
 
     /// The elements of the kit's CSS engine the window drew since [`begin_frame`], each after what it stands in.
@@ -542,6 +563,8 @@ mod recording {
                         layer: LAYER.get().0,
                         lines: 0..0,
                         visible: false,
+                        text: said.text.clone(),
+                        spans: said.spans.clone(),
                     });
                     frame.dom.len() - 1
                 });
