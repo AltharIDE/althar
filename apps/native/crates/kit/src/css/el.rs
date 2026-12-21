@@ -43,7 +43,8 @@
 //!   ([`crate::motion::Moved`]).
 //!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
-//! `@starting-style`, a `transform` that rotates, `z-index` (elements paint in tree order), `pointer-events`, a border
+//! `@starting-style`, a `transform` that rotates by other than quarter turns (a quarter turn is drawn, and a transition
+//! between two turns at once, half way), a `clip-path` other than a square `inset()`, `z-index` (elements paint in tree order), `pointer-events`, a border
 //! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
 //! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
 //! written in Rust beside its `El`.
@@ -73,7 +74,7 @@ use super::{
     select::State,
     sheet::Module,
     tree::{Node, Tree},
-    turned::Turned,
+    turned::{Rotated, Turned},
     value::{self, Animation, TextWrap, Transition, WhiteSpace, WordBreak},
 };
 use crate::{
@@ -615,6 +616,8 @@ struct Look {
     /// A further move by shares of its own width and height: `translate: -50%`.
     sx: f32,
     sy: f32,
+    /// `rotate` and `transform: rotate()` together, in quarter turns clockwise.
+    turns: f32,
     /// Its `width` and `height`, where they are lengths: what a transition of a size eases (Switch's knob).
     width: Option<f32>,
     height: Option<f32>,
@@ -669,6 +672,9 @@ impl Look {
                 transform.map(|transform| transform.y),
                 alone.map(|(_, y)| y),
             ),
+            turns: f32::from(
+                transform.map_or(0, |transform| transform.turns) + css.extra.rotate.unwrap_or(0),
+            ),
             width: css.width.and_then(|width| width.px(em)),
             height: css.height.and_then(|height| height.px(em)),
         }
@@ -702,6 +708,11 @@ impl Look {
             dy: motion::mix(self.dy, to.dy, progress),
             sx: motion::mix(self.sx, to.sx, progress),
             sy: motion::mix(self.sy, to.sy, progress),
+            // Only quarter turns are drawn: it turns at once, half way.
+            turns: match progress < 0.5 {
+                true => self.turns,
+                false => to.turns,
+            },
             width: to.width,
             height: to.height,
         }
@@ -729,7 +740,11 @@ impl Declared {
             shadows: set(|css| css.shadows.is_some()),
             opacity: set(|css| css.opacity.is_some()),
             scale: set(|css| css.extra.transform.is_some() || css.scale.is_some()),
-            moved: set(|css| css.extra.transform.is_some() || css.extra.translate.is_some()),
+            moved: set(|css| {
+                css.extra.transform.is_some()
+                    || css.extra.translate.is_some()
+                    || css.extra.rotate.is_some()
+            }),
         }
     }
 }
@@ -781,7 +796,8 @@ fn sample(
     property(&declared.opacity, |look, at| look.opacity = at.opacity);
     property(&declared.scale, |look, at| look.scale = at.scale);
     property(&declared.moved, |look, at| {
-        (look.dx, look.dy, look.sx, look.sy) = (at.dx, at.dy, at.sx, at.sy)
+        (look.dx, look.dy, look.sx, look.sy) = (at.dx, at.dy, at.sx, at.sy);
+        look.turns = at.turns;
     });
     look
 }
@@ -1282,6 +1298,10 @@ impl Build {
                 let Offset(dx, dy) = transition(id, Offset(look.dx, look.dy), policy, window, cx);
                 (look.dx, look.dy) = (dx, dy);
             }
+            // A turn is drawn by quarters: eased as an angle, it turns to the nearest, and ends where CSS has it.
+            if let Some((id, policy)) = eased("css-turn", &["transform", "rotate"]) {
+                look.turns = transition(id, look.turns, policy, window, cx).round();
+            }
             // A size from one length to another; to or from `auto` or a share, at once, as CSS has it.
             if let Some(width) = look.width
                 && let Some((id, policy)) = eased("css-width", &["width"])
@@ -1757,6 +1777,22 @@ impl Build {
                         }
                         self.styles[kid] = Rc::new(placed);
                     }
+                    // A button that is a block is still only as wide as what it holds, where no width is said: a
+                    // browser sizes it to fit its content, and `margin: 0 auto` then centres it.
+                    if !flow
+                        && &*self.tree.node(self.parts[kid].node).tag == "button"
+                        && matches!(
+                            self.styles[kid].display,
+                            Some(Display::Block | Display::Flex | Display::Grid)
+                        )
+                        && self.styles[kid].width.is_none()
+                        && self.styles[kid].justify_self.is_none()
+                        && self.styles[kid].position != Some(gpui_kit::Position::Absolute)
+                    {
+                        let mut placed = (*self.styles[kid]).clone();
+                        placed.justify_self = Some(super::Align::Start);
+                        self.styles[kid] = Rc::new(placed);
+                    }
                     let style = self.styles[kid].clone();
                     if style.display == Some(Display::Contents) {
                         let own = own.under(&style);
@@ -1975,17 +2011,133 @@ impl Build {
             .into_any_element(),
             None => element,
         };
+        // `clip-path: inset()`: what it paints, and where it hears the pointer, is cut to its box less the insets.
+        let element = match css.extra.clip {
+            Some(Some(inset)) => Clipped {
+                child: element,
+                inset,
+                em: font,
+            }
+            .into_any_element(),
+            _ => element,
+        };
+        let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
+        // `transform: rotate()` by quarter turns: drawn turned about its origin, laid out where it is.
+        let element = match look.turns.rem_euclid(4.) as u8 {
+            0 => element,
+            turns => Rotated::new(element, turns, point(x, y)).into_any_element(),
+        };
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
         if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
             return Some(element);
         }
-        let (x, y) = css.extra.origin.unwrap_or((0.5, 0.5));
         Some(
             Moved::new(element, point(px(look.dx), px(look.dy)), look.scale)
                 .by_share(point(look.sx, look.sy))
                 .origin(point(x, y))
                 .into_any_element(),
         )
+    }
+}
+
+/// `child` with what it paints cut to its box less `inset` (top, right, bottom, left), as `clip-path: inset()` cuts
+/// it: a share is of the box's height above and below, of its width either side, and an inset below zero reaches
+/// past the box. Where the insets leave nothing (VisuallyHidden's `inset(50%)`) nothing of it is painted and it
+/// hears no pointer, and it stays in the accessibility tree.
+struct Clipped {
+    child: AnyElement,
+    inset: [Len; 4],
+    em: f32,
+}
+
+impl Clipped {
+    /// The box it is cut to, in `bounds`; of no size where the insets meet.
+    fn mask(&self, bounds: Bounds<Pixels>) -> gpui_kit::ContentMask<Pixels> {
+        let inset = |at: usize, of: Pixels| match self.inset[at] {
+            Len::Percent(share) => of * share,
+            len => px(len.px(self.em).unwrap_or(0.)),
+        };
+        let (width, height) = (bounds.size.width, bounds.size.height);
+        let (top, right, bottom, left) = (
+            inset(0, height),
+            inset(1, width),
+            inset(2, height),
+            inset(3, width),
+        );
+        gpui_kit::ContentMask {
+            bounds: Bounds {
+                origin: bounds.origin + point(left, top),
+                size: gpui_kit::size(
+                    (width - left - right).max(px(0.)),
+                    (height - top - bottom).max(px(0.)),
+                ),
+            },
+        }
+    }
+}
+
+impl Element for Clipped {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mask = self.mask(bounds);
+        window.with_content_mask(Some(mask), |window| self.child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mask = self.mask(bounds);
+        // Lines cut away whole aren't painted: a test that reads the lines a frame drew doesn't read them.
+        #[cfg(feature = "test-support")]
+        let kept = (mask.bounds.is_empty() && window.keeps_painted_text()).then(|| {
+            let kept = window.take_painted_text();
+            window.keep_painted_text(false);
+            kept
+        });
+        window.with_content_mask(Some(mask), |window| self.child.paint(window, cx));
+        #[cfg(feature = "test-support")]
+        if let Some(kept) = kept {
+            window.keep_painted_text(true);
+            window
+                .painted_text_mut()
+                .into_iter()
+                .for_each(|lines| lines.extend(kept.clone()));
+        }
     }
 }
 
@@ -2242,6 +2394,7 @@ mod tests {
             dy: 0.,
             sx: 0.,
             sy: 0.,
+            turns: 0.,
             width: None,
             height: None,
         };
@@ -2929,6 +3082,42 @@ mod tests {
         assert_eq!(steps[0].size.height, px(3.), "{steps:?}");
     }
 
+    /// A `<button>` that is `display: block` with no width is as wide as what it holds, not as its container, as
+    /// a browser sizes it; `margin: 0 auto` centres it. One with a width keeps it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_block_button_fits_its_content() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let button = |id: &'static str, role: Role| {
+                El::new()
+                    .tag("button")
+                    .id(id)
+                    .on(div().id(id).role(role))
+                    .observed()
+                    .style("display", "block")
+                    .style("max-width", "200px")
+                    .style("margin", "0 auto")
+                    .style("padding", "0")
+                    .style("border", "0")
+                    .child(El::new().style("width", "80px").style("height", "10px"))
+            };
+            div()
+                .w(px(300.))
+                .child(
+                    El::new()
+                        .child(button("fits", Role::Button))
+                        .child(button("wide", Role::Link).style("width", "100%")),
+                )
+                .into_any_element()
+        });
+        let fits = bounds_of(cx, Role::Button);
+        let wide = bounds_of(cx, Role::Link);
+        assert_eq!(fits.size.width, px(80.), "as wide as what it holds");
+        assert_eq!(fits.left() - wide.left(), px(60.), "centred by its margins");
+        assert_eq!(wide.size.width, px(200.), "a width said is kept");
+    }
+
     /// A link among words that was given a name of its own keeps it: its words name it only where nothing else has,
     /// as a button's label from its pressable does.
     #[cfg(feature = "test-support")]
@@ -3013,8 +3202,12 @@ mod tests {
             "{:?} {first:?}",
             link.bounds
         );
-        assert!(
-            link.bounds.origin.x > first.bounds.origin.x + px(40.),
+        // It wraps, and its box is all of it, as a browser boxes a link on two lines: from its first line's words
+        // to its last's, across from where its second line starts to where its first ends.
+        let second = &painted[1];
+        assert_eq!(
+            link.bounds.left(),
+            second.bounds.left(),
             "{:?}",
             link.bounds
         );
@@ -3023,7 +3216,17 @@ mod tests {
             "{:?}",
             link.bounds
         );
-        crate::primitives::harness::click(link.bounds.center(), cx);
+        assert!(
+            link.bounds.bottom() > second.bounds.origin.y + second.baseline,
+            "{:?} {second:?}",
+            link.bounds
+        );
+        // Pressed on its words on the first line.
+        let on_words = gpui_kit::point(
+            first.bounds.right() - px(4.),
+            first.bounds.origin.y + first.baseline - px(3.),
+        );
+        crate::primitives::harness::click(on_words, cx);
         assert_eq!(pressed.get(), 1);
     }
 
@@ -3704,6 +3907,8 @@ mod tests {
         assert_eq!(words, ["In review", "In review"]);
         // The line's box, turned: the heading's, its right edge and its top at whole pixels of the screen, a half up,
         // as Chromium draws a line's letters from one.
+        // The line says it was painted turned, so what reads it knows its top is at its box's right.
+        assert_eq!((lines[0].turns, lines[1].turns), (0, 1));
         let (flat, turned) = (lines[0].bounds, lines[1].bounds);
         assert_eq!(turned.size.width, flat.size.height);
         assert_eq!(turned.size.height, flat.size.width);
@@ -4151,5 +4356,226 @@ mod tests {
         // The 8px square and the 7px gap before what it holds, and neither.
         assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 35.);
         assert_eq!(f32::from(bounds_of(cx, Role::Image).size.width), 20.);
+    }
+
+    /// The web kit's VisuallyHidden (`position: absolute`, a 1px box, `overflow: hidden`, `clip-path: inset(50%)`):
+    /// words for a screen reader alone. Nothing of them is painted, and no line of theirs is among the lines the
+    /// frame drew; they are in the accessibility tree all the same, where they are laid out.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn words_clipped_away_whole_are_not_painted() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .style("position", "relative")
+                .style("width", "200px")
+                .child(El::new().text("Shown"))
+                .child(
+                    El::new()
+                        .tag("span")
+                        .id("hidden")
+                        .on(div().id("hidden").role(Role::Note))
+                        .observed()
+                        .style("position", "absolute")
+                        .style("width", "1px")
+                        .style("height", "1px")
+                        .style("overflow", "hidden")
+                        .style("clip-path", "inset(50%)")
+                        .style("white-space", "nowrap")
+                        .text("Hidden words"),
+                )
+                .child(El::new().text("After"))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let lines: Vec<String> = cx.update(|window, _| {
+            crate::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        });
+        assert_eq!(lines, ["Shown", "After"]);
+        let hidden = nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == Role::Note)
+            .expect("the hidden words' part");
+        assert_eq!(hidden.bounds.size, gpui_kit::size(px(1.), px(1.)));
+        assert!(!hidden.visible);
+        assert!(hidden.lines.is_empty());
+    }
+
+    /// `clip-path: inset()` cuts what an element paints to its box less the insets, a share being of the box, and an
+    /// inset below zero reaching past it (OtherTools' drawer, cut below and never above).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_inset_clip_cuts_what_is_painted() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .style("padding", "20px")
+                .child(
+                    El::new()
+                        .id("cut")
+                        .on(div().id("cut").role(Role::Group))
+                        .observed()
+                        .style("width", "100px")
+                        .style("height", "40px")
+                        .style("clip-path", "inset(-10px 25% 10px 5px)")
+                        .child(
+                            El::new()
+                                .style("width", "100px")
+                                .style("height", "40px")
+                                .style("background", "#e0685c"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let cut = bounds_of(cx, Role::Group);
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let quad = quads
+            .iter()
+            .rfind(|quad| quad.bounds.size.width.as_f32() == 100. * scale)
+            .expect("the box");
+        let mask = quad.content_mask.bounds;
+        let at = |length: gpui_kit::ScaledPixels| px(length.as_f32() / scale);
+        assert_eq!(at(mask.left()), cut.left() + px(5.));
+        assert_eq!(at(mask.right()), cut.right() - px(25.));
+        assert_eq!(at(mask.bottom()), cut.bottom() - px(10.));
+        assert!(at(mask.top()) <= cut.top());
+    }
+
+    /// `transform: rotate()` by quarter turns draws an element turned about its middle, laid out where it is: a
+    /// box 30px across and 10px down stands 10px across and 30px down about the same middle at a quarter turn
+    /// either way, and its corner rounded at the top left goes round with it. Any other angle isn't read, and the
+    /// element is drawn as it is laid out.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_quarter_turn_is_drawn_turned() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let turned = |id: &'static str, role: Role, transform: &'static str| {
+                El::new()
+                    .id(id)
+                    .on(div().id(id).role(role))
+                    .observed()
+                    .style("margin", "20px")
+                    .style("width", "30px")
+                    .style("height", "10px")
+                    .style("border-radius", "4px 0 0 0")
+                    .style("background", "#e0685c")
+                    .style("transform", transform)
+            };
+            El::new()
+                .child(turned("flat", Role::Label, "none"))
+                .child(turned("quarter", Role::Heading, "rotate(90deg)"))
+                .child(turned("half", Role::Image, "rotate(180deg)"))
+                .child(turned("back", Role::Note, "rotate(-90deg) scale(1)"))
+                .child(turned("three", Role::Group, "rotate(270deg)"))
+                .child(turned("askew", Role::Status, "rotate(45deg)"))
+                .into_any_element()
+        });
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let at = |length: gpui_kit::ScaledPixels| length.as_f32() / scale;
+        // A box with a rounded corner is painted in strips, each the whole box cut to the strip.
+        let mut boxes: Vec<_> = quads
+            .iter()
+            .filter(|quad| {
+                let corners = &quad.corner_radii;
+                [
+                    corners.top_left,
+                    corners.top_right,
+                    corners.bottom_right,
+                    corners.bottom_left,
+                ]
+                .iter()
+                .any(|corner| at(*corner) == 4.)
+            })
+            .collect();
+        boxes.dedup_by_key(|quad| quad.bounds);
+        assert_eq!(boxes.len(), 6);
+        let mut drawn = |role: Role, at_box: usize| {
+            let laid = bounds_of(cx, role);
+            assert_eq!(laid.size, gpui_kit::size(px(30.), px(10.)));
+            let quad = boxes[at_box];
+            let corners = &quad.corner_radii;
+            (
+                // Where its box is drawn, from where it is laid out.
+                (
+                    at(quad.bounds.left()) - f32::from(laid.left()),
+                    at(quad.bounds.top()) - f32::from(laid.top()),
+                    at(quad.bounds.size.width),
+                    at(quad.bounds.size.height),
+                ),
+                [
+                    corners.top_left,
+                    corners.top_right,
+                    corners.bottom_right,
+                    corners.bottom_left,
+                ]
+                .map(at),
+            )
+        };
+        let (across, down) = ((0., 0., 30., 10.), (10., -10., 10., 30.));
+        assert_eq!(drawn(Role::Label, 0), (across, [4., 0., 0., 0.]));
+        assert_eq!(drawn(Role::Heading, 1), (down, [0., 4., 0., 0.]));
+        assert_eq!(drawn(Role::Image, 2), (across, [0., 0., 4., 0.]));
+        assert_eq!(drawn(Role::Note, 3), (down, [0., 0., 0., 4.]));
+        assert_eq!(drawn(Role::Group, 4), (down, [0., 0., 0., 4.]));
+        assert_eq!(drawn(Role::Status, 5), (across, [4., 0., 0., 0.]));
+    }
+
+    /// A transition between two turns lands where CSS has it: a chevron that turns from pointing down to pointing
+    /// up is drawn at a half turn once its transition is over, at the nearest quarter on the way.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_transition_between_turns_lands_on_its_end() {
+        let mut app = app();
+        let open_now = Rc::new(std::cell::Cell::new(false));
+        let now = open_now.clone();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .child(
+                    El::new()
+                        .id("chevron")
+                        .style("width", "16px")
+                        .style("height", "16px")
+                        .style("border-radius", "4px 0 0 0")
+                        .style("background", "#e0685c")
+                        .style(
+                            "transform",
+                            if now.get() {
+                                "rotate(180deg)"
+                            } else {
+                                "rotate(0deg)"
+                            },
+                        )
+                        .style("transition", "transform 200ms linear"),
+                )
+                .into_any_element()
+        });
+        let corners = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| {
+                let scale = window.scale_factor();
+                let quads = window.painted_quads();
+                let quad = quads
+                    .iter()
+                    .rfind(|quad| quad.bounds.size.width.as_f32() == 16. * scale)
+                    .expect("the chevron");
+                let corners = &quad.corner_radii;
+                [
+                    corners.top_left,
+                    corners.top_right,
+                    corners.bottom_right,
+                    corners.bottom_left,
+                ]
+                .map(|corner| corner.as_f32() / scale)
+            })
+        };
+        assert_eq!(corners(cx), [4., 0., 0., 0.]);
+        open_now.set(true);
+        frame(cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(corners(cx), [0., 0., 4., 0.]);
     }
 }
