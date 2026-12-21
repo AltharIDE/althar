@@ -5,8 +5,10 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
+mod merge_needs;
 mod no_outputs;
 mod usage;
 
+pub use merge_needs::*;
 pub use no_outputs::*;
 pub use usage::*;
