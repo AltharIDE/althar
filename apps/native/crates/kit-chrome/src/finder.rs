@@ -309,7 +309,8 @@ impl RenderOnce for Finder {
             .aria_placeholder(search_label.clone())
             .flex()
             .items_center()
-            .h(px(22.))
+            // The `<input>`'s box, which is a line of its own type high (below).
+            .h_full()
             .cursor_text()
             .child(Input::new(&line))
             .aria(Aria {
@@ -361,6 +362,9 @@ impl RenderOnce for Finder {
 
         let foot = (!rows.is_empty()).then(|| {
             el(&STYLES, "foot")
+                // `.dialog { overflow: hidden }` cuts the foot to the box's rounded corners; the engine clips to a
+                // rectangle, so the foot is given the corners itself: the box's radius inside its border.
+                .style("border-radius", "0 0 13px 13px")
                 .attr("aria-hidden", "true")
                 .child(
                     El::new()
@@ -427,7 +431,15 @@ impl RenderOnce for Finder {
                             .tag("svg")
                             .styling(Icon::new(IconName::Search).size(15.)),
                     )
-                    .child(El::new().tag("input").element(field)),
+                    // An `<input>` is one line high: `font: inherit` (base.css) gives it the root's line height
+                    // (1.45) on its own size, which the engine can't know of an element GPUI draws. Said in `em`:
+                    // `1lh` here resolves to the line of the size around it, not of the input's own.
+                    .child(
+                        El::new()
+                            .tag("input")
+                            .style("height", "1.45em")
+                            .element(field),
+                    ),
             )
             .child(
                 el(&STYLES, "said")
