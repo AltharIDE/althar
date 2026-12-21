@@ -145,9 +145,19 @@ impl RenderOnce for InkSwatches {
         let checked = inks.iter().position(|ink| *ink == self.value);
         // One stop in the tab order: the chosen one, or the first.
         let stop = checked.unwrap_or(0);
+        // The one chosen as the arrows reached it, which Radix chooses by clicking it: the click shuts the tip its
+        // focus opened, and it stays shut while that focus stays.
+        let arrowed = window.use_keyed_state((id.clone(), "arrowed"), cx, |_, _| None::<usize>);
+        if let Some(index) = *arrowed.read(cx)
+            && !focuses[index].is_focused(window)
+        {
+            arrowed.update(cx, |arrowed, _| *arrowed = None);
+        }
         let choose: On<usize> = {
             let (inks, on_change, value) = (inks.clone(), self.on_change.clone(), self.value);
+            let arrowed = arrowed.clone();
             Rc::new(move |index, window, cx| {
+                arrowed.update(cx, |arrowed, _| *arrowed = Some(index));
                 let ink = inks[index];
                 if ink == value {
                     return;
@@ -165,6 +175,7 @@ impl RenderOnce for InkSwatches {
             orientation: Orientation::Horizontal,
         };
 
+        let shut = *arrowed.read(cx);
         let swatches: Vec<AnyElement> = inks
             .iter()
             .enumerate()
@@ -193,6 +204,7 @@ impl RenderOnce for InkSwatches {
                 }));
                 Tooltip::new((id.clone(), format!("tip-{}", ink.as_str())), opener, name)
                     .focus(&focuses[index])
+                    .shut(shut == Some(index))
                     .into_any_element()
             })
             .collect();
@@ -421,5 +433,20 @@ mod plays {
         assert!(radio("Clay, Halyard’s", cx).1);
         keys("left", cx);
         assert_eq!(ink.get(), ProjectInk::Umber);
+    }
+
+    /// The arrows choose as Radix's do, by a click on the one they reach: its tip, which its focus opens, shuts.
+    #[test]
+    fn a_swatch_the_arrows_choose_shows_no_tip() {
+        let mut app = app();
+        let (_, cx) = drawn(ProjectInk::Umber, &mut app);
+        click(radio("Umber", cx).0, cx);
+        keys("right", cx);
+        crate::primitives::harness::after(std::time::Duration::from_millis(400), cx);
+        assert!(
+            !nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == accesskit::Role::Tooltip)
+        );
     }
 }
