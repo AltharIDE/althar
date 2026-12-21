@@ -14,7 +14,7 @@ use althar_kit::{
     dom::Rhythm,
     forced::{self, Kind},
     foundations::{Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{Disclosure, DisclosureTrigger, Fold, OpenWith, Pressable, Unfold},
 };
 use althar_words::words;
@@ -264,6 +264,10 @@ pub fn shimmer(words: impl Into<SharedString>) -> El {
     let words: SharedString = words.into();
     el(&STYLES, "doing")
         .tag("span")
+        // Named, as the web's capture names what fades in.
+        .id("doing")
+        .on(div().id("doing"))
+        .finish(|doing| doing.part("doing").into_any_element())
         .text(words.clone())
         // The light passing over them: their copy, drawn by its style, never read, found or copied twice.
         .child(
@@ -287,4 +291,30 @@ pub fn work_now(icon: Option<IconName>, words: impl Into<SharedString>) -> El {
         );
     }
     now.child(shimmer(words))
+}
+
+#[cfg(test)]
+mod part_tests {
+    use std::time::Duration;
+
+    use gpui_kit::IntoElement as _;
+
+    use super::shimmer;
+    use crate::flow_test::{after, app, open};
+
+    /// What it is doing now comes in by a fade, and is named for the motion capture as the web names it.
+    #[test]
+    fn what_it_is_doing_now_fades_in_by_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| shimmer("Thinking").into_any_element());
+        let doing = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.update(|window, _| althar_kit::observe::parts(window))
+                .into_iter()
+                .find(|part| part.name == "doing")
+        };
+        let first = doing(cx).expect("the part, named");
+        assert!(first.opacity < 1., "it starts faint: {}", first.opacity);
+        after(Duration::from_millis(600), cx);
+        assert_eq!(doing(cx).expect("the part").opacity, 1.);
+    }
 }
