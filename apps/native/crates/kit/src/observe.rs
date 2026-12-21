@@ -132,6 +132,55 @@ pub fn dom_element(element: gpui_kit::AnyElement, said: DomSaid) -> gpui_kit::An
     }
 }
 
+/// A name made once and kept for as long as the program runs: a part's name made of its class
+/// (`handle::after`).
+pub fn intern(name: String) -> &'static str {
+    thread_local! {
+        static NAMES: std::cell::RefCell<std::collections::HashSet<&'static str>> =
+            std::cell::RefCell::new(std::collections::HashSet::new());
+    }
+    NAMES.with(|names| {
+        let mut names = names.borrow_mut();
+        match names.get(name.as_str()) {
+            Some(kept) => kept,
+            None => {
+                let kept: &'static str = Box::leak(name.into_boxed_str());
+                names.insert(kept);
+                kept
+            }
+        }
+    })
+}
+
+/// A pseudo-element the kit's CSS engine draws (`::before`, `::after`), named for the motion capture as the web
+/// names it by its part's class, with the background it is painted in. Itself, unless the gallery is reading.
+pub fn pseudo_part(
+    element: gpui_kit::AnyElement,
+    name: &'static str,
+    background: Option<gpui_kit::Hsla>,
+) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::Observed {
+            inner: element,
+            part: Some(name),
+            looping: None,
+            said: Some(Said {
+                background,
+                ..Default::default()
+            }),
+            dom: None,
+        }
+        .into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = (name, background);
+        element
+    }
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -192,7 +241,7 @@ mod recording {
     };
 
     use gpui_kit::{
-        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+        App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId, LayoutId,
         PaintedText, Pixels, Window, accesskit, px,
     };
 
@@ -234,6 +283,8 @@ mod recording {
         /// Where it loops for ever (`ObservePart::looping_part`), where it is in its round; nothing waits for it to
         /// settle.
         pub looped: Option<super::Looped>,
+        /// The background it is painted in, where the kit's CSS engine says it (a pseudo-element's).
+        pub colours: Option<(Option<Hsla>, Option<Hsla>)>,
         pub opacity: f32,
         pub visible: bool,
         pub layer: usize,
@@ -484,6 +535,7 @@ mod recording {
                         bounds: drawn,
                         laid: bounds,
                         looped: self.looping,
+                        colours: self.said.as_ref().map(|said| (said.background, said.color)),
                         opacity: 1.,
                         visible: false,
                         layer: LAYER.get().0,

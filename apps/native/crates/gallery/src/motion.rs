@@ -180,7 +180,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 bounds: part.bounds,
                 opacity: part.opacity,
                 looped: part.looped,
-                colours: None,
+                colours: part.colours,
                 alias: None,
                 laid: part.laid,
             },
@@ -346,6 +346,24 @@ fn file(
             .iter()
             .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
     };
+    // The web numbers parts of one name among those that move (`handle::after`, `handle::after#2`), in the order
+    // they were first drawn: a part that stays still takes no number.
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut counted: HashMap<String, usize> = HashMap::new();
+    for key in &recorder.seen {
+        if let Key::Part(name) = key
+            && moves_itself(recorder, key)
+        {
+            let base = name.split('#').next().unwrap_or(name).to_owned();
+            let count = counted.entry(base.clone()).or_default();
+            *count += 1;
+            let numbered = match *count {
+                1 => base,
+                nth => format!("{base}#{nth}"),
+            };
+            renamed.insert(name.clone(), numbered);
+        }
+    }
     let mut items = Vec::new();
     let mut moving = Vec::new();
     for key in &recorder.seen {
@@ -372,6 +390,7 @@ fn file(
                 (None, None) => continue,
             },
             Key::Part(name) => {
+                let name = &renamed[name];
                 let mut item = json!({ "part": name, "what": name });
                 if !stays {
                     item["gone"] = json!(true);
@@ -396,7 +415,7 @@ fn file(
             Some(at) => json!({ "index": at }),
             None => json!({ "part": alias(key) }),
         },
-        Key::Part(name) => json!({ "part": name }),
+        Key::Part(name) => json!({ "part": renamed[name] }),
     };
     let samples: Vec<Value> = recorder
         .samples
