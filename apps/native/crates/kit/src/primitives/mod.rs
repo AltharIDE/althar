@@ -50,7 +50,7 @@ mod provide;
 mod resize_handle;
 mod retheme;
 mod reveal;
-mod ring;
+pub mod ring;
 mod roving;
 mod segmented;
 mod select;
