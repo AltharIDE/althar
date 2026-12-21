@@ -10,6 +10,7 @@
 //! - The seal's glyph (`ReviewSealGlyph`, `setup/ReviewSeal`) is the other half of the area's to port: [`seal_glyph`]
 //!   stands in for it, the kit's seal drawn as the picture it is, until it lands.
 
+use althar_kit::observe::ObservePart as _;
 use althar_kit::{
     ActiveTheme as _, Appearance,
     css::{El, Module, el},
@@ -366,9 +367,13 @@ impl RenderOnce for PlanPreview {
                             .tag("i")
                             .style("--left", left.to_string())
                             // `transform: scaleX(var(--left))` from its left: the engine scales no single axis,
-                            // so the bar is as wide as it would be drawn.
+                            // so the bar is as wide as it would be drawn, and its width eases as its scale does.
                             .style("transform", "none")
-                            .style("width", format!("{}%", left * 100.)),
+                            .style("width", format!("{}%", left * 100.))
+                            .style("transition", "width var(--slow) var(--ease)")
+                            // Named as the web's motion names it, by its class.
+                            .on(div().id((id.clone(), "bar")))
+                            .finish(|bar| bar.part("bar").into_any_element()),
                     ),
             )
     }
