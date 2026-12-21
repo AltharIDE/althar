@@ -281,6 +281,8 @@ pub enum By {
         role: String,
         of: Box<Target>,
     },
+    /// The elements a CSS selector matches (`querySelector`), among those the kit's CSS engine drew.
+    Selector(String),
 }
 
 /// `getByRole`'s filters of a node's states, where the target gives them.
@@ -737,6 +739,8 @@ impl Target {
             By::Root
         } else if flag("body") == Some(true) {
             By::Body
+        } else if let Some(selector) = value.get("selector").and_then(Value::as_str) {
+            By::Selector(selector.to_owned())
         } else if let Some(role) = value.get("closest").and_then(Value::as_str) {
             By::Closest {
                 role: role.to_owned(),

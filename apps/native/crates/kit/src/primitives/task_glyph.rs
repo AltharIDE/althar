@@ -12,6 +12,7 @@ use crate::{
     ActiveTheme,
     foundations::{Icon, IconName, TaskStatus},
     motion::scaled,
+    observe::{Looped, ObservePart},
     primitives::looping::{keyframes, looping},
     theme::colour,
 };
@@ -54,7 +55,8 @@ impl RenderOnce for TaskGlyph {
             TaskStatus::Running => {
                 // `.live::after`: a wash 4px out from the dot at a quarter, growing from 0.4 of itself to 1.4 as it
                 // fades from 0.35, round after round; with less motion, at a quarter and its size.
-                let (scale, opacity) = match looping(&self.id, PING, window, cx) {
+                let looping_at = looping(&self.id, PING, window, cx);
+                let (scale, opacity) = match looping_at {
                     Some(at) => {
                         let ease = |progress: f32| tokens::EASE.sample(progress);
                         (
@@ -66,22 +68,34 @@ impl RenderOnce for TaskGlyph {
                 };
                 let live = colour(theme.live);
                 let wash = DOT + 8.;
+                // Sampled as the web samples `::after`: its scale against where its round starts, and its opacity.
+                let looped = Looped {
+                    scale: Some(scale / 0.4),
+                    opacity: Some(opacity),
+                    pseudo: true,
+                    ..Looped::default()
+                };
+                let looping = looping_at.is_some();
                 div()
                     .relative()
                     .flex_none()
                     .size(px(DOT))
                     .rounded(px(DOT / 2.))
                     .bg(live)
-                    .child(
-                        div().absolute().top(px(-4.)).left(px(-4.)).child(scaled(
+                    .child({
+                        let wash = div().absolute().top(px(-4.)).left(px(-4.)).child(scaled(
                             div()
                                 .size(px(wash))
                                 .rounded(px(wash / 2.))
                                 .bg(live)
                                 .opacity(opacity),
                             scale,
-                        )),
-                    )
+                        ));
+                        match looping {
+                            true => wash.looping_part("live::after", looped).into_any_element(),
+                            false => wash.into_any_element(),
+                        }
+                    })
                     .into_any_element()
             }
             // `span.you`: violet, with a ring of its own dim violet, 2px either side.

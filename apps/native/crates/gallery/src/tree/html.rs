@@ -253,14 +253,18 @@ pub fn draw(
         },
     };
     if tag == "li" && inner.attr("list-style").as_deref() != Some("none") {
-        // `::marker`, outside the box: a disc and a space, ending where the item's text starts.
+        // `::marker`, outside the box: a disc, drawn as Chromium draws one (a shape, not words, so no line of text),
+        // a space before where the item's text starts, at the middle of its first line's letters.
+        let side = (em * 0.35).round().max(3.);
         part = part.relative().child(
             div()
                 .absolute()
-                .top_0()
+                .top(px(em * 0.62 - side / 2.))
                 .right(relative(1.))
-                .whitespace_nowrap()
-                .child("•\u{a0}"),
+                .mr(px(em * 0.28))
+                .size(px(side))
+                .rounded(px(side / 2.))
+                .bg(window.text_style().color),
         );
     }
 
