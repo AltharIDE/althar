@@ -68,6 +68,9 @@ pub struct AcceptPeekProps {
 /// What a press does.
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// What a press does with what it names: a note, a file's path.
+type ActOn = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
 /// A change ready to accept, in the dock.
 #[derive(IntoElement)]
 pub struct AcceptPeek {
@@ -77,8 +80,8 @@ pub struct AcceptPeek {
     on_bypass_queue: Option<Act>,
     on_push: Option<Act>,
     on_ship: Option<Act>,
-    on_send_back: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
-    on_open_file: Option<Rc<dyn Fn(SharedString, &mut Window, &mut App)>>,
+    on_send_back: Option<ActOn>,
+    on_open_file: Option<ActOn>,
     error: Option<AnyElement>,
 }
 

@@ -3,10 +3,12 @@
 //! labelled parts ([`peek_section`]) and their actions at the end ([`peek_foot`]).
 //!
 //! The panel is the kit's [`SidePanel`], which is paper already (`.dock`). The module's `.body` (its padding, and
-//! the peek rising in as it opens) stands inside the panel's scroller, whose own padding gives way to it.
+//! the peek rising in as it opens) stands inside the panel's scroller, filling it, whose own padding gives way to
+//! it: on the web `.body` is the scroller itself.
 
 use althar_kit::{
     css::{El, Module, el},
+    observe::ObservePart as _,
     primitives::{SidePanel, SidePanelBody},
 };
 use gpui_kit::{
@@ -88,13 +90,24 @@ impl RenderOnce for Dock {
         })
         .head(head)
         .child(
-            SidePanelBody::new((self.id.clone(), "body")).p_0().child(
-                el(&STYLES, "body").id((self.id, "peek")).children(
-                    self.children
-                        .into_iter()
-                        .map(|child| El::new().element(child)),
+            SidePanelBody::new((self.id.clone(), "body"))
+                .p_0()
+                .flex()
+                .flex_col()
+                .child(
+                    el(&STYLES, "body")
+                        // It fills the scroller, as the web's `.body`, which is the scroller, does.
+                        .style("flex", "1 0 auto")
+                        .id((self.id.clone(), "peek"))
+                        .on(div().id((self.id, "peek")))
+                        // The part the capture follows as the peek rises in.
+                        .finish(|host| host.part("body").into_any_element())
+                        .children(
+                            self.children
+                                .into_iter()
+                                .map(|child| El::new().element(child)),
+                        ),
                 ),
-            ),
         )
     }
 }
