@@ -435,7 +435,7 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
         })
         && run.word_break.is_none()
     {
-        return text.clone().into_any_element();
+        return collapsed(text).into_any_element();
     }
     let mut inline = Inline::new();
     if let Some(align) = run.align {
@@ -459,6 +459,20 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
         };
     }
     inline.into_any_element()
+}
+
+/// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
+/// at either end.
+fn collapsed(text: &SharedString) -> SharedString {
+    let words: Vec<&str> = text
+        .split([' ', '\t', '\n', '\r', '\u{c}'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let out = words.join(" ");
+    match out == text.as_ref() {
+        true => text.clone(),
+        false => out.into(),
+    }
 }
 
 // Motion: what a transition or an animation eases.
@@ -1542,6 +1556,14 @@ mod tests {
 
     static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
     static NOTICE: Module = Module::new("primitives/Notice/Notice.module.css");
+
+    /// Words alone in a block collapse their white space as `white-space: normal` does: `a  or  b` is set as `a or b`.
+    #[test]
+    fn words_alone_collapse_their_white_space() {
+        assert_eq!(collapsed(&"backoff  or  Fail".into()).as_ref(), "backoff or Fail");
+        assert_eq!(collapsed(&" two\n lines ".into()).as_ref(), "two lines");
+        assert_eq!(collapsed(&"as it is".into()).as_ref(), "as it is");
+    }
 
     #[test]
     fn interpolates_shadows_as_css_does() {
