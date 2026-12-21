@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    data::Value,
+    data::{ElementKind, Value},
     tree::{CellForcer, Props},
 };
 
@@ -233,6 +233,10 @@ fn fills(node: Option<&Value>) -> bool {
     let Some(Value::Element(element)) = node else {
         return false;
     };
+    // A story's own component is what it renders (`Peek`, a div as wide as the stage round a peek).
+    if let ElementKind::Local(Some(rendered)) = &element.kind {
+        return fills(Some(rendered));
+    }
     match element
         .props
         .get("style")
