@@ -38,10 +38,13 @@ fn wait_for(
 ) -> PageEvent {
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
-        if let Ok(event) = events.recv_timeout(Duration::from_millis(100))
-            && found(&event)
-        {
-            return event;
+        if let Ok(event) = events.recv_timeout(Duration::from_millis(100)) {
+            if std::env::var_os("ALTHAR_WEB_DEBUG").is_some() && !matches!(event, PageEvent::Frame { .. }) {
+                eprintln!("heard {event:?}");
+            }
+            if found(&event) {
+                return event;
+            }
         }
     }
     panic!("no {what} within {WAIT:?}");
@@ -243,4 +246,141 @@ fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(!web.running());
+}
+
+/// A local listener standing in for one of Althar's own, and its port.
+fn listener() -> (std::net::TcpListener, u16) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}
+
+#[test]
+fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printed() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        cache.path().into(),
+        format!("canvas-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    let (_althar, port) = listener();
+    // The canvas's page tries to reach Althar's listener, and says in its title whether it could.
+    let html = format!(
+        "<html><head><title>Loading</title></head><body><h1>A canvas</h1><script>\
+         fetch('http://127.0.0.1:{port}/api').then(()=>document.title='reached',()=>document.title='kept out')\
+         </script></body></html>"
+    );
+    let (tell, events) = mpsc::channel();
+    let answering = web.clone();
+    let page = web
+        .open(
+            Opening {
+                url: "althar-canvas://c1/v1/".into(),
+                width: 600,
+                height: 400,
+                scale: 1.0,
+                purpose: Purpose::Canvas,
+                profile: None,
+                listening: vec![port],
+                allowed: vec![],
+            },
+            move |event| {
+                // The window answers the canvas's requests, as main served `althar-canvas://`.
+                if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
+                    let found = url == "althar-canvas://c1/v1/";
+                    answering.send(ToHelper::Respond {
+                        request: *request,
+                        status: if found { 200 } else { 404 },
+                        headers: vec![
+                            ("content-type".into(), "text/html; charset=utf-8".into()),
+                            ("x-content-type-options".into(), "nosniff".into()),
+                        ],
+                        body: if found { base64::engine::general_purpose::STANDARD.encode(&html) } else { String::new() },
+                    });
+                }
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "a refused request", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains(&port.to_string()))
+    });
+    wait_for(&events, "the canvas's title", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "kept out")
+    });
+    let devtools = web.devtools(page).unwrap();
+    let origin = devtools
+        .call("Runtime.evaluate", json!({ "expression": "location.origin", "returnByValue": true }), WAIT)
+        .unwrap();
+    assert_eq!(origin["result"]["value"], "althar-canvas://c1", "the canvas is its own origin");
+    // Exported as a PDF, as a canvas's download prints it.
+    let pdf = devtools
+        .call("Page.printToPDF", json!({ "printBackground": true, "preferCSSPageSize": true }), WAIT)
+        .unwrap();
+    let pdf = base64::engine::general_purpose::STANDARD.decode(pdf["data"].as_str().unwrap()).unwrap();
+    assert_eq!(&pdf[0..4], b"%PDF");
+    web.stop();
+}
+
+#[test]
+fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
+    let Some(cef) = cef() else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let cache = tempfile::tempdir().unwrap();
+    let web = Web::new(
+        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        cache.path().into(),
+        format!("shot-{}", std::process::id()),
+    );
+    web.set_cef(cef);
+    // A page on this computer that sends itself elsewhere as it loads.
+    let (server, port) = listener();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            use std::io::{Read, Write};
+            let Ok(mut stream) = stream else { continue };
+            let mut buffer = [0u8; 2048];
+            let _ = stream.read(&mut buffer);
+            let body = "<html><head><title>Here</title></head><body>here<script>\
+                        setTimeout(()=>location='http://127.0.0.2:9/elsewhere',50)</script></body></html>";
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    let here = format!("http://127.0.0.1:{port}/");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: here.clone(),
+                width: 500,
+                height: 300,
+                scale: 1.0,
+                purpose: Purpose::Shot,
+                profile: None,
+                listening: vec![],
+                allowed: vec![here.clone()],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(&events, "the refused navigation", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Refused { url, .. }) if url.contains("elsewhere"))
+    });
+    let devtools = web.devtools(page).unwrap();
+    let at = devtools
+        .call("Runtime.evaluate", json!({ "expression": "location.href", "returnByValue": true }), WAIT)
+        .unwrap();
+    assert_eq!(at["result"]["value"], here.as_str(), "still where it was asked to be");
+    let shot = devtools.call("Page.captureScreenshot", json!({ "format": "png" }), WAIT).unwrap();
+    assert!(shot["data"].as_str().unwrap().len() > 100);
+    web.stop();
 }

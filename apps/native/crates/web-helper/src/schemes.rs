@@ -177,6 +177,13 @@ pub fn serve() {
     register_scheme_handler_factory(Some(&CefString::from(CANVAS)), None, Some(&mut factory));
 }
 
+/// Serves the canvas's scheme in a page's own request context: a context made apart from the global one has none of
+/// its factories.
+pub fn serve_in(context: &RequestContext) {
+    let mut factory = CanvasFactory::new();
+    context.register_scheme_handler_factory(Some(&CefString::from(CANVAS)), None, Some(&mut factory));
+}
+
 wrap_resource_request_handler! {
     struct PageRequests {
         shared: Arc<Shared>,
