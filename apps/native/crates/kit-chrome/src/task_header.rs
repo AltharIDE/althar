@@ -95,6 +95,8 @@ pub struct TaskHeader {
     beside: Option<AnyElement>,
     parts: Option<AnyElement>,
     actions: Vec<AnyElement>,
+    /// What its faces are called, where the consumer's `text.faces` says (a project's views).
+    faces_label: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -117,8 +119,15 @@ impl TaskHeader {
             beside: None,
             parts: None,
             actions: Vec::new(),
+            faces_label: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// `text={{ faces }}`: what the switch of its faces is called, in place of the kit's word.
+    pub fn faces_label(mut self, label: impl Into<SharedString>) -> TaskHeader {
+        self.faces_label = Some(label.into());
+        self
     }
 
     pub fn props(mut self, props: TaskHeaderProps) -> TaskHeader {
@@ -331,6 +340,7 @@ impl RenderOnce for TaskHeader {
             beside,
             parts,
             actions,
+            faces_label,
             style,
         } = self;
         let status = props.status.unwrap_or(TaskStatus::Running);
@@ -439,7 +449,7 @@ impl RenderOnce for TaskHeader {
             header = header.child(
                 el(&STYLES, "faces").element(
                     Segmented::new((id.clone(), "faces"), props.faces.clone(), Some(face))
-                        .label(t.faces)
+                        .label(faces_label.unwrap_or_else(|| t.faces.into()))
                         .on_change(move |value, w, cx| on(value, w, cx)),
                 ),
             );

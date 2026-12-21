@@ -29,9 +29,14 @@ pub fn register(registry: &mut Registry) {
         window_of_stories,
     );
     // TEMP: stands in for PlanGauge (another port's) until it lands.
-    registry.component("src/chrome/PlanGauge/PlanGauge.tsx", "PlanGauge", |_, _, _| {
-        gpui_kit::div().into_any_element()
-    });
+    registry.component(
+        "src/chrome/PlanGauge/PlanGauge.tsx",
+        "PlanGauge",
+        |_, _, _| {
+            gpui_kit::Styled::flex_none(gpui_kit::Styled::w(gpui_kit::div(), gpui_kit::px(72.1)))
+                .into_any_element()
+        },
+    );
 }
 
 fn project_tabs(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
@@ -117,14 +122,21 @@ fn all() -> Vec<ProjectTab> {
         .collect()
 }
 
+/// What the story's `Window` keeps in state.
+#[derive(Clone)]
+struct Kept {
+    open: Vec<ProjectTab>,
+    current: Option<SharedString>,
+    /// None, open, or the tab with the window.
+    settings: Option<bool>,
+    althar: Option<(bool, bool)>,
+}
+
 /// The story's own `Window({ initial?, current = 'kestrel', withSettings, offline, notices, withAlthar, …props })`: the
 /// bar at the top of a window, with what the app keeps at its end.
-fn window_of_stories(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+fn window_of_stories(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let id = props.id();
     let all = all();
-    let open: Vec<ProjectTab> = props
-        .get("initial")
-        .unwrap_or_else(|| all.iter().take(3).cloned().collect());
     let mut bar: ProjectTabsProps = props.de();
     if props.raw("lights").is_none() {
         bar.lights = Lights::Drawn;
@@ -132,41 +144,106 @@ fn window_of_stories(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if props.raw("current").is_none() {
         bar.current = Some(SharedString::from("kestrel"));
     }
+    let initial = Kept {
+        open: props
+            .get("initial")
+            .unwrap_or_else(|| all.iter().take(3).cloned().collect()),
+        current: bar.current.clone(),
+        settings: props.bool("withSettings").then_some(true),
+        althar: props.bool("withAlthar").then_some((false, true)),
+    };
+    let kept = window.use_keyed_state((id.clone(), "window"), cx, move |_, _| initial);
+    let now = kept.read(cx).clone();
+    bar.current = now.current.clone();
     bar.yours = all.iter().map(|project| project.yours).sum();
     bar.others = all
         .iter()
-        .filter(|project| !open.iter().any(|tab| tab.id == project.id))
+        .filter(|project| !now.open.iter().any(|tab| tab.id == project.id))
         .cloned()
         .collect();
-    bar.tabs = open;
-    if props.bool("withSettings") {
-        bar.settings = Some(SettingsTab { current: true });
-    }
-    if props.bool("withAlthar") {
-        bar.althar = Some(AltharTab {
-            current: false,
-            news: true,
-        });
-    }
+    bar.tabs = now.open.clone();
+    bar.settings = now.settings.map(|current| SettingsTab { current });
+    bar.althar = now
+        .althar
+        .map(|(current, news)| AltharTab { current, news });
+    let change = {
+        let kept = kept.clone();
+        move |edit: Box<dyn Fn(&mut Kept)>| {
+            let kept = kept.clone();
+            move |window: &mut Window, cx: &mut App| {
+                kept.update(cx, |state, _| edit(state));
+                window.refresh();
+            }
+        }
+    };
+    let all_for_open = all.clone();
+    let select = {
+        let kept = kept.clone();
+        move |tab: Option<SharedString>, window: &mut Window, cx: &mut App| {
+            kept.update(cx, |state, _| {
+                state.current = tab;
+                if state.settings == Some(true) {
+                    state.settings = Some(false);
+                }
+                if matches!(state.althar, Some((true, _))) {
+                    state.althar = state.althar.map(|(_, news)| (false, news));
+                }
+            });
+            window.refresh();
+        }
+    };
+    let close = {
+        let kept = kept.clone();
+        move |tab: SharedString, window: &mut Window, cx: &mut App| {
+            kept.update(cx, |state, _| {
+                let at = state.open.iter().position(|one| one.id == tab);
+                state.open.retain(|one| one.id != tab);
+                if state.current.as_ref() == Some(&tab) {
+                    let next = at.map(|at| at.min(state.open.len().saturating_sub(1)));
+                    state.current = next
+                        .and_then(|at| state.open.get(at))
+                        .map(|one| one.id.clone());
+                }
+            });
+            window.refresh();
+        }
+    };
+    let open = {
+        let kept = kept.clone();
+        move |tab: SharedString, window: &mut Window, cx: &mut App| {
+            if let Some(project) = all_for_open.iter().find(|one| one.id == tab) {
+                kept.update(cx, |state, _| {
+                    state.open.push(project.clone());
+                    state.current = Some(tab.clone());
+                });
+                window.refresh();
+            }
+        }
+    };
     let mut tabs = ProjectTabs::new(id.clone(), bar.clone())
-        .on_select(|_, _, _| {})
-        .on_close(|_, _, _| {})
-        .on_open(|_, _, _| {})
-        .on_reorder(|_, _, _, _| {})
-        .on_new_project(|_, _| {});
+        .on_select(select)
+        .on_close(close)
+        .on_open(open)
+        .on_reorder(|_, _, _, _| {});
+    tabs = match props.handler("onNewProject") {
+        Some(on) => tabs.on_new_project(move |_, _| on.call(())),
+        None => tabs.on_new_project(|_, _| {}),
+    };
+    if bar.settings.is_some() {
+        tabs = tabs
+            .on_select_settings(change(Box::new(|state| state.settings = Some(true))))
+            .on_close_settings(change(Box::new(|state| state.settings = None)));
+    }
+    if bar.althar.is_some() {
+        tabs = tabs
+            .on_select_althar(change(Box::new(|state| state.althar = Some((true, false)))))
+            .on_close_althar(change(Box::new(|state| state.althar = None)));
+    }
     if let Some(on) = props.handler("onCloseHome") {
         tabs = tabs.on_close_home(move |_, _| on.call(()));
     }
     if let Some(on) = props.handler("onOpenHome") {
         tabs = tabs.on_open_home(move |_, _| on.call(()));
-    }
-    if bar.settings.is_some() {
-        tabs = tabs
-            .on_select_settings(|_, _| {})
-            .on_close_settings(|_, _| {});
-    }
-    if bar.althar.is_some() {
-        tabs = tabs.on_select_althar(|_, _| {}).on_close_althar(|_, _| {});
     }
     if let Some(start) = props.node("start") {
         tabs = tabs.start(start);
@@ -180,6 +257,11 @@ fn window_of_stories(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     .expect("the meter");
     let notices = props.bool("notices");
     tabs = tabs.end(LoadMeter::from_props((id.clone(), "load"), meter));
+    // TEMP: PlanGauge's place (72.1px), until it lands.
+    tabs = tabs.end(gpui_kit::Styled::flex_none(gpui_kit::Styled::w(
+        gpui_kit::div(),
+        gpui_kit::px(72.1),
+    )));
     if props.bool("offline") || notices {
         tabs = tabs.end(Offline::new((id.clone(), "offline")));
     }
@@ -189,8 +271,13 @@ fn window_of_stories(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         )
         .expect("the sign-in");
         tabs = tabs
-            .end(UpdateReady::new((id.clone(), "update"), "0.1.1"))
-            .end(SignInEnds::new((id.clone(), "sign-in"), "").props(ends));
+            .end(UpdateReady::new((id.clone(), "update"), "0.1.1").on_restart(|_, _| {}))
+            .end(
+                SignInEnds::new((id.clone(), "sign-in"), "")
+                    .props(ends)
+                    .on_sign_in(|_, _| {})
+                    .on_dismiss(|_, _| {}),
+            );
     }
     tabs.end(IconButton::new((id, "gear"), IconName::Gear, "Settings").size(IconButtonSize::Small))
         .into_any_element()

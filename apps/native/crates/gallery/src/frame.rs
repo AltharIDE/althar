@@ -12,8 +12,7 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div, px,
 };
 
 use crate::{

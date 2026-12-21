@@ -53,7 +53,7 @@ pub fn register(registry: &mut Registry) {
     project_switcher::register(registry);
     title_bar::register(registry);
     run_button::register(registry);
-        task_menu::register(registry);
+    task_menu::register(registry);
     task_waits::register(registry);
     task_header::register(registry);
     task_parts::register(registry);
