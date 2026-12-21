@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
-Date: Mon, 21 Dec 2026 15:33:08 +0000
-Subject: [PATCH] An editor's description and read-only, for assistive
+Date: Mon, 21 Dec 2026 16:04:03 +0000
+Subject: [PATCH 15/17] An editor's description and read-only, for assistive
  technology
 
 GPUI's elements gain aria_readonly, AccessKit's read-only flag. gpui-base's
@@ -161,13 +161,13 @@ index 724fc21..130f00f 100644
              description: node.description().map(|text| text.to_owned().into()),
              placeholder: node.placeholder().map(|text| text.to_owned().into()),
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 882d0e7..09189b2 100644
+index 882d0e7..d9b6566 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
-@@ -1449,6 +1449,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+@@ -1448,6 +1448,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
+         self
      }
  
-     /// Set the toggled state for this element.
 +    /// Set that this element's value can be read and selected but not changed (`aria-readonly`), as a read-only
 +    /// text field is.
 +    fn aria_readonly(mut self, read_only: bool) -> Self {
@@ -175,9 +175,9 @@ index 882d0e7..09189b2 100644
 +        self
 +    }
 +
+     /// Set the toggled state for this element.
      fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
          self.interactivity().aria.toggled = Some(toggled);
-         self
 @@ -2199,6 +2206,7 @@ pub(crate) struct AriaProperties {
      pub(crate) keyshortcuts: Option<SharedString>,
      pub(crate) selected: Option<bool>,
