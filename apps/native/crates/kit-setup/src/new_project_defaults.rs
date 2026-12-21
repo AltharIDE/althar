@@ -169,6 +169,8 @@ pub struct NewProjectDefaults {
     on_change: Option<Told>,
     /// Under a row's line, where projects have another value: who has what, and the way to bring them in line.
     differs: HashMap<&'static str, gpui_kit::AnyElement>,
+    /// What each of those says, in words: what its row's switch is described by, with the row's line.
+    differs_said: HashMap<&'static str, String>,
 }
 
 impl NewProjectDefaults {
@@ -178,6 +180,7 @@ impl NewProjectDefaults {
             value,
             on_change: None,
             differs: HashMap::new(),
+            differs_said: HashMap::new(),
         }
     }
 
@@ -192,6 +195,17 @@ impl NewProjectDefaults {
     /// What projects have instead, under the line of the row `key` (`end`, `pushCommits`, …).
     pub fn differs(mut self, key: &'static str, said: impl IntoElement) -> NewProjectDefaults {
         self.differs.insert(key, said.into_any_element());
+        self
+    }
+
+    /// The words of what [`NewProjectDefaults::differs`] draws under the row `key`, as the web's `aria-describedby`
+    /// reads the note's text: a switch there is described by its line and these.
+    pub fn differs_said(
+        mut self,
+        key: &'static str,
+        words: impl Into<String>,
+    ) -> NewProjectDefaults {
+        self.differs_said.insert(key, words.into());
         self
     }
 }
@@ -416,8 +430,17 @@ impl RenderOnce for NewProjectDefaults {
                 move |next, window, cx| tell(set(next))(window, cx),
             )
             .glyph(Icon::new(glyph).size(15.));
+            let other_said = self.differs_said.remove(key);
             if let Some(said) = note(None, line, self.differs.remove(key)) {
                 switch = switch.note(said);
+                if let Some(other) = other_said {
+                    let described = [line, other.as_str()]
+                        .into_iter()
+                        .filter(|words| !words.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    switch = switch.described(described);
+                }
             }
             switch
         };
@@ -468,13 +491,13 @@ impl RenderOnce for NewProjectDefaults {
         // The web draws `rotateAccounts` nowhere: it has its words (`t.rotate`) and a glyph, and no row.
 
         SettingList::new()
-            .child(end)
-            .child(push)
-            .child(screenshots)
-            .child(conflicts)
-            .child(issues)
-            .child(review)
-            .child(limit)
-            .child(strategy)
+            .rows(end)
+            .rows(push)
+            .rows(screenshots)
+            .rows(conflicts)
+            .rows(issues)
+            .rows(review)
+            .rows(limit)
+            .rows(strategy)
     }
 }
