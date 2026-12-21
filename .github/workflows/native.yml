@@ -106,9 +106,13 @@ jobs:
       # One Althar for each profile on Windows: a second launch finds the first by the port and the secret it left, and
       # hands over its arguments (the app's `instance`), which no person has a Windows machine to try.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked --release -p althar-native instance::
+        run: cargo test --locked --release -p althar-native instance
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
+      # A window as a panel on Windows, asked of the system itself: the pointer let through it (the window under a
+      # point), drawn all the same (the screen's pixel), and its shadow off and on. Real windows, so by name and last.
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: cargo test --locked --release -p althar-kit --features test-support --test panel -- --ignored --nocapture

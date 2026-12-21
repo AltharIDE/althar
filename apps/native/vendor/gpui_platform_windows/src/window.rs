@@ -965,8 +965,48 @@ impl PlatformWindow for WindowsWindow {
         unsafe { ShowWindowAsync(self.inner.hwnd, SW_MINIMIZE).ok().log_err() };
     }
 
-    // Letting the pointer through takes `WS_EX_LAYERED | WS_EX_TRANSPARENT`, and a layered window's
-    // drawing through DirectComposition isn't confirmed here: it stays the trait's nothing until it is.
+    /// `WS_EX_LAYERED | WS_EX_TRANSPARENT`: the pointer finds what is under the window, in whichever
+    /// app, as Electron's `setIgnoreMouseEvents` has it. A window drawn through DirectComposition has
+    /// no redirection bitmap for the layering to hide, so it draws as before; one drawn without it
+    /// is given its whole opacity as a layered window, which shows nothing until it is given one.
+    fn set_mouse_passthrough(&self, through: bool) {
+        let hwnd = self.inner.hwnd;
+        unsafe {
+            let style = WINDOW_EX_STYLE(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32);
+            let next = if through {
+                style | WS_EX_LAYERED | WS_EX_TRANSPARENT
+            } else {
+                style & !(WS_EX_LAYERED | WS_EX_TRANSPARENT)
+            };
+            if next == style {
+                return;
+            }
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next.0 as isize);
+            if through && !style.contains(WS_EX_NOREDIRECTIONBITMAP) {
+                SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA).log_err();
+            }
+        }
+    }
+
+    /// The shadow is the frame's, which the window manager draws: its drawing of the window's
+    /// non-client area is turned off, or left to the window's style again. With it go the frame's
+    /// border and, on Windows 11, its rounded corners, which a window with no shadow draws itself.
+    fn set_shadow(&self, shadow: bool) {
+        let policy = if shadow {
+            DWMNCRP_USEWINDOWSTYLE
+        } else {
+            DWMNCRP_DISABLED
+        };
+        unsafe {
+            DwmSetWindowAttribute(
+                self.inner.hwnd,
+                DWMWA_NCRENDERING_POLICY,
+                &policy as *const _ as _,
+                size_of_val(&policy) as u32,
+            )
+            .log_err();
+        }
+    }
 
     fn set_focusable(&self, focusable: bool) {
         let hwnd = self.inner.hwnd;

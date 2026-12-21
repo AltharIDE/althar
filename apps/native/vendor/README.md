@@ -133,9 +133,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    gains `set_mouse_passthrough`, `set_focusable`, `set_shadow` and `set_visible`, nothing where a platform can't,
    and `Window` calls them: on macOS `setIgnoresMouseEvents:`, `canBecomeKeyWindow` answering an ivar the window holds,
    `setHasShadow:`, `orderOut:` and `orderFront:`; on Windows `WS_EX_NOACTIVATE`, `SW_HIDE` and `SW_SHOWNOACTIVATE`
-   (letting the pointer through waits for a layered window's drawing through DirectComposition to be confirmed). The
-   edge's island round a Mac's notch needs them ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's
-   sheet kept hidden between clicks.
+   (letting the pointer through and the shadow come with patch 26). The edge's island round a Mac's notch needs them
+   ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's sheet kept hidden between clicks.
 22. **DirectWrite groups the app's fonts by their typographic families** (`gpui_platform_windows`). The kit's fonts
    are one face per weight, each `Inter Variable` with the subfamily `450` and so on; DirectWrite's default
    weight-stretch-style model made each a family of its own (`Inter Variable 450`), so a lookup of `Inter Variable`
@@ -163,14 +162,22 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    but not `kern`: once patch 23 drew Inter, every pair was set unkerned, "Reads ana's branch" 115.09 px wide where
    Chromium's is 113.78 (HarfBuzz without `kern` is as much wider). Kerning is among the defaults given back, off
    only where a font's features turn it off.
+26. **Windows lets the pointer through a window, and turns its shadow off** (`gpui_platform_windows`). Patch 21 left
+   both as nothing there. `set_mouse_passthrough` is `WS_EX_LAYERED | WS_EX_TRANSPARENT`, as Electron's
+   `setIgnoreMouseEvents`: a window drawn through DirectComposition has no redirection bitmap for the layering to
+   hide, so it draws as before (one drawn without it is given its whole opacity as a layered window). `set_shadow`
+   is the window manager's drawing of the non-client area (`DWMWA_NCRENDERING_POLICY`), off or left to the window's
+   style. The kit's `tests/panel.rs` asks the system on a real desktop: the window under a point, the screen's pixel
+   after the window changed colour, and the window manager's own attribute.
 
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 24 draws the weight asked for; a font's other axes (`opsz`,
   `wdth`, `slnt`) stay at the matched instance's.
 - **CoreText is checked by CI alone**: patch 17 is built and tested on macOS runners, not by eye on a Mac.
-- **Letting the pointer through a window on Windows** waits for a layered window's drawing through DirectComposition
-  to be confirmed, and Windows draws no window shadow switch yet (patch 21).
+- **A Windows window's shadow goes with its frame**: patch 26 turns off the window manager's drawing of the whole
+  non-client area, so the frame's border and Windows 11's rounded corners go with the shadow. A window drawn without
+  DirectComposition (`GPUI_DISABLE_DIRECT_COMPOSITION`) that lets the pointer through is unconfirmed.
 - `line-height: normal` is the first font's: Chromium makes a line as tall as the tallest of the fonts it used, a
   fallback's too.
 - Layout and snapping follow a Chromium that zooms by the device scale, as on a real display: in device pixels.
