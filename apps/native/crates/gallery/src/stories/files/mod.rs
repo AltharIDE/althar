@@ -3,6 +3,11 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+mod file_viewer;
+mod viewed;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(_registry: &mut Registry) {
+    file_viewer::register(_registry);
+}
