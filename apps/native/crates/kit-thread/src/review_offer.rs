@@ -9,7 +9,9 @@ use althar_kit::{
     primitives::{LinkButton, Problem, ProblemSize},
 };
 use althar_words::{types::ReviewOfferText, words};
-use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _};
+use gpui_kit::{
+    App, ElementId, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _,
+};
 use serde::Deserialize;
 
 static STYLES: Module = Module::new("thread/ReviewOffer/ReviewOffer.module.css");
@@ -32,7 +34,9 @@ pub struct ReviewOfferProps {
 }
 
 /// A field that is there, even as `null`, as `Some`.
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(de: D) -> Result<Option<Option<T>>, D::Error> {
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> Result<Option<Option<T>>, D::Error> {
     Option::<T>::deserialize(de).map(Some)
 }
 
@@ -79,21 +83,34 @@ impl RenderOnce for ReviewOffer {
             on_decline,
             text: t,
         } = self;
-        let child = |what: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into());
+        let child = |what: &str| {
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
+        };
         let button = |name: &str, label: String, on: Option<Then>, class: &'static str| {
             let mut button = LinkButton::new(child(name), label).disabled(props.busy);
             if let Some(on) = on {
                 button = button.on_click(move |_, window, cx| on(window, cx));
             }
-            el(&STYLES, class).tag("button").styling(button)
+            // a link button's disabled ink is over a consumer's (`.link:disabled` outranks `.decline`)
+            match (props.busy, class) {
+                (true, "decline") => El::new().tag("button").styling(button),
+                _ => el(&STYLES, class).tag("button").styling(button),
+            }
         };
-        let mut line = el(&STYLES, "line")
-            .tag("p")
-            .child(el(&STYLES, "ask").tag("span").text(props.ask.clone().unwrap_or(t.ask.into())));
+        let mut line = el(&STYLES, "line").tag("p").child(
+            el(&STYLES, "ask")
+                .tag("span")
+                .text(props.ask.clone().unwrap_or(t.ask.into())),
+        );
         line = match &props.answered {
             None => line
                 .child(button("add", t.add(&props.who), on_add, "add"))
-                .child(button("decline", t.decline.to_owned(), on_decline, "decline")),
+                .child(button(
+                    "decline",
+                    t.decline.to_owned(),
+                    on_decline,
+                    "decline",
+                )),
             Some(answered) => line.child(El::new().tag("span").text(match answered {
                 None => t.declined.to_owned(),
                 Some(who) => t.added(who),
@@ -102,9 +119,12 @@ impl RenderOnce for ReviewOffer {
         el(&STYLES, "offer")
             .when(props.busy, |offer| offer.attr("data-busy", "true"))
             .child(line)
-            .when_some(props.error.clone().filter(|error| !error.is_empty()), |offer, error| {
-                offer.element(Problem::new(child("error"), error).size(ProblemSize::Small))
-            })
+            .when_some(
+                props.error.clone().filter(|error| !error.is_empty()),
+                |offer, error| {
+                    offer.element(Problem::new(child("error"), error).size(ProblemSize::Small))
+                },
+            )
     }
 }
 
@@ -116,7 +136,8 @@ mod tests {
     fn reads_an_answer_apart_from_none() {
         let standing: ReviewOfferProps = serde_json::from_str(r#"{ "who": "GPT-5.2" }"#).unwrap();
         assert_eq!(standing.answered, None);
-        let declined: ReviewOfferProps = serde_json::from_str(r#"{ "who": "GPT-5.2", "answered": null }"#).unwrap();
+        let declined: ReviewOfferProps =
+            serde_json::from_str(r#"{ "who": "GPT-5.2", "answered": null }"#).unwrap();
         assert_eq!(declined.answered, Some(None));
     }
 }

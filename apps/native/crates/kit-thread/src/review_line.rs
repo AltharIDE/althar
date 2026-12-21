@@ -1,0 +1,212 @@
+//! `thread/ReviewLine`: a round of review, in one quiet line of the task's thread: who reviewed, what it found and what
+//! became of it ("Review · GPT-5.2 · 3 findings · 2 fixed, 1 declined"). It opens to the findings and what the
+//! reviewer said. While the review runs, the line says so.
+//!
+//! The chevron turns as the line opens on the web (`rotate(90deg)` over `--fold`); the engine draws no turn, so it is
+//! the chevron pointing down once open, at once.
+
+use std::sync::Arc;
+
+use althar_kit::{
+    css::{El, Module, el},
+    foundations::{Icon, IconName, vocabulary::Verdict},
+    primitives::{
+        Disclosure, DisclosureTrigger, Fold, Model, ModelInfo, OpenWith, Spinner, SpinnerSize,
+    },
+};
+use althar_words::{types::ReviewLineText, words};
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("thread/ReviewLine/ReviewLine.module.css");
+
+/// What a story's JSON gives a review's line beside what it opens to.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewLineProps {
+    /// Who reviewed.
+    pub model: ModelInfo,
+    /// What it found, once it reported; absent while it reviews.
+    #[serde(default)]
+    pub verdict: Option<Verdict>,
+    #[serde(default)]
+    pub findings: u32,
+    /// What became of its findings, in words, once the lead settled them.
+    #[serde(default)]
+    pub settled: Option<SharedString>,
+    /// It is reviewing now.
+    #[serde(default)]
+    pub live: bool,
+    /// While it reviews, how long it has been at it.
+    #[serde(default)]
+    pub took: SharedString,
+    #[serde(default)]
+    pub default_open: bool,
+}
+
+/// What its line says it found.
+pub fn found(props: &ReviewLineProps, t: &ReviewLineText) -> String {
+    let n = f64::from(props.findings);
+    match (props.live, props.verdict, props.findings) {
+        (true, ..) => props.took.to_string(),
+        (false, Some(Verdict::Pass), 0) => t.passed.to_owned(),
+        (false, Some(Verdict::Pass), _) => format!("{} · {}", t.passed, t.notes(n)),
+        (false, _, 0) => t.changes.to_owned(),
+        (false, _, _) => t.findings(n),
+    }
+}
+
+/// A round of review, in one quiet line.
+#[derive(IntoElement)]
+pub struct ReviewLine {
+    id: ElementId,
+    props: ReviewLineProps,
+    children: Vec<AnyElement>,
+    text: ReviewLineText,
+}
+
+impl ReviewLine {
+    pub fn new(id: impl Into<ElementId>, props: ReviewLineProps) -> ReviewLine {
+        ReviewLine {
+            id: id.into(),
+            props,
+            children: Vec::new(),
+            text: words().kit.thread.review_line,
+        }
+    }
+
+    /// Its verdict, findings and words, shown when opened. Without them, the line doesn't open.
+    pub fn children(mut self, children: impl IntoIterator<Item = AnyElement>) -> ReviewLine {
+        self.children.extend(children);
+        self
+    }
+}
+
+impl RenderOnce for ReviewLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ReviewLine {
+            id,
+            props,
+            children,
+            text: t,
+        } = self;
+        let child =
+            |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
+        let opens = !children.is_empty() && !props.live;
+        let open = window.use_keyed_state(child("open"), cx, |_, _| props.default_open);
+        let is_open = opens && *open.read(cx);
+        let said = found(&props, &t);
+        let line = |row: El| {
+            let mark = el(&STYLES, "mark").tag("span");
+            let mark = if props.live {
+                mark.element(Spinner::new(child("spinner")).size(SpinnerSize::Small))
+            } else if opens {
+                mark.child(
+                    el(&STYLES, "chevron").tag("svg").styling(
+                        Icon::new(if is_open {
+                            IconName::ChevronD
+                        } else {
+                            IconName::Chevron
+                        })
+                        .size(11.),
+                    ),
+                )
+            } else {
+                mark
+            };
+            let mut row = row
+                .child(mark)
+                .child(el(&STYLES, "what").tag("span").text(t.review))
+                // the web's Model is the `.who` itself, an inline flex row (`.model`'s 5 px gap) its "·" stands in
+                .child(
+                    el(&STYLES, "who")
+                        .tag("span")
+                        .style("display", "inline-flex")
+                        .style("align-items", "baseline")
+                        .style("gap", "5px")
+                        .inline(Model::new(child("model"), props.model.clone()).text_size(px(12.))),
+                );
+            if !said.is_empty() {
+                row = row.child(el(&STYLES, "found").tag("span").text(said.clone()));
+            }
+            if let (false, Some(settled)) =
+                (props.live, props.settled.clone().filter(|s| !s.is_empty()))
+            {
+                row = row.child(el(&STYLES, "settled").tag("span").text(settled));
+            }
+            row
+        };
+        let mut review = el(&STYLES, "review")
+            .attr("data-review", "")
+            .attr("data-rhythm", "line");
+        if !opens {
+            let mut row = el(&STYLES, "row");
+            if props.live {
+                row = row.attr("aria-busy", "true");
+            }
+            return review.child(line(row));
+        }
+        review = review.attr("data-state", if is_open { "open" } else { "closed" });
+        let row = line(el(&STYLES, "row").tag("button"));
+        let press = child("press");
+        let trigger = OpenWith(Box::new(move |opening| {
+            let mut host = div()
+                .id(press.clone())
+                .role(Role::Button)
+                .track_focus(&opening.focus);
+            if let Some(expanded) = opening.expanded {
+                host = host.aria_expanded(expanded);
+            }
+            (row.id(press).on(host).observed().into_any_element(), true)
+        }));
+        let opened = open.clone();
+        review.element(
+            Disclosure::new(child("disclosure"))
+                .open(is_open)
+                .on_open_change(move |now, window, cx| {
+                    opened.update(cx, |open, _| *open = now);
+                    window.refresh();
+                })
+                .child(DisclosureTrigger::new(trigger))
+                .child(
+                    Fold::new().bleed(false).child(
+                        children
+                            .into_iter()
+                            .fold(el(&STYLES, "body"), |body, child| body.element(child)),
+                    ),
+                ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn props(json: &str) -> ReviewLineProps {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn says_what_a_round_found() {
+        let t = words().kit.thread.review_line;
+        let model = r#""model": { "id": "codex", "name": "Codex" }"#;
+        let changes = props(&format!(
+            r#"{{ {model}, "verdict": "changes", "findings": 3 }}"#
+        ));
+        assert_eq!(found(&changes, &t), t.findings(3.));
+        let passed = props(&format!(
+            r#"{{ {model}, "verdict": "pass", "findings": 0 }}"#
+        ));
+        assert_eq!(found(&passed, &t), t.passed);
+        let notes = props(&format!(
+            r#"{{ {model}, "verdict": "pass", "findings": 2 }}"#
+        ));
+        assert_eq!(found(&notes, &t), format!("{} · {}", t.passed, t.notes(2.)));
+        let live = props(&format!(r#"{{ {model}, "live": true, "took": "1m 12s" }}"#));
+        assert_eq!(found(&live, &t), "1m 12s");
+    }
+}
