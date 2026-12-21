@@ -12,6 +12,7 @@ althar-kit-reads = { path = "../kit-reads" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
+jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
@@ -25,3 +26,7 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 wip-setup-a = []
 wip-setup-b = []
 wip-setup-m = []
+# A module still being written, behind its porter's own switch, so the crate everyone else builds keeps compiling
+# (crates/kit/PORTING.md, "Rules").
+wip-a = []
+wip-b = []

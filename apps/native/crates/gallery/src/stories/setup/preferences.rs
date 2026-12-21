@@ -69,7 +69,7 @@ pub fn register(registry: &mut Registry) {
             general,
         );
         registry.story("setup-preferences--groups", groups);
-    registry.component(MODULE, "OpenFilesIn", sections::open_files_in);
+        registry.component(MODULE, "OpenFilesIn", sections::open_files_in);
         registry.component(MODULE, "DictationSettings", sections::dictation_settings);
         registry.component(MODULE, "BrowserPreferences", sections::browser_preferences);
     }
@@ -621,20 +621,22 @@ fn groups(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                                     .into_any_element()
                             }),
                         ))
-                        .rows(tracker(
-                            "fnt",
-                            "Linear · FNT issues",
-                            "Signed out as mate",
-                            Brand::Linear,
-                            Box::new(move || {
-                                Button::new(fnt, "Sign in again")
-                                    .size(ButtonSize::Small)
-                                    .variant(ButtonVariant::Signal)
-                                    .into_any_element()
-                            }),
-                        )
-                        // A fragment: both are the control's own children.
-                        .beside(LinkButton::new(open, "Open on Linear"))),
+                        .rows(
+                            tracker(
+                                "fnt",
+                                "Linear · FNT issues",
+                                "Signed out as mate",
+                                Brand::Linear,
+                                Box::new(move || {
+                                    Button::new(fnt, "Sign in again")
+                                        .size(ButtonSize::Small)
+                                        .variant(ButtonVariant::Signal)
+                                        .into_any_element()
+                                }),
+                            )
+                            // A fragment: both are the control's own children.
+                            .beside(LinkButton::new(open, "Open on Linear")),
+                        ),
                 ),
         )
         .element(
