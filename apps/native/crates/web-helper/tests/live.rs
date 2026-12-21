@@ -62,6 +62,47 @@ fn wait_for(
     panic!("no {what} within {WAIT:?}");
 }
 
+/// Waits until the page takes a press: one sent before the page has drawn what it hit-tests against lands nowhere
+/// (sooner on Linux than on macOS and Windows). An empty place is pressed until the page counts it.
+fn until_it_takes_a_press(web: &Web, page: althar_web::protocol::PageId, x: f32, y: f32) {
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .map(|answer| answer["result"]["value"].clone())
+    };
+    let _ = evaluate(
+        "window.__pressed = 0; addEventListener('mousedown', () => window.__pressed++, true)",
+    );
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if evaluate("window.__pressed")
+            .ok()
+            .and_then(|pressed| pressed.as_u64())
+            .is_some_and(|pressed| pressed > 0)
+        {
+            return;
+        }
+    }
+    panic!("the page took no press within {WAIT:?}");
+}
+
 #[test]
 fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
     let Some(cef) = cef() else {
@@ -1813,6 +1854,8 @@ fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
         std::fs::write(&path, words).unwrap();
         path.to_string_lossy().into_owned()
     };
+
+    until_it_takes_a_press(&web, page, 380.0, 220.0);
 
     // One file: the window is asked for one, and the page reads what was chosen.
     press(60.0, 35.0);

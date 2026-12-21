@@ -56,6 +56,16 @@ const EVAL_WORLD: &str = "althar-evaluate";
 
 const UNREADABLE: &str = "Althar couldn’t read the page’s answer.";
 
+/// That an answer couldn't be read, with what came instead on the error stream where a fault is being found
+/// (`ALTHAR_WEB_DEBUG`).
+fn unread(what: &str, found: &str) -> String {
+    if std::env::var_os("ALTHAR_WEB_DEBUG").is_some() {
+        let found: String = found.chars().take(300).collect();
+        eprintln!("althar-web: couldn't read {what}: {found}");
+    }
+    UNREADABLE.to_owned()
+}
+
 /// An agent's hold on one page.
 pub struct Agent<'a, C: Cdp> {
     cdp: &'a C,
@@ -432,7 +442,12 @@ impl<'a, C: Cdp> Agent<'a, C> {
 
     /// The page at its viewport or its whole length (cut at [`TALLEST`]), or one element, at 1×.
     fn screenshot(&self, target: Option<Target>, full_page: bool) -> Result<Answer, String> {
-        let layout = self.layout().ok_or(UNREADABLE)?;
+        let layout = match self.ask("layout", &[]) {
+            Ok(value) => {
+                layout_of(&value).ok_or_else(|| unread("the layout", &value.to_string()))?
+            }
+            Err(why) => return Err(unread("the layout", &why)),
+        };
         let clip = match &target {
             Some(target) => {
                 let found = self.locate(target).map_err(|why| why.why)?;
@@ -454,8 +469,12 @@ impl<'a, C: Cdp> Agent<'a, C> {
             params["clip"] = clip;
         }
         let shot = self.cdp("Page.captureScreenshot", params)?;
-        let png = shot["data"].as_str().ok_or(UNREADABLE)?.to_owned();
-        let (width, height) = crate::drive::png_size(&png).ok_or(UNREADABLE)?;
+        let png = shot["data"]
+            .as_str()
+            .ok_or_else(|| unread("the screenshot", &shot.to_string()))?
+            .to_owned();
+        let (width, height) =
+            crate::drive::png_size(&png).ok_or_else(|| unread("the screenshot's size", &png))?;
         Ok(Answer {
             text: format!("A screenshot, {width} by {height}."),
             picture: Some(Picture { png, width, height }),

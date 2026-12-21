@@ -2,7 +2,8 @@
 //! starts as a page is about to open and stops a little after the last one closes ([`althar_web::lifetime`]). Its
 //! frames go to the window over shared memory ([`althar_web::frames`]); what the window asks and what the helper
 //! answers are lines on its stdin and stdout ([`althar_web::protocol`]). The same program is each of CEF's
-//! subprocesses (renderer, GPU, utility), as `browser_subprocess_path` names it.
+//! subprocesses (renderer, GPU, utility), as `browser_subprocess_path` names it; on macOS, where the helper is in an
+//! app bundle, Chromium starts each kind from a bundle beside it that holds a copy (`macos/bundles.sh`).
 //!
 //! It is given, in its environment: `ALTHAR_CEF_DIR`, where CEF was unpacked ([`althar_web::install`]), and
 //! `ALTHAR_WEB_CACHE`, the root every page's profile goes under.

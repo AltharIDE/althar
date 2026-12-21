@@ -168,8 +168,9 @@ jobs:
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
 
       # macOS: who signed the downloaded framework, then the helper three ways. As cargo built it, a plain program, the
-      # same one started for every subprocess; in app bundles signed ad hoc, as CEF asks of an app; and in bundles signed
-      # with the hardened runtime, as a notarized app's are, which shows whether it loads a framework Althar didn't sign.
+      # same one started for every subprocess; in app bundles signed ad hoc, where Althar's own bundle has them, among
+      # its frameworks; and in bundles signed with the hardened runtime and the helper's entitlements, as a notarized
+      # app's are (ad hoc still: a runner has no identity to sign with).
       - name: CEF's framework on macOS, as signed
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         env:
@@ -193,8 +194,8 @@ jobs:
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
         run: |
-          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/bundles")
-          find "$RUNNER_TEMP/bundles" -maxdepth 3
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/packaged/Althar.app/Contents/Frameworks")
+          find "$RUNNER_TEMP/packaged" -maxdepth 6
           ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
       - name: Live on macOS, the bundles signed with the hardened runtime
@@ -204,8 +205,8 @@ jobs:
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
         run: |
-          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/hardened" hardened)
-          codesign -dvvv --entitlements - "$RUNNER_TEMP/hardened/Althar Web Helper.app" 2>&1 || true
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/hardened/Althar.app/Contents/Frameworks" hardened)
+          codesign -dvvv --entitlements - "$RUNNER_TEMP/hardened/Althar.app/Contents/Frameworks/Althar Web Helper.app" 2>&1 || true
           ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
       # The hardened runtime with no entitlement, which is expected to refuse a framework Althar didn't sign: one test,
@@ -217,7 +218,7 @@ jobs:
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
         run: |
-          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/strict" strict)
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/strict/Althar.app/Contents/Frameworks" strict)
           if ALTHAR_WEB_HELPER="$helper" $LIVE a_page_takes_the_mouse 2>&1 | tee strict.log; then
             echo "::notice::macOS: the hardened runtime ran a page with no entitlement"
           else

@@ -388,6 +388,13 @@ fn handle(message: ToHelper) {
                 c.encode_utf16(&mut units);
                 units[0]
             });
+            // On macOS CEF makes the key from the Mac's own code and the characters AppKit would give, not from the
+            // Windows code: a key with neither is read as a modifier changing (`althar_web::mac_keys`).
+            #[cfg(target_os = "macos")]
+            let (native, unit) = match althar_web::mac_keys::of(key_code) {
+                Some((code, typed)) if native == 0 => (code, unit.or(typed)),
+                _ => (native, unit),
+            };
             let event = KeyEvent {
                 type_: match kind {
                     KeyKind::Down => KeyEventType::RAWKEYDOWN,
