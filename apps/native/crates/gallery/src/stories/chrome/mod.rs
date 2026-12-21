@@ -7,7 +7,6 @@ pub mod abandon_task;
 pub mod attach_pull_request;
 pub mod back_crumb;
 pub mod chrome_button;
-#[cfg(feature = "chrome-wip-finder")]
 pub mod finder;
 pub mod link_refused;
 pub mod load_meter;
@@ -25,13 +24,11 @@ pub mod room_switch;
 pub mod run_button;
 pub mod run_place;
 pub mod sign_in_ends;
-#[cfg(feature = "chrome-wip-finder")]
 pub mod status_line;
 pub mod task_header;
 pub mod task_menu;
 pub mod task_parts;
 pub mod task_waits;
-#[cfg(feature = "chrome-wip-finder")]
 pub mod terminal_view;
 pub mod title_bar;
 pub mod update_ready;
@@ -67,11 +64,8 @@ pub fn register(registry: &mut Registry) {
     remove_project::register(registry);
     report_problem::register(registry);
     updates::register(registry);
-    #[cfg(feature = "chrome-wip-finder")]
     finder::register(registry);
-    #[cfg(feature = "chrome-wip-finder")]
     terminal_view::register(registry);
-    #[cfg(feature = "chrome-wip-finder")]
     status_line::register(registry);
     reach_line::register(registry);
     offline::register(registry);
