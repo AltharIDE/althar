@@ -14,22 +14,20 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    ActiveTheme,
-    control::{eased, eased_number, focus_handle, focus_ring},
+    control::{Pointer, focus_handle},
+    css::{Module, State, el},
     forced::{self, Kind},
     foundations::picture::Picture,
-    observe::Observe,
     primitives::{ClickHandler, Pressable},
-    theme::{colour, wash},
 };
-use althar_tokens::{self as tokens, Rgba};
 use althar_words::{types::WindowButtonsText, words};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Refineable, RenderOnce, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, ClickEvent, ElementId, InteractiveElement, IntoElement, RenderOnce, StyleRefinement,
+    Styled, Window, div,
 };
 use serde::Deserialize;
+
+static STYLES: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
 
 /// Whose manner the buttons are drawn in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
@@ -286,23 +284,6 @@ fn glyph_svg(look: WindowButtonsLook, glyph: Glyph, side: f32) -> String {
     )
 }
 
-/// The dots' colours as they are pointed at or focused: a Mac's red, amber and green (`.lights:hover .close::before`).
-const DOT_CLOSE: Rgba = Rgba::hex(0xe0685c);
-const DOT_MINIMIZE: Rgba = Rgba::hex(0xdfa53f);
-const DOT_MAXIMIZE: Rgba = Rgba::hex(0x62b04f);
-
-/// `color-mix(in srgb, var(--window-close) 88%, white)`: Windows' close, pressed.
-fn close_pressed() -> Hsla {
-    let red = tokens::WINDOW_CLOSE;
-    let mix = |channel: f32| channel * 0.88 + 0.12;
-    colour(Rgba::mixed(mix(red.r), mix(red.g), mix(red.b), 1.))
-}
-
-/// Whether the pointer is over the dots, kept across frames: `.lights:hover` lights them all at once.
-fn group_hovered(id: &ElementId, window: &mut Window, cx: &mut App) -> gpui_kit::Entity<bool> {
-    window.use_keyed_state((id.clone(), "hovered"), cx, |_, _| false)
-}
-
 impl RenderOnce for WindowButtons {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
@@ -313,226 +294,117 @@ impl RenderOnce for WindowButtons {
             .buttons
             .clone()
             .unwrap_or_else(|| default_buttons(look));
-        let theme = cx.theme().tokens;
 
-        // Each button's focus, kept with it, and what is forced on it, taken in order as they are made.
-        let buttons: Vec<(WindowButtonName, FocusHandle, Option<ClickHandler>, &str)> = shown
+        // What is forced on each button, taken in order as they are made.
+        let buttons: Vec<(WindowButtonName, Option<ClickHandler>, &str)> = shown
             .iter()
-            .map(|&name| {
-                let (label, on_click) = match name {
-                    WindowButtonName::Close => (text.close, self.on_close.clone()),
-                    WindowButtonName::Minimize => (text.minimize, self.on_minimize.clone()),
-                    WindowButtonName::Maximize => (
-                        if props.maximized {
-                            text.restore
-                        } else {
-                            text.maximize
-                        },
-                        self.on_toggle_maximize.clone(),
-                    ),
-                };
-                let focus = focus_handle(&(id.clone(), name.key()).into(), window, cx);
-                (name, focus, on_click, label)
+            .map(|&name| match name {
+                WindowButtonName::Close => (name, self.on_close.clone(), text.close),
+                WindowButtonName::Minimize => (name, self.on_minimize.clone(), text.minimize),
+                WindowButtonName::Maximize => (
+                    name,
+                    self.on_toggle_maximize.clone(),
+                    if props.maximized {
+                        text.restore
+                    } else {
+                        text.maximize
+                    },
+                ),
             })
             .collect();
         let forced: Vec<_> = buttons
             .iter()
-            .map(|(_, _, _, label)| forced::take(Kind::new("button").attr("aria-label", label)))
+            .map(|(_, _, label)| forced::take(Kind::new("button").attr("aria-label", label)))
             .collect();
+        // A `States` cell that forces one of the dots lights them together: `.lights:hover`, `.lights:focus-within`.
+        let (forced_hover, forced_focus) = (
+            forced.iter().any(|forced| forced.hover),
+            forced.iter().any(|forced| forced.focus),
+        );
 
-        // `.lights:hover`, `.lights:focus-within`: the dots light together.
-        let hover_state = group_hovered(&id, window, cx);
-        let lit = *hover_state.read(cx)
-            || buttons
-                .iter()
-                .any(|(_, focus, _, _)| focus.is_focused(window))
-            || forced.iter().any(|forced| forced.hover || forced.focus);
+        // `<span className={look === 'dots' ? s.lights : s[look]} data-side data-tone>`
+        let mut root = el(
+            &STYLES,
+            match look {
+                WindowButtonsLook::Dots => "lights",
+                WindowButtonsLook::Gnome => "gnome",
+                WindowButtonsLook::Kde => "kde",
+                WindowButtonsLook::Windows => "windows",
+            },
+        )
+        .tag("span")
+        .id(id.clone())
+        .on(div().id(id.clone()))
+        .refine(&self.style);
+        if let Some(side) = props.side {
+            // `margin: calc(-1 * var(--bar-pad-…, 12px))`: out to the window's edge, over the bar's own padding.
+            let (pad, edge, said) = match side {
+                Side::Start => (self.bar_pad.0, "margin-left", "start"),
+                Side::End => (self.bar_pad.1, "margin-right", "end"),
+            };
+            root = root.attr("data-side", said);
+            if look == WindowButtonsLook::Windows {
+                root = root.style(edge, format!("{}px", -pad));
+            }
+        }
+        if let Some(tone) = props.tone {
+            root = root.attr(
+                "data-tone",
+                match tone {
+                    WindowButtonsTone::Yaru => "yaru",
+                    WindowButtonsTone::Legacy => "legacy",
+                    WindowButtonsTone::Adwaita => "adwaita",
+                },
+            );
+        }
+        if look == WindowButtonsLook::Dots && forced_hover {
+            root = root.pointer(Pointer {
+                hovered: true,
+                ..Pointer::default()
+            });
+        }
+        if look == WindowButtonsLook::Dots && forced_focus {
+            root = root.state(State::FocusWithin, true);
+        }
 
-        let mut parts: Vec<AnyElement> = Vec::new();
-        for ((name, focus, on_click, label), forced) in buttons.into_iter().zip(forced) {
+        for ((name, on_click, label), forced) in buttons.into_iter().zip(forced) {
             let button_id: ElementId = (id.clone(), name.key()).into();
-            let (root, pointer) = Pressable {
+            let focus = focus_handle(&button_id, window, cx);
+            let (host, pointer) = Pressable {
                 on_click,
                 focus: Some(focus),
                 ..Pressable::new(button_id.clone(), label.into(), forced)
             }
             .build(window, cx);
-            let hovered = pointer.hovered;
-            let held = pointer.held;
             let glyph = match (name, props.maximized) {
                 (WindowButtonName::Close, _) => Glyph::Close,
                 (WindowButtonName::Minimize, _) => Glyph::Minimize,
                 (WindowButtonName::Maximize, false) => Glyph::Maximize,
                 (WindowButtonName::Maximize, true) => Glyph::Restore,
             };
-            let close = name == WindowButtonName::Close;
-            let root = root
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_default();
-            let part = match look {
-                WindowButtonsLook::Dots => {
-                    let dot = match (lit, name) {
-                        (false, _) => colour(theme.traffic),
-                        (true, WindowButtonName::Close) => colour(DOT_CLOSE),
-                        (true, WindowButtonName::Minimize) => colour(DOT_MINIMIZE),
-                        (true, WindowButtonName::Maximize) => colour(DOT_MAXIMIZE),
-                    };
-                    let dot = eased((button_id.clone(), "dot"), dot, window, cx);
-                    let shown = lit || pointer.focus_visible;
-                    let opacity = eased_number(
-                        (button_id.clone(), "glyph"),
-                        if shown { 1. } else { 0. },
-                        window,
-                        cx,
-                    );
-                    root.size(px(24.))
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(6.))
-                                .left(px(6.))
-                                .size(px(12.))
-                                .rounded_full()
-                                .bg(dot),
-                        )
-                        .child(
-                            div()
-                                .relative()
-                                .size(px(8.))
-                                .opacity(opacity)
-                                .child(Picture::new(glyph_svg(look, glyph, 8.))),
-                        )
-                        // Round, close about its dot.
-                        .when(pointer.focus_visible, |part| {
-                            part.child(focus_ring(12., -4., cx))
-                        })
-                }
-                WindowButtonsLook::Gnome => {
-                    let ink = colour(theme.t_1);
-                    let yaru =
-                        props.tone == Some(WindowButtonsTone::Yaru) && close && (hovered || held);
-                    let legacy = props.tone == Some(WindowButtonsTone::Legacy);
-                    let disc = match (yaru, held, hovered, legacy) {
-                        (true, _, _, _) => colour(tokens::WINDOW_CLOSE_YARU),
-                        (false, true, _, false) => wash(ink, 0.26),
-                        (false, true, _, true) => wash(ink, 0.22),
-                        (false, false, true, false) => wash(ink, 0.16),
-                        (false, false, true, true) => wash(ink, 0.12),
-                        (false, false, false, false) => wash(ink, 0.10),
-                        (false, false, false, true) => colour(tokens::Rgba::TRANSPARENT),
-                    };
-                    let disc = eased((button_id.clone(), "disc"), disc, window, cx);
-                    let ink = if yaru {
-                        colour(tokens::ON_WINDOW_CLOSE)
-                    } else {
-                        ink
-                    };
-                    root.size(px(24.))
-                        .rounded_full()
-                        .text_color(ink)
-                        .child(div().absolute().inset_0().rounded_full().bg(disc))
-                        .child(glyph_part(look, glyph, 16.))
-                        .when(pointer.focus_visible, |part| {
-                            part.child(focus_ring(12., 1., cx))
-                        })
-                }
-                WindowButtonsLook::Kde => {
-                    let ink = match (close && (hovered || held), hovered) {
-                        (true, _) => colour(tokens::ON_WINDOW_CLOSE_SOFT),
-                        (false, true) => colour(theme.t_1),
-                        (false, false) => colour(theme.t_2),
-                    };
-                    let disc = match (close, held, hovered) {
-                        (true, true, _) => colour(tokens::WINDOW_CLOSE_SOFT_PRESSED),
-                        (true, false, true) => colour(tokens::WINDOW_CLOSE_SOFT),
-                        (false, true, _) => wash(ink, 0.28),
-                        (false, false, true) => wash(ink, 0.16),
-                        _ => colour(tokens::Rgba::TRANSPARENT),
-                    };
-                    let disc = eased((button_id.clone(), "disc"), disc, window, cx);
-                    root.size(px(22.))
-                        .rounded_full()
-                        .text_color(ink)
-                        .child(div().absolute().inset(px(1.)).rounded_full().bg(disc))
-                        .child(glyph_part(look, glyph, 16.))
-                        .when(pointer.focus_visible, |part| {
-                            part.child(focus_ring(11., 0., cx))
-                        })
-                }
-                WindowButtonsLook::Windows => {
-                    let ink = colour(theme.t_1);
-                    let (background, ink) = match (close, held, hovered) {
-                        (true, true, _) => (close_pressed(), colour(tokens::ON_WINDOW_CLOSE)),
-                        (true, false, true) => (
-                            colour(tokens::WINDOW_CLOSE),
-                            colour(tokens::ON_WINDOW_CLOSE),
-                        ),
-                        (false, true, _) => (wash(ink, 0.05), ink),
-                        (false, false, true) => (wash(ink, 0.08), ink),
-                        _ => (colour(tokens::Rgba::TRANSPARENT), ink),
-                    };
-                    let background =
-                        eased((button_id.clone(), "background"), background, window, cx);
-                    let ink = eased((button_id.clone(), "color"), ink, window, cx);
-                    root.w(px(46.))
-                        .h_full()
-                        .bg(background)
-                        .text_color(ink)
-                        .child(glyph_part(look, glyph, 16.))
-                        .when(pointer.focus_visible, |part| {
-                            part.child(focus_ring(0., -3., cx))
-                        })
-                }
+            let side = if look == WindowButtonsLook::Dots {
+                8.
+            } else {
+                16.
             };
-            parts.push(part.observe().into_any_element());
+            // `<button className={s[name]}>` with its `<svg className={s.glyph}>`: the disc under it is the
+            // button's `::before`, and the glyph's strokes take the button's ink.
+            root = root.child(
+                el(&STYLES, name.key())
+                    .tag("button")
+                    .id((button_id.clone(), "button"))
+                    .pointer(pointer)
+                    .on(host.cursor_default())
+                    .observed()
+                    .child(
+                        el(&STYLES, "glyph")
+                            .tag("svg")
+                            .element(Picture::new(glyph_svg(look, glyph, side))),
+                    ),
+            );
         }
-
-        let pad = self.bar_pad;
-        let mut root = div().id(id.clone()).flex_none().flex().on_hover({
-            let hover_state = hover_state.clone();
-            move |hovered, window, cx| {
-                if *hover_state.read(cx) != *hovered {
-                    hover_state.update(cx, |state, _| *state = *hovered);
-                    window.refresh();
-                }
-            }
-        });
-        root = match look {
-            WindowButtonsLook::Dots => root
-                .self_center()
-                .gap(px(4.))
-                .w(px(84.))
-                .mr(px(10.))
-                .pl(px(4.)),
-            WindowButtonsLook::Gnome => root
-                .items_center()
-                .gap(px(6.))
-                .text_color(colour(theme.t_1)),
-            WindowButtonsLook::Kde => root
-                .items_center()
-                .gap(px(4.))
-                .text_color(colour(theme.t_2)),
-            WindowButtonsLook::Windows => root
-                .items_center()
-                .self_stretch()
-                .text_color(colour(theme.t_1))
-                .when(props.side == Some(Side::End), |root| root.mr(px(-pad.1)))
-                .when(props.side == Some(Side::Start), |root| root.ml(px(-pad.0))),
-        };
-        root.style().refine(&self.style);
-        root.children(parts)
+        root
     }
-}
-
-/// A look's glyph in the button's own colour, over its disc: `position: relative`, so it paints over the `::before`.
-fn glyph_part(look: WindowButtonsLook, glyph: Glyph, side: f32) -> impl IntoElement {
-    div()
-        .relative()
-        .size(px(side))
-        .child(Picture::new(glyph_svg(look, glyph, side)))
 }
 
 #[cfg(test)]
