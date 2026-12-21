@@ -122,6 +122,7 @@ impl SettingRows for KeepAwake {
         }
         let well = el(&STYLES, "well")
             .when(!self.on, |well| well.class(&STYLES, "wellOff"))
+            .id((id.clone(), "well"))
             .on(div().id((id.clone(), "well")))
             // Named as the web's motion names it, by its class: it dims while keeping awake is off.
             .finish(|well| well.part("well").into_any_element())
@@ -701,5 +702,86 @@ impl RenderOnce for CrashReportsLine {
                     .child(El::new().tag("span").text(note)),
             )
             .element(switch)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{foundations::device::device, observe::Node};
+    use althar_words::words;
+    use gpui_kit::{IntoElement, Role, VisualTestContext};
+
+    use super::{KeepAwake, NotificationSound};
+    use crate::{
+        harness::{app, click, nodes, open},
+        setting_parts::InSettingsPage,
+    };
+
+    fn named(cx: &mut VisualTestContext, role: Role, name: &str) -> Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("no {role:?} named {name}"))
+    }
+
+    // "plays nothing when none is chosen" (`PreferencesEdges.test.tsx`).
+    #[test]
+    fn a_notifications_sound_plays_nothing_when_none_is_chosen() {
+        let chosen = Rc::new(RefCell::new(Vec::new()));
+        let played = Rc::new(RefCell::new(0));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let (heard, plays) = (chosen.clone(), played.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (heard, plays) = (heard.clone(), plays.clone());
+            NotificationSound::new(
+                "sound",
+                vec!["Glass".into(), "Ping".into()],
+                Some("Glass".into()),
+            )
+            .on_change(move |sound, _, _| heard.borrow_mut().push(sound))
+            .on_play(move |_, _, _| *plays.borrow_mut() += 1)
+            .into_any_element()
+        });
+        let field = named(cx, Role::ComboBox, "Sound").bounds.center();
+        click(field, cx);
+        let none = named(cx, Role::ListBoxOption, "None").bounds.center();
+        click(none, cx);
+        assert_eq!(*chosen.borrow(), [None]);
+        assert_eq!(*played.borrow(), 0);
+    }
+
+    // "says so in the note’s place while it is on, on a settings page and off one, and only the note while it is off".
+    #[test]
+    fn keeping_awake_where_the_system_wont_says_so_in_the_notes_place_while_it_is_on() {
+        let t = words().kit.setup.keep_awake(device().this);
+        let (title, refused, note) = (
+            t.title.to_string(),
+            t.refused.to_string(),
+            t.note.to_string(),
+        );
+        let awake = |on: bool| KeepAwake::new("awake", on, false).refused(true);
+        let described = |cx: &mut VisualTestContext| {
+            named(cx, Role::Switch, &title)
+                .node
+                .description()
+                .map(str::to_owned)
+        };
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| awake(true).into_any_element());
+        assert_eq!(described(cx), Some(refused.clone()));
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, move |_, _| {
+            InSettingsPage::provide(awake(true)).into_any_element()
+        });
+        assert_eq!(described(cx), Some(refused.clone()));
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, move |_, _| {
+            InSettingsPage::provide(awake(false)).into_any_element()
+        });
+        assert_eq!(described(cx), Some(note.clone()));
+        assert_eq!(note, "The display can still sleep.");
     }
 }

@@ -13,6 +13,7 @@ use crate::tree::{Props, Registry};
 mod about_althar;
 mod accounts;
 mod add_server_dialog;
+mod agent_catalog;
 mod agent_install;
 mod agent_tabs;
 mod agents_away;
@@ -26,6 +27,7 @@ mod empty_state;
 mod first_connections;
 mod instructions;
 mod model_switches;
+mod other_tools;
 mod plans_and_reviews;
 mod preferences;
 mod review_seal;
@@ -113,6 +115,8 @@ pub fn register(registry: &mut Registry) {
     server_tiles::register(registry);
     server_sheet::register(registry);
     add_server_dialog::register(registry);
+    agent_catalog::register(registry);
+    other_tools::register(registry);
     phones::register(registry);
     add_worker::register(registry);
     computers::register(registry);
@@ -132,6 +136,9 @@ pub(super) fn said(props: &Props, key: &str) -> Option<Said> {
     props.node(key).map(Said::Element)
 }
 
+/// What sets a value a story keeps ([`kept`]).
+pub(super) type Set<T> = Rc<dyn Fn(T, &mut App)>;
+
 /// What a story's own component keeps of a controlled prop, as its `useState` does: a story gives a part its value
 /// and a handler of its own that keeps what the part tells it (`onChange={(on) => { setOn(on); heard(on) }}`), and
 /// the export has only the first render. Where the handler is the story's own (not a bare mock, which keeps
@@ -144,7 +151,7 @@ pub(super) fn kept<T: Clone + 'static>(
     given: T,
     window: &mut Window,
     cx: &mut App,
-) -> (T, Rc<dyn Fn(T, &mut App)>) {
+) -> (T, Set<T>) {
     let follows = props
         .function(handler)
         .is_some_and(|function| !function.mock);

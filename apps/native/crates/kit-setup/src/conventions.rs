@@ -228,6 +228,7 @@ impl RenderOnce for NamingRule {
         .description(description.join(" "))
         .placeholder(followed.to_string())
         .invalid(self.error.is_some())
+        .read_only(self.on_change.is_none())
         .on_change({
             let written = written.clone();
             move |value, _, cx| {
@@ -270,10 +271,12 @@ impl RenderOnce for NamingRule {
                 el(&STYLES, "line")
                     .tag("span")
                     .on(div().id((id.clone(), "line")).capture_key_down(escape))
-                    .child(El::new().element(Provide::new(
+                    // The field is the line's own flex item, as `.pattern`'s `flex: 1 1 220px` has it: what gives it its
+                    // form is laid out as the field is, with nothing between it and the line.
+                    .element(Provide::new(
                         Rc::new(Form::new(commit.clone())),
                         el(&STYLES, "pattern").styling(field),
-                    )))
+                    ))
                     .when_some(clear, |line, clear| line.element(clear)),
             )
             .when_some(self.error.clone(), |rule, error| {

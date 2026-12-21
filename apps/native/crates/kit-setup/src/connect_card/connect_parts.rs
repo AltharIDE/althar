@@ -781,10 +781,6 @@ impl RenderOnce for ConnectField {
             asked.set(true);
         }
         first.update(cx, |shown, _| *shown = true);
-        if self.kind == ConnectFieldType::Password {
-            let line = Field::state(field_id.clone(), window, cx);
-            line.update(cx, |line, cx| line.set_masked(true, window, cx));
-        }
         let name = match &self.submit {
             Some(submit) => format!("{} {submit}", self.label),
             None => self.label.to_string(),
@@ -802,6 +798,7 @@ impl RenderOnce for ConnectField {
         .join(" ");
         let mut field = Field::new(field_id)
             .aria_label(name)
+            .masked(self.kind == ConnectFieldType::Password)
             .default_value(self.value.to_string())
             .invalid(said)
             .focus_when(asked);
@@ -831,10 +828,14 @@ impl RenderOnce for ConnectField {
         let row = el(&STYLES, "fieldRow")
             .tag("span")
             .child(
-                El::new()
-                    .styling(field)
-                    .style("flex", "1")
-                    .style("min-width", "0"),
+                // `.mono` is the field's own class where it is asked for: its face and its 12px.
+                match self.mono {
+                    true => el(&STYLES, "mono"),
+                    false => El::new(),
+                }
+                .styling(field)
+                .style("flex", "1")
+                .style("min-width", "0"),
             )
             .when_some(press, |row, press| row.element(press));
         let form = el(&STYLES, "field")
@@ -901,9 +902,15 @@ impl ConnectChecks {
 impl RenderOnce for ConnectChecks {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.connect_checks;
-        // The web's `aria-busy` while a line is being checked is left off: the capture's tree has no busy state.
+        // Busy while a line is being checked: said as the element's `aria-busy`, which a play reads. Chromium's tree
+        // gives a list no busy state, so the node says none.
+        let busy = self
+            .items
+            .iter()
+            .any(|item| item.state == CanState::Checking);
         let mut list = el(&STYLES, "cans")
             .tag("ul")
+            .when(busy, |list| list.attr("aria-busy", "true"))
             .on(div()
                 .id(self.id.clone())
                 .role(Role::List)
