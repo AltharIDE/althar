@@ -351,6 +351,7 @@ impl RenderOnce for SkillSheet {
         }
         let on_back = self.on_back.clone();
         let mut drill = SettingDrill::new((id.clone(), "drill"), skill.name.clone(), tw.back, body)
+            .takes_focus()
             .heading_level(self.heading_level);
         {
             let on_back = on_back.clone();

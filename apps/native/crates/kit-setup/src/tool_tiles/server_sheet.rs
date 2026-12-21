@@ -409,6 +409,7 @@ impl RenderOnce for ServerSheet {
         let on_back = self.on_back.clone();
         let mut drill =
             SettingDrill::new((id.clone(), "drill"), server.name.clone(), tw.back, body)
+                .takes_focus()
                 .heading_level(self.heading_level);
         if let Some(tools) = self.tools {
             drill = drill.aside(t.tools(f64::from(tools)));
