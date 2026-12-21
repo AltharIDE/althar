@@ -266,4 +266,17 @@ mod tests {
         // nothing named: the file's first lines
         assert_eq!(shown_lines(1, 200, None, Some(5), 0, 0), (1, 12));
     }
+
+    #[test]
+    fn a_peek_shows_the_lines_named_and_a_few_around_and_more_a_press_at_a_time() {
+        // lines 28 to 32 round line 30, in a file of forty lines
+        let named = Some((30, 30));
+        assert_eq!(shown_lines(1, 40, named, Some(2), 0, 0), (28, 32));
+        // a gap below pressed: the lines below, to the file's end
+        assert_eq!(shown_lines(1, 40, named, Some(2), 0, 20), (28, 40));
+        // a gap above pressed
+        assert_eq!(shown_lines(1, 40, named, Some(2), 20, 0), (8, 32));
+        // never past the file's first line
+        assert_eq!(shown_lines(1, 40, named, Some(2), 100, 0), (1, 32));
+    }
 }

@@ -109,6 +109,8 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
     let all = tree["nodes"].as_object().context("the tree has nodes")?;
     let top = tree["root"].as_str().context("the tree has a root")?;
     let focus = tree["gpui_focus"].as_str();
+    // What is under a modal dialog is hidden from the tree, as the web's `aria-hidden` hides it.
+    let modal = observe::modal_layer(recorded);
     let recorded: HashMap<u64, &observe::Node> =
         recorded.iter().map(|node| (node.id, node)).collect();
 
@@ -130,7 +132,8 @@ pub fn nodes(tree: &str, recorded: &[observe::Node], root: Bounds<Pixels>) -> Re
                 format!("the tree's {role} node \"{name}\" has no box: the kit didn't record it (call .observe() on it)")
             })?;
             let focusable = record.node.supports_action(accesskit::Action::Focus);
-            if roles::kept(aria_role, !name.is_empty(), focusable) {
+            let hidden = modal.is_some_and(|modal| record.layer < modal);
+            if !hidden && roles::kept(aria_role, !name.is_empty(), focusable) {
                 kept.push(node_of(
                     aria_role,
                     role,

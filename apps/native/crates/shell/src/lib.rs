@@ -7,6 +7,8 @@
 
 pub mod attention;
 pub mod diagnostics;
+pub mod edge;
+pub mod links;
 pub mod net;
 pub mod preferences;
 pub mod quit;
@@ -17,3 +19,5 @@ pub mod runtime_process;
 pub mod services;
 pub mod system;
 pub mod updates;
+pub mod windows;
+pub mod workspaces;

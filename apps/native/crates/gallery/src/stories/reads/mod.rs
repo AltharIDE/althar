@@ -12,6 +12,7 @@ pub mod diff;
 pub mod finding_note;
 pub mod lightbox;
 pub mod markdown;
+pub mod shell;
 pub mod table;
 
 pub fn register(registry: &mut Registry) {
@@ -21,5 +22,6 @@ pub fn register(registry: &mut Registry) {
     finding_note::register(registry);
     lightbox::register(registry);
     markdown::register(registry);
+    shell::register(registry);
     table::register(registry);
 }
