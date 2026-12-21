@@ -1,0 +1,112 @@
+//! Where the person looks, said to the workspace (`features/tabs`: the renderer's `presence.test.ts`).
+
+mod support;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use althar_client::testing::FakeCalls;
+use althar_client::{CallPort, Calls, Failed};
+use althar_contract::Lane;
+use althar_window::features::tabs::presence::{AFTER_FRAME, PRESENCE_LASTS, Presence};
+use althar_window::navigation::kept::{Kept, key_of};
+use althar_window::navigation::place::Place;
+use futures_lite::future::BoxedLocal;
+use serde_json::{Value, json};
+
+use support::opened;
+
+/// A home from before presence: it can't be asked `SayPresence`.
+struct Old(FakeCalls);
+
+impl CallPort for Old {
+    fn client(&self) -> Option<althar_contract::Client> {
+        None
+    }
+
+    fn request(
+        &self,
+        tag: &'static str,
+        payload: Value,
+        lane: Lane,
+    ) -> BoxedLocal<Result<Value, Failed>> {
+        self.0.request(tag, payload, lane)
+    }
+
+    fn can_call(&self, tag: &str) -> bool {
+        tag != "SayPresence"
+    }
+}
+
+fn said(calls: &FakeCalls) -> Vec<Value> {
+    calls.made_of("SayPresence")
+}
+
+#[test]
+fn says_the_place_on_show_once_it_shows_the_last_of_a_quick_run_alone_and_again_before_the_home_lets_it_go()
+ {
+    let opened = opened();
+    opened.calls.accept("SayPresence");
+    let kept = Rc::new(RefCell::new(Kept::default()));
+    kept.borrow_mut().show(&Place::home());
+    let presence = Presence::new(&opened.scope, &opened.calls.calls(), kept.clone());
+    // Not as the screen is shown, in the frame that shows it: after.
+    opened.runtime.run();
+    assert!(said(&opened.calls).is_empty());
+    opened.runtime.adjust(AFTER_FRAME);
+    assert_eq!(said(&opened.calls), [json!({})]);
+    // Through three screens at once: only where it stops.
+    let change = |change: &dyn Fn(&mut Kept)| {
+        change(&mut kept.borrow_mut());
+        presence.kept_changed();
+    };
+    change(&|kept| kept.hide(&key_of(&Place::home()).unwrap()));
+    change(&|kept| kept.show(&Place::thread("thr_1")));
+    change(&|kept| kept.hide(&key_of(&Place::thread("thr_1")).unwrap()));
+    change(&|kept| kept.show(&Place::thread("thr_2")));
+    change(&|kept| kept.hide(&key_of(&Place::thread("thr_2")).unwrap()));
+    change(&|kept| kept.show(&Place::project("proj_1")));
+    opened.runtime.adjust(AFTER_FRAME);
+    assert_eq!(
+        said(&opened.calls),
+        [json!({}), json!({ "projectId": "proj_1" })]
+    );
+    opened.runtime.adjust(PRESENCE_LASTS / 2);
+    assert_eq!(said(&opened.calls).len(), 3);
+    assert_eq!(said(&opened.calls)[2], json!({ "projectId": "proj_1" }));
+    drop(presence);
+    opened.runtime.adjust(PRESENCE_LASTS);
+    assert_eq!(said(&opened.calls).len(), 3);
+}
+
+#[test]
+fn says_it_again_as_the_watch_begins_again_the_home_having_forgotten_it_with_the_connection() {
+    let opened = opened();
+    opened.calls.accept("SayPresence");
+    let kept = Rc::new(RefCell::new(Kept::default()));
+    kept.borrow_mut().show(&Place::thread("thr_1"));
+    let presence = Presence::new(&opened.scope, &opened.calls.calls(), kept);
+    opened.runtime.adjust(AFTER_FRAME);
+    presence.listening();
+    opened.runtime.adjust(AFTER_FRAME);
+    assert_eq!(
+        said(&opened.calls),
+        [
+            json!({ "threadId": "thr_1" }),
+            json!({ "threadId": "thr_1" })
+        ]
+    );
+    drop(presence);
+}
+
+#[test]
+fn says_nothing_to_a_home_from_before_presence() {
+    let opened = opened();
+    opened.calls.accept("SayPresence");
+    let kept = Rc::new(RefCell::new(Kept::default()));
+    kept.borrow_mut().show(&Place::home());
+    let calls = Calls::new(Old(opened.calls.clone()));
+    drop(Presence::new(&opened.scope, &calls, kept));
+    opened.runtime.adjust(PRESENCE_LASTS);
+    assert!(said(&opened.calls).is_empty());
+}

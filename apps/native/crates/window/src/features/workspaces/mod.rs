@@ -8,6 +8,7 @@
 pub mod connect;
 #[cfg(feature = "views")]
 pub mod connect_view;
+pub mod edit;
 pub mod holds;
 #[cfg(feature = "views")]
 pub mod holds_view;
