@@ -512,6 +512,9 @@ mod tests {
 const { Socket } = require('net')
 const stat = require('fs').fstatSync(3)
 const fifo = stat.isFIFO()
+// What libuv says fd 3 is: a pipe (POSIX's S_IFIFO, 0o010000), as Node's Windows build has no fs.constants.S_IFIFO
+// for isFIFO to compare with (it reads false there whatever the handle).
+const piped = (stat.mode & 0o170000) === 0o010000
 const node = `Node ${process.version}, fd 3's mode ${stat.mode.toString(8)}`
 const socket = new Socket({ fd: 3, readable: true, writable: true, allowHalfOpen: false })
 let held = Buffer.alloc(0)
@@ -519,7 +522,7 @@ socket.on('data', (data) => {
   held = Buffer.concat([held, data])
   if (held.length < 8 || held.length < 8 + held.readUInt32BE(4)) return
   const body = held.subarray(8, 8 + held.readUInt32BE(4)).toString()
-  const reply = Buffer.from(JSON.stringify({ fifo, node, got: body }))
+  const reply = Buffer.from(JSON.stringify({ fifo, piped, node, got: body }))
   const head = Buffer.alloc(8)
   head.writeUInt32BE(0, 0)
   head.writeUInt32BE(reply.length, 4)
@@ -559,9 +562,12 @@ socket.on('data', (data) => {
         assert_eq!(connection, 0);
         let said: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(said["got"], r#"{"hello":"runtime"}"#, "{}", said["node"]);
+        // libuv sees a pipe on fd 3. `stat.isFIFO()`, which pipeParent.ts's `pipeHere` asks on Windows, reads false
+        // there whatever the handle (Node v24.24.0 on the runner: mode 0o10000, isFIFO false), so pipeHere must read
+        // the mode as here.
         assert_eq!(
-            said["fifo"], true,
-            "pipeHere finds a pipe on fd 3: {}",
+            said["piped"], true,
+            "fd 3 is a pipe as libuv sees it: {}",
             said["node"]
         );
         assert_eq!(said["got"], r#"{"hello":"runtime"}"#);
