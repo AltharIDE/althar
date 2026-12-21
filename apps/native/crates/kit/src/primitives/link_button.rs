@@ -1,28 +1,21 @@
 //! `primitives/LinkButton`: a secondary action in running text or at the end of a line: Undo, Show all, Reopen.
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, ClickEvent, DefiniteLength, ElementId, FocusHandle, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, baseline_in_line, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    RenderOnce, Rgba, SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
-    control::{FOCUS_OFFSET, eased, eased_number, focus_ring},
+    css::{Module, el},
     forced::{self, Forced, Kind},
     observe::Observe,
     primitives::pressable::{ClickHandler, Pressable},
     slot::{Slottable, Slotted},
-    theme::colour,
 };
 
-/// `font-size: 11.5px`.
-const SIZE: f32 = 11.5;
-/// `text-underline-offset: 2px`: below the baseline.
-const UNDERLINE_OFFSET: f32 = 2.;
+static STYLES: Module = Module::new("primitives/LinkButton/LinkButton.module.css");
 
 /// What a story's JSON gives a link button, beside its words and its handler.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -186,103 +179,58 @@ impl RenderOnce for LinkButton {
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
         .build(window, cx);
-        let theme = cx.theme().tokens;
-        let hovered = pointer.hovered && !disabled;
-        let active = pointer.held && !disabled;
-        // `:hover` and `:active` both draw it in the first ink, its line in its words' colour while hovered;
-        // disabled, in the faintest, its line gone.
-        let (rest_ink, rest_line) = self
-            .rest
-            .unwrap_or((colour(theme.t_3), colour(theme.line_2)));
-        let ink = match (disabled, hovered || active) {
-            (true, _) => colour(theme.t_4),
-            (false, true) => colour(theme.t_1),
-            (false, false) => rest_ink,
-        };
-        let ink = eased((id.clone(), "color"), ink, window, cx);
-        let line = match (disabled, hovered) {
-            (true, _) => colour(tokens::Rgba::TRANSPARENT),
-            (false, true) => ink,
-            (false, false) => rest_line,
-        };
-        let line = eased((id.clone(), "line"), line, window, cx);
-        let thickness = if active { 2. } else { 1. };
-        // `.reveal { opacity: 0 }`, shown under a hovered row or with focus from the keyboard.
-        let revealed =
-            !self.props.reveal || pointer.focus_visible || (hovered && self.row.is_none());
-        let opacity = eased_number(
-            (id.clone(), "opacity"),
-            if revealed { 1. } else { 0. },
-            window,
-            cx,
-        );
-
-        // Where the line goes: `text-underline-offset` below the baseline of a line of this size, as Chromium sets it.
-        let style = window.text_style();
-        let rem = window.rem_size();
-        let font_id = window.text_system().resolve_font(&style.font());
-        // Its own size, or the one the consumer's `className` gives it, which the line is set under.
-        let size = match self.style.text.font_size {
-            Some(AbsoluteLength::Pixels(size)) => size,
-            Some(AbsoluteLength::Rems(rems)) => rems.to_pixels(rem),
-            None => px(SIZE),
-        };
-        // `normal` is the font's own line, as the words' are set in (GPUI writes it as a negative share).
-        // Its own line height where the consumer gives one, as its size.
-        let line_height = self.style.text.line_height.unwrap_or(style.line_height);
-        let line_height = match matches!(line_height, DefiniteLength::Fraction(share) if share < 0.)
-        {
-            true => window
-                .text_system()
-                .normal_line_height(font_id, size, window.scale_factor()),
-            false => line_height.to_pixels(size.into(), rem),
-        };
-        let baseline = baseline_in_line(
-            line_height,
-            window.text_system().ascent(font_id, size),
-            // The font's descent is below the baseline, which the text system gives as a negative number; a line's
-            // layout gives it as a distance.
-            window.text_system().descent(font_id, size).abs(),
-        );
-
-        let mut link = root
-            .relative()
-            .text_size(size)
-            .text_color(ink)
-            .opacity(opacity)
-            .when_some(self.row.filter(|_| self.props.reveal), |link, row| {
-                link.group_hover(row, |style| style.opacity(1.))
-            });
-        link.style().refine(&self.style);
-        let underline = div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(baseline + px(self.underline_offset.unwrap_or(UNDERLINE_OFFSET)))
-            .h(px(thickness))
-            .bg(line);
-        let link = match self.trailing.is_empty() {
-            true => link.child(self.label).child(underline),
-            // The words and their line together, what follows them after.
-            false => link
-                .child(
-                    div()
-                        .relative()
-                        .min_w(px(0.))
-                        .overflow_hidden()
-                        .child(self.label)
-                        .child(underline),
-                )
-                .children(self.trailing),
-        };
-        link.when(pointer.focus_visible, |link| {
-            link.child(focus_ring(0., FOCUS_OFFSET, cx))
-        })
-        .aria(Aria {
-            disabled,
-            has_popup,
-            ..Aria::default()
-        })
-        .observe()
+        // `.reveal`: hidden until its row is hovered (`:hover > .reveal`, which the engine follows under a row with an
+        // id) or it takes focus from the keyboard. A row that names itself a group reveals it too.
+        let root = root.when_some(self.row.filter(|_| self.props.reveal), |root, row| {
+            root.group_hover(row, |style| style.opacity(1.))
+        });
+        // The consumer's colours at rest, under the kit's `:hover` and `:active`: hovered it still darkens, and its
+        // line takes its words' colour.
+        let (hovered, held) = (pointer.hovered && !disabled, pointer.held && !disabled);
+        let rest = self.rest.filter(|_| !disabled);
+        let trailing = self.trailing;
+        el(&STYLES, "link")
+            .tag("button")
+            .when(self.props.reveal, |link| link.class(&STYLES, "reveal"))
+            .id(id)
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(root)
+            .finish(move |link| {
+                link.aria(Aria {
+                    disabled,
+                    has_popup,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            })
+            .when_some(rest.filter(|_| !(hovered || held)), |link, (ink, _)| {
+                link.style("color", css_colour(ink))
+            })
+            .when_some(rest.filter(|_| !hovered), |link, (_, line)| {
+                link.style("text-decoration-color", css_colour(line))
+            })
+            .when_some(self.underline_offset, |link, offset| {
+                link.style("text-underline-offset", format!("{offset}px"))
+            })
+            .refine(&self.style)
+            .text(self.label)
+            .map(|link| {
+                trailing
+                    .into_iter()
+                    .fold(link, |link, child| link.element(child))
+            })
     }
+}
+
+/// A colour as a style attribute writes it.
+fn css_colour(colour: Hsla) -> String {
+    let Rgba { r, g, b, a } = colour.into();
+    format!(
+        "rgba({}, {}, {}, {a})",
+        (r * 255.).round(),
+        (g * 255.).round(),
+        (b * 255.).round()
+    )
 }

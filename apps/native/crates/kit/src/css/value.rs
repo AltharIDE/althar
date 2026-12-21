@@ -501,6 +501,7 @@ impl Css {
             "grid-auto-flow" => extra.flow_column = None,
             "grid-column" => extra.column = None,
             "grid-row" => extra.row = None,
+            "grid-area" => (extra.row, extra.column) = (None, None),
             "container-type" => extra.container = None,
             "container-name" => extra.container_name = None,
             "container" => (extra.container, extra.container_name) = (None, None),
@@ -685,7 +686,9 @@ impl Css {
                 };
                 self.border = sides.map(|len| len.px(13.));
             }
-            "border-color" => {
+            // One colour for every side, as the engine draws borders: a side's own colour is the border's.
+            "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
+            | "border-left-color" => {
                 let Some(colour) = one().and_then(|term| colour_of(term, reading)) else {
                     return false;
                 };
@@ -809,7 +812,17 @@ impl Css {
             }
             "align-items" | "align-self" | "align-content" | "justify-content"
             | "justify-items" | "justify-self" => {
-                let Some(align) = ident().and_then(align) else {
+                // An overflow position before it (`safe center`) is read past: what overflows is placed as the
+                // alignment says, as `unsafe` would.
+                let named = match terms {
+                    [Term::Ident(position), Term::Ident(one)]
+                        if matches!(position.as_str(), "safe" | "unsafe") =>
+                    {
+                        Some(one.as_str())
+                    }
+                    _ => ident(),
+                };
+                let Some(align) = named.and_then(align) else {
                     return false;
                 };
                 let slot = match name {
@@ -1821,10 +1834,15 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
         Term::Function(name, inner) if name == "color-mix" => {
             let parts = expand(terms(inner), reading, 0)?;
             let mut items = parts.split(|term| *term == Term::Comma);
-            match items.next()? {
-                [Term::Ident(within), Term::Ident(space)] if within == "in" && space == "srgb" => {}
+            let oklab = match items.next()? {
+                [Term::Ident(within), Term::Ident(space)] if within == "in" && space == "srgb" => {
+                    false
+                }
+                [Term::Ident(within), Term::Ident(space)] if within == "in" && space == "oklab" => {
+                    true
+                }
                 _ => return None,
-            }
+            };
             let read = |item: &[Term]| -> Option<(tokens::Rgba, Option<f32>)> {
                 let mut found = None;
                 let mut share = None;
@@ -1851,6 +1869,16 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
             }
             let (one, two) = (first_share / whole, second_share / whole);
             let alpha = first.a * one + second.a * two;
+            if oklab {
+                // In OKLab, premultiplied as in sRGB, and back to sRGB.
+                let (a, b) = (to_oklab(first), to_oklab(second));
+                let mix = |x: f32, y: f32| match alpha {
+                    0. => 0.,
+                    alpha => (x * first.a * one + y * second.a * two) / alpha,
+                };
+                let (r, g, bl) = from_oklab([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])]);
+                return Some(colour(tokens::Rgba::new(r, g, bl, alpha * whole.min(1.))));
+            }
             let mix = |a: f32, b: f32| match alpha {
                 0. => 0.,
                 alpha => (a * first.a * one + b * second.a * two) / alpha,
@@ -1864,6 +1892,46 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
         }
         _ => return None,
     })
+}
+
+/// A colour's place in OKLab (CSS Color 4): its L, a and b, from its sRGB channels.
+fn to_oklab(colour: tokens::Rgba) -> [f32; 3] {
+    let linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (linear(colour.r), linear(colour.g), linear(colour.b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// An OKLab colour's sRGB channels, each kept within 0 and 1.
+fn from_oklab([lightness, a, b]: [f32; 3]) -> (f32, f32, f32) {
+    let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let gamma = |c: f32| {
+        let c = if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1. / 2.4) - 0.055
+        };
+        c.clamp(0., 1.)
+    };
+    (
+        gamma(4.076_741_7 * l - 3.307_711_6 * m + 0.230_969_94 * s),
+        gamma(-1.268_438 * l + 2.609_757_4 * m - 0.341_319_38 * s),
+        gamma(-0.004_196_086_3 * l - 0.703_418_6 * m + 1.707_614_7 * s),
+    )
 }
 
 fn hex_colour(hex: &str) -> Option<tokens::Rgba> {
@@ -2017,4 +2085,39 @@ fn tracks(terms: &[Term], reading: &Reading) -> Option<Vec<Track>> {
         }
     }
     (!found.is_empty()).then_some(found)
+}
+
+#[cfg(test)]
+mod oklab_tests {
+    use super::*;
+
+    #[test]
+    fn oklab_goes_there_and_back() {
+        for (r, g, b) in [(1., 0., 0.), (0.2, 0.5, 0.9), (1., 1., 1.), (0., 0., 0.)] {
+            let lab = to_oklab(tokens::Rgba::new(r, g, b, 1.));
+            let (r2, g2, b2) = from_oklab(lab);
+            assert!((r - r2).abs() < 1e-3 && (g - g2).abs() < 1e-3 && (b - b2).abs() < 1e-3);
+        }
+        // white's lightness is 1, with no hue
+        let white = to_oklab(tokens::Rgba::new(1., 1., 1., 1.));
+        assert!((white[0] - 1.).abs() < 1e-3 && white[1].abs() < 1e-3 && white[2].abs() < 1e-3);
+    }
+
+    #[test]
+    fn mixes_in_oklab_as_chromium_does() {
+        // color-mix(in oklab, red 50%, blue): Chromium's oklab(0.5399 0.0962 -0.0906), rgb(140 83 162) near enough
+        let (red, blue) = (
+            to_oklab(tokens::Rgba::new(1., 0., 0., 1.)),
+            to_oklab(tokens::Rgba::new(0., 0., 1., 1.)),
+        );
+        let (r, g, b) = from_oklab([
+            (red[0] + blue[0]) / 2.,
+            (red[1] + blue[1]) / 2.,
+            (red[2] + blue[2]) / 2.,
+        ]);
+        assert_eq!(
+            ((r * 255.).round(), (g * 255.).round(), (b * 255.).round()),
+            (140., 83., 162.)
+        );
+    }
 }

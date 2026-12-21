@@ -20,6 +20,39 @@ pub enum Element {
     Text(TextAt),
     Root,
     Body,
+    /// An element the kit's CSS engine drew, as a selector finds it.
+    Dom(DomAt),
+}
+
+/// An element of the CSS engine's, the same from frame to frame by its tag and classes and which of the same it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DomAt {
+    pub key: String,
+    pub nth: usize,
+}
+
+fn dom_key(element: &althar_kit::observe::Dom) -> String {
+    let classes: Vec<&str> = element.classes.iter().map(|class| class.as_ref()).collect();
+    format!("{}.{}", element.tag, classes.join("."))
+}
+
+fn dom_at(page: &Page, at: usize) -> DomAt {
+    let key = dom_key(&page.dom[at]);
+    let nth = page.dom[..at]
+        .iter()
+        .filter(|element| dom_key(element) == key)
+        .count();
+    DomAt { key, nth }
+}
+
+/// Where an element of the CSS engine's is in the page now.
+pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
+    page.dom
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| dom_key(element) == at.key)
+        .nth(at.nth)
+        .map(|(index, _)| index)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +122,7 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             let mut at = match from {
                 Element::Node(id) => Some(id),
                 Element::Text(text) => text.node,
-                Element::Root | Element::Body => None,
+                Element::Root | Element::Body | Element::Dom(_) => None,
             };
             while let Some(node) = at.and_then(|id| page.node(id)) {
                 if node.role == Some(role.as_str()) {
@@ -143,14 +176,57 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             Element::Root => Within::Layer(0),
             Element::Body => Within::All,
             Element::Text(_) => Within::Nothing,
+            Element::Dom(at) => dom_index(page, &at).map_or(Within::Nothing, Within::Dom),
         },
     };
     let nodes = page.nodes.iter().filter(|node| match within {
         Within::All => true,
         Within::Layer(layer) => node.layer == layer,
         Within::Node(outer) => node.id != outer && page.holds(outer, node.id),
+        Within::Dom(outer) => {
+            page.dom[outer].layer == node.layer && inside(page.dom[outer].bounds, node.bounds)
+        }
         Within::Nothing => false,
     });
+    // Whether the CSS engine's element `at` is where the query looks.
+    let dom_here = |at: usize| {
+        let element = &page.dom[at];
+        match within {
+            Within::All => true,
+            Within::Layer(layer) => element.layer == layer,
+            Within::Node(outer) => page.node(outer).is_some_and(|node| {
+                node.layer == element.layer && inside(node.bounds, element.bounds)
+            }),
+            Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
+            Within::Nothing => false,
+        }
+    };
+    if let By::Selector(selector) = &target.by {
+        let selector = super::selectors::Selector::read(selector)?;
+        return Ok((0..page.dom.len())
+            .filter(|&at| dom_here(at) && selector.matches(&page.dom, at))
+            .map(|at| Element::Dom(dom_at(page, at)))
+            .collect());
+    }
+    // `getByTitle`: a node's tooltip, or the `title` an element of the CSS engine's was drawn with (which shows the
+    // browser's tooltip on the web, and has no node of its own).
+    if let By::Title(text) = &target.by {
+        let nodes: Vec<&super::page::Node> = nodes
+            .clone()
+            .filter(|node| node.tooltip.as_ref().is_some_and(|said| text.matches(said)))
+            .collect();
+        let titled = (0..page.dom.len()).filter(|&at| {
+            dom_here(at)
+                && page.dom[at]
+                    .attrs
+                    .iter()
+                    .any(|(name, value)| name.as_ref() == "title" && text.matches(value))
+                && !nodes.iter().any(|node| node.bounds == page.dom[at].bounds)
+        });
+        let mut found: Vec<Element> = nodes.iter().map(|node| Element::Node(node.id)).collect();
+        found.extend(titled.map(|at| Element::Dom(dom_at(page, at))));
+        return Ok(found);
+    }
     let matching = |text: &Text, of: &dyn Fn(&super::page::Node) -> Option<String>| {
         nodes
             .clone()
@@ -182,7 +258,6 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             (!node.name.is_empty() && !named_by_content(node.role)).then(|| node.name.clone())
         }),
         By::Placeholder(text) => matching(text, &|node| node.placeholder.clone()),
-        By::Title(text) => matching(text, &|node| node.tooltip.clone()),
         By::DisplayValue(text) => matching(text, &|node| node.value.clone()),
         By::AltText(text) => matching(text, &|node| {
             (node.role == Some("img")).then(|| node.name.clone())
@@ -193,7 +268,13 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
                     .into(),
             );
         }
-        By::Ref(_) | By::Focused | By::Root | By::Body | By::Closest { .. } => {
+        By::Ref(_)
+        | By::Focused
+        | By::Root
+        | By::Body
+        | By::Closest { .. }
+        | By::Selector(_)
+        | By::Title(_) => {
             unreachable!("found without a query")
         }
     })
@@ -203,6 +284,7 @@ enum Within {
     All,
     Layer(usize),
     Node(u64),
+    Dom(usize),
     Nothing,
 }
 
@@ -265,6 +347,12 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                 && block.lines.start >= node.lines.start
                 && block.lines.end <= node.lines.end
         }),
+        Within::Dom(outer) => {
+            let element = &page.dom[outer];
+            block.layer == element.layer
+                && block.lines.start >= element.lines.start
+                && block.lines.end <= element.lines.end
+        }
         Within::Nothing => false,
     };
     let mut found = Vec::new();
@@ -358,6 +446,7 @@ pub fn bounds(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
         }
         Element::Root => Some(page.root),
         Element::Body => Some(page.viewport),
+        Element::Dom(at) => dom_index(page, at).map(|index| page.dom[index].bounds),
     }
 }
 
@@ -383,7 +472,50 @@ pub fn text_of(page: &Page, element: &Element) -> String {
             .iter()
             .map(|block| block.text.as_str())
             .collect(),
+        Element::Dom(at) => {
+            dom_index(page, at).map_or_else(String::new, |index| page.dom_text(index))
+        }
     }
+}
+
+/// Whether the box `inner` lies within `outer`.
+fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.top() >= outer.top()
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
+}
+
+/// The box round everything an element holds, drawn or laid out out of sight: the nodes and the CSS engine's
+/// elements in it, and the lines painted in it. `None` where it holds nothing.
+pub fn extent(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
+    let mut boxes: Vec<Bounds<Pixels>> = Vec::new();
+    match element {
+        Element::Node(id) => {
+            let node = page.node(*id)?;
+            boxes.extend(
+                page.nodes
+                    .iter()
+                    .filter(|inner| inner.id != *id && page.holds(*id, inner.id))
+                    .map(|inner| inner.bounds),
+            );
+            let lines = page.lines.get(node.lines.clone()).unwrap_or_default();
+            boxes.extend(lines.iter().map(|line| line.bounds));
+        }
+        Element::Dom(at) => {
+            let index = dom_index(page, at)?;
+            let outer = &page.dom[index];
+            boxes.extend(
+                (0..page.dom.len())
+                    .filter(|&inner| inner != index && page.dom_holds(index, inner))
+                    .map(|inner| page.dom[inner].bounds),
+            );
+            let lines = page.lines.get(outer.lines.clone()).unwrap_or_default();
+            boxes.extend(lines.iter().map(|line| line.bounds));
+        }
+        _ => return None,
+    }
+    boxes.into_iter().reduce(|one, two| one.union(&two))
 }
 
 /// Whether `outer` holds `inner`, or is it (`contains`).
@@ -397,6 +529,25 @@ pub fn holds(page: &Page, outer: &Element, inner: &Element) -> bool {
             at.node.is_some_and(|inner| page.holds(*outer, inner))
         }
         (Element::Text(a), Element::Text(b)) => a == b,
+        (Element::Dom(outer), Element::Dom(inner)) => {
+            match (dom_index(page, outer), dom_index(page, inner)) {
+                (Some(outer), Some(inner)) => page.dom_holds(outer, inner),
+                _ => false,
+            }
+        }
+        (Element::Dom(_), _) | (Element::Node(_), Element::Dom(_)) => {
+            match (
+                bounds(page, outer),
+                bounds(page, inner),
+                layer_of(page, outer),
+                layer_of(page, inner),
+            ) {
+                (Some(around), Some(within), Some(one), Some(two)) => {
+                    one == two && inside(around, within)
+                }
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
@@ -407,6 +558,7 @@ fn layer_of(page: &Page, element: &Element) -> Option<usize> {
         Element::Text(at) => Some(at.layer),
         Element::Root => Some(0),
         Element::Body => None,
+        Element::Dom(at) => dom_index(page, at).map(|index| page.dom[index].layer),
     }
 }
 
@@ -420,5 +572,82 @@ pub fn order(page: &Page, element: &Element) -> Option<(usize, usize, usize)> {
         }
         Element::Text(at) => block(page, at).map(|block| (block.layer, block.lines.start, 1)),
         Element::Root | Element::Body => Some((0, 0, 0)),
+        Element::Dom(at) => dom_index(page, at).map(|index| {
+            let element = &page.dom[index];
+            (element.layer, element.lines.start, 0)
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::observe::Dom;
+    use gpui_kit::{Bounds, SharedString, point, px, size};
+
+    use super::{DomAt, Element, extent};
+    use crate::plays::page::Page;
+
+    fn element(tag: &str, bounds: Bounds<gpui_kit::Pixels>, parent: Option<usize>) -> Dom {
+        Dom {
+            tag: SharedString::from(tag.to_owned()),
+            classes: Vec::new(),
+            attrs: Vec::new(),
+            bounds,
+            parent,
+            layer: 0,
+            lines: 0..0,
+            visible: true,
+        }
+    }
+
+    /// `getByTitle` finds an element with no node by the `title` the CSS engine drew it with, as the web finds
+    /// what shows the browser's tooltip.
+    #[test]
+    fn a_title_is_found_on_an_element_with_no_node() {
+        let mut page = Page::default();
+        let mut path = element("span", Bounds::default(), None);
+        path.attrs = vec![("title".into(), "docs/releases/notes.md".into())];
+        page.dom = vec![element("div", Bounds::default(), None), path];
+        let target = crate::plays::script::Target::read(&serde_json::json!({
+            "title": "docs/releases/notes.md"
+        }))
+        .unwrap();
+        let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
+        assert_eq!(
+            found,
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "span.".into(),
+                nth: 0
+            })))
+        );
+    }
+
+    /// A scroller 100 wide holding a row 250 wide, laid out whole: what it holds runs 250 from its left.
+    #[test]
+    fn what_an_element_holds_runs_past_its_box() {
+        let mut page = Page::default();
+        page.dom = vec![
+            element(
+                "div",
+                Bounds::new(point(px(10.), px(0.)), size(px(100.), px(20.))),
+                None,
+            ),
+            element(
+                "span",
+                Bounds::new(point(px(10.), px(0.)), size(px(250.), px(20.))),
+                Some(0),
+            ),
+        ];
+        let scroller = Element::Dom(DomAt {
+            key: "div.".into(),
+            nth: 0,
+        });
+        let runs = extent(&page, &scroller).expect("it holds the row");
+        assert_eq!(runs.right() - px(10.), px(250.));
+        let row = Element::Dom(DomAt {
+            key: "span.".into(),
+            nth: 0,
+        });
+        assert_eq!(extent(&page, &row), None);
     }
 }

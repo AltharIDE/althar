@@ -159,7 +159,7 @@ impl<H: Host> Driver<'_, H> {
         let part = match element {
             Element::Node(id) => Some(*id),
             Element::Text(at) => at.node,
-            Element::Root | Element::Body => None,
+            Element::Root | Element::Body | Element::Dom(_) => None,
         };
         let aim = part
             .and_then(|id| page.node(id))

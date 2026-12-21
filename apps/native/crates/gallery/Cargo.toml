@@ -67,3 +67,12 @@ screens = [
   "chrome",
   "setup",
 ]
+# A porting group's modules while they are first written, its stories with them (crates/kit/PORTING.md, "Rules").
+wip-board-card = ["board", "althar-kit-board/wip-board-card"]
+wip-board = ["board", "althar-kit-board/wip-board"]
+wip-next = ["board", "althar-kit-board/wip-next"]
+wip-cards = ["board", "althar-kit-board/wip-cards"]
+wip-rows = ["board", "althar-kit-board/wip-rows"]
+wip-need = ["home", "althar-kit-home/wip-need"]
+wip-lists = ["home", "althar-kit-home/wip-lists"]
+wip-browser = ["browser", "althar-kit-browser/wip-browser"]

@@ -112,6 +112,8 @@ pub struct Pseudo {
     pub rules: Vec<Rule>,
     /// The selectors it couldn't read.
     pub unread: Vec<String>,
+    /// Whether nothing is forced yet: the story's first frames, before the addon applies its states (`StoryView`).
+    pub held: std::cell::Cell<bool>,
 }
 
 impl Pseudo {
@@ -143,6 +145,9 @@ impl Pseudo {
 
     /// The rules for the cells forcing `cell`, or with `None` for the whole story.
     pub fn for_cell(&self, cell: Option<&str>) -> Vec<(usize, Rule)> {
+        if self.held.get() {
+            return Vec::new();
+        }
         self.rules
             .iter()
             .enumerate()
