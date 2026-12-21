@@ -54,6 +54,11 @@ fn coming(props: &Props, window: &mut Window, cx: &mut App) -> String {
         });
         kept.update(cx, |kept, _| kept._interval = Some(interval));
     }
+    // The page goes on changing from its script for as long as it is shown: while the gallery samples motion it
+    // never comes to rest, as the web's window runs to its end.
+    if althar_kit::foundations::loops::sampled() {
+        window.request_animation_frame();
+    }
     let words = kept.read(cx).words;
     SAID.split(' ').take(words).collect::<Vec<_>>().join(" ")
 }
