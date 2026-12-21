@@ -31,7 +31,7 @@ use althar_kit::{
     forced::{self, Forced, Kind},
     foundations::{
         Icon, IconName,
-        keys::{keys, mod_key},
+        keys::{self, keys, mod_key},
     },
     observe::Observe as _,
     primitives::provide::Provide,
@@ -702,6 +702,7 @@ impl RenderOnce for Composer {
         let on_change = on.on_change.clone();
         let busy = p.busy;
         let empty = typed.trim().is_empty();
+        let entering = field.downgrade();
         let textarea = El::new()
             .tag("textarea")
             .when(interim.is_some() || picked_command.is_some(), |textarea| {
@@ -808,6 +809,22 @@ impl RenderOnce for Composer {
                 .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                     let key = &event.keystroke;
                     let command = key.modifiers.platform || key.modifiers.control;
+                    // ⌘Enter where the kit's keys are a Mac's but the system's field binds only Ctrl+Enter (on
+                    // Linux, as the gallery draws a Mac): it sends as the field's own ⌘Enter does.
+                    if key.key == "enter"
+                        && !cfg!(target_os = "macos")
+                        && key.modifiers.platform
+                        && !key.modifiers.control
+                        && !key.modifiers.shift
+                        && keys::command_down(&key.modifiers)
+                        && let Some(on) = entering
+                            .upgrade()
+                            .and_then(|kept| kept.read(cx).on_enter.clone())
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return on(true, window, cx);
+                    }
                     // While the agent works, the stop key interrupts it, from an empty field.
                     if key.key == "."
                         && command
