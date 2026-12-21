@@ -1,9 +1,14 @@
 //! Workspaces elsewhere: on a server over SSH, paired over HTTPS, or in a WSL distro on this PC (Electron's
-//! apps/desktop/src/main/workspaces/, without its processes). Each saved workspace is one of [`Workspaces`](crate::Workspaces),
-//! by its saved id, with one connection of its own however many windows show it, made in this process over the
-//! contract's transports; what it says needs the person, its pictures and its files are read through that same
-//! connection. What is secret (a device's key, the key a window signs with as a workspace's owner) stays with the
-//! shell, which hands a connection only something that signs.
+//! apps/desktop/src/main/workspaces/). Each saved workspace is one of [`Workspaces`](crate::Workspaces), by its saved
+//! id, with one connection of its own however many windows show it, made in this process over the contract's
+//! transports; what it says needs the person is heard through that same connection, and its windows read its pictures
+//! and files through it as they read anything else. What is secret (a device's key, the key a window signs with as a
+//! workspace's owner) stays with the shell, which hands a connection only something that signs.
+//!
+//! Not ported, as nothing here needs them: the utility process each connection ran in (`process.ts`'s forking and its
+//! messages), the custom protocol a window read pictures and files by (`pictures.ts`), and Electron's IPC for a
+//! worker's preview and a copy of its files (`workerMain.ts`, `workerSnapshot.ts`, `workerWorkspace.ts`), which the
+//! window's own screens will do through its workspace's client.
 //!
 //! - [`attention`]: what a workspace says needs the person, heard on this computer as its own runtime's is.
 //! - [`servers`]: this computer's own MCP servers, added to a workspace after the person chooses them in a system dialog.
