@@ -10,3 +10,4 @@ pub mod document;
 pub mod push_request;
 pub mod review_line;
 pub mod review_offer;
+pub mod reviewer;
