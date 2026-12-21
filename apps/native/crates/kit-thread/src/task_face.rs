@@ -109,7 +109,8 @@ impl IntoEl for TaskFace {
         let stick = stick_to_bottom((id.clone(), "stick"), &scroll, SLACK, window, cx);
         let scrolled = self.under && scroll.offset().y < gpui_kit::px(0.);
 
-        let mut area = el(&STYLES, "scrollArea").when(scrolled, |area| area.attr("data-scrolled", ""));
+        let mut area =
+            el(&STYLES, "scrollArea").when(scrolled, |area| area.attr("data-scrolled", ""));
         if self.under {
             area = area.child(el(&STYLES, "edge").attr("aria-hidden", "true"));
         }
@@ -140,9 +141,8 @@ impl IntoEl for TaskFace {
             .id((id.clone(), "main"))
             .child(area);
         if let Some(composer) = self.composer {
-            main = main.child(
-                el(&STYLES, "composer").element(ThreadMeasure::new().child(composer)),
-            );
+            main =
+                main.child(el(&STYLES, "composer").element(ThreadMeasure::new().child(composer)));
         }
         let has_panel = self.panel.is_some();
         let mut face = el(&STYLES, if has_panel { "face hasPanel" } else { "face" }).child(main);
@@ -153,5 +153,75 @@ impl IntoEl for TaskFace {
             face = face.element(panel);
         }
         face
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    //! The one case of the web's `TaskFaceEdge.test.tsx`: the end of a thread beside what floats on the composer. The
+    //! web stubs `ResizeObserver` and `scrollHeight` (jsdom measures nothing); here the thread is laid out, so the
+    //! composer's edge grows for real and where the thread's last line stands is read from what is painted.
+    //!
+    //! The second half of the web's case, a reader who scrolled away keeping their place, is not ported: the test
+    //! window's wheel events don't reach the scroller (its `ScrollHandle` is the face's own, and out of reach), so no
+    //! reader can be made to scroll away.
+
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui_kit::{IntoElement as _, ParentElement as _, Styled as _, VisualTestContext, div, px};
+
+    use super::TaskFace;
+    use crate::{
+        flow_test::{after, app, frame, open},
+        part::Held,
+    };
+
+    /// Where the line that says `words` stands: its top, as painted, if it is painted.
+    fn top(words: &str, cx: &mut VisualTestContext) -> Option<f32> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .find(|line| line.text.contains(words))
+                .map(|line| f32::from(line.bounds.top()))
+        })
+    }
+
+    #[test]
+    fn it_follows_the_bottom_when_the_floating_edge_grows() {
+        let mut app = app();
+        let edge = Rc::new(Cell::new(60.));
+        let cx = open(&mut app, {
+            let edge = edge.clone();
+            move |_, _| {
+                let thread = div()
+                    .h(px(1500.))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .child("last message");
+                div()
+                    .w(px(700.))
+                    .h(px(400.))
+                    .child(
+                        TaskFace::new("face")
+                            .held([Held::any(thread)])
+                            .composer(div().h(px(edge.get())).child("Tell the lead")),
+                    )
+                    .into_any_element()
+            }
+        });
+        after(std::time::Duration::from_millis(600), cx);
+        // At the bottom, the edge grows: the reader stays at the bottom, the last line in sight above the composer.
+        let composer = top("Tell the lead", cx).expect("the composer");
+        let last = top("last message", cx).expect("the last line is in sight at the bottom");
+        assert!(last < composer, "{last} {composer}");
+        edge.set(160.);
+        frame(cx);
+        after(std::time::Duration::from_millis(600), cx);
+        let composer = top("Tell the lead", cx).expect("the composer");
+        let last = top("last message", cx).expect("the last line follows the bottom");
+        assert!(last < composer, "{last} {composer}");
     }
 }

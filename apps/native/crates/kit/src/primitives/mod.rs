@@ -66,7 +66,6 @@ mod visually_hidden;
 
 pub use action_button::{ActionButton, ActionButtonProps, ActionSize, ActionTone, Flush};
 pub use ask::{AskAnswered, AskCard, AskFoot, AskNote};
-pub use reveal::{Reveal, Revealed};
 pub use branch_select::{
     BranchSelect, BranchSelectProps, BranchVariant, Row as BranchRow, branch_nameable,
     rows as branch_rows,
@@ -120,6 +119,7 @@ pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
 pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
+pub use reveal::{Reveal, Revealed};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
 pub use select::{Select, SelectOption, SelectProps, SelectVariant};
 pub use side_panel::{SidePanel, SidePanelBody, SidePanelTitle};

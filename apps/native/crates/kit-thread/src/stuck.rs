@@ -10,8 +10,8 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{BrandMark, Icon, IconName, vocabulary::StuckAnswer},
     primitives::{
-        AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, HeadingLevel,
-        LinkButton, Menu, MenuItem, MenuSeparator, Model, ModelInfo, NoteForm, NoteFormText,
+        AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, HeadingLevel, LinkButton,
+        Menu, MenuItem, MenuSeparator, Model, ModelInfo, NoteForm, NoteFormText,
     },
 };
 use althar_words::words;
@@ -338,11 +338,11 @@ impl RenderOnce for Stuck {
             };
             let note: Option<SharedString> = match &result {
                 StuckResult::Told { note } => Some(format!("· {note}").into()),
-                StuckResult::Retried { .. } => kit.retried_note.map(|note| format!("· {note}").into()),
-                StuckResult::Again => None,
-                StuckResult::Abandoned => {
-                    kit.abandoned_note.map(|note| format!("· {note}").into())
+                StuckResult::Retried { .. } => {
+                    kit.retried_note.map(|note| format!("· {note}").into())
                 }
+                StuckResult::Again => None,
+                StuckResult::Abandoned => kit.abandoned_note.map(|note| format!("· {note}").into()),
             };
             let mut line = AskAnswered::new(id, said)
                 .denied(matches!(result, StuckResult::Abandoned))
@@ -586,12 +586,16 @@ impl RenderOnce for Stuck {
                     if let Some(last) = last {
                         tail = tail.element(last);
                     }
-                    foot = foot.child(tail.child(
-                        el(&STYLES, "report").style("display", "inline-flex").styling(
-                            LinkButton::new(report, kit.report)
-                                .on_click(move |_, window, cx| on_report(window, cx)),
+                    foot = foot.child(
+                        tail.child(
+                            el(&STYLES, "report")
+                                .style("display", "inline-flex")
+                                .styling(
+                                    LinkButton::new(report, kit.report)
+                                        .on_click(move |_, window, cx| on_report(window, cx)),
+                                ),
                         ),
-                    ));
+                    );
                 }
                 // `.foot`: the row wraps where its buttons don't fit.
                 card = card.child(el(&STYLES, "foot").style("display", "flex").styling(foot));
@@ -611,7 +615,10 @@ mod tests {
     #[test]
     fn the_way_asked_for_comes_first_where_it_is_offered() {
         let offered = |way| matches!(way, StuckWay::Tell | StuckWay::Again);
-        assert_eq!(chosen(Some(StuckWay::Again), offered), Some(StuckWay::Again));
+        assert_eq!(
+            chosen(Some(StuckWay::Again), offered),
+            Some(StuckWay::Again)
+        );
         // Not offered: the first of tell, retry and again that is.
         assert_eq!(chosen(Some(StuckWay::Retry), offered), Some(StuckWay::Tell));
         assert_eq!(chosen(None, offered), Some(StuckWay::Tell));
@@ -621,7 +628,10 @@ mod tests {
     fn giving_up_is_never_chosen_by_itself() {
         let offered = |way| way == StuckWay::Abandon;
         assert_eq!(chosen(None, offered), None);
-        assert_eq!(chosen(Some(StuckWay::Abandon), offered), Some(StuckWay::Abandon));
+        assert_eq!(
+            chosen(Some(StuckWay::Abandon), offered),
+            Some(StuckWay::Abandon)
+        );
     }
 
     #[test]
@@ -629,8 +639,14 @@ mod tests {
         let first = Some(StuckWay::Tell);
         assert_eq!(variant(StuckWay::Tell, first, false), ButtonVariant::Signal);
         assert_eq!(variant(StuckWay::Tell, first, true), ButtonVariant::Default);
-        assert_eq!(variant(StuckWay::Again, first, false), ButtonVariant::Default);
-        assert_eq!(variant(StuckWay::Abandon, first, false), ButtonVariant::Quiet);
+        assert_eq!(
+            variant(StuckWay::Again, first, false),
+            ButtonVariant::Default
+        );
+        assert_eq!(
+            variant(StuckWay::Abandon, first, false),
+            ButtonVariant::Quiet
+        );
     }
 }
 

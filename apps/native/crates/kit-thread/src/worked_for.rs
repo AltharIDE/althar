@@ -175,23 +175,23 @@ impl IntoEl for WorkedFor {
                 head = head.child(el(&STYLES, "most").tag("span").text(format!("· {most}")));
             }
             if opens {
-                head = head.child(el(&STYLES, "chevron").tag("svg").styling(
-                    Icon::new(if opened {
-                        IconName::ChevronD
-                    } else {
-                        IconName::Chevron
-                    })
-                    .size(10.),
-                ));
+                head = head.child(
+                    el(&STYLES, "chevron").tag("svg").styling(
+                        Icon::new(if opened {
+                            IconName::ChevronD
+                        } else {
+                            IconName::Chevron
+                        })
+                        .size(10.),
+                    ),
+                );
             }
             head
         };
         let showing = !self.said.is_empty() || !self.now.is_empty();
         // Opened, every step shows, these among them; so they fold away while it is.
-        let going = Unfold::new((id.clone(), "going"), live && showing && !opened).child(holding(
-            holding(el(&STYLES, "live"), self.said),
-            self.now,
-        ));
+        let going = Unfold::new((id.clone(), "going"), live && showing && !opened)
+            .child(holding(holding(el(&STYLES, "live"), self.said), self.now));
         let worked = el(&STYLES, "worked")
             .attr("data-rhythm", Rhythm::Fold.name())
             .attr("data-state", if opened { "open" } else { "closed" })

@@ -58,7 +58,9 @@ pub fn holding(el: El, held: impl IntoIterator<Item = Held>) -> El {
 pub fn lazy<E: IntoElement>(
     make: impl FnOnce(&mut Window, &mut App) -> E + 'static,
 ) -> impl IntoElement {
-    Lazy(Box::new(move |window, cx| make(window, cx).into_any_element()))
+    Lazy(Box::new(move |window, cx| {
+        make(window, cx).into_any_element()
+    }))
 }
 
 type Make = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
@@ -82,11 +84,7 @@ const SHARE: f32 = 0.78;
 /// share alone, and GPUI's lengths are one or the other, so the two are said on two boxes: the px on the element,
 /// and the share on a box drawn round it, which stands where it does at the column's end (`end`) or its start.
 /// `part` names it for the motion capture.
-pub fn within_share(
-    el: El,
-    id: impl Into<gpui_kit::ElementId>,
-    part: Option<&'static str>,
-) -> El {
+pub fn within_share(el: El, id: impl Into<gpui_kit::ElementId>, part: Option<&'static str>) -> El {
     use althar_kit::observe::ObservePart as _;
     use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
     el.style("max-width", BUBBLE)

@@ -1,11 +1,7 @@
 //! `thread/Step`: `<Step n of label model? state? why? outcome? took? detail? thread? defaultOpen?>` and
 //! `<StepPosition n of state>`.
 
-use althar_kit::{
-    css::El,
-    foundations::vocabulary::StepState,
-    primitives::ModelInfo,
-};
+use althar_kit::{css::El, foundations::vocabulary::StepState, primitives::ModelInfo};
 use althar_kit_reads::shell::StepRef;
 use althar_kit_thread::{
     part::IntoEl as _,
@@ -27,7 +23,9 @@ pub fn register(registry: &mut Registry) {
             props.id(),
             props.f32("n").unwrap_or(1.) as usize,
             props.f32("of").unwrap_or(1.) as usize,
-            props.get::<StepState>("state").unwrap_or(StepState::Started),
+            props
+                .get::<StepState>("state")
+                .unwrap_or(StepState::Started),
         )
         .into_any_element()
     });
@@ -40,7 +38,11 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         props.f32("of").unwrap_or(1.) as usize,
         props.text("label"),
     )
-    .state(props.get::<StepState>("state").unwrap_or(StepState::Started))
+    .state(
+        props
+            .get::<StepState>("state")
+            .unwrap_or(StepState::Started),
+    )
     .default_open(props.bool("defaultOpen"));
     if let Some(model) = props.get::<ModelInfo>("model") {
         step = step.model(model);

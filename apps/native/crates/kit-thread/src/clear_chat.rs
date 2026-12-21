@@ -367,12 +367,12 @@ mod dialog_tests {
         let cleared = cleared.clone();
         open(app, move |_, _| {
             let (opens, shuts, cleared) = (asking.clone(), asking.clone(), cleared.clone());
-            let mut column = div().w(px(700.)).child(
-                Button::new("open", "Open").on_click(move |_, window, _| {
+            let mut column = div()
+                .w(px(700.))
+                .child(Button::new("open", "Open").on_click(move |_, window, _| {
                     opens.set(true);
                     window.refresh();
-                }),
-            );
+                }));
             if asking.get() {
                 let mut dialog = ClearChatDialog::new(
                     "clear",
@@ -403,11 +403,21 @@ mod dialog_tests {
             Some("Only the view is cleared. The coordinator keeps the conversation.")
         );
         // Each choice is read with its note.
-        let view = named_like(Role::RadioButton, "Clear only the view", "The conversation stays here, a press away.", cx)
-            .expect("the view choice");
+        let view = named_like(
+            Role::RadioButton,
+            "Clear only the view",
+            "The conversation stays here, a press away.",
+            cx,
+        )
+        .expect("the view choice");
         assert!(checked(&view));
-        let forget = named_like(Role::RadioButton, "Forget the conversation too", "Can’t be undone.", cx)
-            .expect("the forget choice");
+        let forget = named_like(
+            Role::RadioButton,
+            "Forget the conversation too",
+            "Can’t be undone.",
+            cx,
+        )
+        .expect("the forget choice");
         assert!(!checked(&forget));
         press(Role::Button, "Clear the view", cx);
         assert_eq!(*cleared.borrow(), vec![ClearKind::View]);
@@ -434,11 +444,13 @@ mod dialog_tests {
     }
 
     #[test]
-    fn it_can_be_taken_back_to_clearing_the_view_from_the_warning_and_the_button_follows_the_choice() {
+    fn it_can_be_taken_back_to_clearing_the_view_from_the_warning_and_the_button_follows_the_choice()
+     {
         let (mut app, cleared) = (app(), Cleared::default());
         let cx = asked(&mut app, Some(ClearKind::Forget), true, &cleared);
         press(Role::Button, "Open", cx);
-        let view = named_like(Role::RadioButton, "Clear only the view", "", cx).expect("the view choice");
+        let view =
+            named_like(Role::RadioButton, "Clear only the view", "", cx).expect("the view choice");
         crate::flow_test::click(view.bounds.center(), cx);
         assert!(named(Role::Button, "Clear and forget", cx).is_none());
         press(Role::Button, "Clear the view", cx);
@@ -450,8 +462,13 @@ mod dialog_tests {
         let (mut app, cleared) = (app(), Cleared::default());
         let cx = asked(&mut app, None, false, &cleared);
         press(Role::Button, "Open", cx);
-        let light = named_like(Role::RadioButton, "Clear only the view", "The view is already clear.", cx)
-            .expect("the view choice");
+        let light = named_like(
+            Role::RadioButton,
+            "Clear only the view",
+            "The view is already clear.",
+            cx,
+        )
+        .expect("the view choice");
         assert!(light.node.is_disabled());
         assert!(checked(
             &named_like(Role::RadioButton, "Forget the conversation too", "", cx).expect("forget")
@@ -514,16 +531,15 @@ mod dialog_tests {
                     .read(cx)
                     .clone();
                 *ring.borrow_mut() = Some(focus.clone());
-                let mut column = div().w(px(700.)).child(
-                    div().id("ring").track_focus(&focus).child("Ring"),
-                );
+                let mut column = div()
+                    .w(px(700.))
+                    .child(div().id("ring").track_focus(&focus).child("Ring"));
                 if !stage.get() {
-                    column = column.child(Button::new("open", "Open").on_click(
-                        move |_, window, _| {
+                    column =
+                        column.child(Button::new("open", "Open").on_click(move |_, window, _| {
                             opens.set(true);
                             window.refresh();
-                        },
-                    ));
+                        }));
                 } else {
                     column = column.child(
                         ClearChatDialog::new(
