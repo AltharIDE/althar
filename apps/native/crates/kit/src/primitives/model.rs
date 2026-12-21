@@ -181,7 +181,7 @@ impl ModelList {
 
 /// One part of a list of models in words: a model's chip, or the words that join it to the next.
 pub enum ModelListPart {
-    Model(Model),
+    Model(Box<Model>),
     Words(SharedString),
 }
 
@@ -204,11 +204,11 @@ impl ModelList {
             if !joins[index].is_empty() {
                 parts.push(ModelListPart::Words(joins[index].clone().into()));
             }
-            parts.push(ModelListPart::Model(
+            parts.push(ModelListPart::Model(Box::new(
                 Model::new((self.id.clone(), format!("{index}")), model)
                     .short(self.short)
                     .strong(self.strong),
-            ));
+            )));
         }
         if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
             parts.push(ModelListPart::Words(last.clone().into()));
@@ -229,7 +229,7 @@ impl RenderOnce for ModelList {
             .into_iter()
             .fold(Inline::new(), |inline, part| match part {
                 ModelListPart::Words(words) => inline.text(words),
-                ModelListPart::Model(model) => inline.atom(model),
+                ModelListPart::Model(model) => inline.atom(*model),
             })
             .into_any_element()
     }
