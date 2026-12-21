@@ -10,10 +10,12 @@
 //! space; where the system draws none, the same dots (or the desktop's buttons) are the window's own.
 //!
 //! Drawn from `ProjectTabs.module.css`. A focused tab moves one place either way with ⌥⇧← and ⌥⇧→
-//! (`althar_kit::motion::reorder::Reorder::key`). Not yet native: a tab dragged along the bar to change the order, which
-//! `Reorder` holds the arithmetic of too,
-//! `ListMotion`'s grow and fade of a tab opened or closed, the × turning out of the dot (the glyph's rotation isn't
-//! drawn: the dot and the × only cross-fade), and a wheel that turns up and down moving the tabs across. The fading of
+//! (`althar_kit::motion::reorder::Reorder::key`), and a wheel that turns up and down moves the tabs across, as GPUI
+//! scrolls a list that only goes sideways. Not yet native: a tab dragged along the bar to change the order, which
+//! `Reorder` holds the arithmetic of too; `ListMotion`'s grow and fade of a tab opened or closed; and the × turning
+//! out of the dot (the glyph's rotation isn't drawn: the dot and the × only cross-fade). While every tab fits the
+//! wheel still moves them the 6 px of the list's `padding-inline`, which the engine lays outside the scroller's box
+//! (reported), so that case of the web's tests isn't held yet. The fading of
 //! the edge where more tabs are (`mask-image`) is drawn as the bar's own colour over it.
 
 use std::rc::Rc;
@@ -1467,6 +1469,64 @@ mod tests {
         });
         key("Halyard", "alt-shift-right", cx);
         assert_eq!(order(cx), ["Kestrel", "Halyard", "Tessera", "Ferrous"]);
+    }
+
+    /// The bar in a window `width` wide, with nothing to reorder.
+    fn narrow(
+        tabs: Vec<ProjectTab>,
+        width: f32,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+        move |_, _| {
+            div()
+                .w(px(width))
+                .child(
+                    ProjectTabs::new(
+                        "tabs",
+                        ProjectTabsProps {
+                            tabs: tabs.clone(),
+                            current: Some("kestrel".into()),
+                            lights: Lights::None,
+                            ..ProjectTabsProps::default()
+                        },
+                    )
+                    .on_select(|_, _, _| {}),
+                )
+                .into_any_element()
+        }
+    }
+
+    /// Where a tab starts, across the window.
+    fn left(name: &str, cx: &mut VisualTestContext) -> f32 {
+        harness::node(cx, Role::Button, name).bounds.left().into()
+    }
+
+    /// A wheel turned by `(x, y)` over the tabs.
+    fn wheel(x: f32, y: f32, cx: &mut VisualTestContext) {
+        let list = harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::List)
+            .next_back()
+            .expect("the projects' tabs are a list");
+        cx.simulate_event(gpui_kit::ScrollWheelEvent {
+            position: list.bounds.center(),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(x), px(y))),
+            ..Default::default()
+        });
+        harness::frame(cx);
+    }
+
+    /// Moves them across with a wheel that turns up and down, where more are open than fit.
+    #[test]
+    fn a_wheel_that_turns_up_and_down_moves_the_tabs_across() {
+        let mut app = harness::app();
+        let mut many = four();
+        many.push(tab("ledger", "Ledger", false, 0));
+        many.push(tab("infra", "Infra", false, 0));
+        let cx = harness::open(&mut app, narrow(many, 300.));
+        let before = left("Halyard", cx);
+        // Down: the tabs go 40 px towards the start, as `scrollLeft += deltaY`.
+        wheel(0., -40., cx);
+        assert_eq!(left("Halyard", cx), before - 40.);
     }
 
     /// Draws the window's own buttons where the system draws none, and hands each press on.

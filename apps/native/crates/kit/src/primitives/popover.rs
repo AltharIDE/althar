@@ -93,7 +93,7 @@ pub struct Popover {
     on_open_change: Option<OnOpenChange>,
     on_escape_key_down: Option<OnEscapeKeyDown>,
     on_interact_outside: Option<OnInteractOutside>,
-    return_focus: Option<Rc<dyn Fn(&App) -> bool>>,
+    return_focus: Option<crate::primitives::handlers::Asks>,
     part: &'static str,
     hover_delays: (Duration, Duration),
     anchor_only: bool,
