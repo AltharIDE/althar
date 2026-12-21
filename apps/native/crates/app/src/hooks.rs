@@ -15,6 +15,7 @@
 //! - `workspaces`: the workspaces saved, how each window's stands, and the window on show;
 //! - `check <ssh target> [launcher] [profile]`: checks a host over SSH, as Add a workspace does, for the window on show: its check's id;
 //! - `connect <check> <name>`: saves the workspace checked and opens it in the window's place;
+//! - `pair <code> <name>`: pairs a workspace by its code, as Add a workspace does, and opens it in the window's place;
 //! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
@@ -165,6 +166,10 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
         }
         ["connect", check, name] => controller
             .connect(owner, &json!(check), &json!(name), None)
+            .map(|()| json!({})),
+        ["pair", code, name] => controller
+            .pair(owner, &json!(code), &json!(name))
+            .await
             .map(|()| json!({})),
         ["switch", id] => controller
             .open(owner, &json!(id), None, None, None, None)

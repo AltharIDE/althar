@@ -327,6 +327,11 @@ struct Flight {
     done: Condvar,
 }
 
+/// Makes the person's window the owner of a workspace it updated over SSH.
+type Claim<'a> = &'a (dyn Fn(&RemoteWorkspace, &Cancel) + Sync);
+/// The newest release, and when it was found.
+type Newest = (Instant, HostRelease);
+
 pub struct WorkspaceUpdates<'a> {
     run: Run<'a>,
     /// The ssh the window's own connection runs (`ssh_program`), so the update reaches the workspace as it does.
@@ -339,11 +344,11 @@ pub struct WorkspaceUpdates<'a> {
     log: Option<&'a (dyn Fn(&str) + Sync)>,
     /// Makes the person's window the owner of a workspace it updated over SSH, where it isn't yet (owner.rs): its service
     /// stops once more for it, and the window reconnects as the person. It never fails.
-    claim: Option<&'a (dyn Fn(&RemoteWorkspace, &Cancel) + Sync)>,
+    claim: Option<Claim<'a>>,
     /// The API version this app speaks.
     api_version: i64,
     running: Mutex<HashMap<String, Arc<Flight>>>,
-    newest: Mutex<HashMap<String, (Instant, HostRelease)>>,
+    newest: Mutex<HashMap<String, Newest>>,
 }
 
 impl<'a> WorkspaceUpdates<'a> {

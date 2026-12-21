@@ -11,6 +11,7 @@ mod control;
 mod elsewhere;
 mod executor;
 mod here;
+mod keys;
 #[cfg(feature = "test-hooks")]
 mod hooks;
 #[cfg(unix)]
@@ -137,7 +138,8 @@ fn main() {
             cx.background_executor().clone(),
             cx.foreground_executor().clone(),
         );
-        let (elsewhere, openings) = Elsewhere::new(&profile, workspaces.clone(), stores);
+        let (elsewhere, openings) =
+            Elsewhere::new(&profile, &window_folder, workspaces.clone(), stores);
         let shell = Rc::new(Shell {
             here: Here::new(runtime, workspaces.clone()),
             workspaces,

@@ -8,7 +8,8 @@
 //!
 //! Decided here, for the plan's open questions 5 and 6: a workspace elsewhere is connected while a window follows it,
 //! one connection however many follow it, and closed with the last; and the app holds what reaches it (the device's key
-//! sealed with the keyring, the SSH it runs), so a window follows a workspace elsewhere with no local runtime. The
+//! sealed with the keyring on a thread of its own, the SSH and TLS it dials), so a window follows a workspace elsewhere
+//! with no local runtime. The
 //! person's Althar account, which dials through the relay, is still the runtime's: a paired workspace is dialed at its
 //! own address alone until the app holds that session too.
 
@@ -20,50 +21,38 @@ use std::rc::Rc;
 use althar_client::elsewhere::connections::{self, Connections};
 use althar_client::elsewhere::controller::{self, Controller, Opening, Owner};
 use althar_client::elsewhere::model::WindowWorkspace;
-use althar_client::elsewhere::ports::{Keys, OwnerKey, PendingKey, Restore, Signer, Transports};
+use althar_client::elsewhere::pairing::{Pairing, pairer};
+use althar_client::elsewhere::ports::{Keys, Transports};
 use althar_client::elsewhere::store::SavedWorkspaces;
 use althar_client::{HERE, Workspaces};
 use althar_shell::workspaces::transports::ShellTransports;
 use althar_store::sync::{Options, Pages, Runtime};
 use althar_words::words;
-use futures_lite::future::BoxedLocal;
+
+use crate::keys::ThreadedKeys;
 
 /// How many items a page of a thread reads, as this computer's workspace reads them.
 const ITEMS_PAGE: i64 = 100;
 
-/// No device keys yet: a paired workspace can't be signed in to, and no window is an SSH workspace's owner.
-struct NoKeys;
-
 fn unopened() -> String {
-    words()
-        .main
-        .app
-        .workspace_connections
-        .could_not_start
-        .to_owned()
+    words().main.app.workspace_connections.could_not_start.to_owned()
 }
 
-impl Keys for NoKeys {
-    fn pending(
-        &self,
-        _hash: &str,
-        _expires_at: i64,
-        _used: Vec<String>,
-    ) -> BoxedLocal<Result<PendingKey, String>> {
-        Box::pin(async { Err(unopened()) })
+/// This computer's name, as a workspace it pairs with lists the device: its host name, 120 characters at most.
+fn computer_name() -> String {
+    #[cfg(unix)]
+    {
+        let mut name = [0u8; 256];
+        // SAFETY: the buffer is as long as said; gethostname NUL-terminates what fits.
+        if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } == 0 {
+            let end = name.iter().position(|byte| *byte == 0).unwrap_or(name.len());
+            let name: String = String::from_utf8_lossy(&name[..end]).chars().take(120).collect();
+            if !name.is_empty() {
+                return name;
+            }
+        }
     }
-
-    fn device(&self, _id: &str) -> BoxedLocal<Result<Signer, String>> {
-        Box::pin(async { Err(unopened()) })
-    }
-
-    fn forget(&self, _id: &str) -> BoxedLocal<Result<Option<Restore>, String>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn owner(&self, _workspace_id: &str) -> BoxedLocal<Option<OwnerKey>> {
-        Box::pin(async { None })
-    }
+    words().main.app.workspace_connections.computer_name.to_owned()
 }
 
 /// The workspaces elsewhere, as the app has them.
@@ -82,6 +71,7 @@ impl Elsewhere {
     /// on `openings`.
     pub fn new(
         profile: &Path,
+        window: &Path,
         workspaces: Rc<Workspaces>,
         runtime: Runtime,
     ) -> (Rc<Elsewhere>, async_channel::Receiver<Opening>) {
@@ -103,17 +93,27 @@ impl Elsewhere {
                     .map_err(|error| althar_client::Failed::of(error).words())
             })
         });
-        options.now = Rc::new(|| {
+        let now: Rc<dyn Fn() -> i64> = Rc::new(|| {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_millis() as i64)
         });
+        options.now = now.clone();
+        let keys: Rc<dyn Keys> = Rc::new(ThreadedKeys::start(profile.to_owned(), window.to_owned()));
+        let saved = Rc::new(SavedWorkspaces::new(profile));
+        options.pair = Some(pairer(Pairing {
+            keys: keys.clone(),
+            transports: transports.clone(),
+            used: Rc::new(move || Ok(saved.list()?.into_iter().map(|one| one.id).collect())),
+            computer_name: computer_name(),
+            now,
+        }));
         let controller = Controller::new(options);
         let connections = Connections::new(connections::Options {
             controller,
             workspaces,
             transports,
-            keys: Rc::new(NoKeys),
+            keys,
             relayed: Rc::new(|| false),
             runtime,
             store: Rc::new(|| Options {
