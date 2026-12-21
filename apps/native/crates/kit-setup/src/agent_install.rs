@@ -244,7 +244,13 @@ impl RenderOnce for AgentInstall {
             .on(div().id(id.clone()).role(Role::Region).aria_label(title))
             .observed()
             .refine(&self.style)
-            .child(el(&STYLES, "chip").styling(BrandChip::new(brand).size(44.)))
+            // `.chip` only fades it: said on a box around the chip, which keeps its own layout (given the class
+            // itself, a chip with no brand loses the centring of its mark).
+            .child(
+                el(&STYLES, "chip")
+                    .style("flex", "none")
+                    .element(BrandChip::new(brand).size(44.)),
+            )
             .child(words_el)
     }
 }
