@@ -190,7 +190,10 @@ impl VirtualThread for Blocks {
     fn top_of(&self, key: &str, _: &App) -> Option<f32> {
         // Where a block drawn is, from the view's top; one not drawn has no place until it is brought.
         let at = self.index_of(key)?;
-        let (item, view) = (self.0.list.bounds_for_item(at)?, self.0.list.viewport_bounds());
+        let (item, view) = (
+            self.0.list.bounds_for_item(at)?,
+            self.0.list.viewport_bounds(),
+        );
         Some(f32::from(item.top() - view.top()))
     }
 
@@ -386,7 +389,9 @@ mod tests {
         let keys: Vec<Block> = (0..count)
             .map(|at| Block {
                 key: format!("b{at}").into(),
-                stop: at.is_multiple_of(2).then(|| (format!("asked {at}").into(), "answered".into())),
+                stop: at
+                    .is_multiple_of(2)
+                    .then(|| (format!("asked {at}").into(), "answered".into())),
                 items: vec![format!("item-{at}").into()],
             })
             .collect();
@@ -469,7 +474,10 @@ mod tests {
             .iter()
             .map(|node| f32::from(node.bounds.bottom()))
             .fold(0., f32::max);
-        assert!((lowest - 816.).abs() < 40., "the last block ends at {lowest}");
+        assert!(
+            (lowest - 816.).abs() < 40.,
+            "the last block ends at {lowest}"
+        );
     }
 
     #[test]
@@ -536,7 +544,10 @@ mod tests {
             frames[frames.len() - 1],
         );
         assert!(opened < Duration::from_secs(5), "opening took {opened:?}");
-        assert!(mean < Duration::from_millis(250), "a scrolled frame took {mean:?}");
+        assert!(
+            mean < Duration::from_millis(250),
+            "a scrolled frame took {mean:?}"
+        );
     }
 
     /// A reply streaming in at the end of a thread of two thousand blocks: its last turn grows a word a frame, and
@@ -598,6 +609,9 @@ mod tests {
             frames[frames.len() * 95 / 100],
             frames[frames.len() - 1],
         );
-        assert!(mean < Duration::from_millis(250), "a streamed frame took {mean:?}");
+        assert!(
+            mean < Duration::from_millis(250),
+            "a streamed frame took {mean:?}"
+        );
     }
 }

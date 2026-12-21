@@ -257,7 +257,11 @@ impl IntoEl for Tool {
             .map(|exit| SharedString::from(t.exit(exit)));
         let mut note = el(
             &STYLES,
-            if from.is_some() { "meta yields" } else { "meta" },
+            if from.is_some() {
+                "meta yields"
+            } else {
+                "meta"
+            },
         )
         .tag("span");
         if let Some(exit) = &exit {
@@ -348,24 +352,22 @@ impl IntoEl for Tool {
         row = match opens {
             true => {
                 let toggle_id: ElementId = (id.clone(), "toggle").into();
-                row.element(DisclosureTrigger::new(OpenWith(Box::new(
-                    move |opening| {
-                        let forced = forced::take(Kind::new("button"));
-                        // The press and the keys are the trigger's; this is the button it puts them on.
-                        let mut pressable = Pressable::new(toggle_id.clone(), name, forced);
-                        pressable.focus = Some(opening.focus);
-                        pressable.expanded = opening.expanded;
-                        let toggle = el(&STYLES, "toggle").tag("button").id(toggle_id);
-                        (
-                            Toggle {
-                                pressable,
-                                toggle: head(toggle),
-                            }
-                            .into_any_element(),
-                            true,
-                        )
-                    },
-                ))))
+                row.element(DisclosureTrigger::new(OpenWith(Box::new(move |opening| {
+                    let forced = forced::take(Kind::new("button"));
+                    // The press and the keys are the trigger's; this is the button it puts them on.
+                    let mut pressable = Pressable::new(toggle_id.clone(), name, forced);
+                    pressable.focus = Some(opening.focus);
+                    pressable.expanded = opening.expanded;
+                    let toggle = el(&STYLES, "toggle").tag("button").id(toggle_id);
+                    (
+                        Toggle {
+                            pressable,
+                            toggle: head(toggle),
+                        }
+                        .into_any_element(),
+                        true,
+                    )
+                }))))
             }
             false => row.child(head(el(&STYLES, "toggle"))),
         };
@@ -428,22 +430,21 @@ impl IntoEl for Tool {
         let (controlled, on) = (self.open, self.on_open_change);
         let running = state == ToolState::Running;
         // The disclosure is drawn round the row and its fold, which read it; the element selectors see is `.tool`.
-        tool.on(div().id((id.clone(), "tool")))
-            .finish(move |host| {
-                Disclosure::new(id)
-                    .open(open)
-                    .busy(running)
-                    .on_open_change(move |next, window, cx| {
-                        if controlled.is_none() {
-                            own.update(cx, |own, _| *own = next);
-                        }
-                        if let Some(on) = &on {
-                            on(next, window, cx);
-                        }
-                    })
-                    .child(host)
-                    .into_any_element()
-            })
+        tool.on(div().id((id.clone(), "tool"))).finish(move |host| {
+            Disclosure::new(id)
+                .open(open)
+                .busy(running)
+                .on_open_change(move |next, window, cx| {
+                    if controlled.is_none() {
+                        own.update(cx, |own, _| *own = next);
+                    }
+                    if let Some(on) = &on {
+                        on(next, window, cx);
+                    }
+                })
+                .child(host)
+                .into_any_element()
+        })
     }
 }
 

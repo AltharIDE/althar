@@ -10,12 +10,12 @@ use althar_kit::{
     css::{El, Module, el},
     dom::Rhythm,
     forced::{self, Kind},
-    observe::ObservePart as _,
     foundations::{
         Icon, IconName,
         picture::Picture,
         vocabulary::{AttachmentKind, Delivery},
     },
+    observe::ObservePart as _,
     primitives::{LinkButton, Pressable, Spinner, SpinnerSize},
 };
 use althar_kit_reads::{
@@ -233,12 +233,10 @@ impl IntoEl for You {
             you = you.child(body);
         }
 
-        let mut at = el(&STYLES, "at")
-            .tag("span")
-            .when(queued, |at| {
-                at.on(div().id((id.clone(), "at")))
-                    .finish(|at| at.part("at").into_any_element())
-            });
+        let mut at = el(&STYLES, "at").tag("span").when(queued, |at| {
+            at.on(div().id((id.clone(), "at")))
+                .finish(|at| at.part("at").into_any_element())
+        });
         if let (Some(on_undo), Delivery::Delivered) = (self.on_undo, self.delivery) {
             let undo: ElementId = (id.clone(), "undo").into();
             at = at.child(el(&STYLES, "undo").style("display", "inline-flex").styling(
@@ -312,7 +310,12 @@ struct Chip {
 impl RenderOnce for Chip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = words().kit.thread.you;
-        let Chip { id, a, set, on_open } = self;
+        let Chip {
+            id,
+            a,
+            set,
+            on_open,
+        } = self;
         match a.kind {
             AttachmentKind::Image => {
                 let shell = thread_shell();

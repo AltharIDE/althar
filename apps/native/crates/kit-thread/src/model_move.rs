@@ -208,7 +208,9 @@ mod tests {
 
     /// Reads `iso` as now, in UTC, for as long as the guard it gives back is held.
     fn now_is(iso: &str) -> std::sync::MutexGuard<'static, ()> {
-        let turn = CLOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let turn = CLOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         clock::fix(iso.parse().unwrap(), clock::zone());
         turn
     }

@@ -80,10 +80,7 @@ impl IntoEl for Thread {
             .tag("section")
             .attr("data-arrivals", "")
             .attr("data-thread-column", "")
-            .on(div()
-                .id(self.id)
-                .role(Role::Region)
-                .aria_label(self.label))
+            .on(div().id(self.id).role(Role::Region).aria_label(self.label))
             .observed()
             .refine(&self.style)
             // `aria-busy` on a region isn't a state a screen reader gets from the web's; it stays an attribute here.
@@ -135,8 +132,8 @@ impl Styled for ThreadMeasure {
 
 impl RenderOnce for ThreadMeasure {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut measure = el(&STYLES, if self.wide { "measure wide" } else { "measure" })
-            .refine(&self.style);
+        let mut measure =
+            el(&STYLES, if self.wide { "measure wide" } else { "measure" }).refine(&self.style);
         for child in self.children {
             measure = measure.element(child);
         }

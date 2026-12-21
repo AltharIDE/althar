@@ -476,9 +476,11 @@ mod window_tests {
 
         use althar_kit_reads::shell::{ThreadShell, ThreadShellProvider};
 
+        type Opened = Rc<RefCell<Vec<(String, Vec<String>)>>>;
+
         use super::WorkShots;
 
-        let opened: Rc<RefCell<Vec<(String, Vec<String>)>>> = Rc::default();
+        let opened: Opened = Rc::default();
         let mut app = app();
         let cx = open(&mut app, {
             let opened = opened.clone();
@@ -539,8 +541,7 @@ mod window_tests {
                 open_image: Some(Rc::new(|_, _, _, _| {})),
                 ..Default::default()
             };
-            ThreadShellProvider::new(shell, WorkShots::new("shots", vec![gone]))
-                .into_any_element()
+            ThreadShellProvider::new(shell, WorkShots::new("shots", vec![gone])).into_any_element()
         });
         assert!(names(Role::Button, cx).is_empty());
 

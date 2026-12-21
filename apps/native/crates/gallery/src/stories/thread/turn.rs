@@ -51,5 +51,10 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
 }
 
 pub fn prose_part(props: &Props, window: &mut Window, cx: &mut App) -> El {
-    fill_parts(prose(props.bool("dim")), props.nodes("children"), window, cx)
+    fill_parts(
+        prose(props.bool("dim")),
+        props.nodes("children"),
+        window,
+        cx,
+    )
 }

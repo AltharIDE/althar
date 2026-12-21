@@ -9,7 +9,7 @@ use althar_kit_thread::{
     part::IntoEl as _,
     shots::{Shot, Shots},
 };
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement as _, Window, div};
+use gpui_kit::{App, IntoElement, Window, div};
 
 use crate::tree::{Props, Registry};
 

@@ -10,7 +10,7 @@ use althar_kit_thread::{
     part::IntoEl as _,
     step_graph::{StepGraph, StepGraphLane, StepGraphRound, StepGraphStep},
 };
-use gpui_kit::{App, IntoElement, ParentElement as _, SharedString, Window, div};
+use gpui_kit::{App, IntoElement, SharedString, Window, div};
 
 use crate::tree::{Props, Registry};
 

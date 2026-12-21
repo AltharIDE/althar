@@ -165,11 +165,7 @@ impl IntoEl for StepRow {
         if let Some(more) = self.more {
             row = row.element(more);
         }
-        row = row.child(
-            el(&STYLES, "line")
-                .tag("span")
-                .attr("aria-hidden", "true"),
-        );
+        row = row.child(el(&STYLES, "line").tag("span").attr("aria-hidden", "true"));
         // Its thread opens where the host can open one: the shell this is made in.
         if let (Some(thread), Some(open)) = (self.thread, thread_shell().open_step.clone()) {
             let label: SharedString = t.open_thread(&self.label).into();

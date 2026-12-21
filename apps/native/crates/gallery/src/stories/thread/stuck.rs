@@ -56,7 +56,8 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
                 }
             }),
             on_browse: on_browse.map(|on| {
-                Rc::new(move |_, _: &mut Window, _: &mut App| on.call(())) as Rc<dyn Fn(_, &mut Window, &mut App)>
+                Rc::new(move |_, _: &mut Window, _: &mut App| on.call(()))
+                    as Rc<dyn Fn(_, &mut Window, &mut App)>
             }),
             count: hand_on.get::<f64>("count"),
         });

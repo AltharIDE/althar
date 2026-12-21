@@ -36,7 +36,10 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(most) = props.str("most") {
         worked = worked.most(most.to_owned());
     }
-    if props.raw("children").is_some_and(|children| !matches!(children, crate::data::Value::Null)) {
+    if props
+        .raw("children")
+        .is_some_and(|children| !matches!(children, crate::data::Value::Null))
+    {
         worked = worked.held(held(props.nodes("children"), window, cx));
     }
     worked.into_el(window, cx)
@@ -53,8 +56,13 @@ pub fn edited_router(props: &Props, window: &mut Window, cx: &mut App) -> El {
     use althar_kit_reads::shell::thread_shell;
     use althar_kit_thread::tool::Tool;
 
-    let mut tool = Tool::new(props.id(), ToolKind::Edit, "Edited", "src/refunds/router.ts")
-        .meta_element(Delta::new().added(14).removed(3), "+14 −3");
+    let mut tool = Tool::new(
+        props.id(),
+        ToolKind::Edit,
+        "Edited",
+        "src/refunds/router.ts",
+    )
+    .meta_element(Delta::new().added(14).removed(3), "+14 −3");
     if thread_shell().open_doc.is_some() {
         tool = tool.on_open_target(|_, _| {});
     }

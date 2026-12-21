@@ -148,10 +148,7 @@ mod window_tests {
         let wrapped: Vec<&String> = lines.iter().filter(|line| line.contains("xxxx")).collect();
         assert!(wrapped.len() > 1, "the long line wraps: {wrapped:?}");
         assert!(wrapped.iter().all(|line| !line.contains(&long)));
-        let seen: usize = wrapped
-            .iter()
-            .map(|line| line.matches('x').count())
-            .sum();
+        let seen: usize = wrapped.iter().map(|line| line.matches('x').count()).sum();
         assert_eq!(seen, 200, "nothing of it is lost");
     }
 }

@@ -372,6 +372,8 @@ mod window_tests {
     use super::{Evidence, EvidencePiece};
     use crate::flow_test::{app, named, names, open, press, says, texts};
 
+    type Opened = Rc<RefCell<Vec<(String, Vec<String>)>>>;
+
     fn shot(id: &str, caption: &str, name: &str) -> EvidencePiece {
         EvidencePiece::Picture {
             id: id.to_owned().into(),
@@ -400,7 +402,7 @@ mod window_tests {
 
     #[test]
     fn it_opens_its_screenshots_in_the_lightbox_as_one_set_by_their_captions() {
-        let opened: Rc<RefCell<Vec<(String, Vec<String>)>>> = Rc::default();
+        let opened: Opened = Rc::default();
         let mut app = app();
         let cx = open(&mut app, {
             let opened = opened.clone();
@@ -409,11 +411,18 @@ mod window_tests {
                 let shell = ThreadShell {
                     open_image: Some(Rc::new(move |image, set, _, _| {
                         opened.borrow_mut().push((
-                            image.label.map(|label| label.to_string()).unwrap_or_default(),
+                            image
+                                .label
+                                .map(|label| label.to_string())
+                                .unwrap_or_default(),
                             set.unwrap_or_default()
                                 .iter()
                                 .map(|image| {
-                                    image.label.clone().map(|label| label.to_string()).unwrap_or_default()
+                                    image
+                                        .label
+                                        .clone()
+                                        .map(|label| label.to_string())
+                                        .unwrap_or_default()
                                 })
                                 .collect(),
                         ));

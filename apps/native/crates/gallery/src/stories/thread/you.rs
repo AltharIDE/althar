@@ -20,10 +20,19 @@ pub fn register(registry: &mut Registry) {
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let mut you = You::new(props.id())
-        .delivery(props.get::<Delivery>("delivery").unwrap_or(Delivery::Delivered))
-        .attach(props.get::<Vec<MessageAttachment>>("attach").unwrap_or_default());
+        .delivery(
+            props
+                .get::<Delivery>("delivery")
+                .unwrap_or(Delivery::Delivered),
+        )
+        .attach(
+            props
+                .get::<Vec<MessageAttachment>>("attach")
+                .unwrap_or_default(),
+        );
     let said = props.nodes("children");
-    let empty = said.is_empty() || (said.len() == 1 && said[0].text().is_some_and(|text| text.is_empty()));
+    let empty =
+        said.is_empty() || (said.len() == 1 && said[0].text().is_some_and(|text| text.is_empty()));
     if !empty {
         let said = pieces(said, window, cx);
         you = you.said_with(move |p| put(p, said));

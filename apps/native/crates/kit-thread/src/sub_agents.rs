@@ -300,7 +300,10 @@ mod window_tests {
         };
         let db = row("db", cx);
         press(Role::Button, &db, cx);
-        assert_eq!(last.borrow().last().cloned().flatten().as_deref(), Some("db"));
+        assert_eq!(
+            last.borrow().last().cloned().flatten().as_deref(),
+            Some("db")
+        );
         assert!(says("Calls of db", cx));
         let ui = row("ui", cx);
         press(Role::Button, &ui, cx);

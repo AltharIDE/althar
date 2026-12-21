@@ -1098,7 +1098,10 @@ mod window_tests {
         assert!(named(Role::Button, "Ask in an aside", cx).is_none());
         assert!(texts(cx).iter().any(|line| line == "Q"));
         press(Role::Button, "Quote", cx);
-        assert_eq!(*quoted.borrow(), vec!["It retries in two places.".to_owned()]);
+        assert_eq!(
+            *quoted.borrow(),
+            vec!["It retries in two places.".to_owned()]
+        );
     }
 
     #[test]
@@ -1116,11 +1119,15 @@ mod window_tests {
         });
         assert!(named(Role::Button, "Quote", cx).is_none());
         press(Role::Button, "Ask in an aside", cx);
-        assert_eq!(*asked.borrow(), vec!["It retries in two places.".to_owned()]);
+        assert_eq!(
+            *asked.borrow(),
+            vec!["It retries in two places.".to_owned()]
+        );
 
         let mut app = crate::flow_test::app();
         let cx = open(&mut app, |_, _| {
-            SelectedWords::new("sheet", (200., 100.), "It retries in two places.").into_any_element()
+            SelectedWords::new("sheet", (200., 100.), "It retries in two places.")
+                .into_any_element()
         });
         assert!(names(Role::Button, cx).is_empty());
     }

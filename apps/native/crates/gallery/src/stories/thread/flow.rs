@@ -12,55 +12,207 @@ pub type MakePart = fn(&Props, &mut Window, &mut App) -> El;
 /// The parts of the flow, by module and export: what a thread, a turn or a group holds as an element of its own tree,
 /// so its spacing reads each part's class and rhythm.
 const PARTS: &[(&str, &str, MakePart)] = &[
-    ("src/thread/Thread/Thread.tsx", "Thread", super::thread::part),
+    (
+        "src/thread/Thread/Thread.tsx",
+        "Thread",
+        super::thread::part,
+    ),
     ("src/thread/Turn/Turn.tsx", "Turn", super::turn::part),
     ("src/thread/Turn/Turn.tsx", "Prose", super::turn::prose_part),
     ("src/thread/Tool/Tool.tsx", "Tool", super::tool::part),
     ("src/thread/Tool/Tool.tsx", "ToolGroup", super::tool::group),
-    ("src/thread/Arrived/Arrived.tsx", "Arrived", super::arrived::part),
-    ("src/thread/AltharLine/AltharLine.tsx", "AltharLine", super::althar_line::part),
-    ("src/thread/ModelMove/ModelMove.tsx", "ModelMove", super::model_move::part),
-    ("src/thread/Relayed/Relayed.tsx", "Relayed", super::relayed::part),
-    ("src/thread/SystemLine/SystemLine.tsx", "SystemLine", super::system_line::part),
-    ("src/thread/ClearChat/ClearedLine.tsx", "ClearedLine", super::clear_chat::part),
+    (
+        "src/thread/Arrived/Arrived.tsx",
+        "Arrived",
+        super::arrived::part,
+    ),
+    (
+        "src/thread/AltharLine/AltharLine.tsx",
+        "AltharLine",
+        super::althar_line::part,
+    ),
+    (
+        "src/thread/ModelMove/ModelMove.tsx",
+        "ModelMove",
+        super::model_move::part,
+    ),
+    (
+        "src/thread/Relayed/Relayed.tsx",
+        "Relayed",
+        super::relayed::part,
+    ),
+    (
+        "src/thread/SystemLine/SystemLine.tsx",
+        "SystemLine",
+        super::system_line::part,
+    ),
+    (
+        "src/thread/ClearChat/ClearedLine.tsx",
+        "ClearedLine",
+        super::clear_chat::part,
+    ),
     ("src/thread/You/You.tsx", "You", super::you::part),
     ("src/thread/Stuck/Stuck.tsx", "Stuck", super::stuck::part),
-    ("src/thread/StepGraph/StepGraph.tsx", "StepGraph", super::step_graph::part),
-    ("src/thread/ComputerUse/ComputerUse.tsx", "ComputerUse", super::computer_use::part),
+    (
+        "src/thread/StepGraph/StepGraph.tsx",
+        "StepGraph",
+        super::step_graph::part,
+    ),
+    (
+        "src/thread/ComputerUse/ComputerUse.tsx",
+        "ComputerUse",
+        super::computer_use::part,
+    ),
     ("src/thread/Step/Step.tsx", "Step", super::step::part),
-    ("src/thread/WorkedFor/WorkedFor.tsx", "WorkedFor", super::worked_for::part),
-    ("src/thread/WorkedFor/WorkedFor.tsx", "WorkNow", super::worked_for::now_part),
-    ("src/thread/Reasoning/Reasoning.tsx", "Reasoning", super::reasoning::part),
-    ("src/thread/Reasoning/Reasoning.tsx", "Thinking", super::reasoning::thinking_part),
-    ("src/thread/Terminal/Terminal.tsx", "Terminal", super::terminal::part),
-    ("src/thread/Snippet/Snippet.tsx", "Snippet", super::snippet::part),
+    (
+        "src/thread/WorkedFor/WorkedFor.tsx",
+        "WorkedFor",
+        super::worked_for::part,
+    ),
+    (
+        "src/thread/WorkedFor/WorkedFor.tsx",
+        "WorkNow",
+        super::worked_for::now_part,
+    ),
+    (
+        "src/thread/Reasoning/Reasoning.tsx",
+        "Reasoning",
+        super::reasoning::part,
+    ),
+    (
+        "src/thread/Reasoning/Reasoning.tsx",
+        "Thinking",
+        super::reasoning::thinking_part,
+    ),
+    (
+        "src/thread/Terminal/Terminal.tsx",
+        "Terminal",
+        super::terminal::part,
+    ),
+    (
+        "src/thread/Snippet/Snippet.tsx",
+        "Snippet",
+        super::snippet::part,
+    ),
     ("src/thread/Plan/Plan.tsx", "Plan", super::plan::part),
-    ("src/thread/McpAct/McpAct.tsx", "McpAct", super::mcp_act::part),
-    ("src/thread/FailedLogs/FailedLogs.tsx", "FailedLogs", super::failed_logs::part),
+    (
+        "src/thread/McpAct/McpAct.tsx",
+        "McpAct",
+        super::mcp_act::part,
+    ),
+    (
+        "src/thread/FailedLogs/FailedLogs.tsx",
+        "FailedLogs",
+        super::failed_logs::part,
+    ),
     ("src/thread/Round/Round.tsx", "Round", super::round::part),
-    ("src/thread/CodeBlock/CodeBlock.tsx", "CodeBlock", super::code_block::part),
-    ("src/thread/WorkLine/WorkLine.tsx", "WorkLine", super::work_line::part),
-    ("src/thread/WorkLine/WorkLine.tsx", "WorkSaid", super::work_line::said_part),
-    ("src/thread/WorkLine/WorkLine.tsx", "WorkNote", super::work_line::note_part),
-    ("src/thread/WorkLine/WorkLine.tsx", "WorkShots", super::work_line::shots_part),
-    ("src/thread/WorkStep/WorkStep.tsx", "WorkStep", super::work_step::part),
-    ("src/thread/SubAgents/SubAgents.tsx", "SubAgents", super::sub_agents::part),
-    ("src/thread/RateLimit/RateLimit.tsx", "RateLimit", super::rate_limit::part),
+    (
+        "src/thread/CodeBlock/CodeBlock.tsx",
+        "CodeBlock",
+        super::code_block::part,
+    ),
+    (
+        "src/thread/WorkLine/WorkLine.tsx",
+        "WorkLine",
+        super::work_line::part,
+    ),
+    (
+        "src/thread/WorkLine/WorkLine.tsx",
+        "WorkSaid",
+        super::work_line::said_part,
+    ),
+    (
+        "src/thread/WorkLine/WorkLine.tsx",
+        "WorkNote",
+        super::work_line::note_part,
+    ),
+    (
+        "src/thread/WorkLine/WorkLine.tsx",
+        "WorkShots",
+        super::work_line::shots_part,
+    ),
+    (
+        "src/thread/WorkStep/WorkStep.tsx",
+        "WorkStep",
+        super::work_step::part,
+    ),
+    (
+        "src/thread/SubAgents/SubAgents.tsx",
+        "SubAgents",
+        super::sub_agents::part,
+    ),
+    (
+        "src/thread/RateLimit/RateLimit.tsx",
+        "RateLimit",
+        super::rate_limit::part,
+    ),
     ("src/thread/Shots/Shots.tsx", "Shots", super::shots::part),
-    ("src/thread/Evidence/Evidence.tsx", "Evidence", super::evidence::part),
-    ("src/thread/Inline/Inline.tsx", "FileRef", super::inline::file_ref),
+    (
+        "src/thread/Evidence/Evidence.tsx",
+        "Evidence",
+        super::evidence::part,
+    ),
+    (
+        "src/thread/Inline/Inline.tsx",
+        "FileRef",
+        super::inline::file_ref,
+    ),
     ("src/thread/Inline/Inline.tsx", "Cite", super::inline::cite),
-    ("src/thread/Furniture/Furniture.tsx", "ThreadDivider", super::furniture::divider),
-    ("src/thread/Furniture/Furniture.tsx", "Interrupted", super::furniture::interrupted),
-    ("src/thread/Furniture/Furniture.tsx", "Restarted", super::furniture::restarted),
-    ("src/thread/Furniture/Furniture.tsx", "LimitMoved", super::furniture::limit_moved),
-    ("src/thread/Furniture/Furniture.tsx", "ThreadEmpty", super::furniture::empty),
-    ("src/thread/Furniture/Furniture.tsx", "ModelSwap", super::furniture::swap),
-    ("src/thread/Furniture/Furniture.tsx", "LeadLine", super::furniture::lead),
-    ("src/thread/StartedTask/StartedTask.tsx", "StartedTask", super::started_task::part),
-    ("src/thread/Graph/Graph.tsx", "GraphChanged", super::graph::changed),
-    ("src/thread/Graph/Graph.tsx", "GraphProposal", super::graph::proposal),
-    ("src/thread/Graph/Graph.tsx", "GraphStrip", super::graph::strip),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "ThreadDivider",
+        super::furniture::divider,
+    ),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "Interrupted",
+        super::furniture::interrupted,
+    ),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "Restarted",
+        super::furniture::restarted,
+    ),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "LimitMoved",
+        super::furniture::limit_moved,
+    ),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "ThreadEmpty",
+        super::furniture::empty,
+    ),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "ModelSwap",
+        super::furniture::swap,
+    ),
+    (
+        "src/thread/Furniture/Furniture.tsx",
+        "LeadLine",
+        super::furniture::lead,
+    ),
+    (
+        "src/thread/StartedTask/StartedTask.tsx",
+        "StartedTask",
+        super::started_task::part,
+    ),
+    (
+        "src/thread/Graph/Graph.tsx",
+        "GraphChanged",
+        super::graph::changed,
+    ),
+    (
+        "src/thread/Graph/Graph.tsx",
+        "GraphProposal",
+        super::graph::proposal,
+    ),
+    (
+        "src/thread/Graph/Graph.tsx",
+        "GraphStrip",
+        super::graph::strip,
+    ),
 ];
 
 /// A story's own components that are parts of the flow and can't be read from their first render, by file and name.
@@ -129,7 +281,11 @@ static CODE: althar_kit::css::Module =
 /// breaks through it and reads as one; `None` for any other node.
 fn code_span(node: &Node) -> Option<El> {
     if node.is("src/primitives/Code/Code.tsx", "Code") {
-        return Some(althar_kit::css::el(&CODE, "code").tag("code").text(says(node)));
+        return Some(
+            althar_kit::css::el(&CODE, "code")
+                .tag("code")
+                .text(says(node)),
+        );
     }
     // A bare `<code>` among words: a span too, in whatever its part's module says of `code`.
     let element = node.element()?;
@@ -218,7 +374,9 @@ pub fn says(node: &Node) -> gpui_kit::SharedString {
         match value {
             crate::data::Value::String(text) => into.push(text.to_string()),
             crate::data::Value::Number(number) => into.push(format!("{number}")),
-            crate::data::Value::Array(values) => values.iter().for_each(|value| gather(value, into)),
+            crate::data::Value::Array(values) => {
+                values.iter().for_each(|value| gather(value, into))
+            }
             // A change's size says its lines added and removed.
             crate::data::Value::Element(element) if &*element.name == "Delta" => {
                 let count = |key: &str| match element.props.get(key) {

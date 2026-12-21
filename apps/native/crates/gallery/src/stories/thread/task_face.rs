@@ -33,7 +33,8 @@ pub fn register(registry: &mut Registry) {
                     shell.open_doc = Some(Rc::new(move |_, _, _| open.call(())));
                 }
                 if let Some(open) = value.handler("openStep") {
-                    shell.open_step = Some(Rc::new(move |step, _, _| open.call(step.id.to_string())));
+                    shell.open_step =
+                        Some(Rc::new(move |step, _, _| open.call(step.id.to_string())));
                 }
             }
             ThreadShellProvider::new(shell, div().children(props.children())).into_any_element()
