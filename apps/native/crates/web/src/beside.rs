@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::addresses::{FrameKind, Refusal, SignInService, refusal_of, sign_in_of, typed_address};
 use crate::agent::{Agent, Answer};
 use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageViewport, read_request};
 use crate::cookies::{Owner, OwnerKind, owner_of_str, partition_of};
@@ -47,7 +48,72 @@ struct Standing {
     failed: Option<String>,
     /// The dialog the page shows: its kind and words.
     dialog: Option<(String, String)>,
+    back: bool,
+    forward: bool,
+    /// The size it is laid out at, and how much smaller than that the window draws it.
+    viewport: Viewport,
+    scale: f64,
+    /// What it is emulated as now (`emulate`), so the same isn't asked twice.
+    emulating: Option<String>,
+    mobile: bool,
+    line: Option<Line>,
+    /// What a download refused was of, where it has a web address the person's browser can fetch.
+    download: Option<String>,
 }
+
+/// The one quiet line under the page's bar, where something was refused, sent out, asked for or went wrong
+/// (page.ts's `PageLine`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Line {
+    /// An address that isn't a web page: the page stays where it was.
+    Refused(Refusal),
+    /// A sign-in to one of Althar's services, opened in the person's browser instead.
+    SignIn(SignInService),
+    /// A permission the page asked for, which pages here never get.
+    Asked { asked: String, host: String },
+    /// A download, never kept here: offered to the person's browser where it has a web address.
+    Download { name: String, offered: bool },
+    /// The address didn't answer.
+    Failed { host: String },
+    /// The page's process stopped.
+    Gone,
+}
+
+/// A page beside a conversation as the window sees it (page.ts's `PageState`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageState {
+    /// What it shows now; empty before anything loaded.
+    pub address: String,
+    pub title: String,
+    pub loading: bool,
+    pub back: bool,
+    pub forward: bool,
+    pub viewport: Viewport,
+    pub line: Option<Line>,
+    /// The lead (or the coordinator, beside its conversation) is acting on it now.
+    pub working: bool,
+}
+
+/// Where the person sends a page from its bar (page.ts's `PageMove`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageMove {
+    Back,
+    Forward,
+    Reload,
+    Stop,
+}
+
+/// The host and port an address answers at; empty where it has none (pages.ts's `hostOf`).
+pub fn host_of(address: &str) -> String {
+    let Some((_, rest)) = address.split_once("://") else {
+        return String::new();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority.rsplit('@').next().unwrap_or("").to_owned()
+}
+
+/// The address a page with nothing loaded yet stands at.
+const BLANK: &str = "about:blank";
 
 struct Held {
     page: PageId,
@@ -60,6 +126,8 @@ struct Held {
     hidden_since: Instant,
     /// Calls under way on it: a page an agent is at work on stays awake.
     calls: usize,
+    /// Those of them that act on it, as the window says who is at work.
+    acting: usize,
 }
 
 /// Where a page that went to sleep was, to open there again.
@@ -111,6 +179,11 @@ impl Beside {
         }
     }
 
+    /// The web content its pages open in.
+    pub fn web(&self) -> Web {
+        self.web.clone()
+    }
+
     /// Who is told as a page opens (`Some`) or goes (`None`) for an owner's id.
     pub fn on_change(&self, told: Told) {
         *locked(&self.told) = Some(told);
@@ -140,8 +213,8 @@ impl Beside {
         let _ = tell.send(PageEvent::Said(FromHelper::Address {
             page: held.page,
             url: standing.url.clone(),
-            can_back: false,
-            can_forward: false,
+            can_back: standing.back,
+            can_forward: standing.forward,
             loading: standing.loading,
         }));
         let _ = tell.send(PageEvent::Said(FromHelper::Title {
@@ -221,7 +294,15 @@ impl Beside {
         if let Some(page) = hidden {
             self.web.send(ToHelper::Shown { page, shown: true });
         }
+        // The window says who is at work on the page while a call acts on it.
+        let acts = !matches!(call, PageCall::State | PageCall::Logs { .. });
+        if acts {
+            self.working(&owner.id, 1);
+        }
         let done = self.run_awake(owner, call);
+        if acts {
+            self.working(&owner.id, -1);
+        }
         let still_hidden = locked(&self.pages).get_mut(&owner.id).and_then(|held| {
             held.calls = held.calls.saturating_sub(1);
             (!held.shown && held.calls == 0).then_some(held.page)
@@ -376,7 +457,7 @@ impl Beside {
                 }
                 self.loaded(page, &standing, Some(before))
             }
-            (PageCall::Viewport { viewport }, Some((page, _, _))) => {
+            (PageCall::Viewport { viewport }, Some((page, standing, _))) => {
                 let viewport = match viewport {
                     PageViewport::Fit => Viewport::Fit,
                     PageViewport::Desktop => Viewport::Desktop,
@@ -384,7 +465,10 @@ impl Beside {
                     PageViewport::Tablet => Viewport::Tablet,
                     PageViewport::Phone => Viewport::Phone,
                 };
-                self.emulate(page, device_of(viewport))
+                locked(&standing).viewport = viewport;
+                let done = self.emulate(page, &standing);
+                self.changed(&owner.id);
+                done
             }
             (PageCall::Logs { since, kind }, Some((_, _, logs))) => {
                 let which = match kind {
@@ -403,18 +487,38 @@ impl Beside {
         }
     }
 
-    /// Draws the page as a device draws it, as pages.ts's `emulate` does: its size, a mobile browser's touch and user
-    /// agent for a phone or a tablet, while the view beside the conversation keeps its own size; or as the view is
-    /// (`fit`), the emulation cleared.
-    fn emulate(
-        &self,
-        page: PageId,
-        device: Option<crate::devices::Device>,
-    ) -> Result<Answer, String> {
+    /// Lays the page out at its viewport's size and draws it at its scale, as pages.ts's `emulate` does: a device's
+    /// size, with a mobile browser's touch and user agent for a phone or a tablet, drawn `scale` smaller where the
+    /// window's place for it is smaller than the device; or as the view is (`fit`), the emulation cleared.
+    fn emulate(&self, page: PageId, standing: &Arc<Mutex<Standing>>) -> Result<Answer, String> {
+        let (viewport, scale, was_mobile, emulating) = {
+            let standing = locked(standing);
+            (
+                standing.viewport,
+                standing.scale,
+                standing.mobile,
+                standing.emulating.clone(),
+            )
+        };
+        let device = device_of(viewport);
+        let key = device.map(|_| format!("{}:{scale:.4}", viewport.as_str()));
+        let said = |device: Option<crate::devices::Device>| match device {
+            None => "The page fits the view again.".to_owned(),
+            Some(device) => format!("The page is {} by {} now.", device.width, device.height),
+        };
+        if key == emulating && (device.is_some() || !was_mobile) {
+            return Self::said(said(device));
+        }
         let devtools = self.web.devtools(page).ok_or("the page closed")?;
         let within = Duration::from_secs(10);
         let version = devtools.call("Browser.getVersion", json!({}), within)?;
         let agent = browser_agent(version["userAgent"].as_str().unwrap_or(""));
+        let mobile = device.is_some_and(|device| device.mobile);
+        {
+            let mut standing = locked(standing);
+            standing.emulating = key;
+            standing.mobile = mobile;
+        }
         let Some(device) = device else {
             devtools.call("Emulation.clearDeviceMetricsOverride", json!({}), within)?;
             devtools.call(
@@ -432,13 +536,19 @@ impl Beside {
                 json!({ "userAgent": agent }),
                 within,
             )?;
-            return Self::said("The page fits the view again.".into());
+            if was_mobile {
+                self.web.send(ToHelper::Move {
+                    page,
+                    to: "reload".into(),
+                });
+            }
+            return Self::said(said(None));
         };
         devtools.call(
             "Emulation.setDeviceMetricsOverride",
             json!({
                 "width": device.width, "height": device.height, "deviceScaleFactor": 0, "mobile": device.mobile,
-                "screenWidth": device.width, "screenHeight": device.height,
+                "scale": scale, "screenWidth": device.width, "screenHeight": device.height,
             }),
             within,
         )?;
@@ -467,17 +577,223 @@ impl Beside {
             json!({ "userAgent": user_agent }),
             within,
         )?;
-        Self::said(format!(
-            "The page is {} by {} now.",
-            device.width, device.height
-        ))
+        // A site reads the agent as it serves the page: a change between a phone's and a computer's is seen from the
+        // next load.
+        if device.mobile != was_mobile {
+            self.web.send(ToHelper::Move {
+                page,
+                to: "reload".into(),
+            });
+        }
+        Self::said(said(Some(device)))
+    }
+
+    /// Tells an owner's watchers that what is said of its page changed.
+    fn changed(&self, owner: &str) {
+        let watchers = locked(&self.pages)
+            .get(owner)
+            .map(|held| held.watchers.clone());
+        if let Some(watchers) = watchers {
+            locked(&watchers).retain(|watcher| watcher.send(PageEvent::Changed).is_ok());
+        }
+    }
+
+    /// A call that acts on the page starts (`1`) or ends (`-1`): the window says who is at work on it meanwhile.
+    fn working(&self, owner: &str, by: i32) {
+        let told = locked(&self.pages).get_mut(owner).is_some_and(|held| {
+            let was = held.acting > 0;
+            held.acting = if by > 0 {
+                held.acting + 1
+            } else {
+                held.acting.saturating_sub(1)
+            };
+            was != (held.acting > 0)
+        });
+        if told {
+            self.changed(owner);
+        }
+    }
+
+    fn held(&self, owner: &str) -> Option<(PageId, Arc<Mutex<Standing>>)> {
+        locked(&self.pages)
+            .get(owner)
+            .map(|held| (held.page, held.standing.clone()))
+    }
+
+    fn say(&self, owner: &str, line: Option<Line>) {
+        if let Some((_, standing)) = self.held(owner) {
+            locked(&standing).line = line;
+            self.changed(owner);
+        }
+    }
+
+    /// How an owner's page stands, as its bar shows it; `None` where none is open.
+    pub fn state(&self, owner: &str) -> Option<PageState> {
+        let pages = locked(&self.pages);
+        let held = pages.get(owner)?;
+        let standing = locked(&held.standing);
+        Some(PageState {
+            address: if standing.url == BLANK {
+                String::new()
+            } else {
+                standing.url.clone()
+            },
+            title: standing.title.clone(),
+            loading: standing.loading,
+            back: standing.back,
+            forward: standing.forward,
+            viewport: standing.viewport,
+            line: standing.line.clone(),
+            working: held.acting > 0,
+        })
+    }
+
+    /// Opens what the person typed, or a link they pressed, beside an owner's conversation (pages.ts's `open`): the
+    /// owner's page goes there, opened first where it has none, or its line says why not. `false` for no owner.
+    pub fn person_open(&self, owner: &str, address: &str) -> Result<bool, String> {
+        let Some(named) = owner_of_str(owner) else {
+            return Ok(false);
+        };
+        let typed = typed_address(address);
+        let verdict = typed
+            .as_deref()
+            .map(|typed| (refusal_of(typed, FrameKind::Top), sign_in_of(typed)));
+        let goes = match (&typed, verdict) {
+            (Some(typed), Some((None, None))) => Some(typed.clone()),
+            _ => None,
+        };
+        let held = match self.held(owner) {
+            Some(held) => held,
+            None => self.open(&named, goes.as_deref().unwrap_or(BLANK))?,
+        };
+        match (typed, verdict) {
+            (None, _) | (_, None) => self.say(owner, Some(Line::Refused(Refusal::Address))),
+            (_, Some((Some(refusal), _))) => self.say(owner, Some(Line::Refused(refusal))),
+            (Some(_), Some((None, Some(service)))) => self.say(owner, Some(Line::SignIn(service))),
+            (Some(typed), Some((None, None))) => {
+                locked(&held.1).line = None;
+                if locked(&held.1).url != typed {
+                    self.web.send(ToHelper::Navigate {
+                        page: held.0,
+                        url: typed,
+                    });
+                }
+                self.changed(owner);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The sign-in the person's browser opens instead, where what they typed is one.
+    pub fn sign_in(address: &str) -> Option<String> {
+        let typed = typed_address(address)?;
+        (refusal_of(&typed, FrameKind::Top).is_none() && sign_in_of(&typed).is_some())
+            .then_some(typed)
+    }
+
+    /// Sends an owner's page back, forward, to load again or to stop loading (pages.ts's `going`).
+    pub fn person_move(&self, owner: &str, to: PageMove) {
+        let Some((page, standing)) = self.held(owner) else {
+            return;
+        };
+        let to = match to {
+            PageMove::Back => "back",
+            PageMove::Forward => "forward",
+            PageMove::Reload => "reload",
+            PageMove::Stop => "stop",
+        };
+        self.web.send(ToHelper::Move {
+            page,
+            to: to.into(),
+        });
+        let cleared = {
+            let mut standing = locked(&standing);
+            let clears = matches!(standing.line, Some(Line::Failed { .. } | Line::Gone));
+            if clears {
+                standing.line = None;
+            }
+            clears
+        };
+        if cleared {
+            self.changed(owner);
+        }
+    }
+
+    /// Lays an owner's page out at a viewport's size (pages.ts's `viewport`), drawn `scale` smaller where its place in
+    /// the window is smaller than the device. Blocking: it asks the page's DevTools.
+    pub fn set_viewport(&self, owner: &str, viewport: Viewport, scale: f64) {
+        let Some((page, standing)) = self.held(owner) else {
+            return;
+        };
+        {
+            let mut standing = locked(&standing);
+            standing.viewport = viewport;
+            standing.scale = scale;
+        }
+        self.changed(owner);
+        let _ = self.emulate(page, &standing);
+    }
+
+    /// Takes the line under an owner's page's bar away.
+    pub fn dismiss(&self, owner: &str) {
+        self.say(owner, None);
+    }
+
+    /// The address the person's browser opens for an owner's page: the page's own, or, with a refused download, the
+    /// download's, which is then done with (pages.ts's `outside`).
+    pub fn outside(&self, owner: &str, download: bool) -> Option<String> {
+        let (_, standing) = self.held(owner)?;
+        let address = {
+            let mut standing = locked(&standing);
+            if download {
+                standing.line = None;
+                standing.download.take()
+            } else {
+                Some(standing.url.clone())
+            }
+        };
+        if download {
+            self.changed(owner);
+        }
+        address.filter(|address| refusal_of(address, FrameKind::Top).is_none())
+    }
+
+    /// Closes an owner's page at the person's word: it isn't kept asleep, and its watchers hear it gone.
+    pub fn close(&self, owner: &str) {
+        locked(&self.asleep).remove(owner);
+        let held = locked(&self.pages).remove(owner);
+        if let Some(held) = held {
+            self.web.close(held.page);
+            self.tell(owner, None);
+        }
+    }
+
+    /// Clears what an owner's pages kept (cookies, storage, cache) at the person's word, and loads its page again
+    /// (pages.ts's `clear`). Blocking: it asks the page's DevTools.
+    pub fn clear(&self, owner: &str) -> Result<(), String> {
+        let (page, _) = self.held(owner).ok_or("no page is open")?;
+        let devtools = self.web.devtools(page).ok_or("the page closed")?;
+        let within = Duration::from_secs(10);
+        devtools.call("Network.clearBrowserCookies", json!({}), within)?;
+        devtools.call("Network.clearBrowserCache", json!({}), within)?;
+        devtools.call(
+            "Storage.clearDataForOrigin",
+            json!({ "origin": "*", "storageTypes": "all" }),
+            within,
+        )?;
+        self.web.send(ToHelper::Move {
+            page,
+            to: "reload".into(),
+        });
+        Ok(())
     }
 
     /// Opens an owner's page, in its own profile, keeping what it says.
     fn open(&self, owner: &Owner, url: &str) -> Result<(PageId, Arc<Mutex<Standing>>), String> {
         let standing = Arc::new(Mutex::new(Standing {
             url: url.to_owned(),
-            loading: true,
+            loading: url != BLANK,
+            scale: 1.0,
             ..Standing::default()
         }));
         let watchers: Arc<Mutex<Vec<Sender<PageEvent>>>> = Arc::default();
@@ -510,7 +826,13 @@ impl Beside {
                     let (watchers, newest, logs) = &kept;
                     match &event {
                         PageEvent::Frame { .. } => *locked(newest) = Some(event.clone()),
-                        PageEvent::Said(FromHelper::Address { url, loading, .. }) => {
+                        PageEvent::Said(FromHelper::Address {
+                            url,
+                            loading,
+                            can_back,
+                            can_forward,
+                            ..
+                        }) => {
                             let mut standing = locked(&keep);
                             if !url.is_empty() {
                                 standing.url = url.clone();
@@ -521,7 +843,13 @@ impl Beside {
                             if *loading {
                                 standing.failed = None;
                             }
+                            // A new page clears what was said of the last.
+                            if *loading && !standing.loading {
+                                standing.line = None;
+                            }
                             standing.loading = *loading;
+                            standing.back = *can_back;
+                            standing.forward = *can_forward;
                         }
                         PageEvent::Said(FromHelper::Title { title, .. }) => {
                             locked(&keep).title = title.clone()
@@ -533,10 +861,19 @@ impl Beside {
                             locked(&keep).dialog = None
                         }
                         PageEvent::Said(FromHelper::Failed { words, url, .. }) => {
+                            locked(&keep).line = Some(Line::Failed { host: host_of(url) });
                             locked(&keep).failed = Some(format!("{url} didn’t load: {words}"));
                             locked(logs).add(LogKind::Network, "error", &format!("{url}: {words}"));
                         }
                         PageEvent::Said(FromHelper::Download { name, offered, .. }) => {
+                            {
+                                let mut standing = locked(&keep);
+                                standing.line = Some(Line::Download {
+                                    name: name.clone(),
+                                    offered: offered.is_some(),
+                                });
+                                standing.download = offered.clone();
+                            }
                             let to = if offered.is_some() {
                                 ", offered to the person's browser"
                             } else {
@@ -549,11 +886,33 @@ impl Beside {
                             );
                         }
                         PageEvent::Said(FromHelper::Refused { url, why, .. }) => {
+                            let refusal = [Refusal::File, Refusal::Scheme, Refusal::Address]
+                                .into_iter()
+                                .find(|refusal| refusal.as_str() == why);
+                            if let (Some(refusal), false) = (refusal, url == BLANK) {
+                                locked(&keep).line = Some(Line::Refused(refusal));
+                            }
                             locked(logs).add(
                                 LogKind::Network,
                                 "error",
                                 &format!("{url}: refused, {why}"),
                             );
+                        }
+                        PageEvent::Said(FromHelper::Outside { url, .. }) => {
+                            if let Some(service) = sign_in_of(url) {
+                                locked(&keep).line = Some(Line::SignIn(service));
+                            }
+                        }
+                        PageEvent::Said(FromHelper::Asked { what, .. }) => {
+                            let mut standing = locked(&keep);
+                            let host = host_of(&standing.url);
+                            standing.line = Some(Line::Asked {
+                                asked: what.clone(),
+                                host,
+                            });
+                        }
+                        PageEvent::Said(FromHelper::Crashed { .. }) => {
+                            locked(&keep).line = Some(Line::Gone)
                         }
                         PageEvent::Said(FromHelper::Closed { .. }) | PageEvent::Gone => {
                             let mut pages = locked(&pages);
@@ -575,9 +934,25 @@ impl Beside {
         if let Some(devtools) = self.web.devtools(page) {
             let logs = logs.clone();
             let events = devtools.events();
+            let (said, told) = (standing.clone(), watchers.clone());
             std::thread::spawn(move || {
                 for event in events {
                     match event["method"].as_str() {
+                        // A link to a file on this computer, which Chromium keeps a page from following: said under
+                        // the bar, as an address refused is (pages.ts's `console-message`).
+                        Some("Log.entryAdded") => {
+                            let entry = &event["params"]["entry"];
+                            let (level, text) = (
+                                entry["level"].as_str().unwrap_or(""),
+                                entry["text"].as_str().unwrap_or(""),
+                            );
+                            if crate::guards::blocked_file(level, text) {
+                                locked(&said).line = Some(Line::Refused(Refusal::File));
+                                locked(&told)
+                                    .retain(|watcher| watcher.send(PageEvent::Changed).is_ok());
+                            }
+                            locked(&logs).add(LogKind::Console, level, text);
+                        }
                         Some("Runtime.consoleAPICalled") => {
                             let level =
                                 event["params"]["type"].as_str().unwrap_or("log").to_owned();
@@ -611,6 +986,7 @@ impl Beside {
             std::thread::spawn(move || {
                 let _ = enable.call("Runtime.enable", json!({}), Duration::from_secs(10));
                 let _ = enable.call("Page.enable", json!({}), Duration::from_secs(10));
+                let _ = enable.call("Log.enable", json!({}), Duration::from_secs(10));
             });
         }
         locked(&self.pages).insert(
@@ -624,6 +1000,7 @@ impl Beside {
                 shown: false,
                 hidden_since: Instant::now(),
                 calls: 0,
+                acting: 0,
             },
         );
         locked(&self.asleep).remove(&owner.id);

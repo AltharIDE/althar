@@ -12,8 +12,15 @@
 //! - From pages.ts: the comment overlay's marks and pins, what an action set going (`aftermath`), network logs
 //!   beyond failed loads, refusals and downloads, and the worker previews and tunnels (`workerPreview*.ts`,
 //!   `workerTunnels.ts`, which go through the workspace's connection). Here: the agents' calls, yielding to the
-//!   person, dialogs, the viewport's emulation, console logs, sleep and wake, downloads refused and offered to the
-//!   person's browser, permissions refused, and each owner's profile on disk.
+//!   person, dialogs, the viewport's emulation (a device's size, drawn smaller to fit its place in the window),
+//!   console logs, sleep and wake, downloads refused and offered to the person's browser, permissions refused, each
+//!   owner's profile on disk, and what the person does from the page's bar ([`beside::Beside::state`] and the calls
+//!   beside it: an address typed, back, forward, again, stop, the viewport, the line under the bar, clearing what the
+//!   page kept, closing it).
+//! - From the window (`features/browser/PageView.tsx`): the bar is the kit's `PagePanel` (`althar-web-view`'s
+//!   `PagePane`); comments on the page, the run a page shows (stopped, run again, ask the lead), a tab of its own, and
+//!   the setting for how long cookies are kept aren't there yet, and a link in the conversation doesn't open a page
+//!   yet (the window doesn't hear links).
 //! - From the helper: the cursor's custom images, file choosers (the helper's dialog handler and the view's use of
 //!   the system's picker are written, but CEF 158 never calls the handler for a windowless page here: a real press
 //!   on a file input, with the page's activation, asks nothing), drag and drop, accessibility through the helper,

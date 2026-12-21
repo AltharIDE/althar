@@ -8,6 +8,8 @@ license.workspace = true
 description = "A web page drawn in a GPUI window: the helper's frames painted as an image, and the person's input passed back to it."
 
 [dependencies]
+althar-kit = { path = "../kit" }
+althar-kit-browser = { path = "../kit-browser" }
 althar-tokens = { path = "../tokens" }
 althar-web = { path = "../web" }
 althar-words = { path = "../words" }
