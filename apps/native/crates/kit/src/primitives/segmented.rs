@@ -31,7 +31,7 @@ use crate::{
     motion::scaled,
     observe::Observe,
     primitives::{
-        Kbd, Tooltip,
+        Kbd, Tooltip, control_name,
         overlay::{OpenWith, Opening},
         roving::{Orientation, Roving},
     },
@@ -343,12 +343,13 @@ impl RenderOnce for Segmented {
             }
         }
 
+        let (name, description) = control_name(self.props.label.clone());
         let mut group = div()
             .id(id.clone())
             .role(Role::RadioGroup)
-            .when_some(self.props.label.clone(), |group, label| {
-                group.aria_label(label)
-            })
+            // Its own label, or the row's round it, as `useControlName` names it.
+            .when_some(name, |group, label| group.aria_label(label))
+            .when_some(description, |group, note| group.aria_description(note))
             .relative()
             .flex()
             .gap(px(2.))

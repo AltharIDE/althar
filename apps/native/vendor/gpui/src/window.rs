@@ -1555,9 +1555,16 @@ pub struct Window {
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
     pub(crate) paint_scale: PaintScale,
+    /// The first baseline the leaf being measured reported ([`Window::report_first_baseline`]),
+    /// until layout takes it.
+    pub(crate) reported_first_baseline: Option<Pixels>,
     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Option<Vec<PaintedText>>,
+    /// While an element's paint is read for its opacity ([`Window::painted_opacity`]): the
+    /// first opacity it set, once it has set one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) opacity_probe: Option<Option<f32>>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -1847,8 +1854,26 @@ impl Window {
             .unwrap_or_default()
     }
 
-    pub(crate) fn keeps_painted_text(&self) -> bool {
+    /// Runs `f`, an element's paint, and gives back the opacity it was painted at: the first
+    /// one it set, its own times its ancestors', or, where it set none, the one it was painted
+    /// in. For a test that reads how a part fades.
+    pub fn painted_opacity<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, f32) {
+        let outer = self.opacity_probe.replace(None);
+        let result = f(self);
+        let probed = std::mem::replace(&mut self.opacity_probe, outer).flatten();
+        (result, probed.unwrap_or(self.element_opacity))
+    }
+
+    /// Whether this window is keeping the lines it paints.
+    pub fn keeps_painted_text(&self) -> bool {
         self.painted_text.is_some()
+    }
+
+    /// The lines painted and not yet taken, while they're kept, for an element that paints one
+    /// line of text in several pieces (runs of several sizes, around boxes among them) and
+    /// makes one record of them, as a browser gives one box for a line of a block.
+    pub fn painted_text_mut(&mut self) -> Option<&mut Vec<PaintedText>> {
+        self.painted_text.as_mut()
     }
 
     pub(crate) fn keep_painted_line(&mut self, line: PaintedText) {
@@ -2886,8 +2911,11 @@ impl Window {
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             paint_scale: PaintScale::default(),
+            reported_first_baseline: None,
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
+            #[cfg(any(test, feature = "test-support"))]
+            opacity_probe: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -5300,6 +5328,11 @@ impl Window {
     ) -> R {
         self.invalidator.debug_assert_paint_or_prepaint();
 
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(probe @ None) = self.opacity_probe.as_mut() {
+            *probe = Some(self.element_opacity * opacity.unwrap_or(1.));
+        }
+
         let Some(opacity) = opacity else {
             return f(self);
         };
@@ -6454,6 +6487,15 @@ impl Window {
                 measure(known_dimensions, available_space, window, cx)
             },
         )
+    }
+
+    /// Says where the first baseline of the leaf being measured is, from the top of what it
+    /// measures: called by a measure function ([`Self::request_measured_layout`]) each time it
+    /// measures, for what sets text. Layout then aligns it by that baseline where CSS would
+    /// (`align-items: baseline` in a flex row or a grid, and a container's own first baseline,
+    /// which is its first child's); a leaf that reports none is aligned by its bottom edge.
+    pub fn report_first_baseline(&mut self, baseline: Pixels) {
+        self.reported_first_baseline = Some(baseline);
     }
 
     /// Like [`Self::request_measured_layout`], but `key` must describe everything the size depends

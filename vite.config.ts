@@ -16,6 +16,8 @@ export default defineConfig({
       '**/storybook-static/**',
       // The native app's vendored crates, as published with our patches (apps/native/vendor/README.md).
       'apps/native/vendor/**',
+      // Snippets the native kit's highlighter is held to: code as people write it, not code of ours.
+      'apps/native/crates/kit/tests/syntax/**',
     ],
     plugins: ['typescript', 'unicorn', 'oxc', 'react', 'jsx-a11y', 'import'],
     jsPlugins: ['./lint/althar.js'],
@@ -185,6 +187,7 @@ export default defineConfig({
       'apps/native/crates/gallery/data/**',
       'apps/native/crates/kit/tests/motion/golden.json',
       'apps/native/crates/kit/tests/qr/golden.json',
+      'apps/native/crates/kit/tests/inline/*.json',
       // The kit's grammars and theme as apps/native/scripts/syntax.ts writes them from Shiki's, and the snippets its
       // golden is of, read as written.
       'apps/native/crates/kit/assets/syntax/**',

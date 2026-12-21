@@ -575,7 +575,8 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
       writeFileSync(join(folder, 'error.txt'), `${[why, ...pageErrors].join('\n\n')}\n`)
       return { kind: 'error' }
     }
-    if (script && options.plays) await runScript(page, wanted.story, script, options.plays)
+    // How the play went, where its script ran: one that fails throws, and the case is an error (below).
+    const played = script && options.plays ? await runScript(page, wanted.story, script, options.plays) : undefined
     if (wanted.variants.includes('inactive')) await page.evaluate(blurWindow)
     await page.evaluate(loaded, 5000)
     const { settled, infinite, looping } = await page.evaluate(settle, { rounds: 8, scriptWait: 1000 })
@@ -605,6 +606,7 @@ const capture = async (page: Page, cdp: CDPSession, wanted: Wanted, motionTab: (
       ...(focus ? { focus } : {}),
       ...(infinite > 0 ? { infinite } : {}),
       ...(looping ? { looping } : {}),
+      ...(played ? { play: played } : {}),
     }
     writeFileSync(join(folder, 'case.json'), `${JSON.stringify(written, null, 2)}\n`)
     writeFileSync(join(folder, 'shot.png'), shot)

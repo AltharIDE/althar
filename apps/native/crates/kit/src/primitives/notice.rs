@@ -1,24 +1,20 @@
 //! `primitives/Notice`: a short note at the head of a dialog or a section, about what is there as a whole.
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, Role, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
-    control::edge,
+    css::{Module, el},
     foundations::{Icon, IconName},
-    observe::Observe,
-    theme::colour,
 };
 
-/// `.notice`'s `font-size: 12.5px; line-height: 1.45`, and its glyph's size (`--mark`).
-const SIZE: f32 = 12.5;
-const LINE: f32 = 1.45;
+static STYLES: Module = Module::new("primitives/Notice/Notice.module.css");
+
+/// Its glyph's size, as its `<Icon size={14}>` and `.notice`'s `--mark` say it.
 const MARK: f32 = 14.;
 
 /// What a story's JSON gives a notice beside its words.
@@ -87,47 +83,23 @@ impl Styled for Notice {
 }
 
 impl RenderOnce for Notice {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let mut notice = div()
-            .id(self.id)
-            .role(Role::Note)
-            .flex()
-            .items_start()
-            .gap(px(9.))
-            .min_w(px(0.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(tokens::R_LG))
-            .bg(colour(theme.well))
-            .shadow(vec![edge(1., colour(theme.line_2))])
-            .text_size(px(SIZE))
-            .line_height(px(SIZE * LINE));
-        notice.style().refine(&self.style);
-        notice
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        el(&STYLES, "notice")
+            .on(div().id(self.id).role(Role::Note))
+            .observed()
+            .refine(&self.style)
             .child(
-                // `margin-top: calc((1lh - var(--mark)) / 2)`: on the first line, in its middle.
-                Icon::new(self.props.icon)
-                    .size(MARK)
-                    .mt(px((SIZE * LINE - MARK) / 2.))
-                    .text_color(colour(theme.t_3)),
+                el(&STYLES, "mark")
+                    .tag("svg")
+                    .styling(Icon::new(self.props.icon).size(MARK)),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .min_w(px(0.))
-                    .child(
-                        div()
-                            .font_weight(FontWeight(550.))
-                            .text_color(colour(theme.t_1))
-                            .child(self.title),
-                    )
+                el(&STYLES, "words")
+                    .tag("span")
+                    .child(el(&STYLES, "title").tag("span").element(self.title))
                     .when_some(self.body, |words, body| {
-                        words.child(div().text_color(colour(theme.t_2)).child(body))
+                        words.child(el(&STYLES, "body").tag("span").element(body))
                     }),
             )
-            .observe()
     }
 }

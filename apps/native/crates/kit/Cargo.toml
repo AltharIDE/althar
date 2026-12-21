@@ -20,6 +20,9 @@ serde.workspace = true
 # Code coloured as Shiki colours it (`code`): vscode-textmate's tokenizer on a Rust Oniguruma, run over Shiki's own
 # grammars (assets/syntax), with no grammars or themes of its own.
 irosashi = { version = "=0.4.0", default-features = false }
+# Where a line may break (UAX #14) and where a letter ends, for inline text (`text::inline`): the segmenter GPUI's own
+# text wraps with.
+icu_segmenter = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 # A QR code, by Nayuki's encoder, as the web kit vendors it (`qrcodegen`).
 qrcodegen = "=1.8.0"
 # A link from outside read as a browser's URL reads it (`dom::safe_href`).

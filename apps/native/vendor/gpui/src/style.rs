@@ -174,6 +174,140 @@ pub struct GridTemplate {
     pub min_size: GridTemplateMinSize,
 }
 
+/// One entry of a grid's track list, as `grid-template-columns` and `grid-template-rows` write
+/// it: a track, or tracks repeated.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum GridTrack {
+    /// A track of one size: `100px`, `1fr`, `auto`, `minmax(0, 1fr)`, `fit-content(200px)`.
+    Single(TrackSize),
+    /// `repeat(3, …)`, `repeat(auto-fill, …)` or `repeat(auto-fit, …)` of the tracks given.
+    Repeat(GridRepetition, Vec<TrackSize>),
+}
+
+/// How many times `repeat()` repeats its tracks.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum GridRepetition {
+    /// So many times.
+    Count(u16),
+    /// As many times as fit the grid's size, or its maximum size (`auto-fill`).
+    AutoFill,
+    /// As `AutoFill`, with the repeated tracks no item is placed in collapsed (`auto-fit`).
+    AutoFit,
+}
+
+/// A track's size, between the least it takes and the most it grows to, as `minmax(min, max)`
+/// writes it; a size written alone is both.
+#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct TrackSize {
+    /// The least the track takes.
+    pub min: TrackMin,
+    /// The most the track grows to.
+    pub max: TrackMax,
+}
+
+impl TrackSize {
+    /// A track of a length or a percentage of the grid's size.
+    pub fn fixed(length: impl Into<DefiniteLength>) -> Self {
+        let length = length.into();
+        Self {
+            min: TrackMin::Fixed(length),
+            max: TrackMax::Fixed(length),
+        }
+    }
+
+    /// `<n>fr`: a share of the room the other tracks leave, at least its items' least size
+    /// (`minmax(auto, <n>fr)`).
+    pub fn fr(share: f32) -> Self {
+        Self {
+            min: TrackMin::Auto,
+            max: TrackMax::Fr(share),
+        }
+    }
+
+    /// `auto`: between its items' least and largest sizes, growing to share what room is left.
+    pub fn auto() -> Self {
+        Self {
+            min: TrackMin::Auto,
+            max: TrackMax::Auto,
+        }
+    }
+
+    /// `min-content`: as wide as its items' narrowest.
+    pub fn min_content() -> Self {
+        Self {
+            min: TrackMin::MinContent,
+            max: TrackMax::MinContent,
+        }
+    }
+
+    /// `max-content`: as wide as its items laid out without wrapping.
+    pub fn max_content() -> Self {
+        Self {
+            min: TrackMin::MaxContent,
+            max: TrackMax::MaxContent,
+        }
+    }
+
+    /// `fit-content(<limit>)`: as wide as its items, up to the limit, and no less than their
+    /// narrowest.
+    pub fn fit_content(limit: impl Into<DefiniteLength>) -> Self {
+        Self {
+            min: TrackMin::Auto,
+            max: TrackMax::FitContent(limit.into()),
+        }
+    }
+
+    /// `minmax(<min>, <max>)`.
+    pub fn minmax(min: TrackMin, max: TrackMax) -> Self {
+        Self { min, max }
+    }
+}
+
+/// The least size of a track (`minmax()`'s first argument).
+#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum TrackMin {
+    /// A length, or a percentage of the grid's size.
+    Fixed(DefiniteLength),
+    /// `auto`: its items' least size.
+    Auto,
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+}
+
+/// The largest size of a track (`minmax()`'s second argument).
+#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize, JsonSchema)]
+pub enum TrackMax {
+    /// A length, or a percentage of the grid's size.
+    Fixed(DefiniteLength),
+    /// `<n>fr`: a share of the room left.
+    Fr(f32),
+    /// `auto`: its items' largest size, stretched with the room left.
+    Auto,
+    /// `min-content`.
+    MinContent,
+    /// `max-content`.
+    MaxContent,
+    /// `fit-content(<limit>)`.
+    FitContent(DefiniteLength),
+}
+
+/// Where items no line places go: along rows or columns, and whether a later item fills a
+/// hole an earlier one left (`grid-auto-flow`).
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
+pub enum GridAutoFlow {
+    /// `row`: each row in turn, adding rows as needed.
+    #[default]
+    Row,
+    /// `column`: each column in turn, adding columns as needed.
+    Column,
+    /// `row dense`.
+    RowDense,
+    /// `column dense`.
+    ColumnDense,
+}
+
 /// The CSS styling that can be applied to an element via the `Styled` trait
 #[derive(Clone, Refineable, Debug)]
 #[refineable(Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -311,6 +445,31 @@ pub struct Style {
 
     /// The grid location of this element
     pub grid_location: Option<GridLocation>,
+
+    /// The grid's columns, as `grid-template-columns` lists them; where set, in place of
+    /// `grid_cols`.
+    pub grid_template_columns: Option<Vec<GridTrack>>,
+
+    /// The grid's rows, as `grid-template-rows` lists them; where set, in place of `grid_rows`.
+    pub grid_template_rows: Option<Vec<GridTrack>>,
+
+    /// The size of the columns the template doesn't list, in turn (`grid-auto-columns`).
+    pub grid_auto_columns: Option<Vec<TrackSize>>,
+
+    /// The size of the rows the template doesn't list, in turn (`grid-auto-rows`).
+    pub grid_auto_rows: Option<Vec<TrackSize>>,
+
+    /// Where items no line places go (`grid-auto-flow`).
+    pub grid_auto_flow: Option<GridAutoFlow>,
+
+    /// How the children are aligned in the inline axis: in a grid, each in its area; in a
+    /// block, each in its line (`justify-items`).
+    pub justify_items: Option<JustifyItems>,
+
+    /// How this node is aligned in the inline axis, over its parent's `justify_items`: in a
+    /// grid, in its area; in a block, an automatic width that isn't `stretch` fits its content
+    /// as `fit-content` does (`justify-self`). A flex item ignores it.
+    pub justify_self: Option<JustifySelf>,
 
     /// Whether to draw a red debugging outline around this element
     #[cfg(debug_assertions)]
@@ -871,6 +1030,13 @@ impl Default for Style {
             grid_rows: None,
             grid_cols: None,
             grid_location: None,
+            grid_template_columns: None,
+            grid_template_rows: None,
+            grid_auto_columns: None,
+            grid_auto_rows: None,
+            grid_auto_flow: None,
+            justify_items: None,
+            justify_self: None,
 
             #[cfg(debug_assertions)]
             debug: false,

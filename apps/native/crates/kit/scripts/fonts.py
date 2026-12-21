@@ -11,6 +11,10 @@ variable font at its default instance only), so this writes, for each family and
 one static TrueType file: every script's file of the family pinned at that weight, merged in the order the browser
 tries them (the last @font-face first, as CSS Fonts says for overlapping ranges), and named as the CSS names the
 family ("Inter Variable", not the "Inter" the files carry inside, which would mix with an Inter the system has).
+Each file gives only the characters a browser takes from it: those of its unicode-range that no file tried before it
+has. A file also maps characters outside its range (latin-ext's has a space and a ’ of its own), which a browser
+never draws; left in, the merge swaps them in for latin's wherever the script is Latin (a `locl` it adds), and they
+kern with none of latin's letters ("ana’s" was 0.1em wider than Chromium's).
 
 The glyphs, their outlines at that weight, the kerning and the features are the woff2s' own: nothing is added, so
 a character the web kit's files leave out (↵, ⌘) falls back to the next font in the stack on both sides. It also
@@ -82,10 +86,32 @@ def faces(package: str) -> list[dict]:
             fail(f"{package}/index.css: a @font-face this doesn't read: {block.strip()}")
         if style.group(1) != "normal":
             continue
-        found.append({"file": src.group(1), "min": int(weight.group(1)), "max": int(weight.group(2))})
+        found.append(
+            {
+                "file": src.group(1),
+                "min": int(weight.group(1)),
+                "max": int(weight.group(2)),
+                "range": unicode_range(package, block),
+            }
+        )
     if not found:
         fail(f"{package}/index.css has no @font-face")
     return list(reversed(found))
+
+
+def unicode_range(package: str, block: str) -> list[range]:
+    """A @font-face's unicode-range: the characters a browser takes from its file."""
+    found = re.search(r"unicode-range:\s*([^;]+);", block)
+    if not found:
+        fail(f"{package}/index.css: a @font-face with no unicode-range: {block.strip()}")
+    ranges = []
+    for part in found.group(1).split(","):
+        one = re.fullmatch(r"U\+([0-9A-Fa-f]+)(?:-([0-9A-Fa-f]+))?", part.strip())
+        if not one:
+            fail(f"{package}/index.css: a unicode-range this doesn't read: {part.strip()}")
+        first = int(one.group(1), 16)
+        ranges.append(range(first, int(one.group(2) or one.group(1), 16) + 1))
+    return ranges
 
 
 def slug(family: str) -> str:
@@ -96,10 +122,20 @@ def build(family: str, package: str, weight: int, scratch: Path) -> bytes:
     """The family's scripts at `weight`, merged into one static font named as the CSS names it."""
     pinned = []
     created = None
+    taken: set[int] = set()
     for index, face in enumerate(faces(package)):
         font = TTFont(PACKAGES / package / "files" / face["file"])
         created = created or font["head"].created
         font.flavor = None
+        # Only the characters a browser takes from this file: in its range, and in no file it tries first.
+        for table in font["cmap"].tables:
+            if table.isUnicode():
+                table.cmap = {
+                    char: glyph
+                    for char, glyph in table.cmap.items()
+                    if char not in taken and any(char in part for part in face["range"])
+                }
+        taken.update(font.getBestCmap())
         static = instancer.instantiateVariableFont(
             font, {"wght": max(face["min"], min(face["max"], weight))}, updateFontNames=False
         )
