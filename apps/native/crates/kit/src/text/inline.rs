@@ -3092,9 +3092,22 @@ mod tests {
         );
         let lines = cx.update(|window, _| window.take_painted_text());
         let width: f32 = lines[0].bounds.size.width.into();
+        // Where it is off, what the platform's text system found of the kit's font, for telling a fallback from a
+        // difference of shaping.
+        let found = cx.update(|_, cx| {
+            let text_system = cx.text_system();
+            let inter = text_system.resolve_font(&gpui_kit::font("Inter Variable"));
+            let names = text_system.all_font_names();
+            format!(
+                "Inter Variable listed: {}; its ascent at 12.5px {:?}, units per em {}",
+                names.iter().any(|name| name == "Inter Variable"),
+                text_system.ascent(inter, px(12.5)),
+                text_system.units_per_em(inter),
+            )
+        });
         assert!(
             (width - 113.78).abs() < 0.2,
-            "{width}px wide, Chromium's 113.78"
+            "{width}px wide, Chromium's 113.78 ({found})"
         );
     }
 
