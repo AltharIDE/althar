@@ -105,15 +105,17 @@ fn kept_switch(props: &Props, window: &mut Window, cx: &mut App) -> SettingSwitc
         title,
         on,
         false,
-        Some(Rc::new(move |next: bool, window: &mut Window, cx: &mut App| {
-            own.update(cx, |own, _| *own = next);
-            shown.update(cx, |shown, _| match name.as_ref() {
-                SHOTS => shown.shots = next,
-                ISSUES => shown.issues = next,
-                _ => {}
-            });
-            window.refresh();
-        }) as _),
+        Some(
+            Rc::new(move |next: bool, window: &mut Window, cx: &mut App| {
+                own.update(cx, |own, _| *own = next);
+                shown.update(cx, |shown, _| match name.as_ref() {
+                    SHOTS => shown.shots = next,
+                    ISSUES => shown.issues = next,
+                    _ => {}
+                });
+                window.refresh();
+            }) as _,
+        ),
     );
     if let Some(glyph) = props.node("glyph") {
         switch = switch.glyph(glyph);
@@ -341,14 +343,18 @@ fn changing(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             )
         })
         .collect();
-    let choice = Segmented::new((id.clone(), "choice"), options, Some(now.to_string().into()))
-        .label("Start a plan after")
-        .on_change(move |value, window, cx| {
-            if let Ok(next) = value.parse::<u32>() {
-                countdown.update(cx, |countdown, _| *countdown = next);
-                window.refresh();
-            }
-        });
+    let choice = Segmented::new(
+        (id.clone(), "choice"),
+        options,
+        Some(now.to_string().into()),
+    )
+    .label("Start a plan after")
+    .on_change(move |value, window, cx| {
+        if let Ok(next) = value.parse::<u32>() {
+            countdown.update(cx, |countdown, _| *countdown = next);
+            window.refresh();
+        }
+    });
     div()
         .grid()
         .gap(px(12.))

@@ -15,8 +15,8 @@ use althar_kit::{
     foundations::{BrandChip, Icon, IconName, brands::Brand},
     observe::ObservePart as _,
     primitives::{
-        Align, EscapeKey, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener, Popover,
-        Pressable, Provide, VisuallyHidden, provided,
+        Align, EscapeKey, Heading, HeadingLevel, IconButton, IconButtonSize, InitialFocus, Opener,
+        Popover, Pressable, Provide, VisuallyHidden, provided,
     },
 };
 use althar_words::words;

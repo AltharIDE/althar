@@ -27,9 +27,9 @@ mod first_connections;
 mod harness;
 mod instructions;
 mod model_switches;
-mod own_setup;
 pub mod new_project_defaults;
 mod other_tools;
+mod own_setup;
 pub mod phones;
 mod plans_and_reviews;
 mod preferences;
@@ -95,8 +95,8 @@ pub use first_connections::{
 };
 pub use instructions::{Instructions, InstructionsShown};
 pub use model_switches::{ModelSwitches, SwitchedModel};
-pub use own_setup::{OwnSetup, OwnSetupPart};
 pub use other_tools::{OtherToolGroup, OtherToolItem, OtherToolTile, OtherTools};
+pub use own_setup::{OwnSetup, OwnSetupPart};
 pub use plans_and_reviews::plans_and_reviews_text;
 pub use plans_and_reviews::{
     PlansAndReviews, PlansAndReviewsChange, PlansAndReviewsValue, RoundsOut,
