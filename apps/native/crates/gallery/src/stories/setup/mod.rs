@@ -27,6 +27,7 @@ mod empty_state;
 mod first_connections;
 mod instructions;
 mod model_switches;
+mod own_setup;
 mod other_tools;
 mod plans_and_reviews;
 mod preferences;
@@ -99,6 +100,7 @@ pub fn register(registry: &mut Registry) {
     first_connections::register(registry);
     empty_state::register(registry);
     model_switches::register(registry);
+    own_setup::register(registry);
     about_althar::register(registry);
     storage::register(registry);
     plans_and_reviews::register(registry);
