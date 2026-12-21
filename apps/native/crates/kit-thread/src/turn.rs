@@ -173,9 +173,8 @@ impl IntoEl for Turn {
             .refine(&self.style);
         if !self.bare {
             let who = match self.speaker {
-                // `.model` is a flex row of its own, which the class given it leaves as it is.
+                // `.model` is a flex row of its own, which the element it is drawn as would otherwise lay out as a block.
                 Speaker::Model(model) => el(&STYLES, "agent")
-                    .tag("span")
                     .style("display", "inline-flex")
                     .styling(Model::new((id.clone(), "model"), model).strong(true)),
                 Speaker::Voice { voice, mark } => {

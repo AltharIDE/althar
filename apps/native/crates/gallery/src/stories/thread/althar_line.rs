@@ -1,0 +1,29 @@
+//! `thread/AltharLine`: `<AltharLine tone? details? logs?>{children}</AltharLine>`.
+
+use althar_kit::css::El;
+use althar_kit_thread::{
+    althar_line::{AltharLine, Tone},
+    part::IntoEl as _,
+};
+use gpui_kit::{App, IntoElement, Window};
+
+use super::flow::fill;
+use crate::tree::{Props, Registry};
+
+pub const ALTHAR_LINE: &str = "src/thread/AltharLine/AltharLine.tsx";
+
+pub fn register(registry: &mut Registry) {
+    registry.component(ALTHAR_LINE, "AltharLine", |props, window, cx| {
+        part(props, window, cx).into_any_element()
+    });
+}
+
+pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
+    let nodes = props.nodes("children");
+    AltharLine::new(props.id(), move |words| fill(words, nodes))
+        .tone(match props.str("tone") {
+            Some("warning") => Tone::Warning,
+            _ => Tone::Info,
+        })
+        .into_el(window, cx)
+}

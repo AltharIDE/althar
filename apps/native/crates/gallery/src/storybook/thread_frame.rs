@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// `<ThreadFrame term?>{children}</ThreadFrame>`.
-pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn build(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     // `data-term` on the frame, which a terminal inside reads (`[data-term='dark'] .term`).
     let term = props.str("term").unwrap_or("paper");
     let inside = props
@@ -63,7 +63,10 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     // against the next (`.tool + .tool`) holds as it does under the web's `.column`.
                     #[cfg(feature = "thread")]
                     {
-                        column.child(crate::stories::thread::flow::column(nodes, window, cx))
+                        // Made as it is laid out, inside the shell below, which its parts read as they are made.
+                        column.child(althar_kit_thread::part::lazy(move |window, cx| {
+                            crate::stories::thread::flow::column(nodes, window, cx)
+                        }))
                     }
                     #[cfg(not(feature = "thread"))]
                     {

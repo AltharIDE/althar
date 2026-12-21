@@ -16,6 +16,12 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/Turn/Turn.tsx", "Turn", super::turn::part),
     ("src/thread/Turn/Turn.tsx", "Prose", super::turn::prose_part),
     ("src/thread/Tool/Tool.tsx", "Tool", super::tool::part),
+    ("src/thread/Arrived/Arrived.tsx", "Arrived", super::arrived::part),
+    ("src/thread/AltharLine/AltharLine.tsx", "AltharLine", super::althar_line::part),
+    ("src/thread/You/You.tsx", "You", super::you::part),
+    ("src/thread/Step/Step.tsx", "Step", super::step::part),
+    ("src/thread/Terminal/Terminal.tsx", "Terminal", super::terminal::part),
+    ("src/thread/Snippet/Snippet.tsx", "Snippet", super::snippet::part),
 ];
 
 /// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
