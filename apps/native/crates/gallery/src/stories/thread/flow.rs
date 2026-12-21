@@ -43,6 +43,8 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/WorkStep/WorkStep.tsx", "WorkStep", super::work_step::part),
     ("src/thread/SubAgents/SubAgents.tsx", "SubAgents", super::sub_agents::part),
     ("src/thread/RateLimit/RateLimit.tsx", "RateLimit", super::rate_limit::part),
+    ("src/thread/Shots/Shots.tsx", "Shots", super::shots::part),
+    ("src/thread/Evidence/Evidence.tsx", "Evidence", super::evidence::part),
     ("src/thread/Inline/Inline.tsx", "FileRef", super::inline::file_ref),
     ("src/thread/Inline/Inline.tsx", "Cite", super::inline::cite),
     ("src/thread/Furniture/Furniture.tsx", "ThreadDivider", super::furniture::divider),
@@ -52,23 +54,44 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/Furniture/Furniture.tsx", "ThreadEmpty", super::furniture::empty),
     ("src/thread/Furniture/Furniture.tsx", "ModelSwap", super::furniture::swap),
     ("src/thread/Furniture/Furniture.tsx", "LeadLine", super::furniture::lead),
+    ("src/thread/StartedTask/StartedTask.tsx", "StartedTask", super::started_task::part),
+    ("src/thread/Graph/Graph.tsx", "GraphChanged", super::graph::changed),
+    ("src/thread/Graph/Graph.tsx", "GraphProposal", super::graph::proposal),
+    ("src/thread/Graph/Graph.tsx", "GraphStrip", super::graph::strip),
 ];
 
 /// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
 pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
-    nodes
-        .into_iter()
-        .map(|node| {
-            let make = PARTS
-                .iter()
-                .find(|(module, export, _)| node.is(module, export))
-                .map(|(_, _, make)| *make);
-            match (make, node.props()) {
-                (Some(make), Some(props)) => Held::El(make(&props, window, cx)),
-                _ => Held::Any(gpui_kit::IntoElement::into_any_element(node)),
+    let mut all = Vec::new();
+    for node in nodes {
+        // A story's own component that renders parts of the flow (`<NeverMet />`: a call and the line under it):
+        // what it rendered stands where it does, each part by itself, as React puts them in its parent.
+        if let Some(element) = node.element()
+            && let crate::data::ElementKind::Local(Some(renders)) = &element.kind
+        {
+            let inside = Node::flatten(renders, &node.scope().child(&*element.name));
+            if inside.iter().any(is_part) {
+                all.extend(held(inside, window, cx));
+                continue;
             }
-        })
-        .collect()
+        }
+        let make = PARTS
+            .iter()
+            .find(|(module, export, _)| node.is(module, export))
+            .map(|(_, _, make)| *make);
+        all.push(match (make, node.props()) {
+            (Some(make), Some(props)) => Held::El(make(&props, window, cx)),
+            _ => Held::Any(gpui_kit::IntoElement::into_any_element(node)),
+        });
+    }
+    all
+}
+
+/// Whether a node is a part of the flow.
+fn is_part(node: &Node) -> bool {
+    PARTS
+        .iter()
+        .any(|(module, export, _)| node.is(module, export))
 }
 
 /// A plain block holding `nodes`, the parts of the flow among them as its own elements: what a story's frame holds
@@ -83,11 +106,18 @@ static CODE: althar_kit::css::Module =
 /// The kit's `<Code>` among words, as the span of their line it is on the web (`<code class="code">`), so the line
 /// breaks through it and reads as one; `None` for any other node.
 fn code_span(node: &Node) -> Option<El> {
-    if !node.is("src/primitives/Code/Code.tsx", "Code") {
-        return None;
+    if node.is("src/primitives/Code/Code.tsx", "Code") {
+        return Some(althar_kit::css::el(&CODE, "code").tag("code").text(says(node)));
     }
-    let words = says(node);
-    Some(althar_kit::css::el(&CODE, "code").tag("code").text(words))
+    // A bare `<code>` among words: a span too, in whatever its part's module says of `code`.
+    let element = node.element()?;
+    // Chromium's own style for the tag, as the gallery's HTML has it: `font-family: monospace`.
+    (element.is_html() && &*element.name == "code").then(|| {
+        El::new()
+            .tag("code")
+            .style("font-family", "monospace")
+            .text(says(node))
+    })
 }
 
 /// One of a line's nodes, made: words, a part of the flow that sits in the line (whose own CSS places it there), what

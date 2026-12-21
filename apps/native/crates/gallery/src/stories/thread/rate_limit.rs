@@ -26,7 +26,7 @@ pub fn register(registry: &mut Registry) {
 fn result_of(props: &Props) -> Option<RateLimitResult> {
     Some(match props.str("kind")? {
         "moved" => RateLimitResult::Moved {
-            model: props.get::<ModelInfo>("model").unwrap_or_default(),
+            model: Box::new(props.get::<ModelInfo>("model").unwrap_or_default()),
         },
         "waiting" => RateLimitResult::Waiting,
         "again" => RateLimitResult::Again,
@@ -38,9 +38,15 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let mut limit = RateLimit::new(
         props.id(),
         props.text("runtime"),
-        props.str("resets").map(|resets| SharedString::from(resets.to_owned())),
+        props
+            .str("resets")
+            .map(|resets| SharedString::from(resets.to_owned())),
     )
-    .options(props.get::<Vec<RateLimitOption>>("options").unwrap_or_default())
+    .options(
+        props
+            .get::<Vec<RateLimitOption>>("options")
+            .unwrap_or_default(),
+    )
     .affects(props.get::<Vec<PausedWork>>("affects").unwrap_or_default())
     .held(props.bool("held"));
     if let Some(step) = props.str("step") {
@@ -70,7 +76,10 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(result) = props.at("defaultResult") {
         limit = limit.default_result(result_of(&result));
     }
-    if props.at("text").is_some_and(|text| text.raw("what").is_some()) {
+    if props
+        .at("text")
+        .is_some_and(|text| text.raw("what").is_some())
+    {
         limit = limit.what(HELD_WHAT);
     }
     limit.into_el(window, cx)

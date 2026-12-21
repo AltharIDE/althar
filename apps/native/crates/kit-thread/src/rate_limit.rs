@@ -11,17 +11,19 @@
 use std::rc::Rc;
 
 use althar_kit::{
+    ActiveTheme as _,
     css::{El, Module, el},
     foundations::{IconName, vocabulary::LimitAnswer},
     primitives::{
         Align, AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Menu, MenuRadioGroup,
         MenuRadioItem, Model, ModelInfo, SplitButton,
     },
+    theme::colour,
 };
 use althar_words::{Part, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window,
-    div,
+    AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window, div, px,
 };
 use serde::Deserialize;
 
@@ -61,7 +63,7 @@ pub struct PausedWork {
 /// What you told the paused work to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RateLimitResult {
-    Moved { model: ModelInfo },
+    Moved { model: Box<ModelInfo> },
     Waiting,
     Again,
     Skipped,
@@ -80,6 +82,7 @@ impl RateLimitResult {
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnSwap = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+type Give = Rc<dyn Fn(RateLimitResult, &mut Window, &mut App)>;
 
 /// An agent's account reached its usage limit.
 #[derive(IntoElement)]
@@ -150,7 +153,10 @@ impl RateLimit {
     }
 
     /// Move the paused work to a model, by its option's id. Without it there is no model to choose.
-    pub fn on_swap(mut self, on: impl Fn(SharedString, &mut Window, &mut App) + 'static) -> RateLimit {
+    pub fn on_swap(
+        mut self,
+        on: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> RateLimit {
         self.on_swap = Some(Rc::new(on));
         self
     }
@@ -242,6 +248,9 @@ pub fn variant(earlier: bool, held: bool) -> ButtonVariant {
     }
 }
 
+/// A button's own size of type (`.button { font-size: 12.5px }`).
+const BUTTON_TEXT: f32 = 12.5;
+
 /// What a rate limit keeps: the option offered, how it was answered, and whether that was here.
 struct Kept {
     pick: SharedString,
@@ -252,6 +261,7 @@ struct Kept {
 impl RenderOnce for RateLimit {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = words().kit.thread.rate_limit;
+        let theme = cx.theme().tokens;
         let id = self.id.clone();
         let free: Vec<&RateLimitOption> = self.options.iter().filter(|o| !o.busy).collect();
         let first = self
@@ -281,10 +291,10 @@ impl RenderOnce for RateLimit {
 
         if let Some(result) = result {
             let line = |said: SharedString| {
-                AskAnswered::new(id.clone(), said)
-                    .focus_on_mount(kept.read(cx).answered_here)
+                AskAnswered::new(id.clone(), said).focus_on_mount(kept.read(cx).answered_here)
             };
-            let note = |note: Option<&'static str>| note.map(|note| AskNote::new(format!("· {note}")));
+            let note =
+                |note: Option<&'static str>| note.map(|note| AskNote::new(format!("· {note}")));
             return match result {
                 RateLimitResult::Moved { model } => {
                     let line = line(t.moved(&model.short).into());
@@ -312,7 +322,9 @@ impl RenderOnce for RateLimit {
                         None => line.into_any_element(),
                     }
                 }
-                RateLimitResult::Again => line(t.trying_again(&self.runtime).into()).into_any_element(),
+                RateLimitResult::Again => {
+                    line(t.trying_again(&self.runtime).into()).into_any_element()
+                }
                 RateLimitResult::Skipped => {
                     let line = line(t.skipped.into());
                     match note(t.skipped_note) {
@@ -323,7 +335,7 @@ impl RenderOnce for RateLimit {
             };
         }
 
-        let give: Rc<dyn Fn(RateLimitResult, &mut Window, &mut App)> = {
+        let give: Give = {
             let kept = kept.clone();
             Rc::new(move |result, window, cx| {
                 kept.update(cx, |kept, _| {
@@ -349,26 +361,36 @@ impl RenderOnce for RateLimit {
 
         if !self.affects.is_empty() {
             let count = self.affects.len();
-            let items: Vec<El> = self
-                .affects
-                .iter()
-                .enumerate()
-                .map(|(at, work)| {
-                    let mut one = El::new().tag("span");
-                    if at > 0 {
-                        one = one.text(t.separator(at as f64, count as f64));
-                    }
-                    one.text(format!("{} (", work.label))
-                        .inline(Model::new((id.clone(), work.id.clone()), work.model.clone()).short(true))
-                        .text(")")
-                })
-                .collect();
+            // Each paused piece of work, as the words and the model among them, in the line the sentence is.
+            let mut items: Vec<Result<String, ModelInfo>> = Vec::new();
+            for (at, work) in self.affects.iter().enumerate() {
+                let before = match at {
+                    0 => String::new(),
+                    at => t.separator(at as f64, count as f64),
+                };
+                items.push(Ok(format!("{before}{} (", work.label)));
+                items.push(Err(work.model.clone()));
+                items.push(Ok(")".to_owned()));
+            }
             let mut meta = el(&STYLES, "meta").tag("p");
             for part in t.paused(items) {
-                meta = match part {
-                    Part::Words(words) => meta.text(words.to_string()),
-                    Part::Item(items) => items.into_iter().fold(meta, El::child),
-                };
+                meta =
+                    match part {
+                        Part::Words(words) => meta.text(words.to_string()),
+                        Part::Item(items) => items.into_iter().enumerate().fold(
+                            meta,
+                            |meta, (at, item)| match item {
+                                Ok(words) => meta.text(words),
+                                Err(model) => meta.inline(
+                                    Model::new(
+                                        (id.clone(), SharedString::from(format!("paused-{at}"))),
+                                        model,
+                                    )
+                                    .short(true),
+                                ),
+                            },
+                        ),
+                    };
             }
             card = card.child(meta);
         }
@@ -385,19 +407,25 @@ impl RenderOnce for RateLimit {
                     Part::Item(model_of) => model = Some(model_of),
                 }
             }
-            let mut split = SplitButton::new(
-                (id.clone(), "swap"),
-                label.trim_end().to_owned(),
-                t.choose,
-            )
-            .variant(variant(false, held));
+            let mut split = SplitButton::new((id.clone(), "swap"), label.clone(), t.choose)
+                .variant(variant(false, held));
             if let Some(model) = model {
-                // `.picked`: on the button's fill, the model reads as the button's own words.
-                split = split.inline(
-                    el(&STYLES, "picked")
-                        .style("display", "inline-flex")
-                        .styling(Model::new((id.clone(), "picked"), model).short(true)),
-                );
+                // `.picked { font-size: inherit; color: inherit }`: on the button's fill, the model reads as the
+                // button's own words. What a part is drawn inside a button of the kit doesn't inherit by the
+                // engine, so its size and ink are the button's, said here.
+                let ink = if held { theme.t_1 } else { theme.on_signal };
+                split = split
+                    .name(format!("{} {}", label.trim_end(), model.short))
+                    .inline(
+                        el(&STYLES, "picked")
+                            .style("display", "inline-flex")
+                            .styling(
+                                Model::new((id.clone(), "picked"), model)
+                                    .short(true)
+                                    .text_size(px(BUTTON_TEXT))
+                                    .text_color(colour(ink)),
+                            ),
+                    );
             }
             let (options, current, kept_pick, on_pick, menu_id) = (
                 self.options.clone(),
@@ -412,7 +440,13 @@ impl RenderOnce for RateLimit {
             split = split
                 .on_click(move |_, window, cx| {
                     on_swap(key.clone(), window, cx);
-                    give(RateLimitResult::Moved { model: model_moved.clone() }, window, cx);
+                    give(
+                        RateLimitResult::Moved {
+                            model: Box::new(model_moved.clone()),
+                        },
+                        window,
+                        cx,
+                    );
                 })
                 .menu(move |chevron| {
                     let heading = t.menu(several);
@@ -432,7 +466,9 @@ impl RenderOnce for RateLimit {
                                 .disabled(option.busy),
                         );
                     }
-                    let mut menu = Menu::new(menu_id, chevron, heading).align(Align::Start).width(320.);
+                    let mut menu = Menu::new(menu_id, chevron, heading)
+                        .align(Align::Start)
+                        .width(320.);
                     if let Some(note) = t.note(several) {
                         menu = menu.note(note);
                     }

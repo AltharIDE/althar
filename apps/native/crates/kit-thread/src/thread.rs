@@ -12,6 +12,7 @@ use althar_kit::{
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 use crate::part::{Held, IntoEl, holding};
@@ -87,15 +88,10 @@ impl IntoEl for Thread {
                 .id(self.id)
                 .role(Role::Region)
                 .aria_label(self.label))
+            .observed()
             .refine(&self.style)
-            .finish(move |host| {
-                host.aria(Aria {
-                    busy,
-                    ..Aria::default()
-                })
-                .observe()
-                .into_any_element()
-            });
+            // `aria-busy` on a region isn't a state a screen reader gets from the web's; it stays an attribute here.
+            .when(busy, |thread| thread.attr("aria-busy", "true"));
         holding(thread, self.children)
     }
 }

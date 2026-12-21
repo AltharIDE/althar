@@ -10,6 +10,7 @@
 
 use std::rc::Rc;
 
+use crate::part::{Held, IntoEl, holding, lazy};
 use althar_kit::{
     aria::{Aria, AriaExt as _},
     css::{El, Module, el},
@@ -31,9 +32,6 @@ use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
     SharedString, Styled as _, Window, div,
 };
-use serde::Deserialize;
-
-use crate::part::{Held, IntoEl, holding, lazy};
 
 static STYLES: Module = Module::new("thread/WorkLine/WorkLine.module.css");
 
@@ -162,18 +160,19 @@ impl IntoEl for WorkLine {
                 }
                 let mut mark = el(&STYLES, "mark").tag("span");
                 if live {
-                    mark = mark.element(
-                        Spinner::new((id.clone(), "spinner")).size(SpinnerSize::Small),
-                    );
+                    mark = mark
+                        .element(Spinner::new((id.clone(), "spinner")).size(SpinnerSize::Small));
                 } else if opens {
-                    mark = mark.child(el(&STYLES, "chevron").tag("svg").styling(
-                        Icon::new(if opened {
-                            IconName::ChevronD
-                        } else {
-                            IconName::Chevron
-                        })
-                        .size(11.),
-                    ));
+                    mark = mark.child(
+                        el(&STYLES, "chevron").tag("svg").styling(
+                            Icon::new(if opened {
+                                IconName::ChevronD
+                            } else {
+                                IconName::Chevron
+                            })
+                            .size(11.),
+                        ),
+                    );
                 }
                 row = row
                     .child(mark)
@@ -183,7 +182,11 @@ impl IntoEl for WorkLine {
                     row = row.child(
                         el(
                             &STYLES,
-                            if live { "summary relabelled" } else { "summary" },
+                            if live {
+                                "summary relabelled"
+                            } else {
+                                "summary"
+                            },
                         )
                         .tag("span")
                         .text(summary),
@@ -300,13 +303,7 @@ impl IntoEl for WorkNote {
 }
 
 /// A picture the lead looked at, with what names it.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct WorkShot {
-    pub id: SharedString,
-    #[serde(flatten)]
-    pub image: ImageRef,
-}
+pub use crate::shots::Shot as WorkShot;
 
 /// Pictures the lead looked at as it worked, small under the step that read them; each opens full size, with the
 /// others a key away.
@@ -338,18 +335,12 @@ impl IntoEl for WorkShots {
         let images: Vec<ImageRef> = self.shots.iter().map(|shot| shot.image.clone()).collect();
         let mut shots = el(&STYLES, "shots");
         for shot in self.shots {
-            let picture = |shot_el: El| {
-                shot_el.child(
-                    ImageView::new(shot.image.clone())
-                        .thumb(true)
-                        .el(),
-                )
-            };
+            let picture =
+                |shot_el: El| shot_el.child(ImageView::new(shot.image.clone()).thumb(true).el());
             let held = el(&STYLES, "held").tag("span");
-            let opens = shell
-                .open_image
-                .clone()
-                .filter(|_| shot.image.status != Some(althar_kit_reads::shell::ImageStatus::Failed));
+            let opens = shell.open_image.clone().filter(|_| {
+                shot.image.status != Some(althar_kit_reads::shell::ImageStatus::Failed)
+            });
             shots = shots.child(match opens {
                 Some(open) => {
                     let id: ElementId = (self.id.clone(), shot.id.clone()).into();

@@ -141,15 +141,17 @@ impl IntoEl for WorkStep {
             if busy {
                 action = action.attr("aria-busy", "true");
             }
-            step = step.child(action.styling(
-                LinkButton::new(id, label)
-                    // `.action { font: inherit; font-weight: 550 }`: the line's own size, which the engine's
-                    // `styling` (box, place, colour) doesn't carry onto a component.
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight(550.))
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| on_press(window, cx)),
-            ));
+            step = step.child(
+                action.styling(
+                    LinkButton::new(id, label)
+                        // `.action { font: inherit; font-weight: 550 }`: the line's own size, which the engine's
+                        // `styling` (box, place, colour) doesn't carry onto a component.
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight(550.))
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| on_press(window, cx)),
+                ),
+            );
         }
         step
     }

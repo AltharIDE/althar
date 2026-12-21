@@ -25,6 +25,7 @@ mod model_move;
 mod althar_line;
 mod arrived;
 mod you;
+mod task_face;
 mod stuck;
 mod worked_for;
 mod reasoning;
@@ -33,8 +34,16 @@ mod thread_skeleton;
 mod work_line;
 mod work_step;
 mod furniture;
+mod started_task;
+mod graph;
+mod workbench;
+mod selected_words;
+mod thread_navigator;
 mod sub_agents;
 mod rate_limit;
+mod shots;
+mod evidence;
+mod undo_turn;
 
 pub fn register(registry: &mut Registry) {
     code_block::register(registry);
@@ -50,6 +59,7 @@ pub fn register(registry: &mut Registry) {
     tool::register(registry);
     turn::register(registry);
     you::register(registry);
+    task_face::register(registry);
     stuck::register(registry);
     worked_for::register(registry);
     reasoning::register(registry);
@@ -64,6 +74,14 @@ pub fn register(registry: &mut Registry) {
     work_line::register(registry);
     work_step::register(registry);
     furniture::register(registry);
+    started_task::register(registry);
+    graph::register(registry);
+    workbench::register(registry);
+    selected_words::register(registry);
+    thread_navigator::register(registry);
     sub_agents::register(registry);
     rate_limit::register(registry);
+    shots::register(registry);
+    evidence::register(registry);
+    undo_turn::register(registry);
 }
