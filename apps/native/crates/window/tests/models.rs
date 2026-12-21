@@ -84,7 +84,13 @@ fn opened() -> Opened {
         refuse: Rc::default(),
         sent: Rc::default(),
     };
-    let workspace = Workspace::new(HERE, driver, sender.clone());
+    let workspace = Workspace::new(
+        HERE,
+        driver,
+        sender.clone(),
+        althar_client::testing::FakeCalls::new().calls(),
+        runtime.runtime(),
+    );
     Opened {
         fake,
         runtime,

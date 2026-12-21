@@ -1,0 +1,753 @@
+//! The reads a workspace's screens make beside its store, each kept by its key for as long as it is wanted (the
+//! renderer's TanStack Query cache, `data/reads.ts`): what a screen shows of one shows at once from what is kept, and is
+//! read again only when the feed says it is out of date (`data/feed.ts`, ported in `reads::feed`), never by its age
+//! unless its read says so. What the sync plan makes objects later moves to the store behind the same screens.
+//!
+//! A read is a [`Read`]: its key and how it is read. A screen watches one while it shows ([`Reads::watch`]); a hidden
+//! screen's watch is not shown, and what it watches is read behind everything else the workspace has. A press changes
+//! what is kept at once ([`Reads::set`]), and takes it back by reading again what the runtime kept.
+//!
+//! Its rules are TanStack's, as the renderer sets them: no read is ever cancelled; a read asked for while one is under
+//! way joins it; a failed read keeps what was read before; a read nobody watches is let go after `kept_for`.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::rc::{Rc, Weak};
+use std::task::{Context, Poll, Waker};
+
+use althar_contract::{Call, Lane};
+use althar_store::sync::Runtime;
+use futures_lite::future::{BoxedLocal, FutureExt};
+
+use crate::api::Calls;
+use crate::errors::Failed;
+
+/// How long a read nobody watches is kept (TanStack's `gcTime`), in milliseconds: five minutes.
+pub const KEPT_FOR: u64 = 5 * 60 * 1000;
+
+/// A read's key: its name, and what it is of, each a string or none (the renderer's `keys`, as arrays).
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ReadKey {
+    pub name: &'static str,
+    pub of: Vec<Option<String>>,
+}
+
+impl ReadKey {
+    pub fn new(name: &'static str) -> ReadKey {
+        ReadKey {
+            name,
+            of: Vec::new(),
+        }
+    }
+
+    /// Of one more thing: a string, or none.
+    pub fn of(mut self, part: impl Into<Option<String>>) -> ReadKey {
+        self.of.push(part.into());
+        self
+    }
+
+    /// Of one more string.
+    pub fn and(self, part: &str) -> ReadKey {
+        self.of(Some(part.to_owned()))
+    }
+
+    /// Whether it is named `name` and, where `first` is given, of that first.
+    pub fn is(&self, name: &str, first: Option<Option<&str>>) -> bool {
+        self.name == name
+            && first.is_none_or(|first| self.of.first().map(|part| part.as_deref()) == Some(first))
+    }
+}
+
+impl fmt::Debug for ReadKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.name)?;
+        for part in &self.of {
+            match part {
+                Some(part) => write!(f, "/{part}")?,
+                None => write!(f, "/-")?,
+            }
+        }
+        Ok(())
+    }
+}
+
+type Fetch = Rc<dyn Fn(&Calls, Lane) -> BoxedLocal<Result<Rc<dyn Any>, Failed>>>;
+
+/// What hears the cache's events.
+type Hears = Rc<dyn Fn(&ReadEvent)>;
+
+/// A read: its key, how it is read, and how long what it read is good for.
+pub struct Read<T> {
+    pub key: ReadKey,
+    fetch: Fetch,
+    /// How long what was read is good for, in milliseconds, before a screen that comes to it reads it again (TanStack's
+    /// `staleTime`): none, for ever, as the renderer's reads are, the feed saying when one is out of date.
+    pub stale_after: Option<u64>,
+    /// How long it is kept once nobody watches it; none, for the window's life.
+    pub kept_for: Option<u64>,
+    _of: PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for Read<T> {
+    fn clone(&self) -> Self {
+        Read {
+            key: self.key.clone(),
+            fetch: self.fetch.clone(),
+            stale_after: self.stale_after,
+            kept_for: self.kept_for,
+            _of: PhantomData,
+        }
+    }
+}
+
+impl<T: 'static> Read<T> {
+    /// A read made by `fetch`, given the workspace's calls and the lane it goes in.
+    pub fn new(
+        key: ReadKey,
+        fetch: impl Fn(&Calls, Lane) -> BoxedLocal<Result<T, Failed>> + 'static,
+    ) -> Read<T> {
+        let fetch: Fetch = Rc::new(move |calls, lane| {
+            let read = fetch(calls, lane);
+            async move { read.await.map(|value| Rc::new(value) as Rc<dyn Any>) }.boxed_local()
+        });
+        Read {
+            key,
+            fetch,
+            stale_after: None,
+            kept_for: Some(KEPT_FOR),
+            _of: PhantomData,
+        }
+    }
+
+    /// A call's answer as it is, the call made with `payload` each time.
+    pub fn call<C>(key: ReadKey, payload: C::Payload) -> Read<T>
+    where
+        C: Call<Success = T>,
+        C::Payload: Clone,
+    {
+        Read::new(key, move |calls, lane| {
+            calls.call_in::<C>(payload.clone(), lane)
+        })
+    }
+
+    pub fn stale_after(mut self, ms: Option<u64>) -> Read<T> {
+        self.stale_after = ms;
+        self
+    }
+
+    pub fn kept_for(mut self, ms: Option<u64>) -> Read<T> {
+        self.kept_for = ms;
+        self
+    }
+}
+
+/// What the cache says of a read as it moves, for the feed to follow what is under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadEvent {
+    /// A read of it began.
+    Began(ReadKey),
+    /// A read of it landed, as read (not set by a press).
+    Landed(ReadKey),
+    /// It was let go.
+    Removed(ReadKey),
+}
+
+/// Which reads an invalidation reads again at once: those a shown screen watches, every one the cache holds, or none
+/// (only marked, read as a screen next comes to it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    Shown,
+    All,
+    None,
+}
+
+/// How a read stands, as a screen draws it.
+#[derive(Clone, Debug, Default)]
+pub struct Standing {
+    /// What was last read, or set; none before the first read lands.
+    pub data: Option<Rc<dyn Any>>,
+    /// Why the last read failed, where it did (what was read before stays).
+    pub failed: Option<Failed>,
+    /// A read is under way.
+    pub reading: bool,
+    /// The feed said it is out of date, and it hasn't been read since.
+    pub stale: bool,
+}
+
+struct Watcher {
+    id: u64,
+    shown: bool,
+    told: Rc<dyn Fn()>,
+}
+
+struct Entry {
+    fetch: Option<Fetch>,
+    data: Option<Rc<dyn Any>>,
+    /// When what it holds was read, on the runtime's clock.
+    read_at: u64,
+    failed: Option<Failed>,
+    reading: bool,
+    stale: bool,
+    stale_after: Option<u64>,
+    kept_for: Option<u64>,
+    watchers: Vec<Watcher>,
+    /// Who waits on the read under way, or the first.
+    waiting: Vec<Rc<Slot>>,
+    /// How many times it was let go of, so a wait to let it go knows whether it was watched again meanwhile.
+    unwatched: u64,
+}
+
+impl Entry {
+    fn new(fetch: Option<Fetch>, stale_after: Option<u64>, kept_for: Option<u64>) -> Entry {
+        Entry {
+            fetch,
+            data: None,
+            read_at: 0,
+            failed: None,
+            reading: false,
+            stale: false,
+            stale_after,
+            kept_for,
+            watchers: Vec::new(),
+            waiting: Vec::new(),
+            unwatched: 0,
+        }
+    }
+
+    fn shown(&self) -> bool {
+        self.watchers.iter().any(|watcher| watcher.shown)
+    }
+
+    fn told(&self) -> Vec<Rc<dyn Fn()>> {
+        self.watchers
+            .iter()
+            .map(|watcher| watcher.told.clone())
+            .collect()
+    }
+}
+
+struct Inner {
+    calls: Calls,
+    runtime: Runtime,
+    entries: RefCell<HashMap<ReadKey, Entry>>,
+    events: RefCell<Vec<(u64, Hears)>>,
+    next: RefCell<u64>,
+}
+
+/// A workspace's reads beside its store. Clones are the same.
+#[derive(Clone)]
+pub struct Reads {
+    inner: Rc<Inner>,
+}
+
+impl Reads {
+    pub fn new(calls: Calls, runtime: Runtime) -> Reads {
+        Reads {
+            inner: Rc::new(Inner {
+                calls,
+                runtime,
+                entries: RefCell::new(HashMap::new()),
+                events: RefCell::new(Vec::new()),
+                next: RefCell::new(0),
+            }),
+        }
+    }
+
+    pub fn calls(&self) -> &Calls {
+        &self.inner.calls
+    }
+
+    /// What is kept of a read, where it is (`getQueryData`).
+    pub fn get<T: 'static>(&self, key: &ReadKey) -> Option<Rc<T>> {
+        let entries = self.inner.entries.borrow();
+        let data = entries.get(key)?.data.clone()?;
+        data.downcast::<T>().ok()
+    }
+
+    /// How a read stands.
+    pub fn standing(&self, key: &ReadKey) -> Option<Standing> {
+        let entries = self.inner.entries.borrow();
+        let entry = entries.get(key)?;
+        Some(Standing {
+            data: entry.data.clone(),
+            failed: entry.failed.clone(),
+            reading: entry.reading,
+            stale: entry.stale,
+        })
+    }
+
+    /// Whether the cache holds a read by this key.
+    pub fn has(&self, key: &ReadKey) -> bool {
+        self.inner.entries.borrow().contains_key(key)
+    }
+
+    /// The keys of every read held named `name`, and, where `first` is given, of that first (`findAll`).
+    pub fn keys(&self, name: &str, first: Option<Option<&str>>) -> Vec<ReadKey> {
+        let mut keys: Vec<ReadKey> = self
+            .inner
+            .entries
+            .borrow()
+            .keys()
+            .filter(|key| key.is(name, first))
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    /// Every key held.
+    pub fn all(&self) -> Vec<ReadKey> {
+        let mut keys: Vec<ReadKey> = self.inner.entries.borrow().keys().cloned().collect();
+        keys.sort();
+        keys
+    }
+
+    /// Watches a read while a screen shows it, or keeps it hidden (`shown` false): read now where nothing is kept of
+    /// it, or what is kept is out of date, and `told` each time it moves after. Drop the watch to let it go.
+    pub fn watch<T: 'static>(
+        &self,
+        read: &Read<T>,
+        shown: bool,
+        told: impl Fn() + 'static,
+    ) -> Watch<T> {
+        let id = self.next();
+        let now = self.inner.runtime.clock.now();
+        let wanted = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let entry = entries.entry(read.key.clone()).or_insert_with(|| {
+                Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
+            });
+            if entry.fetch.is_none() {
+                entry.fetch = Some(read.fetch.clone());
+            }
+            entry.watchers.push(Watcher {
+                id,
+                shown,
+                told: Rc::new(told),
+            });
+            let old = entry
+                .stale_after
+                .is_some_and(|after| now.saturating_sub(entry.read_at) >= after);
+            !entry.reading && (entry.data.is_none() || entry.stale || old)
+        };
+        if wanted {
+            self.read_now(
+                &read.key,
+                if shown {
+                    Lane::Immediate
+                } else {
+                    Lane::Background
+                },
+            );
+        }
+        Watch {
+            reads: Rc::downgrade(&self.inner),
+            key: read.key.clone(),
+            id,
+            _of: PhantomData,
+        }
+    }
+
+    /// What a read holds, read where nothing is kept of it (`ensureQueryData`): what is kept at once, else the read
+    /// under way, or one begun now, in the lane a screen waits on.
+    pub fn ensure<T: 'static>(&self, read: &Read<T>) -> BoxedLocal<Result<Rc<T>, Failed>> {
+        if let Some(kept) = self.get::<T>(&read.key) {
+            return async move { Ok(kept) }.boxed_local();
+        }
+        self.reading(read, Lane::Immediate, false)
+    }
+
+    /// Reads it now, and what it read (`fetchQuery`): one under way is joined.
+    pub fn fetch<T: 'static>(
+        &self,
+        read: &Read<T>,
+        lane: Lane,
+    ) -> BoxedLocal<Result<Rc<T>, Failed>> {
+        self.reading(read, lane, true)
+    }
+
+    /// Reads it ahead where nothing is kept of it, or it is out of date, nobody waiting on it (`prefetchQuery`): what
+    /// a hover reads before the click that opens it.
+    pub fn read_ahead<T: 'static>(&self, read: &Read<T>) {
+        let wanted = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let entry = entries.entry(read.key.clone()).or_insert_with(|| {
+                Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
+            });
+            !entry.reading && (entry.data.is_none() || entry.stale)
+        };
+        if wanted {
+            self.read_now(&read.key, Lane::Immediate);
+        }
+        self.let_go_later(&read.key);
+    }
+
+    /// Changes what is kept of a read at once, as a press shows it (`setQueryData`): `change` is given what is kept,
+    /// and what it gives is kept, or the read is left as it was where it gives none. Not a read: what was read is no
+    /// newer for it.
+    pub fn set<T: 'static>(&self, key: &ReadKey, change: impl FnOnce(Option<&T>) -> Option<T>) {
+        let told = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let entry = entries
+                .entry(key.clone())
+                .or_insert_with(|| Entry::new(None, None, Some(KEPT_FOR)));
+            let was = entry.data.clone();
+            let was = was.as_ref().and_then(|data| data.downcast_ref::<T>());
+            let Some(next) = change(was) else {
+                return;
+            };
+            entry.data = Some(Rc::new(next));
+            entry.told()
+        };
+        for told in told {
+            told();
+        }
+        self.let_go_later(key);
+    }
+
+    /// Marks a read out of date, and reads it again at once where `again` says (`invalidateQueries`, never cancelling
+    /// a read under way: one asked for while one is reading is that one). In `lane`.
+    pub fn invalidate(&self, key: &ReadKey, again: Again, lane: Lane) {
+        let read = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            entry.stale = true;
+            let read = match again {
+                Again::Shown => entry.shown(),
+                Again::All => true,
+                Again::None => false,
+            };
+            read && !entry.reading && entry.fetch.is_some()
+        };
+        if read {
+            self.read_now(key, lane);
+        }
+    }
+
+    /// Reads it again now where it is held, a read under way being that one (`refetchQueries`).
+    pub fn refetch(&self, key: &ReadKey, lane: Lane) {
+        let read = {
+            let entries = self.inner.entries.borrow();
+            entries
+                .get(key)
+                .is_some_and(|entry| !entry.reading && entry.fetch.is_some())
+        };
+        if read {
+            self.read_now(key, lane);
+        }
+    }
+
+    /// Lets go of a read (`removeQueries`).
+    pub fn remove(&self, key: &ReadKey) {
+        let removed = self.inner.entries.borrow_mut().remove(key).is_some();
+        if removed {
+            self.tell(&ReadEvent::Removed(key.clone()));
+        }
+    }
+
+    /// Every read starts again, as the workspace refused the watch whole (`resetQueries`): each is out of date, and
+    /// those a screen shows are read again at once; what was read stays shown until they land.
+    pub fn reset(&self) {
+        let keys = self.all();
+        for key in keys {
+            self.invalidate(&key, Again::Shown, Lane::Immediate);
+        }
+    }
+
+    /// Hears what the cache says of its reads as they move, until the id given is let go (`unlisten`).
+    pub fn listen(&self, listener: impl Fn(&ReadEvent) + 'static) -> u64 {
+        let id = self.next();
+        self.inner.events.borrow_mut().push((id, Rc::new(listener)));
+        id
+    }
+
+    pub fn unlisten(&self, id: u64) {
+        self.inner.events.borrow_mut().retain(|(one, _)| *one != id);
+    }
+
+    fn next(&self) -> u64 {
+        let mut next = self.inner.next.borrow_mut();
+        *next += 1;
+        *next
+    }
+
+    fn tell(&self, event: &ReadEvent) {
+        let listeners: Vec<Hears> = self
+            .inner
+            .events
+            .borrow()
+            .iter()
+            .map(|(_, listener)| listener.clone())
+            .collect();
+        for listener in listeners {
+            listener(event);
+        }
+    }
+
+    fn reading<T: 'static>(
+        &self,
+        read: &Read<T>,
+        lane: Lane,
+        again: bool,
+    ) -> BoxedLocal<Result<Rc<T>, Failed>> {
+        let slot = Rc::new(Slot::default());
+        let start = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let entry = entries.entry(read.key.clone()).or_insert_with(|| {
+                Entry::new(Some(read.fetch.clone()), read.stale_after, read.kept_for)
+            });
+            if entry.fetch.is_none() {
+                entry.fetch = Some(read.fetch.clone());
+            }
+            entry.waiting.push(slot.clone());
+            !entry.reading && (again || entry.data.is_none())
+        };
+        if start {
+            self.read_now(&read.key, lane);
+        }
+        self.let_go_later(&read.key);
+        async move {
+            let data = Waiting(slot).await?;
+            data.downcast::<T>().map_err(|_| {
+                Failed::unsent(althar_contract::ApiError::request_failed(
+                    "a read of another type",
+                ))
+            })
+        }
+        .boxed_local()
+    }
+
+    /// Begins a read of `key`, which nothing is reading.
+    fn read_now(&self, key: &ReadKey, lane: Lane) {
+        let fetch = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            let Some(fetch) = entry.fetch.clone() else {
+                return;
+            };
+            entry.reading = true;
+            fetch
+        };
+        self.tell(&ReadEvent::Began(key.clone()));
+        self.tell_watchers(key);
+        let read = fetch(&self.inner.calls, lane);
+        let me = Rc::downgrade(&self.inner);
+        let key = key.clone();
+        self.inner.runtime.spawn.spawn(
+            async move {
+                let answer = read.await;
+                let Some(inner) = me.upgrade() else { return };
+                let reads = Reads { inner };
+                reads.landed(&key, answer);
+            }
+            .boxed_local(),
+        );
+    }
+
+    fn landed(&self, key: &ReadKey, answer: Result<Rc<dyn Any>, Failed>) {
+        let now = self.inner.runtime.clock.now();
+        let (waiting, told, ok) = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            entry.reading = false;
+            let ok = answer.is_ok();
+            match &answer {
+                Ok(data) => {
+                    entry.data = Some(data.clone());
+                    entry.read_at = now;
+                    entry.failed = None;
+                    entry.stale = false;
+                }
+                Err(failed) => entry.failed = Some(failed.clone()),
+            }
+            (std::mem::take(&mut entry.waiting), entry.told(), ok)
+        };
+        for slot in waiting {
+            slot.fill(answer.clone());
+        }
+        if ok {
+            self.tell(&ReadEvent::Landed(key.clone()));
+        }
+        for told in told {
+            told();
+        }
+        self.let_go_later(key);
+    }
+
+    fn tell_watchers(&self, key: &ReadKey) {
+        let told = self
+            .inner
+            .entries
+            .borrow()
+            .get(key)
+            .map(Entry::told)
+            .unwrap_or_default();
+        for told in told {
+            told();
+        }
+    }
+
+    fn unwatch(&self, key: &ReadKey, id: u64) {
+        {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            entry.watchers.retain(|watcher| watcher.id != id);
+        }
+        self.let_go_later(key);
+    }
+
+    fn set_shown(&self, key: &ReadKey, id: u64, shown: bool) {
+        let read = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            let Some(watcher) = entry.watchers.iter_mut().find(|watcher| watcher.id == id) else {
+                return;
+            };
+            let was = watcher.shown;
+            watcher.shown = shown;
+            // Shown again: what the feed marked meanwhile is read now.
+            shown && !was && entry.stale && !entry.reading && entry.fetch.is_some()
+        };
+        if read {
+            self.read_now(key, Lane::Immediate);
+        }
+    }
+
+    /// Lets go of a read once nobody has watched it, or waited on it, for as long as it is kept.
+    fn let_go_later(&self, key: &ReadKey) {
+        let (count, kept_for) = {
+            let mut entries = self.inner.entries.borrow_mut();
+            let Some(entry) = entries.get_mut(key) else {
+                return;
+            };
+            if !entry.watchers.is_empty() || entry.reading || !entry.waiting.is_empty() {
+                return;
+            }
+            let Some(kept_for) = entry.kept_for else {
+                return;
+            };
+            entry.unwatched += 1;
+            (entry.unwatched, kept_for)
+        };
+        let me = Rc::downgrade(&self.inner);
+        let sleep = self.inner.runtime.clock.sleep(kept_for);
+        let key = key.clone();
+        self.inner.runtime.spawn.spawn(
+            async move {
+                sleep.await;
+                let Some(inner) = me.upgrade() else { return };
+                let reads = Reads { inner };
+                let gone = {
+                    let mut entries = reads.inner.entries.borrow_mut();
+                    let idle = entries.get(&key).is_some_and(|entry| {
+                        entry.unwatched == count
+                            && entry.watchers.is_empty()
+                            && !entry.reading
+                            && entry.waiting.is_empty()
+                    });
+                    idle && entries.remove(&key).is_some()
+                };
+                if gone {
+                    reads.tell(&ReadEvent::Removed(key));
+                }
+            }
+            .boxed_local(),
+        );
+    }
+}
+
+/// A screen's watch of a read: what it holds, as it moves. Dropped, it lets the read go.
+pub struct Watch<T> {
+    reads: Weak<Inner>,
+    key: ReadKey,
+    id: u64,
+    _of: PhantomData<fn() -> T>,
+}
+
+impl<T: 'static> Watch<T> {
+    pub fn key(&self) -> &ReadKey {
+        &self.key
+    }
+
+    fn reads(&self) -> Option<Reads> {
+        self.reads.upgrade().map(|inner| Reads { inner })
+    }
+
+    /// What was last read, or set.
+    pub fn data(&self) -> Option<Rc<T>> {
+        self.reads()?.get::<T>(&self.key)
+    }
+
+    /// Why the last read failed, where it did.
+    pub fn failed(&self) -> Option<Failed> {
+        self.reads()?.standing(&self.key)?.failed
+    }
+
+    /// Whether a read is under way.
+    pub fn reading(&self) -> bool {
+        self.reads()
+            .and_then(|reads| reads.standing(&self.key))
+            .is_some_and(|standing| standing.reading)
+    }
+
+    /// The screen shows, or is kept hidden: shown again, what the feed marked meanwhile is read at once.
+    pub fn set_shown(&self, shown: bool) {
+        if let Some(reads) = self.reads() {
+            reads.set_shown(&self.key, self.id, shown);
+        }
+    }
+}
+
+impl<T> Drop for Watch<T> {
+    fn drop(&mut self) {
+        if let Some(inner) = self.reads.upgrade() {
+            Reads { inner }.unwatch(&self.key, self.id);
+        }
+    }
+}
+
+/// Where a read's answer is put for whoever waits on it.
+#[derive(Default)]
+struct Slot {
+    answer: RefCell<Option<Result<Rc<dyn Any>, Failed>>>,
+    waker: RefCell<Option<Waker>>,
+}
+
+impl Slot {
+    fn fill(&self, answer: Result<Rc<dyn Any>, Failed>) {
+        *self.answer.borrow_mut() = Some(answer);
+        if let Some(waker) = self.waker.borrow_mut().take() {
+            waker.wake();
+        }
+    }
+}
+
+/// A wait on a read's answer.
+struct Waiting(Rc<Slot>);
+
+impl Future for Waiting {
+    type Output = Result<Rc<dyn Any>, Failed>;
+
+    fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+        if let Some(answer) = self.0.answer.borrow_mut().take() {
+            return Poll::Ready(answer);
+        }
+        *self.0.waker.borrow_mut() = Some(context.waker().clone());
+        Poll::Pending
+    }
+}

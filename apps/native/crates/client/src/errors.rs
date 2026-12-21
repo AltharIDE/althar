@@ -5,10 +5,10 @@
 //! connection closed under it, or there was none) is said as the window says one: Althar's runtime didn't answer.
 
 use althar_contract::{
-    ApiError, ErrorCode, ErrorCodeChangedSinceSeenWhat, ErrorCodeCommandRefusedWhy,
-    ErrorCodeConnectionRefusedWhy, ErrorCodeDeviceRefusedWhy, ErrorCodeDraftChangedWhat,
-    ErrorCodeForbiddenWhy, ErrorCodeNotFoundWhat, ErrorCodePersonRequiredWhy,
-    ErrorCodeSnapshotRequiredWhy,
+    ApiError, ErrorCode, ErrorCodeChangedSinceSeenWhat, ErrorCodeCloudRefusedWhy,
+    ErrorCodeCommandRefusedWhy, ErrorCodeConnectionRefusedWhy, ErrorCodeDeviceRefusedWhy,
+    ErrorCodeDraftChangedWhat, ErrorCodeForbiddenWhy, ErrorCodeNotFoundWhat,
+    ErrorCodePersonRequiredWhy, ErrorCodeSnapshotRequiredWhy,
 };
 use althar_store::wire::{Failure, Refusal};
 use althar_words::words;
@@ -250,6 +250,29 @@ pub fn code_words(code: &ErrorCode) -> Option<String> {
                 Refused => refused,
                 NoSocket => no_socket,
             })
+        }
+        ErrorCode::CloudRefused(code) => {
+            let table = workspace.cloud_refused;
+            match &code.why {
+                ErrorCodeCloudRefusedWhy::HandleTaken => {
+                    Some(table.handle_taken(code.handle.as_deref()))
+                }
+                why => pick!(table, why, ErrorCodeCloudRefusedWhy {
+                    Unreachable => unreachable,
+                    SignedOut => signed_out,
+                    NameMalformed => name_malformed,
+                    HandleMalformed => handle_malformed,
+                    PictureUnreadable => picture_unreadable,
+                    PictureTooLarge => picture_too_large,
+                    Confirm => confirm,
+                    SignInAgain => sign_in_again,
+                    SoleOwner => sole_owner,
+                    Gone => gone,
+                    AnotherAccount => another_account,
+                    Refused => refused,
+                    HandleTaken => refused,
+                }),
+            }
         }
         ErrorCode::InstructionsRefused(code) => match (code.why.as_str(), code.most) {
             ("long", Some(most)) => Some(said.instructions_too_long(most as f64)),
