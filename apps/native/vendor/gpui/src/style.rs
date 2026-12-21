@@ -422,6 +422,12 @@ pub struct Style {
     #[refineable]
     pub corner_radii: Corners<AbsoluteLength>,
 
+    /// Each corner's radius as a share of the box it rounds, where it has one, in place of
+    /// its length in `corner_radii`: CSS's `border-radius: 50%`, worked out against the box
+    /// as it is painted ([`Style::corner_radii_in`]).
+    #[refineable]
+    pub corner_shares: Corners<Option<f32>>,
+
     /// Box shadow of the element
     pub box_shadow: Vec<BoxShadow>,
 
@@ -902,6 +908,24 @@ impl Style {
         }
     }
 
+    /// The radius of each corner of a box of `size` with this style: its share of the box
+    /// where it has one (`corner_shares`), else its length, and none more than half the box's
+    /// shorter side. A corner here is a circle's, so a share is of the shorter side: of a
+    /// square box it is CSS's percentage, and of another it rounds the corner as far as a
+    /// circle can where CSS draws an ellipse's.
+    pub fn corner_radii_in(&self, size: Size<Pixels>, rem_size: Pixels) -> Corners<Pixels> {
+        let lengths = self.corner_radii.to_pixels(rem_size);
+        let side = size.width.min(size.height);
+        let radius = |share: Option<f32>, length: Pixels| share.map_or(length, |share| side * share);
+        Corners {
+            top_left: radius(self.corner_shares.top_left, lengths.top_left),
+            top_right: radius(self.corner_shares.top_right, lengths.top_right),
+            bottom_right: radius(self.corner_shares.bottom_right, lengths.bottom_right),
+            bottom_left: radius(self.corner_shares.bottom_left, lengths.bottom_left),
+        }
+        .clamp_radii_for_quad_size(size)
+    }
+
     /// Paints the background of an element styled with this style.
     pub fn paint(
         &self,
@@ -921,10 +945,7 @@ impl Style {
         }
 
         let rem_size = window.rem_size();
-        let corner_radii = self
-            .corner_radii
-            .to_pixels(rem_size)
-            .clamp_radii_for_quad_size(bounds.size);
+        let corner_radii = self.corner_radii_in(bounds.size, rem_size);
 
         window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
 
@@ -1023,6 +1044,7 @@ impl Default for Style {
             border_color: None,
             border_style: BorderStyle::default(),
             corner_radii: Corners::default(),
+            corner_shares: Corners::default(),
             box_shadow: Default::default(),
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
@@ -1059,6 +1081,12 @@ pub struct UnderlineStyle {
 
     /// Whether the underline should be wavy, like in a spell checker.
     pub wavy: bool,
+
+    /// How far below the baseline its top is, where its text is set by CSS
+    /// (`text-underline-offset`, with the gap Chromium leaves under the baseline): a whole
+    /// number of the device's pixels, worked out by who sets it. `None` puts it where the
+    /// font's descent does.
+    pub offset: Option<Pixels>,
 }
 
 /// The properties that can be applied to a strikethrough.
@@ -1584,6 +1612,7 @@ mod tests {
                 thickness: px(2.),
                 color: Some(red()),
                 wavy: true,
+                offset: None,
             }),
         };
         let expected_style = style_b;
@@ -1616,6 +1645,7 @@ mod tests {
                 thickness: px(4.),
                 color: None,
                 wavy: false,
+                offset: None,
             }),
         };
 
@@ -1634,6 +1664,7 @@ mod tests {
                 thickness: px(4.),
                 color: None,
                 wavy: false,
+                offset: None,
             }),
         };
 

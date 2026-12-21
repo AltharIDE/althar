@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 16:14:03 +0000
+Subject: [PATCH 13/22] An element's given label, for a caller that names it
+ only where nothing else has
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ gpui/src/elements/div.rs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
+index 882d0e7..3cea912 100644
+--- a/gpui/src/elements/div.rs
++++ b/gpui/src/elements/div.rs
+@@ -2295,6 +2295,12 @@ pub struct Interactivity {
+ }
+ 
+ impl Interactivity {
++    /// The accessible label given to this element, if one was: for a caller that names an element only where nothing
++    /// else has, as words name a link that has no `aria-label`.
++    pub fn given_label(&self) -> Option<&SharedString> {
++        self.aria.label.as_ref()
++    }
++
+     /// Layout this element according to this interactivity state's configured styles
+     pub fn request_layout(
+         &mut self,
