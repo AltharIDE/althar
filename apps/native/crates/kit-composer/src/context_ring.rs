@@ -548,4 +548,32 @@ mod tests {
         assert_eq!(share(-3., 400.), 0.);
         assert_eq!(share(10., 0.), 0.);
     }
+
+    #[test]
+    fn a_usage_figure_takes_one_qualifier_at_most() {
+        use althar_kit::foundations::usage::{usage_figure, usage_text};
+        let t = usage_text();
+        assert_eq!(usage_figure(&claude(0.04), t), "< 0.1% of week");
+        assert_eq!(usage_figure(&claude(0.4), t), "~0.4% of week");
+        assert_eq!(usage_figure(&claude(8.2), t), "~8% of week");
+        let exact = UsageLine {
+            estimated: false,
+            ..claude(0.04)
+        };
+        assert_eq!(usage_figure(&exact, t), "< 0.1% of week");
+    }
+
+    #[test]
+    fn a_usage_figure_leaves_out_of_what_ran_the_models_already_said_nearby() {
+        use althar_kit::foundations::usage::{usage_text, usage_what};
+        let t = usage_text();
+        assert_eq!(
+            usage_what(&claude(1.), &["Claude Opus 5.5"], t),
+            "2.6M tokens"
+        );
+        assert_eq!(
+            usage_what(&claude(1.), &[], t),
+            "Claude Opus 5.5 · 2.6M tokens"
+        );
+    }
 }

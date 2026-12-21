@@ -917,7 +917,14 @@ impl RenderOnce for ModelBrowser {
                 // The scrim hears a press outside the box, not one in it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
-            .observed()
+            // A modal dialog hides the page under it from assistive technology, as Radix's does.
+            .finish(|host| {
+                althar_kit::observe::say(althar_kit::observe::Said {
+                    modal: true,
+                    ..Default::default()
+                });
+                host.observe().into_any_element()
+            })
             // Radix's title, in `VisuallyHidden`: a pixel pulled out of the flow, its `h2` below it, clipped away, with
             // the box Chromium gives one (1px wide, 1.5em of 13px high at the root's line height, 0.83em above).
             .element(
@@ -1117,10 +1124,10 @@ mod tests {
     //! `packages/ui/tests/composer/ModelBrowser/ModelBrowser.test.tsx`: it starts in the search, searches and uses the
     //! first on Enter, lists the usable first and pinned first, filters, moves with the arrows and pins with ⌘P, picks,
     //! pins, connects and closes, names an unknown runtime by its id, and says nothing beside a name but what is off.
-    //! Not ported: the two that say a name cut short in full on hover and focus, which ask the DOM for `scrollWidth`;
-    //! "whole" is held here, and the cut is held by the gallery's story of the longest names.
+    //! The web's two that say a name cut short in full on hover and focus tell the DOM every name is cut
+    //! (`scrollWidth`); here a name too long for its cell is laid out and cut, and a whole one says nothing more.
 
-    use std::{cell::RefCell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc, time::Duration};
 
     use gpui_kit::{VisualTestContext, accesskit::Role, point};
 
@@ -1392,5 +1399,62 @@ mod tests {
         assert!(crate::harness::lines(cx).iter().any(|l| l == "Context"));
         typed("some-new-model", cx);
         assert!(!crate::harness::lines(cx).iter().any(|l| l == "Context"));
+    }
+
+    fn tips(cx: &mut VisualTestContext) -> Vec<String> {
+        with_role(Role::Tooltip, cx)
+            .iter()
+            .map(|node| node.node.label().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// A name too long for its cell: the web's tests say every name is cut (`scrollWidth` over `clientWidth`);
+    /// here the row is laid out, and cuts what has no room.
+    const LONG: &str = ", the one that answers before the question has been asked whole";
+
+    fn long_named(ids: &[&str], blocked: &[&str]) -> ModelBrowserProps {
+        let mut props = props(&[], blocked, &[]);
+        for model in &mut props.models {
+            if ids.contains(&model.id.as_ref()) {
+                model.name = format!("{}{LONG}", model.name).into();
+            }
+        }
+        props
+    }
+
+    fn point_at(name: &str, cx: &mut VisualTestContext) {
+        let at = middle(name, Role::Button, cx);
+        cx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        crate::harness::after(Duration::from_millis(800), cx);
+    }
+
+    #[test]
+    fn it_says_a_cut_name_in_full_on_focus_and_on_hover() {
+        let (cx, _) = shown(long_named(&["claude-haiku-4-5", "claude-opus-5"], &[]));
+        // The arrows move focus into the list, onto the second row's button.
+        keys("down down", cx);
+        // The first row's tip, opened as focus passed over it, shuts as the second's opens.
+        crate::harness::after(Duration::from_millis(400), cx);
+        assert_eq!(tips(cx), [format!("Claude Haiku 4.5{LONG}")]);
+        keys("escape", cx);
+        point_at("Use Claude Opus 5", cx);
+        assert_eq!(tips(cx), [format!("Claude Opus 5{LONG}")]);
+    }
+
+    #[test]
+    fn it_says_a_cut_name_in_full_on_a_switched_off_row_too() {
+        let (cx, _) = shown(long_named(&["claude-haiku-4-5"], &["claude-haiku-4-5"]));
+        point_at("Use Claude Haiku 4.5", cx);
+        assert_eq!(tips(cx), [format!("Claude Haiku 4.5{LONG}")]);
+    }
+
+    #[test]
+    fn it_says_nothing_more_where_the_name_is_whole() {
+        let (cx, _) = shown(props(&[], &[], &[]));
+        keys("down down", cx);
+        crate::harness::after(Duration::from_millis(400), cx);
+        assert!(tips(cx).is_empty());
+        point_at("Use Claude Opus 5", cx);
+        assert!(tips(cx).is_empty());
     }
 }

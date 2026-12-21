@@ -483,6 +483,18 @@ mod commands {
         let words = painted(cx);
         assert!(words.contains("/goal"), "{words}");
         assert!(words.contains("a new objective"), "{words}");
+        // The command is a span of its own in the words drawn over the field, in Althar's colour (`.commandName`).
+        let drawn = crate::harness::classed("commandWords", cx);
+        let spans: Vec<(String, String)> = drawn[0]
+            .spans
+            .iter()
+            .map(|span| (span.classes.join(" "), span.text.to_string()))
+            .collect();
+        assert_eq!(
+            spans[0],
+            ("commandName".into(), "/goal ".into()),
+            "{spans:?}"
+        );
     }
 
     #[test]
@@ -849,6 +861,22 @@ mod history_in_the_composer {
         assert_eq!(shown(cx), ["one.png", "two.png"]);
     }
 
+    /// The web's field hears its own Undo and Redo, from the menu, as `beforeinput`; here they are the field's
+    /// actions, which a menu's items dispatch.
+    #[test]
+    fn makes_the_fields_own_undo_and_redo_from_the_menu_the_historys() {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Remove one.png", cx);
+        into_field(cx);
+        cx.dispatch_action(Undo);
+        frame(cx);
+        assert_eq!(shown(cx), ["one.png", "two.png"]);
+        cx.dispatch_action(Redo);
+        frame(cx);
+        assert_eq!(shown(cx), ["two.png"]);
+    }
+
     #[test]
     fn takes_back_words_put_in_other_than_by_typing_as_a_step_of_their_own() {
         let (log, mut app) = with_images("Look");
@@ -1180,5 +1208,116 @@ mod send_now {
             let words = crate::harness::words_of(&send_now, cx);
             assert_eq!(words.contains("Send now"), said, "{width} px: {words:?}");
         }
+    }
+}
+
+mod on_the_edge {
+    use gpui_kit::{ParentElement as _, Styled as _, div, px};
+
+    use super::*;
+    use crate::{
+        harness::{text_of, with_attr},
+        merging_pill::{MergingBack, MergingPill, MergingPillProps, MergingRow},
+    };
+
+    fn merging() -> Vec<MergingRow> {
+        const PULL: &str = "https://github.com/kestrel/api/pull/";
+        serde_json::from_value(serde_json::json!([
+            {"key": "1", "label": "#1224", "title": "Plan card offers Runs on", "url": format!("{PULL}1224"), "state": "merged"},
+            {"key": "2", "label": "#1226", "title": "Keep for later shelves a task", "url": format!("{PULL}1226"),
+             "state": "sent_back", "reason": "its checks failed. Its lead is on it."},
+            {"key": "3", "label": "Workers readiness", "title": "", "url": null, "state": "waiting",
+             "once": "once its checks pass"}
+        ]))
+        .unwrap()
+    }
+
+    /// A composer 700 px wide, lower in the window so what floats on its top edge is in it.
+    fn wide(composer: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+        div()
+            .w(px(700.))
+            .pt(px(400.))
+            .child(composer)
+            .into_any_element()
+    }
+
+    /// `MergingPill.test.tsx`' "folds back on Escape, but not on a field's own Escape": Escape in the composer's field
+    /// is the field's, and the card over it stays open.
+    #[test]
+    fn a_fields_own_escape_leaves_the_merging_card_open() {
+        let log = log();
+        let mut app = app();
+        let draw = host(
+            &log,
+            |_, _| {},
+            |c, _| {
+                c.above(MergingPill::new(
+                    "pill",
+                    MergingPillProps {
+                        rows: merging(),
+                        default_open: true,
+                        ..MergingPillProps::default()
+                    },
+                ))
+            },
+        );
+        let cx = open(&mut app, move |window, cx| wide(draw(window, cx)));
+        let field = with_role(Role::MultilineTextInput, cx).remove(0);
+        click(field.bounds.center(), cx);
+        assert!(field_focused(cx));
+        keys("escape", cx);
+        assert_eq!(with_role(Role::Region, cx).len(), 1);
+    }
+
+    fn field_focused(cx: &mut VisualTestContext) -> bool {
+        with_role(Role::MultilineTextInput, cx)
+            .iter()
+            .any(|field| field.focused)
+    }
+
+    /// `MergingPill.test.tsx`: the pill and why one came back are in what floats on the composer's edge.
+    #[test]
+    fn the_merging_pill_sits_on_the_composers_edge_beside_what_else_floats_there() {
+        let log = log();
+        let mut app = app();
+        let draw = host(
+            &log,
+            |_, _| {},
+            |c, _| {
+                c.above(MergingPill::new(
+                    "pill",
+                    MergingPillProps {
+                        rows: merging(),
+                        ..MergingPillProps::default()
+                    },
+                ))
+                .notice(MergingBack::new(merging()))
+            },
+        );
+        let cx = open(&mut app, move |window, cx| wide(draw(window, cx)));
+        frame(cx);
+        let edge = with_attr("data-composer-floats", cx);
+        assert_eq!(edge.len(), 1);
+        let pill = with_role(Role::Button, cx)
+            .into_iter()
+            .find(|node| {
+                node.node
+                    .label()
+                    .is_some_and(|label| label.starts_with("Merging:"))
+            })
+            .expect("the pill");
+        let (on, it) = (edge[0].bounds, pill.bounds);
+        assert!(
+            on.left() <= it.left()
+                && it.right() <= on.right()
+                && on.top() <= it.top()
+                && it.bottom() <= on.bottom(),
+            "the pill {it:?} on the edge {on:?}"
+        );
+        let said = text_of(&edge[0], cx);
+        assert!(
+            said.contains("#1226 sent back. Its checks failed. Its lead is on it."),
+            "{said}"
+        );
     }
 }
