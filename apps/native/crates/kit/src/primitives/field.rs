@@ -83,6 +83,8 @@ pub struct Field {
     id: ElementId,
     props: FieldProps,
     area: bool,
+    /// Whether it finds in a list it opened, as a `combobox` does.
+    combobox: bool,
     description: Option<SharedString>,
     on_change: Option<ChangeHandler>,
     on_secondary_enter: Option<Then>,
@@ -111,6 +113,7 @@ impl Field {
             id,
             props: FieldProps::default(),
             area,
+            combobox: false,
             description: None,
             on_change: None,
             on_secondary_enter: None,
@@ -118,6 +121,13 @@ impl Field {
             forced: forced::take(Kind::new(if area { "textarea" } else { "input" })),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// A field that finds in the list it opened (`role="combobox"`, `aria-expanded`, `aria-haspopup="listbox"`): a
+    /// select's or a branch picker's search.
+    pub fn combobox(mut self) -> Field {
+        self.combobox = true;
+        self
     }
 
     pub fn props(mut self, props: FieldProps) -> Field {
@@ -227,24 +237,15 @@ impl Kept {
         }
     }
 
-    fn handle(&self, cx: &App) -> gpui_kit::FocusHandle {
+    fn focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus(cx).is_focused(window)
+    }
+
+    /// The input's focus: what the field takes.
+    fn focus(&self, cx: &App) -> gpui_kit::FocusHandle {
         match self {
             Kept::Line(state) => state.read(cx).focus_handle(cx),
             Kept::Lines(state) => state.read(cx).focus_handle(cx),
-        }
-    }
-
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self {
-            Kept::Line(state) => state.read(cx).focus_handle(cx).focus(window, cx),
-            Kept::Lines(state) => state.read(cx).focus_handle(cx).focus(window, cx),
-        }
-    }
-
-    fn focused(&self, window: &Window, cx: &App) -> bool {
-        match self {
-            Kept::Line(state) => state.read(cx).focus_handle(cx).is_focused(window),
-            Kept::Lines(state) => state.read(cx).focus_handle(cx).is_focused(window),
         }
     }
 
@@ -397,7 +398,7 @@ impl RenderOnce for Field {
             && asked.replace(false)
             && !disabled
         {
-            kept.focus(window, cx);
+            kept.focus(cx).focus(window, cx);
         }
         let hovered = window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| false);
         let hover = (*hovered.read(cx) || self.forced.hover) && !disabled;
@@ -442,13 +443,12 @@ impl RenderOnce for Field {
 
         let mut field = div()
             .id(self.id.clone())
-            // The input's focus is the field's, as the web's `<input>` is one element with its role.
-            .when(!disabled, |field| field.track_focus(&kept.handle(cx)))
-            .role(if self.area {
-                Role::MultilineTextInput
-            } else {
-                Role::TextInput
+            .role(match (self.combobox, self.area) {
+                (true, _) => Role::ComboBox,
+                (false, true) => Role::MultilineTextInput,
+                (false, false) => Role::TextInput,
             })
+            .when(self.combobox, |field| field.aria_expanded(true))
             .when_some(name, |field, name| field.aria_label(name))
             .when_some(description, |field, description| {
                 field.aria_description(description)
@@ -502,7 +502,7 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
-        field
+        let field = field
             .child(
                 // As wide as twenty letters unless it is given more or less, as a browser sizes an `<input>`.
                 div()
@@ -519,9 +519,16 @@ impl RenderOnce for Field {
             .aria(Aria {
                 disabled,
                 invalid,
+                has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
-            })
-            .observe()
+            });
+        // The input's focus is the textbox's, as on the web's input: GPUI puts it on the input under the frame,
+        // which has no node of its own (and tracking it here too would make the field two tab stops).
+        crate::observe::say(crate::observe::Said {
+            focus: Some(kept.focus(cx)),
+            ..Default::default()
+        });
+        field.observe()
     }
 }
 

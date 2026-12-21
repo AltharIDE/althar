@@ -49,6 +49,8 @@ pub struct Node {
     pub shortcut: Option<String>,
     pub orientation: Option<String>,
     pub numbers: [Option<f64>; 3],
+    /// The attributes the kit's CSS engine drew it with (`aria-busy`, `data-status`), as the web's element has them.
+    pub attrs: Vec<(String, String)>,
     pub bounds: Bounds<Pixels>,
     pub layer: usize,
     /// The lines painted inside it, as indices into [`Page::lines`].
@@ -96,6 +98,8 @@ pub struct Page {
     /// The story's root (`#storybook-root`) and the viewport.
     pub root: Bounds<Pixels>,
     pub viewport: Bounds<Pixels>,
+    /// The elements the kit's CSS engine drew, each after what it stands in: what a selector finds.
+    pub dom: Vec<observe::Dom>,
 }
 
 impl Page {
@@ -145,10 +149,18 @@ impl Page {
             by_id,
             lines: Vec::new(),
             blocks: Vec::new(),
-            focus: tree["gpui_focus"].as_str().and_then(id_of),
+            // Where GPUI's focus is on a part with no node, the part that says that focus is its own.
+            focus: tree["gpui_focus"].as_str().and_then(id_of).or_else(|| {
+                published
+                    .nodes
+                    .iter()
+                    .find(|node| node.focused)
+                    .map(|node| node.id)
+            }),
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
             root,
             viewport,
+            dom: published.dom.clone(),
         };
         page.lines = published
             .lines
@@ -203,8 +215,54 @@ impl Page {
                     && block.lines.end <= node.lines.end
                     && block.layer == node.layer
             })
+            .fold(
+                (String::new(), None::<Bounds<Pixels>>),
+                |(mut words, before), block| {
+                    // Words set apart on one line (a name in another face between two words) were the web's words
+                    // with a space between: a gap where nothing was painted, as wide as a space or more.
+                    if let Some(before) = before {
+                        let on_one_line = (block.bounds.center().y - before.center().y).abs()
+                            < before.size.height.min(block.bounds.size.height) / 2.;
+                        let gap = block.bounds.left() - before.right();
+                        if on_one_line
+                            && gap >= px(2.)
+                            && !words.ends_with(char::is_whitespace)
+                            && !block.text.starts_with(char::is_whitespace)
+                        {
+                            words.push(' ');
+                        }
+                    }
+                    words.push_str(&block.text);
+                    (words, Some(block.bounds))
+                },
+            )
+            .0
+    }
+
+    /// The words an element of the CSS engine's holds, as [`Page::text_of`] reads a node's.
+    pub fn dom_text(&self, at: usize) -> String {
+        let Some(element) = self.dom.get(at) else {
+            return String::new();
+        };
+        self.blocks
+            .iter()
+            .filter(|block| {
+                block.lines.start >= element.lines.start && block.lines.end <= element.lines.end
+            })
             .map(|block| block.text.as_str())
             .collect()
+    }
+
+    /// Whether the CSS engine's element `outer` holds `inner`, or is it.
+    pub fn dom_holds(&self, outer: usize, inner: usize) -> bool {
+        let mut at = Some(inner);
+        while let Some(index) = at {
+            if index == outer {
+                return true;
+            }
+            at = self.dom.get(index).and_then(|element| element.parent);
+        }
+        false
     }
 
     fn line_of(&self, at: usize, line: &PaintedText) -> Line {
@@ -317,6 +375,12 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
         url: node.url().map(str::to_owned),
         shortcut: node.keyboard_shortcut().map(str::to_owned),
         orientation: aria["orientation"].as_str().map(str::to_lowercase),
+        attrs: record
+            .said
+            .iter()
+            .flat_map(|said| &said.attrs)
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
         numbers: [
             aria["numeric_value"].as_f64(),
             aria["min_numeric_value"].as_f64(),
@@ -340,8 +404,11 @@ pub fn number_text(number: f64) -> String {
 impl Node {
     /// The attribute an element of the web would carry for what this node publishes, where it publishes it: what a
     /// play's `toHaveAttribute` reads. `None` for an attribute the node doesn't have, and for one native never
-    /// publishes (a class, a `data-*`), which the check says.
+    /// publishes (a class, or a `data-*` the kit's CSS engine didn't draw it with), which the check says.
     pub fn attribute(&self, name: &str) -> Option<String> {
+        if let Some((_, value)) = self.attrs.iter().find(|(attr, _)| attr == name) {
+            return Some(value.clone());
+        }
         let flag = |set: bool| set.then(|| "true".to_owned());
         let [now, min, max] = self.numbers;
         match name {

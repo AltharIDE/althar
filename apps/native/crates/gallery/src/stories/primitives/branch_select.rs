@@ -14,13 +14,33 @@ pub fn register(registry: &mut Registry) {
     );
 }
 
-fn branch_select(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut select = BranchSelect::new(props.id(), props.de::<BranchSelectProps>());
+fn branch_select(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mut given = props.de::<BranchSelectProps>();
+    // Kept by the story's own component where it holds the branch.
+    let held = props.held("value", "onChange", window, cx);
+    if let Some(value) = held.as_ref().and_then(|held| held.read(cx).clone()) {
+        given.value = value;
+    }
+    let mut select = BranchSelect::new(props.id(), given);
     if let Some(on) = props.handler("onChange") {
-        select = select.on_change(move |branch, _, _| on.call([branch.to_string()]));
+        let held = held.clone();
+        select = select.on_change(move |branch, window, cx| {
+            on.call([branch.to_string()]);
+            if let Some(held) = &held {
+                held.update(cx, |held, _| *held = Some(branch.clone()));
+                window.refresh();
+            }
+        });
     }
     if let Some(on) = props.handler("onCreate") {
-        select = select.on_create(move |branch, _, _| on.call([branch.to_string()]));
+        select = select.on_create(move |branch, window, cx| {
+            on.call([branch.to_string()]);
+            // The story's own component takes the branch made as its value.
+            if let Some(held) = &held {
+                held.update(cx, |held, _| *held = Some(branch.clone()));
+                window.refresh();
+            }
+        });
     }
     if let Some(on) = props.handler("onOpenChange") {
         select = select.on_open_change(move |open, _, _| on.call([open]));

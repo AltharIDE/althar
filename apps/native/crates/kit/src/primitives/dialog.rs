@@ -30,7 +30,8 @@ use crate::{
     ActiveTheme,
     control::{focus_handle, shadows},
     motion::{Pop, Transform, leave_behind::modal_exit, scaled},
-    observe::{Observe, ObservePart as _},
+    observe::Observe,
+    observe::ObservePart as _,
     primitives::{
         back_button::BackButton,
         overlay::{
@@ -503,7 +504,7 @@ impl RenderOnce for Dialog {
                     .size_full()
                     .bg(colour(theme.scrim))
                     .opacity(scrim)
-                    // The web's `.overlay`, as its motion names it.
+                    // `.overlay`, the scrim, as the web's motion capture names it.
                     .part("overlay"),
             )
             .child(
