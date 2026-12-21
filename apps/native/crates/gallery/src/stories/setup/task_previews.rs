@@ -150,14 +150,18 @@ fn changing(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             )
         })
         .collect();
-    let choice = Segmented::new((id.clone(), "choice"), options, Some(now.to_string().into()))
-        .label("Start a plan after")
-        .on_change(move |value, window, cx| {
-            if let Ok(next) = value.parse::<u32>() {
-                countdown.update(cx, |countdown, _| *countdown = next);
-                window.refresh();
-            }
-        });
+    let choice = Segmented::new(
+        (id.clone(), "choice"),
+        options,
+        Some(now.to_string().into()),
+    )
+    .label("Start a plan after")
+    .on_change(move |value, window, cx| {
+        if let Ok(next) = value.parse::<u32>() {
+            countdown.update(cx, |countdown, _| *countdown = next);
+            window.refresh();
+        }
+    });
     div()
         .grid()
         .gap(px(12.))
