@@ -21,6 +21,7 @@ use althar_kit::{
     foundations::DiffLineKind,
     primitives::{Pressable, VisuallyHidden},
 };
+use althar_tokens as tokens;
 use althar_words::{types::DiffText, words};
 use gpui_kit::{
     AnyElement, App, Bounds, ElementId, InteractiveElement, IntoElement, RenderOnce, Role,
@@ -561,7 +562,44 @@ impl Drawing<'_> {
         };
         let mut sign_cell = el(&STYLES, "sign").tag("span").text(sign);
         if let Some(said) = said {
-            sign_cell = sign_cell.element(VisuallyHidden::new(format!(" {said}")));
+            // `<VisuallyHidden>` is a span with a style of its own, so `.line span[style]` fades its ink in from the
+            // line's over `--base`, as it does the code's: the web's motion capture samples it (`sign span`), the
+            // only thing of a diff that moves as it comes. Worked out here: the engine samples an element for a
+            // transition of its colours, not for an animation.
+            let theme = althar_kit::ActiveTheme::theme(cx).tokens;
+            let (from, to) = match line {
+                DiffLine::Removed { .. } => (theme.del_ink, theme.del_sign),
+                _ => (theme.add_ink, theme.add_sign),
+            };
+            let row = ElementId::NamedChild(
+                std::sync::Arc::new(self.id.clone()),
+                format!("inked-{at}").into(),
+            );
+            let now = althar_kit::motion::now(cx);
+            let since = *window.use_keyed_state(row, cx, |_, _| now).read(cx);
+            let elapsed = now.saturating_duration_since(since);
+            let progress = match elapsed >= tokens::BASE || althar_kit::motion::reduced_motion(cx) {
+                true => 1.,
+                false => {
+                    window.request_animation_frame();
+                    tokens::EASE.sample(elapsed.as_secs_f32() / tokens::BASE.as_secs_f32())
+                }
+            };
+            let mix = |from: f32, to: f32| from + (to - from) * progress;
+            let ink = althar_kit::theme::colour(tokens::Rgba {
+                r: mix(from.r, to.r),
+                g: mix(from.g, to.g),
+                b: mix(from.b, to.b),
+                ..to
+            });
+            sign_cell = sign_cell.element(althar_kit::observe::styled_part(
+                VisuallyHidden::new(format!(" {said}")).into_any_element(),
+                "sign span",
+                Some(at as u64),
+                None,
+                Some(ink),
+                None,
+            ));
         }
         let mut words = El::new().tag("span");
         for run in paint(line.text(), self.runs(at), line.changed()) {
