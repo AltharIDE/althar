@@ -3,32 +3,30 @@
 //! that is fixed, and can be put aside: it isn't raised again for the same sign-in. Only the soonest shows; nothing
 //! shows while every sign-in is far from its end.
 //!
-//! The web gives both the long line and the short one a `title`, the long line on hover; GPUI's divs have no native
-//! tooltip of that kind.
+//! Drawn from `SignInEnds.module.css`: the long line and the short one are both there, as the web's are, the window's
+//! width showing one; each says the long line as its `title`, which GPUI has no native tooltip to show.
 
 use std::rc::Rc;
 
 use althar_kit::{
-    ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
+    css::{Module, el},
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{IconButton, IconButtonSize, LinkButton},
-    theme::colour,
 };
 use althar_words::{types::SignInEndsText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
-use crate::offline::{SIZE, arrival, arrive};
+use crate::offline::SIZE;
 
-/// `@media (max-width: 1100px)`: a narrow window, where the bar also holds the update's line and Offline, says the
-/// short line, never a crowded bar.
-const NARROW: f32 = 1100.;
+static STYLES: Module = Module::new("chrome/SignInEnds/SignInEnds.module.css");
+
 /// `.says { max-width: 52ch }`.
 const SAYS_CH: f32 = 52.;
 
@@ -142,57 +140,65 @@ impl Styled for SignInEnds {
 }
 
 impl RenderOnce for SignInEnds {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let props = self.props;
         let said = props.text.over(
             &words().kit.chrome.sign_in_ends,
             &props.whose,
             props.when.as_deref(),
         );
-        let at = arrival(self.id.clone(), window, cx);
-        // One of the two shows, by the window's width: the long names whose; the short leaves that to its tooltip.
-        let narrow = window.viewport_size().width <= px(NARROW);
+        let (on_sign_in, on_dismiss) = (self.on_sign_in, self.on_dismiss);
+        // `.says { max-width: 52ch }`: the engine doesn't read `ch` yet, so the width of the line's "0" is measured
+        // here and the long line's limit set on it.
         let ch = {
             let font = window.text_style().font();
             let system = window.text_system();
             let font = system.resolve_font(&font);
             system.ch_advance(font, px(SIZE)).unwrap_or(px(SIZE / 2.))
         };
-        let (on_sign_in, on_dismiss) = (self.on_sign_in, self.on_dismiss);
-        let mut line = div()
+        // `<output className={s.line}>`: a live status, read out as it appears, which arrives from the bar's end.
+        el(&STYLES, "line")
+            .tag("output")
             .id(self.id.clone())
-            .role(Role::Status)
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(SIZE))
-            .text_color(colour(theme.t_3))
-            .whitespace_nowrap();
-        line.style().refine(&self.style);
-        arrive(
-            line.child(
-                Icon::new(IconName::Clock)
-                    .size(12.)
-                    .flex_none()
-                    .text_color(colour(theme.signal)),
-            )
-            .child(match narrow {
-                false => div()
-                    .overflow_hidden()
-                    .max_w(ch * SAYS_CH)
-                    .text_color(colour(theme.t_2))
-                    .text_ellipsis()
-                    .child(said.says),
-                true => div().text_color(colour(theme.t_2)).child(said.short),
+            .on(div().id(self.id.clone()).role(Role::Status))
+            .finish(|line| {
+                line.aria(Aria {
+                    live: Some(Live::Polite),
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
             })
+            .refine(&self.style)
             .child(
+                el(&STYLES, "icon")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Clock).size(12.)),
+            )
+            // One of the two shows, by the window's width (`@media (max-width: 1100px)`): the long names whose; the
+            // short leaves that to its `title`, which both say.
+            .child(
+                el(&STYLES, "says")
+                    .tag("span")
+                    .style("max-width", format!("{}px", f32::from(ch) * SAYS_CH))
+                    .attr("title", said.says.clone())
+                    .text(said.says.clone()),
+            )
+            .child(
+                el(&STYLES, "short")
+                    .tag("span")
+                    .attr("title", said.says)
+                    .text(said.short),
+            )
+            .element(
                 LinkButton::new((self.id.clone(), "sign-in"), said.sign_in)
                     .when_some(on_sign_in, |link, on| {
                         link.on_click(move |_, window, cx| on(window, cx))
                     }),
             )
-            .child(
+            // `className={s.dismiss}`: `margin-inline-start: -4px`, set on the IconButton itself, which takes no class
+            // of a consumer's yet (a `button`'s defaults over it would move its glyph).
+            .element(
                 IconButton::new((self.id, "dismiss"), IconName::Close, said.dismiss)
                     .size(IconButtonSize::Small)
                     .ml(px(-4.))
@@ -200,15 +206,6 @@ impl RenderOnce for SignInEnds {
                         button.on_click(move |_, window, cx| on(window, cx))
                     }),
             )
-            .opacity(at.opacity)
-            // An output is a live status: the line is read out as it appears.
-            .aria(Aria {
-                live: Some(Live::Polite),
-                ..Aria::default()
-            })
-            .observe(),
-            at,
-        )
     }
 }
 
