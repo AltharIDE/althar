@@ -573,7 +573,6 @@ mod dictation {
     }
 
     #[test]
-    #[ignore = "bug: the field starts with its caret at the start of the draft it is given (`TextareaState::default_value` in the Field's creation, composer/mod.rs), where the web puts it after the draft"]
     fn puts_the_cursor_after_the_draft_it_comes_back_with() {
         let log = log();
         said(&log, "Keep the limiter. Also check the retry path.");
@@ -743,7 +742,6 @@ mod dictation {
     }
 
     #[test]
-    #[ignore = "bug: a voice note alone (empty words, no attachments) isn't `drafted` when ⌘Enter is pressed, so `on_enter` (composer/mod.rs, `send_now_by_key = busy && drafted && …`) finishes it as `deliver(false)`: the note is queued through on_submit where the web sends it now through onSendNow"]
     fn sends_now_with_command_enter_when_the_voice_note_is_all_there_is_once_it_is_written_down() {
         let log = log();
         set(&log, |l| {
@@ -821,7 +819,7 @@ mod history_in_the_composer {
 
     /// The web's composer takes the focus itself as an image goes (its form), so ⌘Z works with no click into the field.
     #[test]
-    #[ignore = "bug?: the Undo/Redo actions are captured on the field's host only (composer/mod.rs), and a press on an image's Remove button leaves the focus nowhere in it, so ⌘Z after removing does nothing until the field is focused; the web composer takes the focus as an image is taken off"]
+    #[ignore = "not yet: the web composer takes the focus itself as an image is taken off (its form), so ⌘Z puts it back with no press into the field; natively the press on Remove leaves the focus nowhere in the composer."]
     fn takes_the_focus_as_an_image_is_taken_off_and_command_z_puts_it_back_where_it_was() {
         let (log, mut app) = with_images("Look");
         let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
@@ -866,7 +864,6 @@ mod history_in_the_composer {
     }
 
     #[test]
-    #[ignore = "bug: words a consumer puts in from outside (dictated, a message given back) are set on the field in `Composer::render` (`input.set_value`, composer/mod.rs) without writing a history step, so Undo skips them: after the words and two removals, the second Undo leaves \"Look, as dictated\" where the web goes back to \"Look\""]
     fn takes_back_words_put_in_from_outside_the_field_a_step_of_their_own_among_attachments() {
         let (log, mut app) = with_images("Look");
         let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
@@ -886,7 +883,6 @@ mod history_in_the_composer {
     }
 
     #[test]
-    #[ignore = "bug: not ported: the composer never records the caret as the field is left (no blur hook feeding `ComposerHistory::wrote`/`known`, composer/mod.rs), so `known()` stays None where the web keeps {text, start: 4, end: 4}"]
     fn keeps_where_the_caret_was_as_the_field_is_left_for_words_put_in_from_outside_it_and_makes_no_step_of_it()
      {
         let (log, mut app) = with_images("Look here");
@@ -974,7 +970,6 @@ mod picking {
     }
 
     #[test]
-    #[ignore = "bug: a pick taken is put in through `Machine::set_words` (composer/commanding.rs) and its Change is recorded as typing (Insert) that joins the run of the typed `run /`, so one Undo goes to \"\" where the web takes back just the pick, to \"run /\""]
     fn lists_the_picks_under_their_headings_and_enter_puts_one_in_the_words_rather_than_sending() {
         let log = log();
         let mut app = app();

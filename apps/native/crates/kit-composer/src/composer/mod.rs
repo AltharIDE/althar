@@ -412,6 +412,9 @@ impl RenderOnce for Composer {
                     .placeholder(placeholder_now.clone())
                     .default_value(p.value.clone())
             });
+            // A draft taken back up: the caret after what is there, to carry on from it.
+            let end = p.value.len();
+            state.update(cx, |input, cx| input.set_selected_range(end..end, cx));
             Field {
                 state,
                 given: p.value.clone(),
@@ -432,10 +435,14 @@ impl RenderOnce for Composer {
             .as_ref()
             .and_then(|d| d.interim.clone())
             .filter(|interim| !interim.is_empty());
+        // Words the consumer puts in from outside the field (dictated, a message given back): a step of their own.
+        let from_outside = {
+            let kept = field.read(cx);
+            (kept.given != p.value && kept.state.read(cx).value() != p.value)
+                .then(|| p.value.clone())
+        };
         {
-            let given = field.read(cx).given.clone();
             let shown = field.read(cx).placeholder.clone();
-            let value = p.value.clone();
             let placeholder = placeholder_now.clone();
             state.update(cx, |input, cx| {
                 input.set_editor_style(InputEditorStyle {
@@ -451,9 +458,6 @@ impl RenderOnce for Composer {
                 });
                 if shown != placeholder {
                     input.set_placeholder(placeholder, window, cx);
-                }
-                if given != value && input.value() != value {
-                    input.set_value(value.to_string(), window, cx);
                 }
             });
         }
@@ -517,8 +521,35 @@ impl RenderOnce for Composer {
             kept.on_change = on.on_change.clone();
             kept.history = self.history.clone();
         });
+        if let Some(value) = from_outside {
+            put_words(
+                &field,
+                history::ComposerWords::caret_at_end(value.to_string()),
+                true,
+                window,
+                cx,
+            );
+        } else if let Some(history) = &self.history {
+            // Where the caret is in the words, for what is put in from outside the field to go there, as the web
+            // keeps it as the field is left.
+            let input = state.read(cx);
+            let range = input.selected_range();
+            let now = history::ComposerWords {
+                text: input.value().to_string(),
+                start: range.start,
+                end: range.end,
+            };
+            if history
+                .borrow()
+                .known()
+                .is_none_or(|known| known.text == now.text)
+            {
+                history.borrow_mut().wrote(now.clone(), now, None);
+            }
+        }
 
         let attached = self.comments.len() + p.images.len() + p.files.len();
+
         // Files held over the composer: its edge dashed, and what dropping does said over the field.
         let over = window.use_keyed_state((id.clone(), "over"), cx, |_, _| false);
         let dragging = *over.read(cx) && on.on_add_files.is_some();
@@ -539,15 +570,26 @@ impl RenderOnce for Composer {
             let focused = input.focus_handle(cx).is_focused(window);
             (focused && input.selected_range().is_empty()).then(|| input.cursor())
         };
+        let put: commanding::Put = {
+            let field = field.clone();
+            Rc::new(move |text, caret, window, cx| {
+                put_words(
+                    &field,
+                    history::ComposerWords::at(text, caret),
+                    true,
+                    window,
+                    cx,
+                )
+            })
+        };
         let machine = commanding::Machine::new(
             commanding_kept,
-            state.clone(),
             &typed,
             caret,
             dictating || interim.is_some(),
             &self.commands,
             &self.picks,
-            on.on_change.clone(),
+            put,
             cx,
         );
         // Under the words drawn over it (a command picked, the picks' chips), the field's own text goes clear.
@@ -641,7 +683,8 @@ impl RenderOnce for Composer {
         // Enter sends: while the agent works, ⌘Enter the other way from Enter (now, or queued).
         {
             let deliver = deliver.clone();
-            let send_now_by_key = p.busy && drafted && on.on_send_now.is_some();
+            // A voice note alone is something to send now too.
+            let send_now_by_key = p.busy && (drafted || dictating) && on.on_send_now.is_some();
             field.update(cx, |kept, _| {
                 kept.on_enter = Some(Rc::new(move |command, window, cx| {
                     deliver(send_now_by_key && command != steering, window, cx)
@@ -1583,23 +1626,38 @@ fn step_history(
         }
     }
     if let Some(words) = put {
-        let (state, on_change) = {
-            let kept = field.read(cx);
-            (kept.state.clone(), kept.on_change.clone())
-        };
-        field.update(cx, |kept, _| {
-            kept.putting = true;
-            kept.last = words.clone();
-        });
-        state.update(cx, |input, cx| {
-            input.set_value(words.text.clone(), window, cx);
-            input.set_selected_range(words.start..words.end, cx);
-        });
-        if let Some(on) = on_change {
-            on(words.text.into(), window, cx);
-        }
+        put_words(field, words, false, window, cx);
     }
     window.refresh();
+}
+
+/// Puts words in the field from outside its typing (a command, a pick, Undo), the caret or selection where they say,
+/// and tells the consumer; `record`, as a step of the history of their own, which typing on doesn't join.
+fn put_words(
+    field: &Entity<Field>,
+    words: history::ComposerWords,
+    record: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (state, on_change) = {
+        let kept = field.read(cx);
+        (kept.state.clone(), kept.on_change.clone())
+    };
+    field.update(cx, |kept, _| {
+        let before = std::mem::replace(&mut kept.last, words.clone());
+        kept.putting = true;
+        if let (true, Some(history)) = (record, &kept.history) {
+            history.borrow_mut().wrote(before, words.clone(), None);
+        }
+    });
+    state.update(cx, |input, cx| {
+        input.set_value(words.text.clone(), window, cx);
+        input.set_selected_range(words.start..words.end, cx);
+    });
+    if let Some(on) = on_change {
+        on(words.text.into(), window, cx);
+    }
 }
 
 #[cfg(test)]

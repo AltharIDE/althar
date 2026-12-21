@@ -4,14 +4,15 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Entity, SharedString, Window, base::input::TextareaState};
+use gpui_kit::{App, Entity, Window};
 
 use crate::commands::{
     CommandRow, CommandState, ComposerCommand, ComposerPick, PickSource, Picked, Picking,
     command_rows, command_state, done_as_picked, named_by, pick_state, picked_in, take_pick,
 };
 
-type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+/// Puts words in the field, with the caret at a byte offset, as a step of their own, and tells the consumer.
+pub(super) type Put = Rc<dyn Fn(String, usize, &mut Window, &mut App)>;
 
 /// What is kept across frames: the words the panel was shut on, the row the keys moved to (for the list it was moved
 /// on), and a pick taken at the start of the words.
@@ -25,9 +26,8 @@ pub(super) struct Kept {
 /// What the words say of the commands and picks this frame, and what can be done with them.
 #[derive(Clone)]
 pub(super) struct Machine {
-    state: Entity<TextareaState>,
     kept: Entity<Kept>,
-    on_change: Option<On<SharedString>>,
+    put: Put,
     value: String,
     pub commanding: CommandState,
     pub picking: Option<Picking>,
@@ -59,13 +59,12 @@ impl Machine {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         kept: Entity<Kept>,
-        state: Entity<TextareaState>,
         value: &str,
         caret: Option<usize>,
         quiet: bool,
         commands: &[ComposerCommand],
         picks: &[PickSource],
-        on_change: Option<On<SharedString>>,
+        put: Put,
         cx: &mut App,
     ) -> Machine {
         // A pick taken at the start stays one while the words start with it, whatever command shares its name.
@@ -112,9 +111,8 @@ impl Machine {
             0
         };
         Machine {
-            state,
             kept,
-            on_change,
+            put,
             value: value.to_string(),
             commanding,
             picking,
@@ -163,13 +161,7 @@ impl Machine {
 
     /// Puts words in the field, with the caret at `caret`, and tells the consumer.
     fn set_words(&self, text: String, caret: usize, window: &mut Window, cx: &mut App) {
-        self.state.update(cx, |input, cx| {
-            input.set_value(text.clone(), window, cx);
-            input.set_selected_range(caret..caret, cx);
-        });
-        if let Some(on) = &self.on_change {
-            on(text.into(), window, cx);
-        }
+        (self.put)(text, caret, window, cx);
         window.refresh();
     }
 
