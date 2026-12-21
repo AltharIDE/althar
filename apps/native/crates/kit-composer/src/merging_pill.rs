@@ -693,7 +693,7 @@ mod tests {
     use gpui_kit::{ParentElement as _, accesskit::Role};
 
     use super::*;
-    use crate::harness::{app, click, frame, keys, lines, open, with_role, words_of};
+    use crate::harness::{app, classed, click, frame, keys, lines, open, with_role, words_of};
 
     const PULL: &str = "https://github.com/kestrel/api/pull/";
 
@@ -847,6 +847,48 @@ mod tests {
     }
 
     #[test]
+    fn opens_as_its_holder_says_and_folds_as_something_else_opens_there() {
+        // The edge as the app holds it: what is open there, outside the pill, and a button for something else on it.
+        let mut app = app();
+        let held: Rc<Cell<bool>> = Rc::default();
+        let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let cx =
+            open(&mut app, {
+                let (held, heard) = (held.clone(), heard.clone());
+                move |_, _| {
+                    let (shut, held, heard) = (held.clone(), held.clone(), heard.clone());
+                    div()
+                        .child(div().id("runs").w(px(60.)).h(px(20.)).on_click(
+                            move |_, window, _| {
+                                shut.set(false);
+                                window.refresh();
+                            },
+                        ))
+                        .child(
+                            MergingPill::new(
+                                "pill",
+                                MergingPillProps {
+                                    open: Some(held.get()),
+                                    ..props(rows())
+                                },
+                            )
+                            .on_open_change(move |open, _, _| {
+                                heard.borrow_mut().push(open);
+                                held.set(open);
+                            }),
+                        )
+                        .into_any_element()
+                }
+            });
+        click(button_named("Merging:", cx).unwrap().bounds.center(), cx);
+        assert_eq!(heard.borrow().last(), Some(&true));
+        assert_eq!(with_role(Role::Region, cx).len(), 1);
+        // Something else opening there folds it.
+        click(crate::harness::inside(30., 10.), cx);
+        assert!(with_role(Role::Region, cx).is_empty());
+    }
+
+    #[test]
     fn names_the_branch_where_it_isnt_the_default() {
         let mut app = app();
         let cx = open(&mut app, |_, _| {
@@ -967,13 +1009,17 @@ mod tests {
 
     #[test]
     fn goes_folded_or_open_once_all_are_in() {
+        let going = |cx: &mut gpui_kit::VisualTestContext, class: &str| {
+            classed(class, cx)
+                .iter()
+                .any(|one| one.classes.iter().any(|name| name.as_ref() == "going"))
+        };
         let mut app = app();
-        let leaving = Cell::new(true);
         let cx = open(&mut app, move |_, _| {
             MergingPill::new(
                 "pill",
                 MergingPillProps {
-                    leaving: leaving.get(),
+                    leaving: true,
                     ..props(rows())
                 },
             )
@@ -981,6 +1027,108 @@ mod tests {
         });
         frame(cx);
         assert!(button_named("Merging:", cx).is_some());
+        assert!(going(cx, "pill"));
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, move |_, _| {
+            MergingPill::new(
+                "pill",
+                MergingPillProps {
+                    leaving: true,
+                    default_open: true,
+                    ..props(rows())
+                },
+            )
+            .into_any_element()
+        });
+        assert_eq!(with_role(Role::Region, cx).len(), 1);
+        assert!(going(cx, "card"));
+    }
+
+    #[test]
+    fn leaves_an_escape_another_already_took_and_keeps_its_shape_through_a_press_that_changes_nothing()
+     {
+        let mut app = app();
+        let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
+        let cx = open(&mut app, {
+            let heard = heard.clone();
+            move |_, _| {
+                let heard = heard.clone();
+                // Whoever holds it takes Escape first, and keeps it open whatever it is asked.
+                div()
+                    .capture_key_down(|event: &KeyDownEvent, _, cx| {
+                        if event.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .child(
+                        MergingPill::new(
+                            "pill",
+                            MergingPillProps {
+                                open: Some(true),
+                                ..props(rows())
+                            },
+                        )
+                        .on_open_change(move |open, _, _| heard.borrow_mut().push(open)),
+                    )
+                    .into_any_element()
+            }
+        });
+        // Focus in the card, on its head.
+        cx.update(|window, cx| window.focus_next(cx));
+        frame(cx);
+        keys("escape", cx);
+        assert!(heard.borrow().is_empty(), "{:?}", heard.borrow());
+        assert_eq!(with_role(Role::Region, cx).len(), 1);
+        keys("enter", cx);
+        assert_eq!(*heard.borrow(), [false]);
+        assert_eq!(with_role(Role::Region, cx).len(), 1);
+    }
+
+    #[test]
+    fn keeps_its_tokens_to_one_line_marking_those_with_no_room_and_says_there_are_more() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                // Room for the name and two of the three.
+                .w(px(230.))
+                .child(MergingPill::new("pill", props(rows())))
+                .into_any_element()
+        });
+        // Which had no room is read from the frame that laid them all out, and holds from the next.
+        frame(cx);
+        frame(cx);
+        // Those marked `data-cut` aren't drawn (`.tokens > [data-cut]`): the last of three here.
+        let drawn: Vec<String> = crate::harness::with_attr("title", cx)
+            .iter()
+            .flat_map(|token| token.attrs.iter())
+            .filter(|(name, _)| name.as_ref() == "title")
+            .map(|(_, title)| title.to_string())
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                "#1224 Plan card offers Runs on",
+                "#1226 Keep for later shelves a task"
+            ]
+        );
+        let tokens = classed("tokens", cx);
+        assert!(
+            tokens[0]
+                .attrs
+                .iter()
+                .any(|(name, _)| name.as_ref() == "data-cutting")
+        );
+        assert_eq!(lines(cx), ["Merging", "#1224", "#1226", "…"]);
+        // With room for all of them, none is marked and nothing says there are more.
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, |_, _| {
+            MergingPill::new("pill", props(rows())).into_any_element()
+        });
+        frame(cx);
+        frame(cx);
+        assert_eq!(crate::harness::with_attr("title", cx).len(), 3);
+        assert!(crate::harness::with_attr("data-cutting", cx).is_empty());
+        assert!(!lines(cx).iter().any(|line| line == "…"));
     }
 
     #[test]

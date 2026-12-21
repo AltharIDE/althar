@@ -150,3 +150,35 @@ pub(crate) fn with_role(
         .filter(|node| node.node.role() == role)
         .collect()
 }
+
+/// The elements the kit's CSS engine drew in the last frame, as the web's elements they stand for: what a web test's
+/// `querySelector` finds, each with its classes, its attributes and its inline style.
+pub(crate) fn dom(cx: &mut VisualTestContext) -> Vec<althar_kit::observe::Dom> {
+    cx.update(|window, _| althar_kit::observe::dom(window))
+}
+
+/// Those of the last frame's elements with the class `class`, as its module names it.
+pub(crate) fn classed(class: &str, cx: &mut VisualTestContext) -> Vec<althar_kit::observe::Dom> {
+    dom(cx)
+        .into_iter()
+        .filter(|one| one.classes.iter().any(|name| name.as_ref() == class))
+        .collect()
+}
+
+/// Those of the last frame's elements that carry the attribute `name`.
+pub(crate) fn with_attr(name: &str, cx: &mut VisualTestContext) -> Vec<althar_kit::observe::Dom> {
+    dom(cx)
+        .into_iter()
+        .filter(|one| one.attrs.iter().any(|(attr, _)| attr.as_ref() == name))
+        .collect()
+}
+
+/// The words painted inside an element: its lines, joined.
+pub(crate) fn text_of(one: &althar_kit::observe::Dom, cx: &mut VisualTestContext) -> String {
+    let painted = cx.update(|window, _| althar_kit::observe::painted_text(window));
+    painted[one.lines.clone()]
+        .iter()
+        .map(|line| line.text.to_string())
+        .collect::<Vec<_>>()
+        .join("")
+}
