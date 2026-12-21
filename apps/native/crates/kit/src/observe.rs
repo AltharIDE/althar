@@ -56,6 +56,20 @@ pub fn say(said: Said) {
     let _ = said;
 }
 
+/// Says that the focus a foreign element under the part observed next takes (gpui-base's input, which has no node
+/// of its own) is the part's, beside whatever else is said of it: a play's `focus()` and `toHaveFocus` find it there,
+/// as the web's find the `<textarea>` the part stands for.
+pub fn say_focus(focus: gpui_kit::FocusHandle) {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        said.focus = Some(focus);
+        recording::SAID.set(Some(said));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = focus;
+}
+
 /// Forgets what was said for a part that wasn't observed after all.
 pub fn unsay() {
     #[cfg(feature = "test-support")]
