@@ -112,6 +112,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
             observe::begin_frame(window);
             window.keep_painted_text(keep.is_some());
             done.asked = window.simulate_next_frame(cx);
+            crate::frame::frame_asked(done.asked);
             window.refresh();
             window.draw(cx).clear(cx);
             if let Some(keep) = keep {
