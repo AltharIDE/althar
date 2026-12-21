@@ -12,6 +12,10 @@
 //! widget of their own (`PET_POPUP`), which this helper doesn't composite; dialogs, file choosers, drag and drop,
 //! context menus and accessibility through the helper; and the Linux sandbox (`no_sandbox`, as the gate ran).
 
+// On Windows the helper has no console, nor have the subprocesses Chromium starts from it: started by a window, a
+// console program would open one of its own. Its lines still go through the pipes it is started with.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(target_os = "macos")]
 mod application;
 mod cef_page;
