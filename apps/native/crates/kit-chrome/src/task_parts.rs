@@ -1469,7 +1469,16 @@ fn toward_form(
                 .on(div()
                     .id((id.clone(), "refused"))
                     .role(gpui_kit::Role::Alert))
-                .observed()
+                // `role="alert"`, which Chromium reads as assertive.
+                .finish(|alert| {
+                    alert
+                        .aria(Aria {
+                            live: Some(althar_kit::aria::Live::Assertive),
+                            ..Aria::default()
+                        })
+                        .observe()
+                        .into_any_element()
+                })
                 .text(why),
         ),
         (None, Some(note)) => form.child(el(&WT, "note").tag("p").text(note)),
