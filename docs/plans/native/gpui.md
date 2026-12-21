@@ -391,7 +391,11 @@ What the shell's port (`apps/native/crates/app/src/edge.rs`) needs to draw the i
   poll where the pointer is every 80 ms while it lets clicks through, as Electron polls `getCursorScreenPoint`.
 - `WindowBackgroundAppearance::Transparent` for its clear background.
 
-The patch, each a member of `PlatformWindow` (and `Window`) or an option, macOS first:
+Patch 0017 (`apps/native/vendor/patches`) gives 1, 2, 3 and 4 as `Window::set_mouse_passthrough`, `set_focusable`,
+`set_window_shadow` and `set_window_visible` (runtime switches rather than options, so `WindowOptions` keeps its
+fields): all four on macOS; on Windows 2 and 4, with 1 waiting for a layered window's drawing through
+DirectComposition to be confirmed; nothing yet on Linux. What the patch had to do, each a member of `PlatformWindow`
+(and `Window`), macOS first:
 
 1. **Clicks through where it draws nothing:** `PlatformWindow::set_mouse_passthrough(&self, through: bool)`, on macOS
    `[native_window setIgnoresMouseEvents: through]`. The app sets it from the poll: through while the pointer is off
