@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    data::{ElementKind, Value},
+    data::Value,
     tree::{CellForcer, Props},
 };
 
@@ -110,15 +110,11 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                 // stage's row inside it.
                 let grows = grows(node.value());
-                // A part as wide as the stage (`style={{ width: '100%' }}`) is a share of the stage's width, not of
-                // its box's, which would otherwise be as wide as what is in it.
-                let fills = fills(node.value());
                 div()
                     .flex()
                     .flex_col()
                     .min_w(px(0.))
                     .when(grows, |item| item.flex_1().flex_row())
-                    .when(fills, |item| item.w_full())
                     .child(node)
             }));
             let rules = force
@@ -257,22 +253,6 @@ fn grows(node: Option<&Value>) -> bool {
             })
         }),
     }
-}
-
-/// Whether a cell's part is as wide as its stage: its own `style` sets `width: 100%`, or a story's own component
-/// renders one that does (`const Peek = ({ children }) => <div style={{ width: '100%' }}>…`).
-fn fills(node: Option<&Value>) -> bool {
-    let Some(Value::Element(element)) = node else {
-        return false;
-    };
-    if let ElementKind::Local(Some(render)) = &element.kind {
-        return fills(Some(render));
-    }
-    let width = element
-        .props
-        .get("style")
-        .and_then(|style| style.get("width"));
-    matches!(width, Some(Value::String(text)) if text.trim() == "100%")
 }
 
 #[cfg(test)]
