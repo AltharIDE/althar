@@ -133,19 +133,32 @@ pub fn peek_section(
     label: SharedString,
     children: impl IntoIterator<Item = El>,
 ) -> El {
+    // Chromium names it as it is painted, after `text-transform: uppercase`.
+    let name = label.to_uppercase();
+    peek_section_with(id, name.into(), label, None, children)
+}
+
+/// A labelled part of a peek whose label holds more than words (`Files +48 −9`), named `name` as it reads.
+pub fn peek_section_with(
+    id: &ElementId,
+    name: SharedString,
+    label: SharedString,
+    more: Option<AnyElement>,
+    children: impl IntoIterator<Item = El>,
+) -> El {
     el(&STYLES, "section")
         .tag("section")
         .child(
             el(&STYLES, "label")
                 .tag("h3")
                 .on(div()
-                    .id((id.clone(), SharedString::from(format!("label-{label}"))))
+                    .id((id.clone(), SharedString::from(format!("label-{name}"))))
                     .role(Role::Heading)
                     .aria_level(3)
-                    // Chromium names it as it is painted, after `text-transform: uppercase`.
-                    .aria_label(label.to_uppercase()))
+                    .aria_label(name))
                 .observed()
-                .text(label),
+                .text(label)
+                .when_some(more, |label, more| label.element(more)),
         )
         .children(children)
 }
