@@ -44,3 +44,7 @@ tray-icon = { version = "=0.28.0", default-features = false }
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
 test-hooks = ["gpui-kit/driver", "althar-window/test-hooks"]
+
+# The app's own tests: the window's drafts on the store's test runtime.
+[dev-dependencies]
+althar-store = { path = "../store", features = ["testing"] }
