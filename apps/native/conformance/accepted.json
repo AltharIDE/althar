@@ -56,13 +56,6 @@
     "by": "native-kit-reads"
   },
   {
-    "case": "thread-lightbox--portrait/*@*",
-    "component": "Lightbox",
-    "rules": ["motion"],
-    "reason": "The dialog's height differs by 0.03 px (828.2 against 828.23): Chromium sets the caption's two lines in 1/64 px layout units, GPUI in floats; every box is within the boxes rule's pixel, but motion holds sizes to 0.02 px",
-    "by": "native-kit-reads"
-  },
-  {
     "case": "setup-repositorymap--many-hosts/*@*",
     "component": "RepositoryMap",
     "rules": ["play"],
