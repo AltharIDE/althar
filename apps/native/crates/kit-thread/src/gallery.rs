@@ -253,10 +253,12 @@ impl RenderOnce for Gallery {
                 (Some(openable), Some(open)) => {
                     let (open, image) = (open.clone(), openable.image.clone());
                     let set: Vec<ImageRef> = retaken.iter().map(|s| s.image.clone()).collect();
-                    let button = LinkButton::new(child("retake".into()), said).on_click(
-                        move |_, window, cx| open(image.clone(), Some(set.clone()), window, cx),
-                    );
-                    line.child(el(&STYLES, "retake").tag("button").styling(button))
+                    let button = LinkButton::new(child("retake".into()), said)
+                        .class(&STYLES, "retake")
+                        .on_click(move |_, window, cx| {
+                            open(image.clone(), Some(set.clone()), window, cx)
+                        });
+                    line.inline(button)
                 }
                 _ => line.text(said),
             });
