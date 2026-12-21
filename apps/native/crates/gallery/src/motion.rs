@@ -548,13 +548,18 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     {
         return true;
     }
-    // A box that jumps where the layout changes (a press opens what's under it) and stays: no transition or animation
-    // of its own moves it, as one would through boxes between where it was and where it goes.
+    // What layout alone took along didn't move of itself.
+    if carried(recorder, key) {
+        return false;
+    }
+    // A node whose box jumps where the layout changes (a press opens what's under it) and stays: no transition or
+    // animation of its own moves it, as one would through boxes between where it was and where it goes. A named part
+    // is named for what its own CSS moves, which the web lists however it moves (a fold that opens at once).
     let boxes: Vec<_> = pairs.iter().map(|(row, _)| row.bounds).collect();
     let between = boxes
         .windows(3)
         .any(|three| three[1] != three[0] && three[1] != three[2]);
-    if !between {
+    if matches!(key, Key::Node(_)) && !between {
         return false;
     }
     // Where its parent's transform puts it: its box where both settle, scaled and moved as its parent's was.
@@ -587,6 +592,50 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             || (w - predicted.2).abs() > 0.05
             || (h - predicted.3).abs() > 0.05
     })
+}
+
+/// Whether a thing only went where layout took it: it kept its size, and each time it moved, something drawn wholly
+/// before it (above it, or to its left) grew by as much between the same two samples, as the rows under a fold go
+/// down when it opens. The web lists no such thing, whose own style never changed; only what grew.
+fn carried(recorder: &Recorder, key: &Key) -> bool {
+    let near = |one: f32, two: f32| (one - two).abs() < 0.05;
+    let at = |row: &Row| {
+        (
+            f32::from(row.bounds.origin.x),
+            f32::from(row.bounds.origin.y),
+            f32::from(row.bounds.size.width),
+            f32::from(row.bounds.size.height),
+        )
+    };
+    let mut moved = false;
+    for two in recorder.samples.windows(2) {
+        let (Some(was), Some(is)) = (two[0].1.get(key), two[1].1.get(key)) else {
+            continue;
+        };
+        let ((x, y, w, h), (to_x, to_y, to_w, to_h)) = (at(was), at(is));
+        if !near(w, to_w) || !near(h, to_h) {
+            return false;
+        }
+        let (dx, dy) = (to_x - x, to_y - y);
+        if near(dx, 0.) && near(dy, 0.) {
+            continue;
+        }
+        moved = true;
+        let pushed = two[0].1.iter().any(|(other, before)| {
+            let Some(after) = two[1].1.get(other).filter(|_| other != key) else {
+                return false;
+            };
+            let ((left, top, width, height), (_, _, to_width, to_height)) = (at(before), at(after));
+            near(to_width - width, dx)
+                && near(to_height - height, dy)
+                && (near(dy, 0.) || top + height <= y + 0.05)
+                && (near(dx, 0.) || left + width <= x + 0.05)
+        });
+        if !pushed {
+            return false;
+        }
+    }
+    moved
 }
 
 /// Whether two samples of a thing differ by more than their rounding.
@@ -651,7 +700,7 @@ mod tests {
     use althar_kit::{Appearance, observe};
     use gpui_kit::{AppContext as _, Bounds, TestAppContext, TestDispatcher, px, size};
 
-    use super::capture;
+    use super::{Key, Recorder, Row, capture, moves_itself};
     use crate::{
         capture::open_in_tree, case, data::Data, frame::frame_width, plays, stories, tree::Frame,
     };
@@ -689,6 +738,45 @@ mod tests {
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
+    }
+
+    /// What a growing box pushes down is carried by layout, and isn't listed as moving, as the web lists only what
+    /// grew: a fold that opens over the row under it. A row that moves by itself, with nothing growing before it, is.
+    #[test]
+    fn what_layout_carries_along_does_not_move_of_itself() {
+        let row = |y: f32, height: f32| Row {
+            bounds: Bounds::new(gpui_kit::point(px(0.), px(y)), size(px(200.), px(height))),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::new(gpui_kit::point(px(0.), px(y)), size(px(200.), px(height))),
+        };
+        let (fold, under, slid) = (Key::Part("fold".into()), Key::Node(1), Key::Node(2));
+        // The fold opens by 112.25 px at once, the row under it goes down by as much; another row slides up 40 px.
+        let sample = |t: u64, open: f32, up: f32| {
+            let read = [
+                (fold.clone(), row(28., open)),
+                (under.clone(), row(28. + open, 28.)),
+                (slid.clone(), row(400. - up, 28.)),
+            ];
+            (t, read.into_iter().collect())
+        };
+        let recorder = Recorder {
+            now: Default::default(),
+            samples: vec![
+                sample(0, 0., 0.),
+                sample(16, 112.25, 20.),
+                sample(33, 112.25, 40.),
+            ],
+            seen: vec![fold.clone(), under.clone(), slid.clone()],
+            interactions: Vec::new(),
+            asked: 0,
+            parents: Default::default(),
+        };
+        assert!(moves_itself(&recorder, &fold));
+        assert!(!moves_itself(&recorder, &under));
+        assert!(moves_itself(&recorder, &slid));
     }
 
     /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in

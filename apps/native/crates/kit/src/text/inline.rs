@@ -131,6 +131,9 @@ pub enum Baseline {
 
 type Click = Rc<dyn Fn(&MouseUpEvent, &mut Window, &mut App)>;
 
+/// What stands for a span ([`Span::host`]), made as large as the box round its lines.
+type Host = Rc<dyn Fn(Size<Pixels>) -> AnyElement>;
+
 /// An inline element: what it holds is set in its text style, and its own box is drawn behind each line of it.
 /// Styled as an element is: its text style, background, border, radius, and its padding, border and margin, of
 /// which the left and right take room in the line.
@@ -143,6 +146,7 @@ pub struct Span {
     cloned: bool,
     click: Option<Click>,
     tag: Option<u32>,
+    host: Option<Host>,
 }
 
 impl Span {
@@ -184,6 +188,15 @@ impl Span {
     /// A name [`InlineLayout::span_at`] gives for a point on it.
     pub fn tag(mut self, tag: u32) -> Self {
         self.tag = Some(tag);
+        self
+    }
+
+    /// An element that stands for it, drawn over the one box round every line it takes, as a browser gives an inline
+    /// element that wraps (`getBoundingClientRect`): what carries a link's role, its name and its press, while its
+    /// words stay words of the lines, breaking where they break. It is made once the lines are laid out, as large as
+    /// that box.
+    pub fn host(mut self, host: impl Fn(Size<Pixels>) -> AnyElement + 'static) -> Self {
+        self.host = Some(Rc::new(host));
         self
     }
 }
@@ -244,6 +257,10 @@ pub struct Inline {
     clamp: Option<usize>,
     layout: InlineLayout,
     drawn: Vec<DrawnAtom>,
+    /// The spans something stands for ([`Span::host`]), and what makes it.
+    hosts: Vec<(usize, Host)>,
+    /// What stands for them, as this frame laid them out.
+    hosted: Vec<AnyElement>,
 }
 
 struct DrawnAtom {
@@ -973,7 +990,12 @@ impl Core {
         for item in std::mem::take(&mut inline.items) {
             match item {
                 Item::Text(words) => reader.words(&words),
-                Item::Open(span) => reader.open(&span),
+                Item::Open(span) => {
+                    reader.open(&span);
+                    if let Some(host) = &span.host {
+                        inline.hosts.push((reader.open, host.clone()));
+                    }
+                }
                 Item::Close => reader.close(),
                 Item::Break => {
                     reader.piece(Kind::Break, "\n", reader.open);
@@ -2231,6 +2253,17 @@ impl Core {
             size(held.x.end - held.x.start, height),
         )
     }
+
+    /// The one box round every line the span `span` takes, as a browser gives an inline element's: none where it
+    /// holds nothing on any line drawn.
+    fn around(&self, laid: &Laid, span: usize) -> Option<Bounds<Pixels>> {
+        laid.lines
+            .iter()
+            .flat_map(|line| line.boxes.iter().map(move |held| (line, held)))
+            .filter(|(_, held)| held.span == span && held.x.end > held.x.start)
+            .map(|(line, held)| self.box_bounds(line, held))
+            .reduce(|around, part| around.union(&part))
+    }
 }
 
 impl Element for Inline {
@@ -2286,6 +2319,7 @@ impl Element for Inline {
     ) -> Self::PrepaintState {
         let mut places = Vec::new();
         let mut clicks = Vec::new();
+        let mut stood = Vec::new();
         {
             let mut core = self.layout.0.borrow_mut();
             let Some(core) = core.as_mut() else {
@@ -2315,6 +2349,19 @@ impl Element for Inline {
                     }
                 }
             }
+            for (span, host) in &self.hosts {
+                if let Some(around) = core.around(laid, *span) {
+                    stood.push((host.clone(), around));
+                }
+            }
+        }
+        // What stands for a span, over the box round its lines.
+        self.hosted.clear();
+        for (host, around) in stood {
+            let mut element = host(around.size);
+            element.layout_as_root(around.size.map(AvailableSpace::Definite), window, cx);
+            element.prepaint_at(around.origin, window, cx);
+            self.hosted.push(element);
         }
         for drawn in &mut self.drawn {
             drawn.shown = false;
@@ -2427,6 +2474,9 @@ impl Element for Inline {
             if *shown {
                 inheriting(window, inherits, &mut |window| element.paint(window, cx));
             }
+        }
+        for element in &mut self.hosted {
+            element.paint(window, cx);
         }
         for (hitbox, click) in clicks.drain(..) {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
@@ -3058,6 +3108,57 @@ mod tests {
         );
         let lines = cx.update(|window, _| window.take_painted_text());
         assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// What stands for a span that wraps is laid over the one box round its lines, as a browser gives a link that
+    /// takes two lines: from the start of its second line to the end of its first, as tall as both, while its words
+    /// break as words of the block.
+    #[test]
+    fn what_stands_for_a_span_is_round_all_its_lines() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        cx.update(|window, _| window.keep_painted_text(true));
+        let stood = Rc::new(std::cell::Cell::new(None));
+        let found = stood.clone();
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            move |_, cx| {
+                let theme = *cx.theme();
+                let found = found.clone();
+                let host = Span::new().host(move |size| {
+                    let found = found.clone();
+                    gpui_kit::canvas(move |bounds, _, _| found.set(Some(bounds)), |_, _, _, _| {})
+                        .w(size.width)
+                        .h(size.height)
+                        .into_any_element()
+                });
+                div().root_type(&theme).w(px(200.)).child(
+                    Inline::new()
+                        .text("Read three files. ")
+                        .span(host, |inline| {
+                            inline.text("A link that is only reachable when open")
+                        })
+                        .text("."),
+                )
+            },
+        );
+        let lines = cx.update(|window, _| window.take_painted_text());
+        assert!(lines.len() >= 2, "{lines:?}");
+        let (first, last) = (&lines[0], &lines[lines.len() - 1]);
+        assert!(first.text.starts_with("Read three files. A"), "{lines:?}");
+        let around: Bounds<Pixels> = stood.get().expect("what stands for the span was drawn");
+        let near = |one: Pixels, two: Pixels| (f32::from(one) - f32::from(two)).abs() < 0.51;
+        // From the start of the lines it wraps onto to the end of the line it starts on.
+        assert!(near(around.left(), last.bounds.left()), "{around:?}");
+        assert!(near(around.right(), first.bounds.right()), "{around:?}");
+        // As tall as its letters on its first line through those on its last: its content areas, not the lines.
+        let top = first.bounds.top() + first.baseline - first.ascent;
+        let bottom = last.bounds.top() + last.baseline + last.descent;
+        assert!(near(around.top(), top), "{around:?} {lines:?}");
+        assert!(near(around.bottom(), bottom), "{around:?} {lines:?}");
+        assert!(around.right() <= px(200.), "{around:?}");
     }
 
     /// Text with a curly apostrophe is as wide as Chromium sets it (113.78px): the kit's fonts are each made of

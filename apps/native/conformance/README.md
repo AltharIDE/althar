@@ -244,7 +244,8 @@ sample, and each sample reads what the kit records of the frame
 painted at, and the same of each part that moves without a role, which the
 kit names as the web does with `.part("indicator")` (`ObservePart`). A node
 is listed where it moves by itself, not only as its parent's move and scale
-carry it, and where it settles is where it was last drawn. It doesn't write
+carry it or as something that grew before it pushed it along (the rows under a
+fold that opens), and where it settles is where it was last drawn. It doesn't write
 `color`, `background` or `rotate` yet, and a node gone by the end, which the
 web names by its part, is left out unless the kit names it.
 

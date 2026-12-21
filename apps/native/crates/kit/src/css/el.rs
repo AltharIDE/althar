@@ -1613,15 +1613,18 @@ impl Build {
                 list.marker(ordinal)
             })
         {
+            // No text of the page, as the web's `::marker` is no text node.
             held.insert(
                 0,
-                div()
-                    .absolute()
-                    .top_0()
-                    .right(gpui_kit::relative(1.))
-                    .whitespace_nowrap()
-                    .child(marker)
-                    .into_any_element(),
+                crate::observe::beside_text(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right(gpui_kit::relative(1.))
+                        .whitespace_nowrap()
+                        .child(marker)
+                        .into_any_element(),
+                ),
             );
         }
 
@@ -2248,6 +2251,10 @@ mod tests {
                 line.bounds.right()
             );
         }
+        // They are no text of the page, as the web's capture reads it: the items' own words are.
+        let page = cx.update(|window, _| crate::observe::page_text(window));
+        let page: Vec<&str> = page.iter().map(|line| &*line.text).collect();
+        assert_eq!(page, ["one"], "of {words:?}");
     }
 
     /// An inline element that carries a role (DictationTray's `<output>`, a live region among its words) stands in

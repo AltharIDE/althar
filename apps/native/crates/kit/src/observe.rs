@@ -246,6 +246,21 @@ pub fn styled_part(
     }
 }
 
+/// What a browser draws beside the page's words that is no text of the page (a list item's `::marker`): its lines are
+/// painted and kept as any other's ([`painted_text`]), and left out of the page's own ([`page_text`]), as the web's
+/// capture reads text nodes alone. Itself, unless the gallery is reading.
+pub fn beside_text(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::Beside(element).into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        element
+    }
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -412,6 +427,8 @@ mod recording {
         dom: Vec<Dom>,
         /// The lines of text the frame painted, taken from the window as each part paints.
         lines: Vec<PaintedText>,
+        /// Those of them that are no text of the page ([`super::beside_text`]).
+        beside: Vec<Range<usize>>,
     }
 
     thread_local! {
@@ -461,6 +478,83 @@ mod recording {
                 .map(|frame| frame.lines.clone())
                 .unwrap_or_default()
         })
+    }
+
+    /// The lines of [`painted_text`] that are text of the page, as the web's capture reads it: without what was
+    /// painted beside it ([`super::beside_text`]).
+    pub fn page_text(window: &mut Window) -> Vec<PaintedText> {
+        let lines = painted_text(window);
+        let beside = FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.beside.clone())
+                .unwrap_or_default()
+        });
+        lines
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| !beside.iter().any(|range| range.contains(index)))
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    /// An element whose lines are no text of the page ([`super::beside_text`]).
+    pub struct Beside(pub(super) gpui_kit::AnyElement);
+
+    impl Element for Beside {
+        type RequestLayoutState = ();
+        type PrepaintState = ();
+
+        fn id(&self) -> Option<ElementId> {
+            None
+        }
+
+        fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+            None
+        }
+
+        fn request_layout(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            window: &mut Window,
+            cx: &mut App,
+        ) -> (LayoutId, ()) {
+            (self.0.request_layout(window, cx), ())
+        }
+
+        fn prepaint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            self.0.prepaint(window, cx);
+        }
+
+        fn paint(
+            &mut self,
+            _: Option<&GlobalElementId>,
+            _: Option<&InspectorElementId>,
+            _: Bounds<Pixels>,
+            _: &mut (),
+            _: &mut (),
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            let start = take_lines(window);
+            self.0.paint(window, cx);
+            let end = take_lines(window);
+            FRAMES.with(|frames| {
+                if let Some(frame) = frames.borrow_mut().get_mut(&key(window)) {
+                    frame.beside.push(start..end);
+                }
+            });
+        }
     }
 
     /// Moves the lines the window painted since the last call into the frame's; how many the frame has then.
