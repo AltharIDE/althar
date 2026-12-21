@@ -336,11 +336,14 @@ pub(super) fn body(
     }
 }
 
+/// What a press does, given the window it was made in.
+pub type Pressed = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// The person's editor, which opens a file at its line.
 #[derive(Clone)]
 pub struct Editor {
     pub name: SharedString,
-    pub on_open: Then,
+    pub on_open: Pressed,
 }
 
 /// What shows over a name in what an agent wrote, while it is pointed at: the lines it named and a few around them,
@@ -352,7 +355,7 @@ pub struct CodePeek {
     place: Option<CodeWhere>,
     /// Its lines: none while read, `Some(None)` where they couldn't be.
     read: Option<Option<CodeRead>>,
-    on_beside: Option<Then>,
+    on_beside: Option<Pressed>,
     editor: Option<Editor>,
     on_go: OnGo,
     text: CodeViewText,

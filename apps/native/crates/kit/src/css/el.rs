@@ -443,7 +443,7 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
         && !run.ellipsis
         && run.clamp.is_none()
     {
-        return text.clone().into_any_element();
+        return collapsed(text).into_any_element();
     }
     let mut inline = Inline::new();
     if let Some(align) = run.align {
@@ -474,6 +474,20 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
         };
     }
     inline.into_any_element()
+}
+
+/// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
+/// at either end.
+fn collapsed(text: &SharedString) -> SharedString {
+    let words: Vec<&str> = text
+        .split([' ', '\t', '\n', '\r', '\u{c}'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let out = words.join(" ");
+    match out == text.as_ref() {
+        true => text.clone(),
+        false => out.into(),
+    }
 }
 
 // Motion: what a transition or an animation eases.
@@ -1530,6 +1544,19 @@ impl Build {
         };
         let followed = part.followed.take();
         let host = std::mem::replace(&mut part.host, Host::Plain);
+        // The web element it stands for, as a play's `querySelector` finds it.
+        let dom = {
+            let node = self.tree.node(part.node);
+            crate::observe::DomSaid {
+                tag: node.tag.clone(),
+                classes: node
+                    .classes
+                    .iter()
+                    .map(|(_, class)| SharedString::from(*class))
+                    .collect(),
+                attrs: node.attrs.clone(),
+            }
+        };
         let element = match (host, followed, part.key()) {
             (Host::Styled(component), ..) => component(dress),
             (Host::Stateful(host), followed, _) => {
@@ -1537,12 +1564,22 @@ impl Build {
                     Some(followed) => follow_pointer(host, followed),
                     None => host,
                 };
+                let said = crate::observe::Said {
+                    background: look.background,
+                    color: look.colour,
+                    attrs: self.tree.node(part.node).attrs.clone(),
+                    focus: None,
+                    part: None,
+                };
                 let host = dress.on(host);
-                match (part.finish.take(), part.observed) {
+                crate::observe::say(said);
+                let element = match (part.finish.take(), part.observed) {
                     (Some(finish), _) => finish(host),
                     (None, true) => host.observe().into_any_element(),
                     (None, false) => host.into_any_element(),
-                }
+                };
+                crate::observe::unsay();
+                element
             }
             (host, Some(followed), Some(key)) => {
                 let host = match host {
@@ -1556,6 +1593,7 @@ impl Build {
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
         };
+        let element = crate::observe::dom_element(element, dom);
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
         if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
             return Some(element);
@@ -1631,7 +1669,7 @@ fn follow_pointer(host: Stateful<Div>, followed: Entity<Followed>) -> Stateful<D
         move |on: bool, window: &mut Window, cx: &mut App| {
             let before = *followed.read(cx);
             let mut after = before;
-            change(&mut after, on);
+            change(&mut after, on && !crate::control::unfelt());
             if after != before {
                 followed.update(cx, |followed, _| *followed = after);
                 window.refresh();
@@ -1714,7 +1752,7 @@ impl Dress<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod tests {
     use std::time::Duration;
 
@@ -1747,6 +1785,17 @@ mod tests {
             .find(|node| node.node.role() == role)
             .unwrap_or_else(|| panic!("no {role:?}"))
             .bounds
+    }
+
+    /// Words alone in a block collapse their white space as `white-space: normal` does: `a  or  b` is set as `a or b`.
+    #[test]
+    fn words_alone_collapse_their_white_space() {
+        assert_eq!(
+            collapsed(&"backoff  or  Fail".into()).as_ref(),
+            "backoff or Fail"
+        );
+        assert_eq!(collapsed(&" two\n lines ".into()).as_ref(), "two lines");
+        assert_eq!(collapsed(&"as it is".into()).as_ref(), "as it is");
     }
 
     #[test]
@@ -1809,8 +1858,6 @@ mod tests {
         assert_eq!((at(1.).opacity, at(1.).dy), (1., 0.));
     }
 
-    /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
-    #[cfg(feature = "test-support")]
     /// A `::before` with words, in a line of text, is set in the line, as a span is: `.from > * + *::before`'s "·"
     /// starts the line of the span it is before.
     #[cfg(feature = "test-support")]
@@ -1832,9 +1879,9 @@ mod tests {
                 )
             },
         );
+        // Each element the engine draws takes the lines painted inside it, which the record gives back.
         let lines: Vec<String> = cx.update(|window, _| {
-            window
-                .take_painted_text()
+            crate::observe::painted_text(window)
                 .into_iter()
                 .map(|line| line.text.to_string())
                 .collect()
@@ -1842,6 +1889,8 @@ mod tests {
         assert!(lines.iter().any(|line| line == "·now"), "{lines:?}");
     }
 
+    /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
+    #[cfg(feature = "test-support")]
     #[test]
     fn draws_a_tree_from_its_module() {
         let mut app = app();

@@ -288,9 +288,6 @@ impl RenderOnce for ResizeHandle {
             .role(Role::Splitter)
             .aria_orientation(gpui_kit::accesskit::Orientation::Vertical)
             .aria_label(props.label.clone())
-            .aria_numeric_value(f64::from(clamp(props.value, min, max)))
-            .aria_min_numeric_value(f64::from(min))
-            .aria_max_numeric_value(f64::from(min.max(max)))
             .track_focus(&focus)
             .absolute()
             .top_0()
@@ -327,6 +324,17 @@ impl RenderOnce for ResizeHandle {
             });
         handle = Pointer::track(&id, handle, window, cx);
         handle.style().refine(&self.style);
+        // `aria-valuenow`, `-valuemin` and `-valuemax`: attributes Chromium's tree doesn't carry for a separator, so
+        // neither does this one's; a play reads them as the web's element has them.
+        let number = |value: f32| SharedString::from(format!("{value}"));
+        crate::observe::say(crate::observe::Said {
+            attrs: vec![
+                ("aria-valuenow".into(), number(clamp(props.value, min, max))),
+                ("aria-valuemin".into(), number(min)),
+                ("aria-valuemax".into(), number(min.max(max))),
+            ],
+            ..Default::default()
+        });
         handle.observe()
     }
 }
