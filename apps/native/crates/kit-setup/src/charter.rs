@@ -1,0 +1,981 @@
+//! `setup/Charter`: a project's rules read as a few sentences, in the order a request meets them, each with its word in
+//! the margin. What Althar knows the meaning of is an underlined word, which opens what it can be; a command is code,
+//! in its own small box, taken out with its × and added where its sentence ends. The parts are always used together,
+//! by the rules screen.
+//!
+//! One approximation: a command too long for its box (`.code`'s `max-width`) shows whole on hover, and the web finds
+//! that out from the laid-out box (`scrollWidth > clientWidth`); here it is judged from the pattern's length, at the
+//! mono type's advance ([`CODE_ADVANCE`]), since an `El` cannot be measured after it is laid out.
+
+use std::{cell::Cell, rc::Rc};
+
+use althar_kit::{
+    aria::{Aria, AriaExt as _},
+    css::{El, Module, el},
+    forced::{self, Forced, Kind},
+    foundations::{CommandMatch, Icon, IconName},
+    observe::Observe as _,
+    primitives::{
+        Field, FieldError, Heading, HeadingLevel, IconButton, IconButtonSize, Kbd, Menu,
+        MenuRadioGroup, MenuRadioItem, Opener, Opening, Pressable, Select, SelectOption,
+        SelectVariant, Tipped as _, Tooltip,
+    },
+    slot::Slotted,
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("setup/Charter/Charter.module.css");
+
+/// The mono type's advance at `.code`'s 15px (`font: 500 15px/1.35 var(--mono)`), by which a command is judged cut
+/// short by its box.
+const CODE_ADVANCE: f32 = 8.94;
+/// `.code`'s `max-width`.
+const CODE_MAX: f32 = 330.;
+
+type Press = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+// ---- Charter ----
+
+/// A child of the charter: a sentence, made as an element so its neighbours are seen by the module's selectors
+/// (`.clause:has(+ .apart)`), or anything else.
+enum Part {
+    Clause(Box<El>),
+    Other(AnyElement),
+}
+
+/// The sentences, one under the other, between hairlines.
+#[derive(IntoElement)]
+pub struct Charter {
+    id: ElementId,
+    parts: Vec<Part>,
+    style: StyleRefinement,
+}
+
+impl Charter {
+    pub fn new(id: impl Into<ElementId>) -> Charter {
+        Charter {
+            id: id.into(),
+            parts: Vec::new(),
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// A sentence.
+    pub fn clause(mut self, clause: Clause) -> Charter {
+        self.parts.push(Part::Clause(Box::new(clause.into_el())));
+        self
+    }
+
+    /// Anything else.
+    pub fn child(mut self, child: impl IntoElement) -> Charter {
+        self.parts.push(Part::Other(child.into_any_element()));
+        self
+    }
+}
+
+impl Styled for Charter {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Charter {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let mut charter = el(&STYLES, "charter")
+            .tag("ol")
+            .on(div().id(self.id).role(Role::List))
+            .observed()
+            .refine(&self.style);
+        for part in self.parts {
+            charter = match part {
+                Part::Clause(clause) => charter.child(*clause),
+                Part::Other(other) => charter.element(other),
+            };
+        }
+        charter
+    }
+}
+
+// ---- Clause ----
+
+/// What a story's JSON gives a sentence beside its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClauseProps {
+    /// The word in the margin: Never, Ask me, Go ahead. It names the sentence.
+    pub label: SharedString,
+    /// The margin word as a heading at this rank (1 to 6).
+    pub heading_level: Option<u8>,
+    /// What no project can change: smaller and quieter, behind a lock.
+    pub fixed: bool,
+    /// Why the sentence holds for nothing just now, said under it.
+    pub off: Option<SharedString>,
+    /// It starts a part of its own, after a gap.
+    pub apart: bool,
+}
+
+/// A piece of the sentence: words, or something that sits among them.
+enum Piece {
+    Words(SharedString),
+    Inline(AnyElement),
+}
+
+/// One sentence of the rules, with its word in the margin.
+pub struct Clause {
+    id: ElementId,
+    props: ClauseProps,
+    below: Option<AnyElement>,
+    pieces: Vec<Piece>,
+}
+
+fn level(rank: u8) -> HeadingLevel {
+    match rank {
+        1 => HeadingLevel::H1,
+        2 => HeadingLevel::H2,
+        3 => HeadingLevel::H3,
+        4 => HeadingLevel::H4,
+        5 => HeadingLevel::H5,
+        _ => HeadingLevel::H6,
+    }
+}
+
+impl Clause {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Clause {
+        Clause {
+            id: id.into(),
+            props: ClauseProps {
+                label: label.into(),
+                ..ClauseProps::default()
+            },
+            below: None,
+            pieces: Vec::new(),
+        }
+    }
+
+    pub fn props(mut self, props: ClauseProps) -> Clause {
+        self.props = props;
+        self
+    }
+
+    pub fn heading_level(mut self, rank: u8) -> Clause {
+        self.props.heading_level = Some(rank);
+        self
+    }
+
+    pub fn fixed(mut self, fixed: bool) -> Clause {
+        self.props.fixed = fixed;
+        self
+    }
+
+    pub fn off(mut self, why: impl Into<SharedString>) -> Clause {
+        self.props.off = Some(why.into());
+        self
+    }
+
+    pub fn apart(mut self, apart: bool) -> Clause {
+        self.props.apart = apart;
+        self
+    }
+
+    /// Under the sentence: how a command being added matches, and the keys.
+    pub fn below(mut self, below: impl IntoElement) -> Clause {
+        self.below = Some(below.into_any_element());
+        self
+    }
+
+    /// Words of the sentence.
+    pub fn words(mut self, words: impl Into<SharedString>) -> Clause {
+        self.pieces.push(Piece::Words(words.into()));
+        self
+    }
+
+    /// Something among the sentence's words: a word, a command, the +.
+    pub fn inline(mut self, part: impl IntoElement) -> Clause {
+        self.pieces.push(Piece::Inline(part.into_any_element()));
+        self
+    }
+
+    /// The sentence as an element, to stand among its neighbours.
+    pub fn into_el(self) -> El {
+        let ClauseProps {
+            label,
+            heading_level,
+            fixed,
+            off,
+            apart,
+        } = self.props;
+        let id = self.id;
+        let mut clause = el(&STYLES, "clause")
+            .tag("li")
+            .on(div()
+                .id(id.clone())
+                .role(Role::ListItem)
+                .aria_label(label.clone()))
+            .observed();
+        if fixed {
+            clause = clause.class(&STYLES, "fixed");
+        }
+        if off.is_some() {
+            clause = clause.class(&STYLES, "off");
+        }
+        if apart {
+            clause = clause.class(&STYLES, "apart");
+        }
+        clause = match heading_level {
+            None => clause.child(el(&STYLES, "label").tag("span").text(label)),
+            Some(rank) => clause.child(el(&STYLES, "label").styling(Heading::new(
+                (id.clone(), "label"),
+                level(rank),
+                label,
+            ))),
+        };
+        let mut text = el(&STYLES, "text").tag("p");
+        if fixed {
+            text = text.child(
+                el(&STYLES, "lock")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Lock).size(13.)),
+            );
+        }
+        for piece in self.pieces {
+            text = match piece {
+                Piece::Words(words) => text.text(words),
+                Piece::Inline(part) => text.inline(part),
+            };
+        }
+        clause = clause.child(text);
+        if let Some(off) = off {
+            clause = clause.child(el(&STYLES, "offNote").tag("p").text(off));
+        }
+        if let Some(below) = self.below {
+            clause = clause.child(el(&STYLES, "below").element(below));
+        }
+        clause
+    }
+}
+
+// ---- CharterKey ----
+
+/// The words a consumer says in place of the kit's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharterKeySaid {
+    pub label: Option<SharedString>,
+    pub word: Option<SharedString>,
+    pub word_means: Option<SharedString>,
+    pub code: Option<SharedString>,
+    pub code_means: Option<SharedString>,
+}
+
+/// What a story's JSON gives the key.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharterKeyProps {
+    pub text: CharterKeySaid,
+}
+
+/// How to read the sentences: an underlined word is built in, code is a command.
+#[derive(IntoElement)]
+pub struct CharterKey {
+    props: CharterKeyProps,
+    style: StyleRefinement,
+}
+
+impl CharterKey {
+    pub fn new() -> CharterKey {
+        CharterKey {
+            props: CharterKeyProps::default(),
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn props(mut self, props: CharterKeyProps) -> CharterKey {
+        self.props = props;
+        self
+    }
+}
+
+impl Default for CharterKey {
+    fn default() -> CharterKey {
+        CharterKey::new()
+    }
+}
+
+impl Styled for CharterKey {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for CharterKey {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let kit = words().kit.setup.charter_key;
+        let said = self.props.text;
+        let pick = |own: Option<SharedString>, kit: &'static str| own.unwrap_or(kit.into());
+        el(&STYLES, "key")
+            .tag("dl")
+            .refine(&self.style)
+            .child(
+                el(&STYLES, "keyRow")
+                    .child(
+                        el(&STYLES, "keyWord")
+                            .tag("dt")
+                            .text(pick(said.word, kit.word)),
+                    )
+                    .child(
+                        El::new()
+                            .tag("dd")
+                            .text(pick(said.word_means, kit.word_means)),
+                    ),
+            )
+            .child(
+                el(&STYLES, "keyRow")
+                    .child(
+                        El::new().tag("dt").child(
+                            el(&STYLES, "keyCode")
+                                .tag("code")
+                                .text(pick(said.code, kit.code)),
+                        ),
+                    )
+                    .child(
+                        El::new()
+                            .tag("dd")
+                            .text(pick(said.code_means, kit.code_means)),
+                    ),
+            )
+    }
+}
+
+// ---- RuleWord ----
+
+/// A built-in setting as the sentence has it: an underlined word that opens what it can be.
+#[derive(IntoElement)]
+pub struct RuleWord {
+    id: ElementId,
+    words: SharedString,
+    mono: bool,
+    on_click: Option<Press>,
+    forced: Forced,
+    opening: Option<Opening>,
+    style: StyleRefinement,
+}
+
+impl RuleWord {
+    pub fn new(id: impl Into<ElementId>, words: impl Into<SharedString>) -> RuleWord {
+        RuleWord {
+            id: id.into(),
+            words: words.into(),
+            mono: false,
+            on_click: None,
+            forced: forced::take(Kind::new("button")),
+            opening: None,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// A name as it is spelt, in the code's type: a branch, a title.
+    pub fn mono(mut self, mono: bool) -> RuleWord {
+        self.mono = mono;
+        self
+    }
+
+    pub fn on_click(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> RuleWord {
+        self.on_click = Some(Rc::new(on));
+        self
+    }
+}
+
+impl Styled for RuleWord {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl Opener for RuleWord {
+    fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
+        self.opening = Some(opening);
+        (self.into_any_element(), true)
+    }
+}
+
+impl RenderOnce for RuleWord {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let opening = self.opening;
+        let popup = opening.as_ref().and_then(|opening| opening.popup);
+        let expanded = opening.as_ref().and_then(|opening| opening.expanded);
+        let slot = match opening {
+            Some(opening) => Slotted {
+                popup: opening.popup,
+                expanded: opening.expanded,
+                description: opening.description,
+                focus: Some(opening.focus),
+                ..Slotted::default()
+            },
+            None => Slotted::default(),
+        };
+        let (root, pointer) = Pressable {
+            on_click: self.on_click,
+            slot,
+            ..Pressable::new(self.id.clone(), self.words.clone(), self.forced)
+        }
+        .build(window, cx);
+        let word = el(&STYLES, "word")
+            .tag("button")
+            .attr("type", "button")
+            .when(self.mono, |word| word.class(&STYLES, "mono"))
+            .when_some(expanded, |word, open| {
+                word.attr("data-state", if open { "open" } else { "closed" })
+            })
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .refine(&self.style)
+            .finish(move |host| {
+                host.aria(Aria {
+                    has_popup: popup,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            });
+        word.text(self.words)
+    }
+}
+
+// ---- ChoiceWord ----
+
+/// One thing a word can be: its title in the menu, and what choosing it means.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChoiceWordOption {
+    pub value: SharedString,
+    pub title: SharedString,
+    pub note: Option<SharedString>,
+}
+
+/// What a story's JSON gives a choice word beside its handler.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChoiceWordProps {
+    /// The word, as the sentence has it.
+    pub word: SharedString,
+    /// What is being chosen: the menu's name, and its heading.
+    pub label: SharedString,
+    pub options: Vec<ChoiceWordOption>,
+    pub value: SharedString,
+    /// A quiet line at the menu's foot.
+    pub note: Option<SharedString>,
+    pub mono: bool,
+    pub width: Option<f32>,
+    pub default_open: bool,
+    pub open: Option<bool>,
+}
+
+type Chosen = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+/// A built-in setting with a few values: its word, and the menu it opens, with the current one checked.
+#[derive(IntoElement)]
+pub struct ChoiceWord {
+    id: ElementId,
+    props: ChoiceWordProps,
+    on_change: Option<Chosen>,
+}
+
+impl ChoiceWord {
+    pub fn new(id: impl Into<ElementId>, props: ChoiceWordProps) -> ChoiceWord {
+        ChoiceWord {
+            id: id.into(),
+            props,
+            on_change: None,
+        }
+    }
+
+    /// A value was chosen.
+    pub fn on_change(mut self, on: impl Fn(&str, &mut Window, &mut App) + 'static) -> ChoiceWord {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for ChoiceWord {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let props = self.props;
+        let id = self.id;
+        let word = RuleWord::new((id.clone(), "word"), props.word.clone()).mono(props.mono);
+        let mut menu = Menu::new((id.clone(), "menu"), word, props.label.clone())
+            .width(props.width.unwrap_or(330.))
+            .default_open(props.default_open);
+        if let Some(note) = props.note.clone() {
+            menu = menu.note(note);
+        }
+        if let Some(open) = props.open {
+            menu = menu.open(open);
+        }
+        let on_change = self.on_change;
+        let options = props.options.clone();
+        let mut group = MenuRadioGroup::new(props.label.clone(), props.value.clone()).on_change(
+            move |picked, window, cx| {
+                let found = options.iter().find(|option| option.value == picked);
+                if let (Some(option), Some(on_change)) = (found, &on_change) {
+                    on_change(&option.value, window, cx);
+                }
+            },
+        );
+        for option in &props.options {
+            let mut item = MenuRadioItem::new(option.value.clone(), option.title.clone());
+            if let Some(note) = &option.note {
+                item = item.description(note.clone());
+            }
+            group = group.child(item);
+        }
+        menu.child(group)
+    }
+}
+
+// ---- CommandToken ----
+
+/// What a story's JSON gives a command beside its handler.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CommandTokenProps {
+    /// The command as the rule keeps it: how it starts, or the whole line.
+    pub pattern: SharedString,
+    #[serde(rename = "match")]
+    pub matches: Option<CommandMatch>,
+}
+
+/// Whether the box cuts a command short.
+pub fn is_cut(pattern: &str) -> bool {
+    pattern.chars().count() as f32 * CODE_ADVANCE > CODE_MAX
+}
+
+/// A command rule as the sentence has it: code in its own small box, with "exactly" before a rule for the whole line.
+/// One too long for its box is cut short, and shows whole on hover; from the keyboard, its × is named by the whole
+/// command. Its × shows on hover or when it has focus.
+#[derive(IntoElement)]
+pub struct CommandToken {
+    id: ElementId,
+    props: CommandTokenProps,
+    on_remove: Option<Press>,
+}
+
+impl CommandToken {
+    pub fn new(id: impl Into<ElementId>, pattern: impl Into<SharedString>) -> CommandToken {
+        CommandToken {
+            id: id.into(),
+            props: CommandTokenProps {
+                pattern: pattern.into(),
+                matches: None,
+            },
+            on_remove: None,
+        }
+    }
+
+    pub fn props(mut self, props: CommandTokenProps) -> CommandToken {
+        self.props = props;
+        self
+    }
+
+    pub fn exact(mut self, exact: bool) -> CommandToken {
+        self.props.matches = Some(if exact {
+            CommandMatch::Exact
+        } else {
+            CommandMatch::Prefix
+        });
+        self
+    }
+
+    /// Takes the rule out. Without it, the command only reads.
+    pub fn on_remove(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> CommandToken {
+        self.on_remove = Some(Rc::new(on));
+        self
+    }
+}
+
+fn is_exact(matches: CommandMatch) -> bool {
+    match matches {
+        CommandMatch::Exact => true,
+        CommandMatch::Prefix => false,
+    }
+}
+
+impl RenderOnce for CommandToken {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &words().kit.setup.command_token;
+        let id = self.id;
+        let pattern = self.props.pattern;
+        let exact = is_exact(self.props.matches.unwrap_or(CommandMatch::Prefix));
+        let command = if exact {
+            t.whole(t.exactly, &pattern)
+        } else {
+            pattern.to_string()
+        };
+        let code = el(&STYLES, "code").tag("code").text(pattern.clone());
+        let code: AnyElement = if is_cut(&pattern) {
+            Tooltip::new(
+                (id.clone(), "cut"),
+                code.into_any_element(),
+                pattern.clone(),
+            )
+            .into_any_element()
+        } else {
+            code.into_any_element()
+        };
+        let remove = self.on_remove.map(|remove| {
+            el(&STYLES, "remove")
+                .tag("button")
+                .attr("data-remove", "")
+                .styling(
+                    IconButton::new((id.clone(), "remove"), IconName::Close, t.remove(&command))
+                        .size(IconButtonSize::Small)
+                        .tipped((id.clone(), "remove-tip"), window, cx)
+                        .on_click(move |event, window, cx| remove(event, window, cx)),
+                )
+        });
+        el(&STYLES, "token")
+            .tag("span")
+            .id((id, "token"))
+            .when(exact, |token| {
+                token.child(el(&STYLES, "exact").tag("span").text(t.exactly))
+            })
+            .element(code)
+            .when_some(remove, |token, remove| token.child(remove))
+    }
+}
+
+// ---- AddCommand ----
+
+/// The small + at a sentence's end, which adds a command to it.
+#[derive(IntoElement)]
+pub struct AddCommand {
+    id: ElementId,
+    label: SharedString,
+    on_click: Option<Press>,
+}
+
+impl AddCommand {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> AddCommand {
+        AddCommand {
+            id: id.into(),
+            label: label.into(),
+            on_click: None,
+        }
+    }
+
+    pub fn on_click(
+        mut self,
+        on: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AddCommand {
+        self.on_click = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for AddCommand {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut button = IconButton::new(self.id.clone(), IconName::Plus, self.label)
+            .size(IconButtonSize::Small)
+            .tipped((self.id, "tip"), window, cx);
+        if let Some(on) = self.on_click {
+            button = button.on_click(move |event, window, cx| on(event, window, cx));
+        }
+        el(&STYLES, "add")
+            .tag("button")
+            .attr("data-add", "")
+            .styling(button)
+    }
+}
+
+// ---- NewCommand ----
+
+/// `size={Math.max(value.length + 1, 8)}`: how many characters wide the box is.
+pub fn new_command_size(value: &str) -> usize {
+    (value.chars().count() + 1).max(8)
+}
+
+/// How wide Chromium makes that box: `size` letters of the mono type's average advance, four more for what its
+/// widest letter adds, and its padding (measured from the web's, 120px for `size` 8).
+pub fn new_command_width(value: &str) -> f32 {
+    (new_command_size(value) as f32 + 4.) * 9. + 12.
+}
+
+/// What a story's JSON gives the command being added.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewCommandProps {
+    pub value: SharedString,
+    /// What is typed won't do.
+    pub invalid: bool,
+    #[serde(rename = "aria-label")]
+    pub aria_label: Option<SharedString>,
+}
+
+type Typed = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// The command being added, typed where it will sit in its sentence: a box like a command's that grows with what is
+/// typed. It needs a name.
+#[derive(IntoElement)]
+pub struct NewCommand {
+    id: ElementId,
+    props: NewCommandProps,
+    described: Option<SharedString>,
+    on_change: Option<Typed>,
+}
+
+impl NewCommand {
+    pub fn new(id: impl Into<ElementId>, props: NewCommandProps) -> NewCommand {
+        NewCommand {
+            id: id.into(),
+            props,
+            described: None,
+            on_change: None,
+        }
+    }
+
+    /// The words `aria-describedby` points at.
+    pub fn described_by(mut self, words: impl Into<SharedString>) -> NewCommand {
+        self.described = Some(words.into());
+        self
+    }
+
+    pub fn on_change(
+        mut self,
+        on: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> NewCommand {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for NewCommand {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let props = self.props;
+        let width_of = props.value.clone();
+        let mut field = Field::new(self.id.clone())
+            .invalid(props.invalid)
+            .default_value(props.value.to_string());
+        if let Some(label) = props.aria_label {
+            field = field.aria_label(label.to_string());
+        }
+        if let Some(described) = self.described {
+            field = field.description(described);
+        }
+        if let Some(on) = self.on_change {
+            field = field.on_change(move |value, window, cx| on(value, window, cx));
+        }
+        el(&STYLES, "newCommand")
+            .tag("input")
+            .attr("type", "text")
+            .style("width", format!("{}px", new_command_width(&width_of)))
+            .style("height", "auto")
+            .when(props.invalid, |input| input.class(&STYLES, "invalid"))
+            .styling(field)
+    }
+}
+
+// ---- NewCommandHint ----
+
+/// What a rule by how it starts, or for the whole line, holds for, as a screen reader reads it.
+pub fn holds_words(pattern: &str, matches: CommandMatch) -> String {
+    let t = &words().kit.setup.new_command_hint;
+    let typed = pattern.trim();
+    if typed.is_empty() {
+        return match matches {
+            CommandMatch::Prefix => t.empty.prefix,
+            CommandMatch::Exact => t.empty.exact,
+        }
+        .to_owned();
+    }
+    if is_exact(matches) {
+        return t.holds_line.to_owned();
+    }
+    t.holds(format!("{typed} …"))
+        .into_iter()
+        .map(|part| match part {
+            althar_words::Part::Words(words) => words.into_owned(),
+            althar_words::Part::Item(code) => code,
+        })
+        .collect()
+}
+
+/// What a story's JSON gives the hint.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NewCommandHintProps {
+    /// What is typed so far.
+    pub pattern: SharedString,
+    #[serde(rename = "match")]
+    pub matches: Option<CommandMatch>,
+    /// Why it wasn't added, under the rest.
+    pub error: Option<SharedString>,
+    /// The id the field points `aria-describedby` at for the error.
+    pub error_id: Option<SharedString>,
+    /// The id the field points `aria-describedby` at for what it holds for.
+    pub note_id: Option<SharedString>,
+}
+
+type Matched = Rc<dyn Fn(CommandMatch, &mut Window, &mut App)>;
+
+/// Under a command being added: how it matches, where it can be chosen, what it holds for, the keys, and why it
+/// wasn't added.
+#[derive(IntoElement)]
+pub struct NewCommandHint {
+    id: ElementId,
+    props: NewCommandHintProps,
+    on_match_change: Option<Matched>,
+}
+
+impl NewCommandHint {
+    pub fn new(id: impl Into<ElementId>, props: NewCommandHintProps) -> NewCommandHint {
+        NewCommandHint {
+            id: id.into(),
+            props,
+            on_match_change: None,
+        }
+    }
+
+    /// A match was chosen. Without it, there is no choice.
+    pub fn on_match_change(
+        mut self,
+        on: impl Fn(CommandMatch, &mut Window, &mut App) + 'static,
+    ) -> NewCommandHint {
+        self.on_match_change = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for NewCommandHint {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = &words().kit.setup.new_command_hint;
+        let id = self.id;
+        let props = self.props;
+        let matches = props.matches.unwrap_or(CommandMatch::Prefix);
+        let typed = props.pattern.trim().to_owned();
+        // Once a match is chosen, focus goes back where the consumer puts it; closed without one, to the choice.
+        let chosen =
+            window.use_keyed_state((id.clone(), "chosen"), cx, |_, _| Rc::new(Cell::new(false)));
+        let chosen = chosen.read(cx).clone();
+        let select = self.on_match_change.map(|on| {
+            let picked = chosen.clone();
+            let back = chosen.clone();
+            Select::new(
+                (id.clone(), "match"),
+                CommandMatch::ALL
+                    .into_iter()
+                    .map(|each| SelectOption {
+                        value: each.as_str().into(),
+                        label: match each {
+                            CommandMatch::Prefix => t.matches.prefix,
+                            CommandMatch::Exact => t.matches.exact,
+                        }
+                        .into(),
+                        disabled: false,
+                    })
+                    .collect(),
+                Some(matches.as_str().into()),
+            )
+            .label(t.r#match)
+            .variant(SelectVariant::Quiet)
+            .on_change(move |value, window, cx| {
+                picked.set(true);
+                let next = CommandMatch::ALL
+                    .into_iter()
+                    .find(|each| each.as_str() == value.as_ref());
+                if let Some(next) = next {
+                    on(next, window, cx);
+                }
+            })
+            .return_focus(move |_| {
+                let back_to = !back.get();
+                back.set(false);
+                back_to
+            })
+        });
+        let mut holds = el(&STYLES, "holds").tag("span");
+        if let Some(note_id) = &props.note_id {
+            holds = holds.attr("id", note_id.clone());
+        }
+        holds = if typed.is_empty() {
+            holds.text(match matches {
+                CommandMatch::Prefix => t.empty.prefix,
+                CommandMatch::Exact => t.empty.exact,
+            })
+        } else if is_exact(matches) {
+            holds.text(t.holds_line)
+        } else {
+            t.holds(format!("{typed} …"))
+                .into_iter()
+                .fold(holds, |holds, part| match part {
+                    althar_words::Part::Words(words) => holds.text(words.into_owned()),
+                    althar_words::Part::Item(code) => holds.child(El::new().tag("code").text(code)),
+                })
+        };
+        let error_id = props
+            .error_id
+            .clone()
+            .map(ElementId::from)
+            .unwrap_or_else(|| (id.clone(), "error").into());
+        el(&STYLES, "hint")
+            .when_some(select, |hint, select| hint.element(select))
+            .child(holds)
+            .child(
+                el(&STYLES, "keys")
+                    .tag("span")
+                    .element(Kbd::new(t.enter))
+                    .text(t.adds)
+                    .element(Kbd::new(t.esc))
+                    .text(t.leaves),
+            )
+            .when_some(props.error, |hint, error| {
+                hint.child(
+                    el(&STYLES, "error")
+                        .tag("span")
+                        .element(FieldError::new(error_id, error)),
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommandMatch, holds_words, is_cut, new_command_size};
+
+    #[test]
+    fn the_box_grows_with_what_is_typed() {
+        assert_eq!(new_command_size(""), 8);
+        assert_eq!(new_command_size("npx playwright test"), 20);
+        assert_eq!(new_command_size("bun test"), 9);
+    }
+
+    #[test]
+    fn a_long_command_is_cut_and_a_short_one_is_not() {
+        assert!(!is_cut("git status --short"));
+        assert!(is_cut(
+            "pnpm replay --env staging --from 2026-09-25 refunds"
+        ));
+    }
+
+    #[test]
+    fn what_a_rule_holds_for_follows_how_it_matches() {
+        assert_eq!(
+            holds_words("npx playwright test", CommandMatch::Prefix),
+            "Holds for npx playwright test …"
+        );
+        assert_eq!(
+            holds_words("", CommandMatch::Prefix),
+            "How the command starts, * for anything"
+        );
+    }
+}

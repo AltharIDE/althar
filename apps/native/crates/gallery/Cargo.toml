@@ -77,3 +77,6 @@ wip-rows = ["board", "althar-kit-board/wip-rows"]
 wip-need = ["home", "althar-kit-home/wip-need"]
 wip-lists = ["home", "althar-kit-home/wip-lists"]
 wip-browser = ["browser", "althar-kit-browser/wip-browser"]
+# A setup module still being written, behind its porter's own switch (crates/kit/PORTING.md, "Rules").
+wip-a = ["setup", "althar-kit-setup/wip-a"]
+wip-b = ["setup", "althar-kit-setup/wip-b"]

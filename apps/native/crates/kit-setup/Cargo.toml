@@ -16,4 +16,11 @@ jiff.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+[features]
+# A module still being written, behind its porter's own switch, so the crate everyone else builds keeps compiling
+# (crates/kit/PORTING.md, "Rules").
+wip-a = []
+wip-b = []
