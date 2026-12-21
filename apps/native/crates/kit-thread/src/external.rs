@@ -7,8 +7,9 @@
 //! same words, not a link. The web's `text` override (`Partial<ExternalText>`) is not carried.
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{El, Module, State, el},
     dom::{Rhythm, safe_href},
+    forced::{self, Kind},
     foundations::{Icon, IconName},
     primitives::{Caret, Disclosure, DisclosureTrigger, Fold, KeyValues, OpenWith},
 };
@@ -167,6 +168,8 @@ impl Outline {
             ElementId::NamedChild(std::sync::Arc::new(id.clone()), what.to_owned().into())
         };
         let press = child("press");
+        // what a story forces on it, taken as it is made: its wash eases in as under the pointer
+        let forced = forced::take(Kind::new("button"));
         let trigger = OpenWith(Box::new(move |opening| {
             let mut host = div()
                 .id(press.clone())
@@ -178,6 +181,12 @@ impl Outline {
             }
             let row = Outline::row(el(&STYLES, "row").tag("button"), lead, kind, title, aside)
                 .element(Caret::new());
+            let row = row
+                .when(forced.hover, |row| row.state(State::Hover, true))
+                .when(forced.pressed, |row| row.state(State::Active, true))
+                .when(forced.focus_visible, |row| {
+                    row.state(State::FocusVisible, true)
+                });
             (row.id(press).on(host).observed().into_any_element(), true)
         }));
         ext.element(
