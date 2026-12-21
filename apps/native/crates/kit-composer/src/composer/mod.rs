@@ -35,7 +35,7 @@ use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
 use gpui_kit::{
     AnyElement, App, AppContext as _, ElementId, Entity, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Subscription, Window,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Window,
     base::input::{InputEditorStyle, InputEvent, Textarea, TextareaState},
     div,
     prelude::FluentBuilder as _,
@@ -736,6 +736,21 @@ impl RenderOnce for Composer {
                             .size(SpinnerSize::Small)
                             .label(t.reading_image(&image.name)),
                     )
+                } else if let Some(picture) = image.src.as_deref().and_then(svg_data) {
+                    el(&STYLES, "imageThumb")
+                        .tag("img")
+                        .on(div()
+                            .id((item.clone(), "thumb"))
+                            .role(Role::Image)
+                            .aria_label(image.name.clone()))
+                        .observed()
+                        .element(
+                            // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
+                            gpui_kit::img(picture)
+                                .absolute()
+                                .size_full()
+                                .object_fit(gpui_kit::ObjectFit::Cover),
+                        )
                 } else {
                     el(&STYLES, "imagePlaceholder")
                         .tag("span")
@@ -808,16 +823,22 @@ impl RenderOnce for Composer {
                     )
                     .when_some(on.on_remove_file.clone(), |li, remove| {
                         let file_id = file.id.clone();
+                        // `.fileRemove`'s `translateY(-50%)` is a share of itself, which the engine doesn't move by: half
+                        // of a small icon button's 24 px.
                         li.child(
-                            el(&STYLES, "fileRemove").element(
-                                IconButton::new(
-                                    (item.clone(), "remove"),
-                                    IconName::Close,
-                                    t.remove_image(&file.name),
-                                )
-                                .size(IconButtonSize::Small)
-                                .on_click(move |_, window, cx| remove(file_id.clone(), window, cx)),
-                            ),
+                            el(&STYLES, "fileRemove")
+                                .style("transform", "translateY(-12px)")
+                                .element(
+                                    IconButton::new(
+                                        (item.clone(), "remove"),
+                                        IconName::Close,
+                                        t.remove_image(&file.name),
+                                    )
+                                    .size(IconButtonSize::Small)
+                                    .on_click(
+                                        move |_, window, cx| remove(file_id.clone(), window, cx),
+                                    ),
+                                ),
                         )
                     })
             }))
@@ -947,5 +968,66 @@ impl RecButton {
             .pointer(pointer)
             .on(root)
             .observed()
+    }
+}
+
+/// An image a `data:` URL holds in SVG, as the stories give one: its bytes, drawn as GPUI draws an SVG. Another kind of
+/// source (a file, a remote URL) is the consumer's to read and give as one of these until the app hands images over.
+fn svg_data(src: &str) -> Option<std::sync::Arc<gpui_kit::Image>> {
+    let rest = src.strip_prefix("data:image/svg+xml")?;
+    let (head, body) = rest.split_once(',')?;
+    let bytes = if head.ends_with(";base64") {
+        return None;
+    } else {
+        percent_decoded(body)
+    };
+    Some(std::sync::Arc::new(gpui_kit::Image::from_bytes(
+        gpui_kit::ImageFormat::Svg,
+        bytes,
+    )))
+}
+
+/// `%XX` escapes undone, as a URL's text is read.
+fn percent_decoded(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        match (
+            bytes[at],
+            bytes.get(at + 1).copied().and_then(hex),
+            bytes.get(at + 2).copied().and_then(hex),
+        ) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                at += 3;
+            }
+            (byte, _, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_data_url_is_read_back_to_its_bytes() {
+        assert_eq!(percent_decoded("%3Csvg%20x%3D%221%22%3E"), b"<svg x=\"1\">");
+        assert_eq!(percent_decoded("100%"), b"100%");
+        assert!(svg_data("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E").is_some());
+        assert!(svg_data("data:image/png;base64,AAAA").is_none());
+    }
+
+    #[test]
+    fn the_keys_are_the_systems() {
+        let t = text();
+        assert!(!t.stop_key.is_empty());
+        assert!(!t.send_now_key.is_empty());
     }
 }
