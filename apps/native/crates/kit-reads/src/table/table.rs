@@ -333,6 +333,16 @@ impl RenderOnce for Table {
             el = el
                 .style("display", "flex")
                 .style("flex-direction", "column");
+            // A table cell's height is the least its row takes: what it holds may make the row taller (`.table td`'s
+            // 36px, the head's 34px; a flat table's none).
+            let least = match (props.flat, head) {
+                (true, _) => 0.,
+                (false, true) => 34.,
+                (false, false) => 36.,
+            };
+            el = el
+                .style("height", "auto")
+                .style("min-height", format!("{least}px"));
             el = el.style(
                 "justify-content",
                 if wraps { "flex-start" } else { "center" },
