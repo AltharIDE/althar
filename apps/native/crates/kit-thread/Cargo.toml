@@ -12,6 +12,8 @@ althar-kit-reads = { path = "../kit-reads" }
 althar-tokens = { path = "../tokens" }
 althar-words = { path = "../words" }
 gpui-kit.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }
