@@ -238,9 +238,9 @@ pub(crate) mod harness {
 
     use althar_kit::{ActiveTheme, Appearance, Theme, observe::Node, text::Typed};
     use gpui_kit::{
-        AnyElement, App, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-        ParentElement, Pixels, Point, Render, Styled, TestAppContext, TestDispatcher,
-        VisualTestContext, Window, div, point, px,
+        AnyElement, App, AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent,
+        Keystroke, Modifiers, ParentElement, Pixels, Point, Render, Styled, TestAppContext,
+        TestDispatcher, VisualTestContext, Window, div, point, px,
     };
 
     type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -266,6 +266,7 @@ pub(crate) mod harness {
     pub(crate) fn app() -> TestAppContext {
         let app = TestAppContext::build(TestDispatcher::new(0), None);
         app.update(|cx| {
+            gpui_kit::base::init(cx);
             althar_kit::fonts::load(cx);
             Theme::set(Appearance::Light, cx);
         });
@@ -277,8 +278,11 @@ pub(crate) mod harness {
         app: &mut TestAppContext,
         draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
     ) -> &mut VisualTestContext {
-        let (_, cx) = app.add_window_view(|_, _| Harness {
-            draw: Box::new(draw),
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let view = cx.new(|_| Harness {
+                draw: Box::new(draw),
+            });
+            gpui_kit::base::Root::new(view, window, cx)
         });
         frame(cx);
         cx
@@ -361,8 +365,8 @@ pub(crate) mod harness {
     /// The lines of text the last frame painted, in order.
     pub(crate) fn texts(cx: &mut VisualTestContext) -> Vec<String> {
         cx.update(|window, _| {
-            window
-                .take_painted_text()
+            // The lines each observed part took as it painted, and those painted outside any: the frame's, in order.
+            althar_kit::observe::painted_text(window)
                 .into_iter()
                 .map(|line| line.text.to_string())
                 .collect()

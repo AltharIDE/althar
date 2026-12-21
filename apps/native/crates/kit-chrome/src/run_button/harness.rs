@@ -148,8 +148,7 @@ pub(crate) fn press(cx: &mut VisualTestContext, role: gpui_kit::Role, name: &str
 /// The lines of text the last frame painted, in order.
 pub(crate) fn texts(cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|window, _| {
-        window
-            .take_painted_text()
+        althar_kit::observe::painted_text(window)
             .into_iter()
             .map(|line| line.text.to_string())
             .collect()
