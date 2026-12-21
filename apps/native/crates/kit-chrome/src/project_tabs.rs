@@ -1962,8 +1962,7 @@ mod tests {
     fn wheel(x: f32, y: f32, cx: &mut VisualTestContext) {
         let list = harness::nodes(cx)
             .into_iter()
-            .filter(|node| node.node.role() == Role::List)
-            .next_back()
+            .rfind(|node| node.node.role() == Role::List)
             .expect("the projects' tabs are a list");
         cx.simulate_event(gpui_kit::ScrollEvent {
             position: list.bounds.center(),
