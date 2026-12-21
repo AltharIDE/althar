@@ -60,6 +60,7 @@ pub struct DiffSpot {
 
 /// What the person pointed at when writing a comment.
 #[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)] // a few comments wait in a draft at a time: boxing buys nothing
 pub enum CommentOn {
     Page(PageSpot),
     Canvas(CanvasSpot),

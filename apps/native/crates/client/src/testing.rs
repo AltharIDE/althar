@@ -96,6 +96,19 @@ impl FakeCalls {
         true
     }
 
+    /// Lets the latest call of `tag` held answer, as its answer says, before the earlier ones: one that arrives late is
+    /// the one let go after it; whether one was held.
+    pub fn let_go_last(&self, tag: &str) -> bool {
+        let slot = {
+            let mut inner = self.inner.borrow_mut();
+            inner.held.get_mut(tag).and_then(VecDeque::pop_back)
+        };
+        let Some(slot) = slot else { return false };
+        let answer = self.answering(tag);
+        slot.fill(answer(&slot.payload));
+        true
+    }
+
     /// Lets the earliest call of `tag` held fail as one that got no answer.
     pub fn lose(&self, tag: &str) -> bool {
         let slot = {

@@ -4,6 +4,8 @@
 //! `Presses`, `Workspace::press`.
 
 pub mod held;
+pub mod merges;
+pub mod models;
 pub mod setting;
 
 pub use held::Holds;

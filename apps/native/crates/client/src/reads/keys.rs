@@ -5,7 +5,8 @@
 
 use althar_contract::{
     AppSettings, CoordinatorSnapshot, GetCoordinatorPayload, GetInstructionsPayload,
-    GetThreadPayload, Instructions, NoPayload, ThreadSnapshot, calls,
+    GetThreadPayload, Instructions, ListRepositoryOwnersPayload, NoPayload, RepositoryOwner,
+    ThreadSnapshot, calls,
 };
 
 use super::cache::{Read, ReadKey};
@@ -48,4 +49,76 @@ pub fn coordinator(project_id: &str) -> Read<CoordinatorSnapshot> {
             ..Default::default()
         },
     )
+}
+
+/// The owners a new repository on a code host may be put under (`['repository-owners', connectionId]`), kept five minutes.
+pub fn repository_owners(connection_id: &str) -> Read<Vec<RepositoryOwner>> {
+    Read::call::<calls::ListRepositoryOwners>(
+        ReadKey::new("repository-owners").of(connection_id.to_owned()),
+        ListRepositoryOwnersPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(5 * 60_000))
+}
+
+/// Every agent's models (`['models']`, read by `data/models.ts`'s own store in the renderer).
+pub fn models() -> Read<Vec<althar_contract::AgentModels>> {
+    Read::call::<calls::GetModels>(ReadKey::new("models"), NoPayload)
+}
+
+/// The agents' status (`['status']`).
+pub fn status() -> Read<althar_contract::Status> {
+    Read::call::<calls::Status>(ReadKey::new("status"), Default::default())
+}
+
+/// A project's repositories, as this Mac has them: read again whenever the project changes (`['repositories', projectId]`).
+pub fn repositories(project_id: &str) -> Read<Vec<althar_contract::ProjectRepository>> {
+    Read::call::<calls::GetRepositories>(
+        ReadKey::new("repositories").of(project_id.to_owned()),
+        althar_contract::GetRepositoriesPayload {
+            project_id: project_id.to_owned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// A code host connection's repositories, to clone one (`['host-repositories', connectionId]`).
+pub fn host_repositories(connection_id: &str) -> Read<Vec<althar_contract::HostRepository>> {
+    Read::call::<calls::ListHostRepositories>(
+        ReadKey::new("host-repositories").of(connection_id.to_owned()),
+        althar_contract::ListHostRepositoriesPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+}
+
+/// What a connection was let reach, asked beside its list and kept as long (`['host-reach', connectionId]`).
+pub fn host_reach(connection_id: &str) -> Read<althar_contract::HostReach> {
+    Read::call::<calls::ReadHostReach>(
+        ReadKey::new("host-reach").of(connection_id.to_owned()),
+        althar_contract::ReadHostReachPayload {
+            connection_id: connection_id.to_owned(),
+            ..Default::default()
+        },
+    )
+    .stale_after(Some(60_000))
+}
+
+/// The person's Althar account, as the runtime keeps it (`['cloudAccount']`).
+pub fn cloud_account() -> Read<althar_contract::CloudAccount> {
+    Read::call::<calls::GetCloudAccount>(ReadKey::new("cloudAccount"), NoPayload)
+}
+
+/// The ways the person signs in to their Althar account (`['cloudSignInWays']`).
+pub fn cloud_sign_in_ways() -> Read<althar_contract::CloudSignInWays> {
+    Read::call::<calls::GetCloudSignInWays>(ReadKey::new("cloudSignInWays"), NoPayload)
+}
+
+/// Where the person is signed in to their Althar account (`['cloudPlaces']`).
+pub fn cloud_places() -> Read<Vec<althar_contract::CloudPlace>> {
+    Read::call::<calls::GetCloudPlaces>(ReadKey::new("cloudPlaces"), NoPayload)
 }

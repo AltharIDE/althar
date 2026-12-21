@@ -4,23 +4,17 @@
 //!
 //! Each area is behind its porter's switch until it compiles, passes clippy and its tests (PORTING.md).
 
-#[cfg(feature = "wip-account")]
 pub mod account;
 pub mod calls;
-#[cfg(feature = "wip-cards")]
 pub mod cards;
-#[cfg(feature = "wip-code")]
 pub mod code;
 pub mod composer;
 pub mod conversation;
-#[cfg(feature = "wip-files")]
 pub mod files;
 pub mod instructions;
 pub mod items;
-#[cfg(feature = "wip-merges")]
 pub mod merges;
 pub mod models;
-#[cfg(feature = "wip-repositories")]
 pub mod repositories;
 pub mod tasks;
 pub mod thread;
