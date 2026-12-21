@@ -149,7 +149,7 @@ thread_local! {
 }
 
 /// Each item of a fixture list, as its props.
-fn items(props: &Props, reference: &str) -> Vec<crate::data::Value> {
+fn items(reference: &str) -> Vec<crate::data::Value> {
     let value = DATA
         .with(|data| data.fixture(reference))
         .expect("the board's fixtures are exported");
@@ -201,7 +201,7 @@ fn kestrel(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         if skip {
             Vec::new()
         } else {
-            items(props, &format!("work/board#/{name}"))
+            items(&format!("work/board#/{name}"))
         }
     };
     let next = list("NEXT", empty || up_next_empty);

@@ -26,9 +26,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, anchored,
+    deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -206,7 +206,8 @@ impl RenderOnce for Finder {
         let at = kept.read(cx).active.min(rows.len().saturating_sub(1));
         let searching = self.props.searching;
         let answered = self.props.results.is_some() && !searching;
-        let search_label: SharedString = self.text.search.clone().unwrap_or_else(|| t.search.into());
+        let search_label: SharedString =
+            self.text.search.clone().unwrap_or_else(|| t.search.into());
 
         // Enter on words not searched yet opens the first of what they find, once it comes.
         if kept.read(cx).opening && !searching {
@@ -338,11 +339,7 @@ impl RenderOnce for Finder {
                 .role(Role::Dialog)
                 .aria_label(t.title)
                 .capture_key_down(keys))
-            .child(
-                El::new()
-                    .tag("span")
-                    .element(VisuallyHidden::new(t.title)),
-            )
+            .child(El::new().tag("span").element(VisuallyHidden::new(t.title)))
             .child(
                 el(&STYLES, "search")
                     .child(
@@ -356,9 +353,7 @@ impl RenderOnce for Finder {
                 el(&STYLES, "said")
                     .tag("span")
                     .attr("aria-live", "polite")
-                    .when_some(said, |said, words| {
-                        said.element(VisuallyHidden::new(words))
-                    }),
+                    .when_some(said, |said, words| said.element(VisuallyHidden::new(words))),
             )
             .child(results)
             .when_some(foot, |dialog, foot| dialog.child(foot))
@@ -394,12 +389,8 @@ impl RenderOnce for Finder {
                     .child(dialog.into_any_element()),
             )
             .into_any_element();
-        deferred(
-            anchored()
-                .position(point(px(0.), px(0.)))
-                .child(layer),
-        )
-        .with_priority(althar_tokens::Z_DIALOG as usize)
+        deferred(anchored().position(point(px(0.), px(0.))).child(layer))
+            .with_priority(althar_tokens::Z_DIALOG as usize)
     }
 }
 
@@ -457,9 +448,7 @@ fn row_of(
             line = line.child(
                 el(&STYLES, "project")
                     .tag("span")
-                    .element(
-                        ProjectMark::new(project.seed.clone(), project.ink.clone()).size(13.),
-                    )
+                    .element(ProjectMark::new(project.seed.clone(), project.ink.clone()).size(13.))
                     .text(project.name.clone()),
             );
         }
