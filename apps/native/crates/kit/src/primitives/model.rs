@@ -34,6 +34,8 @@ pub struct ModelInfo {
     pub via: Option<SharedString>,
     /// Where it runs, only where the same model is offered twice: beside the name in lists, never on a chip.
     pub route: Option<SharedString>,
+    /// How hard it can think, by the runtime's names for its levels; none where it can't be told.
+    pub efforts: Vec<SharedString>,
 }
 
 /// A model: its mark and its name, and how it is reached on hover.
