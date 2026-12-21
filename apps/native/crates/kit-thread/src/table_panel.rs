@@ -289,6 +289,9 @@ impl RenderOnce for TablePanel {
         div()
             .id(child("keys"))
             .size_full()
+            // as the panel it stands around lets itself be (`.panel`): no taller or wider than its room
+            .min_w(px(0.))
+            .min_h(px(0.))
             .on_key_down(move |event, window, cx| {
                 let keys = &event.keystroke;
                 if !toggling
