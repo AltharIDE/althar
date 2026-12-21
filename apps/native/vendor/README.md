@@ -158,6 +158,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    varies in weight answers for every weight of its axis. The kit's `tests/directwrite.rs` holds both patches on
    Windows: the kit's fonts by their own metrics, each weight wider than the one before, and Bahnschrift wider at
    each of seven weights its family names three of.
+25. **DirectWrite kerns a font given features** (`gpui_platform_windows`). A range of a layout given a typography is
+   shaped with that typography's features alone, and the one made for every font named `liga`, `clig` and `calt`
+   but not `kern`: once patch 23 drew Inter, every pair was set unkerned, "Reads ana's branch" 115.09 px wide where
+   Chromium's is 113.78 (HarfBuzz without `kern` is as much wider). Kerning is among the defaults given back, off
+   only where a font's features turn it off.
 
 ### What the patches don't do yet
 

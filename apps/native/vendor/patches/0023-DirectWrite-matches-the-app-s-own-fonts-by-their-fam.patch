@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 17:57:23 +0000
-Subject: [PATCH 23/24] DirectWrite matches the app's own fonts by their
+Subject: [PATCH 23/25] DirectWrite matches the app's own fonts by their
  families itself
 
 A font set finds a family by DirectWrite's weight-stretch-style name for it,
