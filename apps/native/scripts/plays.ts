@@ -1217,6 +1217,11 @@ const assertion = (
       out.push({ assert: 'text', target, text: textOf(want) as Json, ...not })
       return
     }
+    // An attribute against a pattern: `className` toMatch(/signal/), by its module's name in the hashed one.
+    if (matcher === 'toMatch' && subject.prop === 'attribute' && want instanceof RegExp) {
+      out.push({ assert: 'attribute', target, name: subject.attribute, value: textOf(want) as Json, ...not })
+      return
+    }
     if (
       (matcher === 'toBeTruthy' || matcher === 'toBeFalsy') &&
       (subject.prop === 'checked' ||
@@ -1399,8 +1404,14 @@ const assertion = (
         }
         return
       }
-      case 'toHaveClass':
-        return unported(`its CSS (${matcher})`)
+      case 'toHaveClass': {
+        // A class by a pattern reads its module's name in the hashed one, as the gallery has it; a class's whole name
+        // is the build's.
+        const want = arg(0)
+        if (!(want instanceof RegExp)) return unported(`its CSS (${matcher})`)
+        out.push({ assert: 'attribute', target, name: 'class', value: textOf(want) as Json, ...not })
+        return
+      }
       default:
         return unported(`an element's ${matcher}`)
     }
@@ -1630,6 +1641,7 @@ const member = (value: V, name: string, run: Run): V => {
       if (name === 'children') return { k: 'els', t: { walk: 'children', of: value.t, all: true } }
       if (name === 'childElementCount') return { k: 'count', t: { walk: 'children', of: value.t, all: true } }
       if (name === 'title') return { k: 'prop', t: value.t, prop: 'attribute', attribute: 'title' }
+      if (name === 'className') return { k: 'prop', t: value.t, prop: 'attribute', attribute: 'class' }
       if (name === 'style') return { k: 'style', t: value.t }
       if (ELEMENT_MEASURES[name]) return { k: 'measure', m: { ...(ELEMENT_MEASURES[name] as Record<string, Json>), of: value.t as Json } }
       return unported(`an element's ${name}`)
@@ -2192,7 +2204,9 @@ const statements = (list: readonly TS.Statement[], env: Env, run: Run, out: Step
           out.push(...choose(cond, steps, otherwise))
           return undefined
         }
-        if (!ended && !('check' in cond)) {
+        // One on whether an element is there alone, with no return, is the choice said below, with its else.
+        const presence = 'check' in cond && (cond.check.assert === 'present' || cond.check.assert === 'absent')
+        if (!ended && !presence) {
           out.push(...choose(cond, steps, []))
           continue
         }
