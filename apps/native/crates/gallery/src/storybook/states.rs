@@ -110,10 +110,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                 // stage's row inside it.
                 let grows = grows(node.value());
+                // A part given a width of its own (`width={160}`) gives way where its cell is narrower, as a flex
+                // item with no least width does: along a row of its own, where a column would hold it to its width.
+                let sized = sized(node.value());
                 div()
                     .flex()
                     .flex_col()
                     .min_w(px(0.))
+                    .when(sized, |item| item.flex_row())
                     .when(grows, |item| item.flex_1().flex_row())
                     .child(node)
             }));
@@ -222,6 +226,14 @@ impl Element for Width {
     ) {
         self.inner.paint(window, cx);
     }
+}
+
+/// Whether a cell's part is given its width as a number: its `width` prop, which a kit component sets on its root.
+fn sized(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    !element.is_html() && matches!(element.props.get("width"), Some(Value::Number(_)))
 }
 
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.
