@@ -105,14 +105,16 @@ impl IntoEl for Snippet {
             }));
         }
         let (copy, cmd) = (t.copy.copy, self.cmd.clone());
-        actions = actions.child(El::new().tag("span").element(lazy(move |_, _| {
+        actions = actions.element(lazy(move |_, _| {
             CopyButton::new((id.clone(), "copy"), cmd)
                 .text(CopyText {
                     copy: Some(copy.into()),
                     ..CopyText::default()
                 })
                 .ghost(true)
-        })));
+        }));
+        // The copy button's live region, which the web draws after it as a flex item of its own: the gap goes round it.
+        actions = actions.child(El::new().tag("span"));
 
         el(&STYLES, if open { "snippet open" } else { "snippet" })
             .attr("data-rhythm", Rhythm::Snippet.name())

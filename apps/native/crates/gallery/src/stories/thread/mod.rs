@@ -7,20 +7,30 @@ use crate::tree::Registry;
 
 pub mod flow;
 mod step;
+mod code_block;
 mod inline;
+mod plan;
+mod round;
 mod snippet;
 mod terminal;
 mod thread;
 mod tool;
 mod turn;
+mod relayed;
+mod model_move;
 mod althar_line;
 mod arrived;
 mod you;
+mod worked_for;
+mod reasoning;
 mod not_brought_in;
 mod thread_skeleton;
 
 pub fn register(registry: &mut Registry) {
+    code_block::register(registry);
     inline::register(registry);
+    plan::register(registry);
+    round::register(registry);
     snippet::register(registry);
     terminal::register(registry);
     step::register(registry);
@@ -28,8 +38,12 @@ pub fn register(registry: &mut Registry) {
     tool::register(registry);
     turn::register(registry);
     you::register(registry);
+    worked_for::register(registry);
+    reasoning::register(registry);
     thread_skeleton::register(registry);
     not_brought_in::register(registry);
     arrived::register(registry);
     althar_line::register(registry);
+    model_move::register(registry);
+    relayed::register(registry);
 }
