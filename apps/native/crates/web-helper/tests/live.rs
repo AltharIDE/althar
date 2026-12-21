@@ -1559,3 +1559,170 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
     );
     web.stop();
 }
+
+#[test]
+fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
+    use althar_web::addresses::{Refusal, SignInService};
+    use althar_web::beside::{Beside, Line, PageMove, PageState};
+    use althar_web::devices::Viewport;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("bar", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Shop</title><meta name=viewport content='width=device-width'></head>\
+         <body><h1>Shop</h1><a id=file href='file:///etc/hostname'>a file</a></body></html>",
+    );
+    let beside = Beside::new(web.clone(), overlay);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let keep = told.clone();
+    beside.on_change(Arc::new(move |owner: &str, page| {
+        keep.lock().unwrap().push((owner.to_owned(), page))
+    }));
+    let owner = "task_00000000000000000000000000000ba5";
+    let until = |what: &str, holds: &dyn Fn(&PageState) -> bool| -> PageState {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let state = beside.state(owner).expect("the page is open");
+            if holds(&state) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "waited for {what}: {state:?}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let evaluate = |script: &str| -> String {
+        let answer = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "evaluate", "script": script }),
+            )
+            .unwrap();
+        answer["text"].as_str().unwrap_or("").to_owned()
+    };
+
+    assert_eq!(beside.state(owner), None, "nothing is open yet");
+    assert!(!beside.person_open("someone", &url).unwrap(), "no owner");
+
+    // Words that aren't an address: the page opens with nothing in it, and its line says why.
+    assert!(beside.person_open(owner, "not an address").unwrap());
+    let state = until("the refusal", &|state| state.line.is_some());
+    assert_eq!(state.address, "");
+    assert_eq!(state.line, Some(Line::Refused(Refusal::Address)));
+    assert_eq!(
+        told.lock().unwrap().len(),
+        1,
+        "the window is told it opened"
+    );
+
+    // An address typed: the page goes there, and what was said of the last is gone.
+    beside.person_open(owner, &url).unwrap();
+    let state = until("the first page", &|state| {
+        state.address == url && !state.loading && state.title == "Shop"
+    });
+    assert_eq!(
+        (state.line, state.back, state.forward),
+        (None, false, false)
+    );
+    let second = format!("{url}second");
+    beside.person_open(owner, &second).unwrap();
+    until("the second page", &|state| {
+        state.address == second && !state.loading && state.back
+    });
+    beside.person_move(owner, PageMove::Back);
+    until("back", &|state| {
+        state.address == url && !state.loading && state.forward && !state.back
+    });
+    beside.person_move(owner, PageMove::Forward);
+    until("forward", &|state| {
+        state.address == second && !state.loading
+    });
+
+    // A phone's size, drawn at half: the page lays out at the phone's width as a mobile browser's, and at the view's
+    // own again after.
+    beside.set_viewport(owner, Viewport::Phone, 0.5);
+    assert_eq!(beside.state(owner).unwrap().viewport, Viewport::Phone);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + /Mobile/.test(navigator.userAgent)") != "390 true" {
+        assert!(
+            Instant::now() < deadline,
+            "the page never became a phone's: {}",
+            evaluate("innerWidth + ' ' + navigator.userAgent")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    beside.set_viewport(owner, Viewport::Fit, 1.0);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + /Mobile/.test(navigator.userAgent)") != "1280 false" {
+        assert!(
+            Instant::now() < deadline,
+            "the page never fitted the view again"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // While an agent's call acts on the page, the window says who is at work on it.
+    let (acting, owned) = (beside.clone(), owner.to_owned());
+    let slow = std::thread::spawn(move || {
+        acting.call(
+            &json!(owned),
+            &json!({ "op": "evaluate", "script": "new Promise(done => setTimeout(() => done('done'), 800))" }),
+        )
+    });
+    until("the agent at work", &|state| state.working);
+    slow.join().unwrap().unwrap();
+    until("the agent done", &|state| !state.working);
+
+    // A link to a file on this computer, pressed in the page: refused, and said.
+    until("the page settled", &|state| !state.loading);
+    evaluate("document.getElementById('file').click()");
+    let state = until("the file refused", &|state| state.line.is_some());
+    assert_eq!(state.line, Some(Line::Refused(Refusal::File)));
+    assert_eq!(state.address, second, "the page stays where it was");
+    beside.dismiss(owner);
+    assert_eq!(beside.state(owner).unwrap().line, None);
+
+    // A sign-in to one of Althar's services stays in the person's browser; the page stays where it was.
+    beside
+        .person_open(owner, "https://claude.ai/login")
+        .unwrap();
+    assert_eq!(
+        beside.state(owner).unwrap().line,
+        Some(Line::SignIn(SignInService::Claude))
+    );
+    assert_eq!(
+        Beside::sign_in("https://claude.ai/login").as_deref(),
+        Some("https://claude.ai/login")
+    );
+    assert_eq!(
+        beside.outside(owner, false).as_deref(),
+        Some(second.as_str())
+    );
+
+    // An address nothing answers at: said, with its host, until the person takes the line away or loads again.
+    let (_, dead) = listener();
+    let nowhere = format!("http://127.0.0.1:{dead}/");
+    beside.person_open(owner, &nowhere).unwrap();
+    let state = until("the failure", &|state| {
+        matches!(state.line, Some(Line::Failed { .. }))
+    });
+    assert_eq!(
+        state.line,
+        Some(Line::Failed {
+            host: format!("127.0.0.1:{dead}")
+        })
+    );
+
+    // Closed at the person's word: gone, and the window is told.
+    beside.close(owner);
+    assert_eq!(beside.state(owner), None);
+    assert_eq!(told.lock().unwrap().last(), Some(&(owner.to_owned(), None)));
+    web.stop();
+}

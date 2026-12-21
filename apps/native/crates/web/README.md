@@ -7,10 +7,11 @@ Pages beside a conversation, canvases, offscreen screenshots and PDF export, for
 |---|---|
 | `althar-web` (here) | No GPUI, no CEF: the protocol between the window and the helper, frames over shared memory, CEF's download on first use, when the helper runs, the app's end of it (`Web`, `Devtools`), the agents' pages (`Beside`, `Agent`), screenshots (`shots`), canvases (`canvases`), and the rules Electron's main process kept, each module naming the TypeScript it ports |
 | `althar-web-helper` | CEF, windowless, in a process of its own: each page painted into its mapping, the window's input, DevTools passed through, the guards, dialogs, `<select>` lists, input methods, the canvas scheme |
-| `althar-web-view` | GPUI: a page's newest frame painted as an image, the person's mouse, wheel, keys, focus and input method passed back, its dialog drawn over it |
+| `althar-web-view` | GPUI: a page's newest frame painted as an image, the person's mouse, wheel, keys, focus and input method passed back, its dialog drawn over it (`PageView`); and the page with its bar, the kit's `PagePanel` and `PageFrame` round it (`PagePane`) |
 
 The app (`crates/app/src/pages.rs`) holds one `Web` for every window, answers the runtime's `page` and `screenshot`
-messages on the control channel, and shows an agent's page beside its conversation (`ThreadScreen::set_beside`).
+messages on the control channel, and shows an owner's page, with its bar, beside its conversation
+(`ThreadScreen::set_beside`): one an agent opened, or one the person opens (`open_beside`).
 
 ## Processes
 
@@ -42,6 +43,14 @@ The agents' tests need Electron's in-page driver, built from `apps/desktop`
 (`npx vp build --config vite.overlay.config.ts`, giving `dist/overlay/overlay.js`); the app finds it there in
 development, beside its binary in a package (`resources/overlay/overlay.js`), or at `ALTHAR_OVERLAY`. A packaged app
 also needs `althar-web-helper` beside its own binary.
+
+To see a page with its bar without a runtime, under Xvfb or on a desktop (press its buttons with the mouse, or
+`xdotool`):
+
+```bash
+cargo build --release -p althar-web-helper
+cargo run --release -p althar-web-view --example pane -- http://127.0.0.1:8000/ 1000x700
+```
 
 To see a page in the app under Xvfb: build `althar-native` with `--features test-hooks`, run it with
 `ALTHAR_DRIVER=socket:<path>`, and drive it (`open thread <id>`, `page open <url>`, `page eval <script>`,

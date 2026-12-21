@@ -35,6 +35,9 @@ pub enum PageEvent {
     Said(FromHelper),
     /// The helper went (crashed or stopped) with the page open.
     Gone,
+    /// What its keeper says of it changed (its viewport, its line, who is at work on it), with nothing from the
+    /// helper to say so.
+    Changed,
 }
 
 /// How a page opens.

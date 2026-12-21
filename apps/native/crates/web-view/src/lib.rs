@@ -4,13 +4,16 @@
 //! the page only while the page has the window's focus, so the app's own shortcuts behave the same over a page as
 //! anywhere else.
 //!
-//! The first time a page opens there is no CEF: the view shows the download's progress ([`althar_web::install`])
-//! and opens the page once CEF is there.
+//! The first time a page opens there is no CEF: the view opens the page once CEF is there
+//! ([`althar_web::install`]). The page's bar is [`PagePane`]'s, the kit's panel round this view.
 //!
 //! Each frame is a new image in GPUI's atlas, the previous one dropped as the next is drawn: GPUI has no image it
 //! updates in place (the gate's note, docs/research/native-gates.md), the one patch to GPUI worth making early.
 
 mod keys;
+mod pane;
+
+pub use pane::{PagePane, bar_address, device_box, keep_words, line_words, viewport_options};
 
 use std::sync::Arc;
 
@@ -399,6 +402,8 @@ impl PageView {
                 self.standing = Standing::Gone;
                 cx.notify();
             }
+            // What its keeper says of it changed: whoever draws its bar reads it again.
+            Heard::Page(PageEvent::Changed) => cx.notify(),
         }
     }
 
@@ -689,15 +694,6 @@ impl Render for PageView {
         let input = cx.entity();
         let focus = self.focus.clone();
         let frame = self.frame.clone();
-        let progress = match &self.standing {
-            Standing::Installing(state) => state.fraction(),
-            _ => None,
-        };
-        let bar_label = if self.title.is_empty() {
-            self.url.clone()
-        } else {
-            format!("{} — {}", self.title, self.url)
-        };
         let surface = canvas(
             move |bounds, window, cx| {
                 let scale = window.scale_factor();
@@ -719,40 +715,6 @@ impl Render for PageView {
             .flex()
             .flex_col()
             .bg(colour(theme.n_1))
-            .child(
-                div()
-                    .id("page-bar")
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(12.))
-                    .h(px(32.))
-                    .border_b_1()
-                    .border_color(colour(theme.line))
-                    .text_size(px(12.))
-                    .text_color(colour(theme.t_2))
-                    .child(
-                        div()
-                            .flex_1()
-                            .truncate()
-                            .child(SharedString::from(bar_label)),
-                    )
-                    .children(progress.map(|fraction| {
-                        div()
-                            .w(px(120.))
-                            .h(px(4.))
-                            .rounded(px(2.))
-                            .bg(colour(theme.n_3))
-                            .child(
-                                div()
-                                    .h_full()
-                                    .rounded(px(2.))
-                                    .w(px(120. * fraction))
-                                    .bg(colour(theme.t_2)),
-                            )
-                    })),
-            )
             .child(
                 div()
                     .id("page")

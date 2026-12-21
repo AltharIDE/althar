@@ -6,8 +6,9 @@ use serde_json::Value;
 
 use crate::picked::js_round;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Viewport {
+    #[default]
     Fit,
     Desktop,
     Laptop,
