@@ -1052,7 +1052,7 @@ impl RenderOnce for ProjectTabs {
             .role(Role::List)
             .overflow_x_scroll()
             .track_scroll(&scroll)
-            .on_scroll_wheel(wheel));
+            .on_scroll(wheel));
 
         let mut nav = el(&STYLES, "nav")
             .tag("nav")

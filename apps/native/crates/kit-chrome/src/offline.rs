@@ -10,19 +10,20 @@ use std::time::Instant;
 use althar_tokens as tokens;
 use althar_words::{types::OfflineText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, point, px,
+    App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, point, px,
 };
 use serde::Deserialize;
 
 use althar_kit::{
-    ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
+    css::{Module, el},
     foundations::{Icon, IconName},
     motion::{self, Moved, Transform},
     observe::Observe as _,
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("chrome/Offline/Offline.module.css");
 
 /// `font-size: 11.5px`, the bar's lines' size.
 pub const SIZE: f32 = 11.5;
@@ -84,36 +85,29 @@ impl Styled for Offline {
 }
 
 impl RenderOnce for Offline {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let said = self.props.text.over(&words().kit.chrome.offline);
-        let at = arrival(self.id.clone(), window, cx);
-        let mut line = div()
-            .id(self.id)
-            .role(Role::Status)
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .text_size(px(SIZE))
-            .text_color(colour(theme.t_2))
-            .whitespace_nowrap();
-        line.style().refine(&self.style);
-        arrive(
-            line.child(
-                Icon::new(IconName::Offline)
-                    .size(12.)
-                    .text_color(colour(theme.t_3)),
-            )
-            .child(said)
-            .opacity(at.opacity)
-            // An output is a live status: the line is read out as it appears.
-            .aria(Aria {
-                live: Some(Live::Polite),
-                ..Aria::default()
+        // `<output className={s.line}>`: a live status, read out as it appears, which arrives from the bar's end
+        // (`animation: arrive`).
+        el(&STYLES, "line")
+            .tag("output")
+            .id(self.id.clone())
+            .on(div().id(self.id).role(Role::Status))
+            .finish(|line| {
+                line.aria(Aria {
+                    live: Some(Live::Polite),
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
             })
-            .observe(),
-            at,
-        )
+            .refine(&self.style)
+            .child(
+                el(&STYLES, "icon")
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Offline).size(12.)),
+            )
+            .text(said)
     }
 }
 
