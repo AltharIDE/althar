@@ -1075,6 +1075,8 @@ impl RenderOnce for Composer {
             };
             el(&STYLES, "sendNow").element(
                 althar_kit::primitives::ActionButton::new((id.clone(), "send-now"), label.clone())
+                    // Its words go where the foot is narrow, as the module's container query says.
+                    .words(el(&STYLES, "sendNowLabel").tag("span").text(label.clone()))
                     .kbd(t.send_now_key.clone())
                     .aria_label(label)
                     .on_click(move |_, window, cx| deliver(!steering, window, cx)),

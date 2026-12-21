@@ -79,6 +79,8 @@ pub struct ActionButtonProps {
 pub struct ActionButton {
     id: ElementId,
     label: Option<SharedString>,
+    /// Its words as an element, where the part using it styles them (a `<span>` of its own class in its children).
+    words: Option<AnyElement>,
     props: ActionButtonProps,
     on_click: Option<ClickHandler>,
     has_popup: Option<HasPopup>,
@@ -135,6 +137,7 @@ impl ActionButton {
         ActionButton {
             id,
             label,
+            words: None,
             props: ActionButtonProps {
                 aria_label,
                 ..ActionButtonProps::default()
@@ -148,6 +151,14 @@ impl ActionButton {
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
+    }
+
+    /// Its words drawn as the given element, which the part using it styles, as a child it gives a class of its own
+    /// (`<ActionButton><span className={s.label}>…</span></ActionButton>`); the label it was made with is still its
+    /// name.
+    pub fn words(mut self, words: impl IntoElement) -> ActionButton {
+        self.words = Some(words.into_any_element());
+        self
     }
 
     pub fn icon(mut self, icon: IconName) -> ActionButton {
@@ -369,7 +380,11 @@ impl RenderOnce for ActionButton {
             .when_some(props.icon, |action, icon| {
                 action.child(Icon::new(icon).size(12.))
             })
-            .when_some(self.label, |action, label| action.child(div().child(label)))
+            .map(|action| match (self.words, self.label) {
+                (Some(words), _) => action.child(words),
+                (None, Some(label)) => action.child(div().child(label)),
+                (None, None) => action,
+            })
             .when_some(props.trailing_icon, |action, icon| {
                 action.child(Icon::new(icon).size(10.))
             })
