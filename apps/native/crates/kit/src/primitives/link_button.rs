@@ -1,13 +1,13 @@
 //! `primitives/LinkButton`: a secondary action in running text or at the end of a line: Undo, Show all, Reopen.
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
-    RenderOnce, SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    RenderOnce, Rgba, SharedString, StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    aria::{Aria, AriaExt},
+    aria::{Aria, AriaExt, HasPopup},
     css::{Module, el},
     forced::{self, Forced, Kind},
     observe::Observe,
@@ -42,7 +42,15 @@ pub struct LinkButton {
     on_click: Option<ClickHandler>,
     focus: Option<FocusHandle>,
     forced: Forced,
-    /// What a part wrapping it puts on it ([`Slottable`]).
+    /// What follows its words inside it, not underlined: a glyph, as a link's `children` after its text.
+    trailing: Vec<AnyElement>,
+    /// Its words' and its line's colours at rest, where the consumer's `className` sets them: hovered or pressed it
+    /// still darkens, as the kit's `:hover` rule outranks a class.
+    rest: Option<(Hsla, Hsla)>,
+    /// `text-underline-offset`, where the consumer's `className` sets it.
+    underline_offset: Option<f32>,
+    /// What a part wrapping it puts on it ([`Slottable`]), and its own `aria-haspopup`, `aria-expanded` and
+    /// description where it opens an overlay itself.
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
@@ -58,6 +66,9 @@ impl LinkButton {
             on_click: None,
             focus: None,
             forced: forced::take(Kind::new("button")),
+            trailing: Vec::new(),
+            rest: None,
+            underline_offset: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
@@ -84,6 +95,43 @@ impl LinkButton {
 
     pub fn disabled(mut self, disabled: bool) -> LinkButton {
         self.props.disabled = disabled;
+        self
+    }
+
+    /// What follows its words inside it, as more of its `children`: a glyph, which the underline under the words
+    /// leaves out, as a text decoration does. The consumer lays the two out (`.flex().gap(…)`, as its `className`).
+    pub fn trailing(mut self, child: impl IntoElement) -> LinkButton {
+        self.trailing.push(child.into_any_element());
+        self
+    }
+
+    /// Its words' colour and its line's at rest, as a consumer's class sets `color` and `text-decoration-color`.
+    pub fn rest(mut self, ink: Hsla, line: Hsla) -> LinkButton {
+        self.rest = Some((ink, line));
+        self
+    }
+
+    /// `text-underline-offset`: how far below the baseline its line is.
+    pub fn underline_offset(mut self, offset: f32) -> LinkButton {
+        self.underline_offset = Some(offset);
+        self
+    }
+
+    /// `aria-haspopup`: it opens an overlay.
+    pub fn has_popup(mut self, popup: HasPopup) -> LinkButton {
+        self.slot.popup = Some(popup);
+        self
+    }
+
+    /// `aria-expanded`: whether what it opens is open.
+    pub fn expanded(mut self, expanded: bool) -> LinkButton {
+        self.slot.expanded = Some(expanded);
+        self
+    }
+
+    /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
+    pub fn description(mut self, description: impl Into<SharedString>) -> LinkButton {
+        self.slot.description = Some(description.into());
         self
     }
 
@@ -136,6 +184,11 @@ impl RenderOnce for LinkButton {
         let root = root.when_some(self.row.filter(|_| self.props.reveal), |root, row| {
             root.group_hover(row, |style| style.opacity(1.))
         });
+        // The consumer's colours at rest, under the kit's `:hover` and `:active`: hovered it still darkens, and its
+        // line takes its words' colour.
+        let (hovered, held) = (pointer.hovered && !disabled, pointer.held && !disabled);
+        let rest = self.rest.filter(|_| !disabled);
+        let trailing = self.trailing;
         el(&STYLES, "link")
             .tag("button")
             .when(self.props.reveal, |link| link.class(&STYLES, "reveal"))
@@ -152,7 +205,28 @@ impl RenderOnce for LinkButton {
                 .observe()
                 .into_any_element()
             })
+            .when_some(rest.filter(|_| !(hovered || held)), |link, (ink, _)| {
+                link.style("color", css_colour(ink))
+            })
+            .when_some(rest.filter(|_| !hovered), |link, (_, line)| {
+                link.style("text-decoration-color", css_colour(line))
+            })
+            .when_some(self.underline_offset, |link, offset| {
+                link.style("text-underline-offset", format!("{offset}px"))
+            })
             .refine(&self.style)
             .text(self.label)
+            .map(|link| trailing.into_iter().fold(link, |link, child| link.element(child)))
     }
+}
+
+/// A colour as a style attribute writes it.
+fn css_colour(colour: Hsla) -> String {
+    let Rgba { r, g, b, a } = colour.into();
+    format!(
+        "rgba({}, {}, {}, {a})",
+        (r * 255.).round(),
+        (g * 255.).round(),
+        (b * 255.).round()
+    )
 }

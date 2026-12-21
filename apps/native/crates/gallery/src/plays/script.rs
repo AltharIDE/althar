@@ -349,6 +349,22 @@ impl Text {
         }
     }
 
+    /// Whether an accessible name is it, as Testing Library computes names from the DOM: where `text-transform`
+    /// drew it in capitals, Chromium's name (the tree's) is in capitals too, and the DOM's words are what the play
+    /// asked for.
+    ///
+    /// And where a block of hidden words follows inline ones (`Artifacts<VisuallyHidden>, new</VisuallyHidden>`),
+    /// Chromium's name has a space between the two that the DOM's words don't, before the punctuation that starts
+    /// the hidden ones.
+    pub fn names(&self, name: &str) -> bool {
+        self.matches(name)
+            || matches!(self, Text::Exact(want)
+                if name.chars().any(char::is_alphabetic)
+                    && name == name.to_uppercase()
+                    && collapse(name) == want.to_uppercase())
+            || matches!(self, Text::Exact(want) if joined(&collapse(name)) == *want)
+    }
+
     /// Whether any part of `text` is it: jest-dom's `toHaveTextContent`, which a string matches anywhere in.
     pub fn found_in(&self, text: &str) -> bool {
         let text = collapse(text);
@@ -357,6 +373,18 @@ impl Text {
             Text::Pattern(pattern) => pattern.is_match(&text),
         }
     }
+}
+
+/// Words with no space before the punctuation that follows them: "Artifacts , new" as "Artifacts, new".
+fn joined(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    for c in words.chars() {
+        if matches!(c, ',' | '.' | ';' | ':' | '!' | '?') && out.ends_with(' ') {
+            out.pop();
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// A JavaScript pattern as the `regex` crate reads it: its flags inline.
@@ -823,5 +851,12 @@ mod tests {
             Text::Pattern(super::pattern_of("^Connect ", "i").unwrap()).matches("connect GitHub")
         );
         assert!(Text::Exact("done".into()).found_in("Implement done"));
+        // A name drawn in capitals by `text-transform` is the words the DOM has.
+        assert!(Text::Exact("Running".into()).names("RUNNING"));
+        assert!(!Text::Exact("Running".into()).names("Running now"));
+        assert!(!Text::Exact("Running".into()).names("running"));
+        // A hidden block after the words: Chromium's name has a space before its comma.
+        assert!(Text::Exact("Artifacts, new to you".into()).names("Artifacts , new to you"));
+        assert!(!Text::Exact("Artifacts, new".into()).names("Artifacts new"));
     }
 }
