@@ -229,6 +229,7 @@ impl Shell {
             if let Ok((window, frame)) = opening.await {
                 let view = cx.update(|cx| frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
+                cx.update(|cx| pages::show_beside(view.clone(), cx));
                 #[cfg(feature = "test-hooks")]
                 cx.update(|cx| hooks::start(window, view, cx));
                 #[cfg(not(feature = "test-hooks"))]

@@ -11,6 +11,7 @@
 //! - [`download_files`]: the names and the print document of a download (`downloadFiles.ts`).
 //! - [`download`]: the settings a download draws with (`download.ts`).
 //! - [`tokens`]: Althar's tokens as a canvas reads them (`tokens.ts`).
+//! - [`shown`]: a canvas drawn in the helper, its requests answered from the artifact store (`views.ts`).
 
 pub mod address;
 pub mod board_download;
@@ -20,5 +21,6 @@ pub mod download_files;
 pub mod manifest;
 pub mod pan;
 pub mod serve;
+pub mod shown;
 pub mod tokens;
 pub mod views;

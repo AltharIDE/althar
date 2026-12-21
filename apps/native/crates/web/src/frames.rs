@@ -210,6 +210,40 @@ impl Frames {
     }
 }
 
+/// Lays a popup Chromium painted apart (a `<select>`'s list, `PET_POPUP`) over the page's own frame, at `x`, `y` in
+/// the frame's pixels, cut where it runs past the frame's edge.
+#[allow(clippy::too_many_arguments)]
+pub fn composite(
+    base: &mut [u8],
+    width: u32,
+    height: u32,
+    top: &[u8],
+    top_width: u32,
+    top_height: u32,
+    x: i32,
+    y: i32,
+) {
+    let (width, height) = (width as i32, height as i32);
+    for row in 0..top_height as i32 {
+        let to_y = y + row;
+        if to_y < 0 || to_y >= height {
+            continue;
+        }
+        let from_x = (-x).max(0);
+        let to_x = x.max(0);
+        let count = (top_width as i32 - from_x).min(width - to_x);
+        if count <= 0 {
+            continue;
+        }
+        let from = (row * top_width as i32 + from_x) as usize * 4;
+        let to = (to_y * width + to_x) as usize * 4;
+        let bytes = count as usize * 4;
+        if from + bytes <= top.len() && to + bytes <= base.len() {
+            base[to..to + bytes].copy_from_slice(&top[from..from + bytes]);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +280,20 @@ mod tests {
         std::fs::write(&foreign, vec![1u8; HEADER * 2]).unwrap();
         assert!(Frames::open(&foreign).is_err());
         let _ = std::fs::remove_file(foreign);
+    }
+
+    #[test]
+    fn a_popup_is_laid_over_the_frame_and_cut_at_its_edge() {
+        // A 3 by 2 frame of zeros, and a 2 by 2 popup of ones laid at (2, 1): one pixel of it fits.
+        let mut base = vec![0u8; 3 * 2 * 4];
+        composite(&mut base, 3, 2, &[1u8; 2 * 2 * 4], 2, 2, 2, 1);
+        let lit: Vec<usize> = (0..6).filter(|pixel| base[pixel * 4] == 1).collect();
+        assert_eq!(lit, [5]);
+        // Laid above and left of the frame: only what overlaps it is drawn.
+        let mut base = vec![0u8; 3 * 2 * 4];
+        composite(&mut base, 3, 2, &[1u8; 2 * 2 * 4], 2, 2, -1, -1);
+        let lit: Vec<usize> = (0..6).filter(|pixel| base[pixel * 4] == 1).collect();
+        assert_eq!(lit, [0]);
     }
 
     #[test]
