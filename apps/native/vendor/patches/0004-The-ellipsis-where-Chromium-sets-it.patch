@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Sun, 20 Dec 2026 17:36:32 +0000
-Subject: [PATCH 04/24] The ellipsis where Chromium sets it
+Subject: [PATCH 04/25] The ellipsis where Chromium sets it
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit

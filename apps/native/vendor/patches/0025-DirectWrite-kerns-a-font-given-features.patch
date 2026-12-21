@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 18:24:29 +0000
+Subject: [PATCH 25/25] DirectWrite kerns a font given features
+
+A range of a layout given a typography is shaped with that typography's
+features alone, and the one made for every font named liga, clig and calt
+but not kern: every pair was set unkerned, the kit's lines up to 1.3 px
+wider than Chromium's. Kerning is among the defaults given back, off only
+where a font's features turn it off.
+---
+ gpui_platform_windows/src/direct_write.rs | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
+index 9981c0b..5e83ec2 100644
+--- a/gpui_platform_windows/src/direct_write.rs
++++ b/gpui_platform_windows/src/direct_write.rs
+@@ -2113,11 +2113,18 @@ fn apply_font_features(
+ 
+     // All of these features are enabled by default by DirectWrite.
+     // If you want to (and can) peek into the source of DirectWrite
++    // Kerning is one of them: a range given a typography has its features alone, so one that left `kern` out set
++    // every pair unkerned (the kit's "Reads ana's branch", 1.3 px wider at 12.5 px than HarfBuzz sets it).
++    let mut feature_kern = make_direct_write_feature("kern", 1);
+     let mut feature_liga = make_direct_write_feature("liga", 1);
+     let mut feature_clig = make_direct_write_feature("clig", 1);
+     let mut feature_calt = make_direct_write_feature("calt", 1);
+ 
+     for (tag, value) in tag_values {
++        if tag.as_str() == "kern" && *value == 0 {
++            feature_kern.parameter = 0;
++            continue;
++        }
+         if tag.as_str() == "liga" && *value == 0 {
+             feature_liga.parameter = 0;
+             continue;
+@@ -2136,6 +2143,7 @@ fn apply_font_features(
+         }
+     }
+     unsafe {
++        direct_write_features.AddFontFeature(feature_kern)?;
+         direct_write_features.AddFontFeature(feature_liga)?;
+         direct_write_features.AddFontFeature(feature_clig)?;
+         direct_write_features.AddFontFeature(feature_calt)?;
