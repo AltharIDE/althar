@@ -7,6 +7,7 @@
 
 mod change_set;
 mod change_track;
+mod checks_wait;
 #[cfg(test)]
 mod harness;
 mod line_comments;
@@ -17,6 +18,7 @@ mod usage;
 
 pub use change_set::*;
 pub use change_track::*;
+pub use checks_wait::*;
 pub use line_comments::*;
 pub use merge_needs::*;
 pub use no_outputs::*;

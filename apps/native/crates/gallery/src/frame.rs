@@ -112,7 +112,7 @@ impl Render for StoryView {
         let inline = !story.is_empty()
             && story
                 .iter()
-                .all(|node| node.element().is_some_and(html::is_inline));
+                .all(|node| node.element().is_some_and(inline_root));
         let story = story.into_iter().map(|node| Measured {
             inner: node.into_any_element(),
             union: self.root.clone(),
@@ -128,11 +128,10 @@ impl Render for StoryView {
         let ch_root: AnyElement = match rules.is_empty() {
             true => ch_root.into_any_element(),
             false => forced::scope(
-                Rc::new(CellForcer::new(
-                    "story".into(),
-                    rules,
-                    self.drawing.counts.clone(),
-                )),
+                Rc::new(
+                    CellForcer::new("story".into(), rules, self.drawing.counts.clone())
+                        .held(self.drawing.pseudo.held.get()),
+                ),
                 ch_root,
             )
             .into_any_element(),
@@ -217,5 +216,16 @@ impl Element for Measured {
         cx: &mut App,
     ) {
         self.inner.paint(window, cx);
+    }
+}
+
+/// Whether what a story draws at its root is inline-level: a kit component whose root is, or the story's own
+/// component that renders only one (`Kept`, a switch that keeps what it is turned to).
+fn inline_root(element: &crate::data::Element) -> bool {
+    match &element.kind {
+        crate::data::ElementKind::Local(Some(crate::data::Value::Element(renders))) => {
+            html::is_inline(renders)
+        }
+        _ => html::is_inline(element),
     }
 }
