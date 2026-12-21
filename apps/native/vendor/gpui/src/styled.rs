@@ -1,9 +1,10 @@
 use crate::{
     AbsoluteLength, AlignContent, AlignItems, AlignSelf, BorderStyle, CursorStyle, DefiniteLength,
     Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle, FontWeight,
-    GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length, LetterSpacing,
-    OverflowWrap, Pixels, SharedString, StrikethroughStyle, StyleRefinement, TextAlign,
-    TextOverflow, TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
+    GridAutoFlow, GridPlacement, GridTemplate, GridTemplateMinSize, GridTrack, Hsla,
+    JustifyContent, JustifyItems, JustifySelf, Length, LetterSpacing, OverflowWrap, Pixels,
+    SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
+    TextStyleRefinement, TrackSize, UnderlineStyle, WhiteSpace, px, relative, rems,
 };
 pub use gpui_macros::{
     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
@@ -824,6 +825,49 @@ pub trait Styled: Sized {
             repeat: rows,
             min_size: GridTemplateMinSize::MaxContent,
         });
+        self
+    }
+
+    /// Sets the grid's columns as `grid-template-columns` lists them, in place of `grid_cols`.
+    fn grid_template_columns(mut self, tracks: impl IntoIterator<Item = GridTrack>) -> Self {
+        self.style().grid_template_columns = Some(tracks.into_iter().collect());
+        self
+    }
+
+    /// Sets the grid's rows as `grid-template-rows` lists them, in place of `grid_rows`.
+    fn grid_template_rows(mut self, tracks: impl IntoIterator<Item = GridTrack>) -> Self {
+        self.style().grid_template_rows = Some(tracks.into_iter().collect());
+        self
+    }
+
+    /// Sets the size of the columns the template doesn't list, in turn (`grid-auto-columns`).
+    fn grid_auto_columns(mut self, sizes: impl IntoIterator<Item = TrackSize>) -> Self {
+        self.style().grid_auto_columns = Some(sizes.into_iter().collect());
+        self
+    }
+
+    /// Sets the size of the rows the template doesn't list, in turn (`grid-auto-rows`).
+    fn grid_auto_rows(mut self, sizes: impl IntoIterator<Item = TrackSize>) -> Self {
+        self.style().grid_auto_rows = Some(sizes.into_iter().collect());
+        self
+    }
+
+    /// Sets where items no line places go (`grid-auto-flow`).
+    fn grid_auto_flow(mut self, flow: GridAutoFlow) -> Self {
+        self.style().grid_auto_flow = Some(flow);
+        self
+    }
+
+    /// Sets how the children are aligned in the inline axis (`justify-items`).
+    fn justify_items(mut self, align: JustifyItems) -> Self {
+        self.style().justify_items = Some(align);
+        self
+    }
+
+    /// Sets how this element is aligned in the inline axis, over its parent's `justify_items`
+    /// (`justify-self`). In a block, an automatic width that isn't `stretch` fits its content.
+    fn justify_self(mut self, align: JustifySelf) -> Self {
+        self.style().justify_self = Some(align);
         self
     }
 

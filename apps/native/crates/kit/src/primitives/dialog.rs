@@ -17,13 +17,15 @@ use std::rc::Rc;
 use althar_tokens as tokens;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    StyleRefinement, Styled, WeakFocusHandle, Window, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Refineable, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, WeakFocusHandle, Window, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
 use crate::primitives::handlers::Then;
+use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     control::{focus_handle, shadows},
@@ -32,7 +34,8 @@ use crate::{
     primitives::{
         back_button::BackButton,
         overlay::{
-            EscapeKey, Layer, WithOverlay, after_frame, current_layer, focus_first, loop_tab,
+            EscapeKey, InLayer, Layer, WithOverlay, after_frame, current_layer, focus_first,
+            loop_tab,
         },
         provide::{Provide, provided},
     },
@@ -252,7 +255,8 @@ impl RenderOnce for Dialog {
         let kept = window.use_keyed_state((id.clone(), "dialog"), cx, |_, _| DialogKept::default());
         let content = focus_handle(&(id.clone(), "content").into(), window, cx);
 
-        // Escape: what the consumer takes, then the step back, then closing.
+        // Escape: what the consumer takes, then the step back, then closing; in a part that takes its own Escape
+        // too, as the web's dialog doesn't look for `data-own-escape` (Radix hears Escape first, on the document).
         let on_escape = {
             let (on, back, close) = (
                 self.on_escape_key_down.clone(),
@@ -261,9 +265,6 @@ impl RenderOnce for Dialog {
             );
             Rc::new(
                 move |key: &mut EscapeKey, window: &mut Window, cx: &mut App| {
-                    if key.owned() {
-                        return true;
-                    }
                     if let Some(on) = &on {
                         on(key, window, cx);
                     }
@@ -315,8 +316,11 @@ impl RenderOnce for Dialog {
         let layer = kept.read(cx).layer.clone();
         if let Some(layer) = &layer {
             let (holding, close) = (props.holding, self.on_close.clone());
-            layer.on_outside(Rc::new(move |_, window, cx| {
-                if !holding {
+            layer.on_outside(Rc::new(move |event: &MouseDownEvent, window, cx| {
+                // A right click, or a control click, outside doesn't close it, as Radix's modal dialog prevents it.
+                let right = event.button == MouseButton::Right
+                    || (event.button == MouseButton::Left && event.modifiers.control);
+                if !holding && !right {
                     close(window, cx);
                 }
             }));
@@ -428,32 +432,17 @@ impl RenderOnce for Dialog {
                         dialog.aria_description(description)
                     })
                     .track_focus(&content)
-                    .on_key_down({
-                        let content = content.clone();
-                        let submit = self.on_submit.clone();
-                        move |event: &KeyDownEvent, window, cx| {
-                            let key = &event.keystroke;
-                            if key.key == "tab"
-                                && !key.modifiers.control
-                                && !key.modifiers.alt
-                                && !key.modifiers.platform
-                            {
-                                loop_tab(&content, key.modifiers.shift, window, cx);
-                                cx.stop_propagation();
-                            } else if key.key == "enter"
-                                && !key.modifiers.modified()
-                                && !window.default_prevented()
-                                && let Some(submit) = &submit
-                                && window
-                                    .context_stack()
-                                    .iter()
-                                    .any(|context| context.contains("Input"))
-                            {
-                                submit(window, cx);
-                                cx.stop_propagation();
+                    // Focus goes round inside, as Radix's `FocusScope` with `loop` and `trapped`. Enter in a field
+                    // submits through the form it is in ([`Form`]), the field's own way.
+                    .on_tab(
+                        {
+                            let content = content.clone();
+                            move |back, window, cx| {
+                                loop_tab(&content, back, window, cx);
                             }
-                        }
-                    })
+                        },
+                        cx,
+                    )
             })
             .root_type(cx.theme())
             .flex()
@@ -534,8 +523,10 @@ impl RenderOnce for Dialog {
                         .origin(point(0.5, 0.5)),
                     ),
             )
-            // The page under it takes no pointer; a copy going takes none either.
-            .occlude();
+            // The page under it takes no pointer while it is open; a copy going takes none, and lets the page have it.
+            .when(live, |overlay| overlay.occlude());
+        // What opens inside it is opened from its layer.
+        let overlay = InLayer::new(layer, overlay);
         WithOverlay::new(div(), Some(overlay.into_any_element()), tokens::Z_DIALOG)
     }
 }
@@ -571,5 +562,166 @@ impl RenderOnce for Measure {
             .left_0()
             .size_full(),
         )
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod tests {
+    use std::time::Duration;
+
+    use gpui_kit::{
+        IntoElement, Modifiers, MouseButton, ParentElement, SharedString, VisualTestContext,
+        accesskit, point, px,
+    };
+
+    use super::Dialog;
+    use crate::primitives::{
+        Field, Select, SelectOption,
+        harness::{Count, after, app, click, keys, nodes, open},
+    };
+
+    fn named(
+        role: accesskit::Role,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> crate::observe::Node {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    fn value(name: &str, cx: &mut VisualTestContext) -> String {
+        named(accesskit::Role::TextInput, name, cx)
+            .node
+            .value()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    /// A dialog of two fields, as the app's window shows one, opened and settled.
+    fn form(closed: &Count, submitted: &Count) -> &'static mut VisualTestContext {
+        let app = Box::leak(Box::new(app()));
+        let (closed, submitted) = (closed.clone(), submitted.clone());
+        let cx = open(app, move |_, _| {
+            let (closed, submitted) = (closed.clone(), submitted.clone());
+            Dialog::new("naming", "Name it", move |_, _| closed.bump())
+                .on_submit(move |_, _| submitted.bump())
+                .child(Field::new("first").aria_label("First"))
+                .child(Field::new("last").aria_label("Last"))
+                .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        cx
+    }
+
+    /// In the app's window, whose Root binds Tab to its own moves, Tab and Shift-Tab go round inside a modal dialog.
+    #[test]
+    fn tab_goes_round_inside() {
+        let (closed, submitted) = (Count::default(), Count::default());
+        let cx = form(&closed, &submitted);
+        // Focus is on the first field as it opens.
+        cx.simulate_input("a");
+        keys("tab", cx);
+        cx.simulate_input("b");
+        // From the last field, round to the first.
+        keys("tab", cx);
+        cx.simulate_input("c");
+        keys("shift-tab", cx);
+        cx.simulate_input("d");
+        after(Duration::ZERO, cx);
+        assert_eq!(value("First", cx), "ac");
+        assert_eq!(value("Last", cx), "bd");
+        assert_eq!(closed.get(), 0);
+    }
+
+    /// Enter in a field submits the form once (the web story asserts `toHaveBeenCalledOnce`).
+    #[test]
+    fn enter_in_a_field_submits_once() {
+        let (closed, submitted) = (Count::default(), Count::default());
+        let cx = form(&closed, &submitted);
+        cx.simulate_input("Ada");
+        keys("enter", cx);
+        assert_eq!(submitted.get(), 1);
+    }
+
+    #[test]
+    fn escape_closes_it() {
+        let (closed, submitted) = (Count::default(), Count::default());
+        let cx = form(&closed, &submitted);
+        keys("escape", cx);
+        assert_eq!(closed.get(), 1);
+    }
+
+    /// A press outside closes it; a right click, or a control click, outside doesn't, as Radix's modal dialog's.
+    #[test]
+    fn a_right_click_outside_leaves_it_open() {
+        let (closed, submitted) = (Count::default(), Count::default());
+        let cx = form(&closed, &submitted);
+        let outside = point(px(4.), px(4.));
+        cx.simulate_mouse_down(outside, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(outside, MouseButton::Right, Modifiers::none());
+        cx.simulate_click(outside, Modifiers::control());
+        after(Duration::ZERO, cx);
+        assert_eq!(closed.get(), 0);
+        click(outside, cx);
+        assert_eq!(closed.get(), 1);
+    }
+
+    /// A select's list opened in a dialog and hanging past it is in the dialog's layer: a press on it chooses, and
+    /// doesn't close the dialog.
+    #[test]
+    fn a_press_on_a_list_opened_inside_is_inside() {
+        let (closed, chosen) = (Count::default(), Count::default());
+        let app = Box::leak(Box::new(app()));
+        let (shut, chose) = (closed.clone(), chosen.clone());
+        let cx = open(app, move |_, _| {
+            let (shut, chose) = (shut.clone(), chose.clone());
+            let options = (1..=30)
+                .map(|at| SelectOption {
+                    value: SharedString::from(format!("{at}")),
+                    label: SharedString::from(format!("Choice {at}")),
+                    disabled: false,
+                })
+                .collect();
+            Dialog::new("choosing", "Choose", move |_, _| shut.bump())
+                .child(
+                    Select::new("choice", options, Some("1".into()))
+                        .label("Choice")
+                        .on_change(move |_, _, _| chose.bump()),
+                )
+                .into_any_element()
+        });
+        after(Duration::from_secs(1), cx);
+        let dialog = named(accesskit::Role::Dialog, "Choose", cx).bounds;
+        let field = named(accesskit::Role::ComboBox, "Choice", cx).bounds;
+        click(field.center(), cx);
+        after(Duration::from_secs(1), cx);
+        let hanging = nodes(cx)
+            .into_iter()
+            .find(|node| {
+                node.node.role() == accesskit::Role::ListBoxOption
+                    && node.bounds.top() > dialog.bottom()
+            })
+            .expect("a choice below the dialog");
+        eprintln!(
+            "HANG {:?} {:?} dialog {:?}",
+            hanging.node.label(),
+            hanging.bounds,
+            dialog
+        );
+        click(hanging.bounds.center(), cx);
+        after(Duration::from_secs(1), cx);
+        for n in nodes(cx) {
+            eprintln!(
+                "AFTER {:?} {:?} {:?} {:?}",
+                n.node.role(),
+                n.node.label(),
+                n.node.value(),
+                n.bounds
+            );
+        }
+        assert_eq!(closed.get(), 0);
+        assert_eq!(chosen.get(), 1);
     }
 }

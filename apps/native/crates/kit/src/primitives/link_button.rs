@@ -15,6 +15,7 @@ use crate::{
     forced::{self, Forced, Kind},
     observe::Observe,
     primitives::pressable::{ClickHandler, Pressable},
+    slot::{Slottable, Slotted},
     theme::colour,
 };
 
@@ -55,11 +56,9 @@ pub struct LinkButton {
     rest: Option<(Hsla, Hsla)>,
     /// `text-underline-offset`, where the consumer's `className` sets it.
     underline_offset: Option<f32>,
-    /// `aria-haspopup` and `aria-expanded`: for a link that opens an overlay (Radix's trigger `asChild`).
-    has_popup: Option<HasPopup>,
-    expanded: Option<bool>,
-    /// Its accessible description: what a `title` on it says, which Chromium reads as one.
-    description: Option<SharedString>,
+    /// What a part wrapping it puts on it ([`Slottable`]), and its own `aria-haspopup`, `aria-expanded` and
+    /// description where it opens an overlay itself.
+    slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -77,9 +76,7 @@ impl LinkButton {
             trailing: Vec::new(),
             rest: None,
             underline_offset: None,
-            has_popup: None,
-            expanded: None,
-            description: None,
+            slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
     }
@@ -129,19 +126,19 @@ impl LinkButton {
 
     /// `aria-haspopup`: it opens an overlay.
     pub fn has_popup(mut self, popup: HasPopup) -> LinkButton {
-        self.has_popup = Some(popup);
+        self.slot.popup = Some(popup);
         self
     }
 
     /// `aria-expanded`: whether what it opens is open.
     pub fn expanded(mut self, expanded: bool) -> LinkButton {
-        self.expanded = Some(expanded);
+        self.slot.expanded = Some(expanded);
         self
     }
 
     /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
     pub fn description(mut self, description: impl Into<SharedString>) -> LinkButton {
-        self.description = Some(description.into());
+        self.slot.description = Some(description.into());
         self
     }
 
@@ -165,16 +162,27 @@ impl Styled for LinkButton {
     }
 }
 
+/// Put in a slot, as Radix's trigger props itself onto it: what the part says goes on its own root, and the part's
+/// handlers are heard after its own.
+impl Slottable for LinkButton {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        let focusable = !self.props.disabled;
+        (self.into_any_element(), focusable)
+    }
+}
+
 impl RenderOnce for LinkButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let slot = std::mem::take(&mut self.slot);
+        let has_popup = slot.popup;
         let disabled = self.props.disabled;
         let (root, pointer) = Pressable {
             disabled,
             on_click: self.on_click,
             focus: self.focus,
-            expanded: self.expanded,
-            description: self.description,
+            slot,
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
         .build(window, cx);
@@ -261,7 +269,7 @@ impl RenderOnce for LinkButton {
         })
         .aria(Aria {
             disabled,
-            has_popup: self.has_popup,
+            has_popup,
             ..Aria::default()
         })
         .observe()

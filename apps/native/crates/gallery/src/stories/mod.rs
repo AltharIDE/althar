@@ -205,6 +205,7 @@ pub fn resolve(data: &Data, story: &Story) -> Result<Resolved> {
             },
             props: args.clone(),
             display: component.display.clone(),
+            placing: component.placing.clone(),
         })))
     } else {
         Content::Tree(Value::Null)
@@ -409,6 +410,7 @@ mod tests {
                 name: "Harness".into(),
                 module: None,
                 display: None,
+                placing: None,
             }),
             render: Value::Null,
             ..(*kbd).clone()

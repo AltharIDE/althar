@@ -20,6 +20,7 @@ pub mod aria;
 pub mod clock;
 pub mod code;
 pub mod control;
+pub mod css;
 pub mod dom;
 pub mod files;
 pub mod fonts;

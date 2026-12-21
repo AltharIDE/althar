@@ -517,7 +517,12 @@ impl TaffyLayoutEngine {
                 available_space.into(),
                 |input, id, _, style| {
                     let node_context = contexts.get_mut(node_key(id));
-                    taffy::compute_leaf_layout(
+                    // The first baseline its measure reports, if it sets text
+                    // (`Window::report_first_baseline`): from its border box's top, in device
+                    // pixels, as Taffy aligns baselines.
+                    let mut first_baseline = None;
+                    let first_baseline_mut = &mut first_baseline;
+                    let mut output = taffy::compute_leaf_layout(
                         input,
                         style,
                         |_, _| 0.0,
@@ -545,6 +550,7 @@ impl TaffyLayoutEngine {
                             );
 
                             let final_layout = input.run_mode == taffy::RunMode::PerformLayout;
+                            window.reported_first_baseline = None;
                             let measured_size = node_context.measure(
                                 known_dimensions,
                                 available_space,
@@ -552,9 +558,22 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
+                            *first_baseline_mut = window
+                                .reported_first_baseline
+                                .take()
+                                .map(|baseline| baseline.0 * scale_factor);
                             measured_size_in_layout_units(measured_size, scale_factor).into()
                         },
-                    )
+                    );
+                    if let Some(baseline) = first_baseline {
+                        use taffy::ResolveOrZero;
+                        let width = input.parent_size.width;
+                        let padding: f32 = style.padding.top.resolve_or_zero(width, |_, _| 0.0);
+                        let border: f32 = style.border.top.resolve_or_zero(width, |_, _| 0.0);
+                        output.baselines =
+                            taffy::Baselines::from_first(Some(padding + border + baseline));
+                    }
+                    output
                 },
             )
             .expect(EXPECT_MESSAGE);
@@ -763,11 +782,18 @@ layout_style! {
     grid_rows: Option<GridTemplate>,
     grid_cols: Option<GridTemplate>,
     grid_location: Option<crate::GridLocation>,
+    grid_template_columns: Option<Vec<crate::GridTrack>>,
+    grid_template_rows: Option<Vec<crate::GridTrack>>,
+    grid_auto_columns: Option<Vec<crate::TrackSize>>,
+    grid_auto_rows: Option<Vec<crate::TrackSize>>,
+    grid_auto_flow: Option<crate::GridAutoFlow>,
+    justify_items: Option<crate::JustifyItems>,
+    justify_self: Option<crate::JustifySelf>,
 }
 
 impl LayoutStyle {
     fn to_taffy(&self) -> taffy::style::Style {
-        use taffy::style_helpers::{fr, length, minmax, repeat};
+        use taffy::style_helpers::{auto, fit_content, fr, length, minmax, repeat};
 
         let rem_size = self.rem_size;
         let scale_factor = self.scale_factor;
@@ -812,6 +838,75 @@ impl LayoutStyle {
             .unwrap_or_default()
         }
 
+        fn track(
+            size: &crate::TrackSize,
+            rem_size: Pixels,
+            scale_factor: f32,
+        ) -> taffy::style::TrackSizingFunction {
+            let min = match size.min {
+                crate::TrackMin::Fixed(length) => {
+                    let length: taffy::style::LengthPercentage =
+                        length.to_taffy(rem_size, scale_factor);
+                    length.into()
+                }
+                crate::TrackMin::Auto => auto(),
+                crate::TrackMin::MinContent => min_content(),
+                crate::TrackMin::MaxContent => max_content(),
+            };
+            let max = match size.max {
+                crate::TrackMax::Fixed(length) => {
+                    let length: taffy::style::LengthPercentage =
+                        length.to_taffy(rem_size, scale_factor);
+                    length.into()
+                }
+                crate::TrackMax::Fr(share) => fr(share),
+                crate::TrackMax::Auto => auto(),
+                crate::TrackMax::MinContent => min_content(),
+                crate::TrackMax::MaxContent => max_content(),
+                crate::TrackMax::FitContent(limit) => {
+                    fit_content(limit.to_taffy(rem_size, scale_factor))
+                }
+            };
+            minmax(min, max)
+        }
+
+        // A track list as CSS writes it: each a track, or tracks repeated.
+        fn tracks<T: taffy::style::CheapCloneStr>(
+            list: &[crate::GridTrack],
+            rem_size: Pixels,
+            scale_factor: f32,
+        ) -> Vec<taffy::style::GridTemplateComponent<T>> {
+            list.iter()
+                .map(|entry| match entry {
+                    crate::GridTrack::Single(size) => taffy::style::GridTemplateComponent::Single(
+                        track(size, rem_size, scale_factor),
+                    ),
+                    crate::GridTrack::Repeat(count, sizes) => {
+                        taffy::style::GridTemplateComponent::Repeat(
+                            taffy::style::GridTemplateRepetition {
+                                count: match *count {
+                                    crate::GridRepetition::Count(count) => {
+                                        taffy::style::RepetitionCount::Count(count)
+                                    }
+                                    crate::GridRepetition::AutoFill => {
+                                        taffy::style::RepetitionCount::AutoFill
+                                    }
+                                    crate::GridRepetition::AutoFit => {
+                                        taffy::style::RepetitionCount::AutoFit
+                                    }
+                                },
+                                tracks: sizes
+                                    .iter()
+                                    .map(|size| track(size, rem_size, scale_factor))
+                                    .collect(),
+                                line_names: Vec::new(),
+                            },
+                        )
+                    }
+                })
+                .collect()
+        }
+
         taffy::style::Style {
             display: self.display.into(),
             overflow: self.overflow.into(),
@@ -835,8 +930,34 @@ impl LayoutStyle {
             flex_basis: self.flex_basis.to_taffy(rem_size, scale_factor),
             flex_grow: self.flex_grow,
             flex_shrink: self.flex_shrink,
-            grid_template_rows: to_grid_repeat(&self.grid_rows),
-            grid_template_columns: to_grid_repeat(&self.grid_cols),
+            grid_template_rows: match &self.grid_template_rows {
+                Some(list) => tracks(list, rem_size, scale_factor),
+                None => to_grid_repeat(&self.grid_rows),
+            },
+            grid_template_columns: match &self.grid_template_columns {
+                Some(list) => tracks(list, rem_size, scale_factor),
+                None => to_grid_repeat(&self.grid_cols),
+            },
+            grid_auto_rows: self
+                .grid_auto_rows
+                .iter()
+                .flatten()
+                .map(|size| track(size, rem_size, scale_factor))
+                .collect(),
+            grid_auto_columns: self
+                .grid_auto_columns
+                .iter()
+                .flatten()
+                .map(|size| track(size, rem_size, scale_factor))
+                .collect(),
+            grid_auto_flow: match self.grid_auto_flow.unwrap_or_default() {
+                crate::GridAutoFlow::Row => taffy::style::GridAutoFlow::Row,
+                crate::GridAutoFlow::Column => taffy::style::GridAutoFlow::Column,
+                crate::GridAutoFlow::RowDense => taffy::style::GridAutoFlow::RowDense,
+                crate::GridAutoFlow::ColumnDense => taffy::style::GridAutoFlow::ColumnDense,
+            },
+            justify_items: self.justify_items.map(Into::into).unwrap_or_default(),
+            justify_self: self.justify_self.map(Into::into),
             grid_row: self
                 .grid_location
                 .as_ref()
@@ -1625,6 +1746,209 @@ mod tests {
                 px((10.3 * scale * 64.).ceil() / 64. / scale)
             );
         }
+    }
+
+    /// Where each element with a debug selector was laid out in `render`'s frame, in a block
+    /// as tall as what it holds (the window's root fills the window): its left, top, width
+    /// and height.
+    fn laid_out(
+        cx: &mut TestAppContext,
+        render: impl Fn(&mut Window) -> AnyElement + 'static,
+    ) -> std::collections::HashMap<String, (f32, f32, f32, f32)> {
+        assert_frames_match_uncached_with(
+            cx,
+            vec![frame(move |window| {
+                div().child(render(window)).into_any_element()
+            })],
+            |_| {},
+            |window| {
+                window
+                    .rendered_frame
+                    .debug_bounds
+                    .iter()
+                    .map(|(selector, bounds)| {
+                        (
+                            selector.clone(),
+                            (
+                                bounds.origin.x.0,
+                                bounds.origin.y.0,
+                                bounds.size.width.0,
+                                bounds.size.height.0,
+                            ),
+                        )
+                    })
+                    .collect()
+            },
+        )
+        .remove(0)
+    }
+
+    fn item(name: &'static str) -> crate::Div {
+        div().h(px(10.)).debug_selector(move || name.into())
+    }
+
+    #[crate::test]
+    fn grid_tracks_are_laid_out_as_css_lists_them(cx: &mut TestAppContext) {
+        use crate::{GridTrack, TrackMax, TrackMin, TrackSize};
+
+        // `grid-template-columns: 100px 1fr minmax(0, 50px); gap: 10px` in 300px.
+        let at = laid_out(cx, |_| {
+            div()
+                .grid()
+                .w(px(300.))
+                .gap(px(10.))
+                .grid_template_columns([
+                    GridTrack::Single(TrackSize::fixed(px(100.))),
+                    GridTrack::Single(TrackSize::fr(1.)),
+                    GridTrack::Single(TrackSize::minmax(
+                        TrackMin::Fixed(px(0.).into()),
+                        TrackMax::Fixed(px(50.).into()),
+                    )),
+                ])
+                .children([item("a"), item("b"), item("c"), item("d")])
+                .into_any_element()
+        });
+        assert_eq!(at["a"], (0., 0., 100., 10.));
+        assert_eq!(at["b"], (110., 0., 130., 10.));
+        assert_eq!(at["c"], (250., 0., 50., 10.));
+        // A fourth item starts the next row.
+        assert_eq!(at["d"], (0., 20., 100., 10.));
+    }
+
+    #[crate::test]
+    fn auto_fill_repeats_as_many_tracks_as_fit(cx: &mut TestAppContext) {
+        use crate::{GridRepetition, GridTrack, TrackMax, TrackMin, TrackSize};
+
+        // `repeat(auto-fill, minmax(90px, 1fr))` in 320px with a 10px gap: three tracks fit.
+        let at = laid_out(cx, |_| {
+            div()
+                .grid()
+                .w(px(320.))
+                .gap(px(10.))
+                .grid_template_columns([GridTrack::Repeat(
+                    GridRepetition::AutoFill,
+                    vec![TrackSize::minmax(
+                        TrackMin::Fixed(px(90.).into()),
+                        TrackMax::Fr(1.),
+                    )],
+                )])
+                .children([item("a"), item("b"), item("c"), item("d")])
+                .into_any_element()
+        });
+        assert_eq!(at["a"], (0., 0., 100., 10.));
+        assert_eq!(at["c"], (220., 0., 100., 10.));
+        assert_eq!(at["d"], (0., 20., 100., 10.));
+    }
+
+    #[crate::test]
+    fn lines_and_spans_place_items_and_auto_rows_size_the_rows_they_add(cx: &mut TestAppContext) {
+        use crate::{GridTrack, TrackSize};
+
+        let at = laid_out(cx, |_| {
+            div()
+                .grid()
+                .w(px(300.))
+                .grid_template_columns([GridTrack::Repeat(
+                    crate::GridRepetition::Count(3),
+                    vec![TrackSize::fr(1.)],
+                )])
+                .grid_auto_rows([TrackSize::fixed(px(30.))])
+                .children([
+                    // `grid-column: 1 / -1`
+                    div().col_span_full().debug_selector(|| "across".into()),
+                    // `grid-column: span 2`
+                    div().col_span(2).debug_selector(|| "two".into()),
+                    div().debug_selector(|| "one".into()),
+                    // `grid-column: 3; grid-row: 3`
+                    div()
+                        .col_start(3)
+                        .row_start(3)
+                        .debug_selector(|| "placed".into()),
+                ])
+                .into_any_element()
+        });
+        assert_eq!(at["across"], (0., 0., 300., 30.));
+        assert_eq!(at["two"], (0., 30., 200., 30.));
+        assert_eq!(at["one"], (200., 30., 100., 30.));
+        assert_eq!(at["placed"], (200., 60., 100., 30.));
+    }
+
+    #[crate::test]
+    fn content_sized_tracks_take_their_items_size(cx: &mut TestAppContext) {
+        use crate::{GridTrack, TrackSize};
+
+        // `grid-template-columns: max-content fit-content(50px) auto`
+        let at = laid_out(cx, |_| {
+            div()
+                .grid()
+                .w(px(300.))
+                .grid_template_columns([
+                    GridTrack::Single(TrackSize::max_content()),
+                    GridTrack::Single(TrackSize::fit_content(px(50.))),
+                    GridTrack::Single(TrackSize::auto()),
+                ])
+                .children([
+                    div()
+                        .child(div().w(px(70.)).h(px(10.)))
+                        .debug_selector(|| "a".into()),
+                    // Two boxes that wrap: at least 40px, 80px laid out without wrapping.
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .children([div().w(px(40.)).h(px(10.)), div().w(px(40.)).h(px(10.))])
+                        .debug_selector(|| "b".into()),
+                    div()
+                        .child(div().w(px(20.)).h(px(10.)))
+                        .debug_selector(|| "c".into()),
+                ])
+                .into_any_element()
+        });
+        assert_eq!(at["a"], (0., 0., 70., 20.));
+        // Its item's width up to the limit, which wraps it.
+        assert_eq!(at["b"], (70., 0., 50., 20.));
+        // `auto` takes the room left.
+        assert_eq!(at["c"], (120., 0., 180., 20.));
+    }
+
+    #[crate::test]
+    fn justify_items_and_justify_self_align_in_the_inline_axis(cx: &mut TestAppContext) {
+        use crate::{AlignItems, GridTrack, TrackSize};
+
+        let at = laid_out(cx, |_| {
+            div()
+                .w(px(300.))
+                .children([
+                    div()
+                        .grid()
+                        .grid_template_columns([GridTrack::Repeat(
+                            crate::GridRepetition::Count(2),
+                            vec![TrackSize::fixed(px(100.))],
+                        )])
+                        .justify_items(AlignItems::Center)
+                        .children([
+                            div()
+                                .child(div().w(px(40.)).h(px(10.)))
+                                .debug_selector(|| "centred".into()),
+                            div()
+                                .justify_self(AlignItems::End)
+                                .child(div().w(px(40.)).h(px(10.)))
+                                .debug_selector(|| "end".into()),
+                        ]),
+                    // In a block, an automatic width that isn't stretched fits its content.
+                    div()
+                        .justify_self(AlignItems::Start)
+                        .child(div().w(px(40.)).h(px(10.)))
+                        .debug_selector(|| "fits".into()),
+                    div()
+                        .child(div().w(px(40.)).h(px(10.)))
+                        .debug_selector(|| "stretched".into()),
+                ])
+                .into_any_element()
+        });
+        assert_eq!(at["centred"], (30., 0., 40., 10.));
+        assert_eq!(at["end"], (160., 0., 40., 10.));
+        assert_eq!(at["fits"], (0., 10., 40., 10.));
+        assert_eq!(at["stretched"], (0., 20., 300., 10.));
     }
 
     #[test]

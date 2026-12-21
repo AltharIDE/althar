@@ -1,0 +1,24 @@
+//! CSS, the kit's style system: the web kit's own modules, compiled, and resolved for each element as a browser
+//! resolves them.
+//!
+//! - [`sheet`]: the modules as `apps/native/scripts/css.ts` compiles them (`compiled.txt`), read a module at a time;
+//!   a component names its own once ([`Module`]).
+//! - [`select`]: selectors, and whether one matches an element.
+//! - [`tree`]: the elements of a part as the engine sees them while it resolves their styles.
+//! - [`resolve`]: the cascade, custom properties, `@media` and `@container`, and the styles it has worked out, kept.
+//! - [`el`]: what a component's `render` is made of: elements with a module's classes ([`el()`]), drawn as GPUI's.
+//! - [`value`]: what declarations come to ([`Css`]): each property an element sets, its values read through the
+//!   theme's tokens and the custom properties set above it.
+
+pub mod el;
+pub mod resolve;
+pub mod select;
+pub mod sheet;
+pub mod tree;
+pub mod value;
+
+pub use el::{El, Environment, el};
+pub use resolve::{Media, Vars};
+pub use select::{State, States};
+pub use sheet::{Module, Sheet};
+pub use value::{Align, Css, Display, Len, LineHeight, Paint, Reading, Track};

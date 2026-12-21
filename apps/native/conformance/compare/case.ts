@@ -54,6 +54,23 @@ export interface Case {
   readonly focus?: readonly CaseFocus[]
   /** Infinite animations, paused at their start rather than finished (web side; optional). */
   readonly infinite?: number
+  /** How the story's play went, where it has one: on the web a play that fails is the case's error instead. */
+  readonly play?: CasePlay
+}
+
+/** A play's run (README, "Passing", rule 7). */
+export interface CasePlay {
+  /** How many steps its script has, and how many ran to their end (native). */
+  readonly steps?: number
+  readonly done?: number
+  /** The step it stopped at, from 0, and why. */
+  readonly failed?: { readonly step: number; readonly why: string }
+  readonly unread: number
+  readonly calls: number
+  readonly synthetic: number
+  readonly unported?: boolean
+  /** Where the pixels' window went another way than the tree's (native). */
+  readonly diverged?: string
 }
 
 /** What a motion entry is: a node, by its index into `nodes`, or a part the accessibility tree doesn't have. */

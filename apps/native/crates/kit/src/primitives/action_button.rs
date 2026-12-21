@@ -2,8 +2,8 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
+    ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -21,6 +21,7 @@ use crate::{
         button::DISABLED_OPACITY,
         pressable::{ClickHandler, Pressable},
     },
+    slot::{Slottable, Slotted},
     theme::colour,
 };
 
@@ -87,8 +88,8 @@ pub struct ActionButton {
     /// Its words' colour at rest, where a part made of it sets its own (a copy that has copied, or failed): as a
     /// class after its own, which its hover and press still win over.
     rest_ink: Option<Hsla>,
-    /// Its accessible description: what a `title` on it says, which Chromium reads as one.
-    description: Option<SharedString>,
+    /// What a part wrapping it puts on it ([`Slottable`]).
+    slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -144,7 +145,7 @@ impl ActionButton {
             focus: None,
             forced,
             rest_ink: None,
-            description: None,
+            slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
     }
@@ -214,7 +215,7 @@ impl ActionButton {
 
     /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
     pub fn description(mut self, description: impl Into<SharedString>) -> ActionButton {
-        self.description = Some(description.into());
+        self.slot.description = Some(description.into());
         self
     }
 
@@ -284,9 +285,21 @@ fn look(tone: ActionTone, hovered: bool, active: bool, cx: &App) -> (Hsla, Hsla)
     }
 }
 
+/// Put in a slot, as Radix's trigger props itself onto it: what the part says goes on its own root, and the part's
+/// handlers are heard after its own.
+impl Slottable for ActionButton {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        let focusable = !self.props.disabled;
+        (self.into_any_element(), focusable)
+    }
+}
+
 impl RenderOnce for ActionButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let slot = std::mem::take(&mut self.slot);
+        let has_popup = slot.popup.or(self.has_popup);
         let name = self.name();
         let props = self.props;
         let small = props.size == ActionSize::Small;
@@ -298,7 +311,7 @@ impl RenderOnce for ActionButton {
             tab_index: self.tab_index,
             pressed: props.pressed,
             expanded: props.expanded,
-            description: self.description,
+            slot,
             ..Pressable::new(id.clone(), name, self.forced)
         }
         .build(window, cx);
@@ -378,7 +391,7 @@ impl RenderOnce for ActionButton {
             })
             .aria(Aria {
                 disabled,
-                has_popup: self.has_popup,
+                has_popup,
                 ..Aria::default()
             })
             .observe();

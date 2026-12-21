@@ -473,6 +473,13 @@ the gates and the slice come first so the rest isn't built on a guess.
 3. **Web content**: CEF, in a helper, as the gate found. It is 341 MB on disk
    on Linux (116 MB compressed): shipped with the app, which then weighs about
    what Electron's does, or downloaded the first time a page opens?
+   *Answered 21 December:* downloaded the first time a page opens, on all
+   three platforms, checked against a checksum the app pins and kept after;
+   no installer carries Chromium. The system's webviews (WebKitGTK, WKWebView,
+   WebView2) were weighed and set aside: three engines would each bring their
+   own bugs at the seams (focus, keys, input methods, menus over the page)
+   that only a person at each machine finds, while one engine drawn by GPUI
+   behaves the same everywhere and runs headless in CI.
 4. **The store at rest**: encrypted?
 5. **Several workspaces**: all connected, or only those on screen?
 6. **The cloud's session and the device key**: held by the runtime as now,
@@ -483,6 +490,11 @@ the gates and the slice come first so the rest isn't built on a guess.
 8. **Real Macs and Windows for the gates**: GitHub's macOS and Windows runners
    are enough for memory and the CEF spike; screen readers and input methods
    need a person at each.
+   *Answered 21 December:* every wave's checks run on GitHub's macOS and
+   Windows runners as well as Linux, so a wave is accepted on all three
+   without a person at each. What machines can't judge is a short list kept
+   for the owner: screen readers, input methods and emoji entry, and how the
+   tray and notifications feel.
 9. **Our own GPUI**: patches kept as a fork with an owner, offered upstream,
    and a pin that moves only when they still apply.
 
@@ -490,3 +502,8 @@ the gates and the slice come first so the rest isn't built on a guess.
 
 Proposed on 20 December 2026. Wave 0 has started: the native workspace
 (`apps/native`) and the generators for tokens, words and the contract.
+
+21 December: the runtime's rewrite is paused for this week, and the native
+window ships on the Node runtime as it is; its branches (`claude/runtime-r0-*`)
+are kept. The kit's styles are being compiled from its CSS modules, so each
+area's components are ported onto one engine, not hand-written boxes.

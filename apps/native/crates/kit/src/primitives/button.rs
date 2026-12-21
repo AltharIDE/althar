@@ -2,30 +2,30 @@
 
 use std::rc::Rc;
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
-    ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
-    control::{FOCUS_OFFSET, eased, eased_number, edge, faded, focus_ring},
+    css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion::{press_scale, scaled},
-    observe::Observe,
+    observe::Observe as _,
     primitives::{
         Kbd, Spinner, SpinnerSize, SpinnerTone,
+        dialog::submit_form,
+        handlers::Then,
         pressable::{ClickHandler, Pressable},
     },
-    theme::colour,
+    slot::{Slottable, Slotted},
 };
 
-/// `.button:disabled { opacity: 0.45 }`.
+static STYLES: Module = Module::new("primitives/Button/Button.module.css");
+
+/// `.button:disabled { opacity: 0.45 }`, for the presses that aren't drawn from their modules yet.
 pub(crate) const DISABLED_OPACITY: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -45,6 +45,17 @@ pub enum ButtonVariant {
 }
 
 impl ButtonVariant {
+    /// Its class in the module.
+    fn class(self) -> &'static str {
+        match self {
+            ButtonVariant::Default => "default",
+            ButtonVariant::Signal => "signal",
+            ButtonVariant::Quiet => "quiet",
+            ButtonVariant::Danger => "danger",
+            ButtonVariant::Ink => "ink",
+        }
+    }
+
     /// Whether it is filled, so what sits on it (a spinner, a keycap) takes its words' colour.
     pub fn filled(self) -> bool {
         matches!(self, ButtonVariant::Signal | ButtonVariant::Ink)
@@ -99,6 +110,10 @@ pub struct Button {
     forced: Forced,
     /// In a card's strip of next steps (`NextStep`'s `.press`), and whether in violet.
     strip: Option<bool>,
+    /// `type="submit"`: pressed, it submits the form it is in.
+    submit: bool,
+    /// What a part wrapping it puts on it ([`Slottable`]).
+    slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -120,6 +135,8 @@ impl Button {
             focus: None,
             forced: forced::take(Kind::new("button")),
             strip: None,
+            submit: false,
+            slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
     }
@@ -176,6 +193,13 @@ impl Button {
     /// What it shows in place of its words: its name is still its words.
     pub fn content(mut self, content: impl IntoElement) -> Button {
         self.content = Some(content.into_any_element());
+        self
+    }
+
+    /// `type="submit"`: pressed, after its own `on_click`, it submits the form it is in (a [`crate::primitives::Dialog`]
+    /// with `on_submit`), as a `<button type="submit">` does. Outside a form it is a button like any other.
+    pub fn submit(mut self, submit: bool) -> Button {
+        self.submit = submit;
         self
     }
 
@@ -249,75 +273,21 @@ impl Styled for Button {
     }
 }
 
-/// How a button looks where the pointer has it: what its variant's rules say.
-struct Look {
-    background: Hsla,
-    ink: Hsla,
-    /// The inset hairline, transparent where it has none.
-    edge: Hsla,
-    /// How much of `--lift` it casts: all of it raised, none pressed.
-    lift: f32,
-}
-
-fn look(variant: ButtonVariant, hovered: bool, active: bool, busy: bool, cx: &App) -> Look {
-    let theme = cx.theme().tokens;
-    let none = colour(tokens::Rgba::TRANSPARENT);
-    match variant {
-        ButtonVariant::Default | ButtonVariant::Danger => {
-            let danger = variant == ButtonVariant::Danger;
-            let background = match (danger, active, hovered) {
-                (true, true, _) => theme.danger_hover,
-                (true, false, true) => theme.danger_dim,
-                (false, true, _) => theme.hover_paper,
-                _ => theme.paper,
-            };
-            Look {
-                background: colour(background),
-                ink: colour(if danger { theme.danger } else { theme.t_1 }),
-                edge: colour(if active || hovered {
-                    theme.line_3
-                } else {
-                    theme.line_2
-                }),
-                lift: if active { 0. } else { 1. },
-            }
-        }
-        ButtonVariant::Signal => Look {
-            background: colour(match (active, hovered || busy) {
-                (true, _) => theme.signal_fill_pressed,
-                (false, true) => theme.signal_fill_hover,
-                (false, false) => theme.signal_fill,
-            }),
-            ink: colour(theme.on_signal),
-            edge: none,
-            lift: 0.,
-        },
-        ButtonVariant::Ink => Look {
-            background: colour(match (active, hovered) {
-                (true, _) => theme.ink_pressed,
-                (false, true) => theme.ink_hover,
-                (false, false) => theme.ink_fill,
-            }),
-            ink: colour(theme.on_ink),
-            edge: none,
-            lift: 0.,
-        },
-        ButtonVariant::Quiet => Look {
-            background: match (active, hovered) {
-                (true, _) => colour(theme.pressed_paper),
-                (false, true) => colour(theme.sunk),
-                (false, false) => none,
-            },
-            ink: colour(if hovered { theme.t_1 } else { theme.t_3 }),
-            edge: none,
-            lift: 0.,
-        },
+/// Put in a slot, as Radix's trigger props itself onto `<Button>`: what the part says goes on the button's own root,
+/// and the part's handlers are heard after the button's.
+impl Slottable for Button {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        let focusable = !self.props.disabled;
+        (self.into_any_element(), focusable)
     }
 }
 
 impl RenderOnce for Button {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let mut slot = std::mem::take(&mut self.slot);
+        let has_popup = slot.popup.or(self.has_popup);
         let ButtonProps {
             variant,
             size,
@@ -331,88 +301,74 @@ impl RenderOnce for Button {
         let (root, pointer) = Pressable {
             disabled,
             ignores_presses: busy,
-            on_click: self.on_click.clone(),
+            on_click: pressed_then(
+                self.on_click.clone(),
+                slot.on_click.take(),
+                self.submit.then(submit_form).flatten(),
+            ),
             focus: self.focus.clone(),
             tab_index: self.tab_index,
             pressed: self.pressed,
             expanded: self.expanded,
             description: self.description.clone(),
+            slot,
             ..Pressable::new(id.clone(), self.name(), self.forced)
         }
         .build(window, cx);
-        // `:hover:not(:disabled, .busy)` and `:active:not(:disabled, .busy)`.
-        let inert = disabled || busy;
-        let hovered = pointer.hovered && !inert;
-        let active = pointer.held && !inert;
-        let mut look = look(variant, hovered, active, busy, cx);
+        let on_fill = variant.filled();
+
+        let mut button = el(&STYLES, "button")
+            .tag("button")
+            .class(&STYLES, variant.class())
+            .when(small, |button| button.class(&STYLES, "small"))
+            .when(busy, |button| {
+                button
+                    .class(&STYLES, "busy")
+                    .attr("aria-busy", "true")
+                    .attr("aria-disabled", "true")
+            })
+            .id(id.clone())
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(root)
+            .finish(move |button| {
+                button
+                    .aria(Aria {
+                        disabled: disabled || busy,
+                        has_popup,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .refine(&self.style);
         if let Some(signal) = self.strip {
-            // `.steps .step .press.signal:hover:not(:disabled)`: busy, it still washes.
-            let theme = cx.theme().tokens;
+            // What `NextStep`'s module says of a button in its strip, until the strip is drawn from that module and
+            // gives the button its class: `.steps .press`, `.steps .step .press.signal` and its `:hover` and
+            // `:active`, which wash it busy too, and `.steps .press:focus-visible`, the ring inside the strip, which
+            // clips.
             let (over, held) = (pointer.hovered && !disabled, pointer.held && !disabled);
+            button = button.style("outline-offset", "-2px");
             match signal {
                 true => {
-                    look.ink = colour(theme.signal);
+                    button = button.style("color", "var(--signal)");
                     if held {
-                        look.background = colour(theme.signal_hover);
+                        button = button.style("background", "var(--signal-hover)");
                     } else if over {
-                        look.background = colour(theme.signal_dim);
+                        button = button.style("background", "var(--signal-dim)");
                     }
                 }
-                // `.steps .press { color: var(--t-2) }`, under `.quiet:hover`'s.
-                false if !hovered => look.ink = colour(theme.t_2),
+                // `.steps .press { color: var(--t-2) }`, under `.quiet:hover:not(:disabled, .busy)`'s.
+                false if !(pointer.hovered && !disabled && !busy) => {
+                    button = button.style("color", "var(--t-2)");
+                }
                 false => {}
             }
         }
-        let background = eased((id.clone(), "background"), look.background, window, cx);
-        let ink = eased((id.clone(), "color"), look.ink, window, cx);
-        let edge_colour = eased((id.clone(), "edge"), look.edge, window, cx);
-        let lift = eased_number((id.clone(), "lift"), look.lift, window, cx);
-        let opacity = eased_number(
-            (id.clone(), "opacity"),
-            if disabled { DISABLED_OPACITY } else { 1. },
-            window,
-            cx,
-        );
-        // `:active:not(:disabled, .busy, [aria-disabled='true'])`.
-        let scale = press_scale(id.clone(), active, window, cx);
 
-        let radius = if small { 6. } else { 7. };
-        let mut shadows = vec![edge(1., edge_colour)];
-        if lift > 0. {
-            shadows.extend(faded(cx.theme().tokens.lift, lift));
-        }
-        let on_fill = variant.filled();
-
-        let mut button = root
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(if small { 6. } else { 7. }))
-            .h(px(if small { 26. } else { 30. }))
-            .px(px(if small { 9. } else { 12. }))
-            .max_w_full()
-            .rounded(px(radius))
-            .text_size(px(if small { 12. } else { 12.5 }))
-            .font_weight(FontWeight::MEDIUM)
-            .whitespace_nowrap()
-            .bg(background)
-            .text_color(ink)
-            .shadow(shadows)
-            .opacity(opacity);
-        button.style().refine(&self.style);
-
-        let content = self.content.unwrap_or_else(|| {
-            // `.button > span`: a label longer than the room it has is cut, never run out of the button.
-            div()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(self.label)
-                .into_any_element()
-        });
-        let button = button
+        button
             .when(busy, |button| {
-                button.child(
+                button.element(
                     Spinner::new((id.clone(), "spinner"))
                         .size(SpinnerSize::Small)
                         .tone(if on_fill {
@@ -423,32 +379,42 @@ impl RenderOnce for Button {
                 )
             })
             .when_some(icon.filter(|_| !busy), |button, icon| {
-                button.child(Icon::new(icon).size(12.))
+                button.element(Icon::new(icon).size(12.))
             })
-            .child(content)
+            .map(|button| match self.content {
+                Some(content) => button.element(content),
+                // `.button > span`: a label longer than the room it has is cut, never run out of the button.
+                None => button.child(El::new().tag("span").text(self.label)),
+            })
             .when_some(trailing_icon, |button, icon| {
-                button.child(Icon::new(icon).size(if small { 11. } else { 12. }))
+                button.element(Icon::new(icon).size(if small { 11. } else { 12. }))
             })
             .when_some(kbd.clone(), |button, kbd| {
-                button.child(Kbd::new(kbd).on_fill(on_fill))
+                button.element(Kbd::new(kbd).on_fill(on_fill))
             })
-            .when(pointer.focus_visible, |button| {
-                // `.signal:focus-visible, .ink:focus-visible { outline-offset: 2px }`; in a strip, which clips, inside.
-                let (radius, offset) = match (self.strip, on_fill) {
-                    (Some(_), _) => (0., -2.),
-                    (None, true) => (radius, 2.),
-                    (None, false) => (radius, FOCUS_OFFSET),
-                };
-                button.child(focus_ring(radius, offset, cx))
-            })
-            .aria(Aria {
-                disabled: disabled || busy,
-                has_popup: self.has_popup,
-                ..Aria::default()
-            })
-            .observe();
-        scaled(button, scale)
     }
+}
+
+/// A press heard as the web hears it: the button's own `onClick`, the one a slot composed after it, then the form's
+/// submit, its default action.
+fn pressed_then(
+    own: Option<ClickHandler>,
+    slotted: Option<ClickHandler>,
+    submit: Option<Then>,
+) -> Option<ClickHandler> {
+    if submit.is_none() && slotted.is_none() {
+        return own;
+    }
+    Some(Rc::new(
+        move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+            for on in own.iter().chain(&slotted) {
+                on(event, window, cx);
+            }
+            if let Some(submit) = &submit {
+                submit(window, cx);
+            }
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -509,6 +475,59 @@ mod tests {
             assert!(node.is_disabled());
             assert_eq!(node.role(), gpui_kit::Role::Button);
         }
+    }
+
+    /// `type="submit"` in a form: its own press, then the form's submit; a plain button there submits nothing.
+    #[test]
+    fn as_a_submit_it_submits_the_form_it_is_in() {
+        use std::rc::Rc;
+
+        use gpui_kit::{ParentElement, Styled};
+
+        use crate::primitives::{dialog::Form, provide::Provide};
+
+        let (presses, submits) = (Count::default(), Count::default());
+        let mut app = app();
+        let (pressed, submitted) = (presses.clone(), submits.clone());
+        let cx = open(&mut app, move |_, _| {
+            let (pressed, submitted) = (pressed.clone(), submitted.clone());
+            let form = Form::new(Rc::new(move |_, _| submitted.bump()));
+            Provide::new(
+                Rc::new(form),
+                gpui_kit::div()
+                    .flex()
+                    .child(
+                        Button::new("save", "Save")
+                            .submit(true)
+                            .on_click(move |_, _, _| pressed.bump()),
+                    )
+                    .child(Button::new("cancel", "Cancel")),
+            )
+            .into_any_element()
+        });
+        click(inside(10., 10.), cx);
+        assert_eq!((presses.get(), submits.get()), (1, 1));
+        keys("enter", cx);
+        assert_eq!((presses.get(), submits.get()), (2, 2));
+        // Cancel, beside it, is a plain button.
+        click(inside(80., 10.), cx);
+        assert_eq!(submits.get(), 2);
+    }
+
+    #[test]
+    fn as_a_submit_outside_a_form_it_is_a_button() {
+        let presses = Count::default();
+        let mut app = app();
+        let pressed = presses.clone();
+        let cx = open(&mut app, move |_, _| {
+            let pressed = pressed.clone();
+            Button::new("save", "Save")
+                .submit(true)
+                .on_click(move |_, _, _| pressed.bump())
+                .into_any_element()
+        });
+        click(inside(10., 10.), cx);
+        assert_eq!(presses.get(), 1);
     }
 
     #[test]
