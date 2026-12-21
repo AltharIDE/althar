@@ -1,0 +1,405 @@
+//! What a frame shows a play, as Testing Library would find it in the DOM: the nodes of the accessibility tree GPUI
+//! published (the same tree `case.json`'s nodes come from), each with what the kit recorded of it (its box, its
+//! layer, the states the tree's JSON leaves out, the lines painted inside it); the text painted, in blocks as an
+//! element holds its words (a line wrapped is one block), each in the part it was painted in; and focus.
+
+use std::{collections::HashMap, ops::Range};
+
+use althar_kit::observe;
+use anyhow::{Context as _, Result};
+use gpui_kit::{Bounds, PaintedText, Pixels, accesskit, point, px, size};
+use serde_json::Value;
+
+use super::{
+    host::{Published, tree_of},
+    script::collapse,
+};
+use crate::roles;
+
+/// A node of the tree, as a play reads it.
+#[derive(Clone, Debug, Default)]
+pub struct Node {
+    /// Its id in the AccessKit tree: stable from frame to frame while its part is drawn.
+    pub id: u64,
+    pub parent: Option<u64>,
+    /// Its ARIA role (`button`), where it has one the README names.
+    pub role: Option<&'static str>,
+    pub name: String,
+    pub description: String,
+    pub value: Option<String>,
+    pub placeholder: Option<String>,
+    /// What a pointer resting on it shows: the web's `title`.
+    pub tooltip: Option<String>,
+    pub level: Option<u64>,
+    /// `aria-checked` (or `aria-pressed` on a button): `"true"`, `"false"` or `"mixed"`.
+    pub toggled: Option<&'static str>,
+    pub pressable: bool,
+    pub expanded: Option<bool>,
+    pub selected: Option<bool>,
+    pub disabled: bool,
+    pub required: bool,
+    pub invalid: bool,
+    pub busy: bool,
+    pub modal: bool,
+    pub readonly: bool,
+    pub current: Option<String>,
+    pub haspopup: Option<String>,
+    pub live: Option<String>,
+    pub url: Option<String>,
+    pub shortcut: Option<String>,
+    pub orientation: Option<String>,
+    pub numbers: [Option<f64>; 3],
+    pub focusable: bool,
+    pub bounds: Bounds<Pixels>,
+    pub layer: usize,
+    /// The lines painted inside it, as indices into [`Page::lines`].
+    pub lines: Range<usize>,
+}
+
+/// A line of text painted.
+#[derive(Clone, Debug)]
+pub struct Line {
+    pub text: String,
+    /// From its first glyph to its last, its font's ascent to its descent, as `case.json` gives a line's box.
+    pub bounds: Bounds<Pixels>,
+    pub opacity: f32,
+    /// The part it was painted in, the innermost.
+    pub node: Option<u64>,
+    pub layer: usize,
+    mask: Bounds<Pixels>,
+    height: Pixels,
+}
+
+/// Text as an element holds it: the lines of one wrapped run of words.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub text: String,
+    pub lines: Range<usize>,
+    pub bounds: Bounds<Pixels>,
+    pub opacity: f32,
+    pub node: Option<u64>,
+    pub layer: usize,
+    /// Cut with "…": the element holds more than shows.
+    pub cut: bool,
+}
+
+/// A frame as a play reads it.
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    /// In the document's order: the page's, then each overlay's, as the web's portals come at the end of the body.
+    pub nodes: Vec<Node>,
+    by_id: HashMap<u64, usize>,
+    pub lines: Vec<Line>,
+    pub blocks: Vec<Block>,
+    /// The node GPUI says has focus, and the descendant a focused container says is active.
+    pub focus: Option<u64>,
+    pub active: Option<u64>,
+    /// The story's root (`#storybook-root`) and the viewport.
+    pub root: Bounds<Pixels>,
+    pub viewport: Bounds<Pixels>,
+}
+
+impl Page {
+    pub fn read(
+        published: &Published,
+        root: Bounds<Pixels>,
+        viewport: Bounds<Pixels>,
+    ) -> Result<Page> {
+        let tree: Value =
+            serde_json::from_str(tree_of(published)?).context("the accessibility tree is JSON")?;
+        let all = tree["nodes"].as_object().context("the tree has nodes")?;
+        let recorded: HashMap<u64, &observe::Node> =
+            published.nodes.iter().map(|node| (node.id, node)).collect();
+        let id_of =
+            |key: &str| -> Option<u64> { all.get(key)?["accesskit_id"].as_str()?.parse().ok() };
+
+        let mut nodes = Vec::new();
+        // Depth first from the root, each with the nearest node above it that the kit recorded.
+        let mut stack: Vec<(String, Option<u64>)> = tree["root"]
+            .as_str()
+            .map(|root| vec![(root.to_owned(), None)])
+            .unwrap_or_default();
+        while let Some((key, parent)) = stack.pop() {
+            let Some(json) = all.get(&key) else { continue };
+            let id = id_of(&key);
+            let mut holds = parent;
+            if let Some(record) = id.and_then(|id| recorded.get(&id)) {
+                nodes.push(node_of(&json["aria"], record, parent));
+                holds = id;
+            }
+            if let Some(children) = json["children"].as_array() {
+                for child in children.iter().rev().filter_map(Value::as_str) {
+                    stack.push((child.to_owned(), holds));
+                }
+            }
+        }
+        // The page first, then each overlay in the order it opened; the tree's order within each.
+        nodes.sort_by_key(|node| node.layer);
+        let by_id = nodes
+            .iter()
+            .enumerate()
+            .map(|(at, node)| (node.id, at))
+            .collect();
+
+        let mut page = Page {
+            nodes,
+            by_id,
+            lines: Vec::new(),
+            blocks: Vec::new(),
+            focus: tree["gpui_focus"].as_str().and_then(id_of),
+            active: tree["active_descendant_focus"].as_str().and_then(id_of),
+            root,
+            viewport,
+        };
+        page.lines = published
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(at, line)| page.line_of(at, line))
+            .collect();
+        page.blocks = blocks(&page.lines);
+        Ok(page)
+    }
+
+    pub fn node(&self, id: u64) -> Option<&Node> {
+        self.by_id.get(&id).map(|&at| &self.nodes[at])
+    }
+
+    /// Where a node is in the document's order.
+    pub fn order(&self, id: u64) -> Option<usize> {
+        self.by_id.get(&id).copied()
+    }
+
+    /// Whether `inner` is `outer` or inside it, in the same layer: a part of an overlay opened from inside another
+    /// floats over the page as the web's portal does, outside what opened it.
+    pub fn holds(&self, outer: u64, inner: u64) -> bool {
+        let (Some(outside), Some(mut at)) = (self.node(outer), self.node(inner)) else {
+            return false;
+        };
+        if at.layer != outside.layer {
+            return false;
+        }
+        loop {
+            if at.id == outer {
+                return true;
+            }
+            match at.parent.and_then(|parent| self.node(parent)) {
+                Some(parent) => at = parent,
+                None => return false,
+            }
+        }
+    }
+
+    /// The nodes a node holds, itself first.
+    pub fn within(&self, outer: u64) -> impl Iterator<Item = &Node> {
+        self.nodes
+            .iter()
+            .filter(move |node| self.holds(outer, node.id))
+    }
+
+    /// The words of a node, as its text content has them: each block inside it, in the order they were painted.
+    pub fn text_of(&self, id: u64) -> String {
+        let Some(node) = self.node(id) else {
+            return String::new();
+        };
+        self.blocks
+            .iter()
+            .filter(|block| {
+                block.lines.start >= node.lines.start
+                    && block.lines.end <= node.lines.end
+                    && block.layer == node.layer
+            })
+            .map(|block| block.text.as_str())
+            .collect()
+    }
+
+    fn line_of(&self, at: usize, line: &PaintedText) -> Line {
+        // The innermost part it was painted in: the narrowest whose lines hold it.
+        let node = self
+            .nodes
+            .iter()
+            .filter(|node| node.lines.contains(&at))
+            .min_by_key(|node| node.lines.len())
+            .map(|node| (node.id, node.layer));
+        let (ascent, descent) = (line.ascent.round(), line.descent.round());
+        let glyphs = Bounds::new(
+            point(
+                line.bounds.origin.x,
+                line.bounds.origin.y + line.baseline - ascent,
+            ),
+            size(line.bounds.size.width, ascent + descent),
+        );
+        Line {
+            text: line.text.to_string(),
+            bounds: line.paint_scale.map_bounds(glyphs),
+            opacity: line.opacity,
+            node: node.map(|(id, _)| id),
+            // Text outside every part is the page's: an overlay holds its words in a part of its own.
+            layer: node.map_or(0, |(_, layer)| layer),
+            mask: line.content_mask,
+            height: line.paint_scale.map_bounds(line.bounds).size.height,
+        }
+    }
+}
+
+/// The lines grouped as their elements hold them: a line that wraps on from the one before, in the same part and the
+/// same clip, right under it at the same height, is one block with it.
+fn blocks(lines: &[Line]) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let wraps_on = at > 0 && blocks.last().is_some_and(|block| block.lines.end == at) && {
+            let before = &lines[at - 1];
+            before.node == line.node
+                && before.mask == line.mask
+                && (before.height - line.height).abs() < px(0.5)
+                && (line.bounds.top() - before.bounds.top() - before.height).abs() < px(0.5)
+        };
+        match blocks.last_mut() {
+            Some(block) if wraps_on => {
+                block.text = format!("{} {}", block.text, line.text.trim());
+                block.lines.end = at + 1;
+                block.bounds = block.bounds.union(&line.bounds);
+                block.opacity = block.opacity.max(line.opacity);
+                block.cut = line.text.trim_end().ends_with('…');
+            }
+            _ => blocks.push(Block {
+                text: collapse(&line.text),
+                lines: at..at + 1,
+                bounds: line.bounds,
+                opacity: line.opacity,
+                node: line.node,
+                layer: line.layer,
+                cut: line.text.trim_end().ends_with('…'),
+            }),
+        }
+    }
+    for block in &mut blocks {
+        block.text = collapse(&block.text);
+    }
+    blocks
+}
+
+fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
+    let text = |key: &str| aria[key].as_str().map(collapse);
+    let raw = aria["role"].as_str().unwrap_or_default();
+    let node: &accesskit::Node = &record.node;
+    let pressable = raw == "ToggleButton" || raw == "Button";
+    Node {
+        id: record.id,
+        parent,
+        role: roles::aria(raw),
+        name: text("label").unwrap_or_default(),
+        description: text("description").unwrap_or_default(),
+        // A field of several lines keeps its lines, as a browser gives its value.
+        value: aria["value"].as_str().map(|value| match raw {
+            "MultilineTextInput" => value.to_owned(),
+            _ => collapse(value),
+        }),
+        placeholder: text("placeholder"),
+        tooltip: text("tooltip"),
+        level: aria["level"].as_u64(),
+        toggled: match aria["toggled"].as_str() {
+            Some("True") => Some("true"),
+            Some("False") => Some("false"),
+            Some("Mixed") => Some("mixed"),
+            _ => None,
+        },
+        pressable,
+        expanded: aria["expanded"].as_bool(),
+        selected: aria["selected"].as_bool(),
+        disabled: node.is_disabled(),
+        required: node.is_required(),
+        invalid: node.invalid().is_some(),
+        busy: node.is_busy(),
+        modal: node.is_modal(),
+        readonly: node.is_read_only(),
+        current: node
+            .aria_current()
+            .map(|current| format!("{current:?}").to_lowercase()),
+        haspopup: node
+            .has_popup()
+            .map(|popup| format!("{popup:?}").to_lowercase()),
+        live: node.live().map(|live| format!("{live:?}").to_lowercase()),
+        url: node.url().map(str::to_owned),
+        shortcut: node.keyboard_shortcut().map(str::to_owned),
+        orientation: aria["orientation"].as_str().map(str::to_lowercase),
+        numbers: [
+            aria["numeric_value"].as_f64(),
+            aria["min_numeric_value"].as_f64(),
+            aria["max_numeric_value"].as_f64(),
+        ],
+        focusable: node.supports_action(accesskit::Action::Focus),
+        bounds: record.bounds,
+        layer: record.layer,
+        lines: record.lines.clone(),
+    }
+}
+
+/// A number as JavaScript writes it: `352`, not `352.0`.
+pub fn number_text(number: f64) -> String {
+    if number.fract() == 0. && number.abs() < 1e15 {
+        format!("{}", number as i64)
+    } else {
+        format!("{number}")
+    }
+}
+
+impl Node {
+    /// The attribute an element of the web would carry for what this node publishes, where it publishes it: what a
+    /// play's `toHaveAttribute` reads. `None` for an attribute the node doesn't have, and for one native never
+    /// publishes (a class, a `data-*`), which the check says.
+    pub fn attribute(&self, name: &str) -> Option<String> {
+        let flag = |set: bool| set.then(|| "true".to_owned());
+        let [now, min, max] = self.numbers;
+        match name {
+            "aria-checked" if !self.pressable => self.toggled.map(str::to_owned),
+            "aria-pressed" if self.pressable => self.toggled.map(str::to_owned),
+            "aria-expanded" => self.expanded.map(|expanded| expanded.to_string()),
+            "aria-selected" => self.selected.map(|selected| selected.to_string()),
+            "aria-disabled" => flag(self.disabled),
+            "disabled" => self.disabled.then(String::new),
+            "aria-busy" => flag(self.busy),
+            "aria-invalid" => flag(self.invalid),
+            "aria-required" => flag(self.required),
+            "required" => self.required.then(String::new),
+            "aria-readonly" => flag(self.readonly),
+            "readonly" => self.readonly.then(String::new),
+            "aria-modal" => flag(self.modal),
+            "aria-current" => self.current.clone(),
+            "aria-haspopup" => self.haspopup.clone(),
+            "aria-live" => self.live.clone(),
+            "aria-level" => self.level.map(|level| level.to_string()),
+            "aria-label" => (!self.name.is_empty()).then(|| self.name.clone()),
+            "aria-description" => (!self.description.is_empty()).then(|| self.description.clone()),
+            "aria-valuenow" => now.map(number_text),
+            "aria-valuemin" => min.map(number_text),
+            "aria-valuemax" => max.map(number_text),
+            "aria-valuetext" => self.value.clone(),
+            "aria-keyshortcuts" => self.shortcut.clone(),
+            "aria-orientation" => self.orientation.clone(),
+            "role" => self.role.map(str::to_owned),
+            "placeholder" => self.placeholder.clone(),
+            "title" => self.tooltip.clone(),
+            "href" => self.url.clone(),
+            "value" => self.value.clone(),
+            _ => None,
+        }
+    }
+
+    /// Whether native publishes the attribute at all, so a check of it says what native can't, rather than that it's
+    /// missing.
+    pub fn publishes(name: &str) -> bool {
+        name.starts_with("aria-")
+            || matches!(
+                name,
+                "disabled"
+                    | "required"
+                    | "readonly"
+                    | "role"
+                    | "placeholder"
+                    | "title"
+                    | "href"
+                    | "value"
+            )
+    }
+}

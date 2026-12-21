@@ -3,16 +3,17 @@
 //! once and changed rarely; Segmented is for a choice made in passing. As tiles, for a choice better seen than read,
 //! such as the app's icon: side by side, a picture over each title, the arrows moving across.
 //!
-//! On dark the web keeps a dark picture's edge with `filter: var(--icon-edge)` (a faint drop shadow); GPUI has no
-//! filter to draw a picture through, so a picture is drawn as it is.
+//! On dark the web keeps a dark picture's edge with `filter: var(--icon-edge)` (a faint drop shadow). GPUI has no
+//! filter to draw a part through, so a decoded picture ([`ChoiceOption::image`]) has the filter put on its own pixels,
+//! once, and kept ([`super::filtered`]); a picture made of parts ([`ChoiceOption::picture`]) is drawn as it is.
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, ParentElement, Refineable, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
+    KeyDownEvent, KeyUpEvent, ParentElement, Refineable, RenderImage, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -28,11 +29,15 @@ use crate::{
     observe::Observe,
     primitives::{
         control_name,
+        filtered::FilteredImage,
         roving::{Orientation, Roving},
     },
     text::Line,
     theme::colour,
 };
+
+/// A tile's room for its picture, square.
+const PICTURE: f32 = 56.;
 
 /// One choice: its value, its title, what choosing it means, and what it looks like (a tile's picture).
 pub struct ChoiceOption {
@@ -42,6 +47,9 @@ pub struct ChoiceOption {
     pub note: Option<SharedString>,
     /// What the choice looks like, where that says more than words: shown above the title in tiles.
     pub picture: Option<AnyElement>,
+    /// A decoded picture (an app's icon), drawn in place of `picture` at its own size, no more than the tile's room,
+    /// through the theme's `--icon-edge`.
+    pub image: Option<Arc<RenderImage>>,
     pub disabled: bool,
 }
 
@@ -52,6 +60,7 @@ impl ChoiceOption {
             title: title.into(),
             note: None,
             picture: None,
+            image: None,
             disabled: false,
         }
     }
@@ -63,6 +72,12 @@ impl ChoiceOption {
 
     pub fn picture(mut self, picture: impl IntoElement) -> ChoiceOption {
         self.picture = Some(picture.into_any_element());
+        self
+    }
+
+    /// A decoded picture, as an `<img>` the web's tile holds: a pixel to a CSS px, shrunk to the tile's room.
+    pub fn image(mut self, image: Arc<RenderImage>) -> ChoiceOption {
+        self.image = Some(image);
         self
     }
 
@@ -348,6 +363,24 @@ impl Choice {
                 })
             });
         let part = Pointer::track(&id, part, window, cx);
+        let picture = match option.image {
+            Some(image) => {
+                let size = image.size(0);
+                let (width, height) = (size.width.0 as f32, size.height.0 as f32);
+                // `max-width: 100%; max-height: 100%`: its own size, shrunk to the room and no further.
+                let fit = (PICTURE / width).min(PICTURE / height).min(1.);
+                Some(
+                    FilteredImage {
+                        image,
+                        filters: theme.icon_edge(),
+                        width: width * fit,
+                        height: height * fit,
+                    }
+                    .into_any_element(),
+                )
+            }
+            None => option.picture,
+        };
         let part = if tiles {
             part.flex()
                 .flex_col()
@@ -357,13 +390,13 @@ impl Choice {
                 .pt(px(10.))
                 .px(px(6.))
                 .pb(px(8.))
-                .when_some(option.picture, |part, picture| {
+                .when_some(picture, |part, picture| {
                     part.child(
                         div()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .size(px(56.))
+                            .size(px(PICTURE))
                             .child(picture),
                     )
                 })

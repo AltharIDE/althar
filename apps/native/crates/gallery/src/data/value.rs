@@ -57,6 +57,9 @@ pub struct Element {
     pub props: Value,
     /// A kit component's: the `display` its root has on the web (`inline-flex`, `block`, …), where the export found it.
     pub display: Option<Rc<str>>,
+    /// A kit component's: the declarations of its root's CSS that place it among its parent's children (`flex: 1;
+    /// min-width: 0`), where it has any.
+    pub placing: Option<Rc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -24,6 +24,7 @@ use crate::{
         pressable::{ClickHandler, Pressable},
         ring,
     },
+    slot::{Slottable, Slotted},
     theme::colour,
 };
 
@@ -143,6 +144,8 @@ pub struct IconButton {
     tooltip: Option<Wrap>,
     /// What the gallery forces on it, taken as it is made.
     forced: Forced,
+    /// What a part wrapping it puts on it ([`Slottable`]).
+    slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -167,6 +170,7 @@ impl IconButton {
             tab_index: None,
             focus: None,
             tooltip: None,
+            slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
     }
@@ -310,9 +314,21 @@ fn look(tone: IconButtonTone, hovered: bool, active: bool, cx: &App) -> (Hsla, H
     }
 }
 
+/// Put in a slot, as Radix's trigger props itself onto it: what the part says goes on its own root, and the part's
+/// handlers are heard after its own.
+impl Slottable for IconButton {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        let focusable = !self.props.disabled;
+        (self.into_any_element(), focusable)
+    }
+}
+
 impl RenderOnce for IconButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let slot = std::mem::take(&mut self.slot);
+        let has_popup = slot.popup.or(self.has_popup);
         let props = self.props;
         let small = props.size == IconButtonSize::Small;
         let disabled = props.disabled;
@@ -323,6 +339,7 @@ impl RenderOnce for IconButton {
             tab_index: self.tab_index,
             pressed: props.pressed,
             expanded: props.expanded,
+            slot,
             ..Pressable::new(id.clone(), props.label.clone(), self.forced)
         }
         .build(window, cx);
@@ -423,7 +440,7 @@ impl RenderOnce for IconButton {
             })
             .aria(Aria {
                 disabled,
-                has_popup: self.has_popup,
+                has_popup,
                 ..Aria::default()
             })
             .observe();

@@ -580,6 +580,9 @@ pub type OnEvent<Event> = Rc<dyn Fn(&Event, &mut Window, &mut App)>;
 /// Radix's `asChild` puts the trigger's handlers on the child itself), its border box kept in `anchor` as it is laid
 /// out, for the overlay it opens to be placed beside in the same frame, and the pointer and keys on it heard.
 pub struct Trigger {
+    /// Named, it keeps whether the pointer is over it and holds it down across frames itself, unless told where.
+    id: Option<ElementId>,
+    kept: bool,
     child: AnyElement,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     hovered: Rc<Cell<bool>>,
@@ -595,6 +598,8 @@ impl Trigger {
     /// `child`, measured into `anchor`.
     pub fn new(child: impl IntoElement, anchor: Rc<Cell<Option<Bounds<Pixels>>>>) -> Trigger {
         Trigger {
+            id: None,
+            kept: false,
             child: child.into_any_element(),
             anchor,
             hovered: Rc::new(Cell::new(false)),
@@ -611,6 +616,14 @@ impl Trigger {
     pub fn kept(mut self, hovered: Rc<Cell<bool>>, pressed: Rc<Cell<bool>>) -> Trigger {
         self.hovered = hovered;
         self.pressed = pressed;
+        self.kept = true;
+        self
+    }
+
+    /// Names it, so it keeps whether the pointer is over it and holds it down across frames: a press survives the
+    /// frames drawn while the button is down (the part under it shows itself held).
+    pub fn id(mut self, id: impl Into<ElementId>) -> Trigger {
+        self.id = Some(id.into());
         self
     }
 
@@ -662,7 +675,7 @@ impl Element for Trigger {
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        self.id.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -681,13 +694,25 @@ impl Element for Trigger {
 
     fn prepaint(
         &mut self,
-        _: Option<&GlobalElementId>,
+        id: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) -> Hitbox {
+        if let Some(id) = id.filter(|_| !self.kept) {
+            let fresh = (self.hovered.clone(), self.pressed.clone());
+            let (hovered, pressed) = window.with_element_state(
+                id,
+                |kept: Option<(Rc<Cell<bool>>, Rc<Cell<bool>>)>, _| {
+                    let kept = kept.unwrap_or(fresh);
+                    (kept.clone(), kept)
+                },
+            );
+            self.hovered = hovered;
+            self.pressed = pressed;
+        }
         // Where it is drawn, under any scale it is drawn at, as a browser's `getBoundingClientRect` gives it.
         self.anchor
             .set(Some(window.paint_scale().map_bounds(bounds)));
@@ -1134,8 +1159,8 @@ pub type OnOpenChange = On<bool>;
 /// focus still hears it.
 pub type OnEscape = Rc<dyn Fn(&mut EscapeKey, &mut Window, &mut App) -> bool>;
 
-/// What a layer does with a press outside it and every layer opened from it: told where.
-pub type OnOutside = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
+/// What a layer does with a press outside it and every layer opened from it: told the press.
+pub type OnOutside = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// Escape, as a layer hears it.
 pub struct EscapeKey {
@@ -1215,6 +1240,76 @@ fn within<R>(layer: Option<&Layer>, f: impl FnOnce() -> R) -> R {
     let result = f();
     CURRENT.with(|current| current.borrow_mut().pop());
     result
+}
+
+/// `child` laid out, prepainted and painted as inside `layer`: an overlay opened in it is opened from it, as Radix's
+/// dismissable layers nest, so a press on that one (a select's list hanging past a dialog) is inside this one too.
+pub struct InLayer {
+    layer: Option<Layer>,
+    child: AnyElement,
+}
+
+impl InLayer {
+    pub fn new(layer: Option<Layer>, child: impl IntoElement) -> InLayer {
+        InLayer {
+            layer,
+            child: child.into_any_element(),
+        }
+    }
+}
+
+impl Element for InLayer {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let child = &mut self.child;
+        (
+            within(self.layer.as_ref(), || child.request_layout(window, cx)),
+            (),
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        within(self.layer.as_ref(), || child.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let child = &mut self.child;
+        within(self.layer.as_ref(), || child.paint(window, cx));
+    }
 }
 
 /// The layer being drawn, for an overlay inside it to be opened from it: call it as the overlay renders.
@@ -1318,7 +1413,7 @@ impl Layer {
         let layer = self.clone();
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if phase == DispatchPhase::Capture && !layer.holds(event.position, cx) {
-                on_outside(event.position, window, cx);
+                on_outside(event, window, cx);
             }
         });
     }
