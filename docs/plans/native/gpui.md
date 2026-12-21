@@ -376,6 +376,49 @@ at `platform.rs:3067`.
 Some Windows methods are `unimplemented!()`: `hide_other_apps` and `unhide_other_apps`
 (`windows platform.rs:730-739`). `path_for_auxiliary_executable` isn't implemented on Windows either.
 
+### 5.1 Wanted for the edge: the island round a Mac's notch, and a sheet kept hidden
+
+What the shell's port (`apps/native/crates/app/src/edge.rs`) needs to draw the island as Electron's main does
+(`apps/desktop/src/main/edge/edgeWindows.ts`, `showIsland`, `placeIsland`, the 80 ms `watch`), read against
+`gpui_platform_macos-0.3.0/src/window.rs`. Already there, and used as is:
+
+- `WindowKind::PopUp` is a `GPUIPanel` (`NSPanel`, `window.rs:108`) with `NSWindowStyleMask::NonactivatingPanel`
+  (`:1077`), at `NSPopUpWindowLevel` (`:1323`, the level Electron's `setAlwaysOnTop(true, 'pop-up-menu')` sets), joining
+  all Spaces and full-screen ones (`:1328`).
+- `WindowOptions { focus: false, show: true }` orders it front without making it key (`:1383`), Electron's
+  `showInactive`; `acceptsFirstMouse:` answers YES (`:4000`), Electron's `acceptFirstMouse`.
+- `PlatformWindow::mouse_position` reads `mouseLocationOutsideOfEventStream` (`:1786`), so the island's own window can
+  poll where the pointer is every 80 ms while it lets clicks through, as Electron polls `getCursorScreenPoint`.
+- `WindowBackgroundAppearance::Transparent` for its clear background.
+
+The patch, each a member of `PlatformWindow` (and `Window`) or an option, macOS first:
+
+1. **Clicks through where it draws nothing:** `PlatformWindow::set_mouse_passthrough(&self, through: bool)`, on macOS
+   `[native_window setIgnoresMouseEvents: through]`. The app sets it from the poll: through while the pointer is off
+   what the island draws (`althar_shell::edge::pointer_on`), not while it is on it (Electron's
+   `setIgnoreMouseEvents(!on, { forward: true })`; `forward` is Windows' only). Windows: `WS_EX_TRANSPARENT |
+   WS_EX_LAYERED` toggled with `SetWindowLongPtrW`; X11: an empty input shape (`XShapeCombineRectangles`, `ShapeInput`).
+2. **Never the key window:** `WindowOptions::focusable: bool` (default true). `GPUIPanel`'s `canBecomeKeyWindow` (the
+   `yes` at `window.rs:428`, shared with `GPUIWindow`) answers the window state's `focusable` instead, so typing stays in
+   the app the person is in (Electron's `focusable: false`). Windows: `WS_EX_NOACTIVATE`.
+3. **No shadow:** `WindowOptions::shadow: bool` (default true), `[native_window setHasShadow: NO]` where false
+   (Electron's `hasShadow: false`): a transparent panel otherwise draws AppKit's shadow round its whole frame.
+4. **Hidden and shown again without closing:** `PlatformWindow::set_visible(&self, visible: bool)`, `orderOut:` and
+   `orderFront:` (never `makeKeyAndOrderFront:`), keeping the window, its view and its frame. The island hides while
+   Althar's own window is in front and shows when it isn't (`placeIsland`, after `FOCUS_SETTLE`, 120 ms); the menu bar's
+   sheet is kept hidden three minutes between clicks so it opens again at once (`SHEET_KEPT`). Windows: `ShowWindow`
+   `SW_HIDE` / `SW_SHOWNOACTIVATE`; X11: unmap and map. This is the "GPUI can't hide an open window" limit that
+   `crates/window/PORTING.md` works round with `views::Frame`; the edge has no such way round.
+5. **Over the menu bar:** the island's frame starts at the notch's top (y 0, in the menu bar). A borderless window isn't
+   constrained, so this should need nothing; if AppKit moves it under the menu bar, `GPUIPanel` overrides
+   `constrainFrameRect:toScreen:` to return the frame as it is for a `PopUp` (Electron's `enableLargerThanScreen`).
+   To be confirmed on a Mac with a notch.
+
+With these, the app makes the island as a `PopUp` of 600×640 points centred on the notch
+(`althar_shell::edge::find_notch`, ported), transparent, not focusable, without a shadow, shown inactive, letting clicks
+through, and draws the kit's `Island` in it; that and the island's screen are the app's and the kit's work after the
+patch.
+
 ---
 
 ## 6. gpui-component 1.0.0: its components, theming and how far they can be restyled
