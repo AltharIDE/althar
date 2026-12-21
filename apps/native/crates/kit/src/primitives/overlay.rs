@@ -843,14 +843,17 @@ impl Element for WithOverlay {
             let mut overlay = Layered(overlay).into_any_element();
             // Laid out in the window, as a portal's content is laid out in the page's body.
             let viewport = window.viewport_size();
-            overlay.layout_as_root(
-                size(
-                    AvailableSpace::Definite(viewport.width),
-                    AvailableSpace::Definite(viewport.height),
-                ),
-                window,
-                cx,
-            );
+            // Outside the story's root, as a portal is: no state forced on it reaches what it holds.
+            crate::forced::outside(|| {
+                overlay.layout_as_root(
+                    size(
+                        AvailableSpace::Definite(viewport.width),
+                        AvailableSpace::Definite(viewport.height),
+                    ),
+                    window,
+                    cx,
+                )
+            });
             window.defer_draw(overlay, Point::default(), self.priority, None);
         }
     }

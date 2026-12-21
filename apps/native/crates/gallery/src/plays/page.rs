@@ -111,6 +111,8 @@ impl Page {
         let tree: Value =
             serde_json::from_str(tree_of(published)?).context("the accessibility tree is JSON")?;
         let all = tree["nodes"].as_object().context("the tree has nodes")?;
+        // What is under a modal dialog is hidden, as Testing Library's queries pass over what `aria-hidden` hides.
+        let modal = observe::modal_layer(&published.nodes);
         let recorded: HashMap<u64, &observe::Node> =
             published.nodes.iter().map(|node| (node.id, node)).collect();
         let id_of =
@@ -126,7 +128,10 @@ impl Page {
             let Some(json) = all.get(&key) else { continue };
             let id = id_of(&key);
             let mut holds = parent;
-            if let Some(record) = id.and_then(|id| recorded.get(&id)) {
+            if let Some(record) = id
+                .and_then(|id| recorded.get(&id))
+                .filter(|record| modal.is_none_or(|modal| record.layer >= modal))
+            {
                 nodes.push(node_of(&json["aria"], record, parent));
                 holds = id;
             }

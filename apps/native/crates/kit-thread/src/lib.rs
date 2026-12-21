@@ -3,3 +3,27 @@
 //!
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
+
+pub mod artifact_drawing;
+pub mod artifact_picture;
+pub mod board_download;
+pub mod boards_controls;
+pub mod canvas_chip;
+pub mod canvas_line;
+pub mod canvas_panel;
+pub mod checkout_ask;
+pub mod doc_panel;
+pub mod document;
+pub mod external;
+pub mod file_artifact;
+pub mod gallery;
+pub mod merge_line;
+pub mod permission;
+pub mod push_request;
+pub mod question;
+pub mod review_line;
+pub mod review_offer;
+pub mod reviewer;
+pub mod run_card;
+pub mod small_change;
+pub mod table_panel;

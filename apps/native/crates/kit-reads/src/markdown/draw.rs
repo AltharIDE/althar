@@ -6,7 +6,10 @@
 //! Not yet drawn as the web draws them: a ```mermaid block's drawing (its source shows, as before it is drawn), the
 //! names in code a thread's host finds, a link's own press, and the list's markers.
 
-use std::sync::{Arc, LazyLock};
+use std::{
+    rc::Rc,
+    sync::{Arc, LazyLock},
+};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -20,7 +23,11 @@ use gpui_kit::{
 use markdown::mdast::{AlignKind, Node};
 use regex::Regex;
 
-use crate::table::{Cell, ColumnAlign, Table};
+use crate::{
+    code::{CodeRef, FoundCode, PLAIN_PATH, may_be_code, plain_paths},
+    shell::{CodeShell, FoundNames},
+    table::{Cell, ColumnAlign, Table},
+};
 
 static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 static CODE: Module = Module::new("primitives/Code/Code.module.css");
@@ -77,6 +84,11 @@ pub struct Drawing<'a> {
     pub text: &'a MarkdownText,
     /// How many elements that need an id it has made, for the next one's.
     pub made: usize,
+    /// What the names in the text name, as the thread's host found them, and the host that opens them.
+    pub found: Option<Rc<FoundNames>>,
+    pub code: Option<Rc<CodeShell>>,
+    /// Inside a link, where a name can't open a file.
+    pub in_link: bool,
     /// Drawing inside a quote or a loose list's item, where a paragraph keeps the browser's own margins: the module
     /// sets those only of the text's own blocks.
     pub nested: bool,
@@ -250,6 +262,7 @@ impl Drawing<'_> {
             .map(|cell| {
                 let children = cell.children().cloned().unwrap_or_default();
                 let (id, base, text, made) = (self.id.clone(), self.base, *self.text, self.made);
+                let (found, code) = (self.found.clone(), self.code.clone());
                 // the ids a cell's parts take, apart from the rest
                 self.made += 1000;
                 Cell::drawn(words_of(cell), move |el| {
@@ -258,6 +271,9 @@ impl Drawing<'_> {
                         base,
                         text: &text,
                         made,
+                        found: found.clone(),
+                        code: code.clone(),
+                        in_link: false,
                         nested: false,
                     }
                     .inline(el, &children)
@@ -293,7 +309,7 @@ impl Drawing<'_> {
     pub fn inline(&mut self, mut parent: El, nodes: &[Node]) -> El {
         for node in nodes {
             parent = match node {
-                Node::Text(text) => parent.text(text.value.clone()),
+                Node::Text(text) => self.words(parent, &text.value),
                 Node::Strong(strong) => {
                     parent.child(self.inline(El::new().tag("strong"), &strong.children))
                 }
@@ -309,17 +325,33 @@ impl Drawing<'_> {
                         &del.children,
                     ),
                 ),
-                Node::InlineCode(code) => {
-                    parent.child(el(&CODE, "code").tag("code").text(code.value.clone()))
-                }
+                Node::InlineCode(code) => match self.named(&code.value) {
+                    Some(found) => {
+                        let id = self.next_id("ref");
+                        parent.inline(CodeRef {
+                            id,
+                            found,
+                            plain: false,
+                            code: self.code.clone(),
+                        })
+                    }
+                    None => parent.child(el(&CODE, "code").tag("code").text(code.value.clone())),
+                },
                 Node::Break(_) => parent.text("\n"),
                 Node::Link(link) if safe_href(&link.url) => {
+                    let in_link = std::mem::replace(&mut self.in_link, true);
                     let link_el = self.inline(El::new().tag("a"), &link.children);
+                    self.in_link = in_link;
                     parent.child(
                         link_el.element(VisuallyHidden::new(format!(" {}", self.text.new_tab))),
                     )
                 }
-                Node::Link(link) => self.inline(parent, &link.children),
+                Node::Link(link) => {
+                    let in_link = std::mem::replace(&mut self.in_link, true);
+                    let parent = self.inline(parent, &link.children);
+                    self.in_link = in_link;
+                    parent
+                }
                 Node::LinkReference(link) => self.inline(parent, &link.children),
                 Node::Image(image) => parent.text(image.alt.clone()),
                 Node::ImageReference(image) => parent.text(image.alt.clone()),
@@ -332,6 +364,76 @@ impl Drawing<'_> {
         }
         parent
     }
+}
+
+impl Drawing<'_> {
+    /// What a name names, where the host found it and it isn't inside a link.
+    fn named(&self, name: &str) -> Option<FoundCode> {
+        if self.in_link {
+            return None;
+        }
+        self.found.as_ref()?.get(name).cloned()
+    }
+
+    /// Words, with the paths written into them that name code as the files they name.
+    fn words(&mut self, mut parent: El, text: &str) -> El {
+        if self.found.is_none() || self.in_link {
+            return parent.text(text.to_owned());
+        }
+        let mut at = 0;
+        for found in PLAIN_PATH.find_iter(text).filter_map(Result::ok) {
+            let Some(named) = self.named(found.as_str()) else {
+                continue;
+            };
+            if found.start() > at {
+                parent = parent.text(text[at..found.start()].to_owned());
+            }
+            let id = self.next_id("ref");
+            parent = parent.inline(CodeRef {
+                id,
+                found: named,
+                plain: true,
+                code: self.code.clone(),
+            });
+            at = found.end();
+        }
+        if at < text.len() {
+            parent = parent.text(text[at..].to_owned());
+        }
+        parent
+    }
+}
+
+/// The names a text's blocks may name code by, in order: what is in backticks, and paths written into its words; none
+/// in a link, a code block or HTML.
+pub fn code_names_in(nodes: &[Node]) -> Vec<SharedString> {
+    fn walk(nodes: &[Node], names: &mut Vec<SharedString>) {
+        for node in nodes {
+            match node {
+                Node::Link(_) | Node::LinkReference(_) | Node::Code(_) | Node::Html(_) => {}
+                Node::InlineCode(code) => {
+                    if may_be_code(&code.value) {
+                        names.push(code.value.clone().into());
+                    }
+                }
+                Node::Text(text) => names.extend(
+                    plain_paths(&text.value)
+                        .into_iter()
+                        .map(|path| SharedString::from(path.to_owned())),
+                ),
+                node => {
+                    if let Some(children) = node.children() {
+                        walk(children, names);
+                    }
+                }
+            }
+        }
+    }
+    let mut names = Vec::new();
+    walk(nodes, &mut names);
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|name| seen.insert(name.clone()));
+    names
 }
 
 /// Whether a link may be one: http or https.
@@ -421,5 +523,217 @@ mod tests {
     fn names_a_block_by_its_words() {
         let blocks = blocks_of("## Over the `limit`");
         assert_eq!(words_of(&blocks[0]), "Over the limit");
+    }
+
+    #[test]
+    fn counts_the_blocks_without_the_blank_space_between_them_or_their_definitions() {
+        let blocks = blocks_of("One.\n\n\n\nTwo.\n\n[ref]: https://example.com\n\nThree.");
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(
+            blocks.iter().map(words_of).collect::<Vec<_>>(),
+            vec!["One.", "Two.", "Three."]
+        );
+    }
+
+    #[test]
+    fn reads_a_heading_of_each_rank() {
+        let blocks = blocks_of("# Plan\n\n## Steps\n\n#### Detail\n\n###### Footnote");
+        let ranks: Vec<u8> = blocks
+            .iter()
+            .map(|block| match block {
+                Node::Heading(heading) => heading.depth,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(ranks, vec![1, 2, 4, 6]);
+    }
+
+    #[test]
+    fn numbers_an_ordered_list_from_where_it_starts() {
+        let blocks = blocks_of("3. Third\n4. Fourth\n\n---\n\n1. First\n2. Second");
+        assert_eq!(blocks.len(), 3);
+        let (Node::List(later), Node::ThematicBreak(_), Node::List(first)) =
+            (&blocks[0], &blocks[1], &blocks[2])
+        else {
+            panic!("two lists round a rule")
+        };
+        assert!(later.ordered && first.ordered);
+        assert_eq!(later.start, Some(3));
+        assert_eq!(first.start, Some(1));
+        assert_eq!(
+            later.children.iter().map(words_of).collect::<Vec<_>>(),
+            vec!["Third", "Fourth"]
+        );
+    }
+
+    #[test]
+    fn tells_which_of_a_task_lists_items_are_done() {
+        let blocks = blocks_of("- [x] Write the test\n- [ ] Ship it");
+        let Node::List(list) = &blocks[0] else {
+            panic!("a list")
+        };
+        let done: Vec<Option<bool>> = list
+            .children
+            .iter()
+            .map(|item| match item {
+                Node::ListItem(item) => item.checked,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(done, vec![Some(true), Some(false)]);
+    }
+
+    #[test]
+    fn reads_a_loose_items_paragraphs_and_a_nested_list_inside_it() {
+        let blocks = blocks_of("- One\n\n  More of one\n- Two\n  - Under two");
+        let Node::List(list) = &blocks[0] else {
+            panic!("a list")
+        };
+        let (Node::ListItem(one), Node::ListItem(two)) = (&list.children[0], &list.children[1])
+        else {
+            panic!("two items")
+        };
+        assert_eq!(one.children.len(), 2);
+        assert!(one.children.iter().all(|c| matches!(c, Node::Paragraph(_))));
+        assert!(matches!(two.children[1], Node::List(_)));
+        assert_eq!(words_of(&two.children[1]), "Under two");
+    }
+
+    #[test]
+    fn reads_the_words_of_emphasis_strong_struck_out_and_code_as_themselves() {
+        let blocks = blocks_of("Some *care*, **force**, ~~old~~ and `a < b`.");
+        assert_eq!(words_of(&blocks[0]), "Some care, force, old and a < b.");
+        let Node::Paragraph(paragraph) = &blocks[0] else {
+            panic!("a paragraph")
+        };
+        assert!(
+            paragraph
+                .children
+                .iter()
+                .any(|n| matches!(n, Node::Emphasis(_)))
+        );
+        assert!(
+            paragraph
+                .children
+                .iter()
+                .any(|n| matches!(n, Node::Strong(_)))
+        );
+        assert!(
+            paragraph
+                .children
+                .iter()
+                .any(|n| matches!(n, Node::Delete(_)))
+        );
+        assert!(
+            paragraph
+                .children
+                .iter()
+                .any(|n| matches!(n, Node::InlineCode(_)))
+        );
+    }
+
+    #[test]
+    fn keeps_a_hard_line_break_and_reads_escaped_characters_as_the_characters() {
+        let blocks = blocks_of("First line  \nSecond \\*line\\* &amp; more");
+        let Node::Paragraph(paragraph) = &blocks[0] else {
+            panic!("a paragraph")
+        };
+        assert!(
+            paragraph
+                .children
+                .iter()
+                .any(|n| matches!(n, Node::Break(_)))
+        );
+        assert_eq!(words_of(&blocks[0]), "First line Second *line* & more");
+    }
+
+    #[test]
+    fn links_only_to_the_web() {
+        let blocks = blocks_of(
+            "[The docs](https://example.com/docs \"Read them\") and [a script](javascript:alert(1))",
+        );
+        let Node::Paragraph(paragraph) = &blocks[0] else {
+            panic!("a paragraph")
+        };
+        let links: Vec<(&str, bool)> = paragraph
+            .children
+            .iter()
+            .filter_map(|n| match n {
+                Node::Link(link) => Some((link.url.as_str(), safe_href(&link.url))),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            links,
+            vec![
+                ("https://example.com/docs", true),
+                ("javascript:alert(1)", false)
+            ]
+        );
+        assert!(safe_href("HTTP://example.com"));
+        assert!(!safe_href("mailto:a@example.com"));
+        assert!(!safe_href("//example.com"));
+    }
+
+    #[test]
+    fn reads_an_image_as_its_words() {
+        let blocks = blocks_of("See ![the chart of builds](https://example.com/chart.png).");
+        assert_eq!(words_of(&blocks[0]), "See the chart of builds.");
+    }
+
+    #[test]
+    fn reads_raw_html_as_html_nodes_to_show_as_text() {
+        let blocks = blocks_of("<div onclick=\"x()\">Block</div>\n\nAn <b>inline</b> tag.");
+        assert!(matches!(blocks[0], Node::Html(_)));
+        assert_eq!(words_of(&blocks[0]), "<div onclick=\"x()\">Block</div>");
+        assert_eq!(words_of(&blocks[1]), "An <b>inline</b> tag.");
+    }
+
+    #[test]
+    fn reads_a_quote_a_rule_and_a_table() {
+        let blocks = blocks_of(
+            "> Quoted **words**\n\n***\n\n| Step | State |\n| :-- | --: |\n| Build | *done* |",
+        );
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(blocks[0], Node::Blockquote(_)));
+        assert!(matches!(blocks[1], Node::ThematicBreak(_)));
+        let Node::Table(table) = &blocks[2] else {
+            panic!("a table")
+        };
+        assert_eq!(table.align, vec![AlignKind::Left, AlignKind::Right]);
+        assert_eq!(table.children.len(), 2);
+        assert_eq!(words_of(&table.children[0]), "StepState");
+        assert_eq!(words_of(&table.children[1]), "Builddone");
+    }
+
+    #[test]
+    fn reads_a_fenced_block_with_its_exact_text_and_no_trailing_newline() {
+        let code = "Refund the charge.\n\n  Keep the key:  `idem-1`\n<tag>";
+        let blocks = blocks_of(&format!("```text\n{code}\n```\n\n```\none\n```"));
+        assert_eq!(blocks.len(), 2);
+        let Node::Code(first) = &blocks[0] else {
+            panic!("code")
+        };
+        assert_eq!(first.value, code);
+        assert_eq!(first.lang.as_deref(), Some("text"));
+        assert!(matches!(blocks[1], Node::Code(_)));
+    }
+
+    #[test]
+    fn names_code_by_backticks_and_paths_but_not_in_links_code_blocks_or_html() {
+        let blocks = blocks_of(
+            "Open `src/a.ts` and src/b.ts, not [`src/c.ts`](https://x.com) or <i>`src/d.ts`</i>.\n\n```\nsrc/e.ts\n```\n\nAgain `src/a.ts`.",
+        );
+        let names: Vec<String> = code_names_in(&blocks)
+            .into_iter()
+            .map(|name| name.to_string())
+            .collect();
+        assert!(names.contains(&"src/a.ts".to_owned()), "{names:?}");
+        assert!(
+            !names.iter().any(|n| n == "src/c.ts" || n == "src/e.ts"),
+            "{names:?}"
+        );
+        // each once
+        assert_eq!(names.iter().filter(|n| *n == "src/a.ts").count(), 1);
     }
 }

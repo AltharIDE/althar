@@ -491,8 +491,12 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                 };
                 // Painted in capitals by a `text-transform`, they are the element's words all the same.
                 let capitals = block.text.contains(&own.to_uppercase());
+                // Or the block is one of the lines its own words are set in.
+                let line = super::script::collapse(&block.text);
+                let line = line.trim();
+                let within = !line.is_empty() && line != "…" && own.contains(line);
                 match owned[at] {
-                    true => block.text.contains(own) || cut || capitals,
+                    true => block.text.contains(own) || cut || capitals || within,
                     false => spans(),
                 }
             })

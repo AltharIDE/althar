@@ -354,6 +354,28 @@ impl Attention {
         self.shared.desktop.show(id, notice);
     }
 
+    /// Says something quietly, with no sound, where the system shows notifications: what the app says of itself, such
+    /// as Althar being in the tray once its last window closed. A click on it opens nothing: the notification server
+    /// only says a notification was clicked, and only a thread's opens a window.
+    pub fn say_quietly(&self, title: &str, body: &str) {
+        if !self.shared.desktop.supported() {
+            return;
+        }
+        let id = {
+            let mut state = self.state();
+            state.next += 1;
+            state.next
+        };
+        self.shared.desktop.show(
+            id,
+            Notice {
+                title: title.to_owned(),
+                body: body.to_owned(),
+                sound: Sound::Silent,
+            },
+        );
+    }
+
     /// Opens the system's notification settings, where it has them; what was heard may not hold once the person has
     /// been there. False where there are none to open.
     pub fn notifications_settings(&self) -> bool {
@@ -683,6 +705,16 @@ mod tests {
                 said.from_home(None, "Althar needs you"),
             ]
         );
+    }
+
+    #[test]
+    fn says_what_the_app_says_of_itself_quietly_and_opens_nothing_when_it_is_clicked() {
+        let (attention, desktop, hooks, _profile) = attention(AppPreferences::default());
+        attention.say_quietly("Althar is still working", "It’s in the system tray.");
+        assert_eq!(desktop.titles(), ["Althar is still working"]);
+        assert_eq!(desktop.shown.lock().unwrap()[0].1.sound, Sound::Silent);
+        desktop.say(NoticeEvent::Clicked(desktop.last()));
+        assert!(hooks.opened.lock().unwrap().is_empty());
     }
 
     #[test]

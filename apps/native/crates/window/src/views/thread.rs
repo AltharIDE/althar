@@ -12,10 +12,10 @@ use althar_store::store::Shown;
 use althar_store::wire::CollectionKey;
 use althar_words::{args::KitComposerComposerKeys, words};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ListAlignment, ListOffset, ListScrollEvent, ListState, ParentElement, Render,
-    Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt,
-    WeakEntity, Window, div, list, px,
+    AnyElement, AnyView, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, ListAlignment, ListOffset, ListScrollEvent, ListState,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, TestSupportExt, WeakEntity, Window, div, list, px,
 };
 use indexmap::IndexSet;
 
@@ -58,6 +58,8 @@ pub struct ThreadScreen {
     /// The top of the thread is on show: the next earlier page is read, where there is one.
     at_top: bool,
     composer: Composer,
+    /// What shows beside the conversation (a page, ADR-100), drawn to its right; none fills the screen with it.
+    beside: Option<AnyView>,
     /// The thread's head and what the person does in it: the one conversation model.
     conversation: Conversation<ThreadSnapshot>,
     focus: FocusHandle,
@@ -105,6 +107,7 @@ impl ThreadScreen {
             earlier: Earlier::default(),
             at_top: false,
             composer: Composer::default(),
+            beside: None,
             conversation,
             focus: cx.focus_handle(),
             _observing: observing,
@@ -117,6 +120,11 @@ impl ThreadScreen {
 
     pub fn thread_id(&self) -> &str {
         &self.thread_id
+    }
+
+    /// The thread's task, once found among the cards: whose page shows beside it.
+    pub fn task(&self) -> Option<&str> {
+        self.task.as_deref()
     }
 
     fn key(&self) -> CollectionKey {
@@ -134,6 +142,17 @@ impl ThreadScreen {
     }
 
     /// Whether it draws as itself: its thread read, or failed, or missing.
+    /// Shows `view` beside the conversation, or nothing.
+    pub fn set_beside(&mut self, view: Option<AnyView>, cx: &mut Context<ThreadScreen>) {
+        self.beside = view;
+        cx.notify();
+    }
+
+    /// What shows beside the conversation.
+    pub fn beside(&self) -> Option<&AnyView> {
+        self.beside.as_ref()
+    }
+
     pub fn ready(&self) -> bool {
         self.view.ready
     }
@@ -405,7 +424,7 @@ impl Render for ThreadScreen {
             .composer
             .composer(&KitComposerComposerKeys::default())
             .send;
-        div()
+        let conversation = div()
             .size_full()
             .flex()
             .flex_col()
@@ -494,7 +513,26 @@ impl Render for ThreadScreen {
                             .child(SharedString::from(send_word))
                             .test_support(),
                     ),
-            )
+            );
+        match self.beside.clone() {
+            // The page takes the right half, the conversation keeps the left (Electron's pane beside it).
+            Some(beside) => div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .child(div().flex_1().min_w_0().h_full().child(conversation))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .border_l_1()
+                        .border_color(colour(theme.line))
+                        .child(beside),
+                )
+                .into_any_element(),
+            None => conversation.into_any_element(),
+        }
     }
 }
 

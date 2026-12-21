@@ -12,6 +12,8 @@ license.workspace = true
 # The wire's own reading of a frame (`wire::decode_json`): what the runtime's control messages are read with, as every
 # other client of the API reads its frames.
 althar-contract = { path = "../contract" }
+# What the app knows of workspaces elsewhere, as the window shares it: a workspace saved, a setup, a worker being added.
+althar-client = { path = "../client" }
 # What the shell says to the person, a notification's words, a keyring's refusal or a report's, in the app's language.
 althar-words = { path = "../words" }
 serde = { version = "=1.0.230", features = ["derive"] }
@@ -34,35 +36,52 @@ ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-pr
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 ring = "=0.17.14"
+# A release's addresses, read as the WHATWG URL standard does (workspaces/release.rs); the contract and the kit pin it.
+url = "=2.5.9"
 # Versions as electron-updater compares them, and the zip a report goes in, deflated as Node's zlib does.
 semver = "=1.0.28"
 # What a report and a crash report hide (diagnostics/mask.rs), as the desktop's masker finds it.
 regex = "=1.13.2"
 flate2 = "=1.1.11"
 crc32fast = "=1.5.6"
+# The futures a port returns (`althar_client::elsewhere::ports`), as the client has them; already in the lock.
+futures-lite = "=2.7.0"
+# The app's own connection to the runtime (`runtime_process::attention`), read with the API's client as a window's is,
+# and a workspace elsewhere's connection, driven on a thread of its own.
+async-io = "=2.7.0"
+# What lets a hold of this computer awake go, heard on the thread that waits on the bus for it; and what says a
+# workspace elsewhere's connection ended, or a host's check answered. In the lock, as zbus's.
+async-channel = "=2.5.0"
+# OpenSSH, or wsl.exe, held by the thread that drives its connection, and stopped with it.
+async-process = "=2.6.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
-# The app's own connection to the runtime (`runtime_process::attention`), read with the API's client as a window's is.
-async-io = "=2.7.0"
-futures-lite = "=2.7.0"
 
 # The session bus, for the Secret Service, notifications, keeping the computer awake and the launcher's count: zbus and
 # oo7 with the features GPUI's Linux platform builds them with, so the app builds each once.
 [target.'cfg(target_os = "linux")'.dependencies]
 oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "native_crypto"] }
 zbus = "=6.8.0"
-# What lets a hold of this computer awake go, heard on the thread that waits on the bus for it; in the lock, as zbus's.
-async-channel = "=2.5.0"
 
 # The Keychain, for sealing the runtime's secrets on a Mac.
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"
 
-# DPAPI, AES-GCM (ring's) and the Run key, for sealing and opening at login on Windows; its power, for keeping it awake.
+# DPAPI, AES-GCM (ring's) and the Run key, for sealing and opening at login on Windows; its power, for keeping it awake;
+# and the runtime's launch, its control channel a named pipe on the C runtime's fd 3 (runtime/launch/windows.rs).
 [target.'cfg(windows)'.dependencies]
 windows-registry = "=0.6.1"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Power"] }
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
+  "Win32_System_Threading",
+] }
 
 # The end-to-end test reads a window's connection with the app's own API client, on the executor it runs on.
 [dev-dependencies]

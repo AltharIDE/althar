@@ -106,6 +106,25 @@ impl Navigator {
         self.kept.prepare(place);
     }
 
+    /// Where the window goes as `tab` closes, where it has the window: the tab after it on its workspace, else the one
+    /// before, else that workspace's Home (`after_closing`). None where another place has the window.
+    pub fn after_closing(&self, tab: &Place) -> Option<Place> {
+        let project_id = tab.project_id()?;
+        if self.asked.workspace != tab.workspace || self.asked.project_id() != Some(project_id) {
+            return None;
+        }
+        let open: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|one| one.workspace == tab.workspace)
+            .filter_map(|one| one.project_id().map(str::to_owned))
+            .collect();
+        Some(match tabs::after_closing(&open, project_id) {
+            Some(id) => Place::project(id).in_workspace(&tab.workspace),
+            None => Place::on(tab.workspace.clone(), At::Home { chat: None }),
+        })
+    }
+
     /// A project's tab closes: its screen goes, and its tasks' with it, but for the one on show.
     pub fn close_tab(&mut self, tab: &Place, is_its: impl Fn(&Place) -> bool) {
         self.tabs.retain(|one| one != tab);
@@ -190,6 +209,37 @@ mod tests {
         assert!(
             navigator.kept().has("ws_2/project:p1"),
             "another workspace's project of that id stays"
+        );
+    }
+
+    #[test]
+    fn a_closed_tab_on_show_gives_the_window_to_the_tab_after_it_else_before_else_home() {
+        let mut navigator = Navigator::new();
+        for id in ["p1", "p2", "p3"] {
+            navigator.go(Place::project(id), 0, true);
+        }
+        navigator.go(Place::project("p9").in_workspace("ws_2"), 0, true);
+        navigator.go(Place::project("p2"), 0, true);
+        assert_eq!(
+            navigator.after_closing(&Place::project("p1")),
+            None,
+            "not on show"
+        );
+        assert_eq!(
+            navigator.after_closing(&Place::project("p2")),
+            Some(Place::project("p3"))
+        );
+        navigator.go(Place::project("p3"), 0, true);
+        assert_eq!(
+            navigator.after_closing(&Place::project("p3")),
+            Some(Place::project("p2"))
+        );
+        let elsewhere = Place::project("p9").in_workspace("ws_2");
+        navigator.go(elsewhere.clone(), 0, true);
+        assert_eq!(
+            navigator.after_closing(&elsewhere),
+            Some(Place::on("ws_2", At::Home { chat: None })),
+            "another workspace's tabs aren't its"
         );
     }
 
