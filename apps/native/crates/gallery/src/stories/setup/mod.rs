@@ -11,22 +11,27 @@ use gpui_kit::{App, SharedString, Window};
 use crate::tree::{Props, Registry};
 
 mod agent_install;
-#[cfg(feature = "wip-setup-a")]
 mod agent_tabs;
 mod agents_away;
-#[cfg(feature = "wip-setup-a")]
 mod app_version;
 mod connections;
-#[cfg(feature = "wip-setup-a")]
 mod conventions;
 mod empty_state;
-#[cfg(feature = "wip-setup-a")]
 mod instructions;
+#[cfg(feature = "wip-setup-b")]
+mod model_switches;
+#[cfg(feature = "wip-setup-b")]
+mod plans_and_reviews;
 mod preferences;
 mod runtimes;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
+mod skills;
+#[cfg(feature = "wip-setup-b")]
+mod storage;
+#[cfg(feature = "wip-setup-b")]
+mod tracker_binding;
 
 pub fn register(registry: &mut Registry) {
     settings_nav::register(registry);
@@ -38,13 +43,18 @@ pub fn register(registry: &mut Registry) {
     agents_away::register(registry);
     connections::register(registry);
     empty_state::register(registry);
-    #[cfg(feature = "wip-setup-a")]
+    #[cfg(feature = "wip-setup-b")]
+    model_switches::register(registry);
+    #[cfg(feature = "wip-setup-b")]
+    storage::register(registry);
+    #[cfg(feature = "wip-setup-b")]
+    plans_and_reviews::register(registry);
+    #[cfg(feature = "wip-setup-b")]
+    tracker_binding::register(registry);
     app_version::register(registry);
-    #[cfg(feature = "wip-setup-a")]
     agent_tabs::register(registry);
-    #[cfg(feature = "wip-setup-a")]
+    skills::register(registry);
     conventions::register(registry);
-    #[cfg(feature = "wip-setup-a")]
     instructions::register(registry);
 }
 

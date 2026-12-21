@@ -288,6 +288,10 @@ pub struct SettingRow {
     control: Control,
     /// Under the row, across it: what the row opens, such as a row that depends on it.
     under: Option<AnyElement>,
+    /// Classes a consumer's module gives it, as a `className` does.
+    classes: Vec<(&'static Module, &'static str)>,
+    /// What its note says, where the note isn't plain words: what describes the control.
+    described: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -308,6 +312,8 @@ impl SettingRow {
             indent: false,
             control: Box::new(control),
             under: None,
+            classes: Vec::new(),
+            described: None,
             style: StyleRefinement::default(),
         }
     }
@@ -329,6 +335,19 @@ impl SettingRow {
 
     pub fn mark(mut self, mark: impl IntoElement) -> SettingRow {
         self.mark = Some(mark.into_any_element());
+        self
+    }
+
+    /// What the note says, where it isn't plain words (a problem, a line with a link): the control's description, as
+    /// the web's `aria-describedby` reads the note's text.
+    pub fn described(mut self, words: impl Into<SharedString>) -> SettingRow {
+        self.described = Some(words.into());
+        self
+    }
+
+    /// Adds a class of the consumer's module, as `className={s.compact}` does.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> SettingRow {
+        self.classes.push((module, class));
         self
     }
 
@@ -354,6 +373,13 @@ impl SettingRow {
     pub fn into_el(self, page: bool, window: &mut Window, cx: &mut App) -> El {
         let id = self.id;
         let title = self.title;
+        let classes = self.classes;
+        let classed = move |mut row: El| {
+            for (module, class) in classes {
+                row = row.class(module, class);
+            }
+            row
+        };
         if page {
             // A note that is words is cut; what isn't plain text is kept as the line.
             let (line, rest) = match self.note {
@@ -367,13 +393,16 @@ impl SettingRow {
             let tip = self.more.or(rest);
             let ids = RowIds {
                 labelled_by: title.clone(),
-                described_by: line
-                    .as_ref()
-                    .map(|line| line.words().cloned().unwrap_or_default()),
+                described_by: line.as_ref().map(|line| {
+                    line.words()
+                        .cloned()
+                        .or(self.described.clone())
+                        .unwrap_or_default()
+                }),
             };
             let about = words().kit.setup.setting_row.more_about(&title);
             let control = (self.control)(ids, window, cx);
-            return el(&PARTS, "row")
+            return classed(el(&PARTS, "row"))
                 .when(self.indent, |row| row.attr("data-indent", "true"))
                 .id(id.clone())
                 .refine(&self.style)
@@ -408,15 +437,17 @@ impl SettingRow {
         }
         let ids = RowIds {
             labelled_by: title.clone(),
-            described_by: self
-                .note
-                .as_ref()
-                .map(|note| note.words().cloned().unwrap_or_default()),
+            described_by: self.note.as_ref().map(|note| {
+                note.words()
+                    .cloned()
+                    .or(self.described.clone())
+                    .unwrap_or_default()
+            }),
         };
         let control = (self.control)(ids, window, cx);
         let as_is = self.glyph.is_none();
         let picture = self.glyph.or(self.mark);
-        el(&STYLES, "row")
+        classed(el(&STYLES, "row"))
             .when(self.indent, |row| row.class(&STYLES, "indent"))
             .when(picture.is_some(), |row| row.class(&STYLES, "withGlyph"))
             .id(id)
@@ -512,6 +543,11 @@ impl SettingSwitch {
 
     pub fn note(mut self, note: impl Into<Said>) -> SettingSwitch {
         self.row = self.row.note(note);
+        self
+    }
+
+    pub fn described(mut self, words: impl Into<SharedString>) -> SettingSwitch {
+        self.row = self.row.described(words);
         self
     }
 

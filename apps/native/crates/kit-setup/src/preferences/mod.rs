@@ -5,10 +5,12 @@
 
 use althar_kit::css::Module;
 
+mod agents_at_once;
 mod rows;
 mod sections;
 mod settings;
 
+pub use agents_at_once::{AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNow};
 pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
 pub use sections::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,

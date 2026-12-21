@@ -128,14 +128,15 @@ impl RenderOnce for OpenFilesIn {
             .collect();
         let mut choices = Choices::new((id, "editors"), options, self.value)
             .label(t.title)
-            .layout(ChoicesLayout::Tiles);
+            .layout(ChoicesLayout::Tiles)
+            .class(&STYLES, "editors");
         if let Some(on_change) = self.on_change {
             choices = choices.on_change(move |value, window, cx| on_change(value, window, cx));
         }
         group.child(
             SettingList::new()
                 .class(&STYLES, "editorsPanel")
-                .child(el(&STYLES, "editors").styling(choices)),
+                .child(choices),
         )
     }
 }
