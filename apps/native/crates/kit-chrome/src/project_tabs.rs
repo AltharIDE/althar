@@ -1035,7 +1035,7 @@ impl RenderOnce for ProjectTabs {
         // list no longer goes only sideways and GPUI doesn't turn the wheel for it.)
         let wheel = {
             let scroll = scroll.clone();
-            move |event: &gpui_kit::ScrollWheelEvent, window: &mut Window, cx: &mut App| {
+            move |event: &gpui_kit::ScrollEvent, window: &mut Window, cx: &mut App| {
                 let delta = event.delta.pixel_delta(window.line_height());
                 let most = scroll.max_offset().x;
                 if delta.y.abs() <= delta.x.abs() || most <= px(0.) {
