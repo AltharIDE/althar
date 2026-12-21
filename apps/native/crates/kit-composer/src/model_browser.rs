@@ -26,24 +26,23 @@ use althar_kit::{
     css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Brand, BrandMark, Icon, IconName, keys},
-    observe::{self, Observe as _, ObservePart as _},
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, Kbd, Model, ModelInfo, Pressable, Select, SelectOption, Tooltip, VisuallyHidden,
-        overlaid,
+        WithOverlay, overlaid,
         roving::{Orientation, Roving},
     },
     theme::colour,
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, FocusHandle, GlobalElementId,
-    InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton,
-    ParentElement as _, Pixels, Point, RenderOnce, Role, SharedString,
+    App, Bounds, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement as _, Pixels, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     canvas, div,
     prelude::FluentBuilder as _,
-    px, size,
+    px,
 };
 use serde::Deserialize;
 
@@ -971,10 +970,11 @@ impl RenderOnce for ModelBrowser {
                     .finish(|scrim| scrim.part("overlay").into_any_element()),
             )
             .child(dialog);
-        Modal {
-            child: div().size(px(0.)).into_any_element(),
-            overlay: Some(portal.into_any_element()),
-        }
+        WithOverlay::new(
+            div().size(px(0.)),
+            Some(portal.into_any_element()),
+            althar_tokens::Z_DIALOG,
+        )
     }
 }
 
@@ -1114,130 +1114,6 @@ impl PinButton {
             tip = tip.kbd(kbd);
         }
         El::new().element(tip)
-    }
-}
-
-/// What opens over the page: laid out on its own in the window and drawn after the page (the web's portal), its
-/// parts recorded in a layer of their own for the gallery. Beside `Dialog`'s own, which is the kit's alone.
-struct Modal {
-    child: AnyElement,
-    overlay: Option<AnyElement>,
-}
-
-impl Element for Modal {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.prepaint(window, cx);
-        if let Some(overlay) = self.overlay.take() {
-            let mut overlay = Layered(overlay).into_any_element();
-            let viewport = window.viewport_size();
-            overlay.layout_as_root(
-                size(
-                    AvailableSpace::Definite(viewport.width),
-                    AvailableSpace::Definite(viewport.height),
-                ),
-                window,
-                cx,
-            );
-            window.defer_draw(
-                overlay,
-                Point::default(),
-                althar_tokens::Z_DIALOG.max(0) as usize,
-                None,
-            );
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
-/// An overlay as it is drawn over the page: what it holds is recorded in a layer of its own, as the web's portals are.
-struct Layered(AnyElement);
-
-impl Element for Layered {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        observe::in_layer(|| self.0.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        observe::in_layer(|| self.0.paint(window, cx));
     }
 }
 

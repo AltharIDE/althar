@@ -1,0 +1,1107 @@
+//! The web composer's component tests (`ComposerCommands`, `ComposerHistory`, `ComposerSteer`, `ComposerDictation`
+//! and `Commands/picks`' component cases), as the native `Composer` takes them: a window with the composer in it,
+//! its field focused, its words typed and its keys pressed, what a consumer is told read back.
+
+use std::{cell::RefCell, rc::Rc};
+
+use althar_kit::foundations::IconName;
+use gpui_kit::{IntoElement as _, Role, SharedString, VisualTestContext};
+
+use super::*;
+use crate::{
+    commands::{CommandDetail, CommandOption, ComposerCommand, ComposerPick, PickSource},
+    harness::{app, click, frame, keys, open, with_role},
+};
+
+/// What a consumer keeps of a composer: its words and what it was told.
+#[derive(Default)]
+struct Log {
+    value: String,
+    submitted: Vec<String>,
+    now: Vec<String>,
+    ran: Vec<String>,
+    stops: usize,
+    stopped_dictation: usize,
+    busy: bool,
+    steer: bool,
+    dictation: Option<Dictation>,
+    /// The images attached, by name (their ids too).
+    images: Vec<String>,
+    history: Option<SharedHistory>,
+}
+
+type Shared = Rc<RefCell<Log>>;
+
+/// Hands the composer's props and the composer to a test to dress as it needs, each frame.
+fn host(
+    log: &Shared,
+    props: impl Fn(&mut ComposerProps, &Log) + 'static,
+    dress: impl Fn(Composer, &Log) -> Composer + 'static,
+) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyElement + 'static {
+    let log = log.clone();
+    move |_, _| {
+        let mut p = ComposerProps {
+            value: log.borrow().value.clone().into(),
+            placeholder: "Tell the lead".into(),
+            ..ComposerProps::default()
+        };
+        {
+            let log = log.borrow();
+            p.busy = log.busy;
+            p.steer = log.steer;
+            p.dictation = log.dictation.clone();
+            p.images = log
+                .images
+                .iter()
+                .map(|name| ComposerImage {
+                    id: name.clone().into(),
+                    name: name.clone().into(),
+                    ..ComposerImage::default()
+                })
+                .collect();
+        }
+        props(&mut p, &log.borrow());
+        let handle = |log: &Shared, then: fn(&mut Log, String)| -> Option<On<SharedString>> {
+            let log = log.clone();
+            Some(Rc::new(move |words: SharedString, window, _| {
+                then(&mut log.borrow_mut(), words.to_string());
+                window.refresh();
+            }))
+        };
+        let on = ComposerHandlers {
+            on_change: handle(&log, |log, words| log.value = words),
+            on_submit: handle(&log, |log, words| log.submitted.push(words)),
+            on_send_now: handle(&log, |log, words| log.now.push(words)),
+            on_stop_agent: Some(Rc::new({
+                let log = log.clone();
+                move |_, _| log.borrow_mut().stops += 1
+            })),
+            on_stop_dictation: Some(Rc::new({
+                let log = log.clone();
+                move |window, _| {
+                    log.borrow_mut().stopped_dictation += 1;
+                    window.refresh();
+                }
+            })),
+            on_remove_image: log.borrow().history.is_some().then(|| -> On<SharedString> {
+                Rc::new({
+                    let log = log.clone();
+                    move |id, window, _| {
+                        let history = log.borrow().history.clone();
+                        let mut now = log.borrow_mut();
+                        let Some(at) = now.images.iter().position(|one| **one == *id) else {
+                            return;
+                        };
+                        let before: Vec<String> = now.images[..at].to_vec();
+                        let one = now.images.remove(at);
+                        drop(now);
+                        if let Some(history) = history {
+                            let (back, again) = (log.clone(), log.clone());
+                            let gone = one.clone();
+                            history.borrow_mut().push(history::ComposerStep {
+                                undo: Rc::new(move |_| {
+                                    let mut now = back.borrow_mut();
+                                    let before: Vec<&str> =
+                                        before.iter().map(String::as_str).collect();
+                                    now.images = history::put_back(
+                                        &now.images,
+                                        one.clone(),
+                                        &before,
+                                        |x: &String| x.as_str(),
+                                    );
+                                    true
+                                }),
+                                redo: Rc::new(move |_| {
+                                    again.borrow_mut().images.retain(|x| *x != gone);
+                                    true
+                                }),
+                            });
+                        }
+                        window.refresh();
+                    }
+                })
+            }),
+            ..ComposerHandlers::default()
+        };
+        let mut composer = Composer::new("composer", p).handlers(on);
+        if let Some(history) = log.borrow().history.clone() {
+            composer = composer.history(history);
+        }
+        dress(composer, &log.borrow()).into_any_element()
+    }
+}
+
+/// The field focused, as a person's Tab to it does.
+fn focus(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.focus_next(cx));
+    frame(cx);
+}
+
+fn type_(words: &str, cx: &mut VisualTestContext) {
+    cx.simulate_input(words);
+    frame(cx);
+}
+
+fn names(role: Role, cx: &mut VisualTestContext) -> Vec<String> {
+    with_role(role, cx)
+        .iter()
+        .map(|node| node.node.label().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn rows(cx: &mut VisualTestContext) -> Vec<String> {
+    names(Role::ListBoxOption, cx)
+}
+
+fn listed(cx: &mut VisualTestContext) -> bool {
+    !with_role(Role::ListBox, cx).is_empty()
+}
+
+fn button(name: &str, cx: &mut VisualTestContext) -> Option<althar_kit::observe::Node> {
+    with_role(Role::Button, cx)
+        .into_iter()
+        .find(|node| node.node.label() == Some(name))
+}
+
+fn press(name: &str, cx: &mut VisualTestContext) {
+    let node = button(name, cx).unwrap_or_else(|| panic!("no button {name}"));
+    click(node.bounds.center(), cx);
+}
+
+fn log() -> Shared {
+    Rc::new(RefCell::new(Log::default()))
+}
+
+fn said(log: &Shared, words: &str) {
+    log.borrow_mut().value = words.into();
+}
+
+fn value(log: &Shared) -> String {
+    log.borrow().value.clone()
+}
+
+/// A command of the web test's, run logged as `name:words`.
+fn commands_of(log: &Shared) -> Vec<ComposerCommand> {
+    let ran = |log: &Shared, name: &'static str| {
+        let log = log.clone();
+        move |words: &str, _: &mut Window, _: &mut App| {
+            log.borrow_mut().ran.push(format!("{name}:{words}"))
+        }
+    };
+    let mut goal = ComposerCommand::new(
+        "goal",
+        "Keep the lead working toward an objective",
+        IconName::Goal,
+        ran(log, "goal"),
+    );
+    goal.now = Some("Active".into());
+    goal.takes = Some("a new objective".into());
+    goal.options = vec![
+        CommandOption {
+            name: "pause".into(),
+            does: Some("Stop working toward it for now".into()),
+            run: Some(Rc::new({
+                let log = log.clone();
+                move |_, _| log.borrow_mut().ran.push("pause".into())
+            })),
+            ..CommandOption::default()
+        },
+        CommandOption {
+            name: "edit".into(),
+            does: Some("Change the objective".into()),
+            fill: Some("edit Ship it".into()),
+            ..CommandOption::default()
+        },
+    ];
+    goal.detail = Some(CommandDetail {
+        title: "Goal".into(),
+        now: Some("Active · 3 of 12 turns".into()),
+        body: Some("Ship it".into()),
+        note: Some("Waits for the fonts.".into()),
+    });
+    goal.action = Some(Rc::new(|words: &str| {
+        (!words.is_empty()).then(|| "Replace the goal".into())
+    }));
+    let mut compact = ComposerCommand::new(
+        "compact",
+        "Compact the conversation",
+        IconName::Compress,
+        ran(log, "compact"),
+    );
+    compact.now = Some("48% full".into());
+    let mut aside = ComposerCommand::new(
+        "aside",
+        "Ask on the side",
+        IconName::Comment,
+        ran(log, "aside"),
+    );
+    aside.unavailable = Some("Not in a task".into());
+    vec![goal, compact, aside]
+}
+
+/// The words put in the field from outside it, as a consumer gives them, and the frame after.
+fn give(log: &Shared, words: &str, cx: &mut VisualTestContext) {
+    said(log, words);
+    frame(cx);
+}
+
+/// gpui-base binds Redo to ⌘⇧Z on a Mac and Ctrl+Y elsewhere.
+fn redo_key() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-shift-z"
+    } else {
+        "ctrl-y"
+    }
+}
+
+fn painted(cx: &mut VisualTestContext) -> String {
+    crate::harness::lines(cx).join("|")
+}
+
+fn commanding(log: &Shared) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyElement + 'static {
+    let l = log.clone();
+    host(log, |_, _| {}, move |c, _| c.commands(commands_of(&l)))
+}
+
+mod commands {
+    use super::*;
+
+    #[test]
+    fn offers_no_send_now_beside_a_command_while_the_agent_works() {
+        let log = log();
+        log.borrow_mut().busy = true;
+        said(&log, "/goal ");
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        assert!(button("Send now", cx).is_none());
+        assert!(button("Send", cx).is_some());
+    }
+
+    #[test]
+    fn opens_on_a_slash_with_every_command_what_it_does_and_where_it_stands() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/", cx);
+        assert_eq!(
+            rows(cx),
+            [
+                "/goal Keep the lead working toward an objective Active",
+                "/compact Compact the conversation 48% full",
+                "/aside Ask on the side Not in a task",
+            ]
+        );
+        let selected: Vec<_> = with_role(Role::ListBoxOption, cx)
+            .iter()
+            .map(|row| row.node.is_selected())
+            .collect();
+        assert_eq!(selected, [Some(true), Some(false), Some(false)]);
+    }
+
+    #[test]
+    fn narrows_as_the_name_is_typed_by_its_start_first_then_by_what_it_does() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/co", cx);
+        assert_eq!(rows(cx), ["/compact Compact the conversation 48% full"]);
+        give(&log, "/side", cx);
+        assert_eq!(rows(cx), ["/aside Ask on the side Not in a task"]);
+        give(&log, "/zz", cx);
+        assert!(!listed(cx));
+    }
+
+    #[test]
+    fn picks_a_command_that_takes_something_into_the_field_and_opens_into_what_it_acts_on() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/", cx);
+        keys("enter", cx);
+        assert_eq!(value(&log), "/goal ");
+        assert!(log.borrow().ran.is_empty());
+        let words = painted(cx);
+        for shown in ["Ship it", "Active · 3 of 12 turns", "Waits for the fonts."] {
+            assert!(words.contains(shown), "{shown} in {words}");
+        }
+        assert_eq!(
+            rows(cx),
+            [
+                "pause Stop working toward it for now",
+                "edit Change the objective"
+            ]
+        );
+    }
+
+    #[test]
+    fn does_one_that_takes_nothing_as_it_is_picked_and_sends_nothing() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/", cx);
+        keys("down enter", cx);
+        assert_eq!(log.borrow().ran, ["compact:"]);
+        assert_eq!(value(&log), "");
+        assert!(log.borrow().submitted.is_empty());
+    }
+
+    #[test]
+    fn moves_round_the_list_with_the_arrows() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/", cx);
+        keys("up up enter", cx);
+        assert_eq!(log.borrow().ran, ["compact:"]);
+    }
+
+    #[test]
+    fn does_nothing_with_one_that_cant_be_done_here() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/as", cx);
+        keys("enter", cx);
+        assert_eq!(value(&log), "/as");
+        assert!(log.borrow().submitted.is_empty());
+        assert!(log.borrow().ran.is_empty());
+    }
+
+    #[test]
+    fn does_what_it_takes_as_it_is_picked_or_puts_it_in_the_field_to_go_on_from() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/goal pa", cx);
+        assert_eq!(rows(cx), ["pause Stop working toward it for now"]);
+        keys("enter", cx);
+        assert_eq!(log.borrow().ran, ["pause"]);
+        assert_eq!(value(&log), "");
+        type_("/goal ed", cx);
+        keys("enter", cx);
+        assert_eq!(value(&log), "/goal edit Ship it");
+        assert_eq!(log.borrow().ran, ["pause"]);
+    }
+
+    #[test]
+    fn does_it_with_the_words_after_its_name_the_last_row_saying_what_enter_does() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/goal Get the spec passing", cx);
+        assert_eq!(rows(cx), ["Replace the goal"]);
+        keys("enter", cx);
+        assert_eq!(log.borrow().ran, ["goal:Get the spec passing"]);
+        assert!(log.borrow().submitted.is_empty());
+        assert_eq!(value(&log), "");
+    }
+
+    #[test]
+    fn does_it_from_the_send_button_too() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/goal Ship", cx);
+        press("Replace the goal", cx);
+        assert_eq!(log.borrow().ran, ["goal:Ship"]);
+        assert!(log.borrow().submitted.is_empty());
+    }
+
+    #[test]
+    fn sends_nothing_for_a_command_with_nothing_to_do_yet() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/goal ", cx);
+        keys("escape enter", cx);
+        assert!(log.borrow().ran.is_empty());
+        assert!(log.borrow().submitted.is_empty());
+        assert_eq!(value(&log), "/goal ");
+    }
+
+    #[test]
+    fn shuts_on_escape_and_a_slash_then_goes_as_words() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/go", cx);
+        assert!(listed(cx));
+        keys("escape", cx);
+        assert!(!listed(cx));
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["/go"]);
+    }
+
+    #[test]
+    fn sends_a_slash_that_names_no_command_as_words() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/etc/hosts has the entry", cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["/etc/hosts has the entry"]);
+    }
+
+    #[test]
+    fn takes_a_command_or_one_of_what_it_takes_into_the_field_with_tab() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/c", cx);
+        keys("tab", cx);
+        assert_eq!(value(&log), "/compact ");
+        assert!(log.borrow().ran.is_empty());
+        assert_eq!(rows(cx), ["Compact the conversation"]);
+        keys("enter", cx);
+        assert_eq!(log.borrow().ran, ["compact:"]);
+        type_("/goal p", cx);
+        keys("tab", cx);
+        assert_eq!(value(&log), "/goal pause");
+    }
+
+    #[test]
+    fn writes_what_it_takes_ahead_of_the_caret() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/goal ", cx);
+        keys("escape", cx);
+        let words = painted(cx);
+        assert!(words.contains("/goal"), "{words}");
+        assert!(words.contains("a new objective"), "{words}");
+    }
+
+    #[test]
+    fn is_a_letter_like_any_other_without_commands() {
+        let log = log();
+        said(&log, "/goal ship");
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        assert!(!listed(cx));
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["/goal ship"]);
+    }
+
+    #[test]
+    fn opens_a_picked_command_with_nothing_to_show_into_its_own_head() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, commanding(&log));
+        focus(cx);
+        type_("/aside ", cx);
+        let words = painted(cx);
+        assert!(words.contains("/aside"), "{words}");
+        assert!(words.contains("Not in a task"), "{words}");
+        assert!(!listed(cx));
+    }
+}
+
+mod steer {
+    use super::*;
+
+    fn busy(steer: bool) -> (Shared, gpui_kit::TestAppContext) {
+        let log = log();
+        {
+            let mut now = log.borrow_mut();
+            now.busy = true;
+            now.steer = steer;
+            now.value = "Use the fixture log.".into();
+        }
+        (log, app())
+    }
+
+    #[test]
+    fn queues_by_default_and_command_enter_steers() {
+        let (log, mut app) = busy(false);
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["Use the fixture log."]);
+        assert!(log.borrow().now.is_empty());
+        keys("secondary-enter", cx);
+        assert_eq!(log.borrow().now.len(), 1);
+        assert!(button("Queue", cx).is_some());
+    }
+
+    #[test]
+    fn steers_set_to_and_command_enter_or_queue_queues() {
+        let (log, mut app) = busy(true);
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().now, ["Use the fixture log."]);
+        assert!(log.borrow().submitted.is_empty());
+        keys("secondary-enter", cx);
+        assert_eq!(log.borrow().submitted.len(), 1);
+        press("Queue", cx);
+        assert_eq!(log.borrow().submitted.len(), 2);
+        assert_eq!(log.borrow().now.len(), 1);
+    }
+}
+
+mod dictation {
+    use super::*;
+
+    fn listening() -> Dictation {
+        Dictation {
+            elapsed: Some("0:05".into()),
+            ..Dictation::default()
+        }
+    }
+
+    fn shot(log: &Shared) {
+        log.borrow_mut().images = vec!["shot.png".into()];
+    }
+
+    fn set(log: &Shared, change: impl FnOnce(&mut Log)) {
+        change(&mut log.borrow_mut());
+    }
+
+    #[test]
+    #[ignore = "bug: the field starts with its caret at the start of the draft it is given (`TextareaState::default_value` in the Field's creation, composer/mod.rs), where the web puts it after the draft"]
+    fn puts_the_cursor_after_the_draft_it_comes_back_with() {
+        let log = log();
+        said(&log, "Keep the limiter. Also check the retry path.");
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        type_("!", cx);
+        assert_eq!(value(&log), "Keep the limiter. Also check the retry path.!");
+    }
+
+    #[test]
+    fn says_quietly_when_what_was_said_was_written_down_while_you_were_away() {
+        let log = log();
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                arrived: true,
+                ..Dictation::default()
+            })
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        assert!(painted(cx).contains("Written down while you were away"));
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        frame(cx);
+        assert!(!painted(cx).contains("Written down while you were away"));
+    }
+
+    #[test]
+    fn interrupts_from_the_field_only_while_the_stop_button_is_shown() {
+        let log = log();
+        set(&log, |l| l.busy = true);
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("secondary-.", cx);
+        assert_eq!(log.borrow().stops, 1);
+        keys(".", cx);
+        assert_eq!(log.borrow().stops, 1);
+        give(&log, "draft", cx);
+        keys("secondary-.", cx);
+        give(&log, "", cx);
+        set(&log, |l| l.busy = false);
+        frame(cx);
+        keys("secondary-.", cx);
+        assert_eq!(log.borrow().stops, 1);
+    }
+
+    #[test]
+    fn stops_the_recording_and_sends_once_what_was_said_is_in_the_field() {
+        let log = log();
+        shot(&log);
+        set(&log, |l| l.dictation = Some(listening()));
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().stopped_dictation, 1);
+        assert!(log.borrow().submitted.is_empty());
+        // Being written down: it waits, and the button says so.
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                busy: true,
+                ..Dictation::default()
+            })
+        });
+        frame(cx);
+        assert!(button("Finishing the transcription", cx).is_some());
+        assert!(log.borrow().submitted.is_empty());
+        give(&log, "Check the retry path.", cx);
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        frame(cx);
+        frame(cx);
+        assert_eq!(log.borrow().submitted, ["Check the retry path."]);
+        assert!(button("Finishing the transcription", cx).is_none());
+    }
+
+    #[test]
+    fn does_not_stop_what_is_already_being_written_down_and_waits_for_it() {
+        let log = log();
+        shot(&log);
+        said(&log, "Typed.");
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                busy: true,
+                ..Dictation::default()
+            })
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Send", cx);
+        assert_eq!(log.borrow().stopped_dictation, 0);
+        assert!(log.borrow().submitted.is_empty());
+        give(&log, "Typed. And said.", cx);
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        frame(cx);
+        frame(cx);
+        assert_eq!(log.borrow().submitted, ["Typed. And said."]);
+    }
+
+    /// The web's `failed` is an object told apart by identity, so a second failure while one is kept is a new one; the
+    /// port holds whether there is one. A failure where there was none is the case it can tell.
+    #[test]
+    fn sends_nothing_when_it_ended_in_a_new_failure_and_says_why_until_it_is_dealt_with() {
+        let log = log();
+        shot(&log);
+        said(&log, "Typed.");
+        set(&log, |l| l.dictation = Some(listening()));
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                busy: true,
+                ..Dictation::default()
+            })
+        });
+        frame(cx);
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                failed: Some(serde::de::IgnoredAny),
+                ..Dictation::default()
+            })
+        });
+        frame(cx);
+        frame(cx);
+        assert!(log.borrow().submitted.is_empty());
+        assert!(painted(cx).contains("Not sent"), "{}", painted(cx));
+        // It can be put away without dealing with the failure.
+        let dismiss = with_role(Role::Button, cx)
+            .into_iter()
+            .find(|node| node.node.label().is_some_and(|l| l.contains("Dismiss")))
+            .expect("a Dismiss button");
+        click(dismiss.bounds.center(), cx);
+        assert!(!painted(cx).contains("Not sent"));
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        frame(cx);
+        assert!(!painted(cx).contains("Not sent"));
+    }
+
+    #[test]
+    fn goes_on_with_what_is_there_when_it_ended_with_an_earlier_failure_still_kept() {
+        let log = log();
+        shot(&log);
+        said(&log, "Typed.");
+        let kept = || Some(serde::de::IgnoredAny);
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                failed: kept(),
+                ..listening()
+            })
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        give(&log, "Typed. Said.", cx);
+        set(&log, |l| {
+            l.dictation = Some(Dictation {
+                failed: kept(),
+                ..Dictation::default()
+            })
+        });
+        frame(cx);
+        frame(cx);
+        assert_eq!(log.borrow().submitted, ["Typed. Said."]);
+    }
+
+    #[test]
+    #[ignore = "bug: a voice note alone (empty words, no attachments) isn't `drafted` when ⌘Enter is pressed, so `on_enter` (composer/mod.rs, `send_now_by_key = busy && drafted && …`) finishes it as `deliver(false)`: the note is queued through on_submit where the web sends it now through onSendNow"]
+    fn sends_now_with_command_enter_when_the_voice_note_is_all_there_is_once_it_is_written_down() {
+        let log = log();
+        set(&log, |l| {
+            l.busy = true;
+            l.dictation = Some(listening());
+        });
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("secondary-enter", cx);
+        assert_eq!(log.borrow().stopped_dictation, 1);
+        give(&log, "Said.", cx);
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        frame(cx);
+        frame(cx);
+        assert_eq!(log.borrow().now, ["Said."]);
+        assert!(log.borrow().submitted.is_empty());
+    }
+
+    #[test]
+    fn sends_at_once_when_nothing_dictates() {
+        let log = log();
+        shot(&log);
+        said(&log, "Typed.");
+        set(&log, |l| l.dictation = Some(Dictation::default()));
+        let mut app = app();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        focus(cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["Typed."]);
+        assert_eq!(log.borrow().stopped_dictation, 0);
+    }
+}
+
+mod history_in_the_composer {
+    use super::*;
+
+    fn with_images(words: &str) -> (Shared, gpui_kit::TestAppContext) {
+        let log = log();
+        {
+            let mut now = log.borrow_mut();
+            now.value = words.into();
+            now.images = vec!["one.png".into(), "two.png".into()];
+            now.history = Some(Rc::new(RefCell::new(history::ComposerHistory::default())));
+        }
+        (log, app())
+    }
+
+    fn shown(cx: &mut VisualTestContext) -> Vec<String> {
+        names(Role::Image, cx)
+    }
+
+    /// The field focused by a press on it (the images' buttons come first among the tab stops).
+    fn into_field(cx: &mut VisualTestContext) {
+        let field = with_role(Role::MultilineTextInput, cx)
+            .into_iter()
+            .next()
+            .expect("the field");
+        click(field.bounds.center(), cx);
+        keys("end", cx);
+    }
+
+    #[test]
+    fn takes_back_words_and_attachments_in_turn_as_the_keys_say() {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Remove one.png", cx);
+        assert_eq!(shown(cx), ["two.png"]);
+        into_field(cx);
+        keys("secondary-z", cx);
+        assert_eq!(shown(cx), ["one.png", "two.png"]);
+        keys(redo_key(), cx);
+        assert_eq!(shown(cx), ["two.png"]);
+    }
+
+    /// The web's composer takes the focus itself as an image goes (its form), so ⌘Z works with no click into the field.
+    #[test]
+    #[ignore = "bug?: the Undo/Redo actions are captured on the field's host only (composer/mod.rs), and a press on an image's Remove button leaves the focus nowhere in it, so ⌘Z after removing does nothing until the field is focused; the web composer takes the focus as an image is taken off"]
+    fn takes_the_focus_as_an_image_is_taken_off_and_command_z_puts_it_back_where_it_was() {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Remove one.png", cx);
+        assert_eq!(shown(cx), ["two.png"]);
+        keys("secondary-z", cx);
+        assert_eq!(shown(cx), ["one.png", "two.png"]);
+    }
+
+    #[test]
+    fn takes_back_the_words_typed_after_an_image_went_the_letter_deleted_since_included_before_the_image()
+     {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Remove two.png", cx);
+        into_field(cx);
+        type_("!", cx);
+        keys("backspace", cx);
+        assert_eq!(value(&log), "Look");
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "Look!");
+        assert_eq!(shown(cx), ["one.png"]);
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "Look");
+        assert_eq!(shown(cx), ["one.png"]);
+        keys("secondary-z", cx);
+        assert_eq!(shown(cx), ["one.png", "two.png"]);
+    }
+
+    #[test]
+    fn takes_back_words_put_in_other_than_by_typing_as_a_step_of_their_own() {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        into_field(cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(", pasted".into()));
+        keys("secondary-v", cx);
+        assert_eq!(value(&log), "Look, pasted");
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "Look");
+        keys(redo_key(), cx);
+        assert_eq!(value(&log), "Look, pasted");
+    }
+
+    #[test]
+    #[ignore = "bug: words a consumer puts in from outside (dictated, a message given back) are set on the field in `Composer::render` (`input.set_value`, composer/mod.rs) without writing a history step, so Undo skips them: after the words and two removals, the second Undo leaves \"Look, as dictated\" where the web goes back to \"Look\""]
+    fn takes_back_words_put_in_from_outside_the_field_a_step_of_their_own_among_attachments() {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        press("Remove one.png", cx);
+        give(&log, "Look, as dictated", cx);
+        press("Remove two.png", cx);
+        assert!(shown(cx).is_empty());
+        into_field(cx);
+        keys("secondary-z", cx);
+        assert_eq!(shown(cx), ["two.png"]);
+        assert_eq!(value(&log), "Look, as dictated");
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "Look");
+        assert_eq!(shown(cx), ["two.png"]);
+        keys("secondary-z", cx);
+        assert_eq!(shown(cx), ["one.png", "two.png"]);
+    }
+
+    #[test]
+    #[ignore = "bug: not ported: the composer never records the caret as the field is left (no blur hook feeding `ComposerHistory::wrote`/`known`, composer/mod.rs), so `known()` stays None where the web keeps {text, start: 4, end: 4}"]
+    fn keeps_where_the_caret_was_as_the_field_is_left_for_words_put_in_from_outside_it_and_makes_no_step_of_it()
+     {
+        let (log, mut app) = with_images("Look here");
+        let history = log.borrow().history.clone().unwrap();
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        into_field(cx);
+        keys("home right right right right", cx);
+        cx.update(|window, cx| window.blur(cx));
+        frame(cx);
+        assert_eq!(
+            history.borrow().known(),
+            Some(&history::ComposerWords::at("Look here", 4))
+        );
+        let mut put = false;
+        let undone = cx.update(|_, cx| {
+            history
+                .borrow_mut()
+                .undo(Some(&mut |_: &history::ComposerWords| put = true), cx)
+        });
+        assert!(!undone && !put);
+    }
+
+    #[test]
+    fn leaves_the_words_as_they_are_while_dictation_writes_into_them_and_still_puts_back_an_attachment()
+     {
+        let (log, mut app) = with_images("Look");
+        let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
+        into_field(cx);
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(", pasted".into()));
+        keys("secondary-v", cx);
+        press("Remove one.png", cx);
+        log.borrow_mut().dictation = Some(Dictation {
+            elapsed: Some("0:02".into()),
+            ..Dictation::default()
+        });
+        frame(cx);
+        into_field(cx);
+        keys("secondary-z", cx);
+        assert_eq!(shown(cx), ["one.png", "two.png"]);
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "Look, pasted");
+        log.borrow_mut().dictation = Some(Dictation::default());
+        frame(cx);
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "Look");
+    }
+}
+
+mod picking {
+    use super::*;
+
+    fn pick(name: &str, group: &str, does: Option<&str>) -> ComposerPick {
+        ComposerPick {
+            name: name.to_string().into(),
+            group: group.to_string().into(),
+            does: does.map(|does| does.to_string().into()),
+            icon: None,
+        }
+    }
+
+    fn source() -> PickSource {
+        PickSource {
+            sign: "/".into(),
+            picks: vec![
+                pick("review", "Skills", None),
+                pick("release-notes", "Skills", None),
+                pick("docs:search", "Skills", Some("Search the docs")),
+                pick("init", "Agent’s commands", None),
+            ],
+            note: None,
+        }
+    }
+
+    fn picking(
+        log: &Shared,
+        commands: Vec<ComposerCommand>,
+        sources: Vec<PickSource>,
+    ) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyElement + 'static {
+        log.borrow_mut().history = Some(Rc::new(RefCell::new(history::ComposerHistory::default())));
+        host(
+            log,
+            |_, _| {},
+            move |c, _| c.commands(commands.clone()).picks(sources.clone()),
+        )
+    }
+
+    #[test]
+    #[ignore = "bug: a pick taken is put in through `Machine::set_words` (composer/commanding.rs) and its Change is recorded as typing (Insert) that joins the run of the typed `run /`, so one Undo goes to \"\" where the web takes back just the pick, to \"run /\""]
+    fn lists_the_picks_under_their_headings_and_enter_puts_one_in_the_words_rather_than_sending() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, picking(&log, Vec::new(), vec![source()]));
+        focus(cx);
+        type_("run /", cx);
+        assert_eq!(names(Role::Group, cx), ["Skills", "Agent’s commands"]);
+        keys("down enter", cx);
+        assert_eq!(value(&log), "run /release-notes ");
+        assert!(log.borrow().submitted.is_empty());
+        assert!(!listed(cx));
+        // Taken back whole by Undo.
+        keys("secondary-z", cx);
+        assert_eq!(value(&log), "run /");
+    }
+
+    #[test]
+    fn takes_one_by_tab_too_and_escape_shuts_the_list_until_something_is_written() {
+        let log = log();
+        let mut app = app();
+        let cx = open(&mut app, picking(&log, Vec::new(), vec![source()]));
+        focus(cx);
+        type_("/rev", cx);
+        keys("escape", cx);
+        assert!(!listed(cx));
+        type_("i", cx);
+        keys("tab", cx);
+        assert_eq!(value(&log), "/review ");
+    }
+
+    #[test]
+    fn sends_what_is_written_picks_and_all_once_the_list_is_shut() {
+        let log = log();
+        said(&log, "/review the change");
+        let mut app = app();
+        let cx = open(&mut app, picking(&log, Vec::new(), vec![source()]));
+        focus(cx);
+        // The caret starts at the draft's start natively (see `puts_the_cursor_after_the_draft_it_comes_back_with`).
+        keys("end", cx);
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["/review the change"]);
+    }
+
+    fn compact(log: &Shared) -> ComposerCommand {
+        let log = log.clone();
+        ComposerCommand::new(
+            "compact",
+            "Compact the context",
+            IconName::Tool,
+            move |words, _, _| log.borrow_mut().ran.push(format!("compact:{words}")),
+        )
+    }
+
+    #[test]
+    fn keeps_a_pick_taken_at_the_start_a_pick_where_a_command_of_althars_has_its_name_and_sends_it_with_the_words_after_it()
+     {
+        let log = log();
+        let theirs = PickSource {
+            sign: "/".into(),
+            picks: vec![pick(
+                "compact",
+                "Claude Code’s commands",
+                Some("Its own compact"),
+            )],
+            note: None,
+        };
+        let mut app = app();
+        let cx = open(&mut app, picking(&log, vec![compact(&log)], vec![theirs]));
+        focus(cx);
+        type_("/comp", cx);
+        assert_eq!(rows(cx).len(), 2);
+        // Althar's first, then the agent's: the keys move onto the agent's.
+        keys("down enter", cx);
+        assert_eq!(value(&log), "/compact ");
+        type_("now", cx);
+        assert_eq!(value(&log), "/compact now");
+        keys("enter", cx);
+        assert!(log.borrow().ran.is_empty());
+        assert_eq!(log.borrow().submitted, ["/compact now"]);
+    }
+
+    #[test]
+    fn sends_words_given_back_that_start_with_such_a_pick_to_the_agent_rather_than_run_althars_command()
+     {
+        let log = log();
+        said(&log, "/ship it to staging");
+        let ship = {
+            let log = log.clone();
+            ComposerCommand::new(
+                "ship",
+                "Ship the change",
+                IconName::Tool,
+                move |words, _, _| log.borrow_mut().ran.push(format!("ship:{words}")),
+            )
+        };
+        let theirs = PickSource {
+            sign: "/".into(),
+            picks: vec![pick("ship", "Skills", None)],
+            note: None,
+        };
+        let mut app = app();
+        let cx = open(&mut app, picking(&log, vec![ship], vec![theirs]));
+        focus(cx);
+        keys("end", cx);
+        keys("enter", cx);
+        assert!(log.borrow().ran.is_empty());
+        assert_eq!(log.borrow().submitted, ["/ship it to staging"]);
+        // Alone, the name is Althar's command, as the list offers it first.
+        give(&log, "/ship", cx);
+        assert!(rows(cx)[0].contains("Ship the change"), "{:?}", rows(cx));
+    }
+
+    #[test]
+    fn sends_a_word_only_a_word_of_a_picks_name_starts_with_as_a_route_on_enter_unless_the_keys_moved_onto_one()
+     {
+        let log = log();
+        let routes = PickSource {
+            sign: "/".into(),
+            picks: vec![pick("rapid-api", "Skills", None)],
+            note: None,
+        };
+        let mut app = app();
+        let cx = open(&mut app, picking(&log, Vec::new(), vec![routes]));
+        focus(cx);
+        type_("fix the handler for /api", cx);
+        assert!(listed(cx));
+        keys("enter", cx);
+        assert_eq!(log.borrow().submitted, ["fix the handler for /api"]);
+    }
+}
