@@ -5,40 +5,48 @@
 //! says how one is ported and shown to match.
 
 mod agent_install;
-#[cfg(feature = "wip-setup-a")]
 mod agent_tabs;
 mod agents_away;
-#[cfg(feature = "wip-setup-a")]
 mod app_version;
 mod connections;
-#[cfg(feature = "wip-setup-a")]
 mod conventions;
 mod empty_state;
 #[cfg(test)]
 mod harness;
-#[cfg(feature = "wip-setup-a")]
 mod instructions;
+#[cfg(feature = "wip-setup-b")]
+mod model_switches;
+#[cfg(feature = "wip-setup-b")]
+mod plans_and_reviews;
 mod preferences;
 mod runtimes;
 mod said;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
+mod skills;
+#[cfg(feature = "wip-setup-b")]
+mod storage;
+#[cfg(feature = "wip-setup-b")]
+mod tracker_binding;
 
 pub use agent_install::{AgentInstall, AgentInstallProps, AgentInstallState};
-#[cfg(feature = "wip-setup-a")]
 pub use agent_tabs::{AgentTab, AgentTabList, AgentTabPanel, AgentTabs};
 pub use agents_away::AgentsAway;
-#[cfg(feature = "wip-setup-a")]
 pub use app_version::{AppVersion, AppVersionProps};
 pub use connections::{Connections, ServiceConnection, ServiceOption};
-#[cfg(feature = "wip-setup-a")]
 pub use conventions::{
     Found, NamingRule, NamingRuleText, RepositoryNaming, RepositoryTemplate, TemplateSources,
 };
 pub use empty_state::{EmptyState, EmptyStateVariant};
-#[cfg(feature = "wip-setup-a")]
 pub use instructions::{Instructions, InstructionsShown};
+#[cfg(feature = "wip-setup-b")]
+pub use model_switches::{ModelSwitches, SwitchedModel};
+#[cfg(feature = "wip-setup-b")]
+pub use plans_and_reviews::{
+    PlansAndReviews, PlansAndReviewsChange, PlansAndReviewsValue, RoundsOut,
+};
+pub use preferences::{AgentsAtOnce, AgentsAtOnceProps, AtOnceMachine, FewerForNow};
 pub use preferences::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
     DictationSettingsProps, EditorOption, LinksOpen, Microphone, ModelState, OpenFilesIn,
@@ -60,3 +68,8 @@ pub use settings_nav::{
     SettingsGroup, SettingsNav, SettingsNavAction, SettingsNavProps, SettingsNavText,
     SettingsSection,
 };
+pub use skills::{SkillInstall, SkillReview, SkillReviewModel, SkillsFound};
+#[cfg(feature = "wip-setup-b")]
+pub use storage::{Storage, StorageFigure, StoragePlaceRow, storage_size};
+#[cfg(feature = "wip-setup-b")]
+pub use tracker_binding::{ContainerChoice, TrackerBinding, TrackerChoice};

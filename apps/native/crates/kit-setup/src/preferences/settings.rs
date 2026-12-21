@@ -6,6 +6,7 @@ use std::rc::Rc;
 use althar_kit::{
     css::{El, el},
     foundations::{Icon, IconName, device::device},
+    observe::ObservePart as _,
     primitives::{
         Button, ButtonSize, IconButton, IconButtonSize, LinkButton, Problem, ProblemSize, Select,
         SelectOption, Switch,
@@ -13,7 +14,8 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -82,6 +84,10 @@ impl SettingRows for KeepAwake {
     fn rows(self: Box<Self>, page: bool, window: &mut Window, cx: &mut App) -> Vec<El> {
         let t = words().kit.setup.keep_awake(device().this);
         let id = self.id;
+        let described: SharedString = match self.on && self.refused {
+            true => t.refused.clone().into(),
+            false => t.note.clone().into(),
+        };
         let note: Said = match self.on && self.refused {
             true => Said::element(
                 Problem::new((id.clone(), "refused"), SharedString::from(t.refused))
@@ -101,6 +107,7 @@ impl SettingRows for KeepAwake {
                     self.on_change,
                 )
                 .note(note)
+                .described(described)
                 .into_el(page, window, cx),
                 SettingSwitch::build(
                     (id, "battery"),
@@ -115,6 +122,9 @@ impl SettingRows for KeepAwake {
         }
         let well = el(&STYLES, "well")
             .when(!self.on, |well| well.class(&STYLES, "wellOff"))
+            .on(div().id((id.clone(), "well")))
+            // Named as the web's motion names it, by its class: it dims while keeping awake is off.
+            .finish(|well| well.part("well").into_any_element())
             .element(SettingSwitch::build(
                 (id.clone(), "battery"),
                 t.battery,
@@ -125,6 +135,7 @@ impl SettingRows for KeepAwake {
         vec![
             SettingSwitch::build((id, "awake"), t.title, self.on, false, self.on_change)
                 .note(note)
+                .described(described)
                 .glyph(Icon::new(IconName::Cup).size(15.))
                 .under(well)
                 .into_el(page, window, cx),

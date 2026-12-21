@@ -8,17 +8,17 @@
 //! the value. The field has no read-only form in the kit yet: where `on_change` is not given the field can be typed
 //! in but nothing is given.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
-    primitives::{Button, ButtonSize, ButtonVariant, Field, FieldError},
+    primitives::{Button, ButtonSize, ButtonVariant, Field, FieldError, Form, Provide},
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled,
-    Subscription, Window, base::input::InputEvent, div, prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -47,13 +47,7 @@ pub struct NamingRuleText {
 
 type Given = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
 type Example = Rc<dyn Fn(&str) -> String>;
-
-/// What the field's subscription calls: the commit as this frame has it.
-#[derive(Default)]
-struct Listening {
-    commit: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    subscription: Option<Subscription>,
-}
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// A pattern for names, the person's own over each repository's, with what it makes and where each repository's
 /// comes from.
@@ -118,36 +112,51 @@ impl Styled for NamingRule {
     }
 }
 
+/// What the field holds as it is written, and how many times it was drawn afresh.
+struct Written {
+    /// What was last set from `value`.
+    shown: Option<Option<SharedString>>,
+    draft: SharedString,
+    /// How many times the field was drawn afresh: it keeps what is typed itself, so a value set from elsewhere or
+    /// put back by Escape is a field drawn anew with it.
+    generation: usize,
+    /// Focus goes into the field as it is next drawn.
+    refocus: Rc<Cell<bool>>,
+}
+
 impl RenderOnce for NamingRule {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.naming_rule;
         let id = self.id;
-        let field_id: ElementId = (id.clone(), "pattern").into();
-        let line = Field::state(field_id.clone(), window, cx);
-        // What the person set from elsewhere, or took back, shows in the field.
-        let shown =
-            window.use_keyed_state(
-                (id.clone(), "shown"),
-                cx,
-                |_, _| None::<Option<SharedString>>,
-            );
         let value_text = self.value.clone().unwrap_or_default();
-        let first = shown.read(cx).is_none();
-        // What was typed, as often as the field changes.
-        let typed = window.use_keyed_state((id.clone(), "typed"), cx, |_, _| 0usize);
-        let _ = typed.read(cx);
-        if shown.read(cx).as_ref() != Some(&self.value) {
-            shown.update(cx, |shown, _| *shown = Some(self.value.clone()));
-            if !first || !value_text.is_empty() {
-                line.update(cx, |line, cx| {
-                    line.set_value(value_text.clone(), window, cx)
-                });
-            }
+        let written = window.use_keyed_state((id.clone(), "written"), cx, |_, _| Written {
+            shown: None,
+            draft: SharedString::default(),
+            generation: 0,
+            refocus: Rc::new(Cell::new(false)),
+        });
+        // What the person set from elsewhere, or took back, shows in the field: drawn afresh with it.
+        if written.read(cx).shown.as_ref() != Some(&self.value) {
+            let (value, text) = (self.value.clone(), value_text.clone());
+            written.update(cx, |written, _| {
+                let first = written.shown.is_none();
+                written.shown = Some(value);
+                // What the person just gave is in the field already.
+                if !first && written.draft.trim() != text.as_ref() {
+                    written.draft = text;
+                    written.generation += 1;
+                } else if first {
+                    written.draft = text;
+                }
+            });
         }
-        let draft = if first {
-            value_text.clone()
-        } else {
-            line.read(cx).value()
+        let (draft, generation, refocus) = {
+            let written = written.read(cx);
+            (
+                written.draft.clone(),
+                written.generation,
+                written.refocus.clone(),
+            )
         };
         let followed: SharedString = self
             .repositories
@@ -184,14 +193,13 @@ impl RenderOnce for NamingRule {
             description.push(error.to_string());
         }
 
-        // Enter and leaving the field give the pattern.
+        // Enter gives the pattern.
         let given = self.on_change.clone();
         let current = self.value.clone();
-        let commit: Rc<dyn Fn(&mut Window, &mut App)> = {
-            let line = line.clone();
-            let given = given.clone();
+        let commit: Then = {
+            let (written, given) = (written.clone(), given.clone());
             Rc::new(move |window, cx| {
-                let pattern = line.read(cx).value().trim().to_owned();
+                let pattern = written.read(cx).draft.trim().to_owned();
                 if pattern != current.clone().unwrap_or_default()
                     && let Some(given) = &given
                 {
@@ -203,51 +211,42 @@ impl RenderOnce for NamingRule {
                 }
             })
         };
-        let listening =
-            window.use_keyed_state((id.clone(), "listening"), cx, |_, _| Listening::default());
-        listening.update(cx, |listening, _| listening.commit = Some(commit.clone()));
-        if listening.read(cx).subscription.is_none() {
-            let handler = listening.downgrade();
-            let subscription = window.subscribe(&line, cx, move |_, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur)
-                    && let Some(commit) = handler
-                        .upgrade()
-                        .and_then(|listening| listening.read(cx).commit.clone())
-                {
-                    commit(window, cx);
-                }
-            });
-            listening.update(cx, |listening, _| {
-                listening.subscription = Some(subscription)
-            });
-        }
 
-        let field = Field::new(field_id)
-            .default_value(value_text.to_string())
-            .aria_label(
-                self.text
-                    .field
-                    .clone()
-                    .unwrap_or_else(|| t.field.into())
-                    .to_string(),
-            )
-            .description(description.join(" "))
-            .placeholder(followed.to_string())
-            .invalid(self.error.is_some())
-            .on_change({
-                let typed = typed.clone();
-                move |_, _, cx| {
-                    typed.update(cx, |typed, cx| {
-                        *typed += 1;
-                        cx.notify();
-                    })
-                }
-            });
+        let field = Field::new((
+            id.clone(),
+            SharedString::from(format!("pattern-{generation}")),
+        ))
+        .default_value(value_text.to_string())
+        .focus_when(refocus)
+        .aria_label(
+            self.text
+                .field
+                .clone()
+                .unwrap_or_else(|| t.field.into())
+                .to_string(),
+        )
+        .description(description.join(" "))
+        .placeholder(followed.to_string())
+        .invalid(self.error.is_some())
+        .on_change({
+            let written = written.clone();
+            move |value, _, cx| {
+                written.update(cx, |written, cx| {
+                    written.draft = value.clone();
+                    cx.notify();
+                })
+            }
+        });
         let escape = {
-            let (line, value) = (line.clone(), value_text.clone());
+            let (written, value) = (written.clone(), value_text.clone());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                    line.update(cx, |line, cx| line.set_value(value.clone(), window, cx));
+                    written.update(cx, |written, cx| {
+                        written.draft = value.clone();
+                        written.generation += 1;
+                        written.refocus.set(true);
+                        cx.notify();
+                    });
                     window.refresh();
                 }
             }
@@ -270,8 +269,11 @@ impl RenderOnce for NamingRule {
             .child(
                 el(&STYLES, "line")
                     .tag("span")
-                    .on(div().id((id.clone(), "line")).on_key_down(escape))
-                    .child(el(&STYLES, "pattern").styling(field))
+                    .on(div().id((id.clone(), "line")).capture_key_down(escape))
+                    .child(El::new().element(Provide::new(
+                        Rc::new(Form::new(commit.clone())),
+                        el(&STYLES, "pattern").styling(field),
+                    )))
                     .when_some(clear, |line, clear| line.element(clear)),
             )
             .when_some(self.error.clone(), |rule, error| {
@@ -372,25 +374,38 @@ mod tests {
     use gpui_kit::{IntoElement, Role, SharedString};
 
     use super::NamingRule;
-    use crate::harness::{app, click, keys, nodes, open};
+    use crate::harness::{app, click, frame, keys, nodes, open};
 
     /// A pattern given, as the web's test has the rule given one.
-    fn rule(value: Option<&str>, heard: Rc<RefCell<Vec<Option<String>>>>) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyElement {
+    fn rule(
+        value: Option<&str>,
+        heard: Rc<RefCell<Vec<Option<String>>>>,
+    ) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyElement {
         let value = value.map(SharedString::from);
         move |_, _| {
             let heard = heard.clone();
-            NamingRule::new("rule", value.clone(), |pattern| pattern.to_owned(), "althar/{key}", Vec::new())
-                .on_change(move |pattern, _, _| {
-                    heard.borrow_mut().push(pattern.map(|pattern| pattern.to_string()))
-                })
-                .into_any_element()
+            NamingRule::new(
+                "rule",
+                value.clone(),
+                |pattern| pattern.to_owned(),
+                "althar/{key}",
+                Vec::new(),
+            )
+            .on_change(move |pattern, _, _| {
+                heard
+                    .borrow_mut()
+                    .push(pattern.map(|pattern| pattern.to_string()))
+            })
+            .into_any_element()
         }
     }
 
     fn field(cx: &mut gpui_kit::VisualTestContext) -> althar_kit::observe::Node {
         nodes(cx)
             .into_iter()
-            .find(|node| node.node.role() == Role::TextInput && node.node.label() == Some("Pattern"))
+            .find(|node| {
+                node.node.role() == Role::TextInput && node.node.label() == Some("Pattern")
+            })
             .expect("the field")
     }
 
@@ -399,9 +414,13 @@ mod tests {
     fn goes_back_to_following_the_repository_when_its_pattern_is_emptied() {
         let heard = Rc::new(RefCell::new(Vec::new()));
         let mut app = app();
+        app.update(gpui_kit::base::init);
         let cx = open(&mut app, rule(Some("mer/{key}"), heard.clone()));
         click(field(cx).bounds.center(), cx);
-        keys("cmd-a backspace space space enter", cx);
+        keys("ctrl-a backspace", cx);
+        cx.simulate_input("  ");
+        frame(cx);
+        keys("enter", cx);
         assert_eq!(*heard.borrow(), [None]);
     }
 
@@ -410,9 +429,14 @@ mod tests {
     fn empties_what_was_typed_on_escape_where_there_was_none_of_its_own() {
         let heard = Rc::new(RefCell::new(Vec::new()));
         let mut app = app();
+        app.update(gpui_kit::base::init);
         let cx = open(&mut app, rule(None, heard.clone()));
         click(field(cx).bounds.center(), cx);
-        keys("m e r / escape", cx);
+        cx.simulate_input("mer/");
+        frame(cx);
+        assert_eq!(field(cx).node.value(), Some("mer/"));
+        keys("escape", cx);
+        frame(cx);
         assert_eq!(field(cx).node.value(), None);
         assert!(heard.borrow().is_empty());
     }

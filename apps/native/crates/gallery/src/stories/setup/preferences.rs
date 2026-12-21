@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use althar_kit_setup::{
-    CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
-    NotificationSound, NotifyChoices, NotifyPermission, SettingGroup, SettingList, SettingRows,
-    SettingSwitch, UsageData,
+    AgentsAtOnce, AgentsAtOnceProps, CrashReports, CrashReportsLine, KeepAwake,
+    NotificationPermission, NotificationSettings, NotificationSound, NotifyChoices,
+    NotifyPermission, SettingGroup, SettingList, SettingRows, SettingSwitch, UsageData,
 };
 use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, prelude::*};
 
@@ -44,6 +44,29 @@ pub fn register(registry: &mut Registry) {
             "src/setup/Preferences/SystemPermissions.stories.tsx",
             "Notifications",
             notifications,
+        );
+        registry.component(MODULE, "AgentsAtOnce", |props, window, cx| {
+            agents_at_once(props, window, cx).into_any_element()
+        });
+        // The Control Center's sheet, which two of these stories stand the compact setting on: a stand-in from its
+        // module's class, until the Control Center is ported with the rest of its area and registers its own.
+        registry.component(
+            "src/setup/ControlCenter/ControlCenter.tsx",
+            "ControlSheet",
+            |props, _, _| {
+                static CONTROL: althar_kit::css::Module =
+                    althar_kit::css::Module::new("setup/ControlCenter/ControlCenter.module.css");
+                let mut sheet = althar_kit::css::el(&CONTROL, "sheet");
+                for child in props.children() {
+                    sheet = sheet.element(child);
+                }
+                sheet.into_any_element()
+            },
+        );
+        registry.local(
+            "src/setup/Preferences/Preferences.stories.tsx",
+            "General",
+            general,
         );
         registry.component(MODULE, "OpenFilesIn", sections::open_files_in);
         registry.component(MODULE, "DictationSettings", sections::dictation_settings);
@@ -164,6 +187,10 @@ pub(super) fn rows_of(
     cx: &mut App,
 ) -> Option<Box<dyn SettingRows>> {
     let props = node.props()?;
+    #[cfg(feature = "wip-setup-b")]
+    if let Some(rows) = super::tracker_binding::rows_of(node, &props, window, cx) {
+        return Some(rows);
+    }
     let is = |export: &str| node.is(MODULE, export);
     Some(if is("SettingSwitch") {
         Box::new(setting_switch(&props))
@@ -179,6 +206,8 @@ pub(super) fn rows_of(
         Box::new(usage_data(&props, window, cx))
     } else if is("CrashReports") {
         Box::new(crash_reports(&props, window, cx))
+    } else if is("AgentsAtOnce") {
+        Box::new(agents_at_once(&props, window, cx))
     } else {
         return None;
     })
@@ -431,5 +460,106 @@ fn notifications(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
             SettingsNav::new((id, "nav"), side),
             body,
         ))
+        .into_any_element()
+}
+
+fn agents_at_once(props: &Props, window: &mut Window, cx: &mut App) -> AgentsAtOnce {
+    let mut given = props.de::<AgentsAtOnceProps>();
+    // The story keeps the person's own number, and shows the default's where there is none.
+    let (count, set) = kept(props, "count", "onChange", given.count, window, cx);
+    given.count = count;
+    let default = given.machine.count;
+    let mut at_once = AgentsAtOnce::new(props.id(), given);
+    if let Some(heard) = props.handler("onChange") {
+        at_once = at_once.on_change(move |next, _, cx| {
+            set(next.unwrap_or(default), cx);
+            heard.call(next)
+        });
+    }
+    at_once
+}
+
+/// `General` (Preferences.stories.tsx): the sections as a consumer keeps them, each change showing at once: keeping
+/// awake and how many agents work at once in one list, and under it, a section of its own, the editor files open in.
+/// Its two parts are blocks one under the other, as a fragment's are in the story's root.
+fn general(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    use althar_kit_setup::{AgentsAtOnceProps, AtOnceMachine, EditorOption, OpenFilesIn};
+
+    let id = props.id();
+    let state = window.use_keyed_state((id.clone(), "general"), cx, |_, _| {
+        (true, false, SharedString::from("cursor"), 4_u32)
+    });
+    let (awake, battery, editor, count) = state.read(cx).clone();
+    let (on_awake, on_battery, on_editor, on_count) =
+        (state.clone(), state.clone(), state.clone(), state);
+    let editors = [
+        ("cursor", "Cursor"),
+        ("vscode", "VS Code"),
+        ("zed", "Zed"),
+        ("xcode", "Xcode"),
+        ("finder", "Finder"),
+    ]
+    .into_iter()
+    .map(|(value, label)| EditorOption {
+        value: value.into(),
+        label: label.into(),
+        picture: None,
+    })
+    .collect();
+    let machine = AtOnceMachine {
+        count: 4,
+        memory: 16.,
+        cores: 10.,
+    };
+    // An element of the kit's CSS, so the section knows the list stands before it (`.group:not(:first-child)`).
+    althar_kit::css::El::new()
+        .element(
+            SettingList::new()
+                .rows(
+                    KeepAwake::new((id.clone(), "awake"), awake, battery)
+                        .on_change(move |on, _, cx| {
+                            on_awake.update(cx, |kept, cx| {
+                                kept.0 = on;
+                                cx.notify();
+                            })
+                        })
+                        .on_battery_change(move |on, _, cx| {
+                            on_battery.update(cx, |kept, cx| {
+                                kept.1 = on;
+                                cx.notify();
+                            })
+                        }),
+                )
+                .rows(
+                    AgentsAtOnce::new(
+                        (id.clone(), "at-once"),
+                        AgentsAtOnceProps {
+                            count,
+                            own: None,
+                            machine,
+                            most: 16,
+                            fewer: None,
+                            compact: false,
+                            disabled: false,
+                        },
+                    )
+                    .on_change(move |next, _, cx| {
+                        on_count.update(cx, |kept, cx| {
+                            kept.3 = next.unwrap_or(machine.count);
+                            cx.notify();
+                        })
+                    }),
+                ),
+        )
+        .element(
+            OpenFilesIn::new((id, "editors"), editors, Some(editor)).on_change(
+                move |editor, _, cx| {
+                    on_editor.update(cx, |kept, cx| {
+                        kept.2 = editor;
+                        cx.notify();
+                    })
+                },
+            ),
+        )
         .into_any_element()
 }

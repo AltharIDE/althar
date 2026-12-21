@@ -2,7 +2,7 @@
 //! and the stories' own `Held`, which keeps what is kept and what is being written as a consumer does.
 
 use althar_kit_setup::{InSettingsPage, Instructions, InstructionsShown};
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div, prelude::*};
+use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window, div};
 
 use crate::tree::{Props, Registry};
 
