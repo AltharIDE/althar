@@ -2,7 +2,6 @@
 //! size, each from its smaller copy; each opens full size when the host has a lightbox, with the others a key away. A
 //! long set shows its first few and the rest on request. With none, nothing shows.
 //!
-//! Each picture's Download (`SavePicture`) is left out: `althar-kit-reads` doesn't give it as a part of its own yet.
 //! `aria-controls` on Show all isn't carried either.
 
 use std::rc::Rc;
@@ -14,6 +13,7 @@ use althar_kit::{
 };
 use althar_kit_reads::{
     lightbox::ImageView,
+    save_picture::SavePicture,
     shell::{ImageRef, ImageStatus, thread_shell},
 };
 use althar_words::words;
@@ -148,15 +148,22 @@ impl IntoEl for Shots {
                         .observed(),
                 ),
             };
-            list = list.child(
-                El::new()
-                    .tag("li")
-                    .on(div()
-                        .id((id.clone(), SharedString::from(format!("li-{}", shot.id))))
-                        .role(Role::ListItem))
-                    .observed()
-                    .child(card),
-            );
+            let save = SavePicture::new(
+                (id.clone(), SharedString::from(format!("save-{}", shot.id))),
+                shot.image.clone(),
+            )
+            .into_el(window, cx);
+            let item = El::new()
+                .tag("li")
+                .on(div()
+                    .id((id.clone(), SharedString::from(format!("li-{}", shot.id))))
+                    .role(Role::ListItem))
+                .observed()
+                .child(card);
+            list = list.child(match save {
+                Some(save) => item.child(save),
+                None => item,
+            });
         }
         let mut wrap = el(&STYLES, "wrap").child(list);
         if long {

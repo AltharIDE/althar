@@ -23,11 +23,11 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         .list("list")
         .into_iter()
         .map(|agent| SubAgent {
-            id: agent.text("id").into(),
-            label: agent.text("label").into(),
+            id: agent.text("id"),
+            label: agent.text("label"),
             model: agent.get::<ModelInfo>("model"),
             state: agent.get::<ToolState>("state").unwrap_or(ToolState::Done),
-            meta: agent.text("meta").into(),
+            meta: agent.text("meta"),
             calls: held(agent.nodes("calls"), window, cx),
         })
         .collect();

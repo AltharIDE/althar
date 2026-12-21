@@ -37,7 +37,7 @@ pub fn shots_of(props: &Props, key: &str) -> Vec<Shot> {
                 }));
             }
             Shot {
-                id: given.text("id").into(),
+                id: given.text("id"),
                 image,
             }
         })

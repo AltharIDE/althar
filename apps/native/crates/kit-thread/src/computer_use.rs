@@ -3,8 +3,7 @@
 //! a quiet card in a run's language: its dot, what it is doing now, Take over and Stop beside it, and the last picture
 //! it took, which opens full size. Once it ends, the card stays, saying why.
 //!
-//! Not ported: `SavePicture`, the download in the picture's corner (`.save`), which isn't a part of `althar-kit-reads`
-//! yet; and the ask's `aria-describedby` (the scope's words), which `AskCard` has no way to carry.
+//! Not ported: the ask's `aria-describedby` (the scope's words), which `AskCard` has no way to carry.
 
 use std::rc::Rc;
 
@@ -22,6 +21,7 @@ use althar_kit::{
 };
 use althar_kit_reads::{
     lightbox::ImageView,
+    save_picture::SavePicture,
     shell::{ImageRef, thread_shell},
 };
 use althar_words::{Part, words};
@@ -290,8 +290,8 @@ fn session(
     activity: SharedString,
     latest: Option<ComputerLatest>,
     busy: bool,
-    _: &mut Window,
-    _: &mut App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> El {
     let t = words().kit.thread.computer_use;
     let id = this.id.clone();
@@ -360,7 +360,7 @@ fn session(
     }
     let mut card = el(&STYLES, if ended { "card ended" } else { "card" }).child(head);
     if let Some(latest) = latest {
-        card = card.child(figure(&id, latest));
+        card = card.child(figure(&id, latest, window, cx));
     }
     let mut root = root.child(card);
     if let Some(error) = this.error.clone() {
@@ -370,11 +370,12 @@ fn session(
 }
 
 /// Its last picture, in a recess under the card's row; it opens full size where the shell opens images.
-fn figure(id: &ElementId, latest: ComputerLatest) -> El {
+fn figure(id: &ElementId, latest: ComputerLatest, window: &mut Window, cx: &mut App) -> El {
     let t = words().kit.thread.computer_use;
     let image = pictured(&latest);
     let caption = SharedString::from(t.latest(&latest.of));
     let picture_id: ElementId = (id.clone(), "picture").into();
+    let save = SavePicture::new((id.clone(), "save"), image.clone()).into_el(window, cx);
     // The web's `<figure>` is no node of its tree: it names nothing the caption doesn't.
     let figure = el(&STYLES, "latest").tag("figure");
     let figure = match thread_shell().open_image.clone() {
@@ -403,6 +404,10 @@ fn figure(id: &ElementId, latest: ComputerLatest) -> El {
                 .tag("span")
                 .child(ImageView::new(image).class(&STYLES, "shot").el()),
         ),
+    };
+    let figure = match save {
+        Some(save) => figure.child(save.class(&STYLES, "save")),
+        None => figure,
     };
     figure.child(el(&STYLES, "caption").tag("figcaption").text(caption))
 }
