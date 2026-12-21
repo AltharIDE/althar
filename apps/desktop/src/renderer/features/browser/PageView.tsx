@@ -418,6 +418,8 @@ export function PageView({ owner, kind, draft, where, onDock }: PageViewProps) {
         ) : state?.line != null ? (
           // Where none of the conversation's runs answered at it, its lead may have served it, and is asked to again.
           <LineOf line={state.line} owner={owner} {...(askLead === undefined || run !== null ? {} : { askLead })} />
+        ) : state?.loading === true && state.previewFiles !== undefined && state.previewFiles >= 10 ? (
+          <PageLine icon="reload">{text.previewLoading(state.previewFiles)}</PageLine>
         ) : state?.working === true ? (
           <PageLine icon="agents">{kind === 'task' ? text.atWorkTask : text.atWorkProject}</PageLine>
         ) : null
@@ -518,6 +520,12 @@ function LineOf({ line, owner, askLead }: { line: Line; owner: string; askLead?:
         </PageLine>
       )
     }
+    case 'preview':
+      return (
+        <PageLine icon="offline" action={{ label: text.reload, onAction: () => void browser.move(owner, 'reload') }} onDismiss={dismiss}>
+          {text.previewFailed}
+        </PageLine>
+      )
     case 'gone':
       return (
         <PageLine icon="stop" action={{ label: text.reload, onAction: () => void browser.move(owner, 'reload') }}>
