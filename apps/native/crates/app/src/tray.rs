@@ -186,7 +186,12 @@ mod platform {
     pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
         // Inside Flatpak's sandbox a well-known name can't be owned (ksni's note, as Chromium found).
         let sandboxed = std::path::Path::new("/.flatpak-info").exists();
-        match (Item { shown, heard }).disable_dbus_name(sandboxed).spawn() {
+        // Whether a tray shows it was asked already (`find_tray`): the mark goes there however the watcher stands now,
+        // and comes back to one that restarts.
+        let item = Item { shown, heard }
+            .disable_dbus_name(sandboxed)
+            .assume_sni_available(true);
+        match item.spawn() {
             Ok(handle) => Some(Box::new(Sni(handle))),
             Err(error) => {
                 eprintln!("Althar's mark couldn't go in the tray: {error}");

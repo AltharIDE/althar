@@ -147,7 +147,9 @@ fn main() {
         .expect("a thread for the runtime's events");
 
     let window_folder = places.window.clone();
-    let application = gpui_kit::application();
+    // Closing the last window does what the shell decides (`Shell::closed`: the tray, keeping on, or quitting once the
+    // runtime has stopped), never GPUI's own quitting off a Mac.
+    let application = gpui_kit::application().with_quit_mode(gpui_kit::QuitMode::Explicit);
     let (opened_url, opened_urls) = async_channel::unbounded::<String>();
     application.on_open_urls(move |urls| {
         for url in urls {
@@ -286,6 +288,10 @@ impl MenuDoes for Act {
     fn bring_forward(&self, cx: &mut App) {
         self.0.forward(cx);
     }
+    fn in_front(&self, cx: &App) -> Option<AnyWindowHandle> {
+        cx.active_window()
+            .or_else(|| self.0.window.borrow().as_ref().map(|(window, _)| *window))
+    }
 }
 
 impl EdgeDoes for Act {
@@ -341,7 +347,11 @@ impl Shell {
         });
         let shell = self.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
-            if let Ok((window, frame)) = opening.await {
+            let opened = opening.await;
+            if let Err(error) = &opened {
+                eprintln!("Althar's window didn't open: {error}");
+            }
+            if let Ok((window, frame)) = opened {
                 let view = cx.update(|cx| frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
                 // Links held until there was a window go to it now.

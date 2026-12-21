@@ -46,6 +46,9 @@ pub trait MenuDoes: 'static {
     fn check_for_updates(&self, cx: &mut App);
     /// Brings Althar's window forward, opened where none is.
     fn bring_forward(&self, cx: &mut App);
+    /// The window an item acts on: the one in front, else Althar's own (a desktop with no window manager, as a test's
+    /// display, makes none active).
+    fn in_front(&self, cx: &App) -> Option<gpui_kit::AnyWindowHandle>;
 }
 
 /// The item's action, by what it does; none for the edit roles, which are the text field's.
@@ -140,17 +143,23 @@ pub fn install(updates: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
     cx.on_action(move |_: &CheckForUpdates, cx| on.check_for_updates(cx));
     let on = does.clone();
     cx.on_action(move |_: &Workspaces, cx| on.bring_forward(cx));
-    let on = does;
+    let on = does.clone();
     cx.on_action(move |_: &Report, cx| on.bring_forward(cx));
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &About, _| {});
     cx.on_action(|_: &BringAllToFront, cx| cx.activate(true));
-    cx.on_action(|_: &CloseWindow, cx| in_front(cx, |window| window.remove_window()));
-    cx.on_action(|_: &ToggleFullScreen, cx| in_front(cx, |window| window.toggle_fullscreen()));
-    cx.on_action(|_: &Minimize, cx| in_front(cx, |window| window.minimize_window()));
-    cx.on_action(|_: &ZoomWindow, cx| in_front(cx, |window| window.zoom_window()));
+    let on = does.clone();
+    cx.on_action(move |_: &CloseWindow, cx| in_front(&*on, cx, |window| window.remove_window()));
+    let on = does.clone();
+    cx.on_action(move |_: &ToggleFullScreen, cx| {
+        in_front(&*on, cx, |window| window.toggle_fullscreen())
+    });
+    let on = does.clone();
+    cx.on_action(move |_: &Minimize, cx| in_front(&*on, cx, |window| window.minimize_window()));
+    let on = does;
+    cx.on_action(move |_: &ZoomWindow, cx| in_front(&*on, cx, |window| window.zoom_window()));
     // Nothing yet: see the module's doc.
     cx.on_action(|_: &ResetZoom, _| {});
     cx.on_action(|_: &ZoomIn, _| {});
@@ -160,8 +169,8 @@ pub fn install(updates: bool, does: std::rc::Rc<dyn MenuDoes>, cx: &mut App) {
 }
 
 /// Does `what` to the window in front, where one of Althar's is.
-fn in_front(cx: &mut App, what: impl FnOnce(&mut gpui_kit::Window)) {
-    if let Some(window) = cx.active_window() {
+fn in_front(does: &dyn MenuDoes, cx: &mut App, what: impl FnOnce(&mut gpui_kit::Window)) {
+    if let Some(window) = does.in_front(cx) {
         let _ = window.update(cx, |_, window, _| what(window));
     }
 }
