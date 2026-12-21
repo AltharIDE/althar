@@ -1085,4 +1085,13 @@ mod tests {
             "Kbd's before EdgeSheet's, which uses it"
         );
     }
+
+    /// `primitives/Code`'s chip keeps its padding and corners on every line it takes.
+    #[test]
+    fn reads_box_decoration_break() {
+        static CODE: Module = Module::new("primitives/Code/Code.module.css");
+        let media = light();
+        let code = style_of(node("code", &CODE, &["code"]), &media);
+        assert_eq!(code.decoration_clone, Some(true));
+    }
 }
