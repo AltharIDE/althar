@@ -455,7 +455,8 @@ impl RenderOnce for HoverCard {
             }
         }
 
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        let timed = kept.read(cx).timed;
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
         let instant = !card_kept.read(cx).delayed && shown;
         let (scale, opacity) = match instant {
             true => (1., 1.),

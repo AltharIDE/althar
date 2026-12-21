@@ -453,7 +453,8 @@ impl RenderOnce for Select {
                     })
             });
 
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        let timed = kept.read(cx).timed;
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
         let content = pop.shown.then(|| {
             let anchored = anchor.get();
             let available = placed.get().map(|placed| placed.available);

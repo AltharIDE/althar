@@ -415,7 +415,8 @@ impl RenderOnce for Menu {
             Change::Same => {}
         }
 
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        let timed = kept.read(cx).timed;
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
