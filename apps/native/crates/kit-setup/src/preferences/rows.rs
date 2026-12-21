@@ -629,3 +629,25 @@ impl SettingSwitch {
         self.row.into_el(page, window, cx)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::IntoElement;
+
+    use super::SettingSwitch;
+    use crate::harness::{app, open};
+
+    // "a row that depends on the one above sits indented under it" (`PreferencesEdges.test.tsx`).
+    #[test]
+    fn a_row_that_depends_on_the_one_above_sits_indented_under_it() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SettingSwitch::new("battery", "On battery too", false, |_, _, _| {})
+                .indent(true)
+                .into_any_element()
+        });
+        let dom = cx.update(|window, _| althar_kit::observe::dom(window));
+        let row = dom.first().expect("the row");
+        assert!(row.classes.iter().any(|class| class == "indent"));
+    }
+}

@@ -701,3 +701,237 @@ fn rename_form(
         });
     Provide::new(Rc::new(Form::new(submit)), form).into_any_element()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement, Role, VisualTestContext};
+    use serde_json::json;
+
+    use super::{AccountEntry, AccountState, Accounts, Removed};
+    use crate::harness::{app, click, frame, keys, nodes, open};
+
+    /// `ACCOUNTS`, as the stories' fixture has them.
+    fn accounts() -> Vec<AccountEntry> {
+        serde_json::from_value(json!([
+            {
+                "id": "acc_usual", "name": "Personal", "place": { "kind": "usual" },
+                "state": { "kind": "ready", "paid": "plan" }, "who": "you@kestrel.dev", "plan": "ChatGPT Pro",
+            },
+            {
+                "id": "acc_work", "name": "Northwind", "place": { "kind": "own" },
+                "state": { "kind": "ready", "paid": "plan" }, "who": "dana@northwind.io", "plan": "ChatGPT Team",
+            },
+            {
+                "id": "acc_client", "name": "Client",
+                "place": { "kind": "adopted", "folder": "~/.codex-client", "from": "codex-profiles" },
+                "state": { "kind": "out", "back": "14:00" },
+            },
+            { "id": "acc_side", "name": "side", "place": { "kind": "own" }, "state": { "kind": "signedOut" } },
+            {
+                "id": "acc_key", "name": "API key", "place": { "kind": "own" },
+                "state": { "kind": "ready", "paid": "key" }, "who": "OpenAI key ····4f2a",
+            },
+        ]))
+        .expect("the accounts read")
+    }
+
+    fn find(nodes: &[Node], role: Role, name: &str) -> Option<Node> {
+        nodes
+            .iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+            .cloned()
+    }
+
+    fn named(cx: &mut VisualTestContext, role: Role, name: &str) -> Node {
+        find(&nodes(cx), role, name).unwrap_or_else(|| panic!("no {role:?} named {name}"))
+    }
+
+    fn count(cx: &mut VisualTestContext, role: Role, name: &str) -> usize {
+        nodes(cx)
+            .iter()
+            .filter(|node| node.node.role() == role && node.node.label() == Some(name))
+            .count()
+    }
+
+    /// What each line of the list says, its words joined.
+    fn items(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            let lines = althar_kit::observe::painted_text(window);
+            althar_kit::observe::nodes(window)
+                .iter()
+                .filter(|node| node.node.role() == Role::ListItem)
+                .map(|node| {
+                    lines[node.lines.clone()]
+                        .iter()
+                        .map(|line| line.text.to_string())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect()
+        })
+    }
+
+    type Heard = Rc<RefCell<Vec<String>>>;
+
+    // "is signed out, signed in again or removed from its menu, each saying what becomes of the agent’s own"
+    // (`AccountsUsualSignOut.test.tsx`).
+    #[test]
+    fn the_usual_folders_account_is_signed_out_signed_in_again_or_removed_from_its_menu() {
+        let heard = Heard::default();
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            Accounts::new("accounts", "Codex", accounts())
+                .on_sign_in(|_, _, _| {})
+                .on_remove(|_, _, _| {})
+                .on_sign_out(move |id, _, _| said.borrow_mut().push(id.to_string()))
+                .into_any_element()
+        });
+        let more = named(cx, Role::Button, "More for Personal").bounds.center();
+        click(more, cx);
+        assert_eq!(
+            named(cx, Role::MenuItem, "Sign in again")
+                .node
+                .description(),
+            Some("Codex's own command switches too")
+        );
+        assert_eq!(
+            named(cx, Role::MenuItem, "Remove").node.description(),
+            Some("Codex's own sign-in stays")
+        );
+        let sign_out = named(cx, Role::MenuItem, "Sign out");
+        assert_eq!(
+            sign_out.node.description(),
+            Some("Signs out Codex's own command too")
+        );
+        click(sign_out.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), ["acc_usual"]);
+    }
+
+    // "leaves any other account to be removed, as before".
+    #[test]
+    fn leaves_any_other_account_to_be_removed_as_before() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Accounts::new("accounts", "Codex", accounts())
+                .on_sign_in(|_, _, _| {})
+                .on_remove(|_, _, _| {})
+                .on_sign_out(|_, _, _| {})
+                .into_any_element()
+        });
+        let more = named(cx, Role::Button, "More for Northwind")
+            .bounds
+            .center();
+        click(more, cx);
+        named(cx, Role::MenuItem, "Remove");
+        assert_eq!(count(cx, Role::MenuItem, "Sign out"), 0);
+        assert_eq!(
+            named(cx, Role::MenuItem, "Sign in again")
+                .node
+                .description(),
+            None
+        );
+    }
+
+    // "offers no sign-out where the agent has no command that signs out, nor once it is signed out".
+    #[test]
+    fn offers_no_sign_out_where_the_agent_has_no_command_that_signs_out_nor_once_it_is_signed_out()
+    {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Accounts::new("accounts", "Codex", accounts())
+                .on_sign_in(|_, _, _| {})
+                .on_remove(|_, _, _| {})
+                .into_any_element()
+        });
+        let more = named(cx, Role::Button, "More for Personal").bounds.center();
+        click(more, cx);
+        named(cx, Role::MenuItem, "Sign in again");
+        assert_eq!(count(cx, Role::MenuItem, "Sign out"), 0);
+        keys("escape", cx);
+
+        let signed_out = || {
+            let mut accounts = accounts();
+            accounts[0].state = AccountState::SignedOut;
+            accounts
+        };
+        // Signed out, its line signs it in, and its menu only removes it.
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, move |_, _| {
+            Accounts::new("accounts", "Codex", signed_out())
+                .on_sign_in(|_, _, _| {})
+                .on_sign_out(|_, _, _| {})
+                .into_any_element()
+        });
+        assert_eq!(count(cx, Role::Button, "Sign in"), 2);
+        assert_eq!(count(cx, Role::Button, "More for Personal"), 0);
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, move |_, _| {
+            Accounts::new("accounts", "Codex", signed_out())
+                .on_sign_in(|_, _, _| {})
+                .on_remove(|_, _, _| {})
+                .on_sign_out(|_, _, _| {})
+                .into_any_element()
+        });
+        let more = named(cx, Role::Button, "More for Personal").bounds.center();
+        click(more, cx);
+        named(cx, Role::MenuItem, "Remove");
+        assert_eq!(count(cx, Role::MenuItem, "Sign out"), 0);
+    }
+
+    // "stands in its place a moment, with Undo, and keeps the list over the empty state while it is the last".
+    #[test]
+    fn an_account_just_removed_stands_in_its_place_a_moment_with_undo() {
+        let undone = Rc::new(RefCell::new(0));
+        let rest = || {
+            let mut accounts = accounts();
+            accounts.retain(|account| account.id != "acc_work");
+            accounts
+        };
+        let shown = |agent: &'static str,
+                     accounts: Vec<AccountEntry>,
+                     removed: Option<(&'static str, usize)>| {
+            let undone = undone.clone();
+            move |_: &mut gpui_kit::Window, _: &mut gpui_kit::App| {
+                let list = Accounts::new("accounts", agent, accounts.clone());
+                match removed {
+                    None => list,
+                    Some((name, at)) => {
+                        let undone = undone.clone();
+                        list.removed(Removed {
+                            name: name.into(),
+                            at,
+                            on_undo: Rc::new(move |_, _| *undone.borrow_mut() += 1),
+                        })
+                    }
+                }
+                .into_any_element()
+            }
+        };
+        let mut app = app();
+        let cx = open(&mut app, shown("Codex", rest(), Some(("Northwind", 1))));
+        assert!(items(cx)[1].contains("Removed Northwind"));
+        let undo = named(cx, Role::Button, "Undo").bounds.center();
+        click(undo, cx);
+        assert_eq!(*undone.borrow(), 1);
+        // Where it stood past the end of a shorter list, it goes last.
+        let mut app = crate::harness::app();
+        let first = rest().into_iter().take(1).collect();
+        let cx = open(&mut app, shown("Codex", first, Some(("Northwind", 5))));
+        assert!(items(cx).last().unwrap().contains("Removed Northwind"));
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, shown("OpenCode", vec![], Some(("main", 0))));
+        let said = items(cx).join("\n");
+        assert!(said.contains("Removed main"));
+        assert!(!said.contains("No accounts yet"));
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, shown("OpenCode", vec![], None));
+        assert!(items(cx).join("\n").contains("No accounts yet"));
+    }
+}

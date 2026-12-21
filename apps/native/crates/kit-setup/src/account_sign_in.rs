@@ -1025,3 +1025,130 @@ mod naming {
         assert_eq!(name_width(&"a".repeat(40)), 220.);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use althar_kit::{foundations::vocabulary::SignInWay, observe::Node};
+    use gpui_kit::{IntoElement, Role, VisualTestContext};
+    use serde_json::json;
+
+    use super::{AccountSignIn, AccountSignInProps};
+    use crate::harness::{app, click, frame, nodes, open};
+
+    /// An account signing in, second in the order, at `step` by `ways`.
+    fn props(step: serde_json::Value, ways: serde_json::Value) -> AccountSignInProps {
+        serde_json::from_value(
+            json!({ "agent": "Claude Code", "position": 2, "step": step, "ways": ways }),
+        )
+        .expect("the sheet's props read")
+    }
+
+    fn named(cx: &mut VisualTestContext, role: Role, name: &str) -> Option<Node> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+    }
+
+    /// The words the last frame painted, one line each.
+    fn painted(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        })
+    }
+
+    // "offers its other ways alone, with no first button and no “or”" (`AccountSignInWays.test.tsx`).
+    #[test]
+    fn offers_its_other_ways_alone_with_no_first_button_and_no_or() {
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        let said = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            AccountSignIn::new(
+                "sign-in",
+                props(
+                    json!({ "kind": "choose" }),
+                    json!({ "key": "Anthropic API key", "console": "Anthropic Console" }),
+                ),
+            )
+            .on_way(move |way, _, _| said.borrow_mut().push(way))
+            .on_done(|_, _, _| {})
+            .on_cancel(|_, _| {})
+            .into_any_element()
+        });
+        assert!(nodes(cx).iter().all(|node| {
+            node.node.role() != Role::Button
+                || !node.node.label().is_some_and(|name| {
+                    name.contains("Continue with") || name.contains("Sign in from a terminal")
+                })
+        }));
+        assert!(painted(cx).iter().all(|line| line.trim() != "or"));
+        let key = named(cx, Role::Button, "Anthropic API key").expect("the key's way");
+        click(key.bounds.center(), cx);
+        assert_eq!(*heard.borrow(), [SignInWay::Key]);
+    }
+
+    // "offers only another folder where no account switcher left one to add".
+    #[test]
+    fn offers_only_another_folder_where_no_account_switcher_left_one_to_add() {
+        let chosen = Rc::new(RefCell::new(0));
+        let mut app = app();
+        let said = chosen.clone();
+        let cx = open(&mut app, move |_, _| {
+            let said = said.clone();
+            AccountSignIn::new(
+                "sign-in",
+                props(json!({ "kind": "folders" }), json!({ "choose": true })),
+            )
+            .on_choose_folder(move |_, _| *said.borrow_mut() += 1)
+            .into_any_element()
+        });
+        assert!(nodes(cx).iter().all(|node| node.node.role() != Role::List));
+        let another = named(cx, Role::Button, "Another folder…").expect("another folder");
+        click(another.bounds.center(), cx);
+        assert_eq!(*chosen.borrow(), 1);
+    }
+
+    // "starts again from the name it comes with when it is signed in again after it stopped".
+    #[test]
+    fn starts_again_from_the_name_it_comes_with_when_it_is_signed_in_again_after_it_stopped() {
+        let named_step = || json!({ "kind": "named", "name": "Work", "who": "you@kestrel.dev" });
+        let step = Rc::new(RefCell::new(named_step()));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let at = step.clone();
+        let cx = open(&mut app, move |_, _| {
+            AccountSignIn::new("sign-in", props(at.borrow().clone(), json!({})))
+                .on_done(|_, _, _| {})
+                .on_cancel(|_, _| {})
+                .into_any_element()
+        });
+        let field = |cx: &mut VisualTestContext| named(cx, Role::TextInput, "Name this account");
+        click(field(cx).expect("the name's field").bounds.center(), cx);
+        cx.simulate_input("ed");
+        frame(cx);
+        assert_ne!(field(cx).unwrap().node.value(), Some("Work"));
+        let again = |next: serde_json::Value, cx: &mut VisualTestContext| {
+            *step.borrow_mut() = next;
+            cx.update(|window, _| window.refresh());
+            frame(cx);
+        };
+        again(
+            json!({ "kind": "failed", "said": "The sign-in page closed." }),
+            cx,
+        );
+        assert!(field(cx).is_none());
+        again(named_step(), cx);
+        assert_eq!(
+            field(cx).expect("the name's field").node.value(),
+            Some("Work")
+        );
+    }
+}
