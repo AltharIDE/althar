@@ -71,17 +71,28 @@ wrap_app! {
 
 fn main() {
     let args = cef::args::Args::new();
+    // On macOS CEF is a framework loaded by path, before any CEF call: the one the download unpacked
+    // (`<data>/web/cef-…/Chromium Embedded Framework.framework`), in this process and each subprocess, which inherit
+    // `ALTHAR_CEF_DIR`. Written for macOS, not built here: the subprocesses must also be helper app bundles inside
+    // Althar's own (`Althar Web Helper.app`, `… (Renderer).app`, `… (GPU).app`, `… (Plugin).app`), each this program,
+    // signed with the app, as CEF requires on macOS.
     #[cfg(target_os = "macos")]
-    let _loader = {
-        // On macOS CEF is a framework loaded by path: the one the download unpacked.
+    {
+        use std::os::unix::ffi::OsStrExt;
         let framework = std::env::var_os("ALTHAR_CEF_DIR")
             .map(PathBuf::from)
-            .unwrap_or_default();
-        let loader =
-            cef::library_loader::LibraryLoader::new(&framework.join("Contents/MacOS/x"), false);
-        assert!(loader.load(), "CEF's framework didn't load");
-        loader
-    };
+            .unwrap_or_default()
+            .join("Chromium Embedded Framework.framework/Chromium Embedded Framework");
+        let path = std::ffi::CString::new(framework.as_os_str().as_bytes()).unwrap_or_default();
+        // SAFETY: a NUL-terminated path, read by CEF's loader during the call.
+        if load_library(Some(unsafe { &*path.as_ptr() })) != 1 {
+            eprintln!(
+                "althar-web-helper: CEF's framework didn't load from {}",
+                framework.display()
+            );
+            std::process::exit(2);
+        }
+    }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
     let mut app = HelperApp::new();
     let code = execute_process(
@@ -115,6 +126,8 @@ fn main() {
         external_message_pump: 0,
         command_line_args_disabled: 0,
         browser_subprocess_path: path(&exe),
+        #[cfg(target_os = "macos")]
+        framework_dir_path: path(&cef_dir.join("Chromium Embedded Framework.framework")),
         root_cache_path: path(&cache),
         resources_dir_path: path(&cef_dir),
         locales_dir_path: path(&cef_dir.join("locales")),

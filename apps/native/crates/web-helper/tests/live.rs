@@ -668,6 +668,27 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         "at the phone's width: {}",
         shot["picture"]["width"]
     );
+    let mobile = call(json!({ "op": "evaluate", "script": "screen.width + ' ' + navigator.userAgent.includes('Mobile')" })).unwrap();
+    assert!(
+        mobile["text"].as_str().unwrap().ends_with(" true"),
+        "a phone's browser: {mobile}"
+    );
+    let width: u32 = mobile["text"]
+        .as_str()
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(width < 600, "at the phone's width: {width}");
+    let fit = call(json!({ "op": "viewport", "viewport": "fit" })).unwrap();
+    assert_eq!(fit["text"], "The page fits the view again.");
+    let desktop = call(json!({ "op": "evaluate", "script": "screen.width + ' ' + navigator.userAgent.includes('Mobile')" })).unwrap();
+    assert_eq!(
+        desktop["text"], "1280 false",
+        "the view's size and a desktop browser again"
+    );
     let state = call(json!({ "op": "state" })).unwrap();
     assert_eq!(state["text"], format!("Open at {url}, “Notes”."));
     // A dialog holds the page: the agent hears it in what is open, is told to answer it first, and answers it.

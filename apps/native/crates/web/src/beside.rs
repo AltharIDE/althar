@@ -4,6 +4,9 @@
 //! out: what the window's pages.ts did itself (what is open, going somewhere, back and forward, the viewport, the
 //! logs) here, and what reads or drives the page by the agent's driver ([`crate::agent`]).
 //!
+//! The viewport an agent chooses is emulated, as Electron's was: the page lays out at the device's size while the view
+//! keeps its own (scaled to fit it is not yet done: the page shows at 1x from the top left).
+//!
 //! A window shows an owner's page by watching it ([`Beside::watch`]): its frames and lines go to every watcher, and
 //! the newest frame to one that starts watching. The page is the agent's whether or not a window shows it, as in
 //! Electron, where a page kept running in the background beside a conversation not on show.
@@ -20,7 +23,7 @@ use serde_json::{Value, json};
 use crate::agent::{Agent, Answer};
 use crate::bridge::{LogKind as AskedLogs, PageCall, PageMoveWord, PageViewport, read_request};
 use crate::cookies::{Owner, OwnerKind, owner_of_str, partition_of};
-use crate::devices::{Viewport, device_of};
+use crate::devices::{Viewport, browser_agent, device_of, mobile_agent};
 use crate::drive::logs::{
     CAPACITY, LogKind, Logs, MOST_READ, Which, log_words, logs_of, read_logs,
 };
@@ -269,11 +272,7 @@ impl Beside {
                     PageViewport::Tablet => Viewport::Tablet,
                     PageViewport::Phone => Viewport::Phone,
                 };
-                let (width, height) = device_of(viewport)
-                    .map(|device| (device.width as u32, device.height as u32))
-                    .unwrap_or(UNSHOWN);
-                self.web.resize(page, width, height, 1.0);
-                Self::said(format!("The page is {width} by {height} now."))
+                self.emulate(page, device_of(viewport))
             }
             (PageCall::Logs { since, kind }, Some((_, _, logs))) => {
                 let which = match kind {
@@ -290,6 +289,76 @@ impl Beside {
                 Agent::new(&devtools, &self.overlay, self.mac).run(call)
             }
         }
+    }
+
+    /// Draws the page as a device draws it, as pages.ts's `emulate` does: its size, a mobile browser's touch and user
+    /// agent for a phone or a tablet, while the view beside the conversation keeps its own size; or as the view is
+    /// (`fit`), the emulation cleared.
+    fn emulate(
+        &self,
+        page: PageId,
+        device: Option<crate::devices::Device>,
+    ) -> Result<Answer, String> {
+        let devtools = self.web.devtools(page).ok_or("the page closed")?;
+        let within = Duration::from_secs(10);
+        let version = devtools.call("Browser.getVersion", json!({}), within)?;
+        let agent = browser_agent(version["userAgent"].as_str().unwrap_or(""));
+        let Some(device) = device else {
+            devtools.call("Emulation.clearDeviceMetricsOverride", json!({}), within)?;
+            devtools.call(
+                "Emulation.setTouchEmulationEnabled",
+                json!({ "enabled": false }),
+                within,
+            )?;
+            devtools.call(
+                "Emulation.setEmitTouchEventsForMouse",
+                json!({ "enabled": false }),
+                within,
+            )?;
+            devtools.call(
+                "Emulation.setUserAgentOverride",
+                json!({ "userAgent": agent }),
+                within,
+            )?;
+            return Self::said("The page fits the view again.".into());
+        };
+        devtools.call(
+            "Emulation.setDeviceMetricsOverride",
+            json!({
+                "width": device.width, "height": device.height, "deviceScaleFactor": 0, "mobile": device.mobile,
+                "screenWidth": device.width, "screenHeight": device.height,
+            }),
+            within,
+        )?;
+        devtools.call(
+            "Emulation.setTouchEmulationEnabled",
+            json!({ "enabled": device.mobile, "maxTouchPoints": if device.mobile { 5 } else { 0 } }),
+            within,
+        )?;
+        devtools.call(
+            "Emulation.setEmitTouchEventsForMouse",
+            json!({ "enabled": device.mobile, "configuration": "mobile" }),
+            within,
+        )?;
+        let chrome = version["product"]
+            .as_str()
+            .unwrap_or("")
+            .trim_start_matches("Chrome/")
+            .to_owned();
+        let user_agent = if device.mobile {
+            mobile_agent(&chrome, device)
+        } else {
+            agent
+        };
+        devtools.call(
+            "Emulation.setUserAgentOverride",
+            json!({ "userAgent": user_agent }),
+            within,
+        )?;
+        Self::said(format!(
+            "The page is {} by {} now.",
+            device.width, device.height
+        ))
     }
 
     /// Opens an owner's page, in its own profile, keeping what it says.
