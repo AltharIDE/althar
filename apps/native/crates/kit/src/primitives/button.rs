@@ -215,6 +215,12 @@ impl Button {
     /// with `on_submit`), as a `<button type="submit">` does. Outside a form it is a button like any other.
     pub fn submit(mut self, submit: bool) -> Button {
         self.submit = submit;
+        if submit {
+            // what a story forces on `button[type="submit"]`, which `new` couldn't yet say it is
+            self.forced = self
+                .forced
+                .or(forced::take(Kind::new("button").attr("type", "submit")));
+        }
         self
     }
 
