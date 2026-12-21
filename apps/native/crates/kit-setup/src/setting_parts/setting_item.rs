@@ -7,7 +7,7 @@ use althar_kit::{
     css::{El, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::Pressable,
 };
 use gpui_kit::{
@@ -281,7 +281,15 @@ impl RenderOnce for SettingItem {
                 }),
         );
         if let Some(aside) = self.aside {
-            parts.push(aside.into(el(&PARTS, "itemAside").tag("span")));
+            // Named as the web's motion names it, by its class: it fades while the item's actions show.
+            parts.push(
+                aside.into(
+                    el(&PARTS, "itemAside")
+                        .tag("span")
+                        .on(div().id((self.id.clone(), "aside")))
+                        .finish(|aside| aside.part("itemAside").into_any_element()),
+                ),
+            );
         }
         if opens {
             let chevron = match (folds, folds && opened) {
@@ -323,6 +331,7 @@ impl RenderOnce for SettingItem {
         }
         .children(parts);
 
+        let actions_id = self.id.clone();
         self.classes
             .into_iter()
             .fold(el(&PARTS, "item"), |item, (module, class)| {
@@ -346,7 +355,16 @@ impl RenderOnce for SettingItem {
                     el(&PARTS, "itemEnd")
                         .tag("span")
                         .when_some(self.actions, |end, actions| {
-                            end.child(el(&PARTS, "itemActions").tag("span").element(actions))
+                            // Named as the web's motion names it, by its class: it shows under the pointer.
+                            end.child(
+                                el(&PARTS, "itemActions")
+                                    .tag("span")
+                                    .on(div().id((actions_id, "actions")))
+                                    .finish(|actions| {
+                                        actions.part("itemActions").into_any_element()
+                                    })
+                                    .element(actions),
+                            )
                         })
                         .when_some(self.control, |end, control| end.element(control)),
                 )

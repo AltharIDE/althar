@@ -29,6 +29,9 @@ use crate::setting_parts::{SettingItem, SettingItems};
 
 static STYLES: Module = Module::new("setup/Storage/Storage.module.css");
 
+/// The line of `.path`'s `<input>`: Chromium's `line-height: normal` for the mono face at 11px.
+const PATH_LINE: f32 = 15.39;
+
 /// What measuring a place has come to.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
@@ -318,15 +321,27 @@ impl RenderOnce for Storage {
                 }
                 // The clipboard refused it: the path, to copy by hand.
                 if is_refused && !place.path.is_empty() {
-                    let asked = Rc::new(Cell::new(true));
-                    words_said = words_said.child(
-                        el(&STYLES, "path").styling(
-                            Field::new((item_id.clone(), "path"))
-                                .default_value(place.path.to_string())
-                                .aria_label(t.path_of(&title))
-                                .focus_when(asked),
-                        ),
-                    );
+                    // Focus goes to it once, as it comes: not again each time it is drawn.
+                    let asked = window
+                        .use_keyed_state((item_id.clone(), "path-asked"), cx, |_, _| {
+                            Rc::new(Cell::new(true))
+                        })
+                        .read(cx)
+                        .clone();
+                    words_said = words_said.child(el(&STYLES, "path").tag("input").styling({
+                        let mut field = Field::new((item_id.clone(), "path"))
+                            .default_value(place.path.to_string())
+                            .aria_label(t.path_of(&title))
+                            .read_only(true)
+                            .focus_when(asked);
+                        // The web's is a bare `<input readOnly>` under `.path`, not the kit's field: no frame but
+                        // the class's border, and as tall as its line, Chromium's for the mono face at the
+                        // class's 11px, with the class's padding and border.
+                        let style = field.style();
+                        style.size.height = Some(gpui_kit::px(PATH_LINE + 6. + 2.).into());
+                        style.box_shadow = Some(Vec::new());
+                        field
+                    }));
                 }
                 item = item.opened(true).open(words_said);
                 // What a place says under itself is no fold the person opened: it keeps no paper of its own.
