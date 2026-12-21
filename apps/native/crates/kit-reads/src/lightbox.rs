@@ -258,6 +258,13 @@ struct Kept {
     saving: Saving,
 }
 
+/// Something done, told nothing more.
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Told which one shows.
+type OnIndex = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+/// Told an image.
+type OnImage = Rc<dyn Fn(&ImageRef, &mut Window, &mut App)>;
+
 /// Images at full size, over everything. Mount it to open it.
 #[derive(IntoElement)]
 pub struct Lightbox {
@@ -265,9 +272,9 @@ pub struct Lightbox {
     images: Vec<ImageRef>,
     index: Option<usize>,
     default_index: usize,
-    on_index_change: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
-    on_close: Rc<dyn Fn(&mut Window, &mut App)>,
-    on_open: Option<Rc<dyn Fn(&ImageRef, &mut Window, &mut App)>>,
+    on_index_change: Option<OnIndex>,
+    on_close: Then,
+    on_open: Option<OnImage>,
     on_save: Option<SavePicture>,
     text: LightboxText,
 }
@@ -458,7 +465,7 @@ impl RenderOnce for Lightbox {
         let name: SharedString = image.label.clone().unwrap_or(image.name.clone());
 
         // Moves to another, as the parent drives it or as it keeps it.
-        let go: Rc<dyn Fn(usize, &mut Window, &mut App)> = {
+        let go: OnIndex = {
             let kept = kept.clone();
             let on_index_change = on_index_change.clone();
             Rc::new(move |to, window, cx| {
@@ -475,7 +482,7 @@ impl RenderOnce for Lightbox {
                 window.refresh();
             })
         };
-        let zoom: Rc<dyn Fn(&mut Window, &mut App)> = {
+        let zoom: Then = {
             let (kept, key) = (kept.clone(), key.clone());
             let can = known.is_some();
             Rc::new(move |window, cx| {
@@ -635,7 +642,7 @@ impl RenderOnce for Lightbox {
                         let kept = kept.clone();
                         cx.spawn(async move |cx| {
                             let done = task.await;
-                            let _ = kept.update(cx, |kept, cx| {
+                            kept.update(cx, |kept, cx| {
                                 kept.saving = match done {
                                     PictureSaved::Saved => Saving::Saved,
                                     PictureSaved::Cancelled => Saving::Idle,
@@ -684,7 +691,8 @@ impl RenderOnce for Lightbox {
             .element(
                 canvas(
                     move |bounds, window, cx| {
-                        let height = f32::from(bounds.size.height);
+                        // as `offsetHeight` gives it, in whole pixels
+                        let height = f32::from(bounds.size.height).round();
                         if told.read(cx).caption != Some(height) {
                             told.update(cx, |kept, _| kept.caption = Some(height));
                             window.refresh();
