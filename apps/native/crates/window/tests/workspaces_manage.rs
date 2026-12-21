@@ -50,6 +50,10 @@ impl WorkspacesHost for Host {
             .push((id.to_owned(), project_id.map(str::to_owned)));
     }
 
+    fn rename(&self, _id: &str, _name: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     fn forget(&self, _id: &str) -> BoxedLocal<Result<(), String>> {
         let refused = *self.refuse.borrow();
         Box::pin(async move {
@@ -127,6 +131,32 @@ fn says_when_a_workspace_was_last_opened_as_people_say_it() {
     assert_eq!(opened_ago(Some(NOW - 3 * 3_600_000), NOW), "3 hours ago");
     assert_eq!(opened_ago(Some(NOW - 30 * 3_600_000), NOW), "Yesterday");
     assert_eq!(opened_ago(Some(NOW - 6 * 86_400_000), NOW), "6 days ago");
+}
+
+#[test]
+fn renames_at_once_as_its_name_is_left_and_keeps_the_name_it_had_where_none_is_given() {
+    let (_, manage) = fixture();
+    let ledger = saved("2", "ledger");
+    manage.edit(Some(&ledger));
+    assert_eq!(manage.editing(), Some(ledger.id.clone()));
+    manage.type_name("  Ledger box ");
+    manage.keep_name();
+    assert_eq!(manage.editing(), None);
+    assert!(
+        manage
+            .rows()
+            .iter()
+            .any(|row| row.workspace.name == "Ledger box")
+    );
+    manage.edit(Some(&ledger));
+    manage.type_name("   ");
+    manage.keep_name();
+    assert!(
+        manage
+            .rows()
+            .iter()
+            .any(|row| row.workspace.name == "Ledger box")
+    );
 }
 
 #[test]

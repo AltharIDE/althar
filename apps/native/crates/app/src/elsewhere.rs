@@ -330,6 +330,14 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
         }
     }
 
+    fn rename(&self, id: &str, name: &str) -> Result<(), String> {
+        self.elsewhere.controller().rename(
+            self.owner,
+            &serde_json::json!(id),
+            &serde_json::json!(name),
+        )
+    }
+
     fn forget(&self, id: &str) -> BoxedLocal<Result<(), String>> {
         let connections = self.elsewhere.connections.clone();
         let (owner, id) = (self.owner, serde_json::json!(id));

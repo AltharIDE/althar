@@ -25,6 +25,8 @@ pub trait WorkspacesHost {
     fn here(&self) -> Option<WorkspaceState>;
     /// Opens a workspace (`local` or a saved one's id) in this window's place, on a project where one is given.
     fn open(&self, id: &str, project_id: Option<&str>);
+    /// Renames a saved workspace.
+    fn rename(&self, id: &str, name: &str) -> Result<(), String>;
     fn forget(&self, id: &str) -> BoxedLocal<Result<(), String>>;
     fn restore(&self, id: &str) -> BoxedLocal<Result<(), String>>;
 }
@@ -100,6 +102,10 @@ pub struct Forgotten {
 
 #[derive(Default)]
 struct State {
+    /// Names given a moment ago, shown at once while the app keeps them.
+    names: std::collections::HashMap<String, String>,
+    /// The workspace whose name is being changed, and what's typed so far.
+    editing: Option<(String, String)>,
     hidden: HashSet<String>,
     last: Option<Forgotten>,
     problem: Option<String>,
@@ -153,7 +159,10 @@ impl Manage {
             .unwrap_or_default()
             .into_iter()
             .filter(|workspace| !hidden.contains(&workspace.id))
-            .map(|workspace| {
+            .map(|mut workspace| {
+                if let Some(name) = self.state.borrow().names.get(&workspace.id) {
+                    workspace.name = name.clone();
+                }
                 let live = liveness_of(overview.as_ref(), &workspace);
                 let is_own = own == workspace.workspace_id;
                 let status = match live {
@@ -180,6 +189,48 @@ impl Manage {
                 }
             })
             .collect()
+    }
+
+    /// The workspace whose name is being changed.
+    pub fn editing(&self) -> Option<String> {
+        self.state
+            .borrow()
+            .editing
+            .as_ref()
+            .map(|(id, _)| id.clone())
+    }
+
+    /// Starts changing a workspace's name, from what it is; none stops, keeping it as it was.
+    pub fn edit(&self, workspace: Option<&RemoteWorkspace>) {
+        self.state.borrow_mut().editing =
+            workspace.map(|workspace| (workspace.id.clone(), workspace.name.clone()));
+    }
+
+    /// What's typed in the name being changed.
+    pub fn type_name(&self, typed: &str) {
+        if let Some((_, name)) = self.state.borrow_mut().editing.as_mut() {
+            *name = typed.to_owned();
+        }
+    }
+
+    /// Keeps the name typed: shown at once, put back where the app refuses it. An empty one keeps the name it had.
+    pub fn keep_name(&self) {
+        let Some((id, name)) = self.state.borrow_mut().editing.take() else {
+            return;
+        };
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.state
+            .borrow_mut()
+            .names
+            .insert(id.clone(), name.clone());
+        if let Err(why) = self.host.rename(&id, &name) {
+            let mut state = self.state.borrow_mut();
+            state.names.remove(&id);
+            state.problem = Some(why);
+        }
     }
 
     /// The workspace forgotten last, while Undo is offered.
