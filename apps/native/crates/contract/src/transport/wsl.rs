@@ -191,8 +191,10 @@ pub fn wsl_text(output: &[u8]) -> String {
         .count();
     let text = if zeros as f64 > head.len() as f64 / 4.0 {
         let units: Vec<u16> = output
-            .chunks_exact(2)
-            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         String::from_utf16_lossy(&units)
     } else {

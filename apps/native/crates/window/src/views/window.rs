@@ -707,7 +707,7 @@ impl WindowView {
         let id = workspace.to_owned();
         let standing = self.workspaces.standing(workspace);
         Some(match standing {
-            Some(Standing::Connected | Standing::Reconnecting)
+            Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
                 if self.lives.contains_key(workspace) =>
             {
                 return None;
@@ -723,7 +723,7 @@ impl WindowView {
                 Vec::new(),
             )
             .into_any_element(),
-            Some(Standing::Failed { reason }) => centred(
+            Some(Standing::Failed { reason } | Standing::Disconnected { reason }) => centred(
                 screens.open_failed.title.to_owned(),
                 vec![reason],
                 vec![
@@ -857,7 +857,20 @@ impl Render for WindowView {
         if let Some(opening) = self.opening(&workspace) {
             return root.child(opening);
         }
-        let reconnecting = self.workspaces.standing(&workspace) == Some(Standing::Reconnecting);
+        let standing = self.workspaces.standing(&workspace);
+        let reconnecting = standing == Some(Standing::Reconnecting);
+        // A workspace elsewhere that dropped: its screens stay as they were, saying why, with Reconnect.
+        let disconnected = match standing {
+            Some(Standing::Disconnected { reason }) => Some(reason),
+            _ => None,
+        };
+        let reconnect = disconnected.as_ref().map(|_| {
+            self.ask(
+                "reconnect",
+                words().app.connections.workspace_menu.reconnect,
+                Ask::TryAgain(workspace.clone()),
+            )
+        });
         let body = match self.shows {
             Shows::Outline => self.outline().into_any_element(),
             _ => self
@@ -880,6 +893,27 @@ impl Render for WindowView {
                         .text_size(style::text())
                         .text_color(colour(theme.t_2))
                         .child(words().app.connections.workspace_menu.reconnecting)
+                        .test_support(),
+                )
+            })
+            .when_some(disconnected.zip(reconnect), |root, (reason, reconnect)| {
+                root.child(
+                    div()
+                        .id("disconnected")
+                        .role(Role::Status)
+                        .flex()
+                        .items_center()
+                        .gap(px(GAP))
+                        .px(px(EDGE))
+                        .py(px(GAP / 2.))
+                        .bg(colour(theme.chrome))
+                        .text_size(style::text())
+                        .text_color(colour(theme.t_2))
+                        .child(format!(
+                            "{}: {reason}",
+                            words().app.connections.workspace_menu.disconnected
+                        ))
+                        .child(reconnect)
                         .test_support(),
                 )
             })
