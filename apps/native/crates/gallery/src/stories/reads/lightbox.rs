@@ -93,7 +93,10 @@ fn lightbox(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         }));
     }
     if let Some(open) = props.handler("onOpen") {
-        lightbox = lightbox.on_open(move |image, _, _| open.call((image.name.to_string(),)));
+        // The picture itself, as the web's `onOpen(image)` is given it: a play reads its name.
+        lightbox = lightbox.on_open(move |image, _, _| {
+            open.call((serde_json::json!({ "name": image.name.to_string() }),))
+        });
     }
     lightbox.into_any_element()
 }
