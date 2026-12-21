@@ -254,6 +254,7 @@ impl<'a> Props<'a> {
 
     /// A component given its `style`, as a React component spreads it on its root: the box of it (its width, its
     /// limits, how it grows), over the component's own (`<NeedList style={{ maxWidth: 760 }}>`).
+    #[cfg(any(feature = "board", feature = "home"))]
     pub fn placed<S: Styled>(&self, component: S) -> S {
         use super::css::ReadStyle as _;
         let Some(style) = self.raw("style") else {
