@@ -314,8 +314,10 @@ impl RenderOnce for StateView {
             Said::Span { tabbable } => {
                 let mut slot = Slotted::from(&opening);
                 slot.focus = tabbable.then(|| opening.focus.clone().tab_stop(true));
+                // `<span className={s.state} tabIndex={0}>` where there is more to say: a stop the keyboard reaches.
                 let span = el(&STYLES, "state")
                     .tag("span")
+                    .when(tabbable, |span| span.attr("tabindex", "0"))
                     .id(id.clone())
                     .on(div().id(id))
                     .finish(move |span| slot.apply(span).observe().into_any_element());
