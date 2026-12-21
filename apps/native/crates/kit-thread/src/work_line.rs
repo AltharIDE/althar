@@ -15,7 +15,7 @@ use althar_kit::{
     css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Disclosure, DisclosureTrigger, Fold, Model, ModelInfo, OpenWith, Pressable, Spinner,
         SpinnerSize,
@@ -189,6 +189,11 @@ impl IntoEl for WorkLine {
                             },
                         )
                         .tag("span")
+                        // Keyed by what it says, as the web's (`key={summary}`): a new one fades in. Named, as the
+                        // web's capture names what fades in.
+                        .id(SharedString::from(format!("summary-{summary}")))
+                        .on(div().id("summary"))
+                        .finish(|summary| summary.part("summary").into_any_element())
                         .text(summary),
                     );
                 }
@@ -218,8 +223,14 @@ impl IntoEl for WorkLine {
                     pressable.focus = Some(opening.focus);
                     pressable.expanded = opening.expanded;
                     let (root, pointer) = pressable.build(window, cx);
-                    line(el(&STYLES, "row").tag("button"))
-                        .id(row_id)
+                    // `aria-busy` is the element's attribute, as a play reads it; a screen reader gets no such
+                    // state of the web's button.
+                    let row = line(el(&STYLES, "row").tag("button"));
+                    let row = match live {
+                        true => row.attr("aria-busy", "true"),
+                        false => row,
+                    };
+                    row.id(row_id)
                         .pointer(pointer)
                         .on(root)
                         // A button is as wide as what it holds, where a block would fill its line.
