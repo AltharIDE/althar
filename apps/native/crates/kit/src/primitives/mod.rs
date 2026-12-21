@@ -46,7 +46,7 @@ mod path;
 mod popover;
 mod pressable;
 mod problem;
-mod provide;
+pub mod provide;
 mod resize_handle;
 mod retheme;
 mod reveal;

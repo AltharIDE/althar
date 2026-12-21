@@ -16,6 +16,9 @@
 mod commanding;
 pub mod history;
 pub mod quote;
+#[cfg(test)]
+#[path = "tests.rs"]
+mod web_tests;
 
 use std::rc::Rc;
 
@@ -23,6 +26,7 @@ use crate::commands::{CommandPanel, CommandState, ComposerCommand, PickSource};
 use althar_kit::{
     ActiveTheme as _,
     aria::{Aria, AriaExt as _},
+    control::focus_handle,
     css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{
@@ -30,6 +34,7 @@ use althar_kit::{
         keys::{keys, mod_key},
     },
     observe::Observe as _,
+    primitives::provide::Provide,
     primitives::{
         Align, IconButton, IconButtonSize, IconButtonTone, Kbd, LinkButton, Menu, MenuRadioGroup,
         MenuRadioItem, OpenWith, Placement, Pressable, Problem, ProblemSize, Spinner, SpinnerSize,
@@ -925,6 +930,8 @@ impl RenderOnce for Composer {
                 ),
             )
         });
+        // The microphone's focus, which its tray takes as it opens to ask something.
+        let mic_focus = focus_handle(&(id.clone(), "mic").into(), window, cx);
         let mic: Option<AnyElement> =
             p.dictation
                 .as_ref()
@@ -937,8 +944,9 @@ impl RenderOnce for Composer {
                     } else {
                         t.dictate.clone()
                     };
-                    let mut mic =
-                        IconButton::new((id.clone(), "mic"), IconName::Mic, label).busy(d.busy);
+                    let mut mic = IconButton::new((id.clone(), "mic"), IconName::Mic, label)
+                        .busy(d.busy)
+                        .track_focus(&mic_focus);
                     if let Some(kbd) = &d.kbd {
                         mic = mic.kbd(kbd.clone());
                     }
@@ -1420,7 +1428,11 @@ impl RenderOnce for Composer {
                 )
             })
             .when_some(self.tray, |stack, tray| {
-                stack.child(el(&STYLES, "tray").element(tray))
+                // The tray sits on the composer: as it opens to ask, it takes the focus from its microphone.
+                let host = Rc::new(crate::dictation_tray::TrayHost {
+                    near: vec![mic_focus.clone()],
+                });
+                stack.child(el(&STYLES, "tray").element(Provide::new(host, tray)))
             })
             .child(form)
     }

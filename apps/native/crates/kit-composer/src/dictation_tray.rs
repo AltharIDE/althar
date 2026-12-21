@@ -3,9 +3,8 @@
 //! its bar), and what is in the way when something is.
 //!
 //! When the tray turns to a state that asks something, its first action takes focus, unless something else (a field
-//! you are typing in, or any control that is a tab stop) has it. The web also moves focus from the composer's own
-//! parts (`data-tray-host`); a native
-//! consumer that wants that focuses the tray's first action itself. Each state's headline is a polite status,
+//! you are typing in, or any control that is a tab stop) has it; but from what it sits on, as the composer's
+//! microphone, which the composer gives it ([`TrayHost`], the web's `data-tray-host`), it takes it. Each state's headline is a polite status,
 //! announced once; the sizes and times beside it are not.
 //!
 //! The web's `<progress>` is a bar the CSS engine doesn't draw (`::-webkit-progress-value`): its value is a child
@@ -21,6 +20,7 @@ use althar_kit::{
     css::{El, Module, el},
     foundations::{DictationSetup, Icon, IconName, device::device},
     observe::Observe as _,
+    primitives::provide::provided,
     primitives::{Button, ButtonSize, IconButton, IconButtonSize, LinkButton},
 };
 use althar_words::words;
@@ -84,6 +84,11 @@ impl DictationState {
             DictationState::Failed { .. } => DictationSetup::Failed,
         }
     }
+}
+
+/// What a tray sits on, given to it by its host (the composer): the parts focus is taken from as the tray asks.
+pub struct TrayHost {
+    pub near: Vec<gpui_kit::FocusHandle>,
 }
 
 /// The states that ask you something: their first action takes focus when the tray turns to them.
@@ -199,14 +204,19 @@ impl RenderOnce for DictationTray {
         let kind = self.state.kind();
         let first = focus_handle(&(id.clone(), "first").into(), window, cx);
 
-        // When the tray turns to something that asks, its first action takes focus, unless something has it.
+        // When the tray turns to something that asks, its first action takes focus, unless something has it; but from
+        // what it sits on it takes it.
+        let near = provided::<TrayHost>();
         let seen = window.use_keyed_state((id.clone(), "kind"), cx, |_, _| None::<DictationSetup>);
         if *seen.read(cx) != Some(kind) {
             seen.update(cx, |seen, _| *seen = Some(kind));
             if asks(kind) {
                 let first = first.clone();
                 window.on_next_frame(move |window, cx| {
-                    if window.focused(cx).is_none_or(|focused| !focused.tab_stop) {
+                    let from_host = near.as_ref().is_some_and(|near| {
+                        near.near.iter().any(|handle| handle.is_focused(window))
+                    });
+                    if from_host || window.focused(cx).is_none_or(|focused| !focused.tab_stop) {
                         first.focus(window, cx);
                     }
                 });

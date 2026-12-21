@@ -28,6 +28,7 @@ pub fn register(registry: &mut Registry) {
     registry.component("src/composer/Composer/Composer.tsx", "Composer", composer);
     registry.local(STORIES, "Example", example);
     registry.local(STORIES, "SendWhileDictating", send_while_dictating);
+    registry.local(STORIES, "FirstTime", first_time);
     registry.local(STORIES, "Picker", |props, window, cx| {
         super::model_pick::picker(props.id(), window, cx)
     });
@@ -761,4 +762,168 @@ fn shot_before() -> Option<SharedString> {
         .fixture("thread/shots#/SHOT_BEFORE/src")
         .ok()?;
     String::deserialize(&shot).ok().map(Into::into)
+}
+
+/// What `FirstTime` keeps: no speech model at first; how much of it has come down; the recording.
+#[derive(Default)]
+struct FirstTimeHost {
+    value: SharedString,
+    open: bool,
+    got: Option<u32>,
+    seconds: Option<u32>,
+    busy: bool,
+    timers: Option<Task<()>>,
+}
+
+/// `FirstTime`'s clock: the model comes down 60 MB each 100 ms, then it listens, a second each second; a recording
+/// stopped is written down 300 ms on.
+fn run_first_time(kept: &Entity<FirstTimeHost>, window: &mut Window, cx: &mut App) {
+    let weak = kept.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        let (mut ms, mut writing_since) = (0u32, None::<u32>);
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+            ms += 20;
+            let Some(kept) = weak.upgrade() else { return };
+            let going = cx.update(|window, cx| {
+                kept.update(cx, |host, _| {
+                    if let Some(got) = host.got.filter(|got| *got < 480)
+                        && ms.is_multiple_of(100)
+                    {
+                        let got = (got + 60).min(480);
+                        host.got = Some(got);
+                        // Landed while you waited at the tray: it listens.
+                        if got == 480 {
+                            host.open = false;
+                            host.seconds = Some(0);
+                        }
+                    }
+                    if let Some(seconds) = host.seconds.as_mut()
+                        && ms.is_multiple_of(1000)
+                    {
+                        *seconds += 1;
+                    }
+                    if host.busy {
+                        let since = *writing_since.get_or_insert(ms);
+                        if ms - since >= 300 {
+                            host.busy = false;
+                            writing_since = None;
+                            let before = host.value.trim_end().to_string();
+                            host.value = if before.is_empty() {
+                                SAID.to_string()
+                            } else {
+                                format!("{before} {SAID}")
+                            }
+                            .into();
+                        }
+                    }
+                });
+                window.refresh();
+            });
+            if going.is_err() {
+                return;
+            }
+        }
+    });
+    kept.update(cx, |kept, _| kept.timers = Some(task));
+}
+
+/// `FirstTime`: a host standing in for the app, with no speech model at first, so the microphone opens the tray;
+/// Download brings one down, it listens, and what was said lands at the cursor.
+fn first_time(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    use althar_kit_composer::dictation_tray::{DictationState, DictationTray};
+
+    let id = props.id();
+    let kept = window.use_keyed_state((id.clone(), "first-time"), cx, |_, _| {
+        FirstTimeHost::default()
+    });
+    if kept.read(cx).timers.is_none() {
+        run_first_time(&kept, window, cx);
+    }
+    let now = kept.read(cx);
+    let ready = now.got == Some(480);
+    let downloading = now.got.is_some_and(|got| got < 480);
+    let tray = now.open.then(|| match now.got.filter(|_| downloading) {
+        Some(got) => DictationState::Downloading {
+            got: format!("{got} MB"),
+            size: "480 MB".into(),
+            left: None,
+            progress: got as f64 / 480.,
+        },
+        None => DictationState::Offer {
+            size: "480 MB".into(),
+        },
+    });
+    let dictation = Dictation {
+        elapsed: now.seconds.map(|n| clock(n).into()),
+        busy: now.busy,
+        expanded: Some(now.open),
+        progress: (downloading && !now.open).then(|| now.got.unwrap_or(0) as f32 / 480.),
+        ..Dictation::default()
+    };
+    let composer_props = ComposerProps {
+        value: now.value.clone(),
+        placeholder: "Tell the lead".into(),
+        dictation: Some(dictation),
+        ..ComposerProps::default()
+    };
+    let (change, start, stop) = (kept.clone(), kept.clone(), kept.clone());
+    let submit = props.handler("onSubmit");
+    let on = ComposerHandlers {
+        on_change: Some(Rc::new(
+            move |value: SharedString, window: &mut Window, cx: &mut App| {
+                change.update(cx, |host, _| host.value = value);
+                window.refresh();
+            },
+        )),
+        on_submit: submit.map(|on| {
+            Rc::new(move |text: SharedString, _: &mut Window, _: &mut App| {
+                on.call(text.to_string())
+            }) as WithId
+        }),
+        on_start_dictation: Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+            start.update(cx, |host, _| match ready {
+                true => host.seconds = Some(0),
+                false => host.open = !host.open,
+            });
+            window.refresh();
+        })),
+        on_stop_dictation: Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+            stop.update(cx, |host, _| {
+                host.seconds = None;
+                host.busy = true;
+            });
+            window.refresh();
+        })),
+        ..ComposerHandlers::default()
+    };
+    let mut composer = Composer::new((id.clone(), "composer"), composer_props).handlers(on);
+    if let Some(state) = tray {
+        let (download, cancel, dismiss) = (kept.clone(), kept.clone(), kept.clone());
+        composer = composer.tray(
+            DictationTray::new((id.clone(), "tray"), state)
+                .on_download(move |window, cx| {
+                    download.update(cx, |host, _| host.got = Some(0));
+                    window.refresh();
+                })
+                .on_cancel(move |window, cx| {
+                    cancel.update(cx, |host, _| {
+                        host.got = None;
+                        host.open = false;
+                    });
+                    window.refresh();
+                })
+                .on_dismiss(move |window, cx| {
+                    dismiss.update(cx, |host, _| host.open = false);
+                    window.refresh();
+                }),
+        );
+    }
+    div()
+        .max_w(px(700.))
+        .pt(px(60.))
+        .child(composer)
+        .into_any_element()
 }
