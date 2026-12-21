@@ -167,3 +167,100 @@ fn forgets_at_once_with_undo_and_puts_one_back_the_app_couldnt_forget() {
         (ledger.id.clone(), Some("prj_1".into()))
     );
 }
+
+mod connect {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use althar_client::elsewhere::model::CheckedWorkspace;
+    use althar_window::features::workspaces::connect::{
+        Connect, ConnectHost, Method, Stage, name_from,
+    };
+    use futures_lite::future::{BoxedLocal, block_on};
+    use serde_json::Value;
+
+    #[derive(Default)]
+    struct Host {
+        asked: RefCell<Vec<Value>>,
+        connected: RefCell<Vec<(String, String)>>,
+        refuse: RefCell<Option<String>>,
+    }
+
+    fn checked() -> CheckedWorkspace {
+        CheckedWorkspace {
+            check_id: "check-1".into(),
+            workspace_id: format!("home_{}", "1".repeat(32)),
+            host_device_id: format!("dev_{}", "2".repeat(32)),
+            api_version: 2,
+            version: "1.0".into(),
+            target: "ops@kestrel.example".into(),
+        }
+    }
+
+    impl ConnectHost for Host {
+        fn inspect(&self, target: Value) -> BoxedLocal<Result<CheckedWorkspace, String>> {
+            self.asked.borrow_mut().push(target);
+            let refused = self.refuse.borrow().clone();
+            Box::pin(async move { refused.map_or_else(|| Ok(checked()), Err) })
+        }
+
+        fn connect(&self, check_id: &str, name: &str) -> Result<(), String> {
+            self.connected
+                .borrow_mut()
+                .push((check_id.into(), name.into()));
+            Ok(())
+        }
+
+        fn pair(&self, _code: &str, _name: &str) -> BoxedLocal<Result<(), String>> {
+            Box::pin(async { Err("Use a new pairing code from the host.".to_owned()) })
+        }
+    }
+
+    #[test]
+    fn checks_a_host_then_connects_under_the_name_it_starts_from() {
+        let host = Rc::new(Host::default());
+        let form = Connect::new(host.clone(), Method::Ssh);
+        assert!(!form.can_act(), "nothing typed, nothing to check");
+        form.set_target(" ops@kestrel.example ");
+        assert_eq!(form.action(), "Check host");
+        let checking = form.act();
+        assert_eq!(form.stage(), Stage::Checking, "says so at once");
+        block_on(checking);
+        assert_eq!(form.stage(), Stage::Found(checked()));
+        assert_eq!(form.name(), "kestrel");
+        assert_eq!(
+            host.asked.borrow()[0],
+            serde_json::json!({ "target": "ops@kestrel.example" })
+        );
+        block_on(form.act());
+        assert_eq!(form.stage(), Stage::Connected);
+        assert_eq!(
+            host.connected.borrow()[0],
+            ("check-1".into(), "kestrel".into())
+        );
+        assert_eq!(name_from("root@my-vps.example.com"), "my-vps");
+    }
+
+    #[test]
+    fn says_why_a_host_or_a_code_was_refused_and_lets_another_be_tried() {
+        let host = Rc::new(Host::default());
+        *host.refuse.borrow_mut() = Some("The SSH host did not answer.".into());
+        let form = Connect::new(host.clone(), Method::Ssh);
+        form.set_target("ops@gone.example");
+        block_on(form.act());
+        assert_eq!(form.stage(), Stage::Idle);
+        assert_eq!(
+            form.problem().as_deref(),
+            Some("The SSH host did not answer.")
+        );
+        form.set_target("ops@other.example");
+        assert_eq!(form.problem(), None, "typing another clears it");
+        form.set_method(Method::Pair);
+        form.set_code("althar-pairing1.x");
+        block_on(form.act());
+        assert_eq!(
+            form.problem().as_deref(),
+            Some("Use a new pairing code from the host.")
+        );
+    }
+}

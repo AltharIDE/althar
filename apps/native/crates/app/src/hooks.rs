@@ -19,7 +19,8 @@
 //! - `switch <local|saved id>`: opens a workspace in the window's place, as the chip's menu does;
 //! - `forget <saved id>`, `restore <saved id>`: forgets a saved workspace, a paired one's key with it, and puts both
 //!   back (Undo), as Manage workspaces does;
-//! - `manage`, `manage close`: shows Manage workspaces over the window on show, or takes it away;
+//! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
+//!   show, or takes it away;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
@@ -225,6 +226,10 @@ async fn workspace_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> 
             .map(|()| json!({})),
         ["manage"] => {
             cx.update(|cx| shell.manage(true, cx));
+            Ok(json!({}))
+        }
+        ["manage", "connect"] => {
+            cx.update(|cx| shell.connect_dialog(cx));
             Ok(json!({}))
         }
         ["manage", "close"] => {

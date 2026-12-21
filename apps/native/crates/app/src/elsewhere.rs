@@ -342,3 +342,29 @@ impl althar_window::features::workspaces::manage::WorkspacesHost for AppWorkspac
         Box::pin(async move { connections.restore(owner, &id).await })
     }
 }
+
+impl althar_window::features::workspaces::connect::ConnectHost for AppWorkspaces {
+    fn inspect(
+        &self,
+        target: serde_json::Value,
+    ) -> BoxedLocal<Result<althar_client::elsewhere::model::CheckedWorkspace, String>> {
+        let controller = self.elsewhere.controller().clone();
+        let owner = self.owner;
+        Box::pin(async move { controller.inspect(owner, &target).await })
+    }
+
+    fn connect(&self, check_id: &str, name: &str) -> Result<(), String> {
+        self.elsewhere.controller().connect(
+            self.owner,
+            &serde_json::json!(check_id),
+            &serde_json::json!(name),
+            None,
+        )
+    }
+
+    fn pair(&self, code: &str, name: &str) -> BoxedLocal<Result<(), String>> {
+        let controller = self.elsewhere.controller().clone();
+        let (owner, code, name) = (self.owner, serde_json::json!(code), serde_json::json!(name));
+        Box::pin(async move { controller.pair(owner, &code, &name).await })
+    }
+}

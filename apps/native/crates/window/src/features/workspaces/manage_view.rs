@@ -32,6 +32,8 @@ type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct ManageWorkspaces {
     model: Rc<Manage>,
     close: Close,
+    /// What Connect a workspace opens, where the app gives it.
+    connect: Option<Close>,
 }
 
 impl ManageWorkspaces {
@@ -42,7 +44,17 @@ impl ManageWorkspaces {
         ManageWorkspaces {
             model,
             close: Rc::new(close),
+            connect: None,
         }
+    }
+
+    /// What Connect a workspace opens.
+    pub fn on_connect(
+        mut self,
+        connect: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> ManageWorkspaces {
+        self.connect = Some(Rc::new(connect));
+        self
     }
 }
 
@@ -295,7 +307,16 @@ impl Render for ManageWorkspaces {
             el(&STYLES, "workspace").tag("li").child(
                 el(&STYLES, "add")
                     .tag("button")
-                    .on(div().id("connect-workspace").role(Role::Button))
+                    .on({
+                        let connect = self.connect.clone();
+                        div().id("connect-workspace").role(Role::Button).on_click(
+                            move |_, window, cx| {
+                                if let Some(connect) = &connect {
+                                    connect(window, cx);
+                                }
+                            },
+                        )
+                    })
                     .observed()
                     .child(
                         el(&STYLES, "glyph").tag("span").child(
