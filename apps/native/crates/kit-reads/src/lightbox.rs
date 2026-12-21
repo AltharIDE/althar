@@ -358,11 +358,12 @@ fn words_box(words: &str, window: &mut Window) -> (f32, f32) {
         underline: None,
         strikethrough: None,
     };
-    let line = window
-        .text_system()
-        .layout_line(words, size, &[run], None);
+    let line = window.text_system().layout_line(words, size, &[run], None);
     let tracking = althar_tokens::root::LETTER_SPACING * 13. * words.chars().count() as f32;
-    (f32::from(line.width) + tracking, f32::from(line.ascent + line.descent))
+    (
+        f32::from(line.width) + tracking,
+        f32::from(line.ascent + line.descent),
+    )
 }
 
 /// The dialog's box, kept as its layer's, where a press is inside it.
@@ -461,7 +462,13 @@ impl RenderOnce for Lightbox {
             let kept = kept.clone();
             let on_index_change = on_index_change.clone();
             Rc::new(move |to, window, cx| {
-                kept.update(cx, |kept, _| kept.at = Some(to));
+                // another one showing starts fitted, still and unsaved, however soon it is moved from again
+                kept.update(cx, |kept, _| {
+                    kept.at = Some(to);
+                    kept.actual = None;
+                    kept.playing = None;
+                    kept.saving = Saving::Idle;
+                });
                 if let Some(on) = &on_index_change {
                     on(to, window, cx);
                 }
@@ -697,6 +704,7 @@ impl RenderOnce for Lightbox {
         let content = althar_kit::control::focus_handle(&child("content"), window, cx);
         let keys = {
             let (content, go, zoom) = (content.clone(), go.clone(), zoom.clone());
+            let kept_now = kept.clone();
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 let key = &event.keystroke;
                 if key.key == "tab" {
@@ -707,13 +715,17 @@ impl RenderOnce for Lightbox {
                 if key.modifiers.platform || key.modifiers.control || key.modifiers.alt {
                     return;
                 }
+                // where it is now: a key heard before the next frame moves on from where the last one went
+                let now = index
+                    .unwrap_or_else(|| kept_now.read(cx).at.unwrap_or(shown))
+                    .min(count - 1);
                 let to = match key.key.as_str() {
                     "z" => {
                         zoom(window, cx);
                         return;
                     }
-                    "right" if several => (shown + 1) % count,
-                    "left" if several => (shown + count - 1) % count,
+                    "right" if several => (now + 1) % count,
+                    "left" if several => (now + count - 1) % count,
                     "home" if several => 0,
                     "end" if several => count - 1,
                     _ => return,
@@ -738,9 +750,9 @@ impl RenderOnce for Lightbox {
             .child(figure);
         // another one showing is said, by name and place
         if several {
-            // Hidden but for a screen reader, where the web's visually hidden box is, with no height. GPUI paints
-            // nothing of what is clipped away whole or clear, and records no box for it, so the status is a box of
-            // its words' size with no words in it: its name is none, as the web's status has none.
+            // Hidden but for a screen reader, where the web's visually hidden box is, taking no room: its words
+            // painted in clear ink, since GPUI paints nothing of what is clipped away whole and records no box for
+            // it. Its name is none, as the web's status has none.
             let said = t.moved(&name, (shown + 1) as f64, count as f64);
             let (width, height) = words_box(&said, window);
             dialog = dialog.element(
@@ -752,6 +764,9 @@ impl RenderOnce for Lightbox {
                     // in the flow after the figure, taking no room in it
                     .ml(px(-1.))
                     .mb(px(-height))
+                    .whitespace_nowrap()
+                    .text_color(gpui_kit::transparent_black())
+                    .child(said)
                     .aria(Aria {
                         live: Some(Live::Polite),
                         ..Aria::default()
