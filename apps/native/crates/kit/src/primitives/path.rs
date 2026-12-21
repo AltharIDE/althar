@@ -175,7 +175,7 @@ impl RenderOnce for Path {
         )
         // Whole, after it and not seen: the room the path asks for stays the same as it shortens. Its mark is in it,
         // as the web's hidden copy holds its "…/" beside every folder and its end.
-        .child(div().h(px(0.)).w(px(ellipsis + whole)).max_w_full())
+        .child(div().h(px(0.)).w(px(whole)).max_w_full())
     }
 }
 
