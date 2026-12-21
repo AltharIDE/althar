@@ -108,3 +108,21 @@ pub fn card_title(
         .observed()
         .text(title)
 }
+
+/// `Board.tsx`' `BoardList`: a list of rows in a lane (the queue up next, the settled ledger), each child one item,
+/// ruled apart.
+pub fn board_list(id: &ElementId, rows: impl IntoIterator<Item = gpui_kit::AnyElement>) -> El {
+    el(&BOARD, "list")
+        .tag("ol")
+        .on(div().id(id.clone()).role(Role::List))
+        .observed()
+        .children(rows.into_iter().enumerate().map(|(at, row)| {
+            El::new()
+                .tag("li")
+                .on(div()
+                    .id((id.clone(), SharedString::from(format!("row-{at}"))))
+                    .role(Role::ListItem))
+                .observed()
+                .element(row)
+        }))
+}

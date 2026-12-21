@@ -15,6 +15,7 @@ mod board_card;
 #[cfg(feature = "wip-cards")]
 mod call_card;
 pub mod card;
+mod chips;
 #[cfg(feature = "wip-rows")]
 mod folded_row;
 #[cfg(test)]
@@ -23,7 +24,6 @@ mod harness;
 mod kept_row;
 #[cfg(feature = "wip-next")]
 mod next_line;
-#[cfg(feature = "wip-next")]
 mod next_row;
 #[cfg(feature = "wip-cards")]
 mod scratch_shelf;
@@ -43,14 +43,14 @@ pub use board::*;
 pub use board_card::*;
 #[cfg(feature = "wip-cards")]
 pub use call_card::*;
-pub use card::{BOARD, Open, Shape, card, card_title};
+pub use card::{BOARD, Open, Shape, board_list, card, card_title};
+pub use chips::*;
 #[cfg(feature = "wip-rows")]
 pub use folded_row::*;
 #[cfg(feature = "wip-rows")]
 pub use kept_row::*;
 #[cfg(feature = "wip-next")]
 pub use next_line::*;
-#[cfg(feature = "wip-next")]
 pub use next_row::*;
 #[cfg(feature = "wip-cards")]
 pub use scratch_shelf::*;
