@@ -216,7 +216,11 @@ impl RenderOnce for LinkButton {
             })
             .refine(&self.style)
             .text(self.label)
-            .map(|link| trailing.into_iter().fold(link, |link, child| link.element(child)))
+            .map(|link| {
+                trailing
+                    .into_iter()
+                    .fold(link, |link, child| link.element(child))
+            })
     }
 }
 
