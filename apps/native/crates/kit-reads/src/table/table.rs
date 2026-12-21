@@ -343,7 +343,8 @@ impl RenderOnce for Table {
                     el = el.style("font-variant-numeric", "tabular-nums");
                 }
             }
-            if phase == 0 {
+            // A cell's `max-width` bounds what it asks of its column (measured with it), not the column it is given.
+            if phase == 2 {
                 el = el.style("max-width", "none");
             }
             // A data cell is a `cell` to a screen reader, which the suite passes over; the native tree has no such
@@ -451,6 +452,15 @@ impl RenderOnce for Table {
         }
         if phase < 2 {
             table = table.style("width", "max-content").style("opacity", "0");
+        } else if !fixed {
+            // Columns wider together than the room make the table wider, and it scrolls.
+            let measured = measured.read(cx);
+            let least: f32 = if wraps { &measured.narrowest } else { &measured.widest }
+                .iter()
+                .sum();
+            if least > measured.room {
+                table = table.style("width", format!("{least}px"));
+            }
         }
         let table = table
             .child(El::new().tag("thead").child(head_row))
