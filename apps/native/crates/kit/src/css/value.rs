@@ -225,6 +225,16 @@ pub struct Reading<'a> {
 /// The name [`Reading::var`] is asked the element's colour by.
 pub const CURRENT: &str = "currentcolor";
 
+/// What [`Reading::var`] answers for a custom property that is guaranteed-invalid where it is read: set to
+/// `initial`, or to a value whose `var()` couldn't be worked out. A `var()` of it takes its fallback, never a token
+/// of the theme's of that name.
+pub const INVALID: &str = "\u{0}invalid";
+
+/// The function a custom property's value holds a token of the theme's in once it is worked out (`--ink:
+/// var(--t-2)` holds `-althar-token(--t-2)`): the theme's own, as a browser substitutes it where it is declared, so a
+/// property of the token's name set further down (EdgeSheet's `--t-2`) doesn't change it.
+pub const TOKEN: &str = "-althar-token";
+
 /// `colour` as CSS writes one, for [`Reading::var`] to answer [`CURRENT`] with.
 pub fn written(colour: Hsla) -> Rc<str> {
     let rgba = gpui_kit::Rgba::from(colour);
@@ -270,12 +280,21 @@ impl Css {
             self.vars.push((name.into(), value.into()));
             return;
         }
-        if matches!(value, "inherit" | "unset" | "revert") && self.inherit(name) {
+        let done = match value {
+            "inherit" => self.inherit(name),
+            "unset" | "revert" | "revert-layer" => self.unset(name),
+            "initial" => self.initial(name),
+            _ => false,
+        };
+        if done {
             return;
         }
         let terms = match expand(terms(value), reading, 0) {
             Some(terms) => terms,
             None => {
+                // Invalid at computed-value time: it still wins the cascade, and is as if `unset`, not what an
+                // earlier declaration set.
+                self.unset(name);
                 self.unread
                     .push(format!("{name}: {value} (a var() nothing sets)"));
                 return;
@@ -314,7 +333,155 @@ impl Css {
             "overflow-wrap" => self.overflow_wrap = None,
             "text-indent" => self.text_indent = None,
             "cursor" => self.extra.cursor = None,
+            "font-variant-numeric" => self.tabular = None,
+            "list-style" | "list-style-type" => self.list_style = None,
+            "visibility" => self.extra.visible = None,
             _ => return false,
+        }
+        true
+    }
+
+    /// `unset`: what an earlier declaration set is dropped, so a property that inherits takes its parent's and one
+    /// that doesn't its initial value. Whether `name` is a property it knows.
+    fn unset(&mut self, name: &str) -> bool {
+        self.inherit(name) || self.initial(name)
+    }
+
+    /// `initial`, of a property that doesn't inherit: what an earlier declaration set is dropped, as `None` is its
+    /// initial value. Whether `name` is such a property.
+    fn initial(&mut self, name: &str) -> bool {
+        let side = |side: &str| match side {
+            "top" | "block-start" => Some(0),
+            "right" | "inline-end" => Some(1),
+            "bottom" | "block-end" => Some(2),
+            "left" | "inline-start" => Some(3),
+            _ => None,
+        };
+        let extra = &mut self.extra;
+        match name {
+            "display" => self.display = None,
+            "position" => self.position = None,
+            "inset" => self.inset = [None; 4],
+            "top" | "right" | "bottom" | "left" => {
+                self.inset[side(name).unwrap_or(0)] = None;
+            }
+            "width" => self.width = None,
+            "height" => self.height = None,
+            "min-width" => self.min_width = None,
+            "min-height" => self.min_height = None,
+            "max-width" => self.max_width = None,
+            "max-height" => self.max_height = None,
+            "margin" => self.margin = [None; 4],
+            "padding" => self.padding = [None; 4],
+            "margin-block" | "margin-inline" | "padding-block" | "padding-inline" => {
+                let slot = match name.starts_with("margin") {
+                    true => &mut self.margin,
+                    false => &mut self.padding,
+                };
+                let (first, second) = match name.ends_with("block") {
+                    true => (0, 2),
+                    false => (1, 3),
+                };
+                slot[first] = None;
+                slot[second] = None;
+            }
+            "border" => {
+                self.border = [None; 4];
+                self.border_colour = None;
+            }
+            "border-width" => self.border = [None; 4],
+            "border-color" => self.border_colour = None,
+            "border-radius" => self.radius = [None; 4],
+            "background" | "background-color" => self.background = None,
+            "box-shadow" => self.shadows = None,
+            "opacity" => self.opacity = None,
+            "overflow" => self.overflow = None,
+            "overflow-x" => {
+                if let Some((x, _)) = &mut self.overflow {
+                    *x = Overflow::Visible;
+                }
+            }
+            "overflow-y" => {
+                if let Some((_, y)) = &mut self.overflow {
+                    *y = Overflow::Visible;
+                }
+            }
+            "flex-direction" => self.flex_direction = None,
+            "flex-wrap" => self.flex_wrap = None,
+            "flex" => (self.grow, self.shrink, self.basis) = (None, None, None),
+            "flex-grow" => self.grow = None,
+            "flex-shrink" => self.shrink = None,
+            "flex-basis" => self.basis = None,
+            "align-items" => self.align_items = None,
+            "align-self" => self.align_self = None,
+            "align-content" => self.align_content = None,
+            "justify-content" => self.justify_content = None,
+            "justify-items" => self.justify_items = None,
+            "justify-self" => self.justify_self = None,
+            "place-items" => (self.align_items, self.justify_items) = (None, None),
+            "place-content" => (self.align_content, self.justify_content) = (None, None),
+            "place-self" => (self.align_self, self.justify_self) = (None, None),
+            "gap" | "grid-gap" => (self.row_gap, self.column_gap) = (None, None),
+            "row-gap" => self.row_gap = None,
+            "column-gap" => self.column_gap = None,
+            "grid-template-columns" => (self.columns, extra.template_columns) = (None, None),
+            "zoom" => self.zoom = None,
+            "scale" => self.scale = None,
+            "text-decoration" | "text-decoration-line" => self.underline = None,
+            "text-overflow" => self.ellipsis = None,
+            "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
+            "vertical-align" => self.vertical_align = None,
+            "transition" => (extra.transitions, extra.transition_duration) = (None, None),
+            "transition-duration" => extra.transition_duration = None,
+            "animation" => {
+                extra.animations = None;
+                extra.animation_duration = None;
+                extra.animation_delay = None;
+                extra.animation_count = None;
+                extra.animation_paused = None;
+            }
+            "animation-duration" => extra.animation_duration = None,
+            "animation-delay" => extra.animation_delay = None,
+            "animation-iteration-count" => extra.animation_count = None,
+            "animation-play-state" => extra.animation_paused = None,
+            "transform" => extra.transform = None,
+            "translate" => extra.translate = None,
+            "transform-origin" => extra.origin = None,
+            "outline" => extra.outline = None,
+            "outline-offset" => extra.outline_offset = None,
+            "outline-color" => {
+                if let Some((_, colour)) = &mut extra.outline {
+                    *colour = None;
+                }
+            }
+            "content" => extra.content = None,
+            "z-index" => extra.z_index = None,
+            "pointer-events" => extra.pointer_events = None,
+            "grid-template-rows" => extra.template_rows = None,
+            "grid-auto-rows" => extra.auto_row_sizes = None,
+            "grid-auto-columns" => extra.auto_column_sizes = None,
+            "grid-auto-flow" => extra.flow_column = None,
+            "grid-column" => extra.column = None,
+            "grid-row" => extra.row = None,
+            "container-type" => extra.container = None,
+            "container-name" => extra.container_name = None,
+            "container" => (extra.container, extra.container_name) = (None, None),
+            "aspect-ratio" => extra.aspect_ratio = None,
+            "order" => extra.order = None,
+            _ => {
+                let Some((property, at)) = name.split_once('-') else {
+                    return false;
+                };
+                let Some(at) = side(at.trim_end_matches("-width")) else {
+                    return false;
+                };
+                match property {
+                    "margin" => self.margin[at] = None,
+                    "padding" => self.padding[at] = None,
+                    "border" => self.border[at] = None,
+                    _ => return false,
+                }
+            }
         }
         true
     }
@@ -1331,13 +1498,23 @@ fn expand(terms: Vec<Term>, reading: &Reading, depth: usize) -> Option<Vec<Term>
                     Some((variable, fallback)) => (variable.trim(), Some(fallback.trim())),
                     None => (inner.trim(), None),
                 };
-                if let Some(own) = (reading.var)(variable) {
-                    expanded.extend(expand(self::terms(&own), reading, depth + 1)?);
-                } else if let Some(token) = reading.theme.get(variable) {
-                    expanded.push(Term::Token(token));
-                } else {
-                    expanded.extend(expand(self::terms(fallback?), reading, depth + 1)?);
+                let own = (reading.var)(variable);
+                // A token of the theme's, where nothing of its name is set above; a guaranteed-invalid property
+                // takes its fallback.
+                let token = match own {
+                    None => reading.theme.get(variable),
+                    Some(_) => None,
+                };
+                match (own, token) {
+                    (Some(own), _) if &*own != INVALID => {
+                        expanded.extend(expand(self::terms(&own), reading, depth + 1)?);
+                    }
+                    (_, Some(token)) => expanded.push(Term::Token(token)),
+                    _ => expanded.extend(expand(self::terms(fallback?), reading, depth + 1)?),
                 }
+            }
+            Term::Function(name, inner) if name == TOKEN => {
+                expanded.push(Term::Token(reading.theme.get(inner.trim())?));
             }
             other => expanded.push(other),
         }

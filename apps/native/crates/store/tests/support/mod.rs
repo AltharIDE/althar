@@ -170,6 +170,8 @@ pub fn changed(cursor: i64) -> Change {
             thread_id: None,
             objects: None,
             command: None,
+            renamed_to: None,
+            renamed_by_agent: None,
         },
         log: None,
     }
