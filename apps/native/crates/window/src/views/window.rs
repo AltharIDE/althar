@@ -8,11 +8,12 @@
 //! were, saying so; and where it couldn't open or stopped, why, with what the person can do (`Ask`), which the app
 //! does.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use althar_client::{NotMoved, Standing, Stop, Workspaces};
+use althar_client::{HERE, NotMoved, Standing, Stop, Workspaces};
+use althar_contract::ProjectSummary;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
 use futures_lite::future::{BoxedLocal, FutureExt};
@@ -24,9 +25,11 @@ use gpui_kit::{
 };
 
 use super::style::{self, BAR, EDGE, GAP, colour, theme};
-use super::{BoardScreen, Goes, Going, HomeScreen, Live, ThreadScreen};
+use super::{BoardScreen, Goes, Going, HomeScreen, Live, SettingsScreen, ThreadScreen};
 use crate::models::home::name_of;
+use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::state::Saved;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +46,7 @@ pub enum Screen {
     Home(Entity<HomeScreen>),
     Board(Entity<BoardScreen>),
     Thread(Entity<ThreadScreen>),
+    Settings(Entity<SettingsScreen>),
 }
 
 impl Screen {
@@ -51,6 +55,7 @@ impl Screen {
             Screen::Home(home) => home.read(cx).ready(),
             Screen::Board(board) => board.read(cx).ready(),
             Screen::Thread(thread) => thread.read(cx).ready(),
+            Screen::Settings(settings) => settings.read(cx).ready(),
         }
     }
 
@@ -59,6 +64,9 @@ impl Screen {
             Screen::Home(home) => home.update(cx, |home, cx| home.set_shown(shown, cx)),
             Screen::Board(board) => board.update(cx, |board, cx| board.set_shown(shown, cx)),
             Screen::Thread(thread) => thread.update(cx, |thread, cx| thread.set_shown(shown, cx)),
+            Screen::Settings(settings) => {
+                settings.update(cx, |settings, cx| settings.set_shown(shown, cx))
+            }
         }
     }
 
@@ -67,6 +75,7 @@ impl Screen {
             Screen::Home(home) => home.clone().into(),
             Screen::Board(board) => board.clone().into(),
             Screen::Thread(thread) => thread.clone().into(),
+            Screen::Settings(settings) => settings.clone().into(),
         }
     }
 }
@@ -89,6 +98,8 @@ pub struct WindowView {
     /// Each workspace whose store is open, said changed as it moves.
     lives: HashMap<String, (Entity<Live>, Subscription)>,
     navigator: Navigator,
+    /// The projects' tabs, kept between launches as the renderer kept them (`althar.tabs`).
+    tabs: Tabs,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
     /// Which made screens are told they show, so each is told once as that changes.
@@ -106,11 +117,18 @@ pub struct WindowView {
     looking: Option<Task<()>>,
     /// The window's listener on the workspaces, and what hears it on this thread.
     hearing: u64,
+    /// Parked in its OS window behind another (`views::Frame`): kept alive, every screen hidden, until it shows again.
+    parked: bool,
     _hearing: Task<()>,
 }
 
 impl WindowView {
-    pub fn new(workspaces: Rc<Workspaces>, cx: &mut Context<WindowView>) -> WindowView {
+    /// The window on `workspaces`, its own state (its tabs among it) kept in `saved`.
+    pub fn new(
+        workspaces: Rc<Workspaces>,
+        saved: Saved,
+        cx: &mut Context<WindowView>,
+    ) -> WindowView {
         let me = cx.entity().downgrade();
         let goes = Goes::new(move |going, cx| {
             let _ = me.update(cx, |this, cx| this.going(going, cx));
@@ -134,6 +152,7 @@ impl WindowView {
             workspaces: workspaces.clone(),
             lives: HashMap::new(),
             navigator: Navigator::new(),
+            tabs: Tabs::new(saved),
             screens: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
@@ -146,8 +165,10 @@ impl WindowView {
             first_screen: None,
             looking: None,
             hearing,
+            parked: false,
             _hearing,
         };
+        window.tabs_kept();
         for id in workspaces.ids() {
             window.workspace_moved(&id, cx);
         }
@@ -218,6 +239,7 @@ impl WindowView {
             None => false,
         };
         let now = self.now(cx);
+        self.keep_tab(&place, cx);
         self.navigator.go(place, now, ready);
         if self.navigator.opening() {
             self.shows = Shows::Before;
@@ -346,8 +368,98 @@ impl WindowView {
         )
     }
 
+    /// Parks the window behind another in its OS window, or shows it again: parked, its screens are told they are
+    /// hidden, and read nothing as their stores move; shown, the one on show is told again.
+    pub fn set_parked(&mut self, parked: bool, cx: &mut Context<WindowView>) {
+        if self.parked != parked {
+            self.parked = parked;
+            self.sync(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn parked(&self) -> bool {
+        self.parked
+    }
+
+    /// The window's tabs.
+    pub fn kept_tabs(&self) -> &Tabs {
+        &self.tabs
+    }
+
+    /// The projects' tabs, as kept: on this computer's workspace, as the renderer's window was on one.
+    fn tabs_kept(&mut self) {
+        let open = self.tabs.kept().map(|kept| kept.open).unwrap_or_default();
+        self.navigator.set_tabs(
+            open.into_iter()
+                .map(|id| Place::project(id).in_workspace(HERE))
+                .collect(),
+        );
+    }
+
+    /// Once this computer's projects are read: the tabs a window opens with where it kept none (the busy projects, else
+    /// the one worked in last), and those of projects removed since forgotten.
+    fn seed_tabs(&mut self, cx: &App) {
+        let Some((live, _)) = self.lives.get(HERE) else {
+            return;
+        };
+        let snapshot = live.read(cx).workspace().synced().snapshot();
+        let Some(listed) = snapshot.collections.get(&CollectionKey::Projects.name()) else {
+            return;
+        };
+        if !(listed.read && listed.whole) {
+            return;
+        }
+        let projects: Vec<ProjectSummary> = listed
+            .members
+            .iter()
+            .filter_map(|member| snapshot.projects.get(member.id()))
+            .filter_map(|project| serde_json::from_value(project.field("project")?.clone()).ok())
+            .collect();
+        let known: BTreeSet<String> = projects.iter().map(|project| project.id.clone()).collect();
+        let before = self.tabs.kept();
+        self.tabs.seed(tabs::first_open(&projects), &known);
+        if self.tabs.kept() != before {
+            self.tabs_kept();
+        }
+    }
+
+    /// Keeps where the window went among its tabs: a project's tab and where in it, a task's project's, the settings'
+    /// section.
+    fn keep_tab(&mut self, place: &Place, cx: &App) {
+        if place.workspace != HERE {
+            return;
+        }
+        match &place.at {
+            At::Project { project_id, .. } => self
+                .tabs
+                .change(|kept| tabs::arrived(kept, project_id, TabPlace::Project)),
+            At::Thread { thread_id } => {
+                let project = self.lives.get(HERE).and_then(|(live, _)| {
+                    let snapshot = live.read(cx).workspace().synced().snapshot();
+                    crate::models::thread::project_of_thread(thread_id, &snapshot)
+                });
+                if let Some(project_id) = project {
+                    self.tabs.visit(thread_id, &project_id);
+                    self.tabs.change(|kept| {
+                        tabs::arrived(
+                            kept,
+                            &project_id,
+                            TabPlace::Thread {
+                                thread_id: thread_id.clone(),
+                            },
+                        )
+                    });
+                }
+            }
+            At::Settings { section } => self.tabs.change(|kept| tabs::settings_on(kept, section)),
+            _ => {}
+        }
+    }
+
     /// The store moved, or a screen with it: a place opening may show now, and the first screen may be drawn.
     fn moved(&mut self, cx: &mut Context<WindowView>) {
+        self.seed_tabs(cx);
         if self.navigator.opening() {
             self.look(cx);
         }
@@ -406,6 +518,9 @@ impl WindowView {
                 let thread_id = thread_id.clone();
                 Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
             }
+            At::Settings { section } => {
+                Screen::Settings(cx.new(|cx| SettingsScreen::new(section, live, cx)))
+            }
             _ => Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, cx))),
         };
         let observing = match &screen {
@@ -415,6 +530,9 @@ impl WindowView {
             }
             Screen::Thread(thread) => {
                 cx.observe(thread, |this: &mut WindowView, _, cx| this.moved(cx))
+            }
+            Screen::Settings(settings) => {
+                cx.observe(settings, |this: &mut WindowView, _, cx| this.moved(cx))
             }
         };
         self.screens.insert(key.to_owned(), screen.clone());
@@ -458,8 +576,9 @@ impl WindowView {
             .map(|(key, screen)| (key.clone(), screen.clone()))
             .collect();
         for (key, screen) in screens {
-            let shows = shown.as_deref() == Some(key.as_str())
-                || (opening && asked_key.as_deref() == Some(key.as_str()));
+            let shows = !self.parked
+                && (shown.as_deref() == Some(key.as_str())
+                    || (opening && asked_key.as_deref() == Some(key.as_str())));
             if self.shown.get(&key) != Some(&shows) {
                 self.shown.insert(key, shows);
                 screen.set_shown(shows, cx);

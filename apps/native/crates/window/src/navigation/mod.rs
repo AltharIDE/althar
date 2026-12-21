@@ -4,10 +4,12 @@
 
 pub mod kept;
 pub mod place;
+pub mod tabs;
 pub mod timing;
 
 pub use kept::{KEEP, Kept, KeptScreen, key_of};
 pub use place::{At, Place, ProjectSearch};
+pub use tabs::{Kept as KeptTabs, TabPlace, Tabs, Where};
 pub use timing::{Opening, PENDING_AFTER, PENDING_AT_LEAST, REST, Resting, Shows};
 
 /// The window's way between places: the place asked for, the screens kept, the place opening while its screen is read,
@@ -91,6 +93,12 @@ impl Navigator {
         self.opening
             .as_ref()
             .and_then(|opening| opening.next_look(now, ready))
+    }
+
+    /// The projects' tabs as the window keeps them (`tabs::Tabs`), in their order: those not among them go, and those
+    /// missing come, without going to any.
+    pub fn set_tabs(&mut self, tabs: Vec<Place>) {
+        self.tabs = tabs;
     }
 
     /// The person reaches for a place: its screen is made ahead, hidden.
