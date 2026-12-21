@@ -23,6 +23,7 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/SystemLine/SystemLine.tsx", "SystemLine", super::system_line::part),
     ("src/thread/ClearChat/ClearedLine.tsx", "ClearedLine", super::clear_chat::part),
     ("src/thread/You/You.tsx", "You", super::you::part),
+    ("src/thread/Stuck/Stuck.tsx", "Stuck", super::stuck::part),
     ("src/thread/Step/Step.tsx", "Step", super::step::part),
     ("src/thread/WorkedFor/WorkedFor.tsx", "WorkedFor", super::worked_for::part),
     ("src/thread/WorkedFor/WorkedFor.tsx", "WorkNow", super::worked_for::now_part),
@@ -39,8 +40,18 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/WorkLine/WorkLine.tsx", "WorkSaid", super::work_line::said_part),
     ("src/thread/WorkLine/WorkLine.tsx", "WorkNote", super::work_line::note_part),
     ("src/thread/WorkLine/WorkLine.tsx", "WorkShots", super::work_line::shots_part),
+    ("src/thread/WorkStep/WorkStep.tsx", "WorkStep", super::work_step::part),
+    ("src/thread/SubAgents/SubAgents.tsx", "SubAgents", super::sub_agents::part),
+    ("src/thread/RateLimit/RateLimit.tsx", "RateLimit", super::rate_limit::part),
     ("src/thread/Inline/Inline.tsx", "FileRef", super::inline::file_ref),
     ("src/thread/Inline/Inline.tsx", "Cite", super::inline::cite),
+    ("src/thread/Furniture/Furniture.tsx", "ThreadDivider", super::furniture::divider),
+    ("src/thread/Furniture/Furniture.tsx", "Interrupted", super::furniture::interrupted),
+    ("src/thread/Furniture/Furniture.tsx", "Restarted", super::furniture::restarted),
+    ("src/thread/Furniture/Furniture.tsx", "LimitMoved", super::furniture::limit_moved),
+    ("src/thread/Furniture/Furniture.tsx", "ThreadEmpty", super::furniture::empty),
+    ("src/thread/Furniture/Furniture.tsx", "ModelSwap", super::furniture::swap),
+    ("src/thread/Furniture/Furniture.tsx", "LeadLine", super::furniture::lead),
 ];
 
 /// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
@@ -66,6 +77,19 @@ pub fn column(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> El {
     holding(El::new(), held(nodes, window, cx))
 }
 
+static CODE: althar_kit::css::Module =
+    althar_kit::css::Module::new("primitives/Code/Code.module.css");
+
+/// The kit's `<Code>` among words, as the span of their line it is on the web (`<code class="code">`), so the line
+/// breaks through it and reads as one; `None` for any other node.
+fn code_span(node: &Node) -> Option<El> {
+    if !node.is("src/primitives/Code/Code.tsx", "Code") {
+        return None;
+    }
+    let words = says(node);
+    Some(althar_kit::css::el(&CODE, "code").tag("code").text(words))
+}
+
 /// One of a line's nodes, made: words, a part of the flow that sits in the line (whose own CSS places it there), what
 /// else sits in it as an inline box, or a block.
 pub enum Piece {
@@ -82,6 +106,9 @@ pub fn pieces(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Piece>
         .map(|node| {
             if let Some(text) = node.text() {
                 return Piece::Text(text);
+            }
+            if let Some(code) = code_span(&node) {
+                return Piece::Part(code);
             }
             let make = PARTS
                 .iter()
@@ -120,6 +147,10 @@ pub fn fill_parts(el: El, nodes: Vec<Node>, window: &mut Window, cx: &mut App) -
 /// sits in a line of them as an inline box, and anything else as a block.
 pub fn fill(mut el: El, nodes: Vec<Node>) -> El {
     for node in nodes {
+        if let Some(code) = code_span(&node) {
+            el = el.child(code);
+            continue;
+        }
         el = match (node.text(), node.element()) {
             (Some(text), _) => el.text(text),
             (None, Some(element)) if html::inline_level(element, node.scope()) => el.inline(node),

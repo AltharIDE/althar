@@ -67,3 +67,38 @@ impl gpui_kit::RenderOnce for Lazy {
         (self.0)(window, cx)
     }
 }
+
+/// The most a bubble, or the row of what was sent with it, is wide in px, where its share of the column is more:
+/// `max-width: min(78%, 540px)`, as `You` and `Relayed` say it.
+pub const BUBBLE: &str = "540px";
+/// Its share of the column.
+const SHARE: f32 = 0.78;
+
+/// `el` no wider than `min(78%, 540px)`, as its module says. The engine reads a `min()` of a share and px as the
+/// share alone, and GPUI's lengths are one or the other, so the two are said on two boxes: the px on the element,
+/// and the share on a box drawn round it, which stands where it does at the column's end (`end`) or its start.
+/// `part` names it for the motion capture.
+pub fn within_share(
+    el: El,
+    id: impl Into<gpui_kit::ElementId>,
+    part: Option<&'static str>,
+) -> El {
+    use althar_kit::observe::ObservePart as _;
+    use gpui_kit::{InteractiveElement as _, ParentElement as _, Styled as _};
+    el.style("max-width", BUBBLE)
+        .on(gpui_kit::div().id(id))
+        .finish(move |host| {
+            let host = match part {
+                Some(part) => host.part(part).into_any_element(),
+                None => host.into_any_element(),
+            };
+            gpui_kit::div()
+                .max_w(gpui_kit::relative(SHARE))
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .items_end()
+                .child(host)
+                .into_any_element()
+        })
+}

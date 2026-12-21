@@ -165,7 +165,10 @@ impl IntoEl for ModelMove {
         let id = self.id;
         let busy = self.busy;
         let (said, action) = match (self.kept, self.on_undo, self.on_keep) {
-            (true, on_undo, _) => (t.back(&self.from), on_undo.map(|on| (t.undo.to_owned(), on))),
+            (true, on_undo, _) => (
+                t.back(&self.from),
+                on_undo.map(|on| (t.undo.to_owned(), on)),
+            ),
             (false, _, on_keep) => (
                 t.moved(
                     &self.to,
@@ -191,5 +194,45 @@ impl IntoEl for ModelMove {
             }
         })
         .into_el(window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::clock;
+
+    use super::{civil_parts, reset_day};
+
+    /// Reads `iso` as now, in UTC, for as long as the test runs.
+    fn now_is(iso: &str) {
+        clock::fix(iso.parse().unwrap(), clock::zone());
+    }
+
+    #[test]
+    fn a_reset_within_the_week_is_said_by_its_weekday_and_a_later_one_by_its_day() {
+        // 2026-12-10 is a Thursday: the 12th is a Saturday, and the 20th is past the week.
+        now_is("2026-12-10T12:00:00Z");
+        // Without an offset it is the person's own clock, whatever their zone is.
+        assert_eq!(reset_day(Some("2026-12-12T09:00:00")), "Saturday");
+        assert_eq!(reset_day(Some("2026-12-20T09:00:00")), "December 20");
+        clock::unfix();
+    }
+
+    #[test]
+    fn a_reset_that_has_passed_is_said_by_its_weekday_as_the_web_says_it() {
+        now_is("2026-12-10T12:00:00Z");
+        assert_eq!(reset_day(Some("2026-11-12T09:00:00")), "Thursday");
+        clock::unfix();
+    }
+
+    #[test]
+    fn nothing_is_said_where_the_plan_gives_no_time_or_one_that_can_t_be_read() {
+        assert_eq!(reset_day(None), "");
+        assert_eq!(reset_day(Some("soon")), "");
+        assert_eq!(
+            civil_parts("2026-11-12T09:00"),
+            Some([2026, 11, 12, 9, 0, 0])
+        );
+        assert_eq!(civil_parts("2026-11-12"), None);
     }
 }

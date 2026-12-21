@@ -34,12 +34,14 @@ fn opens_to(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
     nodes
         .into_iter()
         .map(|node| {
-            let part: Option<fn(&Props, &mut Window, &mut App) -> El> =
-                match (node.is(SYSTEM_LINE, "SystemLineDetail"), node.is(SYSTEM_LINE, "SystemLineRows")) {
-                    (true, _) => Some(detail),
-                    (_, true) => Some(rows),
-                    _ => None,
-                };
+            let part: Option<fn(&Props, &mut Window, &mut App) -> El> = match (
+                node.is(SYSTEM_LINE, "SystemLineDetail"),
+                node.is(SYSTEM_LINE, "SystemLineRows"),
+            ) {
+                (true, _) => Some(detail),
+                (_, true) => Some(rows),
+                _ => None,
+            };
             match (part, node.props()) {
                 (Some(part), Some(props)) => Held::El(part(&props, window, cx)),
                 _ => Held::Any(IntoElement::into_any_element(node)),

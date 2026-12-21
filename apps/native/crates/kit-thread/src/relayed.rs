@@ -20,7 +20,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, LayoutId, Pixels, RenderOnce, SharedString, Window, div,
 };
 
-use crate::part::{IntoEl, lazy};
+use crate::part::{IntoEl, lazy, within_share};
 
 static STYLES: Module = Module::new("thread/Relayed/Relayed.module.css");
 
@@ -59,7 +59,9 @@ impl RenderOnce for Relayed {
 /// `clientHeight + 1`. Before either has been laid out, or where the box has no height, they are.
 pub fn is_cut(content: Option<Pixels>, client: Option<Pixels>) -> bool {
     match (content, client) {
-        (Some(content), Some(client)) => client <= Pixels::ZERO || content > client + Pixels::from(1.),
+        (Some(content), Some(client)) => {
+            client <= Pixels::ZERO || content > client + Pixels::from(1.)
+        }
         _ => true,
     }
 }
@@ -126,7 +128,7 @@ impl IntoEl for Relayed {
         el(&STYLES, "relayed")
             .child(el(&STYLES, "from").tag("p").text(t.from))
             .child(
-                el(&STYLES, "bubble")
+                within_share(el(&STYLES, "bubble"), (id.clone(), "bubble"), None)
                     .child(
                         el(&STYLES, "mark")
                             .tag("span")
