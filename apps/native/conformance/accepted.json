@@ -124,5 +124,26 @@
     "rules": ["texts"],
     "reason": "The story forces hover on the dialog's last button; storybook-addon-pseudo-states rewrites only the story root's styles, and the web's dialog is in a portal outside it, so it isn't hovered there, while the gallery's forcer reaches the overlay",
     "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-code--peek/*@*",
+    "component": "Code",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this TypeScript file, so its lines are in the text's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-code--peek-as-it-was/*@*",
+    "component": "Code",
+    "rules": ["texts"],
+    "reason": "The web's case is taken before its syntax worker's colours land for this TypeScript file, so its lines are in the text's own ink; native colours the file on its first frames",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-code--peek-as-it-was/*@*",
+    "component": "Code",
+    "rules": ["play"],
+    "reason": "The play finds 'as it was when said, yesterday' by its DOM text, which leaves out the '\u00b7' its ::before paints; the native play runner reads the line as painted, the '\u00b7' in it",
+    "by": "native-kit-reads"
   }
 ]
