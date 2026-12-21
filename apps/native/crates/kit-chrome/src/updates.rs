@@ -352,6 +352,8 @@ impl RenderOnce for Updates {
                     let show = self.on_show;
                     el(&STYLES, "still")
                         .tag("output")
+                        // Its own id, which keeps its `animation: still` (in, then gone) across frames.
+                        .id((id.clone(), "still"))
                         .on(div().id((id.clone(), "still")).role(Role::Status))
                         .finish(|still| {
                             still

@@ -1,7 +1,9 @@
 //! `chrome/Updates`: `<Updates rows onHide? still? onCheck? checking? open? onOpenChange?>`, and the stories' own
 //! `Held`, which puts one aside as the bar does (the row's × is there, its press is a play's).
 
-use althar_kit_chrome::updates::{Act, UpdateEnd, UpdateRow, Updates, UpdatesProps};
+use althar_kit_chrome::updates::{
+    Act, Still, UpdateEnd, UpdateKind, UpdateRow, Updates, UpdatesProps,
+};
 use gpui_kit::{AnyElement, App, IntoElement, Window, div, px};
 use gpui_kit::{ParentElement as _, Styled as _};
 
@@ -77,9 +79,18 @@ fn rows(props: &Props) -> Vec<UpdateRow> {
         .collect()
 }
 
-fn updates_of(props: &Props, hide: bool) -> Updates {
+fn updates_of(props: &Props, hide: bool, gone: &[UpdateKind]) -> Updates {
     let mut shown = props.de::<UpdatesProps>();
-    shown.rows = rows(props);
+    shown.rows = rows(props)
+        .into_iter()
+        .filter(|row| !gone.contains(&row.kind))
+        .collect();
+    // `still={left.length === 0 ? { where: 'Settings › Computers' } : null}`, the stories' own.
+    if hide && !gone.is_empty() && shown.rows.is_empty() {
+        shown.still = Some(Still {
+            place: "Settings › Computers".into(),
+        });
+    }
     let mut updates = Updates::new(props.id(), shown);
     if hide || props.handler("onHide").is_some() {
         let on = props.handler("onHide");
@@ -102,17 +113,25 @@ fn updates_of(props: &Props, hide: bool) -> Updates {
 }
 
 fn updates(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    updates_of(props, false).into_any_element()
+    updates_of(props, false, &[]).into_any_element()
 }
 
-/// `Held`: a flex box, its end at the right, with the bar's `onHide` on.
-fn held(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+/// `Held`: a flex box, its end at the right; what's put aside goes, held in its state, and with nothing left it says
+/// where they still are.
+fn held(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let hidden =
+        window.use_keyed_state((props.id(), "hidden"), cx, |_, _| Vec::<UpdateKind>::new());
+    let gone = hidden.read(cx).clone();
+    let updates = updates_of(props, true, &gone).on_hide(move |kind, window, cx| {
+        hidden.update(cx, |hidden, _| hidden.push(kind));
+        window.refresh();
+    });
     div()
         .flex()
         .items_start()
         .justify_end()
         .min_h(px(420.))
         .p(px(8.))
-        .child(updates_of(props, true))
+        .child(updates)
         .into_any_element()
 }
