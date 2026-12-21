@@ -516,10 +516,16 @@ mod tests {
         assert_eq!(copy_of(&page), "README.md");
     }
 
-    /// The web's `thread/code` fixtures, as exported for the gallery.
+    /// The web's `thread/code` fixtures, as exported for the gallery: read as the test runs, since they are generated
+    /// (`bun run stories`) and not kept in the repository.
     fn fixture(name: &str) -> FoundCode {
-        static FIXTURES: &str = include_str!("../../../gallery/data/fixtures/thread/code.json");
-        let all: serde_json::Value = serde_json::from_str(FIXTURES).expect("the fixtures");
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../gallery/data/fixtures/thread/code.json"
+        );
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("{path}: {error} (`bun run stories` writes it)"));
+        let all: serde_json::Value = serde_json::from_str(&text).expect("the fixtures");
         serde_json::from_value(all[name].clone()).expect("a found code")
     }
 
