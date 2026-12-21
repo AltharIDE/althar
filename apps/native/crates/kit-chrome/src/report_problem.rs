@@ -298,7 +298,19 @@ impl RenderOnce for ReportProblem {
                 if empty {
                     area = area.description(t.empty);
                 }
-                area
+                // `event.key === 'Enter' && (event.metaKey || event.ctrlKey)`, the form's own: either, on every
+                // platform, where the field's secondary Enter is the platform's one.
+                div()
+                    .capture_key_down(move |event, window, cx| {
+                        let keys = &event.keystroke;
+                        if keys.key == "enter"
+                            && (keys.modifiers.platform || keys.modifiers.control)
+                        {
+                            cx.stop_propagation();
+                            send(window, cx);
+                        }
+                    })
+                    .child(area)
             })
             .when(empty, |what| {
                 what.element(FieldError::new((id.clone(), "empty"), t.empty))
