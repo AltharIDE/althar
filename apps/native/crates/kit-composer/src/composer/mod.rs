@@ -593,12 +593,13 @@ impl RenderOnce for Composer {
                         return;
                     }
                     // Tab takes the suggestion into the field, to send with Enter or change first.
-                    if key.key == "tab" && !key.modifiers.shift {
-                        if let (Some(suggestion), Some(on)) = (&take, &on_change) {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            on(suggestion.clone(), window, cx);
-                        }
+                    if key.key == "tab"
+                        && !key.modifiers.shift
+                        && let (Some(suggestion), Some(on)) = (&take, &on_change)
+                    {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        on(suggestion.clone(), window, cx);
                     }
                 }))
             .finish(move |host| {
