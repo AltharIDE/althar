@@ -4,4 +4,6 @@ pub mod asked;
 pub mod glance;
 pub mod hand_off;
 pub mod ideas;
+pub mod model;
 pub mod needs;
+pub mod screen;

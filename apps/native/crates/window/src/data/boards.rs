@@ -27,6 +27,20 @@ pub enum HeldError {
     Unreadable,
 }
 
+impl HeldError {
+    /// What a screen says of it. The renderer writes the sentence for what can't be read where it is said too
+    /// (`UNREADABLE`, `data/boards.ts`): it is said before any words are read.
+    pub fn words(&self) -> String {
+        match self {
+            HeldError::Said(said) => said.clone(),
+            HeldError::Unreadable => {
+                "This workspace sent what this Althar can’t read. Update this one, then open it again."
+                    .to_owned()
+            }
+        }
+    }
+}
+
 /// What a held part is of: a project or a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Of {
@@ -238,6 +252,13 @@ pub struct HomeWork {
 impl Placed for HomeWork {
     fn card(&self) -> &BoardTask {
         &self.task
+    }
+}
+
+#[cfg(feature = "wip-board")]
+impl crate::features::board::lanes::InProject for HomeWork {
+    fn project_id(&self) -> &str {
+        &self.project_id
     }
 }
 
