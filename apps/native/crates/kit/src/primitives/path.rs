@@ -106,7 +106,8 @@ impl RenderOnce for Path {
         let folders: Vec<f32> = parts.folders.iter().map(|folder| width(folder)).collect();
         let end = width(&parts.end);
         let ellipsis = width(&mark);
-        let whole = end + folders.iter().sum::<f32>();
+        // The hidden copy holds its mark too, as the web's does, so the room it asks for has the mark's width in it.
+        let whole = ellipsis + end + folders.iter().sum::<f32>();
 
         // The room as it was last laid out: shortened again on the next frame where it changed, as an observer of its
         // size would.

@@ -480,6 +480,40 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     inline.into_any_element()
 }
 
+/// What the web's motion capture calls the element of `node` where it has no role: its class, or its tag under
+/// the class of the nearest element above it that has one (`sign span`).
+fn part_name(tree: &Tree, node: u32) -> &'static str {
+    let first = |node: u32| {
+        tree.node(node)
+            .classes
+            .first()
+            .map(|(_, class)| class.to_string())
+    };
+    let name = first(node).unwrap_or_else(|| {
+        let tag = tree.node(node).tag.to_string();
+        let mut above = tree.node(node).parent;
+        while let Some(at) = above {
+            if let Some(class) = first(at) {
+                return format!("{class} {tag}");
+            }
+            above = tree.node(at).parent;
+        }
+        tag
+    });
+    crate::observe::intern(name)
+}
+
+/// A part's own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
+fn own_text(kids: &[Kid]) -> SharedString {
+    let mut text = String::new();
+    for kid in kids {
+        if let Kid::Text(words) = kid {
+            text.push_str(words);
+        }
+    }
+    text.into()
+}
+
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
 fn collapsed(text: &SharedString) -> SharedString {
@@ -896,6 +930,9 @@ struct Build {
     /// Each part's `::before` and `::after`, where they have `content`.
     pseudos: Vec<[Option<Rc<Css>>; 2]>,
     media: Media,
+    /// The spans set in the runs of the parts being emitted, as the web's elements they stand for: each part takes
+    /// those from where it started.
+    spans: Vec<crate::observe::DomSpan>,
 }
 
 impl Build {
@@ -918,6 +955,7 @@ impl Build {
             styles: Vec::new(),
             pseudos: Vec::new(),
             media,
+            spans: Vec::new(),
         };
         let root = build.plant(el, spot, None);
         build.resolve_all(window, cx);
@@ -1233,7 +1271,9 @@ impl Build {
             let runs = (elapsed - delay).as_secs_f32() / duration.as_secs_f32();
             (runs.min(count), runs < count)
         };
-        if live && !paused {
+        // One that runs for ever doesn't ask while the gallery samples motion, which draws every frame itself and
+        // doesn't wait for it, as the web's doesn't wait for an infinite CSS animation.
+        if live && !paused && !(count.is_infinite() && crate::foundations::loops::sampled()) {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -1285,7 +1325,32 @@ impl Build {
 
     /// The part `at`, a span, as pieces of its block's run.
     fn span(&mut self, at: usize, inherited: Type, pieces: &mut Vec<Piece>) {
+        self.span_in(at, inherited, pieces, None);
+    }
+
+    fn span_in(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        pieces: &mut Vec<Piece>,
+        parent: Option<usize>,
+    ) {
         let css = self.styles[at].clone();
+        let this = self.spans.len();
+        self.spans.push({
+            let node = self.tree.node(self.parts[at].node);
+            crate::observe::DomSpan {
+                tag: node.tag.clone(),
+                classes: node
+                    .classes
+                    .iter()
+                    .map(|(_, class)| SharedString::from(*class))
+                    .collect(),
+                attrs: node.attrs.clone(),
+                text: own_text(&self.parts[at].kids),
+                parent,
+            }
+        });
         let own = inherited.under(&css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if let Some(align) = css.vertical_align {
@@ -1326,7 +1391,7 @@ impl Build {
         for kid in kids {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
-                Kid::Part(kid) => self.span(kid, own, pieces),
+                Kid::Part(kid) => self.span_in(kid, own, pieces, Some(this)),
                 Kid::Any { .. } => {}
             }
         }
@@ -1357,7 +1422,74 @@ impl Build {
         // What it holds, in order: `::before`, its children, `::after`. In a block, what sits in a line gathers
         // into a run, until something that doesn't ends it.
         let [before, after] = self.pseudos[at].clone();
+        // Each pseudo-element's background, eased by its `transition` as the part's own is, and the name the
+        // web's motion capture samples it by: its part's first class, then `::before` or `::after`.
+        let host_class = self
+            .tree
+            .node(self.parts[at].node)
+            .classes
+            .first()
+            .map(|(_, class)| *class);
+        let pseudo_key = self.parts[at].key();
+        let mut ease_pseudo = |css: &Option<Rc<Css>>,
+                               which: &'static str|
+         -> Option<(Option<Hsla>, Option<&'static str>)> {
+            let css = css.as_ref()?;
+            let target = Look::of(css, css.font_px(font)).background;
+            let spec = css
+                .extra
+                .transitions
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .find(|spec| matches!(&*spec.property, "all" | "background" | "background-color"));
+            // Whether a transition of it has run: the web's motion capture samples a pseudo-element from the frame
+            // its first animation starts.
+            let (background, moved) = match (spec, &pseudo_key) {
+                (Some(spec), Some(key)) => {
+                    let easing = spec.easing;
+                    let policy = Policy::new(spec.duration)
+                        .delay(spec.delay)
+                        .ease(move |progress| easing.sample(progress));
+                    let id = ElementId::from((key.clone(), which));
+                    let eased = gpui_kit::base::transition_with_status(
+                        id,
+                        Colour(target),
+                        policy,
+                        window,
+                        cx,
+                    );
+                    let running = matches!(
+                        eased.status,
+                        gpui_kit::base::MotionStatus::Running
+                            | gpui_kit::base::MotionStatus::Finished
+                    );
+                    let seen = window.use_keyed_state(
+                        ElementId::from((
+                            key.clone(),
+                            SharedString::from(format!("{which}-moved")),
+                        )),
+                        cx,
+                        |_, _| false,
+                    );
+                    if running && !*seen.read(cx) {
+                        seen.update(cx, |seen, _| *seen = true);
+                    }
+                    (eased.value.0, *seen.read(cx))
+                }
+                _ => (target, false),
+            };
+            let name = host_class
+                .filter(|_| moved)
+                .map(|class| crate::observe::intern(format!("{class}::{which}")));
+            Some((background, name))
+        };
+        let eased = [ease_pseudo(&before, "before"), ease_pseudo(&after, "after")];
         let kids = std::mem::take(&mut self.parts[at].kids);
+        // Its own words, as Testing Library's `getNodeText` reads them, and where its spans start.
+        let text = own_text(&kids);
+        let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
@@ -1398,12 +1530,19 @@ impl Build {
             }
         };
         let nothing = Css::default();
-        let pseudo = |css: Option<Rc<Css>>, run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
+        let pseudo = |css: Option<Rc<Css>>,
+                      eased: Option<(Option<Hsla>, Option<&'static str>)>,
+                      run: &mut Vec<Piece>,
+                      held: &mut Vec<AnyElement>| {
             let Some(css) = css else {
                 return;
             };
             let font = css.font_px(font);
-            let part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let mut part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let (background, name) = eased.unwrap_or((None, None));
+            if let Some(background) = background {
+                part = part.bg(background);
+            }
             let text = match &css.extra.content {
                 Some(Some(text)) if !text.is_empty() => Some(own.words(text)),
                 _ => None,
@@ -1437,14 +1576,15 @@ impl Build {
                 run.push(Piece::Close);
                 return;
             }
-            place(
-                part.children(text).into_any_element(),
-                inline.then_some(&*css),
-                run,
-                held,
-            );
+            let element = part.children(text).into_any_element();
+            let element = match name {
+                Some(name) => crate::observe::pseudo_part(element, name, background),
+                None => element,
+            };
+            place(element, inline.then_some(&*css), run, held);
         };
-        pseudo(before, &mut run, &mut held);
+        let [eased_before, eased_after] = eased;
+        pseudo(before, eased_before, &mut run, &mut held);
         // Its children, each with what it inherits where it is: from this part, or from a child of it that is
         // `display: contents`, whose own children stand in its place.
         let mut queue: VecDeque<(Kid, Type)> = kids.into_iter().map(|kid| (kid, own)).collect();
@@ -1514,7 +1654,7 @@ impl Build {
                 }
             }
         }
-        pseudo(after, &mut run, &mut held);
+        pseudo(after, eased_after, &mut run, &mut held);
         end_run(&mut run, &mut held);
 
         // `::marker`, outside the item, on its first line ([`Marker`]).
@@ -1590,6 +1730,9 @@ impl Build {
             held,
         };
         let followed = part.followed.take();
+        // Whether it is a node of the tree (it says so, or it is finished as a part with a role makes itself).
+        let observed =
+            part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_));
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
@@ -1602,6 +1745,18 @@ impl Build {
                     .map(|(_, class)| SharedString::from(*class))
                     .collect(),
                 attrs: node.attrs.clone(),
+                text,
+                spans: self.spans.split_off(spans_from),
+                style: node.inline.clone(),
+                computed: vec![(
+                    "text-align".into(),
+                    match own.run.align.unwrap_or(TextAlign::Left) {
+                        TextAlign::Left => "left",
+                        TextAlign::Center => "center",
+                        TextAlign::Right => "right",
+                    }
+                    .into(),
+                )],
             }
         };
         let element = match (host, followed, part.key()) {
@@ -1617,6 +1772,20 @@ impl Build {
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
                     part: None,
+                    // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
+                    looped: css
+                        .extra
+                        .animations
+                        .as_ref()
+                        .is_some_and(|animations| {
+                            animations.iter().any(|animation| {
+                                css.extra
+                                    .animation_count
+                                    .unwrap_or(animation.count)
+                                    .is_infinite()
+                            })
+                        })
+                        .then(crate::observe::Looped::default),
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
@@ -1639,6 +1808,35 @@ impl Build {
             }
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
+        };
+        // An element with no role of its own is sampled by its class, with its colours, as the web's motion capture
+        // samples any element whose colours a transition of its own moves.
+        // Only what eases its own colours: one that inherits them moving isn't said to move, as on the web.
+        let eases_colours = css.extra.transitions.as_deref().is_some_and(|transitions| {
+            transitions.iter().any(|spec| {
+                matches!(
+                    &*spec.property,
+                    "all" | "background" | "background-color" | "color"
+                )
+            })
+        });
+        // And one its own animation moves, as the web's capture samples any element whose own animation runs.
+        let animations = css.extra.animations.as_deref().unwrap_or_default();
+        let loops = animations.iter().any(|animation| {
+            css.extra
+                .animation_count
+                .unwrap_or(animation.count)
+                .is_infinite()
+        });
+        let element = match observed || (!eases_colours && animations.is_empty()) {
+            false => crate::observe::styled_part(
+                element,
+                part_name(&self.tree, part.node),
+                look.background,
+                look.colour,
+                loops.then(crate::observe::Looped::default),
+            ),
+            true => element,
         };
         let element = crate::observe::dom_element(element, dom);
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
@@ -2795,6 +2993,65 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Image).size.width), 500.);
         assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 500.);
         assert_eq!(content_box((540., 80.), (40., 38.)), (500., 42.));
+    }
+
+    /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animation_that_runs_for_ever_loops() {
+        use crate::observe::ObservePart as _;
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .id("dot")
+                .on(div().id("dot"))
+                .finish(|dot| dot.part("dot").into_any_element())
+                .style("width", "100px")
+                .style("height", "100px")
+                .style("animation", "ping 1s linear infinite")
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let dot = parts
+            .iter()
+            .find(|part| part.name == "dot")
+            .expect("the dot");
+        assert!(dot.looped.is_some());
+        crate::foundations::loops::sample(true);
+        let asked = cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.simulate_next_frame(cx)
+        });
+        crate::foundations::loops::sample(false);
+        assert_eq!(asked, 0);
+    }
+
+    /// An element its own animation moves is sampled as the web's capture names it: with no class, by its tag under
+    /// the class of the nearest element above it that has one.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animated_element_is_named_as_the_web_names_it() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .child(
+                    El::new()
+                        .tag("i")
+                        .style("width", "10px")
+                        .style("height", "10px")
+                        .style("animation", "ping 1s linear"),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        assert!(
+            parts.iter().any(|part| part.name == "dot i"),
+            "{:?}",
+            parts.iter().map(|part| part.name).collect::<Vec<_>>()
+        );
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on

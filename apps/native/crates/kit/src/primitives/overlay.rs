@@ -970,6 +970,9 @@ pub struct Kept {
     pub pointed: bool,
     /// What opens it took the focus handle it was given, so focus can go back to it.
     pub trigger_tracks: bool,
+    /// It opened when a timer ran out (a delay after pointing), not in answer to something done: the web draws it
+    /// from the frame after, where what is done is drawn in the frame it is done in.
+    pub timed: bool,
 }
 
 impl Kept {
@@ -989,6 +992,7 @@ impl Kept {
             timer: None,
             pointed: false,
             trigger_tracks: false,
+            timed: false,
         }
     }
 
@@ -1085,11 +1089,17 @@ impl Changer {
 
     pub fn change(&self, next: bool, window: &mut Window, cx: &mut App) {
         if next == self.shown(cx) {
+            // Held from outside, its own state still follows: let go, it is what was asked for last, not what was
+            // asked for before it was held.
+            if self.open.is_some() {
+                self.kept.update(cx, |kept, _| kept.own = next);
+            }
             return;
         }
         self.kept.update(cx, |kept, _| {
             kept.timer = None;
             kept.own = next;
+            kept.timed = false;
         });
         if let Some(on) = &self.on_open_change {
             on(next, window, cx);
@@ -1114,6 +1124,7 @@ impl Changer {
                     this.kept.update(cx, |kept, _| kept.pointed = true);
                 }
                 this.change(next, window, cx);
+                this.kept.update(cx, |kept, _| kept.timed = next);
             })
             .ok();
         });
