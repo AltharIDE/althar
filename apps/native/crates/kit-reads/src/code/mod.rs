@@ -4,6 +4,11 @@
 
 #[allow(clippy::module_inception)]
 mod code;
+mod code_lines;
+mod code_view;
+
+pub use code_lines::{CodeLines, shown_lines};
+pub use code_view::{CodePeek, Editor, OnGo, code_title};
 
 pub use code::{
     Changed, CodeMode, CodeRead, CodeWhere, Content, FoundCode, FoundFile, LinesNow, PLAIN_PATH,

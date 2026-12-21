@@ -1278,6 +1278,33 @@ impl Build {
             };
             let inline = css.display.is_none_or(Display::inline)
                 && css.position != Some(gpui_kit::Position::Absolute);
+            // Words in a line of text, with nothing of their own that moves: set in the line, as a span is, not as
+            // a box of their own (`.from > * + *::before { content: '·' }`).
+            let still = css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
+                && css.extra.animations.as_ref().is_none_or(Vec::is_empty);
+            if let (true, false, true, Some(content)) = (
+                inline,
+                flow,
+                still,
+                css.extra
+                    .content
+                    .clone()
+                    .flatten()
+                    .filter(|text| !text.is_empty()),
+            ) {
+                let under = own.under(&css);
+                let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
+                if let Some(align) = css.vertical_align {
+                    span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
+                }
+                if let Some(white_space) = css.white_space {
+                    span = span.white_space(white_space);
+                }
+                run.push(Piece::Open(Box::new(span)));
+                run.push(Piece::Text(under.words(&content)));
+                run.push(Piece::Close);
+                return;
+            }
             place(
                 part.children(text).into_any_element(),
                 inline.then_some(&*css),
@@ -1669,6 +1696,37 @@ mod tests {
 
     /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
     #[cfg(feature = "test-support")]
+    /// A `::before` with words, in a line of text, is set in the line, as a span is: `.from > * + *::before`'s "·"
+    /// starts the line of the span it is before.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_pseudo_element_with_words_sits_in_its_line() {
+        static CODE: Module = Module::new("thread/Code/Code.module.css");
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                div().w(px(400.)).child(
+                    el(&CODE, "from")
+                        .tag("span")
+                        .child(El::new().tag("span").text("main"))
+                        .child(El::new().tag("span").text("now")),
+                )
+            },
+        );
+        let lines: Vec<String> = cx.update(|window, _| {
+            window
+                .take_painted_text()
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        });
+        assert!(lines.iter().any(|line| line == "·now"), "{lines:?}");
+    }
+
     #[test]
     fn draws_a_tree_from_its_module() {
         let mut app = app();
