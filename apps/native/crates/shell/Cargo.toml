@@ -59,10 +59,11 @@ async-channel = "=2.5.0"
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "=3.7.0"
 
-# DPAPI, AES-GCM (ring's) and the Run key, for sealing and opening at login on Windows; its power, for keeping it awake.
+# DPAPI, AES-GCM (ring's) and the Run key, for sealing and opening at login on Windows; its power, for keeping it awake;
+# and the runtime's launch, its control channel a named pipe on the C runtime's fd 3 (runtime/launch/windows.rs).
 [target.'cfg(windows)'.dependencies]
 windows-registry = "=0.6.1"
-windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Power"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Threading"] }
 
 # The end-to-end test reads a window's connection with the app's own API client, on the executor it runs on.
 [dev-dependencies]

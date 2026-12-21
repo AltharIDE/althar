@@ -97,3 +97,6 @@ jobs:
       - run: cargo check --locked --release --workspace
       - run: cargo test --locked --release -p althar-kit --features test-support
       - run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
+      # The runtime's launch on Windows, its control channel as the C runtime's fd 3, against the runner's real Node.
+      - if: runner.os == 'Windows'
+        run: cargo test --locked --release -p althar-shell --lib runtime::launch
