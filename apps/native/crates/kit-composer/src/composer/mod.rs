@@ -70,6 +70,8 @@ pub struct Dictation {
     pub busy: bool,
     pub arrived: bool,
     pub progress: Option<f32>,
+    /// What went wrong writing down the last recording, where it did: only whether there is one is read.
+    pub failed: Option<serde::de::IgnoredAny>,
     pub expanded: Option<bool>,
     pub inputs: Option<Vec<DictationInput>>,
     pub input: Option<SharedString>,
@@ -461,6 +463,47 @@ impl RenderOnce for Composer {
             })
         };
 
+        // Sent while dictating, it waits for what was said, stopping the recording first; once written down, it goes
+        // with the rest, or, where writing it down failed, isn't sent and says so.
+        let failed_now = p.dictation.as_ref().is_some_and(|d| d.failed.is_some());
+        let finish = window.use_keyed_state((id.clone(), "finish"), cx, |_, _| Finish::default());
+        if !failed_now && finish.read(cx).not_sent {
+            finish.update(cx, |finish, _| finish.not_sent = false);
+        }
+        if let (Some((now, failed_before)), false) = (finish.read(cx).finishing, dictating) {
+            finish.update(cx, |finish, _| finish.finishing = None);
+            if failed_before != failed_now {
+                finish.update(cx, |finish, _| finish.not_sent = true);
+            } else {
+                let deliver = deliver.clone();
+                window.on_next_frame(move |window, cx| deliver(now, window, cx));
+            }
+        }
+        let finishing = finish.read(cx).finishing.is_some();
+        let not_sent = finish.read(cx).not_sent;
+        let deliver: On<bool> = {
+            let (finish, deliver, stop) = (
+                finish.clone(),
+                deliver.clone(),
+                on.on_stop_dictation.clone(),
+            );
+            let recording = p.dictation.as_ref().is_some_and(|d| d.elapsed.is_some());
+            Rc::new(move |now, window, cx| {
+                if finish.read(cx).finishing.is_some() {
+                    return;
+                }
+                finish.update(cx, |finish, _| finish.not_sent = false);
+                if !dictating {
+                    return deliver(now, window, cx);
+                }
+                finish.update(cx, |finish, _| finish.finishing = Some((now, failed_now)));
+                if let (true, Some(stop)) = (recording, &stop) {
+                    stop(window, cx);
+                }
+                window.refresh();
+            })
+        };
+
         let note = typed.contains('\n').then(|| t.newline_note.clone());
 
         // Enter sends: while the agent works, ⌘Enter the other way from Enter (now, or queued).
@@ -558,7 +601,14 @@ impl RenderOnce for Composer {
         let field_el = el(&STYLES, "field").child(textarea);
 
         // The send button, the stop, or the key that takes a suggestion or focuses the composer.
-        let action: Option<AnyElement> = if drafted {
+        let action: Option<AnyElement> = if finishing {
+            Some(
+                IconButton::new((id.clone(), "send"), IconName::Up, t.finishing.clone())
+                    .tone(IconButtonTone::Fill)
+                    .busy(true)
+                    .into_any_element(),
+            )
+        } else if drafted {
             let label = if p.busy {
                 if steering {
                     t.send_now.clone()
@@ -1032,6 +1082,27 @@ impl RenderOnce for Composer {
             .when_some(queue, |form, queue| form.child(queue))
             .when_some(problem, |form, problem| form.child(problem))
             .when_some(arrived, |form, arrived| form.child(arrived))
+            .when(not_sent, |form| {
+                let dismiss = finish.clone();
+                form.child(
+                    el(&STYLES, "problem").element(
+                        Problem::new((id.clone(), "not-sent"), t.not_sent.clone())
+                            .size(ProblemSize::Small)
+                            .action(
+                                IconButton::new(
+                                    (id.clone(), "dismiss-not-sent"),
+                                    IconName::Close,
+                                    t.dismiss_not_sent.clone(),
+                                )
+                                .size(IconButtonSize::Small)
+                                .on_click(move |_, window, cx| {
+                                    dismiss.update(cx, |finish, _| finish.not_sent = false);
+                                    window.refresh();
+                                }),
+                            ),
+                    ),
+                )
+            })
             .when_some(attachments, |form, list| form.child(list))
             .child(field_el)
             .child(bar);
@@ -1085,6 +1156,14 @@ impl RenderOnce for Composer {
             })
             .child(form)
     }
+}
+
+/// What a send while dictating keeps: whether it waits, sending now or queued, and whether the recording had failed
+/// before; and whether the last such send failed to go.
+#[derive(Default)]
+struct Finish {
+    finishing: Option<(bool, bool)>,
+    not_sent: bool,
 }
 
 /// Beside the microphone: which microphone it hears.
