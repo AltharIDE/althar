@@ -9,7 +9,7 @@ use gpui_kit::{Bounds, Pixels};
 
 use super::{
     page::{Block, Page},
-    script::{By, RoleStates, Scope, Target, Text},
+    script::{By, RoleStates, Scope, Target, Text, Walk},
 };
 
 /// An element as a play holds it: a node of the tree, a block of text, the story's root or the body. A node is the
@@ -43,6 +43,28 @@ fn dom_at(page: &Page, at: usize) -> DomAt {
         .filter(|element| dom_key(element) == key)
         .count();
     DomAt { key, nth }
+}
+
+/// The element of the CSS engine's an element found is, or is drawn as: itself where a selector or a walk found it;
+/// for a node, the innermost of the engine's elements in the same box, which a node of its draws as the web's
+/// element does.
+pub fn dom_of(page: &Page, element: &Element) -> Option<usize> {
+    match element {
+        Element::Dom(at) => dom_index(page, at),
+        Element::Node(id) => {
+            let node = page.node(*id)?;
+            page.dom
+                .iter()
+                .enumerate()
+                .filter(|(at, dom)| {
+                    !page.is_span(*at) && dom.layer == node.layer && dom.bounds == node.bounds
+                })
+                .map(|(at, _)| at)
+                .next_back()
+        }
+        Element::Text(text) => dom_of(page, &Element::Node(text.node?)),
+        Element::Root | Element::Body => None,
+    }
 }
 
 /// Where an element of the CSS engine's is in the page now.
@@ -117,6 +139,54 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
         ))),
         By::Root => Ok(Found::One(Some(Element::Root))),
         By::Body => Ok(Found::One(Some(Element::Body))),
+        By::Walk { walk, of } => {
+            let from = one(page, refs, of)?;
+            let Some(at) = dom_of(page, &from) else {
+                return Err(
+                    "native can't walk the document from it: the CSS engine didn't draw it".into(),
+                );
+            };
+            let parent = page.dom[at].parent;
+            let siblings = || {
+                page.dom
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, element)| element.parent == parent && parent.is_some())
+                    .map(|(index, _)| index)
+            };
+            let found: Vec<usize> = match walk {
+                Walk::Parent => parent.into_iter().collect(),
+                Walk::Previous => siblings()
+                    .take_while(|index| *index != at)
+                    .last()
+                    .into_iter()
+                    .collect(),
+                Walk::Next => siblings()
+                    .skip_while(|index| *index != at)
+                    .nth(1)
+                    .into_iter()
+                    .collect(),
+                Walk::Children => page
+                    .dom
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, element)| element.parent == Some(at))
+                    .map(|(index, _)| index)
+                    .collect(),
+            };
+            let found: Vec<Element> = found
+                .into_iter()
+                .map(|index| Element::Dom(dom_at(page, index)))
+                .collect();
+            if target.all {
+                return Ok(Found::Many(found));
+            }
+            match found.into_iter().next() {
+                Some(element) => Ok(Found::One(Some(element))),
+                None if optional || *walk != Walk::Parent => Ok(Found::One(None)),
+                None => Err("its parent isn't one the CSS engine drew".into()),
+            }
+        }
         By::Closest { role, of } => {
             let from = one(page, refs, of)?;
             let mut at = match from {
@@ -273,6 +343,7 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
         | By::Root
         | By::Body
         | By::Closest { .. }
+        | By::Walk { .. }
         | By::Selector(_)
         | By::Title(_) => {
             unreachable!("found without a query")
@@ -356,7 +427,60 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
         Within::Nothing => false,
     };
     let mut found = Vec::new();
-    for block in page.blocks.iter().filter(|block| inside(block)) {
+    // An element of the CSS engine's is found by its own words, as Testing Library finds an element: neither by the
+    // words of what it holds, nor by its `::before` and `::after`.
+    let held = |element: &althar_kit::observe::Dom| match *within {
+        Within::All => true,
+        Within::Layer(layer) => element.layer == layer,
+        Within::Node(outer) => page.node(outer).is_some_and(|node| {
+            element.layer == node.layer
+                && element.lines.start >= node.lines.start
+                && element.lines.end <= node.lines.end
+                && !element.lines.is_empty()
+        }),
+        // Found among an element's own, by what holds it: below.
+        Within::Dom(_) | Within::Nothing => false,
+    };
+    let mut owned = vec![false; page.dom.len()];
+    for (at, element) in page.dom.iter().enumerate() {
+        let own = super::script::collapse(&element.text);
+        if own.is_empty() {
+            continue;
+        }
+        owned[at] = true;
+        let inside = match *within {
+            Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
+            _ => held(element),
+        };
+        if inside && text.matches(&own) {
+            found.push(Element::Dom(dom_at(page, at)));
+        }
+    }
+    // A block of words set by an element of the engine's with words of its own is that element's: found by it.
+    let engines = |block: &Block| {
+        page.dom
+            .iter()
+            .enumerate()
+            .filter(|(at, element)| {
+                !page.is_span(*at)
+                    && element.layer == block.layer
+                    && element.lines.start <= block.lines.start
+                    && block.lines.end <= element.lines.end
+            })
+            // The innermost: of those holding the same lines, the last, which is inside the others.
+            .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
+            .is_some_and(|(at, element)| {
+                // Its own words, or one of the lines they are set in.
+                let own = super::script::collapse(&element.text);
+                let line = super::script::collapse(&block.text);
+                owned[at] && (line.contains(own.trim()) || own.contains(line.trim()))
+            })
+    };
+    for block in page
+        .blocks
+        .iter()
+        .filter(|block| inside(block) && !engines(block))
+    {
         if says(block, &block.text, text) {
             found.push(at(page, block, &block.text));
         } else if block.lines.len() > 1 {
@@ -597,6 +721,10 @@ mod tests {
             layer: 0,
             lines: 0..0,
             visible: true,
+            text: SharedString::default(),
+            spans: Vec::new(),
+            style: Vec::new(),
+            computed: Vec::new(),
         }
     }
 
@@ -620,6 +748,81 @@ mod tests {
                 nth: 0
             })))
         );
+    }
+
+    /// `getByText` finds an element by its own words, as Testing Library does: a span set in a sentence (`<p>Fixed in
+    /// <code>6c3783c</code></p>`) by its words, and neither the sentence by the span's words nor by all of them.
+    #[test]
+    fn an_element_is_found_by_its_own_words() {
+        let mut page = Page::default();
+        let mut sentence = element("p", Bounds::default(), None);
+        sentence.text = "Fixed in ".into();
+        sentence.spans = vec![althar_kit::observe::DomSpan {
+            tag: "code".into(),
+            text: "6c3783c".into(),
+            ..Default::default()
+        }];
+        page.dom = crate::plays::page::with_spans(&[sentence]);
+        let find = |words: &str| {
+            let target =
+                crate::plays::script::Target::read(&serde_json::json!({ "text": words })).unwrap();
+            super::find(&page, &super::Refs::default(), &target, true).unwrap()
+        };
+        assert_eq!(
+            find("6c3783c"),
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "code.".into(),
+                nth: 0
+            })))
+        );
+        assert_eq!(
+            find("Fixed in"),
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "p.".into(),
+                nth: 0
+            })))
+        );
+        assert_eq!(find("Fixed in 6c3783c"), super::Found::One(None));
+    }
+
+    /// `parentElement`, `previousElementSibling` and `children` walk the CSS engine's elements: from one a selector
+    /// found, to the element holding it and the ones beside it.
+    #[test]
+    fn a_walk_goes_to_the_parent_and_the_siblings() {
+        let mut page = Page::default();
+        page.dom = vec![
+            element("figure", Bounds::default(), None),
+            element("button", Bounds::default(), Some(0)),
+            element("img", Bounds::default(), Some(0)),
+        ];
+        let find = |json: serde_json::Value| {
+            let target = crate::plays::script::Target::read(&json).unwrap();
+            super::find(&page, &super::Refs::default(), &target, true).unwrap()
+        };
+        let dom = |key: &str| {
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: key.into(),
+                nth: 0,
+            })))
+        };
+        assert_eq!(
+            find(serde_json::json!({ "walk": "parent", "of": { "selector": "img" } })),
+            dom("figure.")
+        );
+        assert_eq!(
+            find(serde_json::json!({ "walk": "previous", "of": { "selector": "img" } })),
+            dom("button.")
+        );
+        assert_eq!(
+            find(serde_json::json!({ "walk": "next", "of": { "selector": "img" } })),
+            super::Found::One(None)
+        );
+        match find(
+            serde_json::json!({ "walk": "children", "of": { "selector": "figure" }, "all": true }),
+        ) {
+            super::Found::Many(children) => assert_eq!(children.len(), 2),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// A scroller 100 wide holding a row 250 wide, laid out whole: what it holds runs 250 from its left.

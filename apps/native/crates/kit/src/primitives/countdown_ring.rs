@@ -49,6 +49,17 @@ impl Styled for CountdownRing {
     }
 }
 
+/// A number as JavaScript writes it, as React sets a unitless style to it: `0`, `40.840704496667314`, `NaN`.
+fn js_number(number: f64) -> String {
+    if number.is_nan() {
+        return "NaN".into();
+    }
+    if number == number.trunc() && number.abs() < 1e21 {
+        return format!("{}", number as i64);
+    }
+    format!("{number}")
+}
+
 impl RenderOnce for CountdownRing {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
@@ -57,6 +68,9 @@ impl RenderOnce for CountdownRing {
         } else {
             self.left.clamp(0., 1.)
         };
+        // What the web's circle says inline: its round, and how much of it is past (`NaN` for no share at all).
+        let round = 2. * std::f64::consts::PI * f64::from(RADIUS);
+        let share = f64::from(self.left).clamp(0., 1.);
         let left = eased_number_over((self.id.clone(), "left"), left, MOVE, LINEAR, window, cx);
         let (track, ink) = (colour(theme.n_4), colour(theme.t_2));
         // `<svg class="ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden focusable="false">` and its two
@@ -71,7 +85,13 @@ impl RenderOnce for CountdownRing {
             .style("position", "relative")
             .refine(&self.style)
             .child(El::new().tag("circle").class(&STYLES, "track"))
-            .child(El::new().tag("circle").class(&STYLES, "left"))
+            .child(
+                El::new()
+                    .tag("circle")
+                    .class(&STYLES, "left")
+                    .style("stroke-dasharray", js_number(round))
+                    .style("stroke-dashoffset", js_number(round * (1. - share))),
+            )
             .element(
                 canvas(
                     |_, _, _| {},
@@ -103,5 +123,19 @@ impl RenderOnce for CountdownRing {
                 .left_0()
                 .size_full(),
             )
+    }
+}
+
+#[cfg(test)]
+mod numbers {
+    /// The circle's inline numbers, as React writes a unitless style: as JavaScript prints the number.
+    #[test]
+    fn numbers_are_written_as_javascript_writes_them() {
+        assert_eq!(super::js_number(0.), "0");
+        assert_eq!(
+            super::js_number(2. * std::f64::consts::PI * 6.5),
+            "40.840704496667314"
+        );
+        assert_eq!(super::js_number(f64::NAN), "NaN");
     }
 }

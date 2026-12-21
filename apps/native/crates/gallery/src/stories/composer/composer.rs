@@ -479,10 +479,30 @@ fn plain(handler: Option<Handler>) -> Option<Plain> {
     handler.map(|on| Rc::new(move |_: &mut Window, _: &mut App| on.call(())) as _)
 }
 
-pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+/// A story whose render keeps what is typed in its own state (`const [value, setValue] = useState('')`).
+const KEEPS_ITS_VALUE: &str = "composer-composer--sends-on-enter";
+
+pub fn composer(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let dictation = props.at("dictation");
+    let mut composed = props.de::<ComposerProps>();
+    let mut on_change = with_id(props.handler("onChange"));
+    if props.story() == KEEPS_ITS_VALUE {
+        let value =
+            window.use_keyed_state((props.id(), "value"), cx, |_, _| SharedString::default());
+        composed.value = value.read(cx).clone();
+        let told = on_change.take();
+        on_change = Some(Rc::new(
+            move |words: SharedString, window: &mut Window, cx: &mut App| {
+                value.update(cx, |value, _| *value = words.clone());
+                if let Some(told) = &told {
+                    told(words, window, cx);
+                }
+                window.refresh();
+            },
+        ));
+    }
     let on = ComposerHandlers {
-        on_change: with_id(props.handler("onChange")),
+        on_change,
         on_submit: with_id(props.handler("onSubmit")),
         on_send_now: with_id(props.handler("onSendNow")),
         on_stop_agent: plain(props.handler("onStopAgent")),
@@ -516,7 +536,7 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 ) as _
             }),
     };
-    let mut composer = Composer::new(props.id(), props.de::<ComposerProps>())
+    let mut composer = Composer::new(props.id(), composed)
         .handlers(on)
         .commands(super::commands::commands_of(props, "commands"))
         .picks(

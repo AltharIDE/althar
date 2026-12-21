@@ -30,7 +30,6 @@ impl CallLog {
     }
 
     /// The calls of one function, by its name.
-    #[allow(dead_code, reason = "for plays, once the gallery runs them")]
     pub fn of(&self, name: &str) -> Vec<Call> {
         self.0
             .borrow()

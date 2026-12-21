@@ -6,18 +6,22 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontFeatures, FontWeight, Hsla, IntoElement, ParentElement,
-    RenderOnce, SharedString, Styled, Window, div, prelude::FluentBuilder as _, px, relative,
+    App, ElementId, FontFeatures, FontWeight, Hsla, IntoElement, ParentElement, RenderOnce,
+    SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use althar_kit::{
     ActiveTheme,
     control::eased_number_over,
+    css::{El, el},
     foundations::picture::{Picture, css},
     theme::colour,
 };
 
-use super::load::{LoadAgents, LoadGlance, LoadPoint, fewer_of, fewer_words, percent};
+use super::{
+    PEEK,
+    load::{LoadAgents, LoadGlance, LoadPoint, fewer_of, fewer_words, percent},
+};
 
 /// `font-variant-numeric: tabular-nums`, beside the root's own features.
 pub fn tabular<E: Styled>(part: E) -> E {
@@ -48,8 +52,14 @@ pub fn to_fixed1(number: f64) -> String {
     format!("{sign}{}.{}", tenths / 10, tenths % 10)
 }
 
+/// `width: <share>%`, as an inline style.
+fn percent_of(share: f32) -> String {
+    format!("{:.4}%", share * 100.)
+}
+
 /// A share of the whole as a bar: Althar's part in cobalt, the rest in ink. Decoration: the words beside it say the
-/// numbers. Each part's width eases over `--slow` as the share changes.
+/// numbers. The bar is the module's (`.bar`, `.ours`, `.rest`); each part's width eases over `--slow` as the share
+/// changes, which the engine doesn't draw for a size, so the easing is made here and given as the inline `width`.
 #[derive(IntoElement)]
 pub struct SplitBar {
     id: ElementId,
@@ -65,11 +75,9 @@ impl SplitBar {
             ours,
         }
     }
-}
 
-impl RenderOnce for SplitBar {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
+    /// `<SplitBar>`'s tree.
+    pub(super) fn tree(self, window: &mut Window, cx: &mut App) -> El {
         let all = clamp(self.total);
         let mine = all.min(clamp(self.ours));
         // `.bar i { transition: width var(--slow) var(--ease) }`, nothing with less motion.
@@ -87,40 +95,32 @@ impl RenderOnce for SplitBar {
             width("ours", mine, window, cx),
             width("rest", all - mine, window, cx),
         );
-        div()
-            .flex()
-            .gap(px(1.))
-            .h(px(4.))
-            .w_full()
-            .rounded(px(99.))
-            .bg(colour(theme.chip))
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex_none()
-                    .h_full()
-                    .w(relative(ours))
-                    .bg(colour(theme.live)),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .h_full()
-                    .w(relative(rest))
-                    .bg(colour(theme.t_3)),
-            )
+        el(&PEEK, "bar")
+            .tag("span")
+            .attr("aria-hidden", "true")
+            .child(el(&PEEK, "ours").tag("i").style("width", percent_of(ours)))
+            .child(el(&PEEK, "rest").tag("i").style("width", percent_of(rest)))
+    }
+}
+
+impl RenderOnce for SplitBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.tree(window, cx)
     }
 }
 
 /// The CPU over the last readings, right to left from now: all of it as a line, Althar's part as cobalt under it.
 /// Fewer readings than there is room for begin part way along, at a dot, the room before them left empty. Drawn as the
-/// web's `<svg>` is, from the same path data.
+/// web's `<svg>` is, from the same path data: the engine draws no `<path>`, so the document stays hand-written beside
+/// the `.spark` element that sizes and places it.
 #[derive(IntoElement)]
 pub struct Trace {
     points: Vec<LoadPoint>,
     slots: usize,
     width: f32,
     height: f32,
+    /// Laid along a row, it is as wide as its column (`.along .spark`), not at its width.
+    along: bool,
 }
 
 impl Trace {
@@ -130,7 +130,13 @@ impl Trace {
             slots,
             width,
             height,
+            along: false,
         }
+    }
+
+    fn along(mut self, along: bool) -> Trace {
+        self.along = along;
+        self
     }
 
     /// The document the web's `<svg>` is: its area, its line and the dot it begins at, in the theme's inks.
@@ -174,67 +180,29 @@ impl Trace {
             h = self.height,
         )
     }
+
+    /// `<svg className={s.spark} width height>`.
+    pub(super) fn tree(&self, cx: &App) -> El {
+        let theme = cx.theme().tokens;
+        let document = self.document(colour(theme.t_3), colour(theme.live));
+        // The picture sits in a box of the svg's own size, which GPUI measures where the engine doesn't find the
+        // width of an `<svg>`'s picture; laid along, the `.spark` is its column's wide and the box fills it.
+        let picture = if self.along {
+            div().w_full().h(px(self.height))
+        } else {
+            div().flex_none().w(px(self.width)).h(px(self.height))
+        };
+        el(&PEEK, "spark")
+            .tag("svg")
+            .attr("aria-hidden", "true")
+            .element(picture.child(Picture::new(document)))
+    }
 }
 
 impl RenderOnce for Trace {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let document = self.document(colour(theme.t_3), colour(theme.live));
-        div()
-            .flex_none()
-            .w(px(self.width))
-            .h(px(self.height))
-            .child(Picture::new(document))
+        self.tree(cx)
     }
-}
-
-/// `.row`'s figure and name (`.name`, `.figure`): a reading's first line.
-fn head(name: SharedString, figure: SharedString, cx: &App) -> impl IntoElement {
-    let theme = cx.theme().tokens;
-    // `align-items: baseline` on the web: the two are one size on one line, so their tops are where their baselines
-    // put them, and GPUI's flex finds no baseline in a box of words.
-    div()
-        .flex()
-        .items_start()
-        .justify_between()
-        .child(
-            div()
-                .min_w(px(0.))
-                .text_size(px(12.))
-                .text_color(colour(theme.t_2))
-                .child(name),
-        )
-        .child(tabular(
-            div()
-                .flex_none()
-                .text_size(px(12.))
-                .text_color(colour(theme.t_1))
-                .whitespace_nowrap()
-                .child(figure),
-        ))
-}
-
-/// `.work`: a line under a reading's bar, small and quiet, with the cobalt key where it is Althar's part.
-fn under(key: bool, words: SharedString, cx: &App) -> impl IntoElement {
-    let theme = cx.theme().tokens;
-    tabular(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(px(11.))
-            .text_color(colour(theme.t_3)),
-    )
-    .when(key, |line| {
-        line.child(
-            div()
-                .flex_none()
-                .size(px(6.))
-                .rounded(px(2.))
-                .bg(colour(theme.live)),
-        )
-    })
-    .child(words)
 }
 
 /// One reading as a row (`.row`): its name and figure, a bar of the whole with Althar's part, and Althar's part said
@@ -272,20 +240,28 @@ impl Figure {
         self.work = Some(work.into());
         self
     }
+
+    /// `<Figure>`'s tree.
+    pub(super) fn tree(self, window: &mut Window, cx: &mut App) -> El {
+        let shows = self.ours.is_some_and(|ours| ours > 0.);
+        el(&PEEK, "row")
+            .child(el(&PEEK, "name").tag("span").text(self.name))
+            .child(el(&PEEK, "figure").tag("span").text(self.figure))
+            .child(SplitBar::new(self.id, self.total, self.ours.unwrap_or(0.)).tree(window, cx))
+            .when(shows, |row| {
+                row.child(
+                    el(&PEEK, "work")
+                        .tag("span")
+                        .child(el(&PEEK, "key").tag("i").attr("aria-hidden", "true"))
+                        .text(self.work.unwrap_or_default()),
+                )
+            })
+    }
 }
 
 impl RenderOnce for Figure {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shows = self.ours.is_some_and(|ours| ours > 0.);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(head(self.name, self.figure, cx))
-            .child(SplitBar::new(self.id, self.total, self.ours.unwrap_or(0.)))
-            .when(shows, |row| {
-                row.child(under(true, self.work.unwrap_or_default(), cx))
-            })
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.tree(window, cx)
     }
 }
 
@@ -305,39 +281,38 @@ impl Agents {
             agents,
         }
     }
-}
 
-impl RenderOnce for Agents {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    /// `<Agents>`'s tree.
+    pub(super) fn tree(self, window: &mut Window, cx: &mut App) -> El {
         let t = &althar_words::words().kit.chrome.load_peek;
         let agents = self.agents;
         let share = agents.busy as f32 / agents.configured.max(1) as f32;
         let fewer = fewer_of(&agents);
         let away = agents.on_workers.unwrap_or(0);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .child(head(
-                t.agents.into(),
-                t.agents_figure(f64::from(agents.busy), f64::from(agents.configured))
-                    .into(),
-                cx,
-            ))
-            .child(SplitBar::new(self.id, share, share))
+        let work = |words: SharedString| el(&PEEK, "work").tag("span").text(words);
+        el(&PEEK, "row")
+            .child(el(&PEEK, "name").tag("span").text(t.agents))
+            .child(
+                el(&PEEK, "figure")
+                    .tag("span")
+                    .text(t.agents_figure(f64::from(agents.busy), f64::from(agents.configured))),
+            )
+            .child(SplitBar::new(self.id, share, share).tree(window, cx))
             .when(away > 0, |row| {
-                row.child(under(false, t.on_workers(f64::from(away)).into(), cx))
+                row.child(work(t.on_workers(f64::from(away)).into()))
             })
             .when_some(fewer, |row, (at_once, why)| {
-                row.child(under(false, fewer_words(at_once, why).into(), cx))
+                row.child(work(fewer_words(at_once, why).into()))
             })
             .when(agents.waiting > 0, |row| {
-                row.child(under(
-                    false,
-                    t.waiting(f64::from(agents.waiting)).into(),
-                    cx,
-                ))
+                row.child(work(t.waiting(f64::from(agents.waiting)).into()))
             })
+    }
+}
+
+impl RenderOnce for Agents {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.tree(window, cx)
     }
 }
 
@@ -389,25 +364,23 @@ impl LoadReadings {
 }
 
 impl RenderOnce for LoadReadings {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &althar_words::words().kit.chrome.load_peek;
-        let theme = cx.theme().tokens;
         let load = self.load;
         let id = self.id;
         let slots = self.slots.unwrap_or(load.history.len());
-        let trace = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(Trace::new(load.history.clone(), slots, self.width, 40.))
+        let trace = el(&PEEK, "trace")
             .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_size(px(10.5))
-                    .text_color(colour(theme.t_3))
-                    .child(t.ago)
-                    .child(t.now),
+                Trace::new(load.history.clone(), slots, self.width, 40.)
+                    .along(self.along)
+                    .tree(cx),
+            )
+            .child(
+                el(&PEEK, "axis")
+                    .tag("span")
+                    .attr("aria-hidden", "true")
+                    .child(El::new().tag("span").text(t.ago))
+                    .child(El::new().tag("span").text(t.now)),
             );
         let cpu = Figure::new(
             (id.clone(), "cpu"),
@@ -416,11 +389,10 @@ impl RenderOnce for LoadReadings {
             load.cpu,
             load.work,
         )
-        .work(t.work(f64::from(percent(load.work.unwrap_or(0.)))));
-        let memory = div()
-            .flex()
-            .flex_col()
-            .gap(px(if self.along { 18. } else { 10. }))
+        .work(t.work(f64::from(percent(load.work.unwrap_or(0.)))))
+        .tree(window, cx);
+        // Swap goes with memory, under it, so laid along they share a column.
+        let memory = el(&PEEK, "memory")
             .child(
                 Figure::new(
                     (id.clone(), "memory"),
@@ -429,51 +401,33 @@ impl RenderOnce for LoadReadings {
                     load.memory,
                     load.work_memory,
                 )
-                .work(t.work(f64::from(percent(load.work_memory.unwrap_or(0.))))),
+                .work(t.work(f64::from(percent(load.work_memory.unwrap_or(0.)))))
+                .tree(window, cx),
             )
             .when_some(load.swap.as_ref(), |memory, swap| {
-                memory.child(Figure::new(
-                    (id.clone(), "swap"),
-                    t.swap,
-                    t.memory_figure(&swap.used, &swap.total),
-                    swap.share,
-                    None,
-                ))
+                memory.child(
+                    Figure::new(
+                        (id.clone(), "swap"),
+                        t.swap,
+                        t.memory_figure(&swap.used, &swap.total),
+                        swap.share,
+                        None,
+                    )
+                    .tree(window, cx),
+                )
             });
         let agents = self
             .agents
-            .map(|agents| Agents::new((id.clone(), "agents"), agents).into_any_element());
-        if self.along {
-            // `.along`: the trace's column, then a column each for CPU, memory and the agents, 30px apart. The
-            // container query that folds it to two columns under 720px is the consumer's width to give.
-            let column = |part: AnyElement| div().flex_1().min_w(px(0.)).child(part);
-            return div()
-                .flex()
-                .items_start()
-                .gap(px(30.))
-                .min_w(px(0.))
-                .child(div().flex_none().w(px(240.)).min_w(px(180.)).child(trace))
-                .child(column(cpu.into_any_element()))
-                .child(column(memory.into_any_element()))
-                .when_some(agents, |row, agents| row.child(column(agents)))
-                .into_any_element();
-        }
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .min_w(px(0.))
+            .map(|agents| Agents::new((id.clone(), "agents"), agents).tree(window, cx));
+        el(&PEEK, "readings")
+            .when(self.along, |readings| readings.class(&PEEK, "along"))
             .child(trace)
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
+                el(&PEEK, "machine")
                     .child(cpu)
                     .child(memory)
                     .when_some(agents, |machine, agents| machine.child(agents)),
             )
-            .into_any_element()
     }
 }
 
