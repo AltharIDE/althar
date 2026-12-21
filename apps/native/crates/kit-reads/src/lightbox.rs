@@ -870,7 +870,13 @@ mod tests {
         assert!((w / h - 16. / 9.).abs() < 1e-4);
         // a tall picture is held to the height the caption leaves
         let (w, h) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
-        assert!((h - (900. - 40. - 12. - 80.)).abs() < 1e-3 && w < 390.);
+        assert!((h - (900. - 40. - 12. - 80.)).abs() < 0.05 && w < 390.);
+        // its width a whole number of 64ths of a pixel, cut down, and its height that width's: Portrait's
+        // 250.89 × 771.97 where the height left is 772, as Chromium lays it out
+        let (w, h) = frame_size((900., 900.), 36., Some((390., 1200.)), false);
+        assert_eq!(w * 64., (w * 64.).floor());
+        assert!((w - 250.89).abs() < 0.005, "{w}");
+        assert!((h - 771.97).abs() < 0.005, "{h}");
         // at actual size, its own size within the window
         assert_eq!(
             frame_size((900., 900.), 40., Some((240., 120.)), true),

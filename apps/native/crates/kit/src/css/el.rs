@@ -3755,12 +3755,16 @@ mod tests {
         frame(cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
         // `.lights:focus-within .close::before`: red while the focus is among the lights.
+        // Its background eases there over `--fast`, as a pseudo-element's does.
+        let eased = std::time::Duration::from_millis(300);
         focus(2, cx);
+        crate::primitives::harness::after(eased, cx);
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
+        crate::primitives::harness::after(eased, cx);
         assert_eq!(drawn(cx), (rest, unlit));
     }
 
