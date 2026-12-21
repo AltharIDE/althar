@@ -149,6 +149,32 @@ impl<H: Host> Driver<'_, H> {
                     (None, None) => holds(!content.trim().is_empty(), "it has no text"),
                 }
             }
+            Assert::Style {
+                property,
+                value,
+                inline,
+            } => {
+                let element = self.one(&target()?)?;
+                let page = self.page()?;
+                let Some(at) = targets::dom_of(page, &element) else {
+                    return fails("native has no style for it: the CSS engine didn't draw it");
+                };
+                let dom = &page.dom[at];
+                let kept = if *inline { &dom.style } else { &dom.computed };
+                let has = kept
+                    .iter()
+                    .find(|(name, _)| name.as_ref() == property)
+                    .map(|(_, value)| value.trim().to_owned());
+                // Inline, a property not set reads as nothing (`''`); computed, one not kept can't be checked.
+                let has = match (has, inline) {
+                    (Some(has), _) => has,
+                    (None, true) => String::new(),
+                    (None, false) => {
+                        return fails(format!("native keeps no computed {property}"));
+                    }
+                };
+                holds(has == *value, &format!("its {property} is “{has}”"))
+            }
             Assert::Attribute { name, value } => {
                 // An element found by a selector has its attributes as the CSS engine drew it with.
                 if let Element::Dom(at) = self.one(&target()?)? {

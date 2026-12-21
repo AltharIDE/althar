@@ -26,6 +26,11 @@ pub fn sample(sampled: bool) {
     SAMPLED.store(sampled, Ordering::Relaxed);
 }
 
+/// Whether loops run without asking for frames, while the gallery samples motion ([`sample`]).
+pub fn sampled() -> bool {
+    SAMPLED.load(Ordering::Relaxed)
+}
+
 /// Whether loops are held at their start.
 pub fn held() -> bool {
     HELD.load(Ordering::Relaxed)
