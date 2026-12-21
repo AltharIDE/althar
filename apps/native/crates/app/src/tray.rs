@@ -243,6 +243,10 @@ mod platform {
 
     impl Mark for Native {
         fn show(&mut self, shown: Shown) {
+            // A Mac's mark stays a template the menu bar tints.
+            #[cfg(target_os = "macos")]
+            let _ = self.icon.set_icon_templated(icon(&shown));
+            #[cfg(not(target_os = "macos"))]
             let _ = self.icon.set_icon(icon(&shown));
             if let Some(menu) = menu(&shown) {
                 self.icon.set_menu(Some(Box::new(menu)));
@@ -262,19 +266,26 @@ mod platform {
                 let _ = clicks.try_send(Heard::Clicked);
             }
         }));
-        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
             let _ = heard.try_send(match event.id.0.as_str() {
                 "quit" => Heard::Quit,
                 _ => Heard::Open,
             });
-        }));
+        })));
         let mut builder = TrayIconBuilder::new()
             .with_tooltip("Althar")
-            // A Mac's mark is a template the menu bar tints; a click opens the sheet, never a menu.
-            .with_icon_as_template(cfg!(target_os = "macos"))
+            // A click opens the sheet, never a menu.
             .with_menu_on_left_click(false);
         if let Some(icon) = icon(&shown) {
-            builder = builder.with_icon(icon);
+            // A Mac's mark is a template the menu bar tints.
+            #[cfg(target_os = "macos")]
+            {
+                builder = builder.with_icon_templated(icon);
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                builder = builder.with_icon(icon);
+            }
         }
         if let Some(menu) = menu(&shown) {
             builder = builder.with_menu(Box::new(menu));
