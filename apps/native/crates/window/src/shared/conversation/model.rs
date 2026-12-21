@@ -1,0 +1,606 @@
+//! A conversation's view model (the renderer's `shared/conversation/useConversation.ts`), the one every thread with a
+//! composer stands on: a task's (and so an aside's, and an artifact's chat), and a project's coordinator's. Each screen
+//! keeps what is its own around it: a task its steps, outputs and Ship, the coordinator its plans and cleared view.
+//!
+//! What differs from the renderer is where the items are: the window's store holds them (althar-store's `Thread`
+//! screen, held while the screen shows), and what the person says shows there at once, as a press on the store
+//! (`Workspace::press`) whose message is the window's copy until the store's arrives. What else the thread is, its head
+//! (the agent working, what waits, who leads), is a read beside the store ([`ConversationOf::head`]), read again after
+//! every press is answered, so a press is under way from the moment it is pressed until a read begun after its answer is
+//! in: the renderer's `confirm`.
+//!
+//! Every press here goes the same way ([`Conversation::act`]): the line over the composer is cleared, the press is under
+//! way by its key, the call goes, what failed is said there in words (`Failed::words`), and the head is read again.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use althar_client::reads::{Read, Watch};
+use althar_client::{Failed, Press, Workspace, command_id};
+use althar_contract::{
+    Call, CoordinatorSnapshot, CoordinatorSnapshotAccepting, FieldAnswer, Lane, SendPayload,
+    SessionSummary, ThreadSnapshot, calls,
+};
+use futures_lite::future::{BoxedLocal, FutureExt};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::model::{Scope, State};
+use crate::models::thread::message_on_its_way;
+use crate::shared::models::{Choice, running_on, upcoming_on};
+
+/// What the person sends, or hands over with: the one press `pending` is of.
+pub const SEND: &str = "send";
+
+/// Any other: under way by this key, which nothing shows.
+pub const PRESS: &str = "act";
+
+/// What every conversation's head has, a task's and the coordinator's alike (the renderer's `Talk`).
+pub trait Head: 'static {
+    fn thread_id(&self) -> &str;
+    fn session(&self) -> Option<&SessionSummary>;
+    /// The runtime's placement for a new message.
+    fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting>;
+}
+
+impl Head for ThreadSnapshot {
+    fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+    fn session(&self) -> Option<&SessionSummary> {
+        self.session.as_ref()
+    }
+    fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
+        self.accepting.as_ref()
+    }
+}
+
+impl Head for CoordinatorSnapshot {
+    fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+    fn session(&self) -> Option<&SessionSummary> {
+        self.session.as_ref()
+    }
+    fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
+        self.accepting.as_ref()
+    }
+}
+
+/// A conversation as its screen has it: how its head is read, and what differs between screens.
+pub struct ConversationOf<S> {
+    /// Its head, without its items: a task's `GetThread` with no items, the coordinator's `GetCoordinator`.
+    pub head: Read<S>,
+    /// Its thread's id, where known before its head is read: a task's from the start, the coordinator's once it is read.
+    pub thread_id: Option<String>,
+    /// A model picked with no lead on the thread starts one on it, as a task's does; or waits for what the person says
+    /// next, as the coordinator's does.
+    pub pick_starts: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Talking {
+    error: Option<String>,
+    /// The presses under way, by key, and how many of each.
+    under: BTreeMap<&'static str, usize>,
+    /// Messages taken back from the queue, out of it from the press until a read of it says so.
+    withdrawn: BTreeSet<String>,
+    /// Messages on their way, by the command that sends them, which nothing can take back yet.
+    sending: BTreeSet<String>,
+    /// The last pick of who leads, until the read after it has landed.
+    last_pick: Option<Choice>,
+}
+
+/// A conversation. Clones are the same.
+pub struct Conversation<S: Head> {
+    inner: Rc<Inner<S>>,
+}
+
+impl<S: Head> Clone for Conversation<S> {
+    fn clone(&self) -> Self {
+        Conversation {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+struct Inner<S: Head> {
+    workspace: Rc<Workspace>,
+    of: ConversationOf<S>,
+    head: Watch<S>,
+    talking: State<Talking>,
+}
+
+/// A command's payload, with its command's id made by the window.
+fn command<C: Call>(mut payload: Value) -> Result<C::Payload, Failed>
+where
+    C::Payload: DeserializeOwned,
+{
+    if let Value::Object(fields) = &mut payload {
+        fields.insert("commandId".into(), Value::String(command_id()));
+    }
+    serde_json::from_value(payload).map_err(|_| Failed::not_sent())
+}
+
+impl<S: Head> Conversation<S> {
+    pub fn new(
+        workspace: Rc<Workspace>,
+        of: ConversationOf<S>,
+        scope: &Scope,
+        shown: bool,
+    ) -> Conversation<S> {
+        let told = scope.clone();
+        let head = workspace
+            .reads()
+            .watch(&of.head, shown, move || told.changed());
+        Conversation {
+            inner: Rc::new(Inner {
+                workspace,
+                of,
+                head,
+                talking: State::new(Talking::default(), scope),
+            }),
+        }
+    }
+
+    /// Shown or hidden with its screen: hidden, its head goes behind, and is read again as it shows.
+    pub fn set_shown(&self, shown: bool) {
+        self.inner.head.set_shown(shown);
+    }
+
+    /// The head as read, none before it is.
+    pub fn head(&self) -> Option<Rc<S>> {
+        self.inner.head.data()
+    }
+
+    /// The thread's id, once known.
+    pub fn thread_id(&self) -> Option<String> {
+        self.head()
+            .map(|head| head.thread_id().to_owned())
+            .or_else(|| self.inner.of.thread_id.clone())
+    }
+
+    /// The session holding the thread, as its head was read.
+    pub fn session(&self) -> Option<SessionSummary> {
+        self.head().and_then(|head| head.session().cloned())
+    }
+
+    /// What went wrong, as the line over the composer says it.
+    pub fn error(&self) -> Option<String> {
+        self.inner.talking.read(|talking| talking.error.clone())
+    }
+
+    pub fn dismiss_error(&self) {
+        self.inner
+            .talking
+            .update_if(|talking| talking.error.take().is_some());
+    }
+
+    /// What the person said is on its way, or the agent it starts: until the thread's head is read again after it.
+    pub fn pending(&self) -> bool {
+        self.busy().contains(SEND)
+    }
+
+    /// The presses under way, by key.
+    pub fn busy(&self) -> BTreeSet<&'static str> {
+        self.inner
+            .talking
+            .read(|talking| talking.under.keys().copied().collect())
+    }
+
+    /// A message taken back from the queue, out of it until a read says so.
+    pub fn withdrawn(&self, item_id: &str) -> bool {
+        self.inner
+            .talking
+            .read(|talking| talking.withdrawn.contains(item_id))
+    }
+
+    /// A message still on its way, by its command: nothing takes it back yet.
+    pub fn is_sending(&self, item_id: &str) -> bool {
+        self.inner
+            .talking
+            .read(|talking| talking.sending.contains(item_id))
+    }
+
+    /// Reads the head again, at once: done once it is in.
+    pub fn read_head(&self) -> BoxedLocal<()> {
+        let reads = self.inner.workspace.reads().clone();
+        let read = self.inner.of.head.clone();
+        async move {
+            let _ = reads.fetch(&read, Lane::Immediate).await;
+        }
+        .boxed_local()
+    }
+
+    fn mark(&self, which: &'static str, by: isize) {
+        self.inner.talking.update(|talking| {
+            let count = talking.under.entry(which).or_default();
+            *count = count.saturating_add_signed(by);
+            if *count == 0 {
+                talking.under.remove(which);
+            }
+        });
+    }
+
+    /// Says what went wrong, over the composer.
+    pub fn fail(&self, failed: &Failed) {
+        let words = failed.words();
+        self.inner
+            .talking
+            .update(|talking| talking.error = Some(words));
+    }
+
+    /// Runs a call as a press: the line cleared and the press under way by `which` before this returns, the call sent
+    /// behind it, what failed said, and the head read again; under way until that read is in. Whether it went.
+    pub fn act(
+        &self,
+        which: &'static str,
+        call: impl Future<Output = Result<(), Failed>> + 'static,
+    ) -> BoxedLocal<bool> {
+        self.inner.talking.update(|talking| talking.error = None);
+        self.mark(which, 1);
+        let conversation = self.clone();
+        async move {
+            let went = match call.await {
+                Ok(()) => true,
+                Err(failed) => {
+                    conversation.fail(&failed);
+                    false
+                }
+            };
+            conversation.read_head().await;
+            conversation.mark(which, -1);
+            went
+        }
+        .boxed_local()
+    }
+
+    /// A call of the workspace's, as a press's send.
+    fn call<C: Call>(&self, payload: Value) -> BoxedLocal<Result<(), Failed>>
+    where
+        C::Payload: DeserializeOwned,
+        C::Success: 'static,
+    {
+        let calls = self.inner.workspace.calls().clone();
+        async move {
+            let payload = command::<C>(payload)?;
+            calls.call::<C>(payload).await.map(|_| ())
+        }
+        .boxed_local()
+    }
+
+    /// Runs `press` to its end on the scope, nothing holding it: a press goes whether or not its screen stays.
+    fn go(&self, press: BoxedLocal<bool>) {
+        self.inner.talking.scope().detach(async move {
+            press.await;
+        });
+    }
+
+    /// What the person says, shown at once after the thread's last item as the window's copy until the store's arrives,
+    /// and gone again if Althar doesn't take it: whether it has it. `after` is the sequence of the last item held.
+    pub fn say(&self, body: &str, now: bool, after: f64) -> BoxedLocal<bool> {
+        let Some(thread_id) = self.thread_id() else {
+            return async { false }.boxed_local();
+        };
+        let disposition = if now {
+            "interrupt_and_continue"
+        } else {
+            "after_current"
+        };
+        let made = command::<calls::Send>(json!({
+            "threadId": thread_id, "body": body, "disposition": disposition,
+        }));
+        let Ok(payload) = made else {
+            return async { false }.boxed_local();
+        };
+        let thread = thread_id.clone();
+        let words = body.to_owned();
+        let press = Press::<calls::Send>::new(
+            move |command_id| SendPayload {
+                command_id: command_id.to_owned(),
+                ..payload.clone()
+            },
+            move |command_id| {
+                message_on_its_way(&thread, command_id, &words, after + 1.0)
+                    .into_iter()
+                    .collect()
+            },
+        );
+        let sending = press.command_id().to_owned();
+        self.inner.talking.update(|talking| {
+            talking.sending.insert(sending.clone());
+        });
+        let pressed = self.inner.workspace.press(press);
+        let conversation = self.clone();
+        self.act(SEND, async move {
+            let sent = pressed.await;
+            conversation.inner.talking.update(|talking| {
+                talking.sending.remove(&sending);
+            });
+            sent
+        })
+    }
+
+    /// Says something now, interrupting the agent: after what it is doing, it reads this first.
+    pub fn send_now(&self, body: &str, after: f64) -> BoxedLocal<bool> {
+        self.say(body, true, after)
+    }
+
+    /// Takes back a message still waiting its turn: out of the queue at once, false for one still on its way. Where the
+    /// agent already had it, it comes back as it was, the line says why, and `refused` is called.
+    pub fn take_back(&self, item_id: &str, refused: impl FnOnce() + 'static) -> bool {
+        if self.is_sending(item_id) {
+            return false;
+        }
+        self.inner.talking.update(|talking| {
+            talking.error = None;
+            talking.withdrawn.insert(item_id.to_owned());
+        });
+        let taking = self.call::<calls::TakeBack>(json!({ "itemId": item_id }));
+        let conversation = self.clone();
+        let item = item_id.to_owned();
+        self.inner.talking.scope().detach(async move {
+            if let Err(failed) = taking.await {
+                conversation.inner.talking.update(|talking| {
+                    talking.withdrawn.remove(&item);
+                });
+                conversation.fail(&failed);
+                refused();
+            }
+        });
+        true
+    }
+
+    /// Sends a message waiting its turn now, interrupting the agent: taken back first, so one the agent already read is
+    /// never said twice; where Althar didn't take it after, `unsent` puts it back to send again.
+    pub fn send_queued_now(
+        &self,
+        item_id: &str,
+        body: &str,
+        after: f64,
+        unsent: impl FnOnce() + 'static,
+    ) {
+        if self.is_sending(item_id) || self.thread_id().is_none() {
+            return;
+        }
+        self.inner.talking.update(|talking| {
+            talking.error = None;
+            talking.withdrawn.insert(item_id.to_owned());
+        });
+        let taking = self.call::<calls::TakeBack>(json!({ "itemId": item_id }));
+        let conversation = self.clone();
+        let item = item_id.to_owned();
+        let body = body.to_owned();
+        self.inner.talking.scope().detach(async move {
+            if let Err(failed) = taking.await {
+                conversation.inner.talking.update(|talking| {
+                    talking.withdrawn.remove(&item);
+                });
+                conversation.fail(&failed);
+                return;
+            }
+            if !conversation.say(&body, true, after).await {
+                unsent();
+            }
+        });
+    }
+
+    /// Hands the conversation to another agent with what the person says: its first turn, after its brief.
+    pub fn hand_over(&self, choice: &Choice, body: &str) -> BoxedLocal<bool> {
+        let Some(thread_id) = self.thread_id() else {
+            return async { false }.boxed_local();
+        };
+        let call = self.call::<calls::SwitchAgent>(start_of(&thread_id, choice, Some(body)));
+        self.act(SEND, call)
+    }
+
+    /// Tries the agent's last turn again, where it failed: what the person said in it goes again. On its way as a send
+    /// is.
+    pub fn try_again(&self) {
+        if let Some(thread_id) = self.thread_id() {
+            let call = self.call::<calls::TryAgain>(json!({ "threadId": thread_id }));
+            self.go(self.act(SEND, call));
+        }
+    }
+
+    /// Has the agent compact its context, after what it was told before.
+    pub fn compact(&self) {
+        if let Some(thread_id) = self.thread_id() {
+            let call = self.call::<calls::CompactContext>(json!({ "threadId": thread_id }));
+            self.go(self.act(PRESS, call));
+        }
+    }
+
+    /// Puts the agent on the model and effort chosen (the lead's `choose`): whether it was taken, for the picker to go
+    /// back to what it was if not. While the agent holds the thread, or another session takes it over, the choice moves
+    /// the lead from what it was last picked to, else what the runtime holds for its next turn, else what it is on; one
+    /// the runtime no longer holds is started, where the screen's picks start one.
+    pub fn choose(&self, choice: Choice) -> BoxedLocal<bool> {
+        self.inner.talking.update(|talking| talking.error = None);
+        let conversation = self.clone();
+        async move {
+            let session = conversation.session();
+            let thread = conversation.thread_id();
+            let last = conversation
+                .inner
+                .talking
+                .read(|talking| talking.last_pick.clone());
+            let moved = match (&thread, &session) {
+                (Some(thread), Some(session)) if session.held || session.handover == Some(true) => {
+                    let from = last
+                        .clone()
+                        .or_else(|| upcoming_on(session))
+                        .unwrap_or_else(|| running_on(session));
+                    let holding = last.unwrap_or_else(|| running_on(session));
+                    conversation
+                        .inner
+                        .talking
+                        .update(|talking| talking.last_pick = Some(choice.clone()));
+                    conversation.move_to(thread, &from, &choice, &holding).await
+                }
+                (Some(thread), _) if conversation.inner.of.pick_starts => {
+                    conversation
+                        .call::<calls::StartSession>(start_of(thread, &choice, None))
+                        .await
+                }
+                _ => Ok(()),
+            };
+            let taken = match moved {
+                Ok(()) => true,
+                Err(failed) => {
+                    conversation.fail(&failed);
+                    false
+                }
+            };
+            // The runtime has it as who leads next, or the lead as it was: read now, so the picker is told by the thread.
+            conversation.read_head().await;
+            conversation.inner.talking.update_if(|talking| {
+                let last = talking.last_pick.as_ref() == Some(&choice);
+                if last {
+                    talking.last_pick = None;
+                }
+                last
+            });
+            taken
+        }
+        .boxed_local()
+    }
+
+    /// Puts a running thread on what the person chose (`moveTo`): another agent takes over by a switch; the same agent
+    /// again keeps its session and is moved to the model and effort picked. Each call names its agent.
+    async fn move_to(
+        &self,
+        thread: &str,
+        current: &Choice,
+        next: &Choice,
+        holding: &Choice,
+    ) -> Result<(), Failed> {
+        let agent = &next.agent_id;
+        if *agent != current.agent_id && *agent != holding.agent_id {
+            return self
+                .call::<calls::SwitchAgent>(start_of(thread, next, None))
+                .await;
+        }
+        // Back from another agent waiting to take over: what is picked now takes its place, all of it.
+        let back = *agent != current.agent_id;
+        let model = next
+            .model
+            .clone()
+            .or_else(|| back.then(|| holding.model.clone()).flatten());
+        let effort = next
+            .effort
+            .clone()
+            .or_else(|| back.then(|| holding.effort.clone()).flatten());
+        if back && model.is_none() && effort.is_none() {
+            self.call::<calls::SetAgent>(json!({ "threadId": thread, "agentId": agent }))
+                .await?;
+        }
+        if let Some(model) = model.filter(|model| back || Some(model) != current.model.as_ref()) {
+            self.call::<calls::SetModel>(
+                json!({ "threadId": thread, "agentId": agent, "model": model }),
+            )
+            .await?;
+        }
+        if let Some(effort) =
+            effort.filter(|effort| back || Some(effort) != current.effort.as_ref())
+        {
+            self.call::<calls::SetEffort>(
+                json!({ "threadId": thread, "agentId": agent, "effort": effort }),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Answers the agent's question: what went wrong, in words, or none when it went through.
+    pub fn answer_question(
+        &self,
+        attention_id: &str,
+        answers: BTreeMap<String, FieldAnswer>,
+    ) -> BoxedLocal<Option<String>> {
+        let call = self.call::<calls::AnswerQuestion>(
+            json!({ "attentionId": attention_id, "answers": answers }),
+        );
+        async move { call.await.err().map(|failed| failed.words()) }.boxed_local()
+    }
+
+    /// Files an issue the agent drafted, as its card showed it (`revision`); `at_once` says to the agent, once this one
+    /// went, that the rest are filed at once.
+    pub fn file_issue_draft(&self, draft_id: &str, revision: Option<i64>, at_once: bool) {
+        let mut payload = json!({ "draftId": draft_id });
+        if let Some(revision) = revision {
+            payload["revision"] = json!(revision);
+        }
+        let filing = self.call::<calls::FileIssueDraft>(payload);
+        let preferring = (at_once).then(|| self.thread_id()).flatten().map(|thread| {
+            self.call::<calls::PreferIssueCards>(json!({ "threadId": thread, "atOnce": true }))
+        });
+        self.go(self.act(PRESS, async move {
+            filing.await?;
+            if let Some(preferring) = preferring {
+                preferring.await?;
+            }
+            Ok(())
+        }));
+    }
+
+    pub fn change_issue_draft(&self, draft_id: &str, title: &str, body: &str, labels: &[String]) {
+        let call = self.call::<calls::ChangeIssueDraft>(
+            json!({ "draftId": draft_id, "title": title, "body": body, "labels": labels }),
+        );
+        self.go(self.act(PRESS, call));
+    }
+
+    pub fn discard_issue_draft(&self, draft_id: &str) {
+        let call = self.call::<calls::DiscardIssueDraft>(json!({ "draftId": draft_id }));
+        self.go(self.act(PRESS, call));
+    }
+
+    /// Applies changes to an issue the agent or Althar proposed.
+    pub fn apply_issue_changes(&self, changes_id: &str) {
+        let call = self.call::<calls::ApplyIssueChanges>(json!({ "changesId": changes_id }));
+        self.go(self.act(PRESS, call));
+    }
+
+    pub fn discard_issue_changes(&self, changes_id: &str) {
+        let call = self.call::<calls::DiscardIssueChanges>(json!({ "changesId": changes_id }));
+        self.go(self.act(PRESS, call));
+    }
+
+    /// From an issue card: issues filed and changed at once from now on, or each on a card first, said to the agent.
+    pub fn prefer_issue_cards(&self, at_once: bool) {
+        if let Some(thread) = self.thread_id() {
+            let call = self
+                .call::<calls::PreferIssueCards>(json!({ "threadId": thread, "atOnce": at_once }));
+            self.go(self.act(PRESS, call));
+        }
+    }
+
+    /// Stops a run whose card is in the thread.
+    pub fn stop_launch(&self, id: &str) {
+        let call = self.call::<calls::StopLaunch>(json!({ "id": id }));
+        self.go(self.act(PRESS, call));
+    }
+
+    /// Clears a run that ended from the thread.
+    pub fn clear_launch(&self, id: &str) {
+        let call = self.call::<calls::ClearLaunch>(json!({ "id": id }));
+        self.go(self.act(PRESS, call));
+    }
+}
+
+/// What starts an agent on a thread as chosen (`startOf`); without a model or effort, the agent's own. With `body`,
+/// what the person says goes with it, as its first turn.
+pub fn start_of(thread_id: &str, choice: &Choice, body: Option<&str>) -> Value {
+    let mut start = json!({ "threadId": thread_id, "agentId": choice.agent_id });
+    if let Some(model) = &choice.model {
+        start["model"] = json!(model);
+    }
+    if let Some(effort) = &choice.effort {
+        start["effort"] = json!(effort);
+    }
+    if let Some(body) = body {
+        start["body"] = json!(body);
+    }
+    start
+}

@@ -3,9 +3,11 @@
 //! ([`super::select::Element`]).
 //!
 //! A tree is made afresh each time a part is drawn, top down ([`Tree::add`]), and thrown away once its elements are
-//! GPUI's.
+//! GPUI's. A part drawn inside another's foreign element (a component given to [`super::El::element`]) has a tree
+//! [`Tree::within`] the other's: its first element stands in the foreign element's place, among the other's siblings
+//! and under its ancestors, as the web's DOM has it.
 
-use std::cell::Cell;
+use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::SharedString;
 
@@ -84,43 +86,109 @@ impl Node {
 /// The elements of a part being drawn.
 #[derive(Default)]
 pub struct Tree {
+    /// Its own elements: in a tree [`Tree::within`] another, numbered from where the other's end, but for the first,
+    /// which has the number of the element it stands in place of.
     pub nodes: Vec<Node>,
+    /// The tree of the part it is drawn inside, whose elements are numbered below `base`.
+    outer: Option<Rc<Tree>>,
+    base: u32,
+    /// The element of `outer` its first element stands in place of.
+    slot: Option<u32>,
 }
 
 impl Tree {
+    /// A tree drawn inside `outer`'s element `slot` (a foreign element's place among its siblings), whose first
+    /// element ([`Tree::stand`]) stands where that one does.
+    pub fn within(outer: Rc<Tree>, slot: u32) -> Tree {
+        Tree {
+            nodes: Vec::new(),
+            base: outer.end(),
+            outer: Some(outer),
+            slot: Some(slot),
+        }
+    }
+
+    /// The number the next element added would have.
+    fn end(&self) -> u32 {
+        self.base + self.nodes.len() as u32
+    }
+
+    /// Where the element numbered `node` is kept: among its own, or the outer tree's number.
+    fn local(&self, node: u32) -> Result<usize, u32> {
+        if self.slot == Some(node) && !self.nodes.is_empty() {
+            return Ok(0);
+        }
+        match node.checked_sub(self.base) {
+            Some(own) => Ok(own as usize),
+            None => Err(node),
+        }
+    }
+
+    /// One of its own elements, to change; never one of the tree it is drawn inside.
+    pub fn node_mut(&mut self, node: u32) -> &mut Node {
+        match self.local(node) {
+            Ok(own) => &mut self.nodes[own],
+            Err(_) => panic!("element {node} is of the tree this one is drawn inside"),
+        }
+    }
+
     /// Adds `node` as the last child of `parent`; its number.
     pub fn add(&mut self, parent: Option<u32>, mut node: Node) -> u32 {
-        let id = self.nodes.len() as u32;
+        let id = self.end();
         node.parent = parent;
-        node.scope =
-            parent.map_or_else(Vec::new, |parent| self.nodes[parent as usize].scope.clone());
+        node.scope = parent.map_or_else(Vec::new, |parent| self.node(parent).scope.clone());
         for (sheet, _) in &node.classes {
             if *sheet != GLOBAL && !node.scope.contains(sheet) {
                 node.scope.push(*sheet);
             }
         }
         if let Some(parent) = parent {
-            let above = &mut self.nodes[parent as usize];
+            let above = self.node_mut(parent);
             node.prev = above.last_child;
             above.last_child = Some(id);
             if above.first_child.is_none() {
                 above.first_child = Some(id);
             }
             if let Some(prev) = node.prev {
-                self.nodes[prev as usize].next = Some(id);
+                self.node_mut(prev).next = Some(id);
             }
         }
         self.nodes.push(node);
         id
     }
 
+    /// Puts `node` in the place of the element of the outer tree this one is [`Tree::within`]: under its parent,
+    /// between its siblings, as the first of this tree's own. Its number, the same as that element's.
+    pub fn stand(&mut self, mut node: Node) -> u32 {
+        let (Some(outer), Some(slot)) = (&self.outer, self.slot) else {
+            panic!("a tree stands in an element's place only within another");
+        };
+        assert!(self.nodes.is_empty(), "only a tree's first element stands");
+        let place = outer.node(slot);
+        node.parent = place.parent;
+        node.prev = place.prev;
+        node.next = place.next;
+        node.scope = place
+            .parent
+            .map_or_else(Vec::new, |parent| outer.node(parent).scope.clone());
+        for (sheet, _) in &node.classes {
+            if *sheet != GLOBAL && !node.scope.contains(sheet) {
+                node.scope.push(*sheet);
+            }
+        }
+        self.nodes.push(node);
+        // Its own number stays unused: what is above and beside it knows it by the slot's.
+        slot
+    }
+
     /// Keeps what `node`'s resolved style ([`super::resolve::resolve`]) leaves for what is under it: the custom
     /// properties in reach there, and its colour.
     pub fn settle(&mut self, node: u32, css: &super::Css, vars: Vars) {
-        let inherited = self.nodes[node as usize]
+        let inherited = self
+            .node(node)
             .parent
-            .and_then(|parent| self.nodes[parent as usize].colour);
-        let node = &mut self.nodes[node as usize];
+            .and_then(|parent| self.node(parent).colour);
+        let node = self.node_mut(node);
         node.vars = vars;
         node.colour = css.colour.or(inherited);
     }
@@ -130,7 +198,13 @@ impl Tree {
     }
 
     pub fn node(&self, node: u32) -> &Node {
-        &self.nodes[node as usize]
+        match self.local(node) {
+            Ok(own) => &self.nodes[own],
+            Err(node) => match &self.outer {
+                Some(outer) => outer.node(node),
+                None => panic!("no element {node}"),
+            },
+        }
     }
 }
 
@@ -143,7 +217,7 @@ pub struct At<'a> {
 
 impl<'a> At<'a> {
     fn own(self) -> &'a Node {
-        &self.tree.nodes[self.node as usize]
+        self.tree.node(self.node)
     }
 
     fn to(self, node: Option<u32>) -> Option<At<'a>> {
@@ -207,5 +281,48 @@ impl<'a> Element<'a> for At<'a> {
     fn empty(self) -> bool {
         let own = self.own();
         own.first_child.is_none() && !own.has_text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A tree within another's element stands its first element in that one's place: its parent's child between its
+    /// siblings, as selectors read them; what is added under it is its own.
+    #[test]
+    fn stands_in_the_place_of_a_foreign_element() {
+        let mut outer = Tree::default();
+        let root = outer.add(None, Node::new("div"));
+        let first = outer.add(Some(root), Node::new("p"));
+        let slot = outer.add(Some(root), Node::new(""));
+        let last = outer.add(Some(root), Node::new("p"));
+        let mut inner = Tree::within(Rc::new(outer), slot);
+        let stood = inner.stand(Node::new("section"));
+        let child = inner.add(Some(stood), Node::new("span"));
+        assert_eq!(stood, slot);
+        let at = inner.at(stood);
+        assert_eq!(at.tag(), "section");
+        assert_eq!(at.prev().map(|prev| prev.node), Some(first));
+        assert_eq!(at.next().map(|next| next.node), Some(last));
+        assert_eq!(at.parent().map(|parent| parent.node), Some(root));
+        assert_eq!(
+            inner.at(last).prev().map(|prev| prev.tag()),
+            Some("section")
+        );
+        assert_eq!(
+            inner
+                .at(root)
+                .first_child()
+                .and_then(|one| one.next())
+                .map(|one| one.tag()),
+            Some("section")
+        );
+        assert!(child > last);
+        assert_eq!(
+            inner.at(stood).first_child().map(|one| one.tag()),
+            Some("span")
+        );
+        assert!(!inner.at(stood).empty());
     }
 }
