@@ -30,6 +30,8 @@ jiff.workspace = true
 # What the renderer kept in Chromium's localStorage, read once from Electron's profile (its LevelDB) as the native window
 # first opens, so nobody loses a draft (`state::electron`).
 rusty-leveldb = "=4.0.2"
+# The sentences the runtime writes, read as `shared/thread/lines/foldLines` reads them, and what answers a message.
+regex = "=1.13.2"
 serde.workspace = true
 serde_json.workspace = true
 
@@ -45,7 +47,6 @@ test-hooks = ["views", "gpui-kit/driver"]
 # A module still being written, behind its porter's own switch, so the window everyone else builds keeps compiling:
 # `#[cfg(feature = "wip-thread")] pub mod thread;`, built with `--features wip-thread`, and the switch taken off the
 # module once it compiles, passes clippy and its tests. Nothing is ever left behind one (PORTING.md).
-wip-composer = []
 wip-cards = []
 wip-code = []
 wip-files = []

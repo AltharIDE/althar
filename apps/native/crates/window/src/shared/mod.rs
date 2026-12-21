@@ -11,7 +11,6 @@ pub mod calls;
 pub mod cards;
 #[cfg(feature = "wip-code")]
 pub mod code;
-#[cfg(feature = "wip-composer")]
 pub mod composer;
 pub mod conversation;
 #[cfg(feature = "wip-files")]
