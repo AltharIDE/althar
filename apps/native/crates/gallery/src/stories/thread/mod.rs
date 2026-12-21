@@ -5,6 +5,8 @@
 
 use crate::tree::Registry;
 
+pub mod artifact_drawing;
+pub mod artifact_picture;
 pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
@@ -12,6 +14,7 @@ pub mod external;
 pub mod file_artifact;
 pub mod gallery;
 pub mod merge_line;
+pub mod permission;
 pub mod push_request;
 pub mod question;
 pub mod review_line;
@@ -37,4 +40,7 @@ pub fn register(registry: &mut Registry) {
     small_change::register(registry);
     run_card::register(registry);
     file_artifact::register(registry);
+    permission::register(registry);
+    artifact_drawing::register(registry);
+    artifact_picture::register(registry);
 }
