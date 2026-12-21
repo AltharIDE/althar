@@ -310,7 +310,7 @@ impl RenderOnce for Line {
                     }
                 }))
                 .child(mark)
-                .child(el(&STYLES, "edit").tag("input").styling(field));
+                .child(el(&STYLES, "edit").styling(field));
             return Provide::new(
                 Rc::new(Form::new(Rc::new(move |window, cx| keep(true, window, cx)))),
                 form,
@@ -495,7 +495,7 @@ impl RenderOnce for Adding {
                 }
             }))
             .child(mark)
-            .child(el(&STYLES, "edit").tag("input").styling(field));
+            .child(el(&STYLES, "edit").styling(field));
         Provide::new(Rc::new(Form::new(submit)), form).into_any_element()
     }
 }

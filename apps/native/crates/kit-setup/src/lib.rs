@@ -4,10 +4,10 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
-#[cfg(feature = "wip-a")]
 pub mod charter;
 #[cfg(test)]
 mod harness;
+pub mod new_project_defaults;
 mod preferences;
 pub mod relay;
 pub mod repository_files;
@@ -18,9 +18,8 @@ mod setting_parts;
 mod settings_layout;
 mod settings_nav;
 pub mod setup_timeline;
-#[cfg(feature = "wip-a")]
+pub mod setup_walk;
 pub mod task_folder_place;
-#[cfg(feature = "wip-b")]
 pub mod task_folders;
 pub mod upstream_offer;
 
