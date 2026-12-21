@@ -44,9 +44,12 @@ mod rate_limit;
 mod shots;
 mod evidence;
 mod undo_turn;
+mod step_graph;
+mod computer_use;
 
 pub fn register(registry: &mut Registry) {
     code_block::register(registry);
+    step_graph::register(registry);
     failed_logs::register(registry);
     inline::register(registry);
     mcp_act::register(registry);
@@ -84,4 +87,5 @@ pub fn register(registry: &mut Registry) {
     shots::register(registry);
     evidence::register(registry);
     undo_turn::register(registry);
+    computer_use::register(registry);
 }

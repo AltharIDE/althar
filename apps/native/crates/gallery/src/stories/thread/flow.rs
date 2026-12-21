@@ -24,6 +24,8 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/ClearChat/ClearedLine.tsx", "ClearedLine", super::clear_chat::part),
     ("src/thread/You/You.tsx", "You", super::you::part),
     ("src/thread/Stuck/Stuck.tsx", "Stuck", super::stuck::part),
+    ("src/thread/StepGraph/StepGraph.tsx", "StepGraph", super::step_graph::part),
+    ("src/thread/ComputerUse/ComputerUse.tsx", "ComputerUse", super::computer_use::part),
     ("src/thread/Step/Step.tsx", "Step", super::step::part),
     ("src/thread/WorkedFor/WorkedFor.tsx", "WorkedFor", super::worked_for::part),
     ("src/thread/WorkedFor/WorkedFor.tsx", "WorkNow", super::worked_for::now_part),
@@ -70,7 +72,11 @@ pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
             && let crate::data::ElementKind::Local(Some(renders)) = &element.kind
         {
             let inside = Node::flatten(renders, &node.scope().child(&*element.name));
-            if inside.iter().any(is_part) {
+            // One with a builder of its own (a harness that keeps state) is drawn by it, as ever.
+            let built = crate::tree::registry()
+                .local_of(&node.scope().drawing().file, &element.name)
+                .is_some();
+            if !built && inside.iter().any(is_part) {
                 all.extend(held(inside, window, cx));
                 continue;
             }
