@@ -2,9 +2,10 @@
 //! saved workspace's row with its ⋯ menu and its projects' shelf, and Undo under them after a Forget, laid out by the
 //! renderer's own `ManageWorkspaces.module.css` through the kit's engine.
 //!
-//! Stood in for until they're ported: the connection's editor (the menu has no Edit connection yet), the security
-//! key's setup, and `ListMotion`'s rows growing in.
+//! Stood in for until they're ported: a connection not over SSH's Edit connection (pairing anew), the security key's
+//! setup, and `ListMotion`'s rows growing in.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::WorkspaceProjects;
@@ -21,6 +22,8 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Window, div,
 };
 
+use super::edit::{Edit, EditHost};
+use super::edit_view::connection;
 use super::manage::{Liveness, Manage, Row};
 
 static STYLES: Module = Module::new("renderer/features/workspaces/ManageWorkspaces.module.css");
@@ -34,6 +37,10 @@ pub struct ManageWorkspaces {
     close: Close,
     /// What Connect a workspace opens, where the app gives it.
     connect: Option<Close>,
+    /// What Edit connection checks and keeps by, where the app gives it.
+    edit_host: Option<Rc<dyn EditHost>>,
+    /// The connection being changed, in place of its row's shelf.
+    editing: Rc<RefCell<Option<Rc<Edit>>>>,
 }
 
 impl ManageWorkspaces {
@@ -45,7 +52,15 @@ impl ManageWorkspaces {
             model,
             close: Rc::new(close),
             connect: None,
+            edit_host: None,
+            editing: Rc::default(),
         }
+    }
+
+    /// What Edit connection checks and keeps by: given, each workspace reached over SSH offers it.
+    pub fn on_edit(mut self, host: Rc<dyn EditHost>) -> ManageWorkspaces {
+        self.edit_host = Some(host);
+        self
     }
 
     /// What Connect a workspace opens.
@@ -189,6 +204,19 @@ impl ManageWorkspaces {
                 },
             ));
         }
+        if let Some(host) = self.edit_host.clone().filter(|_| workspace.ssh().is_some()) {
+            let editing = self.editing.clone();
+            let workspace = workspace.clone();
+            let entity = cx.entity().downgrade();
+            menu = menu.child(
+                MenuItem::new(text.edit_connection)
+                    .icon(IconName::Plug)
+                    .on_select(move |_, _, cx| {
+                        *editing.borrow_mut() = Edit::new(host.clone(), workspace.clone());
+                        let _ = entity.update(cx, |_, cx| cx.notify());
+                    }),
+            );
+        }
         let forgetting = {
             let model = model.clone();
             let workspace = workspace.clone();
@@ -277,19 +305,37 @@ impl ManageWorkspaces {
                     )
                     .element(menu.into_any_element()),
             )
-            .child(shelf(
-                &id,
-                row.projects,
-                row.live == Liveness::Live,
-                false,
+            .child(
+                match self
+                    .editing
+                    .borrow()
+                    .clone()
+                    .filter(|edit| edit.workspace().id == id)
                 {
-                    let close = close.clone();
-                    Rc::new(move |project| {
-                        let _ = &close;
-                        opening(project)
-                    })
+                    Some(edit) => {
+                        let entity = cx.entity().downgrade();
+                        let changed: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+                            let _ = entity.update(cx, |_, cx| cx.notify());
+                        });
+                        let editing = self.editing.clone();
+                        let done = {
+                            let changed = changed.clone();
+                            Rc::new(move |_: &mut Window, cx: &mut App| {
+                                editing.borrow_mut().take();
+                                changed(cx);
+                            })
+                        };
+                        connection(&edit, changed, done)
+                    }
+                    None => shelf(&id, row.projects, row.live == Liveness::Live, false, {
+                        let close = close.clone();
+                        Rc::new(move |project| {
+                            let _ = &close;
+                            opening(project)
+                        })
+                    }),
                 },
-            ))
+            )
     }
 }
 
@@ -390,6 +436,32 @@ impl Render for ManageWorkspaces {
                 )
         });
         // While a name is being changed, Enter keeps it and Escape puts it back, before the dialog takes either.
+        let connecting = self
+            .editing
+            .borrow()
+            .clone()
+            .filter(|edit| edit.dirty() && !edit.checking());
+        let keeping_connection = connecting.clone().map(|edit| {
+            let entity = cx.entity().downgrade();
+            move |_: &mut Window, cx: &mut App| {
+                let going = edit.save();
+                let _ = entity.update(cx, |_, cx| cx.notify());
+                let entity = entity.clone();
+                cx.spawn(async move |cx| {
+                    going.await;
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                })
+                .detach();
+            }
+        });
+        let resetting_connection = connecting.map(|edit| {
+            let entity = cx.entity().downgrade();
+            move |key: &mut EscapeKey, _: &mut Window, cx: &mut App| {
+                key.prevent_default();
+                edit.reset();
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            }
+        });
         let keeping = model.editing().is_some().then(|| {
             let model = model.clone();
             let entity = cx.entity().downgrade();
@@ -422,6 +494,12 @@ impl Render for ManageWorkspaces {
         })
         .when_some(undo, |dialog, undo| dialog.child(undo.into_any_element()))
         .when_some(keeping, |dialog, keeping| dialog.on_submit(keeping))
+        .when_some(keeping_connection, |dialog, keeping| {
+            dialog.on_submit(keeping)
+        })
+        .when_some(resetting_connection, |dialog, resetting| {
+            dialog.on_escape_key_down(resetting)
+        })
         .when_some(escaping, |dialog, escaping| {
             dialog.on_escape_key_down(escaping)
         })
