@@ -445,15 +445,13 @@ mod tests {
         assert!(folder(&other, &gone).is_dir());
         assert!(root.join(&project).join(&run).is_dir());
         assert!(root.join(&project).join(&gone).is_dir());
-        // Its run ended, a later keep that leaves it out lets it go.
+        // End the run even with a copy of the descriptor still open, as when another test
+        // forks before we close it. Unlock the shared file description explicitly.
+        let inherited = open.try_clone()?;
+        open.unlock()?;
         drop(open);
-        // A process another test forks meanwhile holds a copy of the folder's lock until it execs: wait for it to go.
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while hold_folder(&folder(&project, &held))?.is_none() && std::time::Instant::now() < until
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
         let dropped = keep_task_folders(&root, std::slice::from_ref(&project), &[]);
+        drop(inherited);
         assert_eq!(dropped.len(), 2);
         assert!(!folder(&project, &held).exists() && !folder(&project, &kept).exists());
         // Neither the sweep nor a run's end takes a task's folder: it is the task's.
