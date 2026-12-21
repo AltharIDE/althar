@@ -3,12 +3,12 @@
 //! time or changed, a login refused, a step that said it failed). Also what OpenSSH makes of a target (`ssh -G`), the
 //! machine's own key read for the person to compare, and the public key a login used.
 
+use crate::workspaces::setup::ssh::{CHANGED, DENIED, KEY_TYPE, SCRIPT, UNKNOWN};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use althar_contract::transport::ssh::{SshTarget, quote};
-use regex::Regex;
 use serde_json::{Value, json};
 
 use super::lines::{for_the_log, ssh_address_of, worker_ssh_args};
@@ -17,9 +17,6 @@ use crate::workspaces::run::{Cancel, Ran, RunOptions};
 use crate::workspaces::setup::steps::{
     Event, UnknownKey, events_in, fingerprint_of, host_of, last_words, logged_in_with,
 };
-
-/// `ssh.sh`, piped to the machine's sh.
-const SCRIPT: &str = include_str!("../../../../../../host/bootstrap/ssh.sh");
 
 /// Adding a worker's steps, by their place.
 pub const REACH: usize = 0;
@@ -118,18 +115,6 @@ struct Where {
     known: PathBuf,
     identities: Vec<PathBuf>,
 }
-
-static CHANGED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)HOST IDENTIFICATION HAS CHANGED").unwrap());
-static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)Host key verification failed|No .*host key is known").unwrap()
-});
-static DENIED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)Permission denied|Authentication failed|no supported authentication methods")
-        .unwrap()
-});
-static KEY_TYPE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521))$").unwrap());
 
 /// The worker operations over OpenSSH, with the computer and the log they go through.
 #[derive(Clone)]
