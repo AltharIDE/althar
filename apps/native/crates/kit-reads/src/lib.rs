@@ -10,6 +10,7 @@
 
 pub mod code;
 pub mod diff;
+pub mod finding_note;
 pub mod inked;
 pub mod markdown;
 pub mod shell;
