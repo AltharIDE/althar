@@ -134,6 +134,7 @@ const install = (story: string) => {
       return [by, target.role, options]
     }
     if (target.exact === false) options.exact = false
+    if (key === 'text' && typeof target.matching === 'string') options.selector = target.matching
     return [by, matcherOf(target[key]), options]
   }
   const query = (name: string) => t[name] as Query

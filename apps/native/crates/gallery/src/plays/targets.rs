@@ -407,7 +407,26 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             })
             .map(|node| Element::Node(node.id))
             .collect(),
-        By::Text(text) => texts(page, &within, text),
+        By::Text(text) => {
+            let found = texts(page, &within, text);
+            let Some(matching) = &target.matching else {
+                return Ok(found);
+            };
+            // Only those whose element matches the selector: the innermost of the CSS engine's that holds the words.
+            let selector = super::selectors::Selector::read(matching)?;
+            let mut kept = Vec::new();
+            for element in found {
+                let Some(at) = dom_of(page, &element) else {
+                    return Err(format!(
+                        "native can't tell whether what holds the words matches {matching}: the CSS engine didn't draw it"
+                    ));
+                };
+                if selector.matches(&page.dom, at) {
+                    kept.push(element);
+                }
+            }
+            kept
+        }
         // A field's label is its name; `aria-label` on anything is too, as `getByLabelText` finds both.
         By::Label(text) => matching(text, &|node| {
             (!node.name.is_empty() && !named_by_content(node.role)).then(|| node.name.clone())

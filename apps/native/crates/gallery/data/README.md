@@ -237,7 +237,7 @@ says how, with Testing Library's meaning:
 | Key | Query | With |
 | --- | --- | --- |
 | `role` | `getByRole` | `name`, `description` (Text); `level`, `selected`, `checked`, `pressed`, `expanded`, `current`, `busy`, `hidden` |
-| `text` | `getByText` | |
+| `text` | `getByText` | `matching`, its `selector`: only an element matching it |
 | `label`, `placeholder`, `title`, `displayValue`, `altText`, `testId` | `getByLabelText`, `getByPlaceholderText`, … `getByTestId` | |
 | `ref` | one found before, by a `find` step's `as` | `index` where what was kept is a list |
 | `focused: true` | whatever has focus (`document.activeElement`) | |
