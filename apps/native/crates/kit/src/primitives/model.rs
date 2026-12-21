@@ -198,6 +198,10 @@ impl ModelList {
 }
 
 /// One part of a list of models in words: a model's chip, or the words that join it to the next.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a list's few parts, each taken apart as it is drawn: a chip in a box of its own would save nothing"
+)]
 pub enum ModelListPart {
     Model(Model),
     Words(SharedString),
