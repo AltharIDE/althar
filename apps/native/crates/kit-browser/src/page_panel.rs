@@ -656,10 +656,13 @@ impl RenderOnce for PagePanel {
                 .size(ButtonSize::Small)
                 .icon(IconName::Comment)
                 .pressed(props.pointing)
+                // The class is the button's own, as `className` gives it: `.comment > span` hides its words in a
+                // narrow panel.
+                .class(&STYLES, "comment")
                 .on_click(move |_, window, cx| comment(window, cx));
             let mut tip = Tooltip::new(
                 (id.clone(), "comment-tip"),
-                dressed_button(button, "comment", Some(props.pointing)),
+                dressed_button(button, "", None),
                 t.comment,
             )
             .placement(Placement::Above);
@@ -713,6 +716,8 @@ impl RenderOnce for PagePanel {
         let mut panel = el(&SIDE, "panel")
             .class(&STYLES, "panel")
             .tag("aside")
+            // A container is measured by its id, for `@container (max-width: 470px)`.
+            .id((id.clone(), "container"))
             .refine(&self.style)
             .on(div()
                 .id(id.clone())
@@ -1110,6 +1115,30 @@ mod tests {
         assert!(button("Open as a tab", cx).is_none());
         assert!(button("Stop loading", cx).is_some());
         assert!(button("Reload", cx).is_none());
+    }
+
+    /// PagePanel.module.css' `@container (max-width: 470px)`: the story `Narrow`.
+    #[test]
+    fn in_a_narrow_panel_comment_keeps_its_glyph_alone() {
+        let setting = Setting {
+            host_gives: true,
+            ..Setting::default()
+        };
+        let log = Log::default();
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            gpui_kit::div()
+                .w(gpui_kit::px(420.))
+                .h(gpui_kit::px(700.))
+                .child(panel(&setting, &log))
+                .into_any_element()
+        });
+        // A container's queries hold from the frame after it is measured.
+        for _ in 0..3 {
+            frame(cx);
+        }
+        let comment = button("Comment", cx).expect("Comment, still named");
+        assert_eq!(comment.bounds.size.width, gpui_kit::px(24.));
     }
 
     #[test]

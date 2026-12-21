@@ -1133,6 +1133,12 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .flex_none()
                     .text_size(px(11.))
                     .font_weight(gpui_kit::FontWeight::NORMAL)
+                    // `.hint`'s `font-variant-numeric: tabular-nums`, on the root's features: sizes line up.
+                    .font_features({
+                        let mut features = crate::fonts::root_features().0.as_ref().clone();
+                        features.push(("tnum".into(), 1));
+                        gpui_kit::FontFeatures(std::sync::Arc::new(features))
+                    })
                     .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
                     .child(hint),
             )
