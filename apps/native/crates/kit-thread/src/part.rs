@@ -47,3 +47,23 @@ impl Held {
 pub fn holding(el: El, held: impl IntoIterator<Item = Held>) -> El {
     held.into_iter().fold(el, |el, held| held.into(el))
 }
+
+/// An element made when it is laid out, in its place in the tree, rather than when what holds it is made: so a part
+/// that asks what a story forces on it (`althar_kit::forced::take`) asks in the order the parts are drawn, as the
+/// kit's own parts do from their `render`.
+pub fn lazy<E: IntoElement>(
+    make: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+) -> impl IntoElement {
+    Lazy(Box::new(move |window, cx| make(window, cx).into_any_element()))
+}
+
+type Make = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
+
+#[derive(IntoElement)]
+struct Lazy(Make);
+
+impl gpui_kit::RenderOnce for Lazy {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        (self.0)(window, cx)
+    }
+}

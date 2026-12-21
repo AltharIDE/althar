@@ -269,7 +269,12 @@ impl IntoEl for Tool {
             note = note.child(el(&STYLES, "said").tag("span").text(t.declined));
             if let Some(why) = self.why.clone().filter(|why| !why.is_empty()) {
                 said.push(why.clone());
-                note = note.child(el(&STYLES, "why").tag("span").text(why));
+                note = note.child(
+                    el(&STYLES, "why")
+                        .tag("span")
+                        .attr("title", why.clone())
+                        .text(why),
+                );
             }
         }
         if state == ToolState::Cancelled {
@@ -288,6 +293,7 @@ impl IntoEl for Tool {
             note = note.child(
                 el(&STYLES, if declined { "from why" } else { "from" })
                     .tag("span")
+                    .attr("title", from.clone())
                     .text(from),
             );
         }
@@ -309,6 +315,8 @@ impl IntoEl for Tool {
             false => (Some(note), None),
         };
         let (verb, shows) = (self.verb.clone(), shown.clone());
+        // The whole of it on hover, where the row cuts it short.
+        let title = (!whole).then(|| self.target.clone());
         let head = move |toggle: El| {
             let shown = shows;
             toggle
@@ -317,7 +325,12 @@ impl IntoEl for Tool {
                 .map(|toggle| match inside {
                     None => toggle.element(VisuallyHidden::new(shown.clone())),
                     Some(note) => toggle
-                        .child(el(&STYLES, "target").tag("span").text(shown.clone()))
+                        .child(
+                            el(&STYLES, "target")
+                                .tag("span")
+                                .when_some(title, |target, title| target.attr("title", title))
+                                .text(shown.clone()),
+                        )
                         .child(note),
                 })
         };
@@ -561,7 +574,9 @@ impl RenderOnce for ToolGroup {
                 let mut pressable = Pressable::new(row_id.clone(), name, forced);
                 pressable.focus = Some(opening.focus);
                 pressable.expanded = opening.expanded;
+                // As the row's: the width a block takes between its margins.
                 let mut row = el(&STYLES, "groupRow")
+                    .style("width", "auto")
                     .tag("button")
                     .id(row_id)
                     .child(el(&STYLES, "groupSummary").tag("span").text(summary));
