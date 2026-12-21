@@ -26,10 +26,11 @@ futures-rustls = { version = "=0.26.0", default-features = false, features = ["r
 httparse = "=1.10.1"
 ring = "=0.17.14"
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
+# The connection under that TLS, on every system (transport/tls.rs), and on Unix a profile's private socket
+# (transport/local.rs), a Unix socket where this client opens one.
+async-net = "=2.0.0"
 
 [target.'cfg(unix)'.dependencies]
-# A profile's private socket (transport/local.rs): a Unix socket, where this client opens one.
-async-net = "=2.0.0"
 libc = "=0.2.192"
 
 [dev-dependencies]
