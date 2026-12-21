@@ -1325,22 +1325,16 @@ impl RenderOnce for Composer {
                     )
                     .when_some(on.on_remove_file.clone(), |li, remove| {
                         let file_id = file.id.clone();
-                        // `.fileRemove`'s `translateY(-50%)` is a share of itself, which the engine doesn't move by: half
-                        // of a small icon button's 24 px.
                         li.child(
-                            el(&STYLES, "fileRemove")
-                                .style("transform", "translateY(-12px)")
-                                .element(
-                                    IconButton::new(
-                                        (item.clone(), "remove"),
-                                        IconName::Close,
-                                        t.remove_image(&file.name),
-                                    )
-                                    .size(IconButtonSize::Small)
-                                    .on_click(
-                                        move |_, window, cx| remove(file_id.clone(), window, cx),
-                                    ),
-                                ),
+                            el(&STYLES, "fileRemove").element(
+                                IconButton::new(
+                                    (item.clone(), "remove"),
+                                    IconName::Close,
+                                    t.remove_image(&file.name),
+                                )
+                                .size(IconButtonSize::Small)
+                                .on_click(move |_, window, cx| remove(file_id.clone(), window, cx)),
+                            ),
                         )
                     })
             }))

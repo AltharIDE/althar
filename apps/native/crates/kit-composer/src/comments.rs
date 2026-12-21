@@ -5,8 +5,7 @@
 //! they said; pointed at, its [`CommentCard`] says the rest, as the lead will get it; pressed, it opens again where it
 //! was made; ✕ takes it off.
 //!
-//! Where the web leans on CSS the engine doesn't draw, it is done by hand here: the ✕ is centred by its own height
-//! (`top: 50%; transform: translateY(-50%)`), and a picture is placed at its top left, scaled to cover its box
+//! Where the web leans on CSS the engine doesn't draw, it is done by hand here: a picture is placed at its top left, scaled to cover its box
 //! (`object-fit: cover; object-position: left top`), by the size the comment gives it. The web's `text` prop, which
 //! overrides the chip's words, is not ported: the words are the kit's.
 
@@ -26,7 +25,7 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
+    RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -174,16 +173,16 @@ impl RenderOnce for CommentChip {
             }))
         };
         let card_words = card_words(&comment);
-        // `top: 50%; transform: translateY(-50%)` in the chip's 56px, and `right: 6px`. It sits over the open button,
-        // which would hear its press too, so it keeps the press to itself.
+        // `.remove`, the IconButton's class. It sits over the open button, which would hear its press too, so it keeps
+        // the press to itself.
         let remove = self.on_remove.map(|button| {
-            div()
-                .absolute()
-                .top(px((CHIP_HEIGHT - REMOVE_SIDE) / 2.))
-                .right(px(6.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(button)
+            el(&STYLES, "remove")
+                .on_div(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                )
+                .element(button)
         });
 
         el(&STYLES, "chip")
@@ -199,13 +198,9 @@ impl RenderOnce for CommentChip {
                 .placement(Placement::Above)
                 .width(316.),
             )
-            .when_some(remove, |chip, remove| chip.element(remove))
+            .when_some(remove, |chip, remove| chip.child(remove))
     }
 }
-
-/// `.chip { height: 56px }`, and a small icon button's side.
-const CHIP_HEIGHT: f32 = 56.;
-const REMOVE_SIDE: f32 = 24.;
 
 /// The chip's own button: `.open`, its thumb and its words in it.
 #[derive(IntoElement)]
