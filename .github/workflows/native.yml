@@ -103,7 +103,7 @@ jobs:
         with:
           node-version-file: .node-version
       - if: runner.os == 'Windows'
-        run: cargo test --locked --release -p althar-shell
+        run: cargo test --locked --release -p althar-shell --no-fail-fast
       # One Althar for each profile on Windows: a second launch finds the first by the port and the secret it left, and
       # hands over its arguments (the app's `instance`), which no person has a Windows machine to try.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}

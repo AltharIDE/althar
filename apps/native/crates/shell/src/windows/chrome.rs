@@ -2710,6 +2710,9 @@ mod tests {
         );
     }
 
+    // With `sleep` and `echo` as Unix has them: the probes are a Linux desktop's (gdbus, xprop, gsettings), and
+    // Windows' own `sleep`, where a shell's is on the PATH at all, takes longer to start than this allows.
+    #[cfg(unix)]
     #[test]
     fn kills_a_probe_that_takes_longer_than_its_time_and_counts_a_failure_as_unknown() {
         let started = Instant::now();

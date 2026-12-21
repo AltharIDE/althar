@@ -20,6 +20,25 @@ pub type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 pub type Stream = std::net::TcpStream;
 
+/// Ends a stream, by whichever copy of an end: both ways are shut, so the other end reads its end, and a read that
+/// waits on any copy of this end stops. A socket pair's shutdown does both. Windows' shuts the connection and leaves a
+/// read already waiting where it is (CI's Windows said so: the read sat out its thirty seconds), so there what waits on
+/// the socket is called off besides, and that read ends in an error, which its reader takes for the end.
+pub fn end(stream: &Stream) -> io::Result<()> {
+    let shut = stream.shutdown(std::net::Shutdown::Both);
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawSocket as _;
+        use windows_sys::Win32::Foundation::HANDLE;
+        use windows_sys::Win32::System::IO::CancelIoEx;
+
+        // SAFETY: a socket this process owns, alive for the call; no OVERLAPPED names every operation on it. Nothing
+        // waiting is no failure.
+        unsafe { CancelIoEx(stream.as_raw_socket() as HANDLE, std::ptr::null()) };
+    }
+    shut
+}
+
 /// A stream's two ends, connected to each other.
 #[cfg(unix)]
 pub fn pair() -> io::Result<(Stream, Stream)> {
@@ -70,7 +89,6 @@ fn keep(socket: &Stream) {
 #[cfg(test)]
 mod tests {
     use std::io::{Read as _, Write as _};
-    use std::net::Shutdown;
 
     use super::*;
 
@@ -94,7 +112,7 @@ mod tests {
             let _ = ended.send(matches!(read, Ok(0) | Err(_)));
         });
         std::thread::sleep(std::time::Duration::from_millis(100));
-        copy.shutdown(Shutdown::Both).unwrap();
+        end(&copy).unwrap();
         assert_eq!(
             waiting.recv_timeout(std::time::Duration::from_secs(30)),
             Ok(true),

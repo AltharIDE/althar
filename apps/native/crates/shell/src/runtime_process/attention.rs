@@ -3,12 +3,11 @@
 //! role, on the pipe the shell holds. One for each runtime that starts; it ends as the runtime does. An event of a kind
 //! this app doesn't know, as a newer runtime could send, is passed over.
 
-use std::net::Shutdown;
 use std::time::Duration;
 
 use althar_contract::{Client, Connection, Handshake, HeardAttention};
 
-use crate::runtime::{Role, Runtime, Stream};
+use crate::runtime::{Role, Runtime, Stream, end_stream};
 
 /// How long the connection waits for a runtime to be running.
 const WAIT: Duration = Duration::from_secs(30);
@@ -20,7 +19,7 @@ pub struct Watching {
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        let _ = self.stream.shutdown(Shutdown::Both);
+        let _ = end_stream(&self.stream);
     }
 }
 
