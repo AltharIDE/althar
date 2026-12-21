@@ -22,8 +22,8 @@ use althar_words::words;
 use gpui_kit::{
     App, Bounds, Context, Corners, CursorStyle, ElementInputHandler, EntityInputHandler,
     FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point,
-    Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, PathPromptOptions,
+    Pixels, Point, Render, RenderImage, Rgba, Role, ScrollDelta, ScrollEvent, SharedString,
     StatefulInteractiveElement, Styled, Task, TestSupportExt, UTF16Selection, Window, canvas, div,
     px,
 };
@@ -301,6 +301,63 @@ impl PageView {
                         ..
                     } => self.dialog = Some((kind, message, default)),
                     FromHelper::DialogClosed { .. } => self.dialog = None,
+                    // The system's own picker, as the page asked; what the person chose goes back to it.
+                    FromHelper::Choose {
+                        page,
+                        mode,
+                        suggested,
+                        ..
+                    } => {
+                        let chosen = if mode == "save" {
+                            let suggested = std::path::Path::new(&suggested);
+                            let folder = suggested
+                                .parent()
+                                .filter(|folder| folder.is_dir())
+                                .map(std::path::Path::to_path_buf);
+                            let folder = folder
+                                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+                                .unwrap_or_default();
+                            let name = suggested
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned());
+                            let asked = cx.prompt_for_new_path(&folder, name.as_deref());
+                            cx.spawn(async move |_, _| {
+                                asked
+                                    .await
+                                    .ok()
+                                    .and_then(Result::ok)
+                                    .flatten()
+                                    .into_iter()
+                                    .collect::<Vec<_>>()
+                            })
+                        } else {
+                            let asked = cx.prompt_for_paths(PathPromptOptions {
+                                files: mode != "folder",
+                                directories: mode == "folder",
+                                multiple: mode == "openMultiple",
+                                prompt: None,
+                            });
+                            cx.spawn(async move |_, _| {
+                                asked
+                                    .await
+                                    .ok()
+                                    .and_then(Result::ok)
+                                    .flatten()
+                                    .unwrap_or_default()
+                            })
+                        };
+                        let web = self.web.clone();
+                        cx.spawn(async move |_, _| {
+                            let paths = chosen
+                                .await
+                                .into_iter()
+                                .map(|path| path.to_string_lossy().into_owned())
+                                .collect();
+                            web.send(ToHelper::Chosen { page, paths });
+                        })
+                        .detach();
+                        return;
+                    }
                     FromHelper::Cursor { cursor, .. } => {
                         self.cursor = match cursor.as_str() {
                             "pointer" => CursorStyle::PointingHand,

@@ -81,6 +81,8 @@ pub struct Shared {
     pub view: Mutex<View>,
     /// The dialog the page shows, held until it is answered.
     pub dialog: Mutex<Option<Held<JsdialogCallback>>>,
+    /// The file picker the page asked for, held until the person chooses.
+    pub choosing: Mutex<Option<Held<FileDialogCallback>>>,
 }
 
 /// A CEF object held across threads: CEF's ref-counted callbacks may be called from any thread.
@@ -516,6 +518,53 @@ wrap_permission_handler! {
     }
 }
 
+wrap_dialog_handler! {
+    struct PageFiles {
+        shared: Arc<Shared>,
+    }
+
+    impl DialogHandler {
+        #[allow(clippy::too_many_arguments)]
+        fn on_file_dialog(
+            &self,
+            _browser: Option<&mut Browser>,
+            mode: FileDialogMode,
+            title: Option<&CefString>,
+            default_file_path: Option<&CefString>,
+            _accept_filters: Option<&mut CefStringList>,
+            _accept_extensions: Option<&mut CefStringList>,
+            _accept_descriptions: Option<&mut CefStringList>,
+            callback: Option<&mut FileDialogCallback>,
+        ) -> ::std::os::raw::c_int {
+            // Windowless, CEF has no picker of its own: the window shows the system's, beside a conversation only.
+            // (CEF 158 didn't call this for a windowless page in testing: see althar-web's list of what isn't here.)
+            let Some(callback) = callback else { return 0 };
+            if self.shared.purpose != Purpose::Beside {
+                callback.cancel();
+                return 1;
+            }
+            let raw = mode.get_raw();
+            let mode = if raw == FileDialogMode::OPEN_MULTIPLE.get_raw() {
+                "openMultiple"
+            } else if raw == FileDialogMode::OPEN_FOLDER.get_raw() {
+                "folder"
+            } else if raw == FileDialogMode::SAVE.get_raw() {
+                "save"
+            } else {
+                "open"
+            };
+            *self.shared.choosing.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(Held(callback.clone()));
+            say(&FromHelper::Choose {
+                page: self.shared.page,
+                mode: mode.into(),
+                title: string(title),
+                suggested: string(default_file_path),
+            });
+            1
+        }
+    }
+}
+
 wrap_client! {
     struct PageClient {
         shared: Arc<Shared>,
@@ -536,6 +585,10 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(PageLife::new(self.shared.clone()))
+        }
+
+        fn dialog_handler(&self) -> Option<DialogHandler> {
+            Some(PageFiles::new(self.shared.clone()))
         }
 
         fn permission_handler(&self) -> Option<PermissionHandler> {

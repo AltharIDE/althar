@@ -223,6 +223,7 @@ fn page_in(message: &ToHelper) -> Option<PageId> {
         | ToHelper::Shown { page, .. }
         | ToHelper::Devtools { page, .. }
         | ToHelper::Answer { page, .. }
+        | ToHelper::Chosen { page, .. }
         | ToHelper::Close { page } => Some(*page),
     }
 }
@@ -282,6 +283,7 @@ fn handle(message: ToHelper) {
                     popup: None,
                 }),
                 dialog: Mutex::new(None),
+                choosing: Mutex::new(None),
             });
             context_for(purpose, profile.as_deref(), Making { page, url, shared });
         }
@@ -467,6 +469,25 @@ fn handle(message: ToHelper) {
                 callback.cont(i32::from(accept), answer.as_deref().map(text).as_ref());
                 say(&FromHelper::DialogClosed { page });
             }
+        }),
+        ToHelper::Chosen { page, paths } => with_page(page, |_, shared| {
+            let held = shared
+                .choosing
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .take();
+            let Some(cef_page::Held(callback)) = held else {
+                return;
+            };
+            if paths.is_empty() {
+                callback.cancel();
+                return;
+            }
+            let mut chosen = CefStringList::new();
+            for path in &paths {
+                chosen.append(path);
+            }
+            callback.cont(Some(&mut chosen));
         }),
         ToHelper::Close { page } => host(page, |host| host.close_browser(1)),
         ToHelper::Quit => {

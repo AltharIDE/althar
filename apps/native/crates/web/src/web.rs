@@ -366,6 +366,7 @@ impl Web {
             | FromHelper::Request { page, .. }
             | FromHelper::Refused { page, .. }
             | FromHelper::Caret { page, .. }
+            | FromHelper::Choose { page, .. }
             | FromHelper::Asked { page, .. }
             | FromHelper::Download { page, .. }
             | FromHelper::Dialog { page, .. }

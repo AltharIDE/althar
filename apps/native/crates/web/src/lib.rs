@@ -14,7 +14,9 @@
 //!   `workerTunnels.ts`, which go through the workspace's connection). Here: the agents' calls, yielding to the
 //!   person, dialogs, the viewport's emulation, console logs, sleep and wake, downloads refused and offered to the
 //!   person's browser, permissions refused, and each owner's profile on disk.
-//! - From the helper: the cursor's custom images, file choosers, drag and drop, accessibility through the helper,
+//! - From the helper: the cursor's custom images, file choosers (the helper's dialog handler and the view's use of
+//!   the system's picker are written, but CEF 158 never calls the handler for a windowless page here: a real press
+//!   on a file input, with the page's activation, asks nothing), drag and drop, accessibility through the helper,
 //!   and the Linux sandbox (the helper runs CEF with `no_sandbox`). A page has no context menu, as Electron's had
 //!   none. `<select>` lists, input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
 //!   own platform; headless where there is no display) and the guards on a page's navigations and pop-ups are here.
