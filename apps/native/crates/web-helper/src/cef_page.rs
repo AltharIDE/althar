@@ -182,6 +182,9 @@ wrap_render_handler! {
         }
 
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+            if crate::debugging() {
+                eprintln!("althar-web-helper: page {} popup shown {show}", self.shared.page);
+            }
             let mut view = self.shared.view();
             if show != 0 {
                 view.popup.get_or_insert(Popup { rect: Rect::default(), pixels: None });
@@ -196,6 +199,9 @@ wrap_render_handler! {
         }
 
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let (true, Some(rect)) = (crate::debugging(), rect) {
+                eprintln!("althar-web-helper: page {} popup at {},{} {}x{}", self.shared.page, rect.x, rect.y, rect.width, rect.height);
+            }
             if let (Some(rect), Some(popup)) = (rect, self.shared.view().popup.as_mut()) {
                 popup.rect = rect.clone();
             }
@@ -218,6 +224,9 @@ wrap_render_handler! {
             let pixels = unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) }.to_vec();
             let mut view = self.shared.view();
             if type_.get_raw() == PaintElementType::POPUP.get_raw() {
+                if crate::debugging() {
+                    eprintln!("althar-web-helper: page {} popup painted {width}x{height}", self.shared.page);
+                }
                 match view.popup.as_mut() {
                     Some(popup) => popup.pixels = Some((width, height, pixels)),
                     None => return,
