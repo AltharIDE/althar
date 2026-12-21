@@ -8,6 +8,7 @@ use althar_kit::{
 use althar_kit_chrome::{
     load_meter::{LoadMeter, LoadMeterProps},
     offline::Offline,
+    plan_gauge::{PlanGauge, PlanGaugeProps},
     project_tabs::{AltharTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab},
     sign_in_ends::{SignInEnds, SignInEndsProps},
     title_bar::Lights,
@@ -27,15 +28,6 @@ pub fn register(registry: &mut Registry) {
         "src/chrome/ProjectTabs/ProjectTabs.stories.tsx",
         "Window",
         window_of_stories,
-    );
-    // TEMP: stands in for PlanGauge (another port's) until it lands.
-    registry.component(
-        "src/chrome/PlanGauge/PlanGauge.tsx",
-        "PlanGauge",
-        |_, _, _| {
-            gpui_kit::Styled::flex_none(gpui_kit::Styled::w(gpui_kit::div(), gpui_kit::px(72.1)))
-                .into_any_element()
-        },
     );
 }
 
@@ -257,11 +249,15 @@ fn window_of_stories(props: &Props, window: &mut Window, cx: &mut App) -> AnyEle
     .expect("the meter");
     let notices = props.bool("notices");
     tabs = tabs.end(LoadMeter::from_props((id.clone(), "load"), meter));
-    // TEMP: PlanGauge's place (72.1px), until it lands.
-    tabs = tabs.end(gpui_kit::Styled::flex_none(gpui_kit::Styled::w(
-        gpui_kit::div(),
-        gpui_kit::px(72.1),
-    )));
+    // `<PlanGauge agents={[CLAUDE_PLENTY, CODEX_PLENTY]} />`.
+    let plan: serde_json::Value =
+        serde_json::from_str(include_str!("../../../data/fixtures/home/plan.json"))
+            .expect("the plan fixtures");
+    let gauge: PlanGaugeProps = serde_json::from_value(serde_json::json!({
+        "agents": [plan["CLAUDE_PLENTY"], plan["CODEX_PLENTY"]],
+    }))
+    .expect("the gauge");
+    tabs = tabs.end(PlanGauge::new((id.clone(), "plan"), gauge));
     if props.bool("offline") || notices {
         tabs = tabs.end(Offline::new((id.clone(), "offline")));
     }

@@ -13,12 +13,9 @@ pub mod link_refused;
 pub mod load_meter;
 pub mod offline;
 pub mod pane_layout;
-#[cfg(feature = "chrome-wip-meters")]
 pub mod plan_gauge;
-#[cfg(feature = "chrome-wip-project")]
 pub mod project_header;
 pub mod project_switcher;
-#[cfg(feature = "chrome-wip-project")]
 pub mod project_tabs;
 pub mod quit_work;
 pub mod reach_line;
@@ -58,13 +55,10 @@ pub fn register(registry: &mut Registry) {
     task_header::register(registry);
     task_parts::register(registry);
     load_meter::register(registry);
-    #[cfg(feature = "chrome-wip-meters")]
     plan_gauge::register(registry);
     run_place::register(registry);
     pane_layout::register(registry);
-    #[cfg(feature = "chrome-wip-project")]
     project_tabs::register(registry);
-    #[cfg(feature = "chrome-wip-project")]
     project_header::register(registry);
     abandon_task::register(registry);
     attach_pull_request::register(registry);
