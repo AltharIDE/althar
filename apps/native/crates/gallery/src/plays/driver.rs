@@ -359,10 +359,12 @@ impl<'a, H: Host> Driver<'a, H> {
         Ok(())
     }
 
-    /// What follows an action, as user-event waits after its own: a frame, and what it set going done.
+    /// What follows an action, as user-event waits after its own: what it set going done, and the page drawn again,
+    /// with no time passing. user-event (`delay: 0`) waits on a task, not a frame, so the web runs a play's steps
+    /// one after another at the same time on its clock until one waits; so does this.
     pub(super) fn after_action(&mut self) -> Run<()> {
         self.op(Op::Park)?;
-        self.frame_after(FRAME)?;
+        self.frame()?;
         self.op(Op::Park)?;
         Ok(())
     }

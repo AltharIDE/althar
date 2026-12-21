@@ -9,12 +9,10 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, ParentElement, Refineable, RenderImage, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    KeyUpEvent, RenderImage, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, accesskit, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -22,9 +20,8 @@ use crate::primitives::handlers::On;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{
-        FOCUS_OFFSET, Pointer, eased_number_over, eased_over, edge, focus_handle, focus_ring,
-    },
+    control::{Pointer, focus_handle},
+    css::{Module, el},
     forced::{self, Kind},
     observe::Observe,
     primitives::{
@@ -32,9 +29,9 @@ use crate::{
         filtered::FilteredImage,
         roving::{Orientation, Roving},
     },
-    text::Line,
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/Choices/Choices.module.css");
 
 /// A tile's room for its picture, square.
 const PICTURE: f32 = 56.;
@@ -241,7 +238,7 @@ impl RenderOnce for Choices {
                 .make(window, cx)
             })
             .collect();
-        let mut group = div()
+        let host = div()
             .id(id)
             .role(Role::RadioGroup)
             .aria_orientation(if tiles {
@@ -258,12 +255,15 @@ impl RenderOnce for Choices {
                         .collect::<Vec<_>>()
                         .join(" "),
                 ))
-            })
-            .flex()
-            .when(tiles, |group| group.flex_wrap().gap(px(4.)))
-            .when(!tiles, |group| group.flex_col().gap(px(2.)));
-        group.style().refine(&self.style);
-        group.children(options).observe()
+            });
+        // Each choice is a part of its own, drawn from the same module: the engine reads the tree from its root.
+        options.into_iter().fold(
+            el(&STYLES, if tiles { "tiles" } else { "group" })
+                .on(host)
+                .finish(|group| group.observe().into_any_element())
+                .refine(&self.style),
+            |group, option| group.element(option),
+        )
     }
 }
 
@@ -299,34 +299,11 @@ impl Choice {
                 .attr("aria-checked", if checked { "true" } else { "false" }),
         );
         let pointer = Pointer::read(&id, &focus, forced, window, cx);
-        let radius = if tiles { 10. } else { 8. };
-        // The chosen one keeps its paper under the pointer.
-        let background = match (checked, disabled, pointer.held, pointer.hovered) {
-            (true, _, _, _) => theme.paper,
-            (false, true, _, _) => tokens::Rgba::TRANSPARENT,
-            (false, false, true, _) => theme.pressed_paper,
-            (false, false, false, true) => theme.sunk,
-            _ => tokens::Rgba::TRANSPARENT,
-        };
-        let background = eased_over(
-            (id.clone(), "background"),
-            colour(background),
-            tokens::FAST,
-            tokens::EASE,
-            window,
-            cx,
-        );
         // Its name, as a browser reads it from what it holds: the title, then the note.
         let name: SharedString = match &option.note {
             Some(note) if !tiles => format!("{} {note}", option.title).into(),
             _ => option.title.clone(),
         };
-        let title = div()
-            .text_size(px(if tiles { 12. } else { 13. }))
-            .when(tiles, |title| title.line_height(Line::Times(1.3)))
-            .font_weight(FontWeight(if tiles && !checked { 500. } else { 550. }))
-            .text_color(colour(theme.t_1))
-            .child(option.title.clone());
         let (choose, keys, space) = (roving.clone(), roving.clone(), roving);
         let part = div()
             .id(id.clone())
@@ -340,13 +317,6 @@ impl Choice {
             .when(!disabled, |part| {
                 part.track_focus(&focus.clone().tab_stop(stop))
             })
-            .relative()
-            .rounded(px(radius))
-            .bg(background)
-            .when(checked, |part| {
-                part.shadow(vec![edge(1., colour(theme.line_3))])
-            })
-            .when(disabled, |part| part.opacity(0.5))
             .when(!disabled, |part| {
                 part.on_click(move |event, window, cx| {
                     if !event.is_keyboard() {
@@ -381,83 +351,41 @@ impl Choice {
             }
             None => option.picture,
         };
-        let part = if tiles {
-            part.flex()
-                .flex_col()
-                .items_center()
-                .gap(px(6.))
-                .w(px(88.))
-                .pt(px(10.))
-                .px(px(6.))
-                .pb(px(8.))
-                .when_some(picture, |part, picture| {
-                    part.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(PICTURE))
-                            .child(picture),
+        let title = el(&STYLES, "title").tag("span").text(option.title);
+        let choice = el(&STYLES, if tiles { "tile" } else { "option" })
+            .tag("button")
+            .attr("aria-checked", if checked { "true" } else { "false" })
+            .id(id)
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(part)
+            .finish(move |part| {
+                part.aria(Aria {
+                    disabled,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            });
+        let choice = if tiles {
+            choice
+                .when_some(picture, |choice, picture| {
+                    choice.child(
+                        el(&STYLES, "picture")
+                            .tag("span")
+                            .attr("aria-hidden", "true")
+                            .element(picture),
                     )
                 })
-                .child(title.text_center())
+                .child(title)
         } else {
-            // A dot, hollow until it is the one chosen, then filled to a ring round a point of paper.
-            let ring = eased_number_over(
-                (id.clone(), "dot"),
-                if checked { 4. } else { 1.5 },
-                tokens::FAST,
-                tokens::EASE,
-                window,
-                cx,
-            );
-            let ink = eased_over(
-                (id.clone(), "dot-ink"),
-                colour(if checked { theme.ink_fill } else { theme.t_3 }),
-                tokens::FAST,
-                tokens::EASE,
-                window,
-                cx,
-            );
-            part.flex()
-                .flex_col()
-                .gap(px(1.))
-                .py(px(8.))
-                .px(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(
-                            div().flex_none().w(px(14.)).child(
-                                div()
-                                    .size(px(12.))
-                                    .rounded_full()
-                                    .shadow(vec![edge(ring, ink)]),
-                            ),
-                        )
-                        .child(title.min_w(px(0.))),
-                )
-                .when_some(option.note, |part, note| {
-                    part.child(
-                        div()
-                            .pl(px(24.))
-                            .text_size(px(12.))
-                            .line_height(Line::Times(1.45))
-                            .text_color(colour(theme.t_3))
-                            .child(note),
-                    )
+            choice
+                .child(el(&STYLES, "dot").tag("span").attr("aria-hidden", "true"))
+                .child(title)
+                .when_some(option.note, |choice, note| {
+                    choice.child(el(&STYLES, "note").tag("span").text(note))
                 })
         };
-        part.when(pointer.focus_visible, |part| {
-            part.child(focus_ring(radius, FOCUS_OFFSET, cx))
-        })
-        .aria(Aria {
-            disabled,
-            ..Aria::default()
-        })
-        .observe()
-        .into_any_element()
+        choice.into_any_element()
     }
 }
