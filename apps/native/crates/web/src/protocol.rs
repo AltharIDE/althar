@@ -182,6 +182,12 @@ pub enum ToHelper {
         #[serde(default)]
         body: String,
     },
+    /// What the person chose in the system's picker for the page's [`FromHelper::Choose`]: none is cancelled.
+    Chosen {
+        page: PageId,
+        #[serde(default)]
+        paths: Vec<String>,
+    },
     /// The person's answer to the dialog the page shows: OK (`accept`) or Cancel, and a prompt's text.
     Answer {
         page: PageId,
@@ -265,6 +271,16 @@ pub enum FromHelper {
     Asked {
         page: PageId,
         what: String,
+    },
+    /// The page asks for files (`<input type=file>`, `showOpenFilePicker`): `mode` is `open`, `openMultiple`, `folder`
+    /// or `save`. The window shows the system's picker and answers with [`ToHelper::Chosen`].
+    Choose {
+        page: PageId,
+        mode: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        suggested: String,
     },
     /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
     Request {
