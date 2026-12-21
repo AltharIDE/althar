@@ -917,7 +917,14 @@ impl RenderOnce for ModelBrowser {
                 // The scrim hears a press outside the box, not one in it.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
-            .observed()
+            // A modal dialog hides the page under it from assistive technology, as Radix's does.
+            .finish(|host| {
+                althar_kit::observe::say(althar_kit::observe::Said {
+                    modal: true,
+                    ..Default::default()
+                });
+                host.observe().into_any_element()
+            })
             // Radix's title, in `VisuallyHidden`: a pixel pulled out of the flow, its `h2` below it, clipped away, with
             // the box Chromium gives one (1px wide, 1.5em of 13px high at the root's line height, 0.83em above).
             .element(
