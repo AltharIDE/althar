@@ -29,7 +29,7 @@ use super::{
     select::Of,
     sheet::{self, Cmp, Condition, Declaration, Sheet, Term},
     tree::{GLOBAL, Tree},
-    value::{CURRENT, INVALID, TOKEN, written},
+    value::{CONTAINER, CURRENT, INVALID, TOKEN, written},
 };
 
 /// What the window is, as `@media` asks.
@@ -221,8 +221,43 @@ pub fn cascade(
 
 type Key = Box<[u64]>;
 
+/// A style kept, or that its style reads its container's size (`cqw`), which it is then kept by as well.
+#[derive(Clone)]
+enum Kept {
+    Style(Rc<Css>, Vars),
+    ByContainer,
+}
+
 thread_local! {
-    static STYLES: RefCell<HashMap<Key, (Rc<Css>, Vars)>> = RefCell::new(HashMap::new());
+    static STYLES: RefCell<HashMap<Key, Kept>> = RefCell::new(HashMap::new());
+}
+
+/// The size of the container `node` is in (its pseudo-element is in `node` itself), as [`CONTAINER`] says it: the
+/// width of the nearest container above it, and the height of the nearest that is one down the page too, each
+/// the viewport's where there is none. A part drawn inside another's foreign element finds the other's.
+fn container_size(tree: &Tree, node: u32, pseudo: bool, media: &Media) -> (f32, f32) {
+    let (mut across, mut down) = (None, None);
+    let mut above = match pseudo {
+        true => Some(node),
+        false => tree.node(node).parent,
+    };
+    while let Some(at) = above {
+        let at = tree.node(at);
+        if let Some((_, (width, height))) = at.container {
+            across = across.or(Some(width));
+            if at.container_block {
+                down = down.or(Some(height));
+            }
+        }
+        if across.is_some() && down.is_some() {
+            break;
+        }
+        above = at.parent;
+    }
+    (
+        across.unwrap_or(media.viewport.0),
+        down.unwrap_or(media.viewport.1),
+    )
 }
 
 /// How many styles are kept before they are all dropped: more than a window of the app shows.
@@ -269,17 +304,46 @@ pub fn resolve(
             .iter()
             .map(|applied| u64::from(applied.sheet) << 32 | u64::from(applied.rule)),
     );
-    let key: Key = key.into();
-    if let Some(found) = STYLES.with_borrow(|styles| styles.get(&key).cloned()) {
-        return found;
+    // A style that reads its container's size is kept by that size too; whether it does is known once it is read.
+    let container = || container_size(tree, node, pseudo.is_some(), media);
+    let sized = |key: &[u64]| -> Key {
+        let (across, down) = container();
+        let mut key = key.to_vec();
+        key.push(u64::from(across.to_bits()) << 32 | u64::from(down.to_bits()));
+        key.into()
+    };
+    let mut key: Key = key.into();
+    let mut by_container = false;
+    match STYLES.with_borrow(|styles| styles.get(&key).cloned()) {
+        Some(Kept::Style(css, vars)) => return (css, vars),
+        Some(Kept::ByContainer) => {
+            by_container = true;
+            key = sized(&key);
+            if let Some(Kept::Style(css, vars)) =
+                STYLES.with_borrow(|styles| styles.get(&key).cloned())
+            {
+                return (css, vars);
+            }
+        }
+        None => {}
     }
-    let (css, vars) = compute(&applied, agent, inline, above, inherited, media);
+    let asked = std::cell::Cell::new(false);
+    let said = || {
+        asked.set(true);
+        let (across, down) = container();
+        Rc::from(format!("{across} {down}"))
+    };
+    let (css, vars) = compute(&applied, agent, inline, above, inherited, media, &said);
     let found = (Rc::new(css), vars);
     STYLES.with_borrow_mut(|styles| {
         if styles.len() >= KEPT {
             styles.clear();
         }
-        styles.insert(key, found.clone());
+        if asked.get() && !by_container {
+            let by_size = sized(&key);
+            styles.insert(std::mem::replace(&mut key, by_size), Kept::ByContainer);
+        }
+        styles.insert(key, Kept::Style(found.0.clone(), found.1.clone()));
     });
     found
 }
@@ -343,6 +407,7 @@ fn compute(
     above: &Vars,
     inherited: Option<gpui_kit::Hsla>,
     media: &Media,
+    container: &dyn Fn() -> Rc<str>,
 ) -> (Css, Vars) {
     // Every declaration, the weakest first: the rules', the inline style's, then the rules' `!important` ones.
     let rules: Vec<&'static [Declaration]> = applied
@@ -394,6 +459,7 @@ fn compute(
     let above_colour = inherited.map(written);
     let var = |name: &str| match name {
         CURRENT => above_colour.clone(),
+        CONTAINER => Some(container()),
         _ => vars.read(name),
     };
     let own_colour = all
@@ -416,6 +482,7 @@ fn compute(
     let current = own_colour.map(written).or(above_colour.clone());
     let var = |name: &str| match name {
         CURRENT => current.clone(),
+        CONTAINER => Some(container()),
         _ => vars.read(name),
     };
     let reading = Reading {
@@ -684,6 +751,31 @@ mod tests {
             css.unread
         );
         assert_eq!(&*css.vars[0].0, "--mark");
+    }
+
+    /// A background of a colour the tokens mix (`--live-step`, `color-mix()` there) is said to be mixed, so a change
+    /// to it eases in Oklab; one of a legacy colour (`--ink-fill`) isn't.
+    #[test]
+    fn says_which_backgrounds_are_mixed_colours() {
+        static TRACK: Module = Module::new("primitives/StepTrack/StepTrack.module.css");
+        let media = light();
+        let bar_of = |step: &'static str| {
+            let mut tree = Tree::default();
+            let root = tree.add(None, root());
+            let (_, vars) = resolve(&tree, root, None, &Vars::default(), &media, false);
+            let track = tree.add(Some(root), node("ol", &TRACK, &["track"]));
+            let (_, vars) = resolve(&tree, track, None, &vars, &media, false);
+            let item = tree.add(Some(track), node("li", &TRACK, &[step]));
+            let (_, vars) = resolve(&tree, item, None, &vars, &media, false);
+            let bar = tree.add(Some(item), Node::new("i"));
+            resolve(&tree, bar, None, &vars, &media, false).0
+        };
+        let now = bar_of("now");
+        assert_eq!(background(&now), colour(media.theme.live_step));
+        assert!(now.background_mixed);
+        let done = bar_of("done");
+        assert_eq!(background(&done), colour(media.theme.ink_fill));
+        assert!(!done.background_mixed);
     }
 
     #[test]
@@ -1084,5 +1176,14 @@ mod tests {
             kbd.rank > 0 && kbd.rank < edge.rank,
             "Kbd's before EdgeSheet's, which uses it"
         );
+    }
+
+    /// `primitives/Code`'s chip keeps its padding and corners on every line it takes.
+    #[test]
+    fn reads_box_decoration_break() {
+        static CODE: Module = Module::new("primitives/Code/Code.module.css");
+        let media = light();
+        let code = style_of(node("code", &CODE, &["code"]), &media);
+        assert_eq!(code.decoration_clone, Some(true));
     }
 }

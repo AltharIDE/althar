@@ -244,18 +244,15 @@ impl RenderOnce for FindingNote {
         }
         if long && !current {
             let opened = opened.clone();
-            // A button sits in its line as wide as its words; a flex row keeps it so where GPUI would stretch it.
-            note = note.child(
-                El::new().style("display", "flex").child(
-                    el(&STYLES, "more").styling(
-                        LinkButton::new(child_id("more"), if is_open { t.less } else { t.more })
-                            .on_click(move |_, window, cx| {
-                                opened.update(cx, |opened, _| *opened = !*opened);
-                                window.refresh();
-                            }),
-                    ),
+            // A button sits in a line of its own, as wide as its words, the line as tall as the note's text's.
+            note = note.child(El::new().child(el(&STYLES, "more").tag("button").styling(
+                LinkButton::new(child_id("more"), if is_open { t.less } else { t.more }).on_click(
+                    move |_, window, cx| {
+                        opened.update(cx, |opened, _| *opened = !*opened);
+                        window.refresh();
+                    },
                 ),
-            );
+            )));
         }
         if finding.state != NotedFindingState::Open
             && (finding.reason.is_some() || finding.commit.is_some())

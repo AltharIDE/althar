@@ -2395,6 +2395,7 @@ fn render_rich_text(
                         thickness: px(1.0),
                         color: Some(text_style.highlight_color),
                         wavy: false,
+                        offset: None,
                     }),
                     strikethrough: Some(StrikethroughStyle {
                         thickness: px(1.0),

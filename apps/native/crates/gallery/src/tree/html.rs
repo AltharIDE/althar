@@ -86,7 +86,7 @@ pub const TAGS: &[&str] = &[
 ];
 
 /// The browser's own sheet for a tag (Chromium's `html.css`), with base.css's reset of controls in `.ch-root`.
-fn sheet(tag: &str, props: &Value) -> &'static str {
+fn sheet(tag: &str, props: &Value, dark: bool) -> &'static str {
     match tag {
         "div" | "section" | "article" | "header" | "footer" | "nav" | "main" | "aside"
         | "figcaption" | "form" => "display: block",
@@ -110,6 +110,8 @@ fn sheet(tag: &str, props: &Value) -> &'static str {
         "pre" => "display: block; font-family: monospace; white-space: pre; margin: 1em 0",
         "mark" => "background: #ffff00; color: #000000",
         "u" => "text-decoration: underline",
+        // `-webkit-link`, which is lighter where the page's `color-scheme` is dark, as the kit's dark theme sets it.
+        "a" if props.get("href").is_some() && dark => "color: #9e9eff; text-decoration: underline",
         "a" if props.get("href").is_some() => "color: #0000ee; text-decoration: underline",
         // base.css: `font: inherit; color: inherit; background: none; border: none; margin: 0; padding: 0`.
         "button" => "display: inline-block",
@@ -170,7 +172,9 @@ pub fn read(element: &Element, at: &Scope) -> Read {
         styles: Vec::new(),
         unregistered: Vec::new(),
     };
-    read.css.read_text(sheet(&element.name, props), &reading);
+    let dark = drawing.appearance == althar_kit::Appearance::Dark;
+    read.css
+        .read_text(sheet(&element.name, props, dark), &reading);
     for class in classes(props) {
         match registry().class_of(class) {
             Some(Class::Css(css)) => read.css.read_text(css, &reading),
@@ -201,6 +205,7 @@ pub fn draw(
     window: &mut Window,
 ) -> AnyElement {
     let tag = &*element.name;
+    althar_kit::css::value::drawn_at(window.scale_factor());
     let Read { css, styles, .. } = read(element, at);
     let parent_font = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
     let em = css.font_px(parent_font);
@@ -961,11 +966,11 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
             continue;
         }
         let read = read(element, node.scope());
-        // An inline element of words is a span of them, with its own box where it has one (a `code`'s ground);
-        // one that answers the pointer or is a link stays a box of its own, with its role.
+        // An inline element of words is a span of them, with its own box where it has one (a `code`'s ground): a
+        // link of words too, whose words break as the line's do, with what carries its role laid round its lines.
+        let link = &*element.name == "a" && element.props.get("href").is_some();
         let spans = read.css.display.unwrap_or(Display::Inline) == Display::Inline
             && read.styles.is_empty()
-            && !(&*element.name == "a" && element.props.get("href").is_some())
             && words_only(element, node.scope());
         let own_size = read.css.font_px(size);
         if !spans {
@@ -992,7 +997,11 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         if let Some(case) = read.css.case {
             inner = inner.with_case(case);
         }
-        let children = Props::new(&element.props, inner).nodes("children");
+        let children = Props::new(&element.props, inner.clone()).nodes("children");
+        if link {
+            // Its role and name, as Chromium's tree has them, over its box on its first line.
+            span = span.host(accessible(div().size_full(), "a", element, &inner, None));
+        }
         inline = flow(inline.open(span), children, own_size).close();
     }
     inline
