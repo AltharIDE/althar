@@ -904,15 +904,10 @@ impl RenderOnce for ModelBrowser {
             )
             .element(Kbd::new(base.keys.escape.clone()));
 
-        // Drawn as the web's portal is: over the page, laid out in the window, a scrim and the box in it. The box is
-        // centred by its own left, since a transform by a share of its width isn't drawn.
+        // Drawn as the web's portal is: over the page, laid out in the window, a scrim and the box in it.
         let viewport = window.viewport_size();
-        let width = f32::from(viewport.width);
-        let box_width = 860_f32.min(width - 32.);
         let dialog_id: ElementId = (id.clone(), "dialog").into();
         let dialog = el(&STYLES, "dialog")
-            .style("left", format!("{}px", ((width - box_width) / 2.).round()))
-            .style("transform", "none")
             .id(dialog_id.clone())
             .on(div()
                 .id(dialog_id)

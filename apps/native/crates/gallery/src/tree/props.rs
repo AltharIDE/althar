@@ -142,6 +142,12 @@ impl<'a> Props<'a> {
         ))
     }
 
+    /// How many times the story's function `name` has been called: what a story's own state follows, where its
+    /// builder holds that state (`Heard`'s Arrive, which sets what Behind heard).
+    pub fn called(&self, name: &str) -> usize {
+        self.at.drawing().calls.of(name).len()
+    }
+
     /// A function prop as the export names it: its name, and the module that exports it where the kit does.
     pub fn function(&self, key: &str) -> Option<&'a FnRef> {
         match self.raw(key)? {
