@@ -63,6 +63,8 @@ describe('outside a step', () => {
         (yield* notices(task.threadId)).filter((notice) => notice.about === 'stall'),
         [],
       )
-    }).pipe(Effect.provide(withQueries(undefined, undefined, { stalls: { ...FAST, turns: 1 } }))),
+      // Only its budget of turns is short: a turn quiet past FAST's quiet, as one on a slow machine may be, would be told to carry
+      // on, and say so, which isn't what this is about.
+    }).pipe(Effect.provide(withQueries(undefined, undefined, { stalls: { every: Duration.millis(50), turns: 1 } }))),
   )
 })

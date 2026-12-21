@@ -19,7 +19,7 @@ import { outward } from '../../../src/store/records/outward'
 import { Projects } from '../../../src/workspace/projects/projects'
 import { Queries } from '../../../src/read/queries/queries'
 import * as Runtime from '../../../src/runtime'
-import { callTool, fakeConnectors, HOST, hosted, items, onTestClock, runtime, until } from '../../support/support'
+import { callTool, fakeConnectors, HOST, hosted, items, onTestClock, runtime, settle, until } from '../../support/support'
 
 /*
  * The edges of reaching code hosts and trackers: an outward action's receipt
@@ -262,8 +262,9 @@ describe('the tools, as agents call them', () => {
       const changes = yield* Changes
       yield* changes.push(taskId, execFileSync('git', ['rev-parse', 'HEAD'], { cwd: folder?.path }).toString().trim())
 
-      // Publishing asked the host for news at once; once that's done, the next read is the tool's.
-      yield* Effect.sleep('500 millis')
+      // Publishing asked the host for news at once (a round of Changes.listen); once that's done, the next read is the tool's.
+      // Waited for by the round, not by a time: a look that comes late takes the failure meant for the tool.
+      yield* settle()
       github.failNext('change', 'forbidden')
       assert.match(yield* callTool(lead, 'read_pull_request', {}), /^The code host said: The fake change failed/)
 
