@@ -18,19 +18,25 @@ use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::BoardScreen;
-use crate::model::Scope;
 use crate::navigation::Place;
+use crate::shared::composer::open_coordinator::{Coordinators, Showing};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, ThreadScreen};
 
 pub struct ProjectScreen {
     workspace: String,
+    live_workspace: Rc<althar_client::Workspace>,
     live: Entity<Live>,
     model: ProjectModel,
     board: Entity<BoardScreen>,
     /// The coordinator's conversation, made once its thread is known.
     talk: Option<Entity<ThreadScreen>>,
+    /// Which project's coordinator the window asks for: words said to this one from elsewhere (Home's place to ask) are
+    /// taken here, and said in its conversation.
+    coordinators: Coordinators,
+    /// While it shows, the window knows a screen of this project can take words.
+    showing: Option<Showing>,
     goes: Goes,
     /// The view on show, and the home's layout to come back to from another view.
     room: Room,
@@ -41,7 +47,6 @@ pub struct ProjectScreen {
     shown: bool,
     /// Its board is read, or said why it can't be.
     ready: bool,
-    scope: Scope,
     _telling: Task<()>,
     _observing: [Subscription; 2],
 }
@@ -52,6 +57,7 @@ impl ProjectScreen {
         live: Entity<Live>,
         goes: Goes,
         saved: Saved,
+        coordinators: Coordinators,
         cx: &mut Context<ProjectScreen>,
     ) -> ProjectScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -76,10 +82,13 @@ impl ProjectScreen {
         ];
         ProjectScreen {
             workspace: workspace.id.clone(),
+            live_workspace: workspace.clone(),
             live,
             model,
             board,
             talk: None,
+            coordinators,
+            showing: None,
             goes,
             room: Room::Both,
             home: HomeRoom::Both,
@@ -87,7 +96,6 @@ impl ProjectScreen {
             dismissed: None,
             shown: false,
             ready: false,
-            scope,
             _telling: telling,
             _observing: observing,
         }
@@ -118,6 +126,41 @@ impl ProjectScreen {
         let shows = self.shown && panes.board;
         self.board
             .update(cx, |board, cx| board.set_shown(shows, cx));
+        self.claim();
+    }
+
+    /// Where the coordinator's thread ends, as the store holds it: what the person says goes after it.
+    fn last_sequence(&self, thread_id: &str) -> f64 {
+        let synced = self.live_workspace.synced();
+        let snapshot = synced.snapshot();
+        let thread = synced.store().screens().thread(thread_id);
+        thread
+            .read(&snapshot)
+            .items
+            .last()
+            .and_then(|item| item.item()?.get("sequence")?.as_f64())
+            .unwrap_or(0.)
+    }
+
+    /// Takes what the window asks of this project's coordinator, once its conversation is read: words said to it from
+    /// elsewhere are said here, shown at once at the thread's end.
+    fn claim(&mut self) {
+        if !self.shown {
+            self.showing = None;
+            return;
+        }
+        let project_id = self.model.project_id().to_owned();
+        if self.showing.is_none() {
+            self.showing = self.coordinators.shown_screen(&project_id, false);
+        }
+        let conversation = self.model.conversation().clone();
+        let Some(thread_id) = conversation.thread_id() else {
+            return;
+        };
+        let after = self.last_sequence(&thread_id);
+        self.coordinators.claim(Some(&project_id), |words| {
+            words.map(|words| conversation.say(&words, false, after))
+        });
     }
 
     /// It shows, or no longer does: its panes are told, each as the layout shows it.
@@ -176,9 +219,9 @@ impl Render for ProjectScreen {
             let actions = board.model().actions();
             lanes_of(&snapshot, &actions.merging(), &HashSet::new())
         });
-        let now = Timestamp::from_millisecond(self.scope.now() as i64)
-            .map(|at| at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-            .unwrap_or_default();
+        let now = Timestamp::now()
+            .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string();
         let needs = lanes
             .as_ref()
             .map(|lanes| needs_of(lanes, &|id| id.unwrap_or_default().to_owned(), None, &now))

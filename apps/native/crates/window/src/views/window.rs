@@ -25,10 +25,12 @@ use gpui_kit::{
 };
 
 use super::style::{self, BAR, EDGE, GAP, colour, theme};
-use super::{BoardScreen, Goes, Going, HomeScreen, Live, SettingsScreen, ThreadScreen};
+use super::{Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, ThreadScreen};
+use crate::model::Scope;
 use crate::models::home::name_of;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::composer::open_coordinator::Coordinators;
 use crate::state::Saved;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
@@ -44,7 +46,8 @@ pub enum Ask {
 #[derive(Clone)]
 pub enum Screen {
     Home(Entity<HomeScreen>),
-    Board(Entity<BoardScreen>),
+    /// A project's screen: its conversation beside its board.
+    Board(Entity<ProjectScreen>),
     Thread(Entity<ThreadScreen>),
     Settings(Entity<SettingsScreen>),
 }
@@ -102,6 +105,9 @@ pub struct WindowView {
     tabs: Tabs,
     /// What the window keeps on disk, for the screens that keep the person's habits (the board's lanes and order).
     saved: Saved,
+    /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
+    /// them.
+    coordinators: HashMap<String, Coordinators>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
     /// Which made screens are told they show, so each is told once as that changes.
@@ -156,6 +162,7 @@ impl WindowView {
             navigator: Navigator::new(),
             tabs: Tabs::new(saved.clone()),
             saved,
+            coordinators: HashMap::new(),
             screens: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
@@ -505,6 +512,17 @@ impl WindowView {
         }
     }
 
+    /// The asks for a coordinator in a place's workspace, made the first time a screen of it is.
+    fn coordinators_of(&mut self, place: &Place, live: &Entity<Live>, cx: &App) -> Coordinators {
+        self.coordinators
+            .entry(place.workspace.clone())
+            .or_insert_with(|| {
+                let runtime = live.read(cx).workspace().runtime().clone();
+                Coordinators::new(&Scope::new(runtime, || {}))
+            })
+            .clone()
+    }
+
     /// The screen of a place, made the first time it is asked for; none while its workspace's store isn't open.
     fn screen(&mut self, key: &str, place: &Place, cx: &mut Context<WindowView>) -> Option<Screen> {
         if let Some(screen) = self.screens.get(key) {
@@ -512,21 +530,29 @@ impl WindowView {
         }
         let live = self.live_of(&place.workspace)?.clone();
         let goes = self.goes.clone();
-        let screen = match &place.at {
-            At::Project { project_id, .. } => {
-                let project_id = project_id.clone();
-                let saved = self.saved.clone();
-                Screen::Board(cx.new(|cx| BoardScreen::new(project_id, live, goes, saved, cx)))
-            }
-            At::Thread { thread_id } => {
-                let thread_id = thread_id.clone();
-                Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
-            }
-            At::Settings { section } => {
-                Screen::Settings(cx.new(|cx| SettingsScreen::new(section, live, cx)))
-            }
-            _ => Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, cx))),
-        };
+        let screen =
+            match &place.at {
+                At::Project { project_id, .. } => {
+                    let project_id = project_id.clone();
+                    let (saved, coordinators) =
+                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                    Screen::Board(cx.new(|cx| {
+                        ProjectScreen::new(project_id, live, goes, saved, coordinators, cx)
+                    }))
+                }
+                At::Thread { thread_id } => {
+                    let thread_id = thread_id.clone();
+                    Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
+                }
+                At::Settings { section } => {
+                    Screen::Settings(cx.new(|cx| SettingsScreen::new(section, live, cx)))
+                }
+                _ => {
+                    let (saved, coordinators) =
+                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                    Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+                }
+            };
         let observing = match &screen {
             Screen::Home(home) => cx.observe(home, |this: &mut WindowView, _, cx| this.moved(cx)),
             Screen::Board(board) => {

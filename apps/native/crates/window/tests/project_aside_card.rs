@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! An aside the coordinator started (a quick job on Scratch, off the board), in its thread (`tests/renderer/features/
 //! project/asideCard.test.tsx`): its own card, which never shows a task's steps or lead, says it is an aside on Scratch,
 //! puts its result first, and opens beside the coordinator. Only where an aside stands, which its card says in a word

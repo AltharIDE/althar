@@ -7,5 +7,4 @@ pub mod board;
 #[cfg(feature = "wip-finder")]
 pub mod finder;
 pub mod home;
-#[cfg(feature = "wip-project")]
 pub mod project;

@@ -567,6 +567,7 @@ dependencies = [
  "althar-kit",
  "althar-kit-board",
  "althar-kit-chrome",
+ "althar-kit-composer",
  "althar-kit-home",
  "althar-store",
  "althar-tokens",

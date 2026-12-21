@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-project")]
 //! What a project's header says, from what the window read: what it is made of, the hosts its repositories are on, the
 //! tracker its tasks name, and its rules in a line.
 

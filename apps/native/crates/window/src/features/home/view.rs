@@ -5,9 +5,11 @@
 //! which says what it waits for.
 //!
 //! Drawn on the kit's Home parts. The kit's `Home` screen itself (`screens/Home`) isn't ported: this lays its two
-//! columns out in its place. The place to ask and the person's chats (`HomeAsk`, `useChats`) come with the composer.
+//! columns out in its place. The place to ask goes to a project's coordinator; the person's chats on no project
+//! (`useChats`, the kit's `ChatList`) aren't ported yet.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::reads::keys;
@@ -18,9 +20,13 @@ use althar_kit::primitives::{
     Button, ButtonSize, ButtonVariant, Heading, HeadingLevel, LinkButton, MergeButton,
     MergeStanding, Problem,
 };
+use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
+use althar_kit_composer::place_pick::{
+    Pickers, PlacePick, PlacePickProject, PlacePickProps, ProjectRef as PickProject,
+};
 use althar_kit_home::{
-    NeedAnswer, NeedLine, NeedLineProps, NeedList, ProjectList, ProjectListItem, ProjectListProps,
-    ProjectListTask, ProjectRef as KitProject, SinceRow, SinceRowProps,
+    Ideas, IdeasProps, NeedAnswer, NeedLine, NeedLineProps, NeedList, ProjectList, ProjectListItem,
+    ProjectListProps, ProjectListTask, ProjectRef as KitProject, SinceRow, SinceRowProps,
 };
 use althar_words::words;
 use gpui_kit::{
@@ -31,6 +37,7 @@ use gpui_kit::{
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 
+use super::ask::{AskModel, Asking, Sent};
 use super::glance::{Glancing, HomeGlance, home_glance_of, ref_of};
 use super::model::HomeModel;
 use super::needs::{AnsweredCall, Need, ProjectRef, Saying};
@@ -40,9 +47,13 @@ use crate::data::merges::Merges;
 use crate::features::board::work_actions::{Action, ActionFailure};
 use crate::navigation::Place;
 use crate::shared::calls::{Glance, Reply};
+use crate::shared::composer::drafts::{Drafts, draft_key};
+use crate::shared::composer::open_coordinator::Coordinators;
+use crate::shared::models::agents::can_pick;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::standing::{NextThing, doing_words, done_here, label_words, next_words};
 use crate::shared::tasks::waiting::kind_words;
+use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::style::{EDGE, GAP};
 use crate::views::{Goes, Going};
@@ -86,6 +97,9 @@ struct Shown {
 pub struct HomeScreen {
     workspace: String,
     model: HomeModel,
+    /// The place to ask: where what is written goes, and the ideas over it.
+    ask: AskModel,
+    drafts: Drafts,
     status: Watch<Status>,
     goes: Goes,
     /// Calls answered here: each stays its line, quiet, where it was, until the person leaves.
@@ -102,9 +116,18 @@ pub struct HomeScreen {
 }
 
 impl HomeScreen {
-    pub fn new(live: Entity<Live>, goes: Goes, cx: &mut Context<HomeScreen>) -> HomeScreen {
+    pub fn new(
+        live: Entity<Live>,
+        goes: Goes,
+        saved: Saved,
+        coordinators: Coordinators,
+        cx: &mut Context<HomeScreen>,
+    ) -> HomeScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
+        // What is written in the home's composer, kept as the renderer kept it (`althar.drafts`).
+        let drafts = Drafts::new(&saved, &scope);
+        let ask = AskModel::new(&saved, &drafts, &coordinators, &scope);
         // The window's merges, wherever Merge was pressed: until the window keeps them for every screen, the home's
         // own.
         let merges = Merges::new(&scope);
@@ -126,6 +149,8 @@ impl HomeScreen {
             status: workspace.reads().watch(&keys::status(), false, told),
             workspace: workspace.id.clone(),
             model,
+            ask,
+            drafts,
             goes,
             answered: Vec::new(),
             merged_here: HashSet::new(),
@@ -169,8 +194,9 @@ impl HomeScreen {
         &self.model
     }
 
+    /// The time of day, as the person's clock has it: the scope's clock counts from when the app started.
     fn now(&self) -> Timestamp {
-        Timestamp::from_millisecond(self.scope.now() as i64).unwrap_or(Timestamp::UNIX_EPOCH)
+        Timestamp::now()
     }
 
     /// An agent by its name, as the workspace's status lists it; its id before that is read.
@@ -499,6 +525,146 @@ impl HomeScreen {
         Some(line.into_any_element())
     }
 
+    /// The place to ask (`HomeAsk`): the ideas over the composer, which follow the place picked; what is written goes
+    /// to the project picked, whose conversation the person is taken to.
+    fn ask(&self, shown: &Shown, me: &WeakEntity<HomeScreen>) -> Option<AnyElement> {
+        let text = &words().app.projects.home_ask;
+        let ids: Vec<String> = shown.rows.iter().map(|row| row.id.clone()).collect();
+        let status = self.status.data();
+        let agents: Vec<_> = status
+            .iter()
+            .flat_map(|status| status.agents.iter())
+            .filter(|agent| can_pick(agent))
+            .cloned()
+            .collect();
+        // Where the person's chats on no project go, once the home keeps them: none yet, so the first project.
+        let asking = Asking {
+            projects: &ids,
+            chats: None,
+            agents: &agents,
+        };
+        if self.ask.nowhere(&asking) {
+            return None;
+        }
+        let place = self.ask.place(&asking);
+        let named = shown
+            .rows
+            .iter()
+            .find(|row| Some(&row.id) == place.as_ref());
+        let written = self.drafts.text(draft_key::HOME);
+        let take = me.clone();
+        let ideas = Ideas::new(
+            "home-ideas",
+            IdeasProps {
+                ideas: self
+                    .ask
+                    .ideas(&asking)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                resting: written.trim().is_empty(),
+                ..Default::default()
+            },
+        )
+        .on_take(move |idea, _, cx| {
+            let _ = take.update(cx, |this, cx| {
+                this.ask.take(idea);
+                cx.notify();
+            });
+        });
+        let (changed, sent, picked) = (me.clone(), me.clone(), me.clone());
+        let projects = shown
+            .rows
+            .iter()
+            .filter_map(|row| {
+                Some(PlacePickProject {
+                    id: row.id.clone().into(),
+                    project: PickProject {
+                        seed: row.project.seed.clone().into(),
+                        ink: kit(row.project.ink.as_str())?,
+                        name: row.project.name.clone().into(),
+                    },
+                })
+            })
+            .collect();
+        let composer = Composer::new(
+            "home-ask",
+            ComposerProps {
+                value: written.into(),
+                placeholder: match named {
+                    None => text.placeholder.into(),
+                    Some(row) => text.placeholder_in(&row.project.name).into(),
+                },
+                ..Default::default()
+            },
+        )
+        .handlers(ComposerHandlers {
+            on_change: Some(Rc::new(
+                move |words: SharedString, _: &mut Window, cx: &mut App| {
+                    let _ = changed.update(cx, |this, cx| {
+                        this.drafts.set_text(draft_key::HOME, |_| words.to_string());
+                        cx.notify();
+                    });
+                },
+            )),
+            on_submit: Some(Rc::new(
+                move |words: SharedString, _: &mut Window, cx: &mut App| {
+                    let _ = sent.update(cx, |this, cx| this.send(&words, cx));
+                },
+            )),
+            ..Default::default()
+        })
+        .picker(
+            Pickers::new().child(
+                PlacePick::new(
+                    "home-place",
+                    PlacePickProps {
+                        value: place.map(Into::into),
+                        projects,
+                        computer: None,
+                    },
+                )
+                .on_change(move |place, _, cx| {
+                    let _ = picked.update(cx, |this, cx| {
+                        this.ask.pick(place.map(|place| place.to_string()));
+                        cx.notify();
+                    });
+                }),
+            ),
+        );
+        // styles: screens/Home's middle, once compiled.
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .child(ideas)
+                .child(composer)
+                .into_any_element(),
+        )
+    }
+
+    /// What is written, sent where the place picked takes it: to a project's coordinator, the person is taken to its
+    /// conversation, where the words show at once.
+    fn send(&mut self, body: &str, cx: &mut Context<HomeScreen>) {
+        let Some(shown) = self.shown() else { return };
+        let ids: Vec<String> = shown.rows.iter().map(|row| row.id.clone()).collect();
+        let asking = Asking {
+            projects: &ids,
+            chats: None,
+            agents: &[],
+        };
+        match self.ask.send(body, &asking) {
+            Sent::Talk { project_id } => self.goes.go(
+                Place::project(project_id).in_workspace(self.workspace.clone()),
+                cx,
+            ),
+            // A chat on no project starts once the home keeps them (`chats`); words that can't go stay.
+            Sent::Chat { .. } | Sent::Stays => {}
+        }
+        cx.notify();
+    }
+
     /// One project's calls, under its mark and name; the lines needn't say whose again.
     fn group(&self, project: &ProjectRef, lines: Vec<AnyElement>) -> Option<AnyElement> {
         let ink = kit(project.ink.as_str())?;
@@ -569,7 +735,7 @@ impl Render for HomeScreen {
             .flex_col()
             .gap(px(GAP))
             .p(px(EDGE * 2.));
-        // kit: screens/Home's place to ask (HomeAsk) once the composer is the window's.
+        stream = stream.children(self.ask(&shown, &me));
         if !shown.glance.needs.is_empty() {
             stream = stream.child(Heading::new("home-needs", HeadingLevel::H2, text.needs));
             for (project, needs) in groups_of(&shown.glance.needs) {
