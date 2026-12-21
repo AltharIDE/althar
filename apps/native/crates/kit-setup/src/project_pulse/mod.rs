@@ -484,7 +484,7 @@ impl RenderOnce for ProjectPulse {
         let root =
             el(&STYLES, "pulse")
                 .id(id.clone())
-                .on(div().id(id.clone()).on_key_down(key))
+                .on(div().id(id.clone()).capture_key_down(key))
                 .refine(&self.style)
                 .style(
                     "--pulse-stage",
@@ -496,7 +496,8 @@ impl RenderOnce for ProjectPulse {
                 .map_some(
                     props.error.filter(|error| !error.is_empty()),
                     |root, error| {
-                        root.child(el(&STYLES, "problem").styling(
+                        // The Problem's own `display: flex`, which a block's default would take over.
+                        root.child(el(&STYLES, "problem").style("display", "flex").styling(
                             Problem::new(sub(&id, "error"), error).size(ProblemSize::Small),
                         ))
                     },

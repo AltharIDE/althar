@@ -501,10 +501,14 @@ impl RenderOnce for SetupSteps {
                                 el(&STYLES, "bar")
                                     .tag("span")
                                     .when(progress.paused, |bar| bar.attr("data-paused", "true"))
-                                    .child(El::new().tag("span").style(
-                                        "transform",
-                                        format!("scaleX({})", progress.fraction),
-                                    )),
+                                    // `transform: scaleX(fraction)` from its left: the engine scales no single
+                                    // axis, so the bar is as wide as it would be drawn.
+                                    .child(
+                                        El::new().tag("span").style("right", "auto").style(
+                                            "width",
+                                            format!("{}%", progress.fraction * 100.),
+                                        ),
+                                    ),
                             )
                         })
                         .when_some(step.children, |words, children| words.element(children)),

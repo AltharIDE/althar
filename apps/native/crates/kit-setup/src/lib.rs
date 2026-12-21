@@ -5,6 +5,8 @@
 //! says how one is ported and shown to match.
 
 pub mod charter;
+#[cfg(feature = "wip-b")]
+pub mod computers;
 pub mod control_center;
 #[cfg(test)]
 mod harness;
@@ -27,6 +29,7 @@ pub mod setup_timeline;
 pub mod setup_walk;
 pub mod task_folder_place;
 pub mod task_folders;
+pub mod task_previews;
 pub mod upstream_offer;
 
 pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};
