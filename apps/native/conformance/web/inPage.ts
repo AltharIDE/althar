@@ -714,6 +714,12 @@ export const readTexts = (extras: readonly ExtraPiece[]): Line[] => {
         }
         if (rect.right > limit + 0.01) {
           full = false
+          // The line's first character is never hidden: Chromium sets the "…" after it, past the block's edge
+          // where there is no room for both, and the block clips them.
+          if (text.trim() === '') {
+            text += transform(character, piece.element!)
+            right = Math.max(right, rect.right)
+          }
           break
         }
         text += transform(character, piece.element!)

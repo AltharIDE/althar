@@ -165,8 +165,35 @@ impl Css {
                 style.display = Some(gpui_kit::Display::Grid);
                 let extra = &self.extra;
                 // With no columns said a grid has one, as wide as the grid: an `auto` track stretches to it.
-                style.grid_template_columns = extra.template_columns.clone();
-                style.grid_template_rows = extra.template_rows.clone();
+                // `grid-template-areas` makes a track of every row and column it names, whether an item is in it or
+                // not, so a row left empty still has the gap before it: those the template sizes none of are sized
+                // as `grid-auto-rows` and `grid-auto-columns` say, `auto` where they say nothing.
+                let named = |tracks: &Option<Vec<GridTrack>>,
+                             named: usize,
+                             auto: &Option<Vec<TrackSize>>| {
+                    let mut tracks = tracks.clone().unwrap_or_default();
+                    let said = (tracks.iter()).try_fold(0, |said, track| match track {
+                        GridTrack::Single(_) => Some(said + 1),
+                        GridTrack::Repeat(GridRepetition::Count(count), sizes) => {
+                            Some(said + usize::from(*count) * sizes.len())
+                        }
+                        GridTrack::Repeat(..) => None,
+                    });
+                    if let Some(said) = said {
+                        for index in 0..named.saturating_sub(said) {
+                            let size = (auto.as_deref().filter(|sizes| !sizes.is_empty()))
+                                .map_or_else(TrackSize::auto, |sizes| sizes[index % sizes.len()]);
+                            tracks.push(GridTrack::Single(size));
+                        }
+                    }
+                    (!tracks.is_empty()).then_some(tracks)
+                };
+                let (rows, columns) = (extra.areas.as_deref()).map_or((0, 0), |areas| {
+                    (areas.len(), areas.first().map_or(0, Vec::len))
+                });
+                style.grid_template_columns =
+                    named(&extra.template_columns, columns, &extra.auto_column_sizes);
+                style.grid_template_rows = named(&extra.template_rows, rows, &extra.auto_row_sizes);
                 style.grid_auto_rows = extra.auto_row_sizes.clone();
                 style.grid_auto_columns = extra.auto_column_sizes.clone();
                 if extra.flow_column == Some(true) {

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 17:47:50 +0000
-Subject: [PATCH 25/27] A line may break after a run of spaces, whatever
+Subject: [PATCH 25/28] A line may break after a run of spaces, whatever
  follows
 
 UAX #14 keeps a full stop, a comma, a slash or a closing bracket with the word

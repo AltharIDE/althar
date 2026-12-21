@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 17:47:50 +0000
-Subject: [PATCH 24/27] SVG text in the app's fonts, and in a substitute for a
+Subject: [PATCH 24/28] SVG text in the app's fonts, and in a substitute for a
  family the system lacks
 
 SvgRenderer::add_fonts gives the renderer's font database fonts from bytes, as

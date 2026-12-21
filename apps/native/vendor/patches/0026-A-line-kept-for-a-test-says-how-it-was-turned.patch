@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 19:46:25 +0000
-Subject: [PATCH 26/27] A line kept for a test says how it was turned
+Subject: [PATCH 26/28] A line kept for a test says how it was turned
 
 A line painted under a quarter turn is kept with its box turned, and nothing said so: what read its baseline, ascent
 and descent took them down from the box's top, as on a line set across. PaintedText gains turns, the quarter turns
