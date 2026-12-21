@@ -3,4 +3,6 @@
 //! feature (PORTING.md). Each is ported by its own porter, behind its switch until it compiles, passes clippy and its
 //! tests.
 
+pub mod elsewhere;
+pub mod foot;
 pub mod workspaces;
