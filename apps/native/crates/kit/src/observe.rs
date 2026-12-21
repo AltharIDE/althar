@@ -204,8 +204,10 @@ mod recording {
         /// The ids of the identified elements it sits in, and its own last: how deep it is, and in what.
         pub path: Vec<ElementId>,
         pub node: accesskit::Node,
-        /// Its border box, in the window's logical pixels.
+        /// Its border box, in the window's logical pixels, as drawn: scaled where it is painted scaled.
         pub bounds: Bounds<Pixels>,
+        /// Its border box as laid out, before any scale it is painted at.
+        pub laid: Bounds<Pixels>,
         /// Whether any of it shows inside the window and its clip.
         pub visible: bool,
         /// The overlay it is in, numbered 1, 2, … in the order they are drawn; 0 for the page.
@@ -227,6 +229,8 @@ mod recording {
         pub name: &'static str,
         /// Its box as drawn, moved and scaled, in the window's logical pixels: before it is turned.
         pub bounds: Bounds<Pixels>,
+        /// Its box as laid out, before any scale it is painted at.
+        pub laid: Bounds<Pixels>,
         /// Where it loops for ever (`ObservePart::looping_part`), where it is in its round; nothing waits for it to
         /// settle.
         pub looped: Option<super::Looped>,
@@ -478,6 +482,7 @@ mod recording {
                     frame.parts.push(Part {
                         name,
                         bounds: drawn,
+                        laid: bounds,
                         looped: self.looping,
                         opacity: 1.,
                         visible: false,
@@ -497,6 +502,7 @@ mod recording {
                             path,
                             node,
                             bounds: drawn,
+                            laid: bounds,
                             visible: false,
                             layer: LAYER.get().0,
                             lines: 0..0,

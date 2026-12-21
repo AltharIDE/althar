@@ -44,6 +44,8 @@ struct Row {
     colours: Option<(Option<Hsla>, Option<Hsla>)>,
     /// The part a node goes by where it is gone by the end, as the web names it (`observe::Said::part`).
     alias: Option<&'static str>,
+    /// Its box as laid out, before any scale it was painted at.
+    laid: Bounds<Pixels>,
 }
 
 /// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second).
@@ -160,6 +162,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 looped: None,
                 colours: node.said.as_ref().map(|said| (said.background, said.color)),
                 alias: node.said.as_ref().and_then(|said| said.part),
+                laid: node.laid,
             },
         ));
     }
@@ -179,6 +182,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
                 looped: part.looped,
                 colours: None,
                 alias: None,
+                laid: part.laid,
             },
         ));
     }
@@ -376,7 +380,13 @@ fn file(
             }
         };
         items.push(item);
-        moving.push((key, **drawn.last()?));
+        // Where it rests: as last drawn, or, gone by the end, its box as laid out, which the web reads a gone
+        // element's own transform against.
+        let mut rest = **drawn.last()?;
+        if !stays {
+            rest.bounds = rest.laid;
+        }
+        moving.push((key, rest));
     }
     if items.is_empty() {
         return None;
