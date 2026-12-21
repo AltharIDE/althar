@@ -165,7 +165,7 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
 
 /// The motion capture's host: the test app's window, with the clock's ticks split at each sample.
 struct Sampled<'a, 'b> {
-    tree: Tree<'a>,
+    tree: &'b mut Tree<'a>,
     recorder: &'b mut Recorder,
 }
 
@@ -174,7 +174,7 @@ impl Host for Sampled<'_, '_> {
         let t = (self.recorder.now.as_secs_f64() * 1000.).round();
         match op {
             Op::Tick(by) => {
-                self.recorder.advance(*by, &mut self.tree)?;
+                self.recorder.advance(*by, self.tree)?;
                 return Ok(plays::Done::default());
             }
             Op::Input(PlatformInput::MouseDown(_)) => self
@@ -225,12 +225,13 @@ pub fn capture(
     recorder.sample(&mut tree)?;
     let played = plays::has_play(story)?;
     if played {
+        // The tree stays the play's, with what it last published: a new one has published nothing, and a story
+        // that settles during its play, with all the samples taken, would then have no nodes to write.
         let host = Sampled {
-            tree,
+            tree: &mut tree,
             recorder: &mut recorder,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
-        tree = Tree::new(cx, window);
     }
     // Then a frame every 1/60 s, and the samples due, until nothing moves.
     let mut frames = recorder.now.as_nanos() as u64 / FRAME_NS;
@@ -241,14 +242,19 @@ pub fn capture(
         if recorder.next_sample() > CAP {
             break false;
         }
-        frames += 1;
-        let frame = Duration::from_nanos(frames * FRAME_NS).saturating_sub(recorder.now);
-        if recorder.until_sample() <= frame {
-            let until = recorder.until_sample();
+        let frame = Duration::from_nanos((frames + 1) * FRAME_NS).saturating_sub(recorder.now);
+        let until = recorder.until_sample();
+        if until < frame {
+            // The sample draws its own frame, at its time; the frame due after it is still to come.
             recorder.advance(until, &mut tree)?;
         } else {
+            // A sample due as the frame is, takes that frame: it isn't drawn twice.
+            let sampled = recorder.samples.len();
             recorder.advance(frame, &mut tree)?;
-            tree.apply(&Op::Frame)?;
+            if recorder.samples.len() == sampled {
+                tree.apply(&Op::Frame)?;
+            }
+            frames += 1;
         }
     };
     // The ids of the nodes in this window: the tree where the story settled, read as the case's was, node for node.
@@ -455,4 +461,89 @@ fn centre(bounds: Bounds<Pixels>) -> (f32, f32) {
 
 fn round(value: f32, by: f32) -> f64 {
     ((value as f64) * by as f64).round() / by as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use althar_kit::{Appearance, observe};
+    use gpui_kit::{AppContext as _, Bounds, TestAppContext, TestDispatcher, px, size};
+
+    use super::capture;
+    use crate::{
+        capture::open_in_tree, case, data::Data, frame::frame_width, plays, stories, tree::Frame,
+    };
+
+    /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
+    /// `motion.json`: the samples after the play read the tree as the play left it, not one that has published
+    /// nothing, which would write none of them and say the tree differs.
+    #[test]
+    fn a_play_that_ends_settled_after_a_second_still_writes_its_nodes() {
+        let data = Data::new();
+        let text_system = gpui_kit::platform::current_platform(true).text_system();
+        let tree =
+            TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text_system);
+        tree.update(althar_kit::init);
+        let viewport = size(px(900.), px(900.));
+        let story = stories::select(&data, &["primitives-branchselect--finding".into()])
+            .unwrap()
+            .remove(0);
+        let frame = Frame {
+            width: frame_width(story.layout, viewport.width),
+            viewport,
+        };
+        let drawing = Rc::new(stories::drawing(&data, &story, frame, Appearance::Light).unwrap());
+
+        // The case's nodes, where the play leaves the story.
+        let (window, root) = open_in_tree(
+            &tree,
+            drawing.clone(),
+            &story,
+            Appearance::Light,
+            viewport,
+            1.,
+        )
+        .unwrap();
+        plays::play(&story, &drawing, root.clone(), &tree, window, viewport).unwrap();
+        let (a11y, recorded) = tree
+            .clone()
+            .update_window(window, |_, window, cx| {
+                observe::begin_frame(window);
+                window.refresh();
+                window.draw(cx).clear(cx);
+                (window.debug_a11y_tree_json(), observe::nodes(window))
+            })
+            .unwrap();
+        tree.clone()
+            .update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        tree.run_until_parked();
+        let root: Bounds<_> = root.get().unwrap_or_default();
+        let nodes = case::nodes(&a11y.unwrap(), &recorded, root).unwrap();
+
+        let motion = capture(
+            &tree,
+            drawing,
+            &story,
+            Appearance::Light,
+            viewport,
+            1.,
+            &nodes,
+            root,
+        )
+        .unwrap()
+        .expect("the play moves something");
+        tree.quit();
+
+        assert_eq!(motion["settled"], true);
+        // The play ran past the 13 samples the first second takes.
+        assert!(motion["samples"].as_array().unwrap().len() >= 13);
+        let items = motion["items"].as_array().unwrap();
+        assert!(
+            items.iter().any(|item| item.get("index").is_some()),
+            "no node among {items:?}"
+        );
+        assert!(motion.get("treeDiffers").is_none());
+    }
 }
