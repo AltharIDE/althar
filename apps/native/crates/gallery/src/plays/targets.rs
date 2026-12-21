@@ -192,7 +192,28 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             let mut at = match from {
                 Element::Node(id) => Some(id),
                 Element::Text(text) => text.node,
-                Element::Root | Element::Body | Element::Dom(_) => None,
+                // An element of the CSS engine's (what `getByText` finds by its own words): the node that draws
+                // it, or the nearest element holding it that a node draws, and up from there.
+                Element::Dom(found) => {
+                    let mut index = dom_index(page, &found);
+                    let mut node = None;
+                    while let Some(here) = index {
+                        let element = &page.dom[here];
+                        node = (page.nodes.iter().rev())
+                            .find(|node| {
+                                !page.is_span(here)
+                                    && node.layer == element.layer
+                                    && node.bounds == element.bounds
+                            })
+                            .map(|node| node.id);
+                        if node.is_some() {
+                            break;
+                        }
+                        index = element.parent;
+                    }
+                    node
+                }
+                Element::Root | Element::Body => None,
             };
             while let Some(node) = at.and_then(|id| page.node(id)) {
                 if node.role == Some(role.as_str()) {
