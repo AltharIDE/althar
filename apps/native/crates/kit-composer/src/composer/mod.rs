@@ -1,1 +1,951 @@
-//! `composer/Composer`: the composer, its history and quotes.
+//! `composer/Composer`: the one composer, for the project conversation and for a task. Two rows: what you are writing,
+//! then where it goes. Enter sends, Shift+Enter breaks the line. The lower row holds what the consumer puts there, the
+//! model picker and the context meter, quiet until you look. What is attached waits above the field, an image drawn
+//! small and anything else as a chip, and goes with what is sent; what was sent while the agent worked waits in a
+//! queue above that; what floats on the composer's top edge (`above`, `notice`, `carried`) sits over the end of the
+//! thread.
+//!
+//! The field is gpui-base's `Textarea`, which edits, selects, scrolls and takes an input method's marked text as a
+//! browser's textarea does; the frame round it carries the textbox's role, name and value.
+//!
+//! Not yet here, and said in the port's report: the commands' panel and picks typed after a sign (`commands`,
+//! `picks`), the words still arriving while dictating drawn over the field (`dictation.interim`), the recording
+//! button with its levels, the composer's own Undo of attachments (`history`), and files dropped or pasted on it
+//! (GPUI hands a window external paths, not a browser's `File`s). Their props are read and left alone.
+
+use std::rc::Rc;
+
+use althar_kit::{
+    ActiveTheme as _,
+    aria::{Aria, AriaExt as _},
+    css::{El, Module, el},
+    forced::{self, Forced, Kind},
+    foundations::{
+        Icon, IconName,
+        keys::{keys, mod_key},
+    },
+    observe::Observe as _,
+    primitives::{
+        Align, IconButton, IconButtonSize, IconButtonTone, Kbd, LinkButton, Menu, MenuRadioGroup,
+        MenuRadioItem, OpenWith, Placement, Pressable, Problem, ProblemSize, Spinner, SpinnerSize,
+    },
+    theme::colour,
+};
+use althar_words::{args::KitComposerComposerKeys, types::ComposerText, words};
+use gpui_kit::{
+    AnyElement, App, AppContext as _, ElementId, Entity, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Subscription, Window,
+    base::input::{InputEditorStyle, InputEvent, Textarea, TextareaState},
+    div,
+    prelude::FluentBuilder as _,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("composer/Composer/Composer.module.css");
+
+/// How tall the field grows, in lines, before it scrolls: `max-height: 200px` at its line of 13.5 × 1.55.
+const MAX_ROWS: usize = 9;
+
+/// A microphone to hear from.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct DictationInput {
+    pub id: SharedString,
+    pub label: SharedString,
+}
+
+/// Dictation, as the consumer has it: idle, getting ready, or hearing you.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Dictation {
+    /// How long it has been hearing you (0:12), or none while idle.
+    pub elapsed: Option<SharedString>,
+    pub levels: Option<Vec<f32>>,
+    pub interim: Option<SharedString>,
+    pub kbd: Option<SharedString>,
+    pub busy: bool,
+    pub arrived: bool,
+    pub progress: Option<f32>,
+    pub expanded: Option<bool>,
+    pub inputs: Option<Vec<DictationInput>>,
+    pub input: Option<SharedString>,
+}
+
+/// What was sent while the agent worked.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct QueuedMessage {
+    pub id: SharedString,
+    pub text: SharedString,
+    pub attached: Option<SharedString>,
+}
+
+/// An image to send with what is written.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ComposerImage {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub src: Option<SharedString>,
+    pub reading: bool,
+}
+
+/// A file or folder to send with what is written.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct ComposerFile {
+    pub id: SharedString,
+    pub name: SharedString,
+    pub meta: Option<SharedString>,
+    pub folder: bool,
+    pub reading: bool,
+}
+
+/// What a story's JSON gives a composer, beside its slots and handlers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ComposerProps {
+    pub value: SharedString,
+    /// Also the field's accessible name.
+    pub placeholder: SharedString,
+    /// The agent is working: what is sent is queued.
+    pub busy: bool,
+    /// While the agent works, Enter sends now and the other button queues.
+    pub steer: bool,
+    pub dictation: Option<Dictation>,
+    pub queued: Vec<QueuedMessage>,
+    /// The shortcut that focuses the composer, shown when there is nothing to send.
+    pub hint: Option<SharedString>,
+    /// What it would most likely be told next, in grey where nothing is written.
+    pub suggestion: Option<SharedString>,
+    pub images: Vec<ComposerImage>,
+    pub files: Vec<ComposerFile>,
+    /// What the consumer says of what is added: one it refused, and why.
+    pub file_note: Option<SharedString>,
+}
+
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+
+/// The composer's handlers, each optional as on the web.
+#[derive(Clone, Default)]
+pub struct ComposerHandlers {
+    pub on_change: Option<On<SharedString>>,
+    pub on_submit: Option<On<SharedString>>,
+    pub on_send_now: Option<On<SharedString>>,
+    pub on_stop_agent: Option<Then>,
+    pub on_edit_queued: Option<On<SharedString>>,
+    pub on_send_queued_now: Option<On<SharedString>>,
+    pub on_unqueue: Option<On<SharedString>>,
+    /// Given, the composer takes files and offers its Add files button.
+    pub on_add_files: Option<Then>,
+    pub on_remove_image: Option<On<SharedString>>,
+    pub on_remove_file: Option<On<SharedString>>,
+    pub on_start_dictation: Option<Then>,
+    pub on_stop_dictation: Option<Then>,
+    pub on_choose_input: Option<On<Option<SharedString>>>,
+}
+
+/// The one composer ([module docs](self)).
+#[derive(IntoElement)]
+pub struct Composer {
+    id: ElementId,
+    props: ComposerProps,
+    on: ComposerHandlers,
+    picker: Option<AnyElement>,
+    meter: Option<AnyElement>,
+    above: Option<AnyElement>,
+    notice: Option<AnyElement>,
+    carried: Option<AnyElement>,
+    tray: Option<AnyElement>,
+    comments: Vec<AnyElement>,
+    /// The input menu's trigger, forced as a `States` cell asks, taken as it is made.
+    inputs_forced: Forced,
+    /// The recording button's, likewise.
+    rec_forced: Forced,
+}
+
+impl Composer {
+    pub fn new(id: impl Into<ElementId>, props: ComposerProps) -> Composer {
+        let label = text().choose_input;
+        Composer {
+            id: id.into(),
+            props,
+            on: ComposerHandlers::default(),
+            picker: None,
+            meter: None,
+            above: None,
+            notice: None,
+            carried: None,
+            tray: None,
+            comments: Vec::new(),
+            inputs_forced: forced::take(Kind::new("button").attr("aria-label", &label)),
+            rec_forced: forced::take(Kind::new("button")),
+        }
+    }
+
+    pub fn handlers(mut self, on: ComposerHandlers) -> Composer {
+        self.on = on;
+        self
+    }
+
+    /// The start of the lower row: which model, how hard. A `ModelPick`.
+    pub fn picker(mut self, picker: impl IntoElement) -> Composer {
+        self.picker = Some(picker.into_any_element());
+        self
+    }
+
+    /// Before the send button: how full the context is. A `ContextRing`.
+    pub fn meter(mut self, meter: impl IntoElement) -> Composer {
+        self.meter = Some(meter.into_any_element());
+        self
+    }
+
+    /// What floats on the composer's top edge.
+    pub fn above(mut self, above: impl IntoElement) -> Composer {
+        self.above = Some(above.into_any_element());
+        self
+    }
+
+    /// A line on the same edge, nearest the field.
+    pub fn notice(mut self, notice: impl IntoElement) -> Composer {
+        self.notice = Some(notice.into_any_element());
+        self
+    }
+
+    /// Dictation carried from another thread, centred over the composer.
+    pub fn carried(mut self, carried: impl IntoElement) -> Composer {
+        self.carried = Some(carried.into_any_element());
+        self
+    }
+
+    /// What is joined to the composer's top edge, in the flow: a `DictationTray`.
+    pub fn tray(mut self, tray: impl IntoElement) -> Composer {
+        self.tray = Some(tray.into_any_element());
+        self
+    }
+
+    /// Comments to go after what is written, each a `CommentChip`, first among what is attached.
+    pub fn comments(mut self, comments: Vec<AnyElement>) -> Composer {
+        self.comments = comments;
+        self
+    }
+}
+
+/// The composer's words, with its keys as the system draws them.
+pub fn text() -> ComposerText {
+    words().kit.composer.composer(&KitComposerComposerKeys {
+        stop: &mod_key("."),
+        send_now: &mod_key(keys().enter),
+    })
+}
+
+/// What the field keeps across frames: its input, the value the consumer last gave, and the subscription that hears it.
+struct Field {
+    state: Entity<TextareaState>,
+    given: SharedString,
+    placeholder: SharedString,
+    on_change: Option<On<SharedString>>,
+    _subscription: Option<Subscription>,
+}
+
+impl RenderOnce for Composer {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = text();
+        let theme = cx.theme().tokens;
+        let id = self.id.clone();
+        let p = self.props;
+        let on = self.on;
+
+        // The field: gpui-base's textarea, held to the consumer's value.
+        let placeholder_now = {
+            let drafted = !p.value.trim().is_empty();
+            let dictating = p.dictation.as_ref().is_some_and(|d| d.elapsed.is_some());
+            match (&p.suggestion, drafted, p.busy, dictating) {
+                (_, _, _, true) => SharedString::from(t.listening.clone()),
+                (Some(suggestion), false, false, false) if !suggestion.is_empty() => {
+                    suggestion.clone()
+                }
+                _ => p.placeholder.clone(),
+            }
+        };
+        let field = window.use_keyed_state((id.clone(), "field"), cx, |window, cx| {
+            let state = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, MAX_ROWS)
+                    .placeholder(placeholder_now.clone())
+                    .default_value(p.value.clone())
+            });
+            Field {
+                state,
+                given: p.value.clone(),
+                placeholder: placeholder_now.clone(),
+                on_change: None,
+                _subscription: None,
+            }
+        });
+        let state = field.read(cx).state.clone();
+        {
+            let given = field.read(cx).given.clone();
+            let shown = field.read(cx).placeholder.clone();
+            let value = p.value.clone();
+            let placeholder = placeholder_now.clone();
+            state.update(cx, |input, cx| {
+                input.set_editor_style(InputEditorStyle {
+                    foreground: colour(theme.t_1),
+                    muted_foreground: colour(theme.t_3),
+                    caret: colour(theme.t_1),
+                    selection: colour(theme.selection),
+                    ..InputEditorStyle::default()
+                });
+                if shown != placeholder {
+                    input.set_placeholder(placeholder, window, cx);
+                }
+                if given != value && input.value() != value {
+                    input.set_value(value.to_string(), window, cx);
+                }
+            });
+        }
+        if field.read(cx)._subscription.is_none() {
+            let kept = field.downgrade();
+            let subscription = window.subscribe(&state, cx, move |state, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = state.read(cx).value();
+                    let Some(kept) = kept.upgrade() else { return };
+                    kept.update(cx, |kept, _| kept.given = value.clone());
+                    if let Some(on) = kept.read(cx).on_change.clone() {
+                        on(value, window, cx);
+                    }
+                }
+            });
+            field.update(cx, |kept, _| kept._subscription = Some(subscription));
+        }
+        field.update(cx, |kept, _| {
+            kept.given = p.value.clone();
+            kept.placeholder = placeholder_now.clone();
+            kept.on_change = on.on_change.clone();
+        });
+
+        let attached = self.comments.len() + p.images.len() + p.files.len();
+        // What is in the field: the consumer's value, or what was typed since, where it hasn't taken it yet.
+        let typed = state.read(cx).value();
+        let drafted = !typed.trim().is_empty() || attached > 0;
+        let steering = p.steer && p.busy && on.on_send_now.is_some();
+        let dictating = p
+            .dictation
+            .as_ref()
+            .is_some_and(|d| d.elapsed.is_some() || d.busy);
+        let can_send_now = p.busy && drafted && on.on_send_now.is_some();
+        let suggested = p
+            .suggestion
+            .clone()
+            .filter(|s| !s.is_empty() && !p.busy && !drafted && !dictating);
+
+        // Sends what is written, now or when the agent is done.
+        let deliver: On<bool> = {
+            let (state, on_submit, on_send_now) =
+                (state.clone(), on.on_submit.clone(), on.on_send_now.clone());
+            Rc::new(move |now, window, cx| {
+                let out: SharedString = state.read(cx).value().trim().to_string().into();
+                if out.is_empty() && attached == 0 {
+                    return;
+                }
+                let send = if now { &on_send_now } else { &on_submit };
+                if let Some(send) = send {
+                    send(out, window, cx);
+                }
+            })
+        };
+
+        let note = typed.contains('\n').then(|| t.newline_note.clone());
+
+        let keys_deliver = deliver.clone();
+        let (stop_agent, take) = (on.on_stop_agent.clone(), suggested.clone());
+        let on_change = on.on_change.clone();
+        let busy = p.busy;
+        let empty = typed.trim().is_empty();
+        let send_now_by_key = p.busy && drafted && on.on_send_now.is_some();
+        let textarea = El::new()
+            .tag("textarea")
+            .attr("rows", "1")
+            .on(div()
+                .id((id.clone(), "field"))
+                .role(Role::MultilineTextInput)
+                .aria_label(p.placeholder.clone())
+                .when(!typed.is_empty(), |host| host.aria_value(typed.clone()))
+                .when_some(note.clone(), |host, note| host.aria_description(note))
+                .when(!placeholder_now.is_empty(), |host| {
+                    host.aria_placeholder(placeholder_now.clone())
+                })
+                .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    let command = key.modifiers.platform || key.modifiers.control;
+                    // While the agent works, the stop key interrupts it, from an empty field.
+                    if key.key == "." && command && busy && empty {
+                        if let Some(stop) = &stop_agent {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            stop(window, cx);
+                        }
+                        return;
+                    }
+                    // Tab takes the suggestion into the field, to send with Enter or change first.
+                    if key.key == "tab" && !key.modifiers.shift {
+                        if let (Some(suggestion), Some(on)) = (&take, &on_change) {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            on(suggestion.clone(), window, cx);
+                        }
+                        return;
+                    }
+                    if key.key != "enter" || key.modifiers.shift || event.prefer_character_input {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    let now = if send_now_by_key {
+                        command != steering
+                    } else {
+                        false
+                    };
+                    keys_deliver(now || (steering && !command), window, cx);
+                }))
+            .finish(move |host| {
+                host.aria(Aria {
+                    read_only: dictating,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            })
+            .element(Textarea::new(&state));
+
+        let field_el = el(&STYLES, "field").child(textarea);
+
+        // The send button, the stop, or the key that takes a suggestion or focuses the composer.
+        let action: Option<AnyElement> = if drafted {
+            let label = if p.busy {
+                if steering {
+                    t.send_now.clone()
+                } else {
+                    t.queue.clone()
+                }
+            } else {
+                t.send.clone()
+            };
+            let deliver = deliver.clone();
+            Some(
+                IconButton::new((id.clone(), "send"), IconName::Up, label)
+                    .tone(IconButtonTone::Fill)
+                    .kbd(t.send_key.clone())
+                    .on_click(move |_, window, cx| deliver(steering, window, cx))
+                    .into_any_element(),
+            )
+        } else if let (true, Some(stop)) = (p.busy, on.on_stop_agent.clone()) {
+            Some(
+                IconButton::new((id.clone(), "stop"), IconName::Square, t.stop.clone())
+                    .tone(IconButtonTone::Fill)
+                    .kbd(t.stop_key.clone())
+                    .on_click(move |_, window, cx| stop(window, cx))
+                    .into_any_element(),
+            )
+        } else if suggested.is_some() {
+            Some(
+                el(&STYLES, "kbd")
+                    .element(Kbd::new(t.take_key.clone()))
+                    .into_any_element(),
+            )
+        } else {
+            p.hint.clone().map(|hint| {
+                el(&STYLES, "kbd")
+                    .element(Kbd::new(hint))
+                    .into_any_element()
+            })
+        };
+
+        // Hearing you: the recording button, your voice drawn as bars, how long, and the stop.
+        let recording: Option<El> = p.dictation.as_ref().and_then(|d| {
+            let elapsed = d.elapsed.clone()?;
+            let stop = on.on_stop_dictation.clone();
+            let levels = d.levels.clone().unwrap_or_else(|| vec![0.; 12]);
+            Some(
+                RecButton {
+                    id: (id.clone(), "recording").into(),
+                    label: t.stop_dictating(&elapsed).into(),
+                    forced: self.rec_forced,
+                    on_click: stop,
+                }
+                .make(window, cx)
+                .child(
+                    el(&STYLES, "wave")
+                        .tag("span")
+                        .attr("aria-hidden", "true")
+                        .children(levels.into_iter().map(|level| {
+                            El::new()
+                                .tag("i")
+                                .style("--l", format!("{}", level.clamp(0., 1.)))
+                        })),
+                )
+                .text(elapsed)
+                .child(
+                    El::new()
+                        .tag("svg")
+                        .styling(Icon::new(IconName::Square).size(11.)),
+                ),
+            )
+        });
+        let mic: Option<AnyElement> =
+            p.dictation
+                .as_ref()
+                .filter(|d| d.elapsed.is_none())
+                .map(|d| {
+                    let label = if d.busy {
+                        t.dictate_busy.clone()
+                    } else if let Some(progress) = d.progress {
+                        t.dictate_progress((progress.clamp(0., 1.) * 100.).round() as f64)
+                    } else {
+                        t.dictate.clone()
+                    };
+                    let mut mic =
+                        IconButton::new((id.clone(), "mic"), IconName::Mic, label).busy(d.busy);
+                    if let Some(kbd) = &d.kbd {
+                        mic = mic.kbd(kbd.clone());
+                    }
+                    if let (false, Some(progress)) = (d.busy, d.progress) {
+                        mic = mic.progress(progress);
+                    }
+                    if let Some(expanded) = d.expanded {
+                        mic = mic.expanded(expanded);
+                    }
+                    match (
+                        d.elapsed.is_some(),
+                        &on.on_stop_dictation,
+                        &on.on_start_dictation,
+                    ) {
+                        (true, Some(stop), _) => {
+                            let stop = stop.clone();
+                            mic = mic.on_click(move |_, window, cx| stop(window, cx));
+                        }
+                        (false, _, Some(start)) => {
+                            let start = start.clone();
+                            mic = mic.on_click(move |_, window, cx| start(window, cx));
+                        }
+                        _ => {}
+                    }
+                    mic.into_any_element()
+                });
+
+        let inputs = p
+            .dictation
+            .as_ref()
+            .zip(on.on_choose_input.clone())
+            .map(|(d, choose)| {
+                let forced = self.inputs_forced;
+                let label: SharedString = t.choose_input.clone().into();
+                let trigger_id: ElementId = (id.clone(), "inputs").into();
+                let trigger = OpenWith(Box::new(move |opening| {
+                    (
+                        InputsButton {
+                            id: trigger_id,
+                            label,
+                            expanded: opening.expanded.unwrap_or(false),
+                            focus: opening.focus,
+                            forced,
+                        }
+                        .into_any_element(),
+                        true,
+                    )
+                }));
+                let listed = d.inputs.clone().unwrap_or_default();
+                let chosen = d.input.clone().unwrap_or_default();
+                let group =
+                    MenuRadioGroup::new(t.inputs.clone(), chosen)
+                        .on_change(move |id, window, cx| {
+                            choose((!id.is_empty()).then_some(id), window, cx)
+                        })
+                        .child(MenuRadioItem::new("", t.system_default.clone()))
+                        .children(listed.iter().map(|input| {
+                            MenuRadioItem::new(input.id.clone(), input.label.clone())
+                        }));
+                let mut menu = Menu::new((id.clone(), "inputs-menu"), trigger, t.inputs.clone())
+                    .placement(Placement::Above)
+                    .align(Align::End)
+                    .width(260.);
+                if listed.is_empty() {
+                    menu = menu.note(t.inputs_note.clone());
+                }
+                menu.child(group).into_any_element()
+            });
+
+        let send_now = can_send_now.then(|| {
+            let deliver = deliver.clone();
+            let label = if steering {
+                t.queue.clone()
+            } else {
+                t.send_now.clone()
+            };
+            el(&STYLES, "sendNow").element(
+                althar_kit::primitives::ActionButton::new((id.clone(), "send-now"), label.clone())
+                    .kbd(t.send_now_key.clone())
+                    .aria_label(label)
+                    .on_click(move |_, window, cx| deliver(!steering, window, cx)),
+            )
+        });
+
+        let bar = el(&STYLES, "bar")
+            .child(el(&STYLES, "left").when_some(self.picker, |left, picker| left.element(picker)))
+            .child(
+                el(&STYLES, "right")
+                    .when_some(note, |right, note| {
+                        right.child(el(&STYLES, "note").tag("span").text(note))
+                    })
+                    .when_some(send_now, |right, send_now| right.child(send_now))
+                    .when_some(self.meter, |right, meter| right.element(meter))
+                    .when_some(on.on_add_files.clone(), |right, add| {
+                        right.element(
+                            IconButton::new(
+                                (id.clone(), "add-files"),
+                                IconName::Clip,
+                                t.add_files.clone(),
+                            )
+                            .on_click(move |_, window, cx| add(window, cx)),
+                        )
+                    })
+                    .when_some(recording, |right, recording| right.child(recording))
+                    .when_some(mic, |right, mic| right.element(mic))
+                    .when_some(inputs, |right, inputs| right.element(inputs))
+                    .when_some(action, |right, action| right.element(action)),
+            );
+
+        // What was sent while the agent worked.
+        let queue = (!p.queued.is_empty()).then(|| {
+            let count = p.queued.len() as f64;
+            el(&STYLES, "queue")
+                .tag("section")
+                .on(div()
+                    .id((id.clone(), "queue"))
+                    .role(Role::Region)
+                    .aria_label(SharedString::from(t.queued(count))))
+                .observed()
+                .child(
+                    el(&STYLES, "queueHead")
+                        .tag("span")
+                        .child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Clock).size(11.)),
+                        )
+                        .text(t.queued(count)),
+                )
+                .child(
+                    el(&STYLES, "queueList")
+                        .tag("ol")
+                        .on(div().id((id.clone(), "queue-list")).role(Role::List))
+                        .observed()
+                        .children(p.queued.iter().map(|q| {
+                            let item: ElementId = (id.clone(), format!("queued-{}", q.id)).into();
+                            el(&STYLES, "queued")
+                                .tag("li")
+                                .attr("data-item", q.id.clone())
+                                .on(div().id(item.clone()).role(Role::ListItem))
+                                .observed()
+                                .child(
+                                    el(&STYLES, "queuedText")
+                                        .tag("span")
+                                        .text(q.text.clone())
+                                        .when_some(q.attached.clone(), |words, attached| {
+                                            words.child(
+                                                el(&STYLES, "queuedAttached").tag("span").text(
+                                                    format!(
+                                                        "{}{attached}",
+                                                        if q.text.is_empty() { "" } else { " · " }
+                                                    ),
+                                                ),
+                                            )
+                                        }),
+                                )
+                                .when_some(on.on_edit_queued.clone(), |li, edit| {
+                                    let qid = q.id.clone();
+                                    li.child(
+                                        el(&STYLES, "queuedEdit").element(
+                                            LinkButton::new(
+                                                (item.clone(), "edit"),
+                                                t.edit_queued.clone(),
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| edit(qid.clone(), window, cx),
+                                            ),
+                                        ),
+                                    )
+                                })
+                                .when_some(on.on_send_queued_now.clone(), |li, now| {
+                                    let qid = q.id.clone();
+                                    li.child(
+                                        el(&STYLES, "queuedEdit").element(
+                                            LinkButton::new(
+                                                (item.clone(), "now"),
+                                                t.send_queued_now.clone(),
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| now(qid.clone(), window, cx),
+                                            ),
+                                        ),
+                                    )
+                                })
+                                .when_some(on.on_unqueue.clone(), |li, unqueue| {
+                                    let qid = q.id.clone();
+                                    li.element(
+                                        IconButton::new(
+                                            (item.clone(), "unqueue"),
+                                            IconName::Close,
+                                            t.unqueue(&q.text),
+                                        )
+                                        .size(IconButtonSize::Small)
+                                        .on_click(
+                                            move |_, window, cx| unqueue(qid.clone(), window, cx),
+                                        ),
+                                    )
+                                })
+                        })),
+                )
+        });
+
+        // What is attached: comments, images, then files.
+        let attachments = (attached > 0).then(|| {
+            let list = el(&STYLES, "images")
+                .tag("ul")
+                .on(div()
+                    .id((id.clone(), "attached"))
+                    .role(Role::List)
+                    .aria_label(SharedString::from(t.attachments(attached as f64))))
+                .observed()
+                .children(self.comments.into_iter().enumerate().map(|(at, comment)| {
+                    El::new()
+                        .tag("li")
+                        .on(div()
+                            .id((id.clone(), format!("comment-{at}")))
+                            .role(Role::ListItem))
+                        .observed()
+                        .element(comment)
+                }));
+            let list = list.children(p.images.iter().map(|image| {
+                let item: ElementId = (id.clone(), format!("image-{}", image.id)).into();
+                let shown = if image.reading {
+                    El::new().element(
+                        Spinner::new((item.clone(), "reading"))
+                            .size(SpinnerSize::Small)
+                            .label(t.reading_image(&image.name)),
+                    )
+                } else {
+                    el(&STYLES, "imagePlaceholder")
+                        .tag("span")
+                        .on(div()
+                            .id((item.clone(), "placeholder"))
+                            .role(Role::Image)
+                            .aria_label(image.name.clone()))
+                        .observed()
+                        .child(
+                            El::new()
+                                .tag("svg")
+                                .styling(Icon::new(IconName::Image).size(14.)),
+                        )
+                };
+                el(&STYLES, "image")
+                    .tag("li")
+                    .on(div().id(item.clone()).role(Role::ListItem))
+                    .observed()
+                    .child(shown)
+                    .when_some(on.on_remove_image.clone(), |li, remove| {
+                        let image_id = image.id.clone();
+                        li.child(
+                            el(&STYLES, "imageRemove").element(
+                                IconButton::new(
+                                    (item.clone(), "remove"),
+                                    IconName::Close,
+                                    t.remove_image(&image.name),
+                                )
+                                .size(IconButtonSize::Small)
+                                .on_click(move |_, window, cx| {
+                                    remove(image_id.clone(), window, cx)
+                                }),
+                            ),
+                        )
+                    })
+            }));
+            list.children(p.files.iter().map(|file| {
+                let item: ElementId = (id.clone(), format!("file-{}", file.id)).into();
+                el(&STYLES, "file")
+                    .tag("li")
+                    .on(div().id(item.clone()).role(Role::ListItem))
+                    .observed()
+                    .child(el(&STYLES, "fileIcon").tag("span").map(|icon| {
+                        if file.reading {
+                            icon.element(
+                                Spinner::new((item.clone(), "reading"))
+                                    .size(SpinnerSize::Small)
+                                    .label(t.reading_image(&file.name)),
+                            )
+                        } else {
+                            icon.child(
+                                El::new().tag("svg").styling(
+                                    Icon::new(if file.folder {
+                                        IconName::Folder
+                                    } else {
+                                        IconName::File
+                                    })
+                                    .size(13.),
+                                ),
+                            )
+                        }
+                    }))
+                    .child(
+                        el(&STYLES, "fileMain")
+                            .tag("span")
+                            .child(el(&STYLES, "fileName").tag("span").text(file.name.clone()))
+                            .when_some(file.meta.clone(), |main, meta| {
+                                main.child(el(&STYLES, "fileMeta").tag("span").text(meta))
+                            }),
+                    )
+                    .when_some(on.on_remove_file.clone(), |li, remove| {
+                        let file_id = file.id.clone();
+                        li.child(
+                            el(&STYLES, "fileRemove").element(
+                                IconButton::new(
+                                    (item.clone(), "remove"),
+                                    IconName::Close,
+                                    t.remove_image(&file.name),
+                                )
+                                .size(IconButtonSize::Small)
+                                .on_click(move |_, window, cx| remove(file_id.clone(), window, cx)),
+                            ),
+                        )
+                    })
+            }))
+        });
+
+        let problem = on
+            .on_add_files
+            .as_ref()
+            .and(p.file_note.clone().filter(|note| !note.is_empty()))
+            .map(|note| {
+                el(&STYLES, "problem")
+                    .element(Problem::new((id.clone(), "file-note"), note).size(ProblemSize::Small))
+            });
+        let arrived = p.dictation.as_ref().is_some_and(|d| d.arrived).then(|| {
+            el(&STYLES, "imageNote")
+                .tag("p")
+                .text(t.dictated_away.clone())
+        });
+
+        let form = el(&STYLES, "composer")
+            .tag("form")
+            .when(dictating, |form| form.class(&STYLES, "recording"))
+            .id((id.clone(), "form"))
+            .when_some(queue, |form, queue| form.child(queue))
+            .when_some(problem, |form, problem| form.child(problem))
+            .when_some(arrived, |form, arrived| form.child(arrived))
+            .when_some(attachments, |form, list| form.child(list))
+            .child(field_el)
+            .child(bar);
+
+        let floats = (self.carried.is_some() || self.above.is_some() || self.notice.is_some())
+            .then(|| {
+                el(&STYLES, "floats")
+                    .attr("data-composer-floats", "")
+                    .when_some(self.carried, |floats, carried| {
+                        floats.child(el(&STYLES, "carried").element(carried))
+                    })
+                    .when_some(self.above, |floats, above| {
+                        floats.child(el(&STYLES, "above").element(above))
+                    })
+                    .when_some(self.notice, |floats, notice| {
+                        floats.child(el(&STYLES, "notice").element(notice))
+                    })
+            });
+
+        el(&STYLES, "stack")
+            .attr("data-tray-host", "")
+            .id(id.clone())
+            .when_some(floats, |stack, floats| stack.child(floats))
+            .when_some(self.tray, |stack, tray| {
+                stack.child(el(&STYLES, "tray").element(tray))
+            })
+            .child(form)
+    }
+}
+
+/// Beside the microphone: which microphone it hears.
+#[derive(IntoElement)]
+struct InputsButton {
+    id: ElementId,
+    label: SharedString,
+    expanded: bool,
+    focus: gpui_kit::FocusHandle,
+    forced: Forced,
+}
+
+impl RenderOnce for InputsButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (root, pointer) = Pressable {
+            focus: Some(self.focus),
+            expanded: Some(self.expanded),
+            ..Pressable::new(self.id.clone(), self.label, self.forced)
+        }
+        .build(window, cx);
+        el(&STYLES, "inputs")
+            .tag("button")
+            .attr(
+                "aria-expanded",
+                if self.expanded { "true" } else { "false" },
+            )
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .finish(|button| {
+                button
+                    .aria(Aria {
+                        has_popup: Some(althar_kit::aria::HasPopup::Menu),
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::ChevronD).size(10.)),
+            )
+    }
+}
+
+/// The recording button: pressed, dictation stops.
+struct RecButton {
+    id: ElementId,
+    label: SharedString,
+    forced: Forced,
+    on_click: Option<Then>,
+}
+
+impl RecButton {
+    fn make(self, window: &mut Window, cx: &mut App) -> El {
+        let on = self.on_click;
+        let (root, pointer) = Pressable {
+            on_click: on.map(|on| {
+                Rc::new(
+                    move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+                        on(window, cx)
+                    },
+                ) as althar_kit::primitives::ClickHandler
+            }),
+            ..Pressable::new(self.id.clone(), self.label, self.forced)
+        }
+        .build(window, cx);
+        el(&STYLES, "recButton")
+            .tag("button")
+            .attr("type", "button")
+            .id(self.id)
+            .pointer(pointer)
+            .on(root)
+            .observed()
+    }
+}
