@@ -2,9 +2,9 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, baseline_in_line, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    baseline_in_line, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -15,6 +15,7 @@ use crate::{
     forced::{self, Forced, Kind},
     observe::Observe,
     primitives::pressable::{ClickHandler, Pressable},
+    slot::{Slottable, Slotted},
     theme::colour,
 };
 
@@ -48,6 +49,8 @@ pub struct LinkButton {
     on_click: Option<ClickHandler>,
     focus: Option<FocusHandle>,
     forced: Forced,
+    /// What a part wrapping it puts on it ([`Slottable`]).
+    slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -62,6 +65,7 @@ impl LinkButton {
             on_click: None,
             focus: None,
             forced: forced::take(Kind::new("button")),
+            slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
     }
@@ -110,14 +114,27 @@ impl Styled for LinkButton {
     }
 }
 
+/// Put in a slot, as Radix's trigger props itself onto it: what the part says goes on its own root, and the part's
+/// handlers are heard after its own.
+impl Slottable for LinkButton {
+    fn slotted(mut self, slotted: Slotted) -> (AnyElement, bool) {
+        self.slot = slotted;
+        let focusable = !self.props.disabled;
+        (self.into_any_element(), focusable)
+    }
+}
+
 impl RenderOnce for LinkButton {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
+        let slot = std::mem::take(&mut self.slot);
+        let has_popup = slot.popup;
         let disabled = self.props.disabled;
         let (root, pointer) = Pressable {
             disabled,
             on_click: self.on_click,
             focus: self.focus,
+            slot,
             ..Pressable::new(id.clone(), self.label.clone(), self.forced)
         }
         .build(window, cx);
@@ -185,6 +202,7 @@ impl RenderOnce for LinkButton {
             })
             .aria(Aria {
                 disabled,
+                has_popup,
                 ..Aria::default()
             })
             .observe()

@@ -3,8 +3,8 @@
 //! drawn from the exported data (`crates/gallery/data`) through what each area registers (`stories/<area>`).
 //!
 //!   althar-gallery capture [--stories <glob,…>] [--themes light,dark] [--scales 1,2] [--viewport 900x900]
-//!                          [--out <dir>]
-//!   althar-gallery list [--missing | --ported] [--stories <glob,…>]
+//!                          [--variants none,reduced] [--out <dir>]
+//!   althar-gallery list [--missing | --ported | --json] [--stories <glob,…>]
 //!
 //! Each case is one story in one theme at one scale, written to `<out>/<story id>/<theme>@<scale>/` as `case.json`
 //! and `shot.png`. `capture` draws only the stories that lack nothing, and says why it skips the rest; `list` lists
@@ -15,6 +15,8 @@ mod capture;
 mod case;
 mod data;
 mod frame;
+mod motion;
+mod plays;
 mod roles;
 mod stories;
 mod storybook;
@@ -33,12 +35,14 @@ pub struct Options {
     pub stories: Vec<String>,
     pub themes: Vec<Appearance>,
     pub scales: Vec<f32>,
+    /// With reduced motion, as well as or instead of without: the README's `reduced` variant, the only one drawn yet.
+    pub reduced: Vec<bool>,
     pub viewport: (f32, f32),
     pub out: PathBuf,
 }
 
 const USAGE: &str = "usage: althar-gallery capture [--stories <glob,…>] [--themes light,dark] [--scales 1,2] \
-                     [--viewport 900x900] [--out <dir>] | list [--missing | --ported] [--stories <glob,…>]";
+                     [--viewport 900x900] [--variants none,reduced] [--out <dir>] | list [--missing | --ported | --json] [--stories <glob,…>]";
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
@@ -55,6 +59,9 @@ enum Listing {
     All,
     Ported,
     Missing,
+    /// Each story as a line of JSON, for the ledger (`bun run ledger`): its id, area, file, whether it has a play,
+    /// and what it lacks to be ported.
+    Json,
 }
 
 fn list(args: Vec<String>) -> Result<()> {
@@ -65,6 +72,7 @@ fn list(args: Vec<String>) -> Result<()> {
         match flag.as_str() {
             "--missing" => listing = Listing::Missing,
             "--ported" => listing = Listing::Ported,
+            "--json" => listing = Listing::Json,
             "--stories" => {
                 patterns = args
                     .next()
@@ -82,6 +90,23 @@ fn list(args: Vec<String>) -> Result<()> {
     if listing == Listing::All {
         for story in &selected {
             println!("{}", story.id);
+        }
+        return Ok(());
+    }
+    if listing == Listing::Json {
+        for story in &selected {
+            let lacks: Vec<String> = stories::lacks(&data, story)
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            let line = serde_json::json!({
+                "id": story.id,
+                "area": &*story.area,
+                "file": &*story.file,
+                "play": story.play,
+                "lacks": lacks,
+            });
+            println!("{line}");
         }
         return Ok(());
     }
@@ -117,7 +142,7 @@ fn list(args: Vec<String>) -> Result<()> {
     });
     println!();
     println!(
-        "{ported} of {total} stories ported, {} not; {plays} of those ported have a play the gallery doesn't run yet",
+        "{ported} of {total} stories ported, {} not; {plays} of those ported have a play",
         total - ported
     );
     println!();
@@ -145,6 +170,7 @@ fn options(args: Vec<String>) -> Result<Options> {
         stories: vec!["*".into()],
         themes: vec![Appearance::Light, Appearance::Dark],
         scales: vec![1.],
+        reduced: vec![false],
         viewport: (900., 900.),
         // The suite's own folder, wherever the gallery is run from.
         out: PathBuf::from(concat!(
@@ -189,6 +215,17 @@ fn options(args: Vec<String>) -> Result<Options> {
                     .split_once('x')
                     .context("a viewport is <width>x<height>")?;
                 options.viewport = (width.parse()?, height.parse()?);
+            }
+            "--variants" => {
+                options.reduced = list()
+                    .map(|variant| match variant.as_str() {
+                        "none" => Ok(false),
+                        "reduced" => Ok(true),
+                        other => {
+                            bail!("the gallery draws the variants none and reduced, not {other}")
+                        }
+                    })
+                    .collect::<Result<_>>()?
             }
             "--out" => options.out = PathBuf::from(value),
             _ => bail!("unknown option {flag}"),

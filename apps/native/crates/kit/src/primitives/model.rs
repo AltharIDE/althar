@@ -2,7 +2,7 @@
 //! words ([`ModelList`]); and text that names models by id, each drawn as its mark and name ([`WithModels`]).
 
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
+    App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
     StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
@@ -11,6 +11,7 @@ use crate::{
     ActiveTheme,
     foundations::{Brand, BrandMark},
     primitives::{Tooltip, VisuallyHidden},
+    text::inline::Inline,
     theme::colour,
 };
 
@@ -183,27 +184,23 @@ impl RenderOnce for ModelList {
             return div().into_any_element();
         }
         let joins = joins(once.len());
-        let mut parts: Vec<AnyElement> = Vec::new();
+        // Words and chips in one run of lines, as the web's span of them: a chip is a box in the line, on the
+        // words' baseline, and the line breaks around it as it does around a word.
+        let mut inline = Inline::new();
         for (index, model) in once.into_iter().enumerate() {
             if !joins[index].is_empty() {
-                parts.push(SharedString::from(joins[index].clone()).into_any_element());
+                inline = inline.text(joins[index].clone());
             }
-            parts.push(
+            inline = inline.atom(
                 Model::new((self.id.clone(), format!("{index}")), model)
                     .short(self.short)
-                    .strong(self.strong)
-                    .into_any_element(),
+                    .strong(self.strong),
             );
         }
         if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
-            parts.push(SharedString::from(last.clone()).into_any_element());
+            inline = inline.text(last.clone());
         }
-        div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .children(parts)
-            .into_any_element()
+        inline.into_any_element()
     }
 }
 
@@ -260,16 +257,20 @@ pub fn split_by_models<'a>(
 
 impl RenderOnce for WithModels {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let parts: Vec<AnyElement> = split_by_models(&self.text, &self.models)
+        let mut inline = Inline::new();
+        for (index, part) in split_by_models(&self.text, &self.models)
             .into_iter()
             .enumerate()
-            .map(|(index, part)| match part {
-                Ok(words) => SharedString::from(words.to_owned()).into_any_element(),
-                Err(model) => Model::new((self.id.clone(), format!("{index}")), model.clone())
-                    .into_any_element(),
-            })
-            .collect();
-        div().flex().flex_wrap().items_baseline().children(parts)
+        {
+            inline = match part {
+                Ok(words) => inline.text(words.to_owned()),
+                Err(model) => inline.atom(Model::new(
+                    (self.id.clone(), format!("{index}")),
+                    model.clone(),
+                )),
+            };
+        }
+        inline
     }
 }
 

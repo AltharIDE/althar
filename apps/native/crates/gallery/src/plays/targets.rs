@@ -1,0 +1,424 @@
+//! Targets found as Testing Library finds them, in what a frame published ([`Page`]): a role against the
+//! accessibility tree, with its name, description and states; text, a label, a placeholder, a title or a value against
+//! the text painted and what each node says; the story's root, the body, what has focus, the nearest of a role; one
+//! kept by an earlier step. Each is looked for in the story's root, the whole document, or inside another.
+
+use std::collections::HashMap;
+
+use gpui_kit::{Bounds, Pixels};
+
+use super::{
+    page::{Block, Page},
+    script::{By, RoleStates, Scope, Target, Text},
+};
+
+/// An element as a play holds it: a node of the tree, a block of text, the story's root or the body. A node is the
+/// same from frame to frame by its id; a block by its words, the part it is in and which of the same it is there.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Element {
+    Node(u64),
+    Text(TextAt),
+    Root,
+    Body,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextAt {
+    pub text: String,
+    pub node: Option<u64>,
+    pub layer: usize,
+    pub nth: usize,
+}
+
+/// What a query found, or a find kept: one element (or none, where it may find none), or a list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Found {
+    One(Option<Element>),
+    Many(Vec<Element>),
+}
+
+/// The elements earlier steps kept, by name.
+#[derive(Default)]
+pub struct Refs(HashMap<String, Found>);
+
+impl Refs {
+    pub fn keep(&mut self, name: &str, found: Found) {
+        self.0.insert(name.to_owned(), found);
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Found> {
+        self.0.get(name)
+    }
+}
+
+/// Why a target found nothing, or not one thing.
+pub type Why = String;
+
+/// What `target` finds in `page` now: `getBy…`'s one (failing on none or several), `queryBy…`'s one or none where
+/// `optional`, or every match where it asks for all.
+pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result<Found, Why> {
+    let at = |list: &[Element], index: i64| -> Option<Element> {
+        let len = list.len() as i64;
+        let index = if index < 0 { len + index } else { index };
+        (0..len)
+            .contains(&index)
+            .then(|| list[index as usize].clone())
+    };
+    match &target.by {
+        By::Ref(name) => {
+            let kept = refs
+                .get(name)
+                .ok_or_else(|| format!("nothing was kept as {name}"))?;
+            match (target.index, kept) {
+                (None, kept) => Ok(kept.clone()),
+                (Some(index), Found::Many(list)) => match at(list, index) {
+                    Some(element) => Ok(Found::One(Some(element))),
+                    None if optional => Ok(Found::One(None)),
+                    None => Err(format!("{name} has no item {index}")),
+                },
+                (Some(_), Found::One(_)) => Err(format!("{name} isn't a list")),
+            }
+        }
+        By::Focused => Ok(Found::One(Some(
+            page.focus.map_or(Element::Body, Element::Node),
+        ))),
+        By::Root => Ok(Found::One(Some(Element::Root))),
+        By::Body => Ok(Found::One(Some(Element::Body))),
+        By::Closest { role, of } => {
+            let from = one(page, refs, of)?;
+            let mut at = match from {
+                Element::Node(id) => Some(id),
+                Element::Text(text) => text.node,
+                Element::Root | Element::Body => None,
+            };
+            while let Some(node) = at.and_then(|id| page.node(id)) {
+                if node.role == Some(role.as_str()) {
+                    return Ok(Found::One(Some(Element::Node(node.id))));
+                }
+                at = node.parent;
+            }
+            match optional {
+                true => Ok(Found::One(None)),
+                false => Err(format!("nothing holding it is a {role}")),
+            }
+        }
+        _ => {
+            let all = query(page, refs, target)?;
+            if target.all {
+                return match target.index {
+                    None => Ok(Found::Many(all)),
+                    Some(index) => match at(&all, index) {
+                        Some(element) => Ok(Found::One(Some(element))),
+                        None if optional => Ok(Found::One(None)),
+                        None => Err(format!("no item {index} of {} found", all.len())),
+                    },
+                };
+            }
+            match all.len() {
+                1 => Ok(Found::One(all.into_iter().next())),
+                0 if optional => Ok(Found::One(None)),
+                0 => Err("found nothing".into()),
+                many => Err(format!("found {many}, not one")),
+            }
+        }
+    }
+}
+
+/// The one element `target` finds.
+pub fn one(page: &Page, refs: &Refs, target: &Target) -> Result<Element, Why> {
+    match find(page, refs, target, false)? {
+        Found::One(Some(element)) => Ok(element),
+        Found::One(None) => Err("it isn't there".into()),
+        Found::Many(_) => Err("a list, not one element".into()),
+    }
+}
+
+/// Every element a query matches, in the document's order.
+fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why> {
+    let within = match &target.scope {
+        Scope::Root => Within::Layer(0),
+        Scope::Document => Within::All,
+        Scope::Within(outer) => match one(page, refs, outer)? {
+            Element::Node(id) => Within::Node(id),
+            Element::Root => Within::Layer(0),
+            Element::Body => Within::All,
+            Element::Text(_) => Within::Nothing,
+        },
+    };
+    let nodes = page.nodes.iter().filter(|node| match within {
+        Within::All => true,
+        Within::Layer(layer) => node.layer == layer,
+        Within::Node(outer) => node.id != outer && page.holds(outer, node.id),
+        Within::Nothing => false,
+    });
+    let matching = |text: &Text, of: &dyn Fn(&super::page::Node) -> Option<String>| {
+        nodes
+            .clone()
+            .filter(|node| of(node).is_some_and(|said| text.matches(&said)))
+            .map(|node| Element::Node(node.id))
+            .collect::<Vec<_>>()
+    };
+    Ok(match &target.by {
+        By::Role {
+            role,
+            name,
+            description,
+            states,
+        } => nodes
+            .clone()
+            .filter(|node| {
+                node.role == Some(role.as_str())
+                    && name.as_ref().is_none_or(|name| name.matches(&node.name))
+                    && description
+                        .as_ref()
+                        .is_none_or(|description| description.matches(&node.description))
+                    && has(node, states)
+            })
+            .map(|node| Element::Node(node.id))
+            .collect(),
+        By::Text(text) => texts(page, &within, text),
+        // A field's label is its name; `aria-label` on anything is too, as `getByLabelText` finds both.
+        By::Label(text) => matching(text, &|node| {
+            (!node.name.is_empty() && !named_by_content(node.role)).then(|| node.name.clone())
+        }),
+        By::Placeholder(text) => matching(text, &|node| node.placeholder.clone()),
+        By::Title(text) => matching(text, &|node| node.tooltip.clone()),
+        By::DisplayValue(text) => matching(text, &|node| node.value.clone()),
+        By::AltText(text) => matching(text, &|node| {
+            (node.role == Some("img")).then(|| node.name.clone())
+        }),
+        By::TestId => {
+            return Err(
+                "a test id isn't published natively: the gallery's tree records no data-testid"
+                    .into(),
+            );
+        }
+        By::Ref(_) | By::Focused | By::Root | By::Body | By::Closest { .. } => {
+            unreachable!("found without a query")
+        }
+    })
+}
+
+enum Within {
+    All,
+    Layer(usize),
+    Node(u64),
+    Nothing,
+}
+
+/// Roles whose name comes from what they hold, which no label gives them.
+fn named_by_content(role: Option<&str>) -> bool {
+    matches!(
+        role,
+        Some(
+            "button"
+                | "link"
+                | "heading"
+                | "tab"
+                | "option"
+                | "menuitem"
+                | "menuitemcheckbox"
+                | "menuitemradio"
+                | "listitem"
+                | "gridcell"
+                | "row"
+                | "tooltip"
+                | "treeitem"
+        )
+    )
+}
+
+/// Whether a node is in the states a role query asks for, as `getByRole`'s filters read them.
+fn has(node: &super::page::Node, states: &RoleStates) -> bool {
+    let toggled = |on: bool| node.toggled == Some(if on { "true" } else { "false" });
+    states.level.is_none_or(|level| node.level == Some(level))
+        && states
+            .checked
+            .is_none_or(|checked| !node.pressable && toggled(checked))
+        && states
+            .pressed
+            .is_none_or(|pressed| node.pressable && toggled(pressed))
+        && states
+            .selected
+            .is_none_or(|selected| node.selected.unwrap_or(false) == selected)
+        && states
+            .expanded
+            .is_none_or(|expanded| node.expanded == Some(expanded))
+        && states.busy.is_none_or(|busy| node.busy == busy)
+        && states.current.as_ref().is_none_or(|current| match current {
+            serde_json::Value::Bool(true) => node.current.as_deref().is_some_and(|c| c != "false"),
+            serde_json::Value::Bool(false) => node.current.as_deref().is_none_or(|c| c == "false"),
+            serde_json::Value::String(want) => node.current.as_deref() == Some(want.as_str()),
+            _ => false,
+        })
+}
+
+/// The blocks of text a text query matches, as `getByText` matches an element's own words: a block whose words match,
+/// and where none of a wrapped block does, a line of it alone (two elements one above the other may read as one
+/// block). A block cut with "…" holds more than shows: it matches words it starts.
+fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
+    let inside = |block: &Block| match *within {
+        Within::All => true,
+        Within::Layer(layer) => block.layer == layer,
+        Within::Node(outer) => page.node(outer).is_some_and(|node| {
+            block.layer == node.layer
+                && block.lines.start >= node.lines.start
+                && block.lines.end <= node.lines.end
+        }),
+        Within::Nothing => false,
+    };
+    let mut found = Vec::new();
+    for block in page.blocks.iter().filter(|block| inside(block)) {
+        if says(block, &block.text, text) {
+            found.push(at(page, block, &block.text));
+        } else if block.lines.len() > 1 {
+            for line in &page.lines[block.lines.clone()] {
+                let one = super::script::collapse(&line.text);
+                if says(block, &one, text) {
+                    found.push(Element::Text(TextAt {
+                        nth: nth(page, &one, block.node, block.layer, line.bounds),
+                        text: one,
+                        node: block.node,
+                        layer: block.layer,
+                    }));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether painted words say `text`: as they are, cut short where they end in "…", or in capitals where a
+/// `text-transform` painted them so.
+fn says(block: &Block, words: &str, text: &Text) -> bool {
+    if text.matches(words) {
+        return true;
+    }
+    if let (Text::Exact(want), Some(kept)) = (text, words.strip_suffix('…'))
+        && block.cut
+        && want.starts_with(kept.trim_end())
+        && want.len() > kept.trim_end().len()
+    {
+        return true;
+    }
+    let capitals = words.chars().any(char::is_alphabetic) && !words.chars().any(char::is_lowercase);
+    capitals && matches!(text, Text::Exact(want) if want.to_uppercase() == words)
+}
+
+/// A block as an element: its words, its part, and which of the same words in that part it is.
+fn at(page: &Page, block: &Block, words: &str) -> Element {
+    Element::Text(TextAt {
+        text: words.to_owned(),
+        node: block.node,
+        layer: block.layer,
+        nth: nth(page, words, block.node, block.layer, block.bounds),
+    })
+}
+
+fn nth(page: &Page, words: &str, node: Option<u64>, layer: usize, bounds: Bounds<Pixels>) -> usize {
+    page.blocks
+        .iter()
+        .filter(|block| block.node == node && block.layer == layer && block.text == words)
+        .take_while(|block| block.bounds != bounds)
+        .count()
+}
+
+/// Where a block of text kept is now, found again by its words, its part and its place among the same.
+pub fn block<'a>(page: &'a Page, at: &TextAt) -> Option<&'a Block> {
+    page.blocks
+        .iter()
+        .filter(|block| block.node == at.node && block.layer == at.layer && block.text == at.text)
+        .nth(at.nth)
+        .or_else(|| {
+            // A line of a wrapped block, kept alone.
+            page.blocks.iter().find(|block| {
+                block.node == at.node
+                    && block.layer == at.layer
+                    && block.lines.len() > 1
+                    && page.lines[block.lines.clone()]
+                        .iter()
+                        .any(|line| super::script::collapse(&line.text) == at.text)
+            })
+        })
+}
+
+/// An element's box now, as `getBoundingClientRect` gives it; none where it isn't there.
+pub fn bounds(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
+    match element {
+        Element::Node(id) => page.node(*id).map(|node| node.bounds),
+        Element::Text(at) => {
+            let found = block(page, at)?;
+            match found.text == at.text {
+                true => Some(found.bounds),
+                false => page.lines[found.lines.clone()]
+                    .iter()
+                    .find(|line| super::script::collapse(&line.text) == at.text)
+                    .map(|line| line.bounds),
+            }
+        }
+        Element::Root => Some(page.root),
+        Element::Body => Some(page.viewport),
+    }
+}
+
+/// Whether an element is still there (`isConnected`).
+pub fn connected(page: &Page, element: &Element) -> bool {
+    bounds(page, element).is_some()
+}
+
+/// An element's text content: its words, each of its blocks in the order they were painted.
+pub fn text_of(page: &Page, element: &Element) -> String {
+    match element {
+        Element::Node(id) => page.text_of(*id),
+        Element::Text(at) if connected(page, element) => at.text.clone(),
+        Element::Text(_) => String::new(),
+        Element::Root => page
+            .blocks
+            .iter()
+            .filter(|block| block.layer == 0)
+            .map(|block| block.text.as_str())
+            .collect(),
+        Element::Body => page
+            .blocks
+            .iter()
+            .map(|block| block.text.as_str())
+            .collect(),
+    }
+}
+
+/// Whether `outer` holds `inner`, or is it (`contains`).
+pub fn holds(page: &Page, outer: &Element, inner: &Element) -> bool {
+    match (outer, inner) {
+        (Element::Body, _) => true,
+        (Element::Root, Element::Body) => false,
+        (Element::Root, other) => layer_of(page, other) == Some(0),
+        (Element::Node(outer), Element::Node(inner)) => page.holds(*outer, *inner),
+        (Element::Node(outer), Element::Text(at)) => {
+            at.node.is_some_and(|inner| page.holds(*outer, inner))
+        }
+        (Element::Text(a), Element::Text(b)) => a == b,
+        _ => false,
+    }
+}
+
+fn layer_of(page: &Page, element: &Element) -> Option<usize> {
+    match element {
+        Element::Node(id) => page.node(*id).map(|node| node.layer),
+        Element::Text(at) => Some(at.layer),
+        Element::Root => Some(0),
+        Element::Body => None,
+    }
+}
+
+/// Where an element is in the document's order: its layer, then where its first words were painted (a node before
+/// the words it holds).
+pub fn order(page: &Page, element: &Element) -> Option<(usize, usize, usize)> {
+    match element {
+        Element::Node(id) => {
+            let node = page.node(*id)?;
+            Some((node.layer, node.lines.start, 0))
+        }
+        Element::Text(at) => block(page, at).map(|block| (block.layer, block.lines.start, 1)),
+        Element::Root | Element::Body => Some((0, 0, 0)),
+    }
+}

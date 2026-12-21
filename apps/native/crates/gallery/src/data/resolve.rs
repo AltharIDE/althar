@@ -142,6 +142,7 @@ impl<'a> Resolver<'a> {
                 None => Value::object(Vec::new()),
             },
             display: raw.get("display").and_then(Value::str).map(Into::into),
+            placing: raw.get("placing").and_then(Value::str).map(Into::into),
         })
     }
 }
