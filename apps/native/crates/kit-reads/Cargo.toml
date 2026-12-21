@@ -15,6 +15,8 @@ serde.workspace = true
 # The web's patterns, as JavaScript reads them: plain ones, and those that look behind and ahead (a path written into
 # the words, `PLAIN_PATH`), with the backtracking JavaScript's engine does.
 regex = "=1.13.2"
+# GitHub-flavoured markdown read into its blocks, as marked's lexer reads it on the web.
+markdown = "=1.0.0"
 fancy-regex = "=0.14.0"
 
 [dev-dependencies]

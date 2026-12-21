@@ -7,9 +7,11 @@
 use crate::tree::Registry;
 
 pub mod diff;
+pub mod markdown;
 pub mod table;
 
 pub fn register(registry: &mut Registry) {
     diff::register(registry);
+    markdown::register(registry);
     table::register(registry);
 }
