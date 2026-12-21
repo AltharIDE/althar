@@ -94,6 +94,8 @@ pub struct Button {
     label: SharedString,
     /// What it shows in place of its words, where they are more than words.
     content: Option<AnyElement>,
+    /// What its words run on into, in the same line: an icon the web puts in its label after them.
+    inline: Vec<AnyElement>,
     props: ButtonProps,
     on_click: Option<ClickHandler>,
     aria_label: Option<SharedString>,
@@ -121,6 +123,7 @@ impl Button {
             id: id.into(),
             label: label.into(),
             content: None,
+            inline: Vec::new(),
             props: ButtonProps::default(),
             on_click: None,
             aria_label: None,
@@ -188,6 +191,12 @@ impl Button {
     }
 
     /// What it shows in place of its words: its name is still its words.
+    /// Something its words run on into, in their line (`<Button>Effort: High <Icon …/></Button>`).
+    pub fn inline(mut self, element: impl IntoElement) -> Button {
+        self.inline.push(element.into_any_element());
+        self
+    }
+
     pub fn content(mut self, content: impl IntoElement) -> Button {
         self.content = Some(content.into_any_element());
         self
@@ -381,7 +390,10 @@ impl RenderOnce for Button {
             .map(|button| match self.content {
                 Some(content) => button.element(content),
                 // `.button > span`: a label longer than the room it has is cut, never run out of the button.
-                None => button.child(El::new().tag("span").text(self.label)),
+                None => {
+                    let span = El::new().tag("span").text(self.label);
+                    button.child(self.inline.into_iter().fold(span, El::inline))
+                }
             })
             .when_some(trailing_icon, |button, icon| {
                 button.element(Icon::new(icon).size(if small { 11. } else { 12. }))
