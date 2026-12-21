@@ -153,6 +153,15 @@ pub async fn open(
     target: &HttpsTarget,
     signer: &dyn Sign,
 ) -> Result<(Connection, Driver, ClientIdentity), Box<ApiError>> {
+    open_with(target, signer, &relay_nodes).await
+}
+
+/// [`open`], with where a relay name's nodes are said: its region's on 443, or a test's relay elsewhere.
+pub async fn open_with(
+    target: &HttpsTarget,
+    signer: &dyn Sign,
+    nodes: &dyn Fn(&str) -> Dial,
+) -> Result<(Connection, Driver, ClientIdentity), Box<ApiError>> {
     let relays = target.relays.clone().unwrap_or_default();
     if relays.is_empty() {
         return open_at(target, &target.origin, None, signer).await;
@@ -174,12 +183,137 @@ pub async fn open(
         tried = open_at(
             target,
             &format!("https://{name}"),
-            Some(&relay_nodes(&name)),
+            Some(&nodes(&name)),
             signer,
         )
         .await;
     }
     tried
+}
+
+fn approval_unavailable(message: &str) -> Box<ApiError> {
+    ApiError::new("ApprovalUnavailable", message)
+}
+
+/// The page a workspace's answer names, where it's of the shape asked (`/<page>#` and 43 base64url characters): its
+/// address on the origin.
+fn page_of(answer: &serde_json::Value, origin: &str, page: &str) -> Option<String> {
+    let path = answer.get("path")?.as_str()?;
+    let code = path.strip_prefix(page)?.strip_prefix('#')?;
+    let shaped = code.len() == 43
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    shaped.then(|| format!("{origin}{path}"))
+}
+
+/// A security key's enrollment, prepared on a paired workspace (`prepareApprovalKeyEnrollment`): the page the person
+/// opens in their browser to enroll it.
+pub async fn prepare_approval_key_enrollment(
+    target: &HttpsTarget,
+    signer: &dyn Sign,
+) -> Result<String, Box<ApiError>> {
+    let unavailable = || {
+        approval_unavailable(
+            "The workspace could not start security key setup. Check that the administrator enabled it.",
+        )
+    };
+    let authorization = device_proof(target, &target.origin, None, signer)
+        .await
+        .map_err(|_| unavailable())?;
+    let answer = https_json(
+        &target.origin,
+        &target.tls_key_pin,
+        None,
+        "/v1/approval-keys",
+        Some(&serde_json::json!({})),
+        Some(&authorization),
+    )
+    .await
+    .map_err(|_| unavailable())?;
+    page_of(&answer, &target.origin, "/enroll-approval-key").ok_or_else(unavailable)
+}
+
+/// A security-key confirmation of a permission answer, prepared on a paired workspace (`preparePermissionApproval`),
+/// without granting the device's key authority to answer it: the page the person opens in their browser, and its code,
+/// which [`approval_answered`] waits on.
+pub async fn prepare_permission_approval(
+    target: &HttpsTarget,
+    signer: &dyn Sign,
+    action: &serde_json::Value,
+) -> Result<(String, String), Box<ApiError>> {
+    let unavailable =
+        || approval_unavailable("This workspace could not open a security-key confirmation.");
+    let authorization = device_proof(target, &target.origin, None, signer)
+        .await
+        .map_err(|_| unavailable())?;
+    let answer = https_json(
+        &target.origin,
+        &target.tls_key_pin,
+        None,
+        "/v1/permission-approvals",
+        Some(action),
+        Some(&authorization),
+    )
+    .await
+    .map_err(|_| unavailable())?;
+    let url = page_of(&answer, &target.origin, "/approve-permission").ok_or_else(unavailable)?;
+    let code = url
+        .rsplit_once('#')
+        .map(|(_, code)| code.to_owned())
+        .ok_or_else(unavailable)?;
+    Ok((url, code))
+}
+
+/// How often a confirmation's result is asked, and how long the person has.
+const APPROVAL_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+const APPROVAL_WITHIN: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Waits for the person's answer to a confirmation, by its code: done once it's accepted, refused where it isn't, or
+/// where 90 seconds pass.
+pub async fn approval_answered(target: &HttpsTarget, code: &str) -> Result<(), Box<ApiError>> {
+    let gone = || {
+        approval_unavailable(
+            "The security-key confirmation did not go through. Reopen the request.",
+        )
+    };
+    let certificate = target
+        .tls_certificate
+        .as_deref()
+        .ok_or_else(|| approval_unavailable("Pair this workspace again."))?;
+    paired_certificate(certificate, &target.tls_key_pin).ok_or_else(gone)?;
+    let asking = async {
+        loop {
+            let answer = https_json(
+                &target.origin,
+                &target.tls_key_pin,
+                None,
+                "/v1/permission-approvals/result",
+                Some(&serde_json::json!({ "code": code })),
+                None,
+            )
+            .await
+            .map_err(|_| gone())?;
+            match answer.get("state").and_then(serde_json::Value::as_str) {
+                Some("accepted") => return Ok(()),
+                Some("refused") => {
+                    return Err(approval_unavailable(
+                        "The workspace refused this confirmation.",
+                    ));
+                }
+                Some("pending") => {
+                    async_io::Timer::after(APPROVAL_EVERY).await;
+                }
+                _ => return Err(gone()),
+            }
+        }
+    };
+    asking
+        .or(async {
+            async_io::Timer::after(APPROVAL_WITHIN).await;
+            Err(gone())
+        })
+        .await
 }
 
 fn invalid_code() -> Box<ApiError> {

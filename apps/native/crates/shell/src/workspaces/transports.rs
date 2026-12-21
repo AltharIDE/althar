@@ -8,8 +8,11 @@
 //! - Paired over HTTPS (the contract's `https`): a code exchanged for this device's place on its workspace, and a
 //!   connection signed as that device, at the workspace's own address or through Althar's relay; its WebSocket pumped
 //!   on a thread of its own, its calls driven on another.
-//! - What isn't here yet, and says so as a refusal the window shows: security-key confirmations, and a distro in WSL
-//!   (wsl.exe's bridge, which only Windows has).
+//! - A paired workspace's security-key confirmations: a key's enrollment and a permission's confirmation prepared with
+//!   the device's proof, the page the person opens in their browser, and the wait for their answer.
+//! - In a WSL distro, on Windows: wsl.exe runs the distro's `connect-stdio` (a connection) or `status --json` (a
+//!   check), its stdio the bridge as OpenSSH's is. It builds everywhere, but only Windows dials it, and only Windows'
+//!   CI runs it for real; elsewhere a distro is refused in words the window shows.
 //! - Over SSH as the workspace's owner, where the workspace took this window's key: the window signs in through the
 //!   bridge itself, and where the workspace doesn't take the key any more, goes on as the SSH account's socket.
 
@@ -24,6 +27,9 @@ use althar_contract::transport::https::{self, HttpsTarget};
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::transport::ssh::{
     self, SshTarget, process_environment, ssh_arguments, ssh_environment, ssh_program,
+};
+use althar_contract::transport::wsl::{
+    self, WslTarget, wsl_arguments, wsl_environment, wsl_program, wsl_text,
 };
 use althar_contract::{ApiError, Client};
 use futures_lite::future::BoxedLocal;
@@ -100,6 +106,36 @@ impl ShellTransports {
     }
 }
 
+impl ShellTransports {
+    /// A connection to a distro's workspace through wsl.exe, on Windows; elsewhere there is no WSL to reach.
+    fn in_wsl(
+        &self,
+        target: WslTarget,
+        workspace_id: String,
+    ) -> BoxedLocal<Result<Link, Box<ApiError>>> {
+        if !cfg!(windows) {
+            return Box::pin(async { Err(not_yet("a distro in WSL, which only Windows has")) });
+        }
+        let environment = wsl_environment(&process_environment());
+        let program = wsl_program(None, &environment);
+        Box::pin(async move {
+            let ssh::Bridged {
+                connection,
+                driver,
+                identity,
+                child,
+            } = wsl::open(&program, &environment, &target, &workspace_id).await?;
+            let ended = drive(driver, Some(child))?;
+            let client = Client::new(connection, Some(&identity)).await?;
+            Ok(Link {
+                client,
+                identity,
+                ended,
+            })
+        })
+    }
+}
+
 /// Drives a connection on a thread of its own, and what it holds goes with it: what says it ended.
 fn drive(
     driver: althar_contract::transport::Driver,
@@ -133,20 +169,34 @@ fn status_of(stdout: &str) -> Option<HostStatus> {
 
 impl Transports for ShellTransports {
     fn inspect(&self, target: &SetupTarget) -> BoxedLocal<Result<HostStatus, Box<ApiError>>> {
-        let SetupTarget::Ssh(target) = target.clone() else {
-            return Box::pin(async { Err(not_yet("a distro in WSL")) });
+        let (program, environment, arguments) = match target.clone() {
+            SetupTarget::Ssh(target) => (
+                self.ssh(),
+                self.environment.clone(),
+                ssh_arguments(&target, None, None),
+            ),
+            SetupTarget::Wsl(_) if !cfg!(windows) => {
+                return Box::pin(async { Err(not_yet("a distro in WSL, which only Windows has")) });
+            }
+            SetupTarget::Wsl(target) => {
+                let environment = wsl_environment(&process_environment());
+                (
+                    wsl_program(None, &environment),
+                    environment,
+                    wsl_arguments(&target, None),
+                )
+            }
         };
-        let program = self.ssh();
-        let environment = self.environment.clone();
         let (answer, answered) = async_channel::bounded(1);
         let checking = std::thread::Builder::new()
             .name("althar-workspace-check".into())
             .spawn(move || {
-                let checked = ssh_arguments(&target, None, None).and_then(|arguments| {
+                let checked = arguments.and_then(|arguments| {
                     let mut options = RunOptions::new(Cancel::new(), CHECK_TIME);
                     options.environment = Some(environment);
                     let ran = run_program(&program, &arguments, options);
-                    match (ran.code, status_of(&ran.stdout)) {
+                    // wsl.exe of a release before WSL_UTF8 says it in UTF-16.
+                    match (ran.code, status_of(&wsl_text(ran.stdout.as_bytes()))) {
                         (Some(0), Some(status)) => Ok(status),
                         _ => Err(ApiError::new(
                             "HostUnavailable",
@@ -188,7 +238,10 @@ impl Transports for ShellTransports {
                 workspace_id,
                 owner,
             } => self.over_ssh(target, workspace_id, owner),
-            Dial::Wsl { .. } => Box::pin(async { Err(not_yet("a distro in WSL")) }),
+            Dial::Wsl {
+                target,
+                workspace_id,
+            } => self.in_wsl(target, workspace_id),
             Dial::Https { target, signer } => Box::pin(async move {
                 let (connection, driver, identity) = https::open(&target, &*signer).await?;
                 let ended = drive(driver, None)?;
@@ -204,19 +257,33 @@ impl Transports for ShellTransports {
 
     fn approve_permission(
         &self,
-        _target: &HttpsTarget,
-        _signer: Signer,
-        _action: serde_json::Value,
+        target: &HttpsTarget,
+        signer: Signer,
+        action: serde_json::Value,
     ) -> BoxedLocal<Result<ApprovalPage, Box<ApiError>>> {
-        Box::pin(async { Err(not_yet("security-key confirmations")) })
+        let target = target.clone();
+        Box::pin(async move {
+            let (url, code) =
+                https::prepare_permission_approval(&target, &*signer, &action).await?;
+            let wait: BoxedLocal<Result<(), Box<ApiError>>> =
+                Box::pin(async move { https::approval_answered(&target, &code).await });
+            Ok(ApprovalPage {
+                url,
+                wait: Some(wait),
+            })
+        })
     }
 
     fn enroll_approval_key(
         &self,
-        _target: &HttpsTarget,
-        _signer: Signer,
+        target: &HttpsTarget,
+        signer: Signer,
     ) -> BoxedLocal<Result<ApprovalPage, Box<ApiError>>> {
-        Box::pin(async { Err(not_yet("security-key confirmations")) })
+        let target = target.clone();
+        Box::pin(async move {
+            let url = https::prepare_approval_key_enrollment(&target, &*signer).await?;
+            Ok(ApprovalPage { url, wait: None })
+        })
     }
 }
 

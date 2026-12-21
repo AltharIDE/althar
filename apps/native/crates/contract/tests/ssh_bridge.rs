@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use althar_contract::transport::device::{ClientChallenge, DeviceKey, verify};
 use althar_contract::transport::ssh::{self, SshTarget};
+use althar_contract::transport::wsl::{self, WslTarget};
 use althar_contract::{API_VERSION, ClientRole};
 use futures_lite::future::block_on;
 
@@ -250,4 +251,32 @@ fn says_the_host_didnt_become_ready_where_openssh_ends_saying_nothing() {
     .err()
     .expect("refused");
     assert_eq!(refused.reason, "HostUnavailable");
+}
+
+#[test]
+fn takes_a_distros_workspace_through_wsl_exes_bridge_as_its_socket() {
+    let _one = one_at_a_time();
+    let (folder, program) = playing(&[
+        Step::Write(authenticated(HOME, "socket")),
+        Step::Write("[0]".into()),
+    ]);
+    let distro = WslTarget {
+        distro: "Ubuntu".into(),
+        user: Some("althar".into()),
+    };
+    let bridged = block_on(wsl::open(&program, &HashMap::new(), &distro, HOME)).unwrap();
+    assert_eq!(bridged.identity.role, ClientRole::Socket);
+    let arguments = std::fs::read_to_string(folder.path().join("arguments")).unwrap();
+    assert!(
+        arguments.contains("Ubuntu") && arguments.contains("connect-stdio"),
+        "{arguments}"
+    );
+    let (_folder, program) = playing(&[Step::Write(format!(
+        r#"{{"type":"BridgeRejected","protocol":1,"reason":"ApiVersionMismatch","apiVersion":{}}}"#,
+        API_VERSION + 1
+    ))]);
+    let refused = block_on(wsl::open(&program, &HashMap::new(), &distro, HOME))
+        .err()
+        .expect("refused");
+    assert_eq!(refused.reason, "ApiVersionMismatch");
 }
