@@ -73,6 +73,7 @@ pub trait Observe: TestSupportExt {
                 part: None,
                 looping: None,
                 said: recording::SAID.take(),
+                dom: None,
             }
         }
         #[cfg(not(feature = "test-support"))]
@@ -97,6 +98,38 @@ pub struct Looped {
     pub pseudo: bool,
 }
 
+/// What a web element the kit's CSS engine draws is, for a play's `querySelector`: its tag, its module's classes (by
+/// their names in the module) and its attributes.
+#[derive(Clone, Debug, Default)]
+pub struct DomSaid {
+    pub tag: gpui_kit::SharedString,
+    pub classes: Vec<gpui_kit::SharedString>,
+    pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+}
+
+/// An element the kit's CSS engine draws, recorded as the web's element it stands for ([`DomSaid`]): its box, what
+/// it stands in and the lines painted inside it, so a play can find it by a CSS selector. Itself, unless the gallery
+/// is reading.
+pub fn dom_element(element: gpui_kit::AnyElement, said: DomSaid) -> gpui_kit::AnyElement {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::IntoElement as _;
+        recording::Observed {
+            inner: element,
+            part: None,
+            looping: None,
+            said: None,
+            dom: Some(said),
+        }
+        .into_any_element()
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = said;
+        element
+    }
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -114,6 +147,7 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 part: Some(name),
                 looping: None,
                 said: None,
+                dom: None,
             }
         }
         #[cfg(not(feature = "test-support"))]
@@ -133,6 +167,7 @@ pub trait ObservePart: gpui_kit::Element + Sized {
                 part: Some(name),
                 looping: Some(looped),
                 said: None,
+                dom: None,
             }
         }
         #[cfg(not(feature = "test-support"))]
@@ -198,16 +233,46 @@ mod recording {
         pub layer: usize,
     }
 
+    /// An element of the kit's CSS engine, as a frame drew it ([`super::dom_element`]).
+    #[derive(Clone, Debug)]
+    pub struct Dom {
+        pub tag: gpui_kit::SharedString,
+        pub classes: Vec<gpui_kit::SharedString>,
+        pub attrs: Vec<(gpui_kit::SharedString, gpui_kit::SharedString)>,
+        /// Its box as drawn, in the window's logical pixels.
+        pub bounds: Bounds<Pixels>,
+        /// The element of the engine's it stands in, by its index in [`dom`].
+        pub parent: Option<usize>,
+        pub layer: usize,
+        /// The lines painted inside it, as indices into [`painted_text`].
+        pub lines: Range<usize>,
+        pub visible: bool,
+    }
+
+    /// The elements of the kit's CSS engine the window drew since [`begin_frame`], each after what it stands in.
+    pub fn dom(window: &Window) -> Vec<Dom> {
+        FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.dom.clone())
+                .unwrap_or_default()
+        })
+    }
+
     #[derive(Default)]
     struct Frame {
         nodes: Vec<Node>,
         parts: Vec<Part>,
+        dom: Vec<Dom>,
         /// The lines of text the frame painted, taken from the window as each part paints.
         lines: Vec<PaintedText>,
     }
 
     thread_local! {
         static FRAMES: RefCell<HashMap<u64, Frame>> = RefCell::new(HashMap::new());
+        /// The engine's elements being prepainted now, the innermost last: what a new one stands in.
+        static DOM_STACK: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
         /// What was said of the part observed next ([`super::say`]).
         pub(crate) static SAID: std::cell::Cell<Option<super::Said>> =
             const { std::cell::Cell::new(None) };
@@ -233,6 +298,7 @@ mod recording {
     /// Forgets what the window drew before: call it before the frame to read.
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
+        DOM_STACK.with(|stack| stack.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 
@@ -332,6 +398,8 @@ mod recording {
         pub(super) looping: Option<super::Looped>,
         /// What the CSS engine said of it.
         pub(super) said: Option<super::Said>,
+        /// Where it is an element of the CSS engine's, what web element it stands for.
+        pub(super) dom: Option<super::DomSaid>,
     }
 
     /// Which of the frame's records is this part's.
@@ -339,6 +407,7 @@ mod recording {
     pub enum Recorded {
         Node(usize),
         Part(usize),
+        Dom(usize),
     }
 
     impl<E: Element> Element for Observed<E> {
@@ -377,6 +446,29 @@ mod recording {
             // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping open) has its
             // box scaled, as a browser's box is under `transform: scale()`.
             let drawn = window.paint_scale().map_bounds(bounds);
+            if let Some(said) = &self.dom {
+                let index = FRAMES.with(|frames| {
+                    let mut frames = frames.borrow_mut();
+                    let frame = frames.entry(key(window)).or_default();
+                    frame.dom.push(Dom {
+                        tag: said.tag.clone(),
+                        classes: said.classes.clone(),
+                        attrs: said.attrs.clone(),
+                        bounds: drawn,
+                        parent: DOM_STACK.with(|stack| stack.borrow().last().copied()),
+                        layer: LAYER.get().0,
+                        lines: 0..0,
+                        visible: false,
+                    });
+                    frame.dom.len() - 1
+                });
+                DOM_STACK.with(|stack| stack.borrow_mut().push(index));
+                let prepainted = self
+                    .inner
+                    .prepaint(id, inspector, bounds, layout, window, cx);
+                DOM_STACK.with(|stack| stack.borrow_mut().pop());
+                return (prepainted, Some(Recorded::Dom(index)));
+            }
             let index = match (id, self.inner.a11y_role(), self.part) {
                 (_, _, Some(name)) => FRAMES.with(|frames| {
                     let mut frames = frames.borrow_mut();
@@ -468,6 +560,21 @@ mod recording {
                         {
                             part.visible = visible;
                             part.opacity = opacity;
+                        }
+                    });
+                }
+                Some(Recorded::Dom(index)) => {
+                    let start = take_lines(window);
+                    paint(window);
+                    let end = take_lines(window);
+                    FRAMES.with(|frames| {
+                        if let Some(dom) = frames
+                            .borrow_mut()
+                            .get_mut(&key(window))
+                            .and_then(|frame| frame.dom.get_mut(index))
+                        {
+                            dom.visible = visible;
+                            dom.lines = start..end;
                         }
                     });
                 }

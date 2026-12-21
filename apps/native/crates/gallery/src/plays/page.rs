@@ -98,6 +98,8 @@ pub struct Page {
     /// The story's root (`#storybook-root`) and the viewport.
     pub root: Bounds<Pixels>,
     pub viewport: Bounds<Pixels>,
+    /// The elements the kit's CSS engine drew, each after what it stands in: what a selector finds.
+    pub dom: Vec<observe::Dom>,
 }
 
 impl Page {
@@ -158,6 +160,7 @@ impl Page {
             active: tree["active_descendant_focus"].as_str().and_then(id_of),
             root,
             viewport,
+            dom: published.dom.clone(),
         };
         page.lines = published
             .lines
@@ -234,6 +237,32 @@ impl Page {
                 },
             )
             .0
+    }
+
+    /// The words an element of the CSS engine's holds, as [`Page::text_of`] reads a node's.
+    pub fn dom_text(&self, at: usize) -> String {
+        let Some(element) = self.dom.get(at) else {
+            return String::new();
+        };
+        self.blocks
+            .iter()
+            .filter(|block| {
+                block.lines.start >= element.lines.start && block.lines.end <= element.lines.end
+            })
+            .map(|block| block.text.as_str())
+            .collect()
+    }
+
+    /// Whether the CSS engine's element `outer` holds `inner`, or is it.
+    pub fn dom_holds(&self, outer: usize, inner: usize) -> bool {
+        let mut at = Some(inner);
+        while let Some(index) = at {
+            if index == outer {
+                return true;
+            }
+            at = self.dom.get(index).and_then(|element| element.parent);
+        }
+        false
     }
 
     fn line_of(&self, at: usize, line: &PaintedText) -> Line {

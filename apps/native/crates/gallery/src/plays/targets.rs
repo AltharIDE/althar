@@ -20,6 +20,39 @@ pub enum Element {
     Text(TextAt),
     Root,
     Body,
+    /// An element the kit's CSS engine drew, as a selector finds it.
+    Dom(DomAt),
+}
+
+/// An element of the CSS engine's, the same from frame to frame by its tag and classes and which of the same it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DomAt {
+    pub key: String,
+    pub nth: usize,
+}
+
+fn dom_key(element: &althar_kit::observe::Dom) -> String {
+    let classes: Vec<&str> = element.classes.iter().map(|class| class.as_ref()).collect();
+    format!("{}.{}", element.tag, classes.join("."))
+}
+
+fn dom_at(page: &Page, at: usize) -> DomAt {
+    let key = dom_key(&page.dom[at]);
+    let nth = page.dom[..at]
+        .iter()
+        .filter(|element| dom_key(element) == key)
+        .count();
+    DomAt { key, nth }
+}
+
+/// Where an element of the CSS engine's is in the page now.
+pub fn dom_index(page: &Page, at: &DomAt) -> Option<usize> {
+    page.dom
+        .iter()
+        .enumerate()
+        .filter(|(_, element)| dom_key(element) == at.key)
+        .nth(at.nth)
+        .map(|(index, _)| index)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,7 +122,7 @@ pub fn find(page: &Page, refs: &Refs, target: &Target, optional: bool) -> Result
             let mut at = match from {
                 Element::Node(id) => Some(id),
                 Element::Text(text) => text.node,
-                Element::Root | Element::Body => None,
+                Element::Root | Element::Body | Element::Dom(_) => None,
             };
             while let Some(node) = at.and_then(|id| page.node(id)) {
                 if node.role == Some(role.as_str()) {
@@ -143,14 +176,37 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             Element::Root => Within::Layer(0),
             Element::Body => Within::All,
             Element::Text(_) => Within::Nothing,
+            Element::Dom(at) => dom_index(page, &at).map_or(Within::Nothing, Within::Dom),
         },
     };
     let nodes = page.nodes.iter().filter(|node| match within {
         Within::All => true,
         Within::Layer(layer) => node.layer == layer,
         Within::Node(outer) => node.id != outer && page.holds(outer, node.id),
+        Within::Dom(outer) => {
+            page.dom[outer].layer == node.layer && inside(page.dom[outer].bounds, node.bounds)
+        }
         Within::Nothing => false,
     });
+    if let By::Selector(selector) = &target.by {
+        let selector = super::selectors::Selector::read(selector)?;
+        return Ok((0..page.dom.len())
+            .filter(|&at| {
+                let element = &page.dom[at];
+                let here = match within {
+                    Within::All => true,
+                    Within::Layer(layer) => element.layer == layer,
+                    Within::Node(outer) => page.node(outer).is_some_and(|node| {
+                        node.layer == element.layer && inside(node.bounds, element.bounds)
+                    }),
+                    Within::Dom(outer) => outer != at && page.dom_holds(outer, at),
+                    Within::Nothing => false,
+                };
+                here && selector.matches(&page.dom, at)
+            })
+            .map(|at| Element::Dom(dom_at(page, at)))
+            .collect());
+    }
     let matching = |text: &Text, of: &dyn Fn(&super::page::Node) -> Option<String>| {
         nodes
             .clone()
@@ -193,7 +249,7 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
                     .into(),
             );
         }
-        By::Ref(_) | By::Focused | By::Root | By::Body | By::Closest { .. } => {
+        By::Ref(_) | By::Focused | By::Root | By::Body | By::Closest { .. } | By::Selector(_) => {
             unreachable!("found without a query")
         }
     })
@@ -203,6 +259,7 @@ enum Within {
     All,
     Layer(usize),
     Node(u64),
+    Dom(usize),
     Nothing,
 }
 
@@ -265,6 +322,12 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
                 && block.lines.start >= node.lines.start
                 && block.lines.end <= node.lines.end
         }),
+        Within::Dom(outer) => {
+            let element = &page.dom[outer];
+            block.layer == element.layer
+                && block.lines.start >= element.lines.start
+                && block.lines.end <= element.lines.end
+        }
         Within::Nothing => false,
     };
     let mut found = Vec::new();
@@ -358,6 +421,7 @@ pub fn bounds(page: &Page, element: &Element) -> Option<Bounds<Pixels>> {
         }
         Element::Root => Some(page.root),
         Element::Body => Some(page.viewport),
+        Element::Dom(at) => dom_index(page, at).map(|index| page.dom[index].bounds),
     }
 }
 
@@ -383,7 +447,18 @@ pub fn text_of(page: &Page, element: &Element) -> String {
             .iter()
             .map(|block| block.text.as_str())
             .collect(),
+        Element::Dom(at) => {
+            dom_index(page, at).map_or_else(String::new, |index| page.dom_text(index))
+        }
     }
+}
+
+/// Whether the box `inner` lies within `outer`.
+fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.top() >= outer.top()
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
 }
 
 /// Whether `outer` holds `inner`, or is it (`contains`).
@@ -397,6 +472,25 @@ pub fn holds(page: &Page, outer: &Element, inner: &Element) -> bool {
             at.node.is_some_and(|inner| page.holds(*outer, inner))
         }
         (Element::Text(a), Element::Text(b)) => a == b,
+        (Element::Dom(outer), Element::Dom(inner)) => {
+            match (dom_index(page, outer), dom_index(page, inner)) {
+                (Some(outer), Some(inner)) => page.dom_holds(outer, inner),
+                _ => false,
+            }
+        }
+        (Element::Dom(_), _) | (Element::Node(_), Element::Dom(_)) => {
+            match (
+                bounds(page, outer),
+                bounds(page, inner),
+                layer_of(page, outer),
+                layer_of(page, inner),
+            ) {
+                (Some(around), Some(within), Some(one), Some(two)) => {
+                    one == two && inside(around, within)
+                }
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
@@ -407,6 +501,7 @@ fn layer_of(page: &Page, element: &Element) -> Option<usize> {
         Element::Text(at) => Some(at.layer),
         Element::Root => Some(0),
         Element::Body => None,
+        Element::Dom(at) => dom_index(page, at).map(|index| page.dom[index].layer),
     }
 }
 
@@ -420,5 +515,9 @@ pub fn order(page: &Page, element: &Element) -> Option<(usize, usize, usize)> {
         }
         Element::Text(at) => block(page, at).map(|block| (block.layer, block.lines.start, 1)),
         Element::Root | Element::Body => Some((0, 0, 0)),
+        Element::Dom(at) => dom_index(page, at).map(|index| {
+            let element = &page.dom[index];
+            (element.layer, element.lines.start, 0)
+        }),
     }
 }
