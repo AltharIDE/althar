@@ -6,9 +6,8 @@
 //! in a little light. The card puts it back in one press, or is left off in another, which the person's choice is.
 //! Opened again while off, it shows only what goes out. The switch is the consumer's, in the head of what holds this.
 //!
-//! Stood in for: focus landing on the line that says what goes out now, as the ask goes (`useRefocus`).
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     ActiveTheme as _,
@@ -141,12 +140,21 @@ impl RenderOnce for CoAuthor {
         }
         let asking = !on && self.asking.unwrap_or(*turned_off.read(cx));
 
+        // Set by the ask's own presses, which take it away with the focus on them.
+        let land = window
+            .use_keyed_state(sub(&id, "land"), cx, |_, _| Rc::new(Cell::new(false)))
+            .read(cx)
+            .clone();
         let ask = asking.then(|| {
             let again = {
                 let on_change = self.on_change.clone();
                 let mut again = Button::new(sub(&id, "again"), t.again).variant(ButtonVariant::Ink);
                 if let Some(on_change) = on_change {
-                    again = again.on_click(move |_, window, cx| on_change(true, window, cx));
+                    let land = land.clone();
+                    again = again.on_click(move |_, window, cx| {
+                        land.set(true);
+                        on_change(true, window, cx)
+                    });
                 }
                 again
             };
@@ -155,8 +163,10 @@ impl RenderOnce for CoAuthor {
                     .element(again)
                     .when(self.asking.is_none(), |actions| {
                         let turned_off = turned_off.clone();
+                        let land = land.clone();
                         actions.element(LinkButton::new(sub(&id, "leave"), t.leave).on_click(
                             move |_, _, cx| {
+                                land.set(true);
                                 turned_off.update(cx, |turned_off, cx| {
                                     *turned_off = false;
                                     cx.notify();
@@ -239,6 +249,13 @@ impl RenderOnce for CoAuthor {
                     .child(el(&STYLES, "sha").tag("code").text(commit.sha.clone())),
             );
 
+        // Back from the ask, which went with the focus: it lands on the line that says what goes out now
+        // (`useRefocus`).
+        let said = althar_kit::control::focus_handle(&sub(&id, "said"), window, cx);
+        if !asking && land.replace(false) {
+            window.focus(&said, cx);
+        }
+
         let after = if on {
             let href = "https://github.com/AltharIDE/althar";
             let (root, pointer) = Pressable {
@@ -265,12 +282,23 @@ impl RenderOnce for CoAuthor {
             let sub_line = sentence(el(&STYLES, "sub").tag("span"), t.opened_by(link));
             sentence(el(&STYLES, "after").tag("p"), t.opened(sub_line))
         } else {
-            el(&STYLES, "after").tag("p").text(t.alone)
+            // Off, it is what goes out now: the focus lands here as the ask goes.
+            el(&STYLES, "after")
+                .tag("p")
+                .on(div().id(sub(&id, "after")).track_focus(&said))
+                .text(t.alone)
         };
 
         el(&STYLES, "coAuthor")
             .id(id.clone())
-            .when(on, |co| co.child(el(&STYLES, "line").tag("p").text(t.line)))
+            .when(on, |co| {
+                co.child(
+                    el(&STYLES, "line")
+                        .tag("p")
+                        .on(div().id(sub(&id, "line")).track_focus(&said))
+                        .text(t.line),
+                )
+            })
             .when_some(ask, |co, ask| co.child(ask))
             .child(figure)
             .child(after)
