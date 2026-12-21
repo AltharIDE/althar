@@ -430,9 +430,11 @@ impl RenderOnce for TaskHeader {
                         state: step.state,
                     })
                     .collect();
-                chip = chip.child(
-                    el(&STYLES, "track")
-                        .styling(StepTrack::new((id.clone(), "track"), items).status(status)),
+                // `<StepTrack className={s.track}>`: the class on the track's own root, whose `i` it sizes.
+                chip = chip.element(
+                    StepTrack::new((id.clone(), "track"), items)
+                        .status(status)
+                        .class(&STYLES, "track"),
                 );
             }
             if let Some(beside) = beside {
