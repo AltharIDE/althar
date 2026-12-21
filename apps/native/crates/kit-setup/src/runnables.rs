@@ -527,8 +527,15 @@ impl RenderOnce for AddRunnable {
                         let state = state.clone();
                         move |value, window, cx| {
                             let value = value.clone();
-                            state.update(cx, |kept, _| kept.command = value);
-                            window.refresh();
+                            // Only what it turns on or off needs the dialog drawn again.
+                            let flips = state.update(cx, |kept, _| {
+                                let was = !kept.command.trim().is_empty();
+                                kept.command = value;
+                                was != !kept.command.trim().is_empty()
+                            });
+                            if flips {
+                                window.refresh();
+                            }
                         }
                     });
                 let name = Field::new(sub(&id, "name"))
@@ -562,18 +569,21 @@ impl RenderOnce for AddRunnable {
                     rows = rows.element(FormRow::new(
                         sub(&id, "repository-row"),
                         t.repository,
-                        Select::new(
-                            sub(&id, "repository"),
-                            repository_options(&props.repositories),
-                            now.repository.clone(),
-                        )
-                        .on_change({
-                            let state = state.clone();
-                            move |value, window, cx| {
-                                state.update(cx, |kept, _| kept.repository = Some(value));
-                                window.refresh();
-                            }
-                        }),
+                        // `display: inline-flex`: as wide as its words, not the row's.
+                        div().flex().child(
+                            Select::new(
+                                sub(&id, "repository"),
+                                repository_options(&props.repositories),
+                                now.repository.clone(),
+                            )
+                            .on_change({
+                                let state = state.clone();
+                                move |value, window, cx| {
+                                    state.update(cx, |kept, _| kept.repository = Some(value));
+                                    window.refresh();
+                                }
+                            }),
+                        ),
                     ));
                 }
                 stack = stack.child(rows);
@@ -849,18 +859,21 @@ impl RenderOnce for EditRunnable {
             rows = rows.element(FormRow::new(
                 sub(&id, "repository-row"),
                 t.repository,
-                Select::new(
-                    sub(&id, "repository"),
-                    repository_options(&props.repositories),
-                    Some(now.repository.clone()),
-                )
-                .on_change({
-                    let state = state.clone();
-                    move |value, window, cx| {
-                        state.update(cx, |kept, _| kept.repository = value);
-                        window.refresh();
-                    }
-                }),
+                // `display: inline-flex`: as wide as its words, not the row's.
+                div().flex().child(
+                    Select::new(
+                        sub(&id, "repository"),
+                        repository_options(&props.repositories),
+                        Some(now.repository.clone()),
+                    )
+                    .on_change({
+                        let state = state.clone();
+                        move |value, window, cx| {
+                            state.update(cx, |kept, _| kept.repository = value);
+                            window.refresh();
+                        }
+                    }),
+                ),
             ));
         }
 

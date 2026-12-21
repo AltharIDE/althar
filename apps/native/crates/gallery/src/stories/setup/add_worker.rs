@@ -53,7 +53,6 @@ fn held(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     })
     .address(address.read(cx).clone())
     .on_address(move |value, window, cx| {
-        eprintln!("ADDR {value}");
         on_address.update(cx, |address, _| *address = value.to_string());
         window.refresh();
     })

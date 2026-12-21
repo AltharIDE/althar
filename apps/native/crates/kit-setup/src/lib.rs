@@ -9,6 +9,7 @@ pub mod cloud;
 #[cfg(feature = "wip-b")]
 pub mod computers;
 pub mod control_center;
+pub mod edge_mini;
 #[cfg(test)]
 mod harness;
 pub mod new_project_defaults;
