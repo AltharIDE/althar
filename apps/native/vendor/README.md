@@ -141,6 +141,19 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    weight-stretch-style model made each a family of its own (`Inter Variable 450`), so a lookup of `Inter Variable`
    fell back to Segoe UI, 7% narrower than Chromium's. The app's collection is now of the typographic model
    (`IDWriteFactory6`, Windows 10 1903 and later), as CoreText and fontconfig group them.
+23. **`box-sizing: content-box`** (`gpui`). `Style` gains `box_sizing` (`BoxSizing::BorderBox`, the default, or
+   `ContentBox`), which Taffy takes: an element's `size`, `min_size` and `max_size` are then its content box's, its
+   padding and border added around them, a share of the containing block's too, so a row `width: 100%` with a
+   padding either side and as much negative margin reaches into its parent's gutters, as the kit's rows do.
+24. **SVG text in the app's fonts, and in a substitute for a family the system lacks** (`gpui`). usvg's font
+   database held the system's fonts only and matched names only, so a document's `<text>` in `Helvetica, Arial`
+   on a system with neither fell to a serif. `SvgRenderer::add_fonts` gives it fonts from bytes, as the text
+   system has them, and `SvgRenderer::alias_font_family` the families to try, in order, for a generic family or a
+   name no font has: the kit names what Chromium on Linux finds (`althar_kit::fonts`).
+25. **A line may break after a run of spaces, whatever follows** (`gpui`). UAX #14 keeps a full stop, a comma, a
+   slash or a closing bracket with the word before the space; Chromium asks nothing of what follows a space
+   (`line_break_opportunities`), so a word that starts with one moves down whole, and `overflow-wrap: anywhere`
+   breaks inside it only where it is too wide alone.
 
 ### What the patches don't do yet
 

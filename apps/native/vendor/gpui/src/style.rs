@@ -356,6 +356,9 @@ pub struct Style {
     // Position properties
     /// What should the `position` value of this struct use as a base offset?
     pub position: Position,
+    /// Which box `size`, `min_size` and `max_size` measure: the border box, or, as CSS's `box-sizing: content-box`,
+    /// the content box, with the padding and the border added around it.
+    pub box_sizing: BoxSizing,
     /// How should the position of this element be tweaked relative to the layout defined?
     #[refineable]
     pub inset: Edges<Length>,
@@ -1020,6 +1023,7 @@ impl Default for Style {
             restrict_scroll_to_axis: false,
             scrollbar_width: AbsoluteLength::default(),
             position: Position::Relative,
+            box_sizing: BoxSizing::BorderBox,
             inset: Edges::auto(),
             margin: Edges::<Length>::zero(),
             padding: Edges::<DefiniteLength>::zero(),
@@ -1568,6 +1572,28 @@ impl From<Overflow> for taffy::style::Overflow {
             Overflow::Clip => Self::Clip,
             Overflow::Hidden => Self::Hidden,
             Overflow::Scroll => Self::Scroll,
+        }
+    }
+}
+
+/// Which box an element's `size`, `min_size` and `max_size` measure, as CSS's `box-sizing`.
+///
+/// [`BoxSizing::BorderBox`] is the default value, in contrast to the default behavior in CSS.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize, JsonSchema)]
+// Copy of taffy::style type of the same name, to derive JsonSchema.
+pub enum BoxSizing {
+    /// The sizes are the border box's: the padding and the border are inside them.
+    #[default]
+    BorderBox,
+    /// The sizes are the content box's: the padding and the border are added around them.
+    ContentBox,
+}
+
+impl From<BoxSizing> for taffy::style::BoxSizing {
+    fn from(value: BoxSizing) -> Self {
+        match value {
+            BoxSizing::BorderBox => Self::BorderBox,
+            BoxSizing::ContentBox => Self::ContentBox,
         }
     }
 }
