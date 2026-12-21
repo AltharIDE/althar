@@ -92,9 +92,7 @@ fn project_tabs(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 
 /// The projects on this Mac (`fixtures/world/marks.ts`), with how many calls wait in each (the story's `YOURS`).
 fn all() -> Vec<ProjectTab> {
-    let file: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/fixtures/world/marks.json"))
-            .expect("the marks fixtures");
+    let file = crate::data::fixture_json("world/marks");
     file["MARKED"]
         .as_array()
         .expect("MARKED")
@@ -240,9 +238,7 @@ fn window_of_stories(props: &Props, window: &mut Window, cx: &mut App) -> AnyEle
     if let Some(start) = props.node("start") {
         tabs = tabs.start(start);
     }
-    let load: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/fixtures/home/load.json"))
-            .expect("the load fixtures");
+    let load = crate::data::fixture_json("home/load");
     let meter: LoadMeterProps = serde_json::from_value(
         serde_json::json!({ "load": load["LOAD_BUSY"], "slots": load["LOAD_SLOTS"] }),
     )
@@ -250,9 +246,7 @@ fn window_of_stories(props: &Props, window: &mut Window, cx: &mut App) -> AnyEle
     let notices = props.bool("notices");
     tabs = tabs.end(LoadMeter::from_props((id.clone(), "load"), meter));
     // `<PlanGauge agents={[CLAUDE_PLENTY, CODEX_PLENTY]} />`.
-    let plan: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/fixtures/home/plan.json"))
-            .expect("the plan fixtures");
+    let plan = crate::data::fixture_json("home/plan");
     let gauge: PlanGaugeProps = serde_json::from_value(serde_json::json!({
         "agents": [plan["CLAUDE_PLENTY"], plan["CODEX_PLENTY"]],
     }))

@@ -72,9 +72,7 @@ fn title_bar(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
 
 /// The fixtures the story reads: `home/chrome#/KESTREL` and `#/PROJECTS`.
 fn fixtures() -> (ProjectSummary, Vec<ProjectSummary>) {
-    let file: serde_json::Value =
-        serde_json::from_str(include_str!("../../../data/fixtures/home/chrome.json"))
-            .expect("the chrome fixtures");
+    let file = crate::data::fixture_json("home/chrome");
     let projects = serde_json::from_value::<Vec<serde_json::Value>>(file["PROJECTS"].clone())
         .expect("PROJECTS");
     let read = |value: serde_json::Value| -> ProjectSummary {
