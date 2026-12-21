@@ -605,4 +605,19 @@ mod tests {
         assert!(names.iter().any(|name| name == "4 quiet projects"));
         assert_eq!(names.len(), 7);
     }
+
+    #[test]
+    fn folds_the_one_quiet_project_away_under_a_line_saying_so() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let mut projects: Vec<ProjectListItem> = (0..super::QUIET_FOLD)
+                .map(|at| project(&format!("busy-{at}"), 1, &[], None))
+                .collect();
+            projects.push(project("quiet", 0, &[], None));
+            ProjectList::new("projects", ProjectListProps { projects })
+                .on_open_project(|_, _, _| {})
+                .into_any_element()
+        });
+        assert!(names(cx).iter().any(|name| name == "1 quiet project"));
+    }
 }

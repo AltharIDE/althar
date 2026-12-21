@@ -396,3 +396,68 @@ pub fn heading_level(rank: u8) -> HeadingLevel {
         _ => HeadingLevel::H3,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use althar_kit::foundations::ProjectInk;
+    use gpui_kit::{IntoElement, Role};
+
+    use super::{NeedLine, NeedLineProps};
+    use crate::{
+        ProjectRef,
+        harness::{app, frame, nodes, open},
+    };
+
+    fn props(title: &str) -> NeedLineProps {
+        NeedLineProps {
+            kind: "Question".into(),
+            project: ProjectRef {
+                seed: "kestrel".into(),
+                ink: ProjectInk::Moss,
+                name: "Kestrel".into(),
+            },
+            task: None,
+            title: title.to_owned().into(),
+            command: None,
+            answer: None,
+            focus_on_mount: false,
+        }
+    }
+
+    // Skipped, as far as the class goes: the web reads that the article has its `alone` class; a class isn't a node
+    // here, so only that the call with nothing under its title is drawn, named by its title.
+    #[test]
+    fn sets_a_call_with_nothing_under_its_title_apart() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            NeedLine::new("need", props("Which ledger does this read?")).into_any_element()
+        });
+        assert!(
+            nodes(cx)
+                .iter()
+                .any(|node| node.node.role() == Role::Article
+                    && node.node.label() == Some("Which ledger does this read?"))
+        );
+    }
+
+    #[test]
+    fn doesnt_take_the_focus_once_it_stops_asking_before_it_got_it() {
+        let asking = Rc::new(Cell::new(true));
+        let mut app = app();
+        let on = asking.clone();
+        let cx = open(&mut app, move |_, _| {
+            let mut line = props("Which ledger?");
+            line.focus_on_mount = on.get();
+            NeedLine::new("need", line).into_any_element()
+        });
+        // It stops asking before the frame that would have given it the focus.
+        asking.set(false);
+        for _ in 0..3 {
+            frame(cx);
+        }
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+    }
+}

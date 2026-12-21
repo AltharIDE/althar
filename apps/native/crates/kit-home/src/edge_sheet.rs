@@ -53,6 +53,9 @@ pub struct EdgeSheetProps {
     pub tone: EdgeTone,
 }
 
+/// What a press does.
+type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the edge of the screen opens to.
 #[derive(IntoElement)]
 pub struct EdgeSheet {
@@ -60,7 +63,7 @@ pub struct EdgeSheet {
     props: EdgeSheetProps,
     needs: Vec<AnyElement>,
     failure: Option<AnyElement>,
-    on_open_app: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_open_app: Option<Act>,
     style: StyleRefinement,
 }
 

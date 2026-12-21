@@ -145,3 +145,42 @@ impl RenderOnce for SinceRow {
             .child(el(&STYLES, "at").tag("span").text(at))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::IntoElement;
+
+    use super::{SinceRow, SinceRowProps};
+    use crate::harness::{app, frame, open};
+    use althar_kit::foundations::IconName;
+
+    #[test]
+    fn says_which_task_something_happened_to() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            SinceRow::new(
+                "since",
+                SinceRowProps {
+                    icon: IconName::Pr,
+                    project: None,
+                    task: Some("418".into()),
+                    what: "Pull request #1191 opened".into(),
+                    detail: None,
+                    at: "12:58".into(),
+                },
+            )
+            .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted: Vec<String> = cx.update(|window, _| {
+            althar_kit::observe::painted_text(window)
+                .into_iter()
+                .map(|line| line.text.to_string())
+                .collect()
+        });
+        // The web reads the number's text content, "Task 418": the number, with "Task" read out beside it.
+        assert!(painted.iter().any(|text| text == "418"));
+        assert!(painted.iter().any(|text| text.trim() == "Task"));
+    }
+}
