@@ -82,5 +82,9 @@
   {"name": "pre-wrap trailing spaces, right", "width": 300, "align": "right", "whiteSpace": "pre-wrap", "items": ["Hello   ", {"span": {"weight": 600}, "items": ["world  "]}]},
   {"name": "pre-wrap spaces where it wraps, right", "width": 90, "align": "right", "whiteSpace": "pre-wrap", "items": ["Hello there   friend    of mine  "]},
   {"name": "pre-wrap spaces where it wraps, centred", "width": 90, "align": "center", "whiteSpace": "pre-wrap", "items": ["Hello there   friend    of mine  "]},
-  {"name": "a pre span's trailing spaces in normal text, right", "width": 300, "align": "right", "items": ["Hello ", {"span": {"whiteSpace": "pre"}, "items": ["there   "]}]}
+  {"name": "a pre span's trailing spaces in normal text, right", "width": 300, "align": "right", "items": ["Hello ", {"span": {"whiteSpace": "pre"}, "items": ["there   "]}]},
+  {"name": "a line breaks after a space, whatever follows", "width": 10, "items": ["one .two , three /four ) five !six ( seven » eight"]},
+  {"name": "anywhere moves a word that fits the next line", "width": 200, "overflowWrap": "anywhere", "items": ["Skill files (.claude/skills, .agents/skills, .opencode/skills) or .opencode/skills/review/checklists/SKILL.md whole."]},
+  {"name": "anywhere lets a flex item shrink below its longest word", "width": 96, "shrinks": true, "overflowWrap": "anywhere", "items": ["See .opencode/skills/review for it."]},
+  {"name": "a flex item is no narrower than its longest word", "width": 96, "shrinks": true, "items": ["See .opencode/skills/review for it."]}
 ]

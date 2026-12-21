@@ -61,6 +61,14 @@ pub enum Len {
     Auto,
     /// `min(560px, 100%)`: a share, no more than a length.
     AtMost(f32, f32),
+    /// `max(8px, 30%)`: a share, no less than a length.
+    AtLeast(f32, f32),
+    /// `clamp(200px, 50%, 400px)`: a share, between two lengths, the lesser winning where they cross.
+    Clamped {
+        least: f32,
+        share: f32,
+        most: f32,
+    },
     /// `calc(100% + 8px)`: a share of its containing block and so much px. GPUI's lengths are one or the other, so
     /// only an inset and a move hold it: an inset of what is placed absolutely takes the px as a margin on its side
     /// ([`Css::apply_box`]), and a move (`translate`) both. A size, a margin or a padding of it isn't read
@@ -75,6 +83,8 @@ pub enum Len {
         px: f32,
         lh: f32,
     },
+    /// So many advances of "0" in the element's font, `4ch`: px once the font is known ([`Css::settle_zeros`]).
+    Ch(f32),
 }
 
 impl Len {
@@ -92,17 +102,24 @@ impl Len {
             Len::Px(px) => gpui_kit::px(px).into(),
             Len::Em(times) => gpui_kit::px(times * em).into(),
             Len::Percent(share) => relative(share).into(),
-            Len::AtMost(_, share) | Len::Calc { share, .. } => relative(share).into(),
+            Len::AtMost(_, share)
+            | Len::AtLeast(_, share)
+            | Len::Clamped { share, .. }
+            | Len::Calc { share, .. } => relative(share).into(),
             Len::Lh { px, .. } => gpui_kit::px(px).into(),
+            // Half an em, as CSS takes it where the font can't be measured.
+            Len::Ch(zeros) => gpui_kit::px(zeros * em / 2.).into(),
             Len::Auto => Length::Auto,
         }
     }
 
     fn definite(self, em: f32) -> DefiniteLength {
         match self {
-            Len::Percent(share) | Len::AtMost(_, share) | Len::Calc { share, .. } => {
-                relative(share)
-            }
+            Len::Percent(share)
+            | Len::AtMost(_, share)
+            | Len::AtLeast(_, share)
+            | Len::Clamped { share, .. }
+            | Len::Calc { share, .. } => relative(share),
             other => gpui_kit::px(other.px(em).unwrap_or(0.)).into(),
         }
     }
@@ -491,7 +508,10 @@ impl Css {
             "justify-content" => self.justify_content = None,
             "justify-items" => self.justify_items = None,
             "justify-self" => self.justify_self = None,
-            "place-items" => (self.align_items, self.justify_items) = (None, None),
+            "place-items" => {
+                (self.align_items, self.justify_items) = (None, None);
+                (extra.safe_align, extra.safe_justify) = (None, None);
+            }
             "place-content" => (self.align_content, self.justify_content) = (None, None),
             "place-self" => (self.align_self, self.justify_self) = (None, None),
             "gap" | "grid-gap" => (self.row_gap, self.column_gap) = (None, None),
@@ -552,6 +572,8 @@ impl Css {
             "container" => (extra.container, extra.container_name) = (None, None),
             "aspect-ratio" => extra.aspect_ratio = None,
             "order" => extra.order = None,
+            // Its initial value, where base.css's `border-box` on everything is what `None` stands for.
+            "box-sizing" => extra.content_box = Some(true),
             _ => {
                 let Some((property, at)) = name.split_once('-') else {
                     return false;
@@ -782,10 +804,11 @@ impl Css {
                 self.shadows = Some(shadows);
             }
             "opacity" => {
-                let Some(opacity) = one().and_then(number) else {
+                let Some(opacity) = one().and_then(|term| number_in(term, reading)) else {
                     return false;
                 };
-                self.opacity = Some(opacity);
+                // A number outside 0 to 1 is clamped to them.
+                self.opacity = Some(opacity.clamp(0., 1.));
             }
             "overflow" | "overflow-x" | "overflow-y" => {
                 let read = |ident: &str| match ident {
@@ -887,32 +910,53 @@ impl Css {
                 let Some(align) = named.and_then(align) else {
                     return false;
                 };
+                // `safe`, of what places each item: one that overflows starts at the edge ([`Extra::safe_align`]).
+                let safe = matches!(terms, [Term::Ident(position), _] if position == "safe");
                 let slot = match name {
-                    "align-items" => &mut self.align_items,
+                    "align-items" => {
+                        self.extra.safe_align = Some(safe);
+                        &mut self.align_items
+                    }
                     "align-self" => &mut self.align_self,
                     "align-content" => &mut self.align_content,
                     "justify-content" => &mut self.justify_content,
-                    "justify-items" => &mut self.justify_items,
+                    "justify-items" => {
+                        self.extra.safe_justify = Some(safe);
+                        &mut self.justify_items
+                    }
                     _ => &mut self.justify_self,
                 };
                 *slot = Some(align);
             }
             "place-items" | "place-content" | "place-self" => {
-                let aligns: Option<Vec<Align>> = terms
-                    .iter()
-                    .map(|term| match term {
-                        Term::Ident(ident) => align(ident),
-                        _ => None,
-                    })
-                    .collect();
-                let Some(aligns) = aligns.filter(|aligns| matches!(aligns.len(), 1 | 2)) else {
+                // Each alignment, with whether an overflow position before it says `safe` (`safe center`).
+                let mut aligns: Vec<(Align, bool)> = Vec::new();
+                let mut safe = false;
+                for term in terms {
+                    match term {
+                        Term::Ident(position) if matches!(position.as_str(), "safe" | "unsafe") => {
+                            safe = position == "safe";
+                        }
+                        Term::Ident(ident) => {
+                            let Some(align) = align(ident) else {
+                                return false;
+                            };
+                            aligns.push((align, std::mem::take(&mut safe)));
+                        }
+                        _ => return false,
+                    }
+                }
+                if !matches!(aligns.len(), 1 | 2) {
                     return false;
-                };
-                let (block, inline) = (aligns[0], *aligns.last().unwrap_or(&aligns[0]));
+                }
+                let ((block, safe_block), (inline, safe_inline)) =
+                    (aligns[0], *aligns.last().unwrap_or(&aligns[0]));
                 match name {
                     "place-items" => {
                         self.align_items = Some(block);
                         self.justify_items = Some(inline);
+                        self.extra.safe_align = Some(safe_block);
+                        self.extra.safe_justify = Some(safe_inline);
                     }
                     "place-content" => {
                         self.align_content = Some(block);
@@ -1003,7 +1047,7 @@ impl Css {
             "line-height" => {
                 self.line_height = Some(match one() {
                     Some(Term::Ident(normal)) if normal == "normal" => LineHeight::Normal,
-                    Some(term) => match number(term) {
+                    Some(term) => match number_in(term, reading) {
                         Some(times) => LineHeight::Times(times),
                         None => match length(term, reading) {
                             Some(len) => LineHeight::Len(len),
@@ -1127,12 +1171,11 @@ impl Css {
                 };
                 self.line_clamp = Some(lines as usize);
             }
-            // What changes nothing the gallery draws: a container's queries are its parts' measured widths, the box is
-            // border-box throughout (base.css), and the pointer and selection aren't shown.
+            // What changes nothing the gallery draws: a container's queries are its parts' measured widths, and the
+            // pointer and selection aren't shown.
             "container-type"
             | "container-name"
             | "container"
-            | "box-sizing"
             | "cursor"
             | "-webkit-box-orient"
             | "z-index"
@@ -1280,8 +1323,13 @@ impl Css {
             .flatten()
     }
 
-    /// Its lengths that count line heights (`1lh`), as px now the line height is known.
-    pub fn settle(&mut self, line_height: f32) {
+    /// Whether a length of it counts advances of "0" (`4ch`), and so needs [`Css::settle_zeros`].
+    pub fn counts_zeros(&self) -> bool {
+        (self.lens().chain(&self.text_indent)).any(|len| matches!(len, Len::Ch(_)))
+    }
+
+    /// Every length of its box, to settle.
+    fn lens_mut(&mut self) -> impl Iterator<Item = &mut Len> {
         let Css {
             inset,
             width,
@@ -1297,7 +1345,7 @@ impl Css {
             column_gap,
             ..
         } = self;
-        for len in inset
+        inset
             .iter_mut()
             .chain(margin)
             .chain(padding)
@@ -1306,11 +1354,27 @@ impl Css {
                 column_gap,
             ])
             .flatten()
-        {
+    }
+
+    /// Its lengths that count line heights (`1lh`), as px now the line height is known.
+    pub fn settle(&mut self, line_height: f32) {
+        for len in self.lens_mut() {
             if let Len::Lh { px, lh } = *len {
                 *len = Len::Px(px + lh * line_height);
             }
         }
+    }
+
+    /// Its lengths that count advances of "0" (`4ch`), and its `text-indent`, as px now `zero`, the advance of "0" in
+    /// the element's font at its size, is known.
+    pub fn settle_zeros(&mut self, zero: f32) {
+        let mut indent = self.text_indent;
+        for len in self.lens_mut().chain(&mut indent) {
+            if let Len::Ch(zeros) = *len {
+                *len = Len::Px(zeros * zero);
+            }
+        }
+        self.text_indent = indent;
     }
 
     /// Sets its box on `div`, `em` being its own font size: everything but how it lays out what it holds, which
@@ -1352,11 +1416,6 @@ impl Css {
         }
         if let Some(width) = self.width {
             style.size.width = Some(width.length(em));
-            if let Len::AtMost(most, _) = width
-                && self.max_width.is_none()
-            {
-                style.max_size.width = Some(px(most).into());
-            }
         }
         if let Some(height) = self.height {
             style.size.height = Some(height.length(em));
@@ -1369,6 +1428,40 @@ impl Css {
         ] {
             if let Some(len) = len {
                 *slot = Some(len.length(em));
+            }
+        }
+        // A size of `min()`, `max()` or `clamp()` of a share and lengths: the share as the size, and the lengths as
+        // the least and the most it is, under the `max-` and over the `min-` it declares beside them, as CSS clamps
+        // the size it comes to.
+        for (size, least_slot, most_slot, declared) in [
+            (
+                self.width,
+                &mut style.min_size.width,
+                &mut style.max_size.width,
+                (self.min_width, self.max_width),
+            ),
+            (
+                self.height,
+                &mut style.min_size.height,
+                &mut style.max_size.height,
+                (self.min_height, self.max_height),
+            ),
+        ] {
+            let (least, most) = match size {
+                Some(Len::AtMost(most, _)) => (None, Some(most)),
+                Some(Len::AtLeast(least, _)) => (Some(least), None),
+                Some(Len::Clamped { least, most, .. }) => (Some(least), Some(most)),
+                _ => continue,
+            };
+            // A `max-` or `min-` that is a share stands alone: GPUI's length is one or the other.
+            let over = declared.0.map(|len| len.px(em));
+            let under = declared.1.map(|len| len.px(em));
+            if let (Some(most), Some(under)) = (most, under.unwrap_or(Some(f32::INFINITY))) {
+                *most_slot = Some(px(most.min(under)).into());
+            }
+            if let (Some(least), Some(over)) = (least, over.unwrap_or(Some(0.))) {
+                let least = least.min(under.flatten().unwrap_or(f32::INFINITY));
+                *least_slot = Some(px(least.max(over)).into());
             }
         }
         let [top, right, bottom, left] = margin;
@@ -1783,23 +1876,27 @@ fn expand(terms: Vec<Term>, reading: &Reading, depth: usize) -> Option<Vec<Term>
     Some(expanded)
 }
 
-/// A number without a unit, as a token too.
+/// A number without a unit, as a token too, where it reads no custom property.
 fn number(term: &Term) -> Option<f32> {
+    // Its lengths read with no viewport and no custom property: a number's `calc()` is of numbers.
+    let none = |_: &str| None;
+    number_in(
+        term,
+        &Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (0., 0.),
+        },
+    )
+}
+
+/// A number without a unit, as a token too: a `calc()` of numbers reads its `var()`s through `reading`, as
+/// `calc(0.35 + var(--l, 0) * 0.65)` does.
+fn number_in(term: &Term, reading: &Reading) -> Option<f32> {
     match term {
         Term::Number(number) => Some(*number),
         Term::Token(Token::Number(number)) => Some(*number),
-        Term::Function(name, inner) if name == "calc" => {
-            // Its lengths read with no viewport and no custom property: a number's `calc()` is of numbers.
-            let none = |_: &str| None;
-            calc::calc_number(
-                inner,
-                &Reading {
-                    theme: &tokens::Theme::LIGHT,
-                    var: &none,
-                    viewport: (0., 0.),
-                },
-            )
-        }
+        Term::Function(name, inner) if name == "calc" => calc::calc_number(inner, reading),
         _ => None,
     }
 }
@@ -1836,6 +1933,7 @@ fn length(term: &Term, reading: &Reading) -> Option<Len> {
                 px: 0.,
                 lh: *number,
             },
+            "ch" => Len::Ch(*number),
             _ => return None,
         },
         Term::Percent(share) => Len::Percent(share / 100.),
@@ -1863,22 +1961,47 @@ fn function_length(name: &str, inner: &str, reading: &Reading) -> Option<Len> {
                 })
                 .collect();
             let lens = lens?;
-            let pxs: Option<Vec<f32>> = lens
-                .iter()
-                .map(|len| len.px(13.).filter(|_| !matches!(len, Len::Em(_))))
-                .collect();
-            match (name, pxs, lens.as_slice()) {
-                ("min", Some(pxs), _) => pxs.into_iter().reduce(f32::min).map(Len::Px),
-                ("max", Some(pxs), _) => pxs.into_iter().reduce(f32::max).map(Len::Px),
-                ("clamp", Some(pxs), _) if pxs.len() == 3 => {
-                    Some(Len::Px(pxs[1].clamp(pxs[0], pxs[2].max(pxs[0]))))
-                }
-                (
-                    "min",
-                    None,
-                    [Len::Px(most), Len::Percent(share)] | [Len::Percent(share), Len::Px(most)],
-                ) => Some(Len::AtMost(*most, *share)),
+            // Each as px, or as a share of the containing block; an em, which the font size isn't here for, as
+            // neither.
+            let part = |len: &Len| match *len {
+                Len::Px(px) => Some((Some(px), None)),
+                Len::Percent(share) => Some((None, Some(share))),
                 _ => None,
+            };
+            let parts: Vec<(Option<f32>, Option<f32>)> =
+                lens.iter().map(part).collect::<Option<_>>()?;
+            let pxs = || parts.iter().filter_map(|(px, _)| *px);
+            let shares = || parts.iter().filter_map(|(_, share)| *share);
+            match name {
+                // Shares are of the same length, so the least of them is the least share.
+                "min" => match (pxs().reduce(f32::min), shares().reduce(f32::min)) {
+                    (Some(most), Some(share)) => Some(Len::AtMost(most, share)),
+                    (Some(px), None) => Some(Len::Px(px)),
+                    (None, Some(share)) => Some(Len::Percent(share)),
+                    (None, None) => None,
+                },
+                "max" => match (pxs().reduce(f32::max), shares().reduce(f32::max)) {
+                    (Some(least), Some(share)) => Some(Len::AtLeast(least, share)),
+                    (Some(px), None) => Some(Len::Px(px)),
+                    (None, Some(share)) => Some(Len::Percent(share)),
+                    (None, None) => None,
+                },
+                // `clamp(least, value, most)` is `max(least, min(value, most))`.
+                _ => match parts.as_slice() {
+                    [(Some(least), _), (Some(value), _), (Some(most), _)] => {
+                        Some(Len::Px(value.min(*most).max(*least)))
+                    }
+                    [(Some(least), _), (Some(most), _), (_, Some(share))]
+                    | [(Some(least), _), (_, Some(share)), (Some(most), _)] => Some(Len::Clamped {
+                        least: *least,
+                        share: *share,
+                        most: *most,
+                    }),
+                    [(_, Some(share)), (Some(value), _), (Some(most), _)] => {
+                        Some(Len::AtLeast(value.min(*most), *share))
+                    }
+                    _ => None,
+                },
             }
         }
         _ => None,
@@ -2392,5 +2515,80 @@ mod tests {
         assert_eq!(margin("auto"), Some(gpui_kit::px(8.).into()));
         assert_eq!(margin("2px"), Some(gpui_kit::px(10.).into()));
         assert_eq!(margin("10%"), Some(relative(0.1).into()));
+    }
+
+    /// `min()`, `max()` and `clamp()` of a share and lengths keep the share and the lengths that hold it; of
+    /// lengths alone they are one length.
+    #[test]
+    fn min_max_and_clamp_keep_a_share_between_lengths() {
+        let width = |value: &str| read(&[("width", value)]).width;
+        assert_eq!(width("min(78%, 540px)"), Some(Len::AtMost(540., 0.78)));
+        assert_eq!(
+            width("min(540px, 78%, 600px)"),
+            Some(Len::AtMost(540., 0.78))
+        );
+        assert_eq!(width("max(8px, 30%)"), Some(Len::AtLeast(8., 0.3)));
+        assert_eq!(
+            width("clamp(200px, 50%, 400px)"),
+            Some(Len::Clamped {
+                least: 200.,
+                share: 0.5,
+                most: 400.
+            })
+        );
+        assert_eq!(
+            width("clamp(50%, 300px, 400px)"),
+            Some(Len::AtLeast(300., 0.5))
+        );
+        assert_eq!(width("clamp(10px, 300px, 40px)"), Some(Len::Px(40.)));
+        assert_eq!(width("min(50%, 20%)"), Some(Len::Percent(0.2)));
+        // The lengths hold the share as a `min-` and a `max-`, under the `max-width` beside them.
+        let css = read(&[
+            ("width", "clamp(200px, 50%, 400px)"),
+            ("max-width", "300px"),
+        ]);
+        let mut div = gpui_kit::div();
+        div = css.apply_box(div, 16.);
+        assert_eq!(div.style().size.width, Some(relative(0.5).into()));
+        assert_eq!(div.style().min_size.width, Some(gpui_kit::px(200.).into()));
+        assert_eq!(div.style().max_size.width, Some(gpui_kit::px(300.).into()));
+    }
+
+    /// A `calc()` of numbers is worked out whole, its `var()` read where one is set and its fallback where none is:
+    /// `opacity: calc(0.35 + var(--l, 0) * 0.65)` is 1 at `--l: 1`.
+    #[test]
+    fn a_calc_of_numbers_reads_its_custom_properties() {
+        let opacity = |level: Option<&'static str>| {
+            let var = move |name: &str| (name == "--l").then_some(level?.into());
+            let reading = Reading {
+                theme: &tokens::Theme::LIGHT,
+                var: &var,
+                viewport: (800., 600.),
+            };
+            let mut css = Css::default();
+            css.declare("opacity", "calc(0.35 + var(--l, 0) * 0.65)", &reading);
+            assert_eq!(css.unread, [""; 0]);
+            css.opacity.expect("an opacity")
+        };
+        assert!((opacity(Some("1")) - 1.).abs() < 1e-6);
+        assert!((opacity(Some("0.5")) - 0.675).abs() < 1e-6);
+        assert!((opacity(None) - 0.35).abs() < 1e-6);
+    }
+
+    /// `ch` is read, and is px once the advance of "0" is known, in `text-indent` too.
+    #[test]
+    fn a_ch_is_px_once_its_zero_is_known() {
+        let mut css = read(&[
+            ("min-width", "4ch"),
+            ("padding-left", "2ch"),
+            ("text-indent", "-2ch"),
+        ]);
+        assert_eq!(css.min_width, Some(Len::Ch(4.)));
+        assert!(css.counts_zeros());
+        css.settle_zeros(6.5);
+        assert_eq!(css.min_width, Some(Len::Px(26.)));
+        assert_eq!(css.padding[3], Some(Len::Px(13.)));
+        assert_eq!(css.text_indent, Some(Len::Px(-13.)));
+        assert!(!css.counts_zeros());
     }
 }

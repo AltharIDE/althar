@@ -12,12 +12,13 @@
 //!   (`pre`, `pre-wrap`): a space after a space is dropped though a span ends between them, as are those that begin
 //!   a line or end one; a kept newline, or [`Inline::line_break`], ends a line; a kept tab runs to the next stop.
 //! - **Lines break** where UAX #14 allows over the context's whole text (the segmenter GPUI's text wraps with), a box
-//!   standing in it as U+FFFC: so never before the ", " after a chip, and after a hyphen. A break is the business of
-//!   the character before it: none inside `nowrap`. Spaces that end a line where it wraps hang past its edge; kept
-//!   spaces that end a paragraph (`pre`, `pre-wrap`) take their room. A word wider than the
-//!   line overflows it, or under `overflow-wrap: anywhere` breaks between letters; `word-break: break-all` breaks
-//!   between any two. Lines break first-fit, or, under `text-wrap: balance` and `pretty`, where Chromium's
-//!   `ScoreLineBreaker` scores them best ([`TextWrap`]).
+//!   standing in it as U+FFFC: so never before the ", " after a chip, and after a hyphen; and after a run of spaces
+//!   whatever follows it, a full stop or a slash too, where UAX #14 would keep them on the line. A break is the
+//!   business of the character before it: none inside `nowrap`. Spaces that end a line where it wraps hang past its
+//!   edge; kept spaces that end a paragraph (`pre`, `pre-wrap`) take their room. A word wider than the line
+//!   overflows it, or under `overflow-wrap: anywhere` breaks between letters, once it has a line of its own;
+//!   `word-break: break-all` breaks between any two. Lines break first-fit, or, under `text-wrap: balance` and
+//!   `pretty`, where Chromium's `ScoreLineBreaker` scores them best ([`TextWrap`]).
 //! - **Words are shaped** each line by its runs of one font and size, whatever their colours, so letters kern across
 //!   a span that only colours them and not across one that pads them.
 //! - **A line's box** is as tall as what stands on it: the block's own strut and every inline box's, each its font's
@@ -48,7 +49,8 @@ use gpui_kit::{
     Display, Edges, Element, ElementId, Fill, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, IntoElement, LayoutId, MouseButton, MouseUpEvent, OverflowWrap, Pixels,
     Point, Refineable, ShapedLine, SharedString, Size, Style, StyleRefinement, Styled, TextAlign,
-    TextRun, TextStyle, TextStyleRefinement, Window, baseline_in_line, point, px, quad, size,
+    TextRun, TextStyle, TextStyleRefinement, Window, baseline_in_line, point, px, quad, relative,
+    size,
 };
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
 
@@ -262,10 +264,44 @@ pub struct Inline {
 
 struct DrawnAtom {
     element: AnyElement,
+    /// Its strut and row, once laid out, and where its baseline is taken from.
+    strut: Rc<RefCell<Option<(LayoutId, LayoutId)>>>,
+    baseline: Baseline,
     /// The text styles of the spans it is in, outermost first, which it inherits.
     inherits: Vec<TextStyleRefinement>,
     /// Whether a line it is on is drawn: not past a clamp, nor hidden by an ellipsis.
     shown: bool,
+}
+
+impl DrawnAtom {
+    /// Its size laid out in a width, and its baseline from its top.
+    fn measure(
+        &mut self,
+        width: AvailableSpace,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Size<Pixels>, Pixels) {
+        let DrawnAtom {
+            element,
+            strut,
+            baseline,
+            inherits,
+            ..
+        } = self;
+        let (measured, found) = inheriting(window, inherits, &mut |window| {
+            let measured =
+                element.layout_as_root(size(width, AvailableSpace::MaxContent), window, cx);
+            let (strut, row) = strut.borrow().expect("the box was laid out");
+            let found = window.layout_bounds(strut).origin.y - window.layout_bounds(row).origin.y;
+            (measured, found)
+        });
+        let baseline = match *baseline {
+            Baseline::Auto => found.max(px(0.)).min(measured.height),
+            Baseline::Bottom => measured.height,
+            Baseline::At(baseline) => baseline,
+        };
+        (measured, baseline)
+    }
 }
 
 impl Inline {
@@ -901,11 +937,14 @@ impl Element for Measured {
             Size::default()
         });
         let child = self.child.request_layout(window, cx);
-        let row = Style {
+        // No wider than the width it is laid out in, where it is given one: a box wider than its block is then
+        // shrunk to it, as far as its least width, which is how an inline block fits its containing block.
+        let mut row = Style {
             display: Display::Flex,
             align_items: Some(AlignItems::Baseline),
             ..Style::default()
         };
+        row.max_size.width = relative(1.).into();
         let row = window.request_layout(row, [strut, child], cx);
         *self.strut.borrow_mut() = Some((strut, row));
         (row, ())
@@ -1005,33 +1044,26 @@ impl Core {
                     };
                     let inherits = reader.inherits();
                     let strut = Rc::new(RefCell::new(None));
-                    let mut element = Measured {
+                    let element = Measured {
                         child: atom.element,
                         strut: strut.clone(),
                     }
                     .into_any_element();
-                    let (measured, found) = inheriting(reader.window, &inherits, &mut |window| {
-                        let all = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
-                        let measured = element.layout_as_root(all, window, cx);
-                        let (strut, row) = strut.borrow().expect("the box was laid out");
-                        let found = window.layout_bounds(strut).origin.y
-                            - window.layout_bounds(row).origin.y;
-                        (measured, found)
-                    });
-                    reader.core.atoms.push(AtomBox {
-                        size: measured,
-                        baseline: match atom.baseline {
-                            Baseline::Auto => found.max(px(0.)).min(measured.height),
-                            Baseline::Bottom => measured.height,
-                            Baseline::At(baseline) => baseline,
-                        },
-                        align: atom.align,
-                    });
-                    inline.drawn.push(DrawnAtom {
+                    let mut drawn = DrawnAtom {
                         element,
+                        strut,
+                        baseline: atom.baseline,
                         inherits,
                         shown: false,
+                    };
+                    let (measured, baseline) =
+                        drawn.measure(AvailableSpace::MaxContent, reader.window, cx);
+                    reader.core.atoms.push(AtomBox {
+                        size: measured,
+                        baseline,
+                        align: atom.align,
                     });
+                    inline.drawn.push(drawn);
                     let mut object = [0; 4];
                     reader.piece(
                         Kind::Atom(reader.core.atoms.len() - 1),
@@ -1125,10 +1157,12 @@ impl Core {
         }
     }
 
-    /// Where a line may end, as Chromium's line breaker has it: between two ASCII characters by its own table
-    /// (`ascii`: no break after "/", one before "(", one after "-" and "?"), otherwise where UAX #14 allows over
-    /// the whole text; on either side of a box, unless the character there glues; between any two letters of
-    /// `break-all`; kept where the character before allows wrapping; and after each forced break.
+    /// Where a line may end, as Chromium's line breaker has it: after a run of spaces, whatever follows it (UAX #14
+    /// keeps a full stop, a comma, a slash or a closing bracket with the word before the space, and Chromium asks
+    /// nothing of what follows one); between two ASCII characters by its own table (`ascii`: no break after "/",
+    /// one before "(", one after "-" and "?"), otherwise where UAX #14 allows over the whole text; on either side
+    /// of a box, unless the character there glues; between any two letters of `break-all`; kept where the
+    /// character before allows wrapping; and after each forced break.
     fn find_stops(&mut self) {
         if self.text.is_empty() {
             // Nothing but the edges of spans: one line of them.
@@ -1162,6 +1196,8 @@ impl Core {
                 '\u{a0}' | '\u{202f}' | '\u{2007}' | '\u{2011}' | '\u{2060}' | '\u{feff}'
             )
         };
+        // What Chromium's breaker ends a line after without asking what follows (`IsBreakableSpace`).
+        let space = |letter: char| matches!(letter, ' ' | '\t');
         let chars: Vec<(usize, char)> = self.text.char_indices().collect();
         let mut piece = 0;
         for index in 1..=chars.len() {
@@ -1187,6 +1223,9 @@ impl Core {
                 Some(after) if before == OBJECT || after == OBJECT => {
                     !after.is_whitespace() && !glues(before) && !glues(after)
                 }
+                // After the last of a run of spaces: ".agents/skills" after "skills, " starts a line whole
+                // rather than breaking between its letters, as a word alone on the line would.
+                Some(after) if space(before) => !space(after),
                 Some(after) if tabled(before) && tabled(after) => {
                     if before == '-' && after.is_ascii_digit() {
                         // A minus sign stays with its number; "ABCD-1234" breaks.
@@ -1756,10 +1795,12 @@ impl Core {
         let cloned = self.cloned_edges();
         let room = |line: usize| wrap.map(|wrap| self.room(line, wrap) + slack);
         let mut breaks = self.greedy(&room, &cloned, usize::MAX);
-        // Chromium rebreaks no lines where one overflows, or a span's decoration is cloned.
+        // Chromium rebreaks no lines where one overflows, or a span's decoration is cloned, or a clamp cuts the
+        // paragraph short: what a clamp keeps is the first lines as they first fit.
         if let Some(wrap) = wrap
             && !breaks.overflowed
             && !self.spans.iter().any(|span| span.cloned)
+            && self.clamp.is_none_or(|lines| breaks.ends.len() <= lines)
         {
             match self.wrap {
                 TextWrap::Pretty => self.pretty(&mut breaks.ends, wrap, &cloned),
@@ -2312,11 +2353,36 @@ impl Element for Inline {
     ) -> Self::PrepaintState {
         let mut places = Vec::new();
         let mut clicks = Vec::new();
+        // A box wider than the block is laid out again in the block's width, now that it is known: an inline block
+        // is as wide as what it holds, but no wider than its containing block where it can be narrower, and a
+        // `max-width` of a share of the block is that share.
+        let wide: Vec<usize> = {
+            let core = self.layout.0.borrow();
+            core.as_ref().map_or_else(Vec::new, |core| {
+                (core.atoms.iter().enumerate())
+                    .filter(|(_, atom)| atom.size.width > bounds.size.width)
+                    .map(|(index, _)| index)
+                    .collect()
+            })
+        };
+        let fitted: Vec<_> = (wide.into_iter())
+            .map(|index| {
+                let width = AvailableSpace::Definite(bounds.size.width);
+                (index, self.drawn[index].measure(width, window, cx))
+            })
+            .collect();
         {
             let mut core = self.layout.0.borrow_mut();
             let Some(core) = core.as_mut() else {
                 return clicks;
             };
+            for (index, (size, baseline)) in fitted {
+                if size != core.atoms[index].size {
+                    core.atoms[index].size = size;
+                    core.atoms[index].baseline = baseline;
+                    core.laid.clear();
+                }
+            }
             core.origin = bounds.origin;
             core.width = bounds.size.width;
             core.at_width(Some(bounds.size.width), window);
@@ -2350,6 +2416,7 @@ impl Element for Inline {
                 element,
                 inherits,
                 shown,
+                ..
             } = &mut self.drawn[atom];
             *shown = true;
             inheriting(window, inherits, &mut |window| {
@@ -2477,6 +2544,7 @@ impl Element for Inline {
             element,
             inherits,
             shown,
+            ..
         } in &mut self.drawn
         {
             if *shown {
@@ -2544,10 +2612,12 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
 mod tests {
     //! The fixtures in `tests/inline/fixtures.json`, set here and held to what Chromium made of the same HTML in the
     //! kit's fonts (`tests/inline/chromium.json`, written by `conformance/web/inlineFixtures.ts`): the box of every
-    //! piece of text on every line, of every span's fragments and of every box, and the block's height.
+    //! piece of text on every line, of every span's fragments and of every box, and the block's height (its width
+    //! too where it is a flex item, `shrinks`). A fixture is added there and Chromium read again:
+    //! `bun apps/native/conformance/web/inlineFixtures.ts`, from the repository's root.
 
     use gpui_kit::{
-        AvailableSpace, FontWeight, ParentElement as _, TextAlign, div, point, px, size,
+        AvailableSpace, FontWeight, ParentElement as _, TextAlign, canvas, div, point, px, size,
     };
     use serde_json::Value;
 
@@ -2838,17 +2908,23 @@ mod tests {
             let inline = build(inline, fixture["items"].as_array().unwrap());
             let layout = inline.layout();
             let anywhere = fixture["overflowWrap"] == "anywhere";
+            let shrinks = fixture["shrinks"] == true;
             let mut inline = Some(inline);
             cx.draw(
                 point(px(0.), px(0.)),
                 size(px(900.), px(900.)).map(AvailableSpace::Definite),
                 |_, cx| {
                     let theme = *cx.theme();
-                    let mut block = div().w(px(width)).root_type(&theme);
+                    let mut block = div().root_type(&theme);
                     if anywhere {
                         block = block.overflow_wrap(gpui_kit::OverflowWrap::Anywhere);
                     }
-                    block.child(inline.take().unwrap())
+                    let block = block.child(inline.take().unwrap());
+                    // A flex item in a row that wide: as wide as its words, shrunk no further than they let it.
+                    match shrinks {
+                        true => div().flex().w(px(width)).child(block),
+                        false => block.w(px(width)),
+                    }
                 },
             );
             let core = layout.0.borrow();
@@ -2882,6 +2958,11 @@ mod tests {
             let mut wrong = Vec::new();
             if (height - wanted["height"].as_f64().unwrap() as f32).abs() > 0.05 {
                 wrong.push(format!("height {height}, Chromium's {}", wanted["height"]));
+            }
+            if let Some(wide) = wanted["width"].as_f64()
+                && (f32::from(core.width) - wide as f32).abs() > 0.5
+            {
+                wrong.push(format!("width {}, Chromium's {wide}", core.width));
             }
             // A line cut short keeps, in Chromium, the boxes of what it hides: it is held to where its ink ends.
             if let Some(inks) = wanted["ink"].as_array() {
@@ -3066,6 +3147,99 @@ mod tests {
             );
         }
         assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// An inline block wider than its block is no wider than it where it may be narrower: `max-width: 100%` is the
+    /// block's width, and a box that cuts its own words short shrinks to it, as a title's button does.
+    #[test]
+    fn a_box_wider_than_its_block_keeps_to_it() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = |seen: &Rc<RefCell<Vec<Bounds<Pixels>>>>| {
+            let seen = seen.clone();
+            canvas(
+                move |bounds, _, _| seen.borrow_mut().push(bounds),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        };
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(900.), px(900.)).map(AvailableSpace::Definite),
+            |_, cx| {
+                let theme = *cx.theme();
+                div()
+                    .root_type(&theme)
+                    .w(px(120.))
+                    .child(
+                        Inline::new().white_space(WhiteSpace::Nowrap).atom(
+                            div()
+                                .relative()
+                                .max_w(relative(1.))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child("Words much too long for the block they are in")
+                                .child(record(&seen)),
+                        ),
+                    )
+                    .child(
+                        Inline::new()
+                            .text("Short ")
+                            .atom(div().relative().w(px(40.)).h(px(10.)).child(record(&seen))),
+                    )
+            },
+        );
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert_eq!(seen[0].size.width, px(120.), "the box keeps to its block");
+        assert_eq!(seen[0].left(), px(0.));
+        assert_eq!(
+            seen[1].size.width,
+            px(40.),
+            "a box that fits is as wide as it is"
+        );
+    }
+
+    /// A paragraph a clamp cuts short keeps its first lines as they first fit: Chromium neither balances nor
+    /// prettifies it. One the clamp leaves whole is balanced as ever.
+    #[test]
+    fn a_clamped_paragraph_breaks_first_fit() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.simulate_scale_factor_change(1.);
+        let words = "A new version is ready with fixes for the review panel and the status line when a \
+                     workspace is asleep or far away from here today ok";
+        let first_line =
+            |wrap: TextWrap, clamp: Option<usize>, cx: &mut gpui_kit::VisualTestContext| {
+                cx.update(|window, _| window.keep_painted_text(true));
+                cx.draw(
+                    point(px(0.), px(0.)),
+                    size(px(900.), px(900.)).map(AvailableSpace::Definite),
+                    |_, cx| {
+                        let theme = *cx.theme();
+                        let mut inline = Inline::new().text_wrap(wrap).text(words);
+                        if let Some(clamp) = clamp {
+                            inline = inline.line_clamp(clamp);
+                        }
+                        div().root_type(&theme).w(px(260.)).child(inline)
+                    },
+                );
+                let lines = cx.update(|window, _| window.take_painted_text());
+                (lines[0].text.to_string(), lines.len())
+            };
+        let (plain, count) = first_line(TextWrap::Auto, None, cx);
+        assert!(count > 2, "{count} lines");
+        let (balanced, _) = first_line(TextWrap::Balance, None, cx);
+        assert_ne!(balanced, plain, "balancing shortens the first line");
+        assert_eq!(
+            first_line(TextWrap::Balance, Some(2), cx),
+            (plain.clone(), 2)
+        );
+        assert_eq!(first_line(TextWrap::Pretty, Some(2), cx).0, plain);
+        assert_eq!(first_line(TextWrap::Balance, Some(count), cx).0, balanced);
     }
 
     /// Balancing by bisection never takes more lines than first-fit: it bisects from the block's own width, rounded

@@ -46,6 +46,7 @@ pub struct Model {
     model: ModelInfo,
     short: bool,
     strong: bool,
+    inherits: bool,
     /// A class of the consumer's module, as `className` gives one.
     class: Option<(&'static Module, &'static str)>,
     style: StyleRefinement,
@@ -58,9 +59,17 @@ impl Model {
             model,
             short: false,
             strong: false,
+            inherits: false,
             class: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// In the colour of where it stands, as the web's is under a `className` that sets one: the caller's element
+    /// carries the colour and the weight, and the model keeps its own size and gap.
+    pub fn inherits(mut self, inherits: bool) -> Model {
+        self.inherits = inherits;
+        self
     }
 
     /// The short name.
@@ -88,6 +97,7 @@ impl Model {
         let mut label = el(&STYLES, "model")
             .tag("span")
             .when(self.strong, |label| label.class(&STYLES, "strong"))
+            .when(self.inherits, |label| label.style("color", "inherit"))
             .refine(&self.style);
         if let Some((module, class)) = self.class {
             label = label.class(module, class);
@@ -156,6 +166,7 @@ pub struct ModelList {
     models: Vec<ModelInfo>,
     short: bool,
     strong: bool,
+    inherits: bool,
 }
 
 impl ModelList {
@@ -165,7 +176,14 @@ impl ModelList {
             models,
             short: false,
             strong: false,
+            inherits: false,
         }
+    }
+
+    /// Each model in the colour of where the list stands ([`Model::inherits`]).
+    pub fn inherits(mut self, inherits: bool) -> ModelList {
+        self.inherits = inherits;
+        self
     }
 
     pub fn short(mut self, short: bool) -> ModelList {
@@ -179,14 +197,51 @@ impl ModelList {
     }
 }
 
-impl RenderOnce for ModelList {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+impl ModelList {
+    /// Each model once, by id.
+    fn once(models: Vec<ModelInfo>) -> Vec<ModelInfo> {
         let mut once: Vec<ModelInfo> = Vec::new();
-        for model in self.models {
+        for model in models {
             if !once.iter().any(|other| other.id == model.id) {
                 once.push(model);
             }
         }
+        once
+    }
+
+    /// The list as a span of its caller's line, as the web's is: its words are the line's words, and each model
+    /// is a box in the line, in a span of the caller's class, in that span's colour and weight
+    /// ([`Model::inherits`]). The line breaks around a model as around a word.
+    pub fn among(self, module: &'static Module, class: &'static str) -> El {
+        let once = ModelList::once(self.models);
+        let mut span = El::new().tag("span");
+        if once.is_empty() {
+            return span;
+        }
+        let joins = joins(once.len());
+        for (index, model) in once.into_iter().enumerate() {
+            if !joins[index].is_empty() {
+                span = span.text(joins[index].clone());
+            }
+            span = span.child(
+                el(module, class).tag("span").inline(
+                    Model::new((self.id.clone(), format!("{index}")), model)
+                        .short(self.short)
+                        .strong(self.strong)
+                        .inherits(true),
+                ),
+            );
+        }
+        if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
+            span = span.text(last.clone());
+        }
+        span
+    }
+}
+
+impl RenderOnce for ModelList {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let once = ModelList::once(self.models);
         if once.is_empty() {
             return div().into_any_element();
         }
@@ -201,7 +256,8 @@ impl RenderOnce for ModelList {
             inline = inline.atom(
                 Model::new((self.id.clone(), format!("{index}")), model)
                     .short(self.short)
-                    .strong(self.strong),
+                    .strong(self.strong)
+                    .inherits(self.inherits),
             );
         }
         if let Some(last) = joins.last().filter(|last| !last.is_empty()) {

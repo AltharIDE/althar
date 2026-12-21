@@ -172,7 +172,7 @@ impl RenderOnce for WorkPeek {
                 .child(
                     el(&STYLES, "model")
                         .tag("span")
-                        .element(Model::new((id.clone(), "lead"), lead).strong(true)),
+                        .element(Model::new((id.clone(), "lead"), lead).inherits(true)),
                 )]),
             None => peek_foot([]).text(text.chosen_later),
         };
