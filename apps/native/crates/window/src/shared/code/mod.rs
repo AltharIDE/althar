@@ -1,0 +1,9 @@
+//! The renderer's `shared/code`: the code a thread's agent names, as the thread's screen offers it to the kit (PORTING.md).
+//! `bench` is the workbench's width, `finds` what the names in a thread's messages name, `file_picture` a picture a
+//! markdown file names, `open_in` the editors on this computer and `code_host` the file beside the thread.
+
+pub mod bench;
+pub mod code_host;
+pub mod file_picture;
+pub mod finds;
+pub mod open_in;

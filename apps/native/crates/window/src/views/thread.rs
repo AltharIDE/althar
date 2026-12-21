@@ -19,11 +19,15 @@ use gpui_kit::{
 };
 use indexmap::IndexSet;
 
-use super::live::{Holds, Live};
+use althar_client::reads::keys;
+use althar_contract::ThreadSnapshot;
+
+use super::live::{Holds, Live, scope};
 use super::style::{self, EDGE, GAP, colour, theme};
 use crate::models::{
     Composer, Earlier, ItemRow, Row, Rows, ThreadView, Who, task_of_thread, thread_view, title_of,
 };
+use crate::shared::conversation::{Conversation, ConversationOf};
 
 /// What the view was made of, the same `Arc`s the store's selectors gave while it is the same.
 type Read = (
@@ -54,8 +58,11 @@ pub struct ThreadScreen {
     /// The top of the thread is on show: the next earlier page is read, where there is one.
     at_top: bool,
     composer: Composer,
+    /// The thread's head and what the person does in it: the one conversation model.
+    conversation: Conversation<ThreadSnapshot>,
     focus: FocusHandle,
     _observing: Subscription,
+    _telling: Task<()>,
     _reading: Option<Task<()>>,
 }
 
@@ -73,6 +80,17 @@ impl ThreadScreen {
             let _ = me.update(cx, |this: &mut ThreadScreen, cx| this.scrolled(at_top, cx));
         });
         let observing = cx.observe(&live, |this: &mut ThreadScreen, _, cx| this.refresh(cx));
+        let (scope, telling) = scope(&workspace, cx);
+        let conversation = Conversation::new(
+            workspace.clone(),
+            ConversationOf {
+                head: keys::thread(&thread_id),
+                thread_id: Some(thread_id.clone()),
+                pick_starts: true,
+            },
+            &scope,
+            false,
+        );
         let mut screen = ThreadScreen {
             thread_id,
             live,
@@ -87,8 +105,10 @@ impl ThreadScreen {
             earlier: Earlier::default(),
             at_top: false,
             composer: Composer::default(),
+            conversation,
             focus: cx.focus_handle(),
             _observing: observing,
+            _telling: telling,
             _reading: None,
         };
         screen.refresh(cx);
@@ -107,8 +127,9 @@ impl ThreadScreen {
     /// Coming back, it reads the store as it is now.
     pub fn set_shown(&mut self, shown: bool, cx: &mut Context<ThreadScreen>) {
         self.shown = shown;
+        self.conversation.set_shown(shown);
         let wanted = if shown { vec![self.key()] } else { Vec::new() };
-        self.holds.set(wanted, cx);
+        self.holds.set(wanted);
         self.refresh(cx);
     }
 
@@ -250,22 +271,24 @@ impl ThreadScreen {
     }
 
     fn send(&mut self, cx: &mut Context<ThreadScreen>) {
-        let Some((press, body)) = self.composer.send(&self.thread_id, self.view.last_sequence)
-        else {
+        let body = self.composer.text().trim().to_owned();
+        if body.is_empty() {
             return;
-        };
-        let workspace = self.live.read(cx).workspace().clone();
-        // Shown in this frame, its own row at the end: the list follows it there.
-        let sent = workspace.press(press);
+        }
+        self.composer.clear();
+        // Shown in this frame, its own row at the end, and on its way until the thread's head is read again after it:
+        // the list follows it there.
+        let sent = self.conversation.send_now(&body, self.view.last_sequence);
         self.refresh(cx);
         self.list.scroll_to_end();
         cx.notify();
         cx.spawn(async move |this: WeakEntity<ThreadScreen>, cx| {
-            // Whatever went wrong, its words come back to the field, with why; the store takes back a message that
-            // never left, and shows one that may have gone as on its way until it arrives or its time is out.
-            if let Err(failed) = sent.await {
-                let why = failed.words();
+            // Whatever went wrong, its words come back to the field, with why, as the conversation says it; the store
+            // takes back a message that never left, and shows one that may have gone as on its way until it arrives.
+            if !sent.await {
                 let _ = this.update(cx, |this, cx| {
+                    let why = this.conversation.error().unwrap_or_default();
+                    this.conversation.dismiss_error();
                     this.composer.given_back(&body, &why);
                     this.refresh(cx);
                     cx.notify();
@@ -273,6 +296,11 @@ impl ThreadScreen {
             }
         })
         .detach();
+    }
+
+    /// The thread's conversation: its head, what is under way, and the person's presses in it.
+    pub fn conversation(&self) -> &Conversation<ThreadSnapshot> {
+        &self.conversation
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<ThreadScreen>) {

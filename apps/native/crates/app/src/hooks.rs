@@ -5,7 +5,7 @@
 //! the app's own commands besides:
 //!
 //! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes;
-//! - `open home`, `open project <id>`, `open thread <id>`: goes there as the window does, once it is connected, and is
+//! - `open home`, `open project <id>`, `open thread <id>`, `open settings <section>`: goes there as the window does, once it is connected, and is
 //!   answered once it shows;
 //! - `thread first`: scrolls the conversation on show back to its first item, each earlier page read on the way, or
 //!   fails after two minutes;
@@ -19,7 +19,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::time::Duration;
 
-use althar_window::navigation::Place;
+use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, ThreadScreen, WindowView};
 use gpui_kit::driver::Session;
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, px};
@@ -123,6 +123,12 @@ async fn run(
         ["open", "home"] => open(Place::home(), view, cx).await,
         ["open", "project", id] => open(Place::project(*id), view, cx).await,
         ["open", "thread", id] => open(Place::thread(*id), view, cx).await,
+        ["open", "settings", section] => {
+            let settings = At::Settings {
+                section: (*section).to_owned(),
+            };
+            open(Place::on(althar_client::HERE, settings), view, cx).await
+        }
         ["thread", "first"] => first(view, cx).await,
         ["thread", "through"] => through(view, window, 40.0, cx).await,
         ["thread", "through", step] => match step.parse() {
@@ -176,6 +182,7 @@ fn shows_itself(view: &WindowView, cx: &App) -> bool {
             Screen::Home(home) => home.read(cx).ready(),
             Screen::Board(board) => board.read(cx).ready(),
             Screen::Thread(thread) => thread.read(cx).ready(),
+            Screen::Settings(settings) => settings.read(cx).ready(),
         })
 }
 

@@ -56,7 +56,7 @@ pub struct ProjectSearch {
 }
 
 /// The rooms a project opens on (the kit's `Room`).
-const ROOMS: [&str; 6] = [
+pub(crate) const ROOMS: [&str; 6] = [
     "talk",
     "board",
     "both",
