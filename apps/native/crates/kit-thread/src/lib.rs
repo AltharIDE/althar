@@ -6,6 +6,11 @@
 
 pub mod artifact_drawing;
 pub mod artifact_picture;
+pub mod board_download;
+pub mod boards_controls;
+pub mod canvas_chip;
+pub mod canvas_line;
+pub mod canvas_panel;
 pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
