@@ -2,17 +2,16 @@
 //! words ([`ModelList`]); and text that names models by id, each drawn as its mark and name ([`WithModels`]).
 
 use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    App, ElementId, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
+    css::{El, Module, el},
     foundations::{Brand, BrandMark},
     primitives::{Tooltip, VisuallyHidden},
     text::inline::Inline,
-    theme::colour,
 };
 
 /// A model as the consumer knows it, resolved from whatever runtime offers it.
@@ -38,6 +37,8 @@ pub struct ModelInfo {
     pub efforts: Vec<SharedString>,
 }
 
+static STYLES: Module = Module::new("primitives/Model/Model.module.css");
+
 /// A model: its mark and its name, and how it is reached on hover.
 #[derive(IntoElement)]
 pub struct Model {
@@ -45,6 +46,8 @@ pub struct Model {
     model: ModelInfo,
     short: bool,
     strong: bool,
+    /// A class of the consumer's module, as `className` gives one.
+    class: Option<(&'static Module, &'static str)>,
     style: StyleRefinement,
 }
 
@@ -55,6 +58,7 @@ impl Model {
             model,
             short: false,
             strong: false,
+            class: None,
             style: StyleRefinement::default(),
         }
     }
@@ -70,6 +74,55 @@ impl Model {
         self.strong = strong;
         self
     }
+
+    /// A class of the consumer's module, which its selectors read as the web's `className` (`.name > span`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Model {
+        self.class = Some((module, class));
+        self
+    }
+
+    /// The model as an element of the consumer's tree, so its selectors reach it: `<span class="model …">`, in a
+    /// tooltip saying how it is reached where it says.
+    pub fn el(self) -> El {
+        let model = self.model;
+        let mut label = el(&STYLES, "model")
+            .tag("span")
+            .when(self.strong, |label| label.class(&STYLES, "strong"))
+            .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            label = label.class(module, class);
+        }
+        let label = label
+            .when_some(model.mark, |label, mark| {
+                label.child(El::new().tag("svg").styling(BrandMark::new(mark)))
+            })
+            .child(el(&STYLES, "name").tag("span").text(if self.short {
+                model.short.clone()
+            } else {
+                model.name.clone()
+            }))
+            .when_some(
+                model.route.clone().filter(|_| !self.short),
+                |label, route| label.child(el(&STYLES, "route").tag("span").text(route)),
+            )
+            .when_some(model.via.clone(), |label, via| {
+                label.element(VisuallyHidden::new(format!(", {via}")))
+            });
+        match model.via.clone() {
+            None => label,
+            Some(via) => {
+                let tip: SharedString = match self.short {
+                    true => format!("{}, {via}", model.name).into(),
+                    false => via,
+                };
+                El::new().style("display", "contents").element(Tooltip::new(
+                    self.id,
+                    label.into_any_element(),
+                    tip,
+                ))
+            }
+        }
+    }
 }
 
 impl Styled for Model {
@@ -79,56 +132,8 @@ impl Styled for Model {
 }
 
 impl RenderOnce for Model {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        let model = self.model;
-        // Baseline-aligned, so the name sits on the line of the text around it; the mark centres on the name.
-        let mut label = div()
-            .flex()
-            .items_baseline()
-            .gap(px(if self.strong { 6. } else { 5. }))
-            .text_size(px(11.5))
-            .text_color(colour(if self.strong { theme.t_1 } else { theme.t_2 }))
-            .whitespace_nowrap()
-            .when(self.strong, |label| {
-                label.font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            })
-            .when_some(model.mark, |label, mark| {
-                label.child(BrandMark::new(mark).self_center())
-            })
-            .child(
-                div()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .child(if self.short {
-                        model.short.clone()
-                    } else {
-                        model.name.clone()
-                    }),
-            )
-            .when_some(
-                model.route.clone().filter(|_| !self.short),
-                |label, route| {
-                    label.child(div().flex_none().text_color(colour(theme.t_3)).child(route))
-                },
-            )
-            .when_some(model.via.clone(), |label, via| {
-                label
-                    .relative()
-                    .child(VisuallyHidden::new(format!(", {via}")))
-            });
-        label.style().refine(&self.style);
-        match model.via.clone() {
-            None => label.into_any_element(),
-            Some(via) => {
-                let tip: SharedString = match self.short {
-                    true => format!("{}, {via}", model.name).into(),
-                    false => via,
-                };
-                Tooltip::new(self.id, label.into_any_element(), tip).into_any_element()
-            }
-        }
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.el()
     }
 }
 

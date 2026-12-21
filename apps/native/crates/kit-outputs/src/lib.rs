@@ -5,8 +5,22 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
-pub mod checks_wait;
+mod change_set;
+mod change_track;
+mod checks_wait;
 #[cfg(test)]
 mod harness;
+mod line_comments;
+pub(crate) mod merge_needs;
+mod no_outputs;
+mod ship_button;
+mod usage;
 
-pub use checks_wait::{CheckState, ChecksWait, ChecksWaitCheck, ChecksWaitProps};
+pub use change_set::*;
+pub use change_track::*;
+pub use checks_wait::*;
+pub use line_comments::*;
+pub use merge_needs::*;
+pub use no_outputs::*;
+pub use ship_button::*;
+pub use usage::*;

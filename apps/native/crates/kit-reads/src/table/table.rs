@@ -147,6 +147,12 @@ pub struct Table {
     rows: Vec<Vec<Cell>>,
     props: TableProps,
     text: TableText,
+    /// Its region's name where it has no caption, in place of the kit's: a panel's file name.
+    label: Option<SharedString>,
+    /// The least its head's and its rows' cells take, where a consumer's class sets them (`.preview .table th`).
+    least: Option<(f32, f32)>,
+    /// Its place in the Tab order (`tabIndex`): 0 unless a consumer takes it out.
+    tab_index: isize,
     style: StyleRefinement,
 }
 
@@ -158,8 +164,24 @@ impl Table {
             rows,
             props: TableProps::default(),
             text: words().kit.thread.table,
+            label: None,
+            least: None,
+            tab_index: 0,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// The height of its head's cells and of its rows', as a consumer's class gives them over the table's own: a
+    /// cell's height is set here as the least its row takes, which a class can't reach.
+    pub fn heights(mut self, head: f32, rows: f32) -> Table {
+        self.least = Some((head, rows));
+        self
+    }
+
+    /// Its place in the Tab order, as `tabIndex` gives it: -1 for a preview something else opens.
+    pub fn tab_index(mut self, index: isize) -> Table {
+        self.tab_index = index;
+        self
     }
 
     pub fn props(mut self, props: TableProps) -> Table {
@@ -194,6 +216,12 @@ impl Table {
 
     pub fn text(mut self, text: TableText) -> Table {
         self.text = text;
+        self
+    }
+
+    /// Its region's name where it has no caption (`text={{ label }}`).
+    pub fn label(mut self, label: impl Into<SharedString>) -> Table {
+        self.label = Some(label.into());
         self
     }
 }
@@ -256,6 +284,9 @@ impl RenderOnce for Table {
             rows,
             props,
             text,
+            label,
+            least: heights,
+            tab_index,
             style,
         } = self;
         let count = rows
@@ -337,6 +368,16 @@ impl RenderOnce for Table {
             el = el
                 .style("display", "flex")
                 .style("flex-direction", "column");
+            // A table cell's height is the least its row takes: what it holds may make the row taller (`.table td`'s
+            // 36px, the head's 34px; a flat table's none).
+            let least = match (props.flat, head) {
+                (true, _) => 0.,
+                (false, true) => heights.map_or(34., |(head, _)| head),
+                (false, false) => heights.map_or(36., |(_, rows)| rows),
+            };
+            el = el
+                .style("height", "auto")
+                .style("min-height", format!("{least}px"));
             el = el.style(
                 "justify-content",
                 if wraps { "flex-start" } else { "center" },
@@ -438,7 +479,11 @@ impl RenderOnce for Table {
                 })
                 .collect();
 
-        let label: SharedString = props.caption.clone().unwrap_or_else(|| text.label.into());
+        let label: SharedString = props
+            .caption
+            .clone()
+            .or(label)
+            .unwrap_or_else(|| text.label.into());
         let mut table = el(&STYLES, "table")
             .tag("table")
             .when(props.wrap, |table| table.class(&STYLES, "wraps"))
@@ -491,8 +536,13 @@ impl RenderOnce for Table {
                 .id(id.clone())
                 .role(Role::Region)
                 .aria_label(label)
-                .track_focus(&focus)
-                .tab_index(0)
+                .when(tab_index >= 0, |wrap| {
+                    wrap.track_focus(&focus).tab_index(tab_index)
+                })
+                // `tabIndex={-1}`: focusable, and no stop for Tab
+                .when(tab_index < 0, |wrap| {
+                    wrap.track_focus(&focus.clone().tab_stop(false))
+                })
                 .when(props.fill, |wrap| wrap.overflow_scroll())
                 .when(!props.fill, |wrap| wrap.overflow_x_scroll()))
             .observed()

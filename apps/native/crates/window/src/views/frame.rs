@@ -3,7 +3,7 @@
 //! every screen in it hidden ([`WindowView::set_parked`]), and drawn again as it is shown. Any OS window can draw any of
 //! them: a window is an entity, and so is each screen it keeps.
 
-use gpui_kit::{Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div};
+use gpui_kit::{AnyView, Context, Entity, IntoElement, ParentElement, Render, Styled, Window, div};
 
 use super::WindowView;
 
@@ -11,6 +11,8 @@ use super::WindowView;
 pub struct Frame {
     windows: Vec<(String, Entity<WindowView>)>,
     shown: usize,
+    /// What shows over the window shown, as a dialog of the app's does: Manage workspaces.
+    over: Option<AnyView>,
 }
 
 impl Frame {
@@ -19,6 +21,7 @@ impl Frame {
         Frame {
             windows: vec![(id.into(), first)],
             shown: 0,
+            over: None,
         }
     }
 
@@ -77,6 +80,17 @@ impl Frame {
         true
     }
 
+    /// Shows `view` over the window shown, in place of what showed there; none takes it away.
+    pub fn show_over(&mut self, view: Option<AnyView>, cx: &mut Context<Frame>) {
+        self.over = view;
+        cx.notify();
+    }
+
+    /// Whether something shows over the window.
+    pub fn is_over(&self) -> bool {
+        self.over.is_some()
+    }
+
     /// Lets go of a window it holds, but the one shown: what it keeps goes with it.
     pub fn close(&mut self, id: &str) -> Option<Entity<WindowView>> {
         let at = self.windows.iter().position(|(one, _)| one == id)?;
@@ -92,6 +106,9 @@ impl Frame {
 
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, _: &mut Context<Frame>) -> impl IntoElement {
-        div().size_full().child(self.shown().clone())
+        div()
+            .size_full()
+            .child(self.shown().clone())
+            .children(self.over.clone())
     }
 }

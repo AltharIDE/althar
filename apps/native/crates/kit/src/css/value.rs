@@ -237,6 +237,8 @@ pub struct Css {
     pub nowrap: Option<bool>,
     pub text_align: Option<TextAlign>,
     pub ellipsis: Option<bool>,
+    /// `box-decoration-break: clone`: an inline element's border, padding and corners on every line it takes.
+    pub decoration_clone: Option<bool>,
     pub line_clamp: Option<usize>,
     /// Whether its background's colour is one `color-mix()` made, a token's or one written so: not one of CSS's
     /// legacy colours (hex, `rgb()`), so a change to or from it is drawn in Oklab, as Chromium draws it (CSS Color
@@ -507,6 +509,7 @@ impl Css {
             "text-decoration-color" => self.decoration_colour = None,
             "text-decoration-thickness" => self.decoration_thickness = None,
             "text-overflow" => self.ellipsis = None,
+            "box-decoration-break" | "-webkit-box-decoration-break" => self.decoration_clone = None,
             "-webkit-line-clamp" | "line-clamp" => self.line_clamp = None,
             "vertical-align" => self.vertical_align = None,
             "transition" => (extra.transitions, extra.transition_duration) = (None, None),
@@ -1115,6 +1118,9 @@ impl Css {
                 })
             }
             "text-overflow" => self.ellipsis = Some(ident() == Some("ellipsis")),
+            "box-decoration-break" | "-webkit-box-decoration-break" => {
+                self.decoration_clone = Some(ident() == Some("clone"))
+            }
             "-webkit-line-clamp" | "line-clamp" => {
                 let Some(lines) = one().and_then(number) else {
                     return false;

@@ -88,12 +88,12 @@ fn lightbox(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     }
     if let Some(save) = props.handler("onSave") {
         lightbox = lightbox.on_save(Rc::new(move |image, _, _| {
-            save.call((image.name.to_string(),));
+            save.call((serde_json::json!({ "name": image.name.to_string() }),));
             Task::ready(PictureSaved::Saved)
         }));
     }
     if let Some(open) = props.handler("onOpen") {
-        // The picture itself, as the web's `onOpen(image)` is given it: a play reads its name.
+        // the image the handler is given, as far as a play reads it: its name
         lightbox = lightbox.on_open(move |image, _, _| {
             open.call((serde_json::json!({ "name": image.name.to_string() }),))
         });

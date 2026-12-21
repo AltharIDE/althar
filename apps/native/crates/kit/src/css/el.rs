@@ -1492,6 +1492,9 @@ impl Build {
         let own = inherited.under(&css);
         let css = own.underlining(css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
+        if css.decoration_clone == Some(true) {
+            span = span.decoration_cloned();
+        }
         if let Some(align) = css.vertical_align {
             span = span.vertical_align(align.of(own.font, own.line.px(own.font)));
         }
@@ -3754,17 +3757,17 @@ mod tests {
         crate::primitives::harness::keys("a", cx);
         frame(cx);
         assert_eq!(drawn(cx), (rest + 1, unlit));
-        // `.lights:focus-within .close::before`: red while the focus is among the lights.
-        // Its background eases there over `--fast`, as a pseudo-element's does.
-        let eased = std::time::Duration::from_millis(300);
+        // `.lights:focus-within .close::before`: red while the focus is among the lights, once its
+        // `transition: background var(--fast)` has run.
+        let fast = std::time::Duration::from_millis(200);
         focus(2, cx);
-        crate::primitives::harness::after(eased, cx);
+        crate::primitives::harness::after(fast, cx);
         let (rings, lit) = drawn(cx);
         assert_eq!(rings, rest);
         assert_ne!(lit, unlit);
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
-        crate::primitives::harness::after(eased, cx);
+        crate::primitives::harness::after(fast, cx);
         assert_eq!(drawn(cx), (rest, unlit));
     }
 

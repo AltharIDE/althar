@@ -1,4 +1,4 @@
-//! What the outputs area's tests draw in: a window of GPUI's test app with the kit's theme, showing what a test's closure
+//! What this area's tests draw in: a window of GPUI's test app with the kit's theme, showing what a test's closure
 //! makes, as the web kit's tests render a component into a page. Its parts' nodes are read as the gallery reads them
 //! (`althar_kit::observe`, which the dev-dependency builds with `test-support`).
 
