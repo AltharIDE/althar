@@ -3,8 +3,10 @@
 //! origin, and hit where it's drawn. The web's script motion (Web Animations of `translate`, `scale` and `opacity`)
 //! comes down to this: [`Transform`] is one frame of it.
 //!
-//! GPUI moves an element in prepaint (`with_element_offset`, as a scroller moves what it holds) and scales it at paint
-//! time (`with_paint_scale`, the vendored patch `scaled` uses); opacity is the part's own (`Styled::opacity`), as a
+//! GPUI moves an element in prepaint (`with_element_offset`, as a scroller moves what it holds) by whole device pixels,
+//! and by what is left of a pixel, and scales it, at paint time (`with_paint_scale`, the vendored patch `scaled`
+//! uses): what it paints is then drawn where the move puts it, antialiased, as Chromium draws a layer moved by a
+//! fraction of a pixel, where a box laid out there would be snapped to the pixel grid. Opacity is the part's own (`Styled::opacity`), as a
 //! `div`'s reaches all it holds. Scale is uniform: the kit's motion never scales a part's two axes apart, but for a
 //! copy of a part drawn smaller as a picture of the app (ListMotion's `scaleOf`), which isn't drawn natively.
 
@@ -81,6 +83,7 @@ pub fn moved<E: IntoElement + Styled>(child: E, transform: Transform) -> Moved {
     Moved {
         child,
         offset: point(px(transform.dx), px(transform.dy)),
+        share: point(0., 0.),
         scale: transform.scale,
         origin: point(0.5, 0.5),
     }
@@ -90,6 +93,8 @@ pub fn moved<E: IntoElement + Styled>(child: E, transform: Transform) -> Moved {
 pub struct Moved {
     child: AnyElement,
     offset: Point<Pixels>,
+    /// A further move by shares of its own width and height, as `translate: 50%` moves.
+    share: Point<f32>,
     scale: f32,
     origin: Point<f32>,
 }
@@ -100,9 +105,49 @@ impl Moved {
         Moved {
             child,
             offset,
+            share: point(0., 0.),
             scale,
             origin: point(0.5, 0.5),
         }
+    }
+
+    /// Moved further by shares of its own width and height, as a percentage in `translate` moves it: 0.5 is half.
+    pub fn by_share(mut self, share: Point<f32>) -> Self {
+        self.share = share;
+        self
+    }
+
+    /// How far it is moved, in bounds `bounds`: the whole device pixels, and what is left.
+    fn moved(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> (Point<Pixels>, Point<Pixels>) {
+        let offset = self.offset
+            + point(
+                bounds.size.width * self.share.x,
+                bounds.size.height * self.share.y,
+            );
+        let whole = offset.map(|at| px((f32::from(at) * scale_factor).trunc() / scale_factor));
+        (whole, offset - whole)
+    }
+
+    /// Paints `draw` moved by `rest`, a fraction of a pixel, and scaled about `origin`, at paint time.
+    fn painted<R>(
+        scale: f32,
+        rest: Point<Pixels>,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        draw: impl FnOnce(&mut Window) -> R,
+    ) -> R {
+        let scaled = |window: &mut Window| match scale {
+            1. => draw(window),
+            _ => window.with_paint_scale(scale, origin, draw),
+        };
+        if rest == point(px(0.), px(0.)) {
+            return scaled(window);
+        }
+        // GPUI's paint transform is a scale about a point: twice the size about the origin, then half about the
+        // move, is the move alone, `0 + (rest - rest / 2) × 2`, exactly.
+        window.with_paint_scale(2., point(px(0.), px(0.)), |window| {
+            window.with_paint_scale(0.5, rest, scaled)
+        })
     }
 
     /// Where the scale is about, as fractions of its width and height (CSS's `transform-origin` in percentages): its
@@ -112,10 +157,10 @@ impl Moved {
         self
     }
 
-    /// The scale's origin in the element space it is painted in: its laid-out box's, moved with it.
-    fn origin_in(&self, bounds: Bounds<Pixels>) -> Point<Pixels> {
+    /// The scale's origin in the element space it is painted in: its laid-out box's, moved with it by `whole`.
+    fn origin_in(&self, bounds: Bounds<Pixels>, whole: Point<Pixels>) -> Point<Pixels> {
         bounds.origin
-            + self.offset
+            + whole
             + point(
                 bounds.size.width * self.origin.x,
                 bounds.size.height * self.origin.y,
@@ -154,11 +199,13 @@ impl Element for Moved {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (offset, scale, origin) = (self.offset, self.scale, self.origin_in(bounds));
-        let child = &mut self.child;
-        window.with_element_offset(offset, |window| match scale {
-            1. => child.prepaint(window, cx),
-            _ => window.with_paint_scale(scale, origin, |window| child.prepaint(window, cx)),
+        let (whole, rest) = self.moved(bounds, window.scale_factor());
+        let origin = self.origin_in(bounds, whole);
+        let (scale, child) = (self.scale, &mut self.child);
+        window.with_element_offset(whole, |window| {
+            Moved::painted(scale, rest, origin, window, |window| {
+                child.prepaint(window, cx)
+            })
         });
     }
 
@@ -172,13 +219,12 @@ impl Element for Moved {
         window: &mut Window,
         cx: &mut App,
     ) {
-        match self.scale {
-            1. => self.child.paint(window, cx),
-            scale => {
-                let origin = self.origin_in(bounds);
-                window.with_paint_scale(scale, origin, |window| self.child.paint(window, cx));
-            }
-        }
+        let (whole, rest) = self.moved(bounds, window.scale_factor());
+        let origin = self.origin_in(bounds, whole);
+        let (scale, child) = (self.scale, &mut self.child);
+        Moved::painted(scale, rest, origin, window, |window| {
+            child.paint(window, cx)
+        });
     }
 }
 

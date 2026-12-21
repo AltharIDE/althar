@@ -5,10 +5,14 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Option } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { vi } from 'vite-plus/test'
+
+import * as gitCommands from '../../src/kit/git/git'
 
 import { Coordinator } from '../../src/coordinator/coordinator'
+import { SessionFailed } from '../../src/kit/errors/errors'
 import { Instance } from '../../src/store/instance/instance'
 import { Plans } from '../../src/workflow/plans/plans'
 import { Projects } from '../../src/workspace/projects/projects'
@@ -189,5 +193,103 @@ describe('an agent that says nothing of itself as it starts', () => {
       )
       assert.isNotEmpty(String(said[0]?.content.text))
     }).pipe(Effect.provide(runtime(':memory:', { bare: true }))),
+  )
+})
+
+/** Hold the brief's status read until Stop interrupts it, on every platform. */
+const holdBrief = Effect.gen(function* () {
+  const reached = yield* Deferred.make<void>()
+  const run = gitCommands.git
+  const spy = vi
+    .spyOn(gitCommands, 'git')
+    .mockImplementation((cwd, ...args) =>
+      args[0] === 'status' && args[1] === '--short'
+        ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)
+        : run(cwd, ...args),
+    )
+  yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()))
+  return Deferred.await(reached).pipe(Effect.timeout(Duration.seconds(10)))
+})
+
+const assertStopped = (exit: Exit.Exit<unknown, unknown>) => {
+  const failure = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined
+  assert.instanceOf(failure, SessionFailed)
+  assert.deepInclude(failure, { stopped: true, reason: 'Stopped before it started.' })
+}
+
+describe('a lead stopped as its brief is written', () => {
+  it.live('answers the stop at once, without waiting for the brief, and never takes the thread', () => {
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const {
+        task: { threadId },
+      } = yield* task('Hold its brief')
+      const reached = yield* holdBrief
+      const starting = yield* Effect.forkChild(sessions.start({ threadId, agentId: 'codex' }))
+      yield* reached
+      // Its agent started (said in the log as it is), and its brief is being written, which waits.
+      assert.deepEqual(
+        (yield* sessionsOn(threadId)).map((one) => one.state),
+        ['starting'],
+      )
+
+      const stopped = yield* sessions.stop(threadId).pipe(Effect.timeoutOption(Duration.seconds(5)))
+      assert.isTrue(Option.isSome(stopped), 'The stop waited for the brief.')
+      assertStopped(yield* Fiber.await(starting))
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+      assert.isEmpty(yield* prompts(threadId))
+      assert.deepEqual(
+        (yield* sessionsOn(threadId)).map((one) => one.state),
+        ['failed'],
+      )
+    }).pipe(Effect.scoped, Effect.provide(runtime()))
+  })
+
+  it.live('answers the stop of a switch to another lead at once, and the new lead gets no prompt', () => {
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const {
+        task: { threadId },
+      } = yield* task('Hold its takeover brief')
+      yield* sessions.start({ threadId, agentId: 'codex' })
+      yield* answered(threadId, 1)
+      // The lead it had is let go as its successor starts, which then writes its brief: held.
+      const reached = yield* holdBrief
+      const switching = yield* Effect.forkChild(sessions.switchAgent({ threadId, agentId: 'claude-code' }))
+      yield* reached
+      const [, successor] = yield* sessionsOn(threadId)
+      assert.strictEqual(successor?.state, 'starting')
+
+      const stopped = yield* sessions.stop(threadId).pipe(Effect.timeoutOption(Duration.seconds(5)))
+      assert.isTrue(Option.isSome(stopped), 'The stop waited for the takeover brief.')
+      assertStopped(yield* Fiber.await(switching))
+      // Nothing took the thread, and the only prompt is the first lead's.
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+      const sent = yield* prompts(threadId)
+      assert.lengthOf(sent, 1)
+      assert.notStrictEqual(sent[0]?.providerSessionId, successor?.id)
+      assert.strictEqual((yield* sessionsOn(threadId))[1]?.state, 'failed')
+    }).pipe(Effect.scoped, Effect.provide(runtime()))
+  })
+
+  it.live('stops the old lead while its handover brief is pending, without starting a replacement', () =>
+    Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const {
+        task: { threadId },
+      } = yield* task('Hold its handover brief')
+      yield* sessions.start({ threadId, agentId: 'codex' })
+      yield* answered(threadId, 1)
+      const reached = yield* holdBrief
+      yield* sessions.moved(threadId)
+      yield* sessions.send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId, body: 'Read this in the new folder.' })
+      yield* reached
+      const stopped = yield* sessions.stop(threadId).pipe(Effect.timeoutOption(Duration.seconds(5)))
+      assert.isTrue(Option.isSome(stopped), 'The stop waited for the handover brief.')
+      const rows = yield* until(sessionsOn(threadId), (all) => all[0]?.state === 'completed')
+      assert.lengthOf(rows, 1)
+      assert.lengthOf(yield* prompts(threadId), 1)
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+    }).pipe(Effect.scoped, Effect.provide(runtime())),
   )
 })
