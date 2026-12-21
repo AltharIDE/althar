@@ -110,10 +110,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 // A part that grows in the stage (`style={{ flex: 1 }}`) grows its box with it, and grows along the
                 // stage's row inside it.
                 let grows = grows(node.value());
+                // A kit component whose root is as wide as what holds it (`width: 100%`, its `placing`) is as wide
+                // as the stage, and so is its box.
+                let fills = fills(node.value());
                 div()
                     .flex()
                     .flex_col()
                     .min_w(px(0.))
+                    .when(fills, |item| item.w_full())
                     .when(grows, |item| item.flex_1().flex_row())
                     .child(node)
             }));
@@ -222,6 +226,18 @@ impl Element for Width {
     ) {
         self.inner.paint(window, cx);
     }
+}
+
+/// Whether a cell's part is a kit component whose root's CSS makes it as wide as its stage (`width: 100%`).
+fn fills(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    element.placing.as_deref().is_some_and(|placing| {
+        placing
+            .split(';')
+            .any(|declaration| declaration.trim() == "width: 100%")
+    })
 }
 
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.
