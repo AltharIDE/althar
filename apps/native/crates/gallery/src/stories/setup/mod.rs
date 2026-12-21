@@ -15,16 +15,19 @@ mod settings_nav;
 #[cfg(feature = "wip-b")]
 pub mod add_worker;
 pub mod charter;
+pub mod cloud;
 pub mod control_center;
 pub mod new_project_defaults;
 pub mod phones;
-pub mod project_pulse;
 pub mod project_notes;
+pub mod project_pulse;
 pub mod relay;
 pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
+#[cfg(feature = "wip-a")]
+pub mod runnables;
 pub mod setup_timeline;
 pub mod setup_walk;
 pub mod task_folder_place;
@@ -42,6 +45,7 @@ pub fn register(registry: &mut Registry) {
     relay::register(registry);
     project_notes::register(registry);
     control_center::register(registry);
+    cloud::register(registry);
     charter::register(registry);
     setup_timeline::register(registry);
     task_previews::register(registry);
@@ -56,6 +60,8 @@ pub fn register(registry: &mut Registry) {
     phones::register(registry);
     #[cfg(feature = "wip-b")]
     add_worker::register(registry);
+    #[cfg(feature = "wip-a")]
+    runnables::register(registry);
 }
 
 /// A `ReactNode` prop as a part takes one that is most often words: its words where it is only words (a string, a

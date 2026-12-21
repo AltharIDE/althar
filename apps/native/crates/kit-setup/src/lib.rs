@@ -5,6 +5,7 @@
 //! says how one is ported and shown to match.
 
 pub mod charter;
+pub mod cloud;
 #[cfg(feature = "wip-b")]
 pub mod computers;
 pub mod control_center;
@@ -13,14 +14,16 @@ mod harness;
 pub mod new_project_defaults;
 pub mod phones;
 mod preferences;
-pub mod project_pulse;
 pub mod project_notes;
+pub mod project_pulse;
 pub mod project_setup;
 pub mod relay;
 pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
+#[cfg(feature = "wip-a")]
+pub mod runnables;
 mod said;
 mod setting_parts;
 mod settings_layout;

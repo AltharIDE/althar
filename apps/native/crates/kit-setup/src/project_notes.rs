@@ -20,8 +20,8 @@ use althar_kit::{
 use althar_kit_reads::markdown::Markdown;
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
@@ -148,7 +148,11 @@ fn empty(
         )
         .child(
             el(&EMPTY, "words")
-                .child(el(&EMPTY, "title").styling(Heading::new(sub(id, "none-title"), level, title)))
+                .child(el(&EMPTY, "title").styling(Heading::new(
+                    sub(id, "none-title"),
+                    level,
+                    title,
+                )))
                 .child(el(&EMPTY, "line").tag("p").text(line)),
         )
         .into_any_element()
@@ -178,7 +182,8 @@ impl RenderOnce for ProjectNotes {
         let t = &words().kit.setup.project_notes;
         let id = self.id;
         let props = self.props;
-        let editing = window.use_keyed_state((id.clone(), "editing"), cx, |_, _| Editing::default());
+        let editing =
+            window.use_keyed_state((id.clone(), "editing"), cx, |_, _| Editing::default());
         let open = editing.read(cx).note.clone();
         let (on_edit, on_remove) = (self.on_edit, self.on_remove);
         let limit = props.limit;
@@ -234,7 +239,8 @@ impl RenderOnce for ProjectNotes {
                         (Some(on_edit), true) => {
                             let draft = editing.read(cx).draft.clone();
                             let kept = said(&draft);
-                            let left = limit.map(|limit| limit as i64 - kept.chars().count() as i64);
+                            let left =
+                                limit.map(|limit| limit as i64 - kept.chars().count() as i64);
                             let focus = Rc::new(Cell::new(false));
                             if !editing.read(cx).asked {
                                 editing.update(cx, |editing, _| editing.asked = true);
@@ -304,21 +310,26 @@ impl RenderOnce for ProjectNotes {
                                             .when_some(
                                                 left.filter(|left| *left <= NEAR),
                                                 |foot, left| {
-                                                    foot.child(el(&STYLES, "left").tag("span").text(
-                                                        t.left(left.max(0) as f64),
-                                                    ))
+                                                    foot.child(
+                                                        el(&STYLES, "left")
+                                                            .tag("span")
+                                                            .text(t.left(left.max(0) as f64)),
+                                                    )
                                                 },
                                             )
                                             .child(
                                                 el(&STYLES, "buttons")
                                                     .tag("span")
                                                     .element(
-                                                        Button::new(sub(&note_id, "cancel"), t.cancel)
-                                                            .size(ButtonSize::Small)
-                                                            .variant(ButtonVariant::Quiet)
-                                                            .on_click(move |_, window, cx| {
-                                                                cancel(window, cx)
-                                                            }),
+                                                        Button::new(
+                                                            sub(&note_id, "cancel"),
+                                                            t.cancel,
+                                                        )
+                                                        .size(ButtonSize::Small)
+                                                        .variant(ButtonVariant::Quiet)
+                                                        .on_click(move |_, window, cx| {
+                                                            cancel(window, cx)
+                                                        }),
                                                     )
                                                     .element(
                                                         Button::new(sub(&note_id, "save"), t.save)
@@ -347,17 +358,19 @@ impl RenderOnce for ProjectNotes {
                                         )
                                         .size(IconButtonSize::Small)
                                         .track_focus(&edits[index])
-                                        .on_click(move |_, window, cx| {
-                                            editing.update(cx, |editing, _| {
-                                                *editing = Editing {
-                                                    note: Some(of.clone()),
-                                                    draft: body.clone(),
-                                                    asked: false,
-                                                    refocus: None,
-                                                }
-                                            });
-                                            window.refresh();
-                                        }),
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                editing.update(cx, |editing, _| {
+                                                    *editing = Editing {
+                                                        note: Some(of.clone()),
+                                                        draft: body.clone(),
+                                                        asked: false,
+                                                        refocus: None,
+                                                    }
+                                                });
+                                                window.refresh();
+                                            },
+                                        ),
                                     )
                                 })
                                 .element({
@@ -370,19 +383,23 @@ impl RenderOnce for ProjectNotes {
                                     )
                                     .size(IconButtonSize::Small)
                                     .track_focus(&removes[index])
-                                    .on_click(move |_, window, cx| {
-                                        editing.update(cx, |editing, _| {
-                                            editing.refocus = Some(Refocus::Removed(index))
-                                        });
-                                        if let Some(on_remove) = &on_remove {
-                                            on_remove(&of, window, cx);
-                                        }
-                                        window.refresh();
-                                    })
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            editing.update(cx, |editing, _| {
+                                                editing.refocus = Some(Refocus::Removed(index))
+                                            });
+                                            if let Some(on_remove) = &on_remove {
+                                                on_remove(&of, window, cx);
+                                            }
+                                            window.refresh();
+                                        },
+                                    )
                                 });
                             row.child(
-                                el(&STYLES, "body")
-                                    .styling(Markdown::new(sub(&note_id, "body"), note.body.clone())),
+                                el(&STYLES, "body").styling(Markdown::new(
+                                    sub(&note_id, "body"),
+                                    note.body.clone(),
+                                )),
                             )
                             .child(
                                 el(&STYLES, "foot")
@@ -412,7 +429,10 @@ mod tests {
 
     #[test]
     fn a_note_is_kept_with_its_room_cut() {
-        assert_eq!(said("  Refunds   share\nthe budget. "), "Refunds share the budget.");
+        assert_eq!(
+            said("  Refunds   share\nthe budget. "),
+            "Refunds share the budget."
+        );
         assert_eq!(said("   "), "");
     }
 }
