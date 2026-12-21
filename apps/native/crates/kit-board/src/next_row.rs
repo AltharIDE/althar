@@ -31,6 +31,7 @@ const GLYPH: f32 = 11.;
 #[serde(rename_all = "camelCase")]
 pub struct NextRowProps {
     /// Its place in line, from 1.
+    #[serde(default)]
     pub place: u32,
     pub task: SharedString,
     /// What kind of work, in a word.

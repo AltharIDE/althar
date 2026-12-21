@@ -5,7 +5,6 @@
 
 pub mod accept_card;
 pub mod artifact_tile;
-#[cfg(feature = "wip-board")]
 pub mod board;
 pub mod board_card;
 pub mod call_card;
@@ -25,7 +24,6 @@ use crate::tree::Registry;
 pub fn register(registry: &mut Registry) {
     board_card::register(registry);
     chips::register(registry);
-    #[cfg(feature = "wip-board")]
     board::register(registry);
     #[cfg(feature = "wip-next")]
     next_line::register(registry);

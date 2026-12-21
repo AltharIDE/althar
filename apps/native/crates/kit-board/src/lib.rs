@@ -7,7 +7,6 @@
 
 mod accept_card;
 mod artifact_tile;
-#[cfg(feature = "wip-board")]
 mod board;
 mod board_card;
 mod call_card;
@@ -27,7 +26,6 @@ mod work_card;
 
 pub use accept_card::*;
 pub use artifact_tile::*;
-#[cfg(feature = "wip-board")]
 pub use board::*;
 pub use board_card::*;
 pub use call_card::*;
