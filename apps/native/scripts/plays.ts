@@ -906,7 +906,7 @@ const callFunction = (fn: Extract<V, { k: 'fn' }>, given: readonly V[], run: Run
     const body = fn.node.body
     if (!body) return unported('a function with no body')
     if (!ts.isBlock(body)) return evaluate(body, env, run, out)
-    const ended = statements(body.statements, env, run, out)
+    const ended = statements(body.statements, env, run, out, true)
     return ended ?? { k: 'static', v: undefined }
   } finally {
     run.depth -= 1
@@ -2102,11 +2102,98 @@ const presence = (node: TS.Expression, env: Env, run: Run, out: Step[]): Step | 
   return { assert: present ? 'present' : 'absent', target: value.t as Json }
 }
 
-/** The steps of a list of statements; what one returns, if it does. */
-const statements = (list: readonly TS.Statement[], env: Env, run: Run, out: Step[]): V | undefined => {
-  for (const statement of list) {
+/** What a play's `if` asks of the page: a check, or several that must all hold, or any of them. */
+type Cond = { readonly check: Step } | { readonly all: readonly Cond[] } | { readonly any: readonly Cond[] }
+
+const COMPARES = new Map<TS.SyntaxKind, readonly [is: string, not: boolean]>([
+  [ts.SyntaxKind.EqualsEqualsEqualsToken, ['==', false]],
+  [ts.SyntaxKind.EqualsEqualsToken, ['==', false]],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, ['==', true]],
+  [ts.SyntaxKind.ExclamationEqualsToken, ['==', true]],
+  [ts.SyntaxKind.LessThanToken, ['<', false]],
+  [ts.SyntaxKind.LessThanEqualsToken, ['<=', false]],
+  [ts.SyntaxKind.GreaterThanToken, ['>', false]],
+  [ts.SyntaxKind.GreaterThanEqualsToken, ['>=', false]],
+])
+
+/**
+ * A test of the page as checks: whether an element is there, a measure against another (`box.width === 0`), and those
+ * joined by `&&`, `||` and `!`. Undefined for a test the play can answer itself, or one no check says.
+ */
+const conditionOf = (node: TS.Expression, env: Env, run: Run, negated = false): Cond | undefined => {
+  const at = unwrap(node)
+  if (ts.isPrefixUnaryExpression(at) && at.operator === ts.SyntaxKind.ExclamationToken) {
+    const inner = unwrap(at.operand)
+    // `!element` is whether it is there, which presence reads whole.
+    if (ts.isBinaryExpression(inner) || ts.isPrefixUnaryExpression(inner)) return conditionOf(inner, env, run, !negated)
+  }
+  if (ts.isBinaryExpression(at)) {
+    const operator = at.operatorToken.kind
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
+      const left = conditionOf(at.left, env, run, negated)
+      const right = conditionOf(at.right, env, run, negated)
+      if (!left || !right) return undefined
+      return (operator === ts.SyntaxKind.AmpersandAmpersandToken) !== negated ? { all: [left, right] } : { any: [left, right] }
+    }
+  }
+  const present = presence(at, env, run, [])
+  if (present) return { check: negated ? { ...present, assert: present.assert === 'present' ? 'absent' : 'present' } : present }
+  const compares = ts.isBinaryExpression(at) ? COMPARES.get(at.operatorToken.kind) : undefined
+  if (!ts.isBinaryExpression(at) || !compares) return undefined
+  const scratch: Step[] = []
+  let sides: (Json | undefined)[]
+  try {
+    const [left, right] = [evaluate(at.left, env, run, scratch), evaluate(at.right, env, run, scratch)]
+    if (left.k === 'static' && right.k === 'static') return undefined
+    sides = [measureOf(left), measureOf(right)]
+  } catch (error) {
+    if (error instanceof Unported) return undefined
+    throw error
+  }
+  const [left, right] = sides
+  if (scratch.length > 0 || left === undefined || right === undefined) return undefined
+  const [is, not] = compares
+  return { check: { assert: 'measure', left, is, right, ...(not !== negated ? { not: true } : {}) } }
+}
+
+/** A test's checks as choices, one inside another, in the order the play asks them: `steps` where it holds, else `otherwise`. */
+const choose = (cond: Cond, steps: Step[], otherwise: Step[]): Step[] => {
+  if ('check' in cond) return [{ if: cond.check, steps, ...(otherwise.length > 0 ? { else: otherwise } : {}) }]
+  const [first, ...rest] = 'all' in cond ? cond.all : cond.any
+  if (!first) return 'all' in cond ? steps : otherwise
+  if (rest.length === 0) return choose(first, steps, otherwise)
+  return 'all' in cond
+    ? choose(first, choose({ all: rest }, steps, otherwise), otherwise)
+    : choose(first, steps, choose({ any: rest }, steps, otherwise))
+}
+
+const nothing = (value: V | undefined) => value === undefined || (value.k === 'static' && value.v === undefined)
+
+/**
+ * The steps of a list of statements; what one returns, if it does. `whole` says the list is a function's own, so a
+ * `return` on what the page shows leaves the rest of the list as what runs when it doesn't return.
+ */
+const statements = (list: readonly TS.Statement[], env: Env, run: Run, out: Step[], whole = false): V | undefined => {
+  for (const [index, statement] of list.entries()) {
     const before = out.length
     try {
+      // A choice on what the page shows beyond whether an element is there, or one that returns: by its checks.
+      const cond = ts.isIfStatement(statement) && !statement.elseStatement ? conditionOf(statement.expression, env, run) : undefined
+      if (cond && ts.isIfStatement(statement)) {
+        const steps: Step[] = []
+        const ended = statements([statement.thenStatement], new Env(env), run, steps)
+        if (ended && whole && nothing(ended)) {
+          const otherwise: Step[] = []
+          const after = statements(list.slice(index + 1), env, run, otherwise, true)
+          if (!nothing(after)) unported('a return on what the page shows')
+          out.push(...choose(cond, steps, otherwise))
+          return undefined
+        }
+        if (!ended && !('check' in cond)) {
+          out.push(...choose(cond, steps, []))
+          continue
+        }
+      }
       const ended = statementSteps(statement, env, run, out)
       if (ended) return ended
     } catch (error) {
@@ -2304,7 +2391,7 @@ const playSteps = (fn: Fn, run: Run, context: V = { k: 'context', story: run.sto
     if (parameter) bind(parameter.name, context, env, run, out)
     const body = fn.node.body
     if (!body) return [{ unported: 'the play', why: 'a play with no body' }]
-    if (ts.isBlock(body)) statements(body.statements, env, run, out)
+    if (ts.isBlock(body)) statements(body.statements, env, run, out, true)
     else statements([ts.factory.createExpressionStatement(body)], env, run, out)
   } catch (error) {
     if (!(error instanceof Unported)) throw error

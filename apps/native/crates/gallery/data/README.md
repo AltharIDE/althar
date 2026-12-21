@@ -280,7 +280,7 @@ those elements by the tags that have the role.
 | `{ "called": "onSend", … }` | A check of a story's mock handler (below). |
 | `{ "waitFor": [steps], "timeout"?: ms }` | Testing Library's `waitFor`: the steps again every 50 ms until they all hold, for up to 1000 ms or `timeout`. |
 | `{ "step": "label", "steps": [steps] }` | Storybook's `step()`: its steps, under a label. |
-| `{ "if": check, "steps": [steps], "else"?: [steps] }` | The play branched on what the page shows: `if` is an `assert` step (`present`, `absent`), and the steps that follow are those its answer chose. |
+| `{ "if": check, "steps": [steps], "else"?: [steps] }` | The play branched on what the page shows: `if` is an `assert` step (`present`, `absent`, a `measure`), and the steps that follow are those its answer chose. A test of several (`a == null \|\| box.width === 0`) is one `if` inside another, in the order the play asks them; where the play returns on it, `else` is the rest of the play. |
 | `{ "each": Target, "as": "card", "steps": [steps] }` | A loop over what a query finds: the steps for each element in turn, kept as `as`. |
 | `{ "measure": Measure, "as": "width" }` | A number kept, as the play's `const` keeps it (below); `{ "measure": { "rect": Target }, "as": "from" }` keeps a whole box. |
 | `{ "known": "<expect(…)>", "holds": true }` | A check the play makes of values it has without the page (a fixture's length); `holds` says whether it does. |
