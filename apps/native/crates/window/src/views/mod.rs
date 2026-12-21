@@ -50,6 +50,8 @@ pub enum Going {
     FocusLeft(Place),
     /// A workspace's Home lets go of the chat it had open.
     LeaveHomeChat(String),
+    /// A project's tab closes.
+    CloseTab(Place),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.
