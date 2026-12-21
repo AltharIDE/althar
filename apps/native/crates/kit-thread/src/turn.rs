@@ -236,3 +236,73 @@ pub fn prose(dim: bool) -> El {
 pub fn prose_class() -> (&'static Module, &'static str) {
     (&STYLES, "prose")
 }
+
+#[cfg(test)]
+mod window_tests {
+    use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use super::{Turn, prose};
+    use crate::flow_test::{Count, app, named, names, open, opus, press, says};
+
+    #[test]
+    fn a_turn_is_an_article_named_by_who_speaks() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(600.))
+                .child(
+                    Turn::model("turn", opus())
+                        .at("2h ago")
+                        .part(prose(false).text("Tests and lint pass.")),
+                )
+                .into_any_element()
+        });
+        assert!(named(Role::Article, "Claude Opus 5", cx).is_some());
+        assert!(says("2h ago", cx));
+        assert!(says("Tests and lint pass.", cx));
+        // With nothing to copy or quote, it has no actions.
+        assert!(names(Role::Button, cx).is_empty());
+    }
+
+    #[test]
+    fn a_bare_turn_has_no_name_line() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(600.))
+                .child(
+                    Turn::voice("turn", "Coordinator")
+                        .bare(true)
+                        .at("2h ago")
+                        .part(prose(false).text("It starts when the count runs out.")),
+                )
+                .into_any_element()
+        });
+        assert!(named(Role::Article, "Coordinator", cx).is_some());
+        assert!(!says("2h ago", cx));
+    }
+
+    #[test]
+    fn quote_tells_the_host() {
+        let mut app = app();
+        let quoted = Count::default();
+        let cx = open(&mut app, {
+            let quoted = quoted.clone();
+            move |_, _| {
+                let quoted = quoted.clone();
+                div()
+                    .w(px(600.))
+                    .child(
+                        Turn::model("turn", opus())
+                            .copy("Done.")
+                            .on_quote(move |_, _| quoted.bump())
+                            .part(prose(false).text("Done.")),
+                    )
+                    .into_any_element()
+            }
+        });
+        assert_eq!(names(Role::Button, cx), ["Copy", "Quote"]);
+        press(Role::Button, "Quote", cx);
+        assert_eq!(quoted.get(), 1);
+    }
+}

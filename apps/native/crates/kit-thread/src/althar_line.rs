@@ -127,3 +127,66 @@ impl IntoEl for AltharLine {
             .fold(with, |with, under| with.element(under))
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::{AltharLine, Tone};
+    use crate::{
+        flow_test::{app, named, names, open, press, says},
+        part::IntoEl as _,
+    };
+
+    const RAW: &str = "{\n  \"status\": 200,\n  \"merged\": true\n}";
+
+    #[test]
+    fn it_says_it_by_name_as_a_problem_where_something_failed() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            AltharLine::new("line", |words| words.text("A conflict."))
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(says("Althar", cx));
+        assert!(names(Role::Alert, cx).is_empty());
+
+        let mut app = self::app();
+        let cx = open(&mut app, |window, cx| {
+            AltharLine::new("line", |words| words.text("It couldn’t."))
+                .tone(Tone::Warning)
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert_eq!(names(Role::Alert, cx).len(), 1);
+        assert!(says("It couldn’t.", cx));
+    }
+
+    #[test]
+    fn it_says_its_line_with_the_raw_answer_folded_until_details_is_opened() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            AltharLine::new("line", |words| words.text("Asked ana to review #698"))
+                .details(RAW)
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(says("Asked ana to review #698", cx));
+        assert!(named(Role::Button, "Details", cx).is_some());
+        // Not drawn at all until first opened: a long thread of notes costs nothing.
+        assert!(!says("\"status\": 200", cx));
+        press(Role::Button, "Details", cx);
+        assert!(says("\"status\": 200", cx));
+    }
+
+    #[test]
+    fn it_has_no_details_where_it_has_no_answer() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            AltharLine::new("line", |words| words.text("Merged #662"))
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(named(Role::Button, "Details", cx).is_none());
+    }
+}

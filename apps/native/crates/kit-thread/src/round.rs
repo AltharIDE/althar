@@ -141,3 +141,63 @@ impl IntoEl for Round {
         round
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::Round;
+    use crate::{
+        flow_test::{app, named, names, open, opus, says},
+        part::Held,
+        turn::prose,
+    };
+
+    #[test]
+    fn it_names_who_answers_once_with_what_it_is_there_as_and_when() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Round::new("round", opus())
+                .part("Review")
+                .at("3m ago")
+                .held([Held::El(prose(false).text("Looks good to me."))])
+                .into_any_element()
+        });
+        assert!(named(Role::Article, "Claude Opus 5", cx).is_some());
+        assert!(says("Review", cx));
+        assert!(says("3m ago", cx));
+    }
+
+    #[test]
+    fn it_copies_what_it_said_where_it_is_given_something_to_copy() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Round::new("round", opus())
+                .copy("Done: it retries once.")
+                .held([Held::El(prose(false).text("Done: it retries once."))])
+                .into_any_element()
+        });
+        assert!(named(Role::Button, "Copy", cx).is_some());
+
+        let mut app = self::app();
+        let cx = open(&mut app, |_, _| {
+            Round::new("round", opus())
+                .copy("")
+                .held([Held::El(prose(false).text("Nothing."))])
+                .into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+    }
+
+    #[test]
+    fn it_leaves_out_what_it_isnt_told() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Round::new("round", opus())
+                .at("")
+                .held([Held::El(prose(false).text("Said."))])
+                .into_any_element()
+        });
+        assert!(!says("Review", cx));
+    }
+}

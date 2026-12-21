@@ -396,3 +396,56 @@ macro_rules! render_once {
 }
 
 render_once!(SystemLineDetail, SystemLineRows, SystemLineRow);
+
+#[cfg(test)]
+mod window_tests {
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::{SystemLine, SystemLineRow, SystemLineRows};
+    use crate::{
+        flow_test::{app, named, names, open, press, says},
+        part::{Held, IntoEl as _},
+    };
+
+    #[test]
+    fn it_opens_to_a_row_for_each_thing_each_drawn_only_once_opened() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            let rows = SystemLineRows::new(
+                "rows",
+                [
+                    SystemLineRow::new("queued", "Queued #1")
+                        .children(|body| body.text("It merges once its checks pass.")),
+                    SystemLineRow::new("reconnected", "Reconnected"),
+                ],
+            );
+            SystemLine::new("line", "Queued #1, reconnected")
+                .held([Held::part(rows, window, cx)])
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(named(Role::Button, "Queued #1, reconnected", cx).is_some());
+        assert!(names(Role::ListItem, cx).is_empty());
+        press(Role::Button, "Queued #1, reconnected", cx);
+        assert_eq!(names(Role::ListItem, cx).len(), 2);
+        assert!(!says("It merges once its checks pass.", cx));
+        press(Role::Button, "Queued #1", cx);
+        assert!(says("It merges once its checks pass.", cx));
+        // A row that says all there is isn't a button.
+        assert!(named(Role::Button, "Reconnected", cx).is_none());
+    }
+
+    #[test]
+    fn it_is_plain_words_where_there_is_nothing_to_open_with_what_goes_on_now_after_them() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            SystemLine::new("line", "Lost the connection")
+                .now(Some("Waiting for the connection"))
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+        assert!(says("Lost the connection", cx));
+        assert!(says("Waiting for the connection", cx));
+    }
+}

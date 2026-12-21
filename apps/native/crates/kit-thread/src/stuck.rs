@@ -633,3 +633,67 @@ mod tests {
         assert_eq!(variant(StuckWay::Abandon, first, false), ButtonVariant::Quiet);
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use super::{Stuck, StuckAttempt};
+    use crate::flow_test::{Count, app, named, names, open, press, says};
+
+    fn tried() -> Vec<StuckAttempt> {
+        vec![StuckAttempt {
+            id: "again".into(),
+            what: "Ran it again".into(),
+            result: "failed the same way".into(),
+        }]
+    }
+
+    #[test]
+    fn it_says_what_stopped_and_what_was_tried_and_offers_the_ways_out_it_is_given() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(700.))
+                .child(
+                    Stuck::new("stuck", "Verify", "A reused key returns 200, not 409.")
+                        .tried(tried())
+                        .on_again(|_, _| {})
+                        .on_abandon(|_, _| {}),
+                )
+                .into_any_element()
+        });
+        assert!(says("A reused key returns 200, not 409.", cx));
+        assert!(named(Role::Heading, "WHAT IT TRIED", cx).is_some());
+        assert_eq!(names(Role::ListItem, cx).len(), 1);
+        assert_eq!(names(Role::Button, cx), ["Try again", "Abandon this step"]);
+    }
+
+    #[test]
+    fn answered_it_folds_to_a_line_and_undo_brings_the_card_back() {
+        let mut app = app();
+        let (again, undone) = (Count::default(), Count::default());
+        let cx = open(&mut app, {
+            let (again, undone) = (again.clone(), undone.clone());
+            move |_, _| {
+                let (again, undone) = (again.clone(), undone.clone());
+                div()
+                    .w(px(700.))
+                    .child(
+                        Stuck::new("stuck", "Verify", "It failed.")
+                            .tried(tried())
+                            .on_again(move |_, _| again.bump())
+                            .on_undo(move |_, _, _| undone.bump()),
+                    )
+                    .into_any_element()
+            }
+        });
+        press(Role::Button, "Try again", cx);
+        assert_eq!(again.get(), 1);
+        assert!(says("Trying again", cx));
+        assert!(named(Role::Heading, "WHAT IT TRIED", cx).is_none());
+        press(Role::Button, "Undo", cx);
+        assert_eq!(undone.get(), 1);
+        assert!(named(Role::Heading, "WHAT IT TRIED", cx).is_some());
+    }
+}

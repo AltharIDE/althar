@@ -615,3 +615,103 @@ mod tests {
         assert_eq!(one_line("pnpm test\n\n   \n"), "pnpm test");
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use althar_kit::foundations::vocabulary::{ToolKind, ToolState};
+    use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use super::{Tool, ToolGroup};
+    use crate::{
+        flow_test::{Count, app, named, names, open, press, says},
+        part::{Held, IntoEl as _},
+        turn::prose,
+    };
+
+    #[test]
+    fn a_call_with_no_output_is_a_row_that_doesnt_open() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            div()
+                .w(px(600.))
+                .child(
+                    Tool::new("tool", ToolKind::Read, "Read", "src/charges/limit.ts")
+                        .meta("42 lines")
+                        .into_el(window, cx),
+                )
+                .into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+        assert!(says("src/charges/limit.ts", cx));
+        assert!(says("42 lines", cx));
+    }
+
+    #[test]
+    fn a_command_opens_to_what_it_printed_and_is_named_by_its_row() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            div()
+                .w(px(600.))
+                .child(
+                    Tool::new("tool", ToolKind::Run, "Ran", "pnpm lint\n  --fix")
+                        .state(ToolState::Failed)
+                        .exit(1.)
+                        .took("4s")
+                        .output(prose(false).text("2 problems"))
+                        .into_el(window, cx),
+                )
+                .into_any_element()
+        });
+        // Shut, it shows the command's first line and says there is more.
+        assert!(named(Role::Button, "Ran pnpm lint … exit 1 4s", cx).is_some());
+        assert!(!says("2 problems", cx));
+        press(Role::Button, "Ran pnpm lint … exit 1 4s", cx);
+        assert!(says("2 problems", cx));
+        // Opened, the command shows whole.
+        assert!(says("--fix", cx));
+    }
+
+    #[test]
+    fn a_target_that_opens_is_a_link_of_its_own() {
+        let mut app = app();
+        let opened = Count::default();
+        let cx = open(&mut app, {
+            let opened = opened.clone();
+            move |window, cx| {
+                let opened = opened.clone();
+                div()
+                    .w(px(600.))
+                    .child(
+                        Tool::new("tool", ToolKind::Edit, "Edited", "src/refunds/router.ts")
+                            .on_open_target(move |_, _| opened.bump())
+                            .into_el(window, cx),
+                    )
+                    .into_any_element()
+            }
+        });
+        press(Role::Button, "Open src/refunds/router.ts", cx);
+        assert_eq!(opened.get(), 1);
+    }
+
+    #[test]
+    fn a_group_opens_to_its_calls() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            div()
+                .w(px(600.))
+                .child(
+                    ToolGroup::new("group", "Explored 2 files")
+                        .took("22s")
+                        .held([Held::part(
+                            Tool::new("a", ToolKind::Read, "Read", "src/a.ts"),
+                            window,
+                            cx,
+                        )]),
+                )
+                .into_any_element()
+        });
+        assert!(!says("src/a.ts", cx));
+        press(Role::Button, "Explored 2 files 22s", cx);
+        assert!(says("src/a.ts", cx));
+    }
+}

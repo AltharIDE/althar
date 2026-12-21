@@ -227,3 +227,64 @@ mod tests {
         assert!(is_cut(Some(px(40.)), Some(px(0.))));
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    use althar_kit::css::El;
+    use gpui_kit::{AnyElement, IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use super::Relayed;
+
+    /// In a column as wide as a thread's, which the bubble's share is of.
+    trait InColumn {
+        fn in_column(self) -> AnyElement;
+    }
+
+    impl InColumn for El {
+        fn in_column(self) -> AnyElement {
+            div().w(px(700.)).child(self).into_any_element()
+        }
+    }
+    use crate::{
+        flow_test::{app, open, says},
+        part::IntoEl as _,
+    };
+
+    #[test]
+    fn it_says_what_was_passed_on_under_who_it_is_from() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            Relayed::new("relayed", "they want it live")
+                .title(Some("one more round"))
+                .into_el(window, cx)
+                .in_column()
+        });
+        assert!(says("From the coordinator", cx));
+        assert!(says("ne more round", cx));
+        assert!(says("they want it live", cx));
+    }
+
+    #[test]
+    fn it_stands_without_a_title() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            Relayed::new("relayed", "Only the words.")
+                .title(None::<&str>)
+                .into_el(window, cx)
+                .in_column()
+        });
+        assert!(says("Only the words.", cx));
+    }
+
+    #[test]
+    fn it_offers_no_show_all_where_the_words_fit_in_their_three_lines() {
+        let mut app = app();
+        let cx = open(&mut app, |window, cx| {
+            Relayed::new("relayed", "They’d like the bar hidden by default.")
+                .title(None::<&str>)
+                .into_el(window, cx)
+                .in_column()
+        });
+        assert!(crate::flow_test::named(Role::Button, "Show all", cx).is_none());
+    }
+}

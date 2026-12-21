@@ -25,28 +25,24 @@ pub mod layout;
 use std::{collections::HashMap, rc::Rc};
 
 use althar_kit::{
+    ActiveTheme as _,
     aria::{Aria, AriaExt as _, HasPopup},
     control::{Pointer, focus_handle},
     css::{El, Module, el},
     forced::{self, Kind},
-    foundations::{
-        Logo, picture,
-        picture::Picture,
-        vocabulary::GraphNodeState,
-    },
+    foundations::{Logo, picture, picture::Picture, vocabulary::GraphNodeState},
     observe::Observe as _,
     primitives::{
-        Align, Button, ButtonSize, ButtonVariant, HoverCard, ModelInfo, Model, OpenWith,
-        Placement, Popover, Pressable, Tooltip,
+        Align, Button, ButtonSize, ButtonVariant, HoverCard, Model, ModelInfo, OpenWith, Placement,
+        Popover, Pressable, Tooltip,
     },
     theme::colour,
-    ActiveTheme as _,
 };
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, px,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, px,
 };
 use serde::Deserialize;
 
@@ -77,23 +73,13 @@ pub enum StepGraphWho {
     Althar { name: SharedString },
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StepGraphLane {
     pub id: SharedString,
     pub who: StepGraphWho,
     /// The task's lead works in it.
     pub lead: bool,
-}
-
-impl Default for StepGraphLane {
-    fn default() -> StepGraphLane {
-        StepGraphLane {
-            id: SharedString::default(),
-            who: StepGraphWho::default(),
-            lead: false,
-        }
-    }
 }
 
 impl Default for StepGraphWho {
@@ -152,6 +138,7 @@ impl Default for StepGraphStep {
 /// A step's report, in the popover its card opens.
 pub type Detail = Rc<dyn Fn(&str, &mut Window, &mut App) -> AnyElement>;
 type OnOpenChange = Rc<dyn Fn(Option<SharedString>, &mut Window, &mut App)>;
+type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnRound = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 /// A task's steps as a graph.
@@ -345,9 +332,17 @@ impl IntoEl for StepGraph {
         let top = |y: f64| view.map_or(0., |view| view.y + y * view.k);
         let lane_of = |id: &str| self.lanes.iter().find(|lane| lane.id == id);
 
-        let mut section = el(&STYLES, if dragging { "canvas dragging" } else { "canvas" })
-            .tag("section")
-            .pointer(pointer);
+        let mut section = el(
+            &STYLES,
+            if dragging {
+                "canvas dragging"
+            } else {
+                "canvas"
+            },
+        )
+        .tag("section")
+        .style("width", "100%")
+        .pointer(pointer);
         if let Some(view) = view {
             section = section
                 .style("--dots", px_of(DOTS * view.k))
@@ -374,7 +369,7 @@ impl IntoEl for StepGraph {
 
             // The world: the lines, and the cards.
             let theme = cx.theme().tokens;
-            let svg = edges_svg(&layout, &theme);
+            let svg = edges_svg(&layout, theme);
             let mut cards = el(&STYLES, "cards")
                 .tag("ol")
                 .on(div().id((id.clone(), "cards")).role(Role::List))
@@ -421,7 +416,10 @@ impl IntoEl for StepGraph {
                         let content = detail(&step.id, window, cx);
                         let trigger_card = card;
                         let popover = Popover::new(
-                            (id.clone(), SharedString::from(format!("popover-{}", step.id))),
+                            (
+                                id.clone(),
+                                SharedString::from(format!("popover-{}", step.id)),
+                            ),
                             OpenWith(Box::new(move |opening| {
                                 (
                                     crate::part::lazy(move |window, cx| {
@@ -492,15 +490,15 @@ impl IntoEl for StepGraph {
             let spans: Vec<MarkerSpan> = self
                 .rounds
                 .iter()
-                .map(|round| {
-                    match layout.rounds.iter().find(|placed| placed.id == round.id) {
+                .map(
+                    |round| match layout.rounds.iter().find(|placed| placed.id == round.id) {
                         None => MarkerSpan { from: 0., w: 0. },
                         Some(span) => MarkerSpan {
                             from: at(span.x) - GUTTER,
                             w: span.w * view.k,
                         },
-                    }
-                })
+                    },
+                )
                 .collect();
             let slots = marker_slots(&spans, &sizes);
             let mut strip = el(&STYLES, "strip")
@@ -518,7 +516,11 @@ impl IntoEl for StepGraph {
                     continue;
                 };
                 let marker = Marker {
-                    id: (id.clone(), SharedString::from(format!("marker-{}", round.id))).into(),
+                    id: (
+                        id.clone(),
+                        SharedString::from(format!("marker-{}", round.id)),
+                    )
+                        .into(),
                     round: round.clone(),
                     on_round: self.on_round.clone(),
                     to_said: t.to_said,
@@ -535,7 +537,10 @@ impl IntoEl for StepGraph {
                     )
                     .tag("li")
                     .on(div()
-                        .id((id.clone(), SharedString::from(format!("marker-at-{}", round.id))))
+                        .id((
+                            id.clone(),
+                            SharedString::from(format!("marker-at-{}", round.id)),
+                        ))
                         .role(Role::ListItem))
                     .observed()
                     .style("left", px_of(slot.left))
@@ -645,7 +650,7 @@ impl IntoEl for StepGraph {
                     cx.stop_propagation();
                 }
             })
-            .on_scroll_wheel({
+            .on_scroll({
                 let env = host_env.clone();
                 move |event, window, cx| {
                     // The wheel pans; with a pinch or ctrl it zooms about the pointer.
@@ -719,7 +724,8 @@ impl IntoEl for StepGraph {
             });
         let section = section.on(host).observed();
 
-        el(&STYLES, "graph").child(section)
+        // A flex container fills its block; given outright, as the engine does not read it in a box sized by its content.
+        el(&STYLES, "graph").style("width", "100%").child(section)
     }
 }
 
@@ -778,7 +784,11 @@ fn measure_canvas(kept: Entity<Kept>, key: String, after: bool) -> impl IntoElem
         move |bounds, window, cx| {
             let width = f64::from(f32::from(bounds.size.width));
             let now = kept.read(cx).ghosts.get(&key).copied().unwrap_or((0., 0.));
-            let next = if after { (now.0, width) } else { (width, now.1) };
+            let next = if after {
+                (now.0, width)
+            } else {
+                (width, now.1)
+            };
             if now != next {
                 kept.update(cx, |kept, _| {
                     kept.ghosts.insert(key.clone(), next);
@@ -894,18 +904,21 @@ struct Card {
 }
 
 impl Card {
-    fn draw(&self, opening: Option<althar_kit::primitives::Opening>, window: &mut Window, cx: &mut App) -> El {
+    fn draw(
+        &self,
+        opening: Option<althar_kit::primitives::Opening>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> El {
         let step = &self.step;
         let mut classes = state_class(step.state).to_string();
         if self.opened {
             classes.push_str(" opened");
         }
         let classes: &'static str = Box::leak(classes.into_boxed_str());
-        let mut top = el(&STYLES, "top").tag("span").child(
-            el(&STYLES, "n")
-                .tag("span")
-                .text(format!("{:02}", self.n)),
-        );
+        let mut top = el(&STYLES, "top")
+            .tag("span")
+            .child(el(&STYLES, "n").tag("span").text(format!("{:02}", self.n)));
         if let Some(mark) = graph_mark(step.state) {
             top = top.child(mark.class(&STYLES, "mark"));
         }
@@ -925,11 +938,7 @@ impl Card {
         let body = |card: El| {
             // `.top` is `order: -1`, which the engine doesn't read: it comes first in the tree.
             card.child(top)
-                .child(
-                    el(&STYLES, "label")
-                        .tag("span")
-                        .text(step.label.clone()),
-                )
+                .child(el(&STYLES, "label").tag("span").text(step.label.clone()))
                 .child(foot)
         };
         if !self.interactive {
@@ -949,7 +958,8 @@ impl Card {
         parts.push(who_name.to_string());
         parts.extend(step.outcome.iter().map(|c| c.to_string()));
         let name: SharedString = parts.join(" ").into();
-        let mut pressable = Pressable::new(self.id.clone(), name, forced::take(Kind::new("button")));
+        let mut pressable =
+            Pressable::new(self.id.clone(), name, forced::take(Kind::new("button")));
         if let Some(opening) = opening {
             // Tabbed to, a card is brought into view: the person's move, which the canvas then keeps.
             let now = opening.focus.is_focused(window);
@@ -974,8 +984,7 @@ impl Card {
         }
         let (root, pointer) = pressable.build(window, cx);
         // A press on a card is no drag of the canvas.
-        let root = root
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let root = root.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         body(
             el(&STYLES, classes)
                 .tag("button")
@@ -1063,19 +1072,13 @@ impl Marker {
                     .into_any_element(),
                     Some(on) => {
                         let described = (title != name).then(|| title.clone());
-                        let (pressable, forced) = (
-                            |focus| Pressable {
-                                focus: Some(focus),
-                                description: described,
-                                on_click: Some(Rc::new(move |_, window, cx| {
-                                    on(&round_id, window, cx)
-                                })),
-                                ..Pressable::new(id.clone(), name, forced::take(Kind::new("button")))
-                            },
-                            (),
-                        );
-                        let _ = forced;
-                        let (root, pointer) = pressable(opening.focus.clone()).build(window, cx);
+                        let pressable = Pressable {
+                            focus: Some(opening.focus.clone()),
+                            description: described,
+                            on_click: Some(Rc::new(move |_, window, cx| on(&round_id, window, cx))),
+                            ..Pressable::new(id.clone(), name, forced::take(Kind::new("button")))
+                        };
+                        let (root, pointer) = pressable.build(window, cx);
                         face(
                             el(&STYLES, "marker")
                                 .tag("button")
@@ -1094,13 +1097,12 @@ impl Marker {
                 true,
             )
         }));
-        el(&STYLES, "")
-            .element(
-                HoverCard::new((self.id, "hover"), trigger, said, round.said.clone())
-                    .placement(Placement::Below)
-                    .align(Align::Start)
-                    .width(340.),
-            )
+        el(&STYLES, "").element(
+            HoverCard::new((self.id, "hover"), trigger, said, round.said.clone())
+                .placement(Placement::Below)
+                .align(Align::Start)
+                .width(340.),
+        )
     }
 }
 
@@ -1115,7 +1117,7 @@ fn controls(
     _: &mut App,
 ) -> El {
     let t = words().kit.thread.step_graph;
-    let button = |name: &'static str, label: &'static str, aria: Option<&'static str>, on: Rc<dyn Fn(&mut Window, &mut App)>| {
+    let button = |name: &'static str, label: &'static str, aria: Option<&'static str>, on: Act| {
         let mut button = Button::new((id.clone(), name), label)
             .variant(ButtonVariant::Quiet)
             .size(ButtonSize::Small)
@@ -1127,7 +1129,9 @@ fn controls(
     };
     let zoom_out = {
         let env = env.clone();
-        Rc::new(move |window: &mut Window, cx: &mut App| zoom(&env, room, 1. / STEP_ZOOM, window, cx))
+        Rc::new(move |window: &mut Window, cx: &mut App| {
+            zoom(&env, room, 1. / STEP_ZOOM, window, cx)
+        })
     };
     let zoom_in = {
         let env = env.clone();
@@ -1163,11 +1167,7 @@ fn controls(
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()))
         .observed()
         .element(button("zoom-out", "\u{2212}", Some(t.zoom_out), zoom_out))
-        .child(
-            el(&STYLES, "percent")
-                .tag("span")
-                .text(t.zoom(percent)),
-        )
+        .child(el(&STYLES, "percent").tag("span").text(t.zoom(percent)))
         .element(button("zoom-in", "+", Some(t.zoom_in), zoom_in))
         .child(El::new().tag("i").attr("aria-hidden", "true"))
         .element(button("fit", t.fit, None, fit))
