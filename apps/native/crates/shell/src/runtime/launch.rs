@@ -428,12 +428,16 @@ mod tests {
         }
     }
 
+    /// Whether a variable's name is read whatever its case, as the system these tests run on reads it.
+    const WINDOWS: bool = cfg!(windows);
+
     fn launched(inherited: &[(&str, &str)], system: Option<System>) -> Launching {
         let inherited: Vec<(OsString, OsString)> = inherited
             .iter()
             .map(|(name, value)| (name.into(), value.into()))
             .collect();
-        launching(
+        launching_on(
+            WINDOWS,
             &options(),
             Path::new("/n/node"),
             Path::new("/b/runtime.js"),
@@ -446,7 +450,7 @@ mod tests {
         launched
             .env
             .iter()
-            .find(|(key, _)| key == name)
+            .find(|(key, _)| same_name(key, name, WINDOWS))
             .map(|(_, value)| value.to_str().unwrap().to_owned())
     }
 
@@ -604,9 +608,15 @@ mod tests {
             said(&system, "no_proxy").as_deref(),
             Some("localhost,127.0.0.1,::1,[::1]")
         );
+        // The spelling they didn't set had nothing, but on Windows, where the two are one variable, theirs.
+        let lower = if WINDOWS {
+            serde_json::json!("http://theirs:1")
+        } else {
+            serde_json::Value::Null
+        };
         let (given, expected) = given_back(
             &system,
-            serde_json::json!({ "https_proxy": null, "HTTPS_PROXY": "http://theirs:1" }),
+            serde_json::json!({ "https_proxy": lower, "HTTPS_PROXY": "http://theirs:1" }),
         );
         assert_eq!(given, expected);
         // The system says none: Node goes direct, and the person's variables stay as they were, for what it starts.
