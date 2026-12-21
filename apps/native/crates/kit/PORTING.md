@@ -61,7 +61,7 @@ el(&STYLES, "notice")                                   // <div className={s.not
   `:empty` read the tree. `.child(El)` is an element selectors see; `.text(…)` words; `.element(…)` anything else GPUI
   draws (another component, a slot); `.inline(…)` the same in a line of text. An `El` made inside a foreign element
   (a `Button` in a `Dialog`'s footer) still stands under the elements around it: their classes, states and custom
-  properties reach it.
+  properties reach it, and it takes the foreign element's place among its siblings (`+`, `:first-child`, `:has()`).
 - **States.** A component that follows the pointer itself says so: `.pointer(pointer)` (`Pressable`'s `Pointer`,
   forced states with it), `.disabled(…)`, `.state(State::Checked, on)`. `:hover` and `:active` on an element that
   doesn't say them (`.row:hover .action`) are followed by the engine, where the element has an `.id(…)` or is under

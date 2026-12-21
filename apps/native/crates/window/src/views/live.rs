@@ -1,11 +1,12 @@
 //! A workspace as the window's views have it: an entity that says it changed each time its store moves, which every
-//! screen observes, and what a screen holds of its store while it shows (`Holds`).
+//! screen observes; and the scope a view's models run on, whose changes notify it (`scope`).
 
 use std::rc::Rc;
 
 use althar_store::store::ListenerId;
-use althar_store::wire::CollectionKey;
 use gpui_kit::{App, AppContext, Context, Entity, Task};
+
+use crate::model::Scope;
 
 use althar_client::Workspace;
 
@@ -52,51 +53,22 @@ impl Drop for Live {
     }
 }
 
-/// The collections a screen holds while it shows: what it holds no more is let go, and all of it as it goes.
-pub struct Holds {
-    workspace: Rc<Workspace>,
-    held: Vec<CollectionKey>,
-}
+pub use crate::data::Holds;
 
-impl Holds {
-    pub fn new(workspace: Rc<Workspace>) -> Holds {
-        Holds {
-            workspace,
-            held: Vec::new(),
-        }
-    }
-
-    /// Holds these and no others: what the store kept of each shows now, and what it lacks is read.
-    pub fn set(&mut self, wanted: Vec<CollectionKey>, cx: &mut App) {
-        if wanted == self.held {
-            return;
-        }
-        let synced = self.workspace.synced();
-        for key in &wanted {
-            if !self.held.contains(key) {
-                cx.foreground_executor()
-                    .spawn(synced.hold(key.clone()))
-                    .detach();
+/// The scope a view's models run on: the workspace's runtime, and a change of any of them notifies the view, once for
+/// however many came before it next draws. The task it gives runs while the view holds it.
+pub fn scope<V: 'static>(workspace: &Workspace, cx: &mut Context<V>) -> (Scope, Task<()>) {
+    let (changed, heard) = async_channel::unbounded::<()>();
+    let scope = Scope::new(workspace.runtime().clone(), move || {
+        let _ = changed.try_send(());
+    });
+    let hearing = cx.spawn(async move |this, cx| {
+        while heard.recv().await.is_ok() {
+            while heard.try_recv().is_ok() {}
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
             }
         }
-        for key in &self.held {
-            if !wanted.contains(key) {
-                synced.release(key);
-            }
-        }
-        self.held = wanted;
-    }
-
-    pub fn held(&self) -> &[CollectionKey] {
-        &self.held
-    }
-}
-
-impl Drop for Holds {
-    fn drop(&mut self) {
-        let synced = self.workspace.synced();
-        for key in &self.held {
-            synced.release(key);
-        }
-    }
+    });
+    (scope, hearing)
 }
