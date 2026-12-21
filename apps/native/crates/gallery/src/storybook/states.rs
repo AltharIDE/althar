@@ -46,13 +46,18 @@ enum Size {
 /// The grid's columns, as `repeat(auto-fill, minmax(<least>, 1fr))` makes them in a grid this wide: as many as fit
 /// at their least, sharing the width.
 fn columns(size: Size, width: f32) -> u16 {
-    let least = match size {
+    (((width + GAP) / (least(size, width) + GAP)).floor() as u16).max(1)
+}
+
+/// A column's least width, `minmax(<least>, 1fr)`'s: a grid narrower than it still has one column that wide, past
+/// its own edge.
+fn least(size: Size, width: f32) -> f32 {
+    match size {
         Size::Compact => 150.,
         Size::Wide => 320.,
         // `minmax(min(100%, 660px), 1fr)`
         Size::Thread => width.min(660.),
-    };
-    (((width + GAP) / (least + GAP)).floor() as u16).max(1)
+    }
 }
 
 /// `<States cells={…} size={…} />`.
@@ -75,6 +80,7 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         .and_then(|measure| props.css_px(&measure))
         .unwrap_or(tokens::MEASURE);
     let drawing = props.scope().drawing().clone();
+    let narrowest = least(size, f32::from(width));
     let grid = div()
         .grid()
         .grid_cols(columns(size, f32::from(width)))
@@ -135,6 +141,10 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             div()
                 .flex()
                 .flex_col()
+                // The one column of a grid narrower than its least is its least wide all the same.
+                .when(f32::from(width) < narrowest, |cell| {
+                    cell.min_w(px(narrowest))
+                })
                 .gap(px(10.))
                 .p(px(12.))
                 .rounded(px(tokens::R_LG))
@@ -265,5 +275,9 @@ mod tests {
         assert_eq!(columns(Size::Wide, 868.), 2);
         assert_eq!(columns(Size::Thread, 868.), 1);
         assert_eq!(columns(Size::Compact, 100.), 1);
+        // Narrower than a column's least, the one column is its least wide.
+        assert_eq!(columns(Size::Wide, 300.), 1);
+        assert_eq!(super::least(Size::Wide, 300.), 320.);
+        assert_eq!(super::least(Size::Thread, 300.), 300.);
     }
 }

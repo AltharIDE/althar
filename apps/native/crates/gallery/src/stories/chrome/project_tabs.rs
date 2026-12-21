@@ -84,7 +84,8 @@ fn project_tabs(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     if let Some(start) = props.node("start") {
         tabs = tabs.start(start);
     }
-    if let Some(end) = props.node("end") {
+    // `end={<>…</>}`: each node is an item of the bar's end, a gap from the next.
+    for end in props.nodes("end") {
         tabs = tabs.end(end);
     }
     tabs.into_any_element()
