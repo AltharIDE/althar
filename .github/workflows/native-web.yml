@@ -140,7 +140,7 @@ jobs:
       - if: ${{ !cancelled() }}
         continue-on-error: true
         working-directory: apps/desktop
-        run: npx vp build --config vite.overlay.config.ts && ls -l dist/overlay
+        run: bun run vp build --config vite.overlay.config.ts && ls -l dist/overlay
 
       # Linux: on X11, the session's own platform, under Xvfb.
       - name: Live on Linux
@@ -208,3 +208,18 @@ jobs:
           codesign -dvvv --entitlements - "$RUNNER_TEMP/hardened/Althar Web Helper.app" 2>&1 || true
           ALTHAR_WEB_HELPER="$helper" $LIVE 2>&1 | tee live.log
           if grep -q 'skipped: ALTHAR_CEF_DIR' live.log; then echo 'the live tests were skipped'; exit 1; fi
+      # The hardened runtime with no entitlement, which is expected to refuse a framework Althar didn't sign: one test,
+      # and the run says which way it went.
+      - name: On macOS, the hardened runtime without the entitlements
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
+        run: |
+          helper=$(crates/web-helper/macos/bundles.sh target/release/althar-web-helper "$RUNNER_TEMP/strict" strict)
+          if ALTHAR_WEB_HELPER="$helper" $LIVE a_page_takes_the_mouse 2>&1 | tee strict.log; then
+            echo "::notice::macOS: the hardened runtime ran a page with no entitlement"
+          else
+            echo "::notice::macOS: the hardened runtime with no entitlement did not run a page"
+          fi
