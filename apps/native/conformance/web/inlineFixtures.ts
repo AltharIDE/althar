@@ -2,8 +2,8 @@
  * What Chromium makes of the inline fixtures the kit's inline formatting context is tested against
  * (crates/kit/tests/inline/fixtures.json): each fixture's HTML laid out in the kit's root type with the fonts the
  * storybook build loads, and the box of every piece of text on every line, of every inline element's fragments and of
- * every atomic box, from the block's top-left corner. Written to crates/kit/tests/inline/chromium.json, which
- * `cargo test -p althar-kit inline` reads.
+ * every atomic box, from the block's top-left corner, and the block's width where it is a flex item. Written to
+ * crates/kit/tests/inline/chromium.json, which `cargo test -p althar-kit inline` reads.
  *
  *   bun apps/native/conformance/web/inlineFixtures.ts [--static apps/native/conformance/out/storybook]
  */
@@ -44,6 +44,8 @@ type Fixture = {
   ellipsis?: boolean
   /** `-webkit-line-clamp` on a `-webkit-box` that clips. */
   clamp?: number
+  /** The block is a flex item in a row `width` wide: as wide as its words, shrunk no further than they let it be. */
+  shrinks?: boolean
   items: Node[]
 }
 
@@ -105,7 +107,7 @@ const page_html = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" h
 <body style="margin:0;background:#fff">${fixtures
   .map(
     (fixture) =>
-      `<div class="fixture" style="width:${fixture.width}px;margin:0 0 20px 0;color:#141417;font-family:'Inter Variable';font-size:13px;line-height:1.45;letter-spacing:-0.005em;font-feature-settings:'cv05' 1,'cv11' 1,'ss03' 1;text-rendering:optimizeLegibility;text-align:${fixture.align ?? 'left'};white-space:${fixture.whiteSpace ?? 'normal'};text-indent:${fixture.indent ?? 0}px;overflow-wrap:${fixture.overflowWrap ?? 'normal'}${blockStyle(fixture)}">${fixture.items.map(html).join('')}</div>`,
+      `${fixture.shrinks ? `<div style="display:flex;width:${fixture.width}px">` : ''}<div class="fixture" style="${fixture.shrinks ? '' : `width:${fixture.width}px;`}margin:0 0 20px 0;color:#141417;font-family:'Inter Variable';font-size:13px;line-height:1.45;letter-spacing:-0.005em;font-feature-settings:'cv05' 1,'cv11' 1,'ss03' 1;text-rendering:optimizeLegibility;text-align:${fixture.align ?? 'left'};white-space:${fixture.whiteSpace ?? 'normal'};text-indent:${fixture.indent ?? 0}px;overflow-wrap:${fixture.overflowWrap ?? 'normal'}${blockStyle(fixture)}">${fixture.items.map(html).join('')}</div>${fixture.shrinks ? '</div>' : ''}`,
   )
   .join('\n')}</body>`
 writeFileSync(join(built, 'inline-fixtures.html'), page_html)
@@ -162,7 +164,9 @@ const read = await page.evaluate(async () => {
       for (const child of element.childNodes) walk(child)
     }
     for (const child of block.childNodes) walk(child)
-    return { height: round(origin.height), rects }
+    // A flex item's width is its own: what its words let it shrink to.
+    const width = block.parentElement === document.body ? {} : { width: round(origin.width) }
+    return { height: round(origin.height), ...width, rects }
   })
 })
 

@@ -688,12 +688,14 @@ pub fn ascii_line_break(earlier: Option<char>, before: char, after: char) -> Opt
 }
 
 /// The byte offsets in `text` at which a line may break, as Chromium's line breaker has them:
-/// between two ASCII characters by its own table ([`ascii_line_break`]), and anywhere else
-/// where UAX #14 allows. The end of the text is among them.
+/// after a run of spaces, whatever follows it (UAX #14 keeps a full stop, a comma, a slash or
+/// a closing bracket with the word before the space; Chromium asks nothing of what follows
+/// one); between two ASCII characters by its own table ([`ascii_line_break`]); and anywhere
+/// else where UAX #14 allows. The end of the text is among them.
 pub fn line_break_opportunities(text: &str) -> Vec<usize> {
     let uax = icu_segmenter::LineSegmenter::new_for_non_complex_scripts(Default::default())
         .segment_str(text);
-    if !text.bytes().any(|byte| (b'!'..=b'~').contains(&byte)) {
+    if !text.bytes().any(|byte| (b' '..=b'~').contains(&byte)) {
         return uax.collect();
     }
     let uax: std::collections::HashSet<usize> = uax.collect();
@@ -708,9 +710,13 @@ pub fn line_break_opportunities(text: &str) -> Vec<usize> {
             Some((offset, after)) => (*offset, Some(*after)),
             None => (text.len(), None),
         };
-        let breaks_here = after
-            .and_then(|after| ascii_line_break(earlier, before, after))
-            .unwrap_or_else(|| uax.contains(&offset));
+        let breaks_here = match after {
+            // After the last of a run of spaces, unless the line ends there anyway.
+            Some(after) if before == ' ' => !matches!(after, ' ' | '\t' | '\n' | '\r'),
+            _ => after
+                .and_then(|after| ascii_line_break(earlier, before, after))
+                .unwrap_or_else(|| uax.contains(&offset)),
+        };
         if breaks_here {
             breaks.push(offset);
         }
@@ -1249,6 +1255,10 @@ mod tests {
             ("aaa αβγδε", "aaa αβγδ", 4),
             ("aaa a\u{a0}b", "aaa a\u{a0}", 4),
             ("aaa 你好！", "aaa 你好", 7),
+            // A word that starts with a full stop, a slash or a closing bracket moves whole.
+            ("aaa .bbb", "aaa .bb", 4),
+            ("aaa /bbb", "aaa /bb", 4),
+            ("aaa )bbb", "aaa )bb", 4),
         ] {
             let wrap_width = fitting_prefix
                 .chars()
@@ -1266,6 +1276,24 @@ mod tests {
                 "{text:?}",
             );
         }
+    }
+
+    #[test]
+    fn test_line_breaks_after_spaces_whatever_follows() {
+        // UAX #14 allows none of these but the last of each.
+        assert_eq!(
+            line_break_opportunities("skills, .agents/skills) may"),
+            [0, 8, 24, 27]
+        );
+        assert_eq!(
+            line_break_opportunities("a , b /c ) d !e"),
+            [0, 2, 4, 6, 9, 11, 13, 15]
+        );
+        // After the run, not inside it, and not before the end of a line.
+        assert_eq!(line_break_opportunities("a  .b"), [0, 3, 5]);
+        assert_eq!(line_break_opportunities("a \nb"), [0, 3, 4]);
+        // With no ASCII letter in the text, too.
+        assert_eq!(line_break_opportunities("α 。β"), [0, 3, 6, 8]);
     }
 
     #[test]

@@ -12,12 +12,13 @@
 //!   (`pre`, `pre-wrap`): a space after a space is dropped though a span ends between them, as are those that begin
 //!   a line or end one; a kept newline, or [`Inline::line_break`], ends a line; a kept tab runs to the next stop.
 //! - **Lines break** where UAX #14 allows over the context's whole text (the segmenter GPUI's text wraps with), a box
-//!   standing in it as U+FFFC: so never before the ", " after a chip, and after a hyphen. A break is the business of
-//!   the character before it: none inside `nowrap`. Spaces that end a line where it wraps hang past its edge; kept
-//!   spaces that end a paragraph (`pre`, `pre-wrap`) take their room. A word wider than the
-//!   line overflows it, or under `overflow-wrap: anywhere` breaks between letters; `word-break: break-all` breaks
-//!   between any two. Lines break first-fit, or, under `text-wrap: balance` and `pretty`, where Chromium's
-//!   `ScoreLineBreaker` scores them best ([`TextWrap`]).
+//!   standing in it as U+FFFC: so never before the ", " after a chip, and after a hyphen; and after a run of spaces
+//!   whatever follows it, a full stop or a slash too, where UAX #14 would keep them on the line. A break is the
+//!   business of the character before it: none inside `nowrap`. Spaces that end a line where it wraps hang past its
+//!   edge; kept spaces that end a paragraph (`pre`, `pre-wrap`) take their room. A word wider than the line
+//!   overflows it, or under `overflow-wrap: anywhere` breaks between letters, once it has a line of its own;
+//!   `word-break: break-all` breaks between any two. Lines break first-fit, or, under `text-wrap: balance` and
+//!   `pretty`, where Chromium's `ScoreLineBreaker` scores them best ([`TextWrap`]).
 //! - **Words are shaped** each line by its runs of one font and size, whatever their colours, so letters kern across
 //!   a span that only colours them and not across one that pads them.
 //! - **A line's box** is as tall as what stands on it: the block's own strut and every inline box's, each its font's
@@ -1125,10 +1126,12 @@ impl Core {
         }
     }
 
-    /// Where a line may end, as Chromium's line breaker has it: between two ASCII characters by its own table
-    /// (`ascii`: no break after "/", one before "(", one after "-" and "?"), otherwise where UAX #14 allows over
-    /// the whole text; on either side of a box, unless the character there glues; between any two letters of
-    /// `break-all`; kept where the character before allows wrapping; and after each forced break.
+    /// Where a line may end, as Chromium's line breaker has it: after a run of spaces, whatever follows it (UAX #14
+    /// keeps a full stop, a comma, a slash or a closing bracket with the word before the space, and Chromium asks
+    /// nothing of what follows one); between two ASCII characters by its own table (`ascii`: no break after "/",
+    /// one before "(", one after "-" and "?"), otherwise where UAX #14 allows over the whole text; on either side
+    /// of a box, unless the character there glues; between any two letters of `break-all`; kept where the
+    /// character before allows wrapping; and after each forced break.
     fn find_stops(&mut self) {
         if self.text.is_empty() {
             // Nothing but the edges of spans: one line of them.
@@ -1162,6 +1165,8 @@ impl Core {
                 '\u{a0}' | '\u{202f}' | '\u{2007}' | '\u{2011}' | '\u{2060}' | '\u{feff}'
             )
         };
+        // What Chromium's breaker ends a line after without asking what follows (`IsBreakableSpace`).
+        let space = |letter: char| matches!(letter, ' ' | '\t');
         let chars: Vec<(usize, char)> = self.text.char_indices().collect();
         let mut piece = 0;
         for index in 1..=chars.len() {
@@ -1187,6 +1192,9 @@ impl Core {
                 Some(after) if before == OBJECT || after == OBJECT => {
                     !after.is_whitespace() && !glues(before) && !glues(after)
                 }
+                // After the last of a run of spaces: ".agents/skills" after "skills, " starts a line whole
+                // rather than breaking between its letters, as a word alone on the line would.
+                Some(after) if space(before) => !space(after),
                 Some(after) if tabled(before) && tabled(after) => {
                     if before == '-' && after.is_ascii_digit() {
                         // A minus sign stays with its number; "ABCD-1234" breaks.
@@ -2544,7 +2552,9 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
 mod tests {
     //! The fixtures in `tests/inline/fixtures.json`, set here and held to what Chromium made of the same HTML in the
     //! kit's fonts (`tests/inline/chromium.json`, written by `conformance/web/inlineFixtures.ts`): the box of every
-    //! piece of text on every line, of every span's fragments and of every box, and the block's height.
+    //! piece of text on every line, of every span's fragments and of every box, and the block's height (its width
+    //! too where it is a flex item, `shrinks`). A fixture is added there and Chromium read again:
+    //! `bun apps/native/conformance/web/inlineFixtures.ts`, from the repository's root.
 
     use gpui_kit::{
         AvailableSpace, FontWeight, ParentElement as _, TextAlign, div, point, px, size,
@@ -2827,17 +2837,23 @@ mod tests {
             let inline = build(inline, fixture["items"].as_array().unwrap());
             let layout = inline.layout();
             let anywhere = fixture["overflowWrap"] == "anywhere";
+            let shrinks = fixture["shrinks"] == true;
             let mut inline = Some(inline);
             cx.draw(
                 point(px(0.), px(0.)),
                 size(px(900.), px(900.)).map(AvailableSpace::Definite),
                 |_, cx| {
                     let theme = *cx.theme();
-                    let mut block = div().w(px(width)).root_type(&theme);
+                    let mut block = div().root_type(&theme);
                     if anywhere {
                         block = block.overflow_wrap(gpui_kit::OverflowWrap::Anywhere);
                     }
-                    block.child(inline.take().unwrap())
+                    let block = block.child(inline.take().unwrap());
+                    // A flex item in a row that wide: as wide as its words, shrunk no further than they let it.
+                    match shrinks {
+                        true => div().flex().w(px(width)).child(block),
+                        false => block.w(px(width)),
+                    }
                 },
             );
             let core = layout.0.borrow();
@@ -2871,6 +2887,11 @@ mod tests {
             let mut wrong = Vec::new();
             if (height - wanted["height"].as_f64().unwrap() as f32).abs() > 0.05 {
                 wrong.push(format!("height {height}, Chromium's {}", wanted["height"]));
+            }
+            if let Some(wide) = wanted["width"].as_f64()
+                && (f32::from(core.width) - wide as f32).abs() > 0.5
+            {
+                wrong.push(format!("width {}, Chromium's {wide}", core.width));
             }
             // A line cut short keeps, in Chromium, the boxes of what it hides: it is held to where its ink ends.
             if let Some(inks) = wanted["ink"].as_array() {
