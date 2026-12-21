@@ -5,6 +5,7 @@
 
 pub mod accept_peek;
 pub mod call_peek;
+pub mod dock;
 pub mod list_peek;
 pub mod work_peek;
 
@@ -13,6 +14,7 @@ use crate::tree::Registry;
 pub fn register(registry: &mut Registry) {
     accept_peek::register(registry);
     call_peek::register(registry);
+    dock::register(registry);
     list_peek::register(registry);
     work_peek::register(registry);
 }
