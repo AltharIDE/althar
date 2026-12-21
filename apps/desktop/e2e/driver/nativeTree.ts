@@ -1,0 +1,230 @@
+import type { AriaAttribute, Role, RoleOptions, TextOptions } from './app'
+
+/*
+ * What the native app's window shows, as its driver's `tree` says it (apps/native/crates/app/src/hooks.rs), and a
+ * locator's parts found in it as Playwright finds them in a page: by role and accessible name, or by text, inside the
+ * parts the locator is scoped to.
+ *
+ * A part's role is AccessKit's, named as gpui-kit names it (`checkbox`, `textinput`); its name is its label, or else
+ * the text painted inside it. A part is inside another where its path in the window's elements starts with the
+ * other's, as an element is inside another in the DOM; a line of text is inside a part where it was painted in the
+ * part's box, as lines carry no path. Where Playwright counts a part scrolled out of view as visible, the native window
+ * counts only what shows inside its clip, so `toBeVisible` asks more of it. A heading's level isn't in the tree yet,
+ * so `level` isn't checked.
+ */
+
+export interface Box {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+export interface Element {
+  readonly path: ReadonlyArray<string>
+  readonly role: string | null
+  readonly label: string | null
+  readonly value: string | null
+  readonly description: string | null
+  readonly placeholder: string | null
+  readonly bounds: Box
+  readonly visible: boolean
+  readonly checked?: boolean
+  readonly selected?: boolean
+  readonly expanded?: boolean
+  readonly disabled?: boolean
+  readonly focused?: boolean
+}
+
+export interface Line {
+  readonly text: string
+  readonly bounds: Box
+  readonly visible: boolean
+}
+
+export interface Tree {
+  readonly width: number
+  readonly height: number
+  readonly scale: number
+  readonly appearance: 'light' | 'dark'
+  readonly reducedMotion: boolean
+  readonly elements: ReadonlyArray<Element>
+  readonly texts: ReadonlyArray<Line>
+}
+
+export type Found = { readonly element: Element } | { readonly line: Line }
+
+/** One step of a locator, each taken on what the steps before it found. */
+export type Step =
+  | { readonly by: 'role'; readonly role: Role; readonly options: RoleOptions }
+  | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'first' }
+  | { readonly by: 'last' }
+  | { readonly by: 'nth'; readonly index: number }
+  | { readonly by: 'filter'; readonly hasText?: string | RegExp; readonly visible?: boolean }
+  | { readonly by: 'or'; readonly other: ReadonlyArray<Step> }
+
+/** ARIA's roles by AccessKit's, where the names differ: the rest are the same name. */
+const ROLES: Partial<Record<Role, ReadonlyArray<string>>> = {
+  textbox: ['textinput', 'multilinetextinput', 'passwordinput'],
+  searchbox: ['searchinput'],
+  radio: ['radiobutton'],
+  img: ['image'],
+  option: ['listboxoption', 'menulistoption'],
+  separator: ['splitter'],
+  combobox: ['combobox', 'editablecombobox'],
+  link: ['link'],
+}
+
+const rolesOf = (role: Role): ReadonlyArray<string> => ROLES[role] ?? [role.replace(/[-_ ]/g, '').toLowerCase()]
+
+const normal = (text: string) => text.replace(/\s+/g, ' ').trim()
+
+/** Whether `said` matches as Playwright matches a name or text: whole and in its case when exact, else within it in any case. */
+export const matches = (said: string, wanted: string | RegExp, exact = false): boolean => {
+  if (wanted instanceof RegExp) return wanted.test(said)
+  const one = normal(said)
+  const other = normal(wanted)
+  return exact ? one === other : one.toLowerCase().includes(other.toLowerCase())
+}
+
+const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height / 2 })
+
+const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
+  point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height
+
+/** The lines of text painted inside a part. */
+const linesIn = (tree: Tree, element: Element) => tree.texts.filter((line) => holds(element.bounds, centre(line.bounds)))
+
+/** What a part or a line says: its text, lines joined by a space. */
+export const textOf = (tree: Tree, found: Found): string =>
+  'line' in found
+    ? found.line.text
+    : linesIn(tree, found.element)
+        .map((line) => line.text)
+        .join(' ')
+
+/** A part's accessible name: its label, or the text inside it. */
+const nameOf = (tree: Tree, element: Element) => normal(element.label ?? textOf(tree, { element }))
+
+export const boundsOf = (found: Found): Box => ('line' in found ? found.line.bounds : found.element.bounds)
+
+export const visibleOf = (found: Found): boolean => ('line' in found ? found.line.visible : found.element.visible)
+
+/** What Playwright's `getAttribute` reads of a part, for the ARIA states the tree has. */
+export const attributeOf = (found: Found, name: AriaAttribute): string | null => {
+  if ('line' in found) return null
+  const { element } = found
+  const state = (value: boolean | undefined) => (value === undefined ? null : String(value))
+  if (name === 'aria-checked') return state(element.checked)
+  if (name === 'aria-selected') return state(element.selected)
+  if (name === 'aria-expanded') return state(element.expanded)
+  if (name === 'aria-disabled') return state(element.disabled)
+  if (name === 'aria-label') return element.label
+  if (name === 'aria-description') return element.description
+  if (name === 'aria-valuenow' || name === 'aria-valuetext') return element.value
+  return null
+}
+
+/** Whether `inner` is inside `outer`: `undefined` is the whole window. */
+const inside = (outer: Found | undefined, inner: Found): boolean => {
+  if (outer === undefined) return true
+  if ('line' in outer) return false
+  if ('line' in inner) return holds(outer.element.bounds, centre(inner.line.bounds))
+  const { path } = outer.element
+  return inner.element.path.length > path.length && path.every((id, index) => inner.element.path[index] === id)
+}
+
+/** In the window's order: top to bottom, then left to right, each once. */
+const ordered = (found: ReadonlyArray<Found>): Array<Found> => {
+  const once = [...new Set(found.map((one) => ('line' in one ? one.line : one.element)))]
+  const all = once.map((one): Found => ('path' in one ? { element: one } : { line: one }))
+  return all.sort((a, b) => boundsOf(a).y - boundsOf(b).y || boundsOf(a).x - boundsOf(b).x)
+}
+
+const byRole = (tree: Tree, role: Role, options: RoleOptions) => {
+  const roles = rolesOf(role)
+  return tree.elements.filter(
+    (element) =>
+      element.role !== null &&
+      roles.includes(element.role) &&
+      (options.name === undefined || matches(nameOf(tree, element), options.name, options.exact)) &&
+      (options.checked === undefined || element.checked === options.checked) &&
+      (options.selected === undefined || element.selected === options.selected),
+  )
+}
+
+/** What a locator's steps find in the tree, in the window's order. */
+export const resolve = (tree: Tree, steps: ReadonlyArray<Step>): Array<Found> => {
+  let found: Array<Found | undefined> = [undefined]
+  for (const step of steps) {
+    const scopes = found
+    if (step.by === 'role' || step.by === 'text') {
+      const candidates: ReadonlyArray<Found> =
+        step.by === 'role'
+          ? byRole(tree, step.role, step.options).map((element) => ({ element }))
+          : tree.texts.filter((line) => matches(line.text, step.text, step.options.exact)).map((line) => ({ line }))
+      found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
+    } else {
+      const some = found.filter((one): one is Found => one !== undefined)
+      if (step.by === 'first') found = some.slice(0, 1)
+      else if (step.by === 'last') found = some.slice(-1)
+      else if (step.by === 'nth') found = some.slice(step.index, step.index + 1)
+      else if (step.by === 'or') found = ordered([...some, ...resolve(tree, step.other)])
+      else {
+        const { hasText, visible } = step
+        found = some.filter(
+          (one) => (hasText === undefined || matches(textOf(tree, one), hasText)) && (visible === undefined || visibleOf(one) === visible),
+        )
+      }
+    }
+  }
+  return found.filter((one): one is Found => one !== undefined)
+}
+
+/** Playwright's names for keys, as GPUI names them where they differ. */
+const KEYS: Record<string, string> = {
+  Escape: 'escape',
+  Enter: 'enter',
+  Tab: 'tab',
+  Backspace: 'backspace',
+  Delete: 'delete',
+  Space: 'space',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  Home: 'home',
+  End: 'end',
+  PageUp: 'pageup',
+  PageDown: 'pagedown',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+  Backslash: '\\',
+  Backquote: '`',
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Semicolon: ';',
+  Quote: "'",
+}
+
+const MODIFIERS: Record<string, string> = {
+  ControlOrMeta: 'secondary',
+  Control: 'ctrl',
+  Meta: 'cmd',
+  Alt: 'alt',
+  Shift: 'shift',
+}
+
+/** A chord in Playwright's names (`ControlOrMeta+Shift+Comma`) as gpui-kit's `key` takes it (`secondary-shift-,`). */
+export const keystroke = (chord: string): string =>
+  chord
+    .split('+')
+    .map((part) => {
+      const named = MODIFIERS[part] ?? KEYS[part] ?? /^Key([A-Z])$/.exec(part)?.[1] ?? /^Digit(\d)$/.exec(part)?.[1]
+      return (named ?? part).toLowerCase()
+    })
+    .join('-')

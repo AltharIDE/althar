@@ -1,0 +1,129 @@
+//! Any call a screen makes on its workspace beside the store's own: a query it reads (through [`crate::Reads`]), or a
+//! command it sends (through a press, [`crate::Presses`] or `Workspace::press`). As the renderer's `client`, every call in
+//! the contract is a method of it: `calls.call::<calls::GetSettings>(NoPayload)`, or the generated method on the client
+//! open (`client.get_settings(..)`), which this reaches.
+//!
+//! The real calls go through the workspace's connection open ([`Connected`]), whose client reads each answer on the
+//! connection's own thread, never the window's: a call made while none is open fails as one that never left. A test's
+//! answer what it was given (`testing::FakeCalls`), by each call's name, its payload and answer as JSON.
+
+use std::rc::Rc;
+
+use althar_contract::{ApiError, Call, Client, Lane};
+use futures_lite::future::{BoxedLocal, FutureExt};
+use serde_json::Value;
+
+use crate::connected::Connected;
+use crate::errors::Failed;
+
+/// Where a workspace's calls go.
+pub trait CallPort {
+    /// The client of the connection open, where the calls go to a real workspace: a call goes through it, read as its
+    /// answer's type on the connection's thread.
+    fn client(&self) -> Option<Client>;
+    /// A call by its name, given and answered as JSON: what a fake answers by. The real port is asked this only where
+    /// no client is open, and refuses it as never sent.
+    fn request(
+        &self,
+        tag: &'static str,
+        payload: Value,
+        lane: Lane,
+    ) -> BoxedLocal<Result<Value, Failed>>;
+    /// Whether the workspace has `tag`: where a client is open, as its connection's information says.
+    fn can_call(&self, tag: &str) -> bool {
+        self.client().is_none_or(|client| {
+            client
+                .info()
+                .is_none_or(|info| !althar_contract::client::workspace_too_old_for(info, tag))
+        })
+    }
+}
+
+/// A workspace's calls, shared by every screen on it: cheap to clone.
+#[derive(Clone)]
+pub struct Calls {
+    port: Rc<dyn CallPort>,
+}
+
+impl Calls {
+    pub fn new(port: impl CallPort + 'static) -> Calls {
+        Calls {
+            port: Rc::new(port),
+        }
+    }
+
+    /// The calls of a workspace's connection, whichever is open as each is made.
+    pub fn connected(connected: Connected) -> Calls {
+        Calls::new(ThroughConnection(connected))
+    }
+
+    /// Makes a call, in the lane a screen waits on. It goes as what this gives is first polled, never before: a press's
+    /// call is made before the press, and must go only after what the press shows (`Presses`).
+    pub fn call<C: Call>(&self, payload: C::Payload) -> BoxedLocal<Result<C::Success, Failed>> {
+        self.call_in::<C>(payload, Lane::Immediate)
+    }
+
+    /// Makes a read nobody waits on, behind everything else the workspace has (the renderer's `client.behind`), where
+    /// its rules let it go there: what the feed reads again off screen, and what a kept screen reads while hidden.
+    pub fn behind<C: Call>(&self, payload: C::Payload) -> BoxedLocal<Result<C::Success, Failed>> {
+        self.call_in::<C>(payload, Lane::Background)
+    }
+
+    pub fn call_in<C: Call>(
+        &self,
+        payload: C::Payload,
+        lane: Lane,
+    ) -> BoxedLocal<Result<C::Success, Failed>> {
+        if let Some(client) = self.port.client() {
+            return async move { client.call_in::<C>(payload, lane).await.map_err(Failed::of) }
+                .boxed_local();
+        }
+        let payload = match serde_json::to_value(payload) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let failed = Failed::unsent(ApiError::request_failed(error.to_string()));
+                return async move { Err(failed) }.boxed_local();
+            }
+        };
+        let lane = if C::RULES.lane == Lane::Background {
+            lane
+        } else {
+            Lane::Immediate
+        };
+        let port = self.port.clone();
+        async move {
+            let value = port.request(C::RULES.tag, payload, lane).await?;
+            serde_json::from_value::<C::Success>(value).map_err(|error| {
+                Failed::of(ApiError::request_failed(format!(
+                    "{}'s answer didn't read: {error}",
+                    C::RULES.tag
+                )))
+            })
+        }
+        .boxed_local()
+    }
+
+    /// The client of the connection open, for what only it does (a stream).
+    pub fn client(&self) -> Option<Client> {
+        self.port.client()
+    }
+
+    /// Whether the workspace can be asked `tag` (the renderer's `canCall`): not where it is of an older release that
+    /// lacks it. A screen leaves out what it can't do there rather than show it failing.
+    pub fn can_call(&self, tag: &str) -> bool {
+        self.port.can_call(tag)
+    }
+}
+
+/// The calls of a workspace's connection.
+struct ThroughConnection(Connected);
+
+impl CallPort for ThroughConnection {
+    fn client(&self) -> Option<Client> {
+        self.0.client()
+    }
+
+    fn request(&self, _: &'static str, _: Value, _: Lane) -> BoxedLocal<Result<Value, Failed>> {
+        async { Err(Failed::not_sent()) }.boxed_local()
+    }
+}

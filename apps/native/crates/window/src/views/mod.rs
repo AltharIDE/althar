@@ -3,8 +3,10 @@
 //! reads its model from the store as it moves and draws it (`home`, `board`, `thread`).
 
 pub mod board;
+pub mod frame;
 pub mod home;
 pub mod live;
+pub mod settings;
 pub mod style;
 pub mod thread;
 pub mod window;
@@ -20,10 +22,17 @@ use gpui_kit::{
 use crate::navigation::Place;
 
 pub use board::BoardScreen;
+pub use frame::Frame;
 pub use home::HomeScreen;
-pub use live::{Holds, Live};
+pub use live::{Holds, Live, scope};
+pub use settings::SettingsScreen;
 pub use thread::ThreadScreen;
 pub use window::{Ask, Screen, WindowView};
+
+/// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
+pub fn init(cx: &mut App) {
+    althar_kit::init(cx);
+}
 
 /// What a screen tells the window: where to go, and how the person reaches for a place before they get there, for
 /// its read ahead (the renderer's `data/intent.ts`).

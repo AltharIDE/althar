@@ -99,6 +99,10 @@ pub struct Sheet {
     pub id: u16,
     /// Its path under `packages/ui/src`.
     pub path: &'static str,
+    /// Where it stands in the cascade: the order the bundle loads the web kit's CSS in, base.css first, a module
+    /// before the modules of those that import its component or compose its classes (`scripts/css.ts` works it out
+    /// from the imports). A sheet written without one (a story's own) stands after the kit's.
+    pub rank: u32,
     pub rules: Vec<Rule>,
     pub declarations: Vec<Declaration>,
     pub conditions: Vec<Condition>,
@@ -136,10 +140,11 @@ impl Sheet {
         self.by_class.contains_key(name) || self.composes.iter().any(|(class, ..)| *class == name)
     }
 
-    fn read(id: u16, path: &'static str, lines: &'static str) -> Sheet {
+    fn read(id: u16, path: &'static str, rank: u32, lines: &'static str) -> Sheet {
         let mut sheet = Sheet {
             id,
             path,
+            rank,
             rules: Vec::new(),
             declarations: Vec::new(),
             conditions: Vec::new(),
@@ -360,6 +365,7 @@ fn condition(text: &'static str) -> Option<Condition> {
 
 struct Entry {
     path: &'static str,
+    rank: u32,
     lines: &'static str,
     sheet: OnceLock<Sheet>,
 }
@@ -379,11 +385,17 @@ impl Registry {
             let from = &rest[start..];
             let (head, body) = from.split_once('\n').unwrap_or((from, ""));
             let end = find_sheet(body).unwrap_or(body.len());
-            let path = head[2..].trim();
+            // `S <path> <rank>`; a sheet with no rank stands after every one that has.
+            let head = head[2..].trim();
+            let (path, rank) = match head.rsplit_once(' ') {
+                Some((path, rank)) => (path, rank.parse().unwrap_or(u32::MAX)),
+                None => (head, u32::MAX),
+            };
             if !self.by_path.contains_key(path) {
                 self.by_path.insert(path, self.entries.len() as u16);
                 self.entries.push(Box::leak(Box::new(Entry {
                     path,
+                    rank,
                     lines: &body[..end],
                     sheet: OnceLock::new(),
                 })));
@@ -429,7 +441,7 @@ fn entry(find: impl FnOnce(&Registry) -> Option<u16>) -> Option<(u16, &'static E
 fn read((id, entry): (u16, &'static Entry)) -> &'static Sheet {
     entry
         .sheet
-        .get_or_init(|| Sheet::read(id, entry.path, entry.lines))
+        .get_or_init(|| Sheet::read(id, entry.path, entry.rank, entry.lines))
 }
 
 /// The sheet of the module at `path` under `packages/ui/src`, where it is compiled.

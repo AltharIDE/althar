@@ -1,0 +1,294 @@
+//! The renderer's `tests/renderer/shared/conversation/conversation.test.tsx`: what a conversation does as the person
+//! talks in it, on a fake workspace's calls. The items a message shows as are the store's (`tests/models.rs`); here, what
+//! goes, what is under way, and what is said where it fails.
+
+mod support;
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use althar_client::CallPort;
+use althar_client::reads::{Read, ReadKey};
+use althar_contract::{CoordinatorSnapshotAccepting, ErrorCode, ErrorCodeNotFound, SessionSummary};
+use althar_window::shared::conversation::model::{Conversation, ConversationOf, Head, SEND};
+use althar_window::shared::models::Choice;
+use futures_lite::future::FutureExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use support::{Opened, opened};
+
+/// A thread's head, as small as a test needs it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Talk {
+    thread_id: String,
+    session: Option<SessionSummary>,
+}
+
+impl Head for Talk {
+    fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+    fn session(&self) -> Option<&SessionSummary> {
+        self.session.as_ref()
+    }
+    fn accepting(&self) -> Option<&CoordinatorSnapshotAccepting> {
+        None
+    }
+}
+
+fn session(held: bool) -> Value {
+    json!({
+        "id": "s1", "agentId": "claude-code", "agentName": "Claude Code", "model": "opus", "effort": "high",
+        "models": [], "held": held, "state": "idle", "turnRunning": false, "turnStartedAt": null,
+        "turnEndedAt": null, "background": [], "account": null, "context": null,
+    })
+}
+
+/// A conversation on thread `t1`, its head as `head` answers.
+fn talking(opened: &Opened, head: Value, pick_starts: bool) -> Conversation<Talk> {
+    opened.calls.answer("GetThread", move |_| Ok(head.clone()));
+    let calls = opened.calls.clone();
+    let read = Read::new(
+        ReadKey::new("thread").of("t1".to_owned()),
+        move |_, lane| {
+            let asked = calls.request("GetThread", json!({ "threadId": "t1", "limit": 0 }), lane);
+            async move {
+                let value = asked.await?;
+                Ok(serde_json::from_value::<Talk>(value)
+                    .unwrap_or_else(|failed| panic!("a head: {failed}")))
+            }
+            .boxed_local()
+        },
+    );
+    let conversation = Conversation::new(
+        opened.workspace.clone(),
+        ConversationOf {
+            head: read,
+            thread_id: Some("t1".into()),
+            pick_starts,
+        },
+        &opened.scope,
+        true,
+    );
+    opened.runtime.run();
+    conversation
+}
+
+fn not_found() -> ErrorCode {
+    ErrorCode::NotFound(ErrorCodeNotFound::default())
+}
+
+fn went(
+    opened: &Opened,
+    pressed: futures_lite::future::BoxedLocal<bool>,
+) -> Rc<Cell<Option<bool>>> {
+    let answer = Rc::new(Cell::new(None));
+    let kept = answer.clone();
+    opened
+        .scope
+        .detach(async move { kept.set(Some(pressed.await)) });
+    answer
+}
+
+#[test]
+fn a_message_is_on_its_way_from_the_press_until_its_head_is_read_again_after_it() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.accept("Send");
+    opened.calls.hold("GetThread");
+    let sent = went(&opened, conversation.send_now("Look at the tests", 4.0));
+    assert!(
+        conversation.pending(),
+        "on its way in the frame it is pressed"
+    );
+    opened.runtime.run();
+    let made = opened.calls.made_of("Send");
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0]["body"], "Look at the tests");
+    assert_eq!(made[0]["disposition"], "interrupt_and_continue");
+    assert!(
+        conversation.pending(),
+        "still, until the head read after it is in"
+    );
+    assert!(opened.calls.let_go("GetThread"));
+    opened.runtime.run();
+    assert!(!conversation.pending());
+    assert_eq!(sent.get(), Some(true));
+    assert_eq!(conversation.error(), None);
+}
+
+#[test]
+fn says_why_where_althar_didnt_take_what_was_said() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.refuse("Send", not_found());
+    let sent = went(&opened, conversation.say("After this", false, 1.0));
+    opened.runtime.run();
+    assert_eq!(sent.get(), Some(false));
+    assert_eq!(
+        opened.calls.made_of("Send")[0]["disposition"],
+        "after_current"
+    );
+    assert!(conversation.error().is_some_and(|why| !why.is_empty()));
+    conversation.dismiss_error();
+    assert_eq!(conversation.error(), None);
+}
+
+#[test]
+fn says_try_again_is_on_its_way_as_a_send_is_until_its_head_is_read_again_after_it() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.accept("TryAgain");
+    opened.calls.hold("GetThread");
+    conversation.try_again();
+    assert!(conversation.busy().contains(SEND));
+    opened.runtime.run();
+    assert_eq!(opened.calls.made_of("TryAgain")[0]["threadId"], "t1");
+    assert!(conversation.pending());
+    opened.calls.let_go("GetThread");
+    opened.runtime.run();
+    assert!(!conversation.pending());
+}
+
+#[test]
+fn takes_a_message_out_of_the_queue_at_once_and_puts_it_back_where_the_agent_had_it_already() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.refuse("TakeBack", not_found());
+    let refused = Rc::new(Cell::new(false));
+    let told = refused.clone();
+    assert!(conversation.take_back("m1", move || told.set(true)));
+    assert!(
+        conversation.withdrawn("m1"),
+        "out of the queue in the frame it is pressed"
+    );
+    opened.runtime.run();
+    assert!(!conversation.withdrawn("m1"));
+    assert!(refused.get());
+    assert!(conversation.error().is_some());
+}
+
+#[test]
+fn sends_a_message_waiting_its_turn_now_taking_it_back_first() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.accept("TakeBack");
+    opened.calls.accept("Send");
+    let unsent = Rc::new(Cell::new(false));
+    let told = unsent.clone();
+    conversation.send_queued_now("m1", "Now, please", 2.0, move || told.set(true));
+    assert!(conversation.withdrawn("m1"));
+    opened.runtime.run();
+    assert_eq!(opened.calls.made_of("TakeBack")[0]["itemId"], "m1");
+    let send = &opened.calls.made_of("Send")[0];
+    assert_eq!(
+        (send["body"].as_str(), send["disposition"].as_str()),
+        (Some("Now, please"), Some("interrupt_and_continue"))
+    );
+    assert!(!unsent.get());
+}
+
+#[test]
+fn moves_the_lead_to_the_model_picked_and_hands_over_to_another_agent() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    for call in ["SetModel", "SetEffort"] {
+        opened.calls.accept(call);
+    }
+    // The switch answers with the session it starts.
+    opened.calls.answer("SwitchAgent", |_| Ok(json!("s2")));
+    let taken = went(
+        &opened,
+        conversation.choose(Choice::new("claude-code", Some("sonnet"), Some("high"))),
+    );
+    opened.runtime.run();
+    assert_eq!(taken.get(), Some(true));
+    let model = &opened.calls.made_of("SetModel")[0];
+    assert_eq!(
+        (model["model"].as_str(), model["agentId"].as_str()),
+        (Some("sonnet"), Some("claude-code"))
+    );
+    assert!(
+        opened.calls.made_of("SetEffort").is_empty(),
+        "its effort is as it was"
+    );
+    let switched = went(
+        &opened,
+        conversation.choose(Choice::new("codex", Some("gpt-5.2-codex"), None)),
+    );
+    opened.runtime.run();
+    assert_eq!(switched.get(), Some(true));
+    let switch = &opened.calls.made_of("SwitchAgent")[0];
+    assert_eq!(
+        (switch["agentId"].as_str(), switch["model"].as_str()),
+        (Some("codex"), Some("gpt-5.2-codex"))
+    );
+}
+
+#[test]
+fn starts_the_agent_picked_with_no_lead_where_its_screen_picks_start_one_and_says_why_where_it_didnt()
+ {
+    let opened = opened();
+    let conversation = talking(&opened, json!({ "threadId": "t1", "session": null }), true);
+    opened.calls.refuse("StartSession", not_found());
+    let taken = went(
+        &opened,
+        conversation.choose(Choice::new("codex", None, None)),
+    );
+    opened.runtime.run();
+    assert_eq!(taken.get(), Some(false));
+    assert_eq!(opened.calls.made_of("StartSession")[0]["agentId"], "codex");
+    assert!(conversation.error().is_some());
+
+    // The coordinator's waits for what the person says next.
+    let waits = support::opened();
+    let coordinator = talking(&waits, json!({ "threadId": "t1", "session": null }), false);
+    let taken = went(&waits, coordinator.choose(Choice::new("codex", None, None)));
+    waits.runtime.run();
+    assert_eq!(taken.get(), Some(true));
+    assert!(waits.calls.made_of("StartSession").is_empty());
+}
+
+#[test]
+fn answers_the_agents_question_saying_what_went_wrong_in_words() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.refuse("AnswerQuestion", not_found());
+    let said = Rc::new(std::cell::RefCell::new(None));
+    let kept = said.clone();
+    let answering = conversation.answer_question("a1", Default::default());
+    opened
+        .scope
+        .detach(async move { *kept.borrow_mut() = Some(answering.await) });
+    opened.runtime.run();
+    assert!(said.borrow().as_ref().is_some_and(|words| words.is_some()));
+}
