@@ -1,0 +1,2864 @@
+# Written by apps/native/scripts/css.ts from apps/desktop/src/renderer: never edited by hand.
+S renderer/features/automations/Automations.module.css 345
+R - .room
+D flex 1
+D min-height 0
+R - .pending
+D max-width 880px
+D margin 0 auto
+D padding 36px 40px
+R - .failure
+D max-width 880px
+D margin 36px auto 0
+D padding 0 40px
+R - .cardFailure
+D margin 6px 0 0
+S renderer/features/board/Board.module.css 329
+R - .actions
+D display flex
+D flex-wrap wrap
+D gap 8px
+D margin-top 16px
+R - .failure
+D margin 16px 0 0
+D white-space pre-line
+R - .chips
+D display flex
+D flex-direction column
+D gap 4px
+R - .shelfNote
+D margin 0 2px
+D font-size 11.5px
+D line-height 1.45
+D color var(--t-3)
+D text-wrap pretty
+R - .held
+D color var(--warm)
+R - .heldLink
+D font-size 11.5px
+S renderer/features/browser/PageTab.module.css 360
+R - .tab
+D height 100%
+D display flex
+D flex-direction column
+D background var(--paper)
+R - .page
+D flex 1
+D min-height 0
+D display flex
+R - .page > *
+D flex 1
+R - .comments
+D display flex
+D flex-wrap wrap
+D gap 8px
+D margin 0
+D padding 10px 14px 12px
+D border-top 1px solid var(--line)
+D list-style none
+S renderer/features/canvases/ArtifactRoom.module.css 344
+Q 1 media width<=760
+R - .room
+D flex 1
+D min-height 0
+D display flex
+D flex-direction column
+D background var(--paper)
+R - .body
+D flex 1
+D min-height 0
+D display flex
+R - .actions
+D display inline-flex
+D align-items center
+R - .chat
+D position relative
+D flex none
+D min-width 0
+D padding-right 8px
+D min-height 0
+D display flex
+D flex-direction column
+D border-right 1px solid var(--line-2)
+D background var(--n-2)
+R - .chat > .handle
+D right -1px
+R - .chat > .handle::after
+D left auto
+D right 0
+R - .dragging
+D position fixed
+D inset 0
+D z-index 2147483646
+D cursor col-resize
+R - .canvas
+D flex 1
+D min-width 0
+D min-height 0
+D display flex
+D flex-direction column
+R - .canvas > *
+D flex 1
+D min-height 0
+D border-left 0
+D animation none
+R - .first
+D flex 1
+D min-height 0
+D display flex
+D flex-direction column
+D gap 8px
+D padding 0 12px 12px
+R - .empty
+D flex 1
+R - .drawing
+D position relative
+D flex 1
+D min-height 0
+R - .undrawn
+D display grid
+D place-items center
+D font-size 13px
+D color var(--t-3)
+D background var(--sunk)
+R 1 .body
+D flex-direction column
+R 1 .chat
+D !width auto
+D padding-right 0
+D height 45%
+D border-right 0
+D border-bottom 1px solid var(--line-2)
+R 1 .handle
+D display none
+S renderer/features/canvases/DownloadCanvas.module.css 332
+R - .failed
+D display flex
+D flex-direction column
+D align-items flex-start
+D gap 10px
+D max-width 260px
+R - .failed p
+D margin 0
+D font-size 12.5px
+D line-height 1.45
+D color var(--t-1)
+S renderer/features/canvases/SaveCanvas.module.css 333
+R - .waiting
+D margin 18px 14px
+S renderer/features/connections/Connections.module.css 339
+Q 1 media width<=640
+R - .connections
+D display flex
+D flex-direction column
+D gap 8px
+R - .here
+D display grid
+D justify-items start
+D gap 14px
+R - .here > :last-child
+D justify-self stretch
+R - .inCard
+D display grid
+D justify-items start
+D gap 14px
+D padding 4px 0 6px
+R - .inCard > :first-child
+D justify-self stretch
+R - .reading
+D display grid
+D gap 8px
+R - .sideBody
+D padding-top 18px
+R - .side
+D max-width 420px
+D margin 8px auto 0
+R - .error
+D margin 0
+R - .columns
+D display grid
+D grid-template-columns repeat(2, minmax(0, 1fr))
+R - .column
+D display flex
+D flex-direction column
+D gap 6px
+D min-width 0
+D padding 4px 18px 6px
+R - .column:first-child
+D padding-left 2px
+R - .column + .column
+D box-shadow inset 1px 0 var(--line)
+R - .columnTitle
+D margin 0
+D font-size 12.5px
+D font-weight 600
+D color var(--t-2)
+R - .columnNote
+D margin 0 0 6px
+D font-size 12px
+D color var(--t-3)
+R 1 .columns
+D grid-template-columns minmax(0, 1fr)
+D gap 18px
+R 1 .column
+D padding 0
+R 1 .column + .column
+D box-shadow none
+R - .dialog
+D top 10vh
+D max-height 80vh
+R - .names
+D display grid
+D margin 4px 0 0
+D padding 0
+D list-style none
+D font-family var(--mono)
+D font-size 12px
+D overflow-wrap anywhere
+R - .offeredLabel
+D margin 10px 0 -4px 16px
+D font-size 12px
+D color var(--t-3)
+S renderer/features/edge/Edge.module.css 368
+R - .menu
+D height 100vh
+D overflow-y auto
+D background var(--n-1)
+S renderer/features/finder/one.module.css 319
+Q 1 media reduced-motion=reduce
+R - .box
+D border-radius 12px
+R - .box .field
+D min-height 54px
+D padding 0 14px 0 18px
+D gap 8px
+D border-bottom 0
+R - .box .field:focus-within
+D box-shadow none
+R - .box .field input
+D height 52px
+D font-size 15px
+R - .chip
+D flex 0 1 auto
+D display inline-flex
+D align-items center
+D gap 5px
+D max-width 280px
+D height 24px
+D padding 0 8px
+D border-radius 6px
+D background var(--chip)
+D font-size 12.5px
+D font-weight 500
+D line-height 1
+D color var(--t-1)
+D white-space nowrap
+R - .chip > span
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+R - .chip svg
+D flex none
+D color var(--t-2)
+R - .asking
+D background var(--signal-paper)
+D color var(--signal)
+R - .asking svg
+D color var(--signal)
+R - .hint
+D flex none
+D display inline-flex
+D align-items center
+D gap 7px
+D font-size 12.5px
+D line-height 1
+D color var(--t-3)
+D white-space nowrap
+R - .results
+D flex 1
+D min-height 0
+D overflow-y auto
+D padding 0 8px 8px
+D border-top 1px solid var(--line)
+D scroll-padding 36px 0 8px
+R - .within
+D position relative
+D padding-top 4px
+R - .glide
+D position absolute
+D top 0
+D left 0
+D right 0
+D border-radius 8px
+D background var(--hover-paper)
+D pointer-events none
+D transition transform var(--slide) var(--ease-slide), height var(--slide) var(--ease-slide), opacity var(--fast) var(--ease)
+R - .box [role='option']
+D position relative
+D min-height 38px
+D padding 7px 12px
+R - .box [role='option'][aria-selected='true']
+R - .box [role='option']:active
+D background transparent
+R - .box [data-label]
+D padding 12px 12px 6px
+D font 500 12px/1 var(--font)
+D letter-spacing 0
+D text-transform none
+D color var(--t-3)
+R - .box .top
+D min-height 44px
+R - .top [data-title]
+D font-size 14px
+D font-weight 500
+R - .more
+D display inline-flex
+D opacity 0
+D transition opacity var(--fast) var(--ease)
+R - [aria-selected='true'] .more
+D opacity 1
+R - .quoted
+D color var(--t-2)
+R - .quiet
+D margin 0
+D padding 14px 12px 10px
+D font-size 13px
+D color var(--t-3)
+R - .notice
+D position fixed
+D z-index var(--z-float)
+D bottom 16px
+D left 16px
+D right 16px
+D display flex
+D gap 12px
+D align-items center
+D padding 12px 16px
+D color var(--bad)
+D background var(--paper)
+D border 1px solid var(--line-2)
+D border-radius 8px
+D box-shadow var(--lift-dialog)
+R - .notice > span
+D flex 1
+R 1 .glide
+D transition none
+S renderer/features/finder/search.module.css 320
+R - .overlay
+D position fixed
+D inset 0
+D z-index var(--z-dialog)
+D background var(--scrim)
+R - .dialog
+D position fixed
+D z-index var(--z-dialog)
+D top 12vh
+D left 0
+D right 0
+D margin-inline auto
+D transform-origin top center
+D display flex
+D flex-direction column
+D width min(var(--width, 640px), calc(100vw - 32px))
+D height min(var(--height, 520px), 74vh)
+D background var(--paper)
+D border 1px solid var(--line-2)
+D border-radius 14px
+D overflow hidden
+D box-shadow var(--lift-dialog)
+D color var(--t-1)
+R - .dialog:focus
+D outline none
+R - .fit
+D height auto
+R - .inner
+D flex none
+D display flex
+D flex-direction column
+D min-height 0
+D max-height min(var(--height, 520px), 74vh)
+R - .field
+D flex none
+D display flex
+D align-items center
+D gap 8px
+D min-height 50px
+D padding 0 16px
+D border-bottom 1px solid var(--line)
+D color var(--t-3)
+R - .field input
+D flex 1
+D min-width 0
+D height 48px
+D border 0
+D outline 0
+D background transparent
+D font-size 14.5px
+D color var(--t-1)
+R - .field input::placeholder
+D color var(--t-3)
+R - .field:focus-within
+D box-shadow inset 0 -1.5px 0 var(--signal)
+R - .label
+D display flex
+D align-items baseline
+D gap 8px
+D padding 10px 10px 4px
+D font 500 10.5px/1 var(--font-label)
+D letter-spacing 0.06em
+D text-transform uppercase
+D color var(--t-3)
+R - .label:first-child
+D padding-top 6px
+R - .labelCount
+D font-variant-numeric tabular-nums
+D letter-spacing 0
+R - .labelMore
+D margin-left auto
+D display inline-flex
+D align-items center
+D gap 4px
+D letter-spacing 0
+D text-transform none
+D font 400 11.5px/1 var(--font)
+R - .row
+D display grid
+D grid-template-columns 18px minmax(0, 1fr) auto
+D column-gap 10px
+D align-items center
+D min-height 34px
+D padding 6px 10px
+D border-radius 8px
+D cursor default
+R - .row[aria-selected='true']
+D background var(--hover-paper)
+R - .row:active
+D background var(--pressed-paper)
+R - .icon
+D display flex
+D align-items center
+D justify-content center
+D width 18px
+D color var(--t-3)
+R - .row[aria-selected='true'] .icon
+D color var(--t-2)
+R - .main
+D display flex
+D align-items baseline
+D gap 8px
+D min-width 0
+R - .title
+D flex 0 1 auto
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
+D font-size 13.5px
+D color var(--t-1)
+R - .facts
+D flex 0 10000 auto
+D min-width 0
+D display flex
+D align-items baseline
+D gap 8px
+D overflow hidden
+D white-space nowrap
+D font-size 12px
+D color var(--t-3)
+R - .facts > span
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+R - .row[aria-selected='true'] .facts
+D color var(--t-2)
+R - .mono
+D font-family var(--mono)
+D font-size 11.5px
+R - .num
+D font-variant-numeric tabular-nums
+R - .project
+D display inline-flex
+D flex none
+D align-self center
+D align-items center
+D gap 5px
+D font-weight 500
+D color var(--t-2)
+R - .end
+D display flex
+D align-items center
+D gap 10px
+D justify-self end
+R - .state
+D font-size 11.5px
+D color var(--t-3)
+D white-space nowrap
+R - .live
+D color var(--live)
+R - .signal
+D color var(--signal)
+R - .bad
+D color var(--danger)
+R - .danger .title
+D color var(--danger)
+R - .danger .icon
+D color var(--danger)
+R - .hit
+D background none
+D color var(--t-1)
+D font-weight 600
+R - .passage
+D grid-column 2 / 4
+D display -webkit-box
+D -webkit-box-orient vertical
+D -webkit-line-clamp 2
+D line-clamp 2
+D overflow hidden
+D overflow-wrap anywhere
+D margin-top 2px
+D font-size 12.5px
+D line-height 1.45
+D color var(--t-3)
+R - .row[aria-selected='true'] .passage
+D color var(--t-2)
+R - .who
+D font-weight 500
+D color var(--t-2)
+S renderer/features/foot/Foot.module.css 342
+R - .foot
+D position relative
+D flex none
+R - .name
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
+D font-weight 500
+R - .state
+D flex none
+D font-size 12px
+D color var(--t-3)
+R - .where
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
+D font-size 12px
+D color var(--t-3)
+R - .path
+D min-width 0
+D overflow hidden
+D font-size 11.5px
+D color var(--t-3)
+R - .faint
+D flex none
+D color var(--t-3)
+R - .console
+D background var(--terminal-paper)
+R - .terminal
+D height 100%
+S renderer/features/home/Home.module.css 324
+R - .window
+D display flex
+D flex-direction column
+D height 100%
+D background var(--n-2)
+R - .body
+D flex 1
+D min-height 0
+R - .failure
+D margin 0
+D padding 8px 24px
+D border-bottom 1px solid var(--line)
+D white-space pre-line
+R - .chatsFailure
+D margin 0 12px
+S renderer/features/newProject/NewProject.module.css 350
+R - .window
+D height 100%
+D min-height 0
+D background var(--n-2)
+R - .older
+D display flex
+D flex-direction column
+D align-items center
+D justify-content center
+D gap 12px
+D height 100%
+D padding 32px
+D container-type inline-size
+R - .olderLine
+D max-width 460px
+D margin 0 0 8px
+D font-size 15px
+D line-height 1.5
+D text-align center
+D color var(--t-2)
+D text-wrap pretty
+R - .fieldset
+D min-width 0
+D margin 0
+D padding 0
+D border 0
+R - .stack
+D display grid
+D gap 22px
+R - .folders
+D display grid
+D gap 8px
+R - .addFolder
+D justify-self start
+R - .inPlace
+D display grid
+D justify-items start
+D gap 10px
+D padding 16px 18px 14px
+D border-radius var(--r-lg)
+D background var(--paper)
+D box-shadow 0 0 0 1px var(--line-2)
+R - .inPlace > :first-child
+D width 100%
+R - .inPlaceBack
+D font-size 12px
+R - .cloneWhere
+D display flex
+D align-items baseline
+D gap 8px
+D margin 8px 2px 0
+D color var(--t-3)
+D font-size 12px
+R - .link
+D color var(--signal)
+D text-decoration underline
+D text-underline-offset 2px
+R - .elsewhere
+D display grid
+D gap 12px
+D margin-top 26px
+R - .elsewhereHead
+D display grid
+D gap 4px
+D padding 0 10px
+R - .elsewhereTitle
+D margin 0
+D font 600 14px/1.3 var(--font)
+D color var(--t-1)
+R - .elsewhereLine
+D margin 0
+D font-size 12.5px
+D color var(--t-3)
+S renderer/features/news/AltharPage.module.css 362
+R - .page
+D display flex
+D flex-direction column
+D height 100%
+D min-height 0
+D background var(--paper)
+R - .bar
+D flex none
+R - .view
+D position relative
+D flex 1
+D min-height 0
+R - .crumb
+D display flex
+D min-width 0
+D margin 0
+D padding-left 4px
+D font inherit
+R - .crumbName
+D display flex
+D align-items center
+D gap 9px
+D padding 3px 0
+D font-size 13.5px
+D font-weight 600
+D letter-spacing -0.01em
+D color var(--t-1)
+S renderer/features/phones/Phones.module.css 317
+R - .paired
+D display grid
+D gap 6px
+D margin 22px -8px 0
+D padding-top 16px
+D border-top 1px solid var(--line)
+R - .pairedHead
+D padding 0 8px
+D font-size 12px
+D font-weight 500
+D color var(--t-2)
+R - .problem
+D padding 0 8px
+D font-size 12.5px
+D color var(--danger)
+R - .soon
+D margin-bottom 16px
+S renderer/features/project/Asides.module.css 358
+R - .bar
+D position absolute
+D top 0
+D left 0
+D max-width 100%
+D z-index 2
+R - .quote
+D display flex
+D align-items flex-start
+D gap 8px
+D padding 6px 4px 6px 10px
+D border-left 2px solid var(--line-2)
+D color var(--t-2)
+D font-size 12.5px
+R - .quoteText
+D flex 1
+D min-width 0
+D display -webkit-box
+D -webkit-line-clamp 3
+D -webkit-box-orient vertical
+D overflow hidden
+R - .ghost
+D position fixed
+D z-index 60
+D margin 0
+D pointer-events none
+D background var(--n-0)
+D box-shadow 0 12px 30px rgb(0 0 0 / 0.2)
+R - :global([data-arrived])
+D animation arrived 1.4s var(--ease-out)
+K - arrived
+F 0
+D box-shadow 0 0 0 3px var(--live)
+F 100
+D box-shadow 0 0 0 3px transparent
+S renderer/features/project/Card.module.css 328
+R - .stack
+D display grid
+D gap 8px
+S renderer/features/project/Project.module.css 359
+R - .window
+D display flex
+D flex-direction column
+D height 100%
+D background var(--n-2)
+R - .rooms
+D position relative
+D display flex
+D flex 1
+D min-height 0
+R - .over
+D position absolute
+D top 0
+D bottom 0
+D z-index var(--z-float)
+D height auto
+D box-shadow 0 0 0 1px var(--line-2), 12px 0 32px -8px var(--shadow)
+R - .over aside
+D border-left 0
+R - .overLeft
+D box-shadow 0 0 0 1px var(--line-2), -12px 0 32px -8px var(--shadow)
+R - .settings
+D flex 1
+D min-height 0
+R - .talk
+D --thread-under 24px
+D position relative
+D display flex
+D flex 1
+D flex-direction column
+D min-width 0
+R - .both .talk
+D --face-surface var(--n-1)
+D position relative
+D flex none
+D width 560px
+D background var(--n-1)
+R - .board
+D display flex
+D flex 1
+D flex-direction column
+D min-width 0
+D overflow clip
+D padding 0 0 0 16px
+R - .board > .failure
+D padding 16px 16px 0 0
+R - .both.swapped
+D flex-direction row-reverse
+R - .dock
+D flex none
+D margin-left -16px
+D padding 12px 16px 14px
+D border-top 1px solid var(--line)
+R - .dock > .composer
+D width min(720px, 100%)
+D margin 0 auto
+R - .both .board
+D --lane-min 186px
+D --board-start-line 0px
+D --board-justify start
+D padding 0
+R - .both .board > .failure
+D padding-left 16px
+R - .both.swapped .board
+D --board-start-line 1px
+D --board-end-line 0px
+D --board-justify safe end
+R - .face
+D flex 1
+D min-height 0
+R - .coordinatorFace
+D display flex
+D flex 1
+D flex-direction column
+D min-height 0
+R - .loading
+D display grid
+D flex 1
+D place-items center
+R - .reading
+D flex 1
+D min-height 0
+D padding-top 40px
+D overflow clip
+R - .composer
+D display grid
+D grid-template-columns minmax(0, 1fr)
+D gap 8px
+R - .failure
+D margin 0
+R - .firstConnections
+D margin-top 8px
+R - .unsent
+D margin-top 8px
+S renderer/features/project/TaskAskOf.module.css 357
+R - .failure
+D margin 6px 0 0
+S renderer/features/projectSettings/GeneralSection.module.css 353
+R - .computer
+D display inline-flex
+D align-items center
+D gap 6px
+D color var(--t-2)
+R - .path
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-2)
+S renderer/features/projectSettings/ProjectSettings.module.css 354
+R - .quiet
+D margin 0
+D font-size 11.5px
+D line-height 1.45
+D color var(--t-3)
+R - .glyph
+D color var(--t-3)
+R - .code
+D padding 1px 6px
+D border-radius 5px
+D font-size 12px
+D line-height 18px
+S renderer/features/projectSettings/RunningSection.module.css 355
+R - .runName
+D display inline-flex
+D align-items center
+D gap 8px
+D max-width 100%
+D min-width 0
+D vertical-align bottom
+R - .runWords
+D overflow hidden
+D text-overflow ellipsis
+R - .command
+D font-family var(--mono)
+D font-size 12.5px
+R - .first
+D flex none
+D height 17px
+D padding 0 6px
+D border-radius 5px
+D background var(--sunk)
+D font-size 10.5px
+D font-weight 600
+D line-height 17px
+D letter-spacing 0.02em
+D color var(--t-2)
+R - .more
+D justify-self start
+S renderer/features/projectSettings/TasksSection.module.css 356
+R - .pullRequest
+D display grid
+D gap 10px
+D min-width 0
+R - .finished
+D display grid
+D gap 4px
+D padding 12px 16px
+R - .finished ol
+D border-top 0
+R - .finished li
+D grid-template-columns minmax(0, 1fr)
+D margin 0
+D padding 0
+D border 0
+R - .finished li > :first-child
+D position absolute
+D width 1px
+D height 1px
+D overflow hidden
+D clip-path inset(50%)
+D white-space nowrap
+R - .finished li > p
+D grid-column 1
+D font-size 14px
+D line-height 1.75
+S renderer/features/repositories/Repositories.module.css 352
+R - .error
+D margin 0
+S renderer/features/repositories/RepositoryPage.module.css 351
+R - .remote
+D display inline-flex
+D align-items center
+D gap 6px
+D min-width 0
+R - .path
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-2)
+R - .leave
+D display flex
+D align-items baseline
+D gap 10px
+D margin-left -8px
+R - .leave > button.leaveButton
+R - .leave > button.leaveButton:hover:not(:disabled)
+D color var(--danger)
+R - .keeps
+D font-size 12px
+D color var(--t-3)
+S renderer/features/rules/CommandComposer.module.css 346
+Q 1 media hover=hover pointer=fine
+Q 2 media reduced-motion=reduce
+Q 3 media width<820
+R - .composer
+D display grid
+D gap 12px
+R - .panel
+D display grid
+D border-radius 12px
+D background var(--paper)
+D box-shadow 0 0 0 1px var(--line-2), var(--lift-card)
+R - .panel > * + *
+D background linear-gradient(var(--line), var(--line)) no-repeat 16px 0 / calc(100% - 32px) 1px
+R - .line
+D display flex
+D align-items center
+D gap 10px
+D padding 12px 16px
+R - .prompt
+D display grid
+D flex none
+D place-items center
+D width 30px
+D height 30px
+D border-radius 99px
+D background var(--t-1)
+D color var(--paper)
+R - .field.field
+D flex 1
+D min-width 0
+D height 36px
+D border-color transparent
+D background var(--sunk)
+D font-family var(--mono)
+D font-size 14px
+D box-shadow none
+R - .field.field:focus
+D border-color var(--n-5)
+D background var(--paper)
+R - .row
+D display grid
+D grid-template-columns 168px minmax(0, 1fr)
+D align-items center
+D gap 12px
+D padding 12px 16px
+R - .rowName
+D font-size 13px
+D font-weight 500
+D color var(--t-1)
+R - .choices
+D display grid
+D grid-template-columns repeat(3, minmax(0, 1fr))
+D gap 8px
+R - .choice
+D position relative
+D display grid
+D grid-template-columns auto minmax(0, 1fr)
+D grid-template-rows auto auto
+D column-gap 10px
+D row-gap 1px
+D align-items center
+D padding 10px 12px
+D border 0
+D border-radius 10px
+D background var(--paper)
+D box-shadow 0 0 0 1px var(--line-2)
+D text-align left
+D font inherit
+D color inherit
+D cursor pointer
+D transition background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--press) var(--ease-out)
+R - .choice:active
+D transform scale(var(--scale-press))
+R - .choice:has(.radio:focus-visible)
+D outline 2px solid var(--t-1)
+D outline-offset 2px
+R - .radio
+D position absolute
+D width 1px
+D height 1px
+D margin 0
+D opacity 0
+D pointer-events none
+R - .choice[data-checked]
+D background var(--n-2)
+D box-shadow 0 0 0 1.5px var(--t-1)
+R 1 .choice:not([data-checked]):hover
+D box-shadow 0 0 0 1px var(--n-5)
+R - .choiceDisc
+D display grid
+D grid-row span 2
+D place-items center
+D width 28px
+D height 28px
+D border-radius 99px
+D background var(--sunk)
+D color var(--t-2)
+R - .choice[data-checked] .choiceDisc
+D background var(--t-1)
+D color var(--paper)
+R - .choice[data-checked][data-decision='never'] .choiceDisc
+D background var(--danger)
+R - .choiceName
+D font-size 13px
+D font-weight 500
+D color var(--t-1)
+R - .choiceLine
+D overflow hidden
+D font-size 11.5px
+D white-space nowrap
+D text-overflow ellipsis
+D color var(--t-3)
+R - .says
+D display grid
+D gap 3px
+D min-height 18px
+D padding 0 4px
+D font-size 12.5px
+D color var(--t-2)
+R - .says [data-tone='warn']
+D font-weight 500
+D color var(--t-1)
+R - .says [data-tone='problem']
+D color var(--danger)
+R - .inline
+D padding 1px 5px
+D border-radius 5px
+D background var(--sunk)
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-1)
+R - .foot
+D display flex
+D align-items center
+D gap 8px
+R 2 .choice:active
+D transform none
+R 3 .row
+D grid-template-columns minmax(0, 1fr)
+D gap 8px
+R 3 .choices
+D grid-template-columns minmax(0, 1fr)
+S renderer/features/rules/Rules.module.css 347
+R - .error
+D margin 0
+R - .pattern
+D font-family var(--mono)
+D font-size 12.5px
+D color var(--t-1)
+R - .drilled
+D padding 14px 18px 16px
+D border-radius 12px
+D background var(--paper)
+D box-shadow 0 0 0 1px var(--line-2), var(--lift-card)
+R - .figures
+D padding 14px 16px
+R - .none
+D margin 0
+D padding 14px 16px
+D font-size 12px
+D color var(--t-3)
+R - .figures .none
+D padding 0
+S renderer/features/rules/SandboxList.module.css 348
+Q 1 media hover=hover pointer=fine
+Q 2 media reduced-motion=reduce
+Q 3 media width<=820
+R - .sandbox
+D display grid
+D gap 4px
+R - .adder
+D display grid
+D grid-template-columns auto minmax(0, 340px) minmax(0, 1fr)
+D align-items center
+D gap 10px
+D padding 2px 0 10px
+R - .adderIcon
+D color var(--t-3)
+R - .adderField
+D font-family var(--mono)
+D font-size 12.5px
+R - .adderSays
+D overflow hidden
+D font-size 12px
+D white-space nowrap
+D text-overflow ellipsis
+D color var(--t-3)
+R - .adderSays b
+D font-weight 500
+D color var(--t-1)
+R - .adderKey
+D margin-left 4px
+R - .adderSays[data-problem]
+D white-space normal
+D color var(--danger)
+R - .groups
+D display grid
+R - .group
+D display grid
+D grid-template-columns 136px 1fr
+D gap 12px
+D align-items baseline
+D padding 10px 0
+R - .group + .group
+D box-shadow inset 0 1px 0 var(--line)
+R - .groupName
+D font-size 12px
+D color var(--t-2)
+R - .group[data-goes] .groupName
+D font-weight 500
+D color var(--t-1)
+R - .count
+D margin-left 2px
+D font-variant-numeric tabular-nums
+D color var(--t-4)
+R - .list
+D display flex
+D flex-wrap wrap
+D gap 4px
+D margin 0
+D padding 0
+D list-style none
+R - .token
+D position relative
+D display inline-flex
+D align-items center
+D gap 2px
+D height 22px
+D padding 0 4px 0 7px
+D border-radius 6px
+D background var(--sunk)
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-3)
+R - .token code
+D font inherit
+R - .token b
+D font-weight 500
+D color var(--t-1)
+R - .token[data-lit]
+D animation pop var(--enter) var(--ease-out) both
+R - .token[data-lit]::after
+D content ''
+D position absolute
+D inset -2px
+D border-radius 8px
+D box-shadow 0 0 0 1.5px var(--t-1)
+D pointer-events none
+D animation ring 1600ms var(--ease) both
+R - .token[data-match]
+D box-shadow 0 0 0 1.5px var(--t-1)
+K - pop
+F 0
+D transform scale(1.14)
+K - ring
+F 0 60
+D opacity 1
+F 100
+D opacity 0
+R - .remove
+D display grid
+D place-items center
+D width 14px
+D height 14px
+D padding 0
+D border 0
+D border-radius 4px
+D background none
+D color var(--t-4)
+D cursor pointer
+D transition opacity var(--fast) var(--ease), background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--press) var(--ease-out)
+R - .remove:active
+D transform scale(var(--scale-press))
+R - .remove:focus-visible
+D opacity 1
+R 1 .remove
+D opacity 0
+R 1 .token:hover .remove
+R 1 .remove:focus-visible
+D opacity 1
+R 1 .remove:hover
+D background var(--n-3)
+D color var(--t-1)
+R 2 .token[data-lit]
+D animation none
+R 2 .token[data-lit]::after
+D animation-duration 1ms
+R 2 .remove:active
+D transform none
+R 3 .group
+D grid-template-columns 1fr
+D gap 4px
+R 3 .adder
+D grid-template-columns auto minmax(0, 1fr)
+R 3 .adderSays
+D grid-column 2
+S renderer/features/settings/account/AccountSection.module.css 364
+R - .proving
+D display grid
+D justify-items start
+D gap 10px
+D margin-top 10px
+D padding 12px 14px
+D border-radius var(--r)
+D background var(--n-2)
+D box-shadow inset 0 0 0 1px var(--line)
+R - .provingLine
+D margin 0
+D font-size 12.5px
+D line-height 1.5
+D color var(--t-2)
+R - .provingWays
+D display inline-flex
+D flex-wrap wrap
+D align-items center
+D gap 10px
+S renderer/features/settings/agents/AgentsSection.module.css 367
+R - .quiet
+D margin 0
+D font-size 12px
+D color var(--t-3)
+R - .failed
+D justify-self start
+R - .quieter > :first-child
+D opacity 0.6
+R - .yours
+D color var(--signal)
+R - .failedLine
+D color var(--danger)
+R - .aside
+D display inline-flex
+D align-items center
+D gap 10px
+R - .dot
+D flex none
+D width 6px
+D height 6px
+D border-radius 99px
+D background var(--signal)
+R - .drillAside
+D display inline-flex
+D align-items center
+D gap 14px
+R - .get
+D display flex
+D justify-content flex-end
+D width 132px
+S renderer/features/settings/agents/ToolSections.module.css 365
+R - .failedLoad
+D margin 0
+R - .root
+D display contents
+R - .letter
+D font-size 13px
+D font-weight 600
+D line-height 1
+D color var(--t-2)
+R - .code
+D font-family var(--mono)
+D font-size 11.5px
+R - .failed
+R - .yours
+D display inline-flex
+D align-items center
+D gap 6px
+R - .failed
+D color var(--danger)
+R - .yours
+D color var(--signal)
+R - .failed::before
+R - .yours::before
+D content ''
+D flex none
+D width 6px
+D height 6px
+D border-radius 99px
+D background currentColor
+R - .places
+D display grid
+D gap 8px
+D margin 10px 0 0
+R - .place
+D display grid
+D gap 2px
+R - .place dt
+D display inline-flex
+D align-items center
+D gap 6px
+R - .place dd
+D min-width 0
+D margin 0 0 0 18px
+D overflow-wrap anywhere
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-3)
+R - .struck
+D text-decoration line-through
+R - .asked
+D display grid
+D gap 16px
+R - .targets
+D display grid
+D gap 10px
+D margin 0
+D padding 0
+D list-style none
+R - .target
+D display grid
+D grid-template-columns 16px max-content minmax(0, 1fr)
+D grid-template-areas 'mark name where' '. adds adds'
+D align-items center
+D column-gap 8px
+D row-gap 2px
+D font-size 12.5px
+R - .targetMark
+D grid-area mark
+D display inline-flex
+R - .targetName
+D grid-area name
+D font-weight 600
+D color var(--t-1)
+R - .targetWhere
+D grid-area where
+D overflow hidden
+D font 11px var(--mono)
+D white-space nowrap
+D text-overflow ellipsis
+D color var(--t-3)
+R - .targetAdds
+D grid-area adds
+D color var(--t-2)
+R - .leaves
+D display grid
+D gap 6px
+R - .leavesLabel
+D font-size 12px
+D font-weight 600
+D color var(--t-2)
+R - .leaveList
+D display grid
+D gap 4px
+D margin 0
+D padding-left 18px
+D font-size 12.5px
+D line-height 1.45
+D color var(--t-2)
+R - .quiet
+D margin 0
+D font-size 12px
+D line-height 1.45
+D color var(--t-3)
+S renderer/features/settings/appearance/AppearanceSection.module.css 363
+R - .example
+D font-size 12px
+D color var(--t-3)
+R - div.here
+D border-radius 12px
+D box-shadow 0 0 0 1px var(--line-2), var(--lift-card)
+R - .icons
+D display grid
+D overflow hidden
+D min-width 0
+D border-radius 12px
+D background var(--paper)
+D box-shadow 0 0 0 1px var(--line-2), var(--lift-card)
+R - .icons > .dock
+D height 128px
+D border-radius 0
+D box-shadow inset 0 -1px 0 var(--line-2)
+R - .iconChoices
+D padding 10px
+R - .failed
+D margin 0
+S renderer/features/settings/setting/ChangedBy.module.css 349
+R - .changed
+D margin 0 0 14px
+D padding 0
+D list-style none
+D font-size 12.5px
+D color var(--t-2)
+R - .changed li + li
+D margin-top 2px
+R - .lines
+D margin 2px 0 0
+D padding 0 0 0 14px
+D list-style none
+D color var(--t-3)
+D overflow-wrap anywhere
+S renderer/features/settings/setting/Settings.module.css 321
+R - .quiet
+D margin 0
+D font-size 12px
+D color var(--t-3)
+R - .failed
+D margin 0
+R - .fromHere
+D display flex
+D flex-wrap wrap
+D align-items center
+D gap 12px 14px
+D margin-block-end 18px
+D padding 14px 16px
+D border-radius var(--r-lg)
+D background var(--paper)
+D box-shadow 0 0 0 1px var(--line-2), var(--lift-card)
+R - .fromHereGlyph
+D display grid
+D place-items center
+D flex none
+D align-self flex-start
+D width 34px
+D height 34px
+D border-radius 50%
+D color var(--t-2)
+D background var(--n-1)
+D box-shadow inset 0 0 0 1px var(--line-2)
+R - .fromHereWords
+D display grid
+D gap 7px
+D flex 1 1 260px
+D min-width 0
+R - .fromHereTitle
+D margin 0
+D font-size 13px
+D font-weight 600
+D line-height 1.35
+D color var(--t-1)
+R - .fromHereNames
+D display flex
+D flex-wrap wrap
+D gap 5px
+D margin 0
+D padding 0
+D list-style none
+R - .fromHereNames li
+D overflow hidden
+D max-width 100%
+D padding 2px 7px
+D border-radius var(--r-sm)
+D font-family var(--mono)
+D font-size 11.5px
+D line-height 1.45
+D color var(--t-2)
+D white-space nowrap
+D text-overflow ellipsis
+D background var(--well)
+D box-shadow inset 0 0 0 1px var(--line-2)
+R - .fromHereNames .fromHereMore
+D font-family var(--font)
+D color var(--t-3)
+D background none
+D box-shadow none
+R - .fromHereNote
+R - .fromHereFailed
+D margin 0
+D font-size 12px
+D line-height 1.45
+D text-wrap pretty
+R - .fromHereNote
+D color var(--t-3)
+R - .fromHereFailed
+D color var(--danger)
+R - .fromHereAdd
+D flex none
+D margin-inline-start auto
+R - .quick
+D display grid
+D gap 10px
+R - .agents
+D display grid
+D gap 16px
+R - .under
+D display grid
+D gap 12px
+R - .coAuthor
+D padding-top 4px
+R - .skills
+D display grid
+D gap 18px
+R - .skillUpdates
+D display flex
+D flex-wrap wrap
+D align-items center
+D gap 8px 12px
+R - .heldPage
+D display grid
+D gap 16px
+S renderer/features/start/Start.module.css 366
+R - .window
+D display flex
+D flex-direction column
+D height 100%
+D background var(--n-2)
+R - .bare
+D position relative
+R - .bare .over
+D position absolute
+D inset 0 0 auto
+D z-index 2
+D background transparent
+D border-bottom 0
+R - .error
+D margin 8px 0
+R - .failure
+D display flex
+D flex-direction column
+D align-items flex-start
+D gap 8px
+R - .staysHere
+D display flex
+D align-items center
+D gap 8px
+D margin 14px 0 0
+D color var(--t-2)
+D font-size 12.5px
+R - .staysHere > button
+D margin-left auto
+S renderer/features/tabs/Tabs.module.css 323
+R - .frame
+D display flex
+D flex-direction column
+D height 100%
+R - .screen
+D flex 1
+D min-height 0
+S renderer/features/task/Task.module.css 341
+Q 1 container - width<=960
+Q 2 container - width<=820
+R - .window
+D display flex
+D flex-direction column
+D height 100%
+D background var(--n-2)
+R - .aside
+D display flex
+D flex 1
+D flex-direction column
+D min-height 0
+R - .face
+D flex 1
+D min-height 0
+R - .graphFace
+D flex 1
+D min-height 0
+D border-top 1px solid var(--line)
+R - .loading
+D display grid
+D flex 1
+D place-items center
+R - .reading
+D flex 1
+D min-height 0
+D padding-top 40px
+D overflow clip
+R - .composer
+D display grid
+D gap 8px
+R - .failure
+D margin 0
+D white-space pre-line
+R - .reach
+D flex none
+D padding 8px 24px
+D border-bottom 1px solid var(--line)
+R - .runIt
+D flex none
+D display flex
+D gap 8px
+D padding 6px 24px
+D border-bottom 1px solid var(--line)
+R - .issues
+D display flex
+D flex-direction column
+D gap 10px
+R - .fileAll
+D display flex
+D justify-content flex-end
+R - .quiet
+D margin 0
+D font-size 13px
+D color var(--t-3)
+R - .failureMore
+D font-size inherit
+R - .failureDetail
+D display block
+D margin-top 6px
+D max-height 14em
+D overflow auto
+D font-family var(--mono)
+D font-size 11.5px
+D line-height 1.5
+D color var(--t-2)
+D white-space pre-wrap
+D overflow-wrap anywhere
+R - .external
+D font-size 12.5px
+D color var(--t-1)
+D text-decoration underline
+D text-decoration-color var(--line-3)
+D text-underline-offset 2px
+R - .outputsFace
+D flex 1
+D min-height 0
+D display flex
+D flex-direction column
+R - .withPanel
+D flex 1
+D min-height 0
+D display grid
+D grid-template-columns minmax(0, 1fr) var(--panel-width, clamp(420px, 38vw, 600px))
+R - .withPanel > .outputs
+D height 100%
+R - .outputs
+D flex 1
+D min-height 0
+D overflow-y auto
+D container-type inline-size
+R - .outputsWide
+R - .outputsAlone
+R - .outputsChanged
+D display grid
+D gap 44px
+D align-items start
+D max-width 1480px
+D margin 0 auto
+D padding 28px 40px 72px
+R - .outputsWide
+D grid-template-columns minmax(0, 1fr) clamp(300px, 27vw, 360px)
+R - .outputsAlone
+D grid-template-columns minmax(0, 880px)
+D justify-content center
+R - .outputsChanged
+D grid-template-columns minmax(0, var(--measure))
+D justify-content center
+R - .side
+R - .sideAlone
+D display flex
+D flex-direction column
+D gap 12px
+D min-width 0
+R - .side
+D position sticky
+D top 20px
+D max-height calc(100vh - 140px)
+D overflow-y auto
+D margin -4px
+D padding 4px
+R 1 .outputsWide
+D grid-template-columns minmax(0, 1fr)
+D gap 28px
+R 1 .side
+D position static
+D order -1
+D max-height none
+D overflow visible
+R 2 .outputsWide
+R 2 .outputsAlone
+R 2 .outputsChanged
+D padding-inline 24px
+S renderer/features/task/graph/GraphFace.module.css 343
+R - .face
+D position relative
+D display flex
+D flex-direction column
+R - .face > :first-child
+D flex 1
+D min-height 0
+R - .floating
+D position absolute
+D bottom 16px
+D left 50%
+D z-index 4
+D max-width min(560px, calc(100% - 32px))
+D padding 6px 12px
+D border-radius 9px
+D background var(--paper)
+D box-shadow inset 0 0 0 1px var(--line-2)
+D transform translateX(-50%)
+R - .failure
+D margin 0
+D white-space pre-line
+R - .detail
+D display flex
+D flex-direction column
+D gap 10px
+D min-width 0
+R - .line
+D margin 0
+D font-size 13px
+D line-height 1.5
+D color var(--t-2)
+R - .show
+D align-self flex-start
+S renderer/features/task/parts.module.css 331
+R - .form
+D display grid
+D gap 8px
+R - .note
+D margin 0
+D font-size 12.5px
+D line-height 1.5
+D color var(--t-3)
+S renderer/features/task/thread/FastLaneOf.module.css 338
+R - .failure
+D margin 6px 0 0
+S renderer/features/task/thread/HelperWork.module.css 336
+R - .work
+D display flex
+D flex-direction column
+D gap 4px
+D max-height 320px
+D margin 2px 0 8px 12px
+D padding 8px 12px
+D overflow-y auto
+D border-radius 8px
+D background var(--well)
+D list-style none
+D font-size 12.5px
+D line-height 18px
+D color var(--t-2)
+R - .spoke
+D color var(--t-1)
+R - .ran
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-3)
+R - .said
+D color var(--t-3)
+S renderer/features/task/thread/TaskThread.module.css 337
+R - .published
+D display flex
+D flex-direction column
+D gap 8px
+S renderer/features/workspaces/Connect.module.css 315
+Q 1 media hover=hover pointer=fine
+Q 2 media reduced-motion=reduce
+R - .drawing
+D margin-bottom 20px
+R - .glyph
+D display grid
+D flex none
+D place-items center
+D width 30px
+D height 30px
+D border-radius 8px
+D background var(--well)
+D color var(--t-2)
+R - .words
+D display flex
+D flex 1
+D flex-direction column
+D gap 1px
+D min-width 0
+R - .live
+D display inline-flex
+D flex none
+D align-items center
+D gap 6px
+D font-size 12px
+D color var(--t-2)
+R - .identity
+D display flex
+D align-items center
+D gap 4px
+D margin-top 9px
+D padding-top 8px
+D border-top 1px solid var(--line)
+R - .workspaceId
+D flex 1
+D min-width 0
+D font 400 10.5px/16px var(--mono)
+D color var(--t-2)
+D white-space nowrap
+D overflow hidden
+R - .copyId
+D flex none
+R - .shelf
+D display flex
+D gap 10px
+D margin 12px 0 2px 40px
+R - .form
+D display flex
+D flex-direction column
+D gap 16px
+R - .note
+D margin 0
+D font-size 12px
+D line-height 1.5
+D color var(--t-3)
+R - .intro
+D display flex
+D flex-direction column
+D gap 8px
+D padding 0 2px
+R - .lede
+D margin 0
+D font-size 15px
+D font-weight 600
+D line-height 1.35
+D color var(--t-1)
+R - .copy
+D max-width 500px
+D margin 0
+D font-size 13px
+D line-height 1.55
+D color var(--t-2)
+R - .setup
+D display flex
+D flex-direction column
+D gap 14px
+R - .routes
+D display grid
+D grid-template-columns repeat(2, minmax(0, 1fr))
+D gap 10px
+R - .routes[data-ways='3']
+D grid-template-columns repeat(3, minmax(0, 1fr))
+R - .distros
+D display grid
+D grid-template-columns repeat(2, minmax(0, 1fr))
+D gap 8px
+R - .route
+D display flex
+D align-items center
+D gap 10px
+D min-width 0
+D padding 10px 12px
+D border-radius 10px
+D text-align left
+D background transparent
+D box-shadow inset 0 0 0 1px var(--line-2)
+D transition background var(--fast) var(--ease), box-shadow var(--fast) var(--ease)
+R 1 .route:hover
+D background var(--n-2)
+R - .route[aria-checked='true']
+D background var(--paper)
+D box-shadow inset 0 0 0 1.5px var(--t-1), var(--lift-card)
+R - .route[aria-checked='true'] .glyph
+D background var(--t-1)
+D color var(--paper)
+R - .route[data-faint] .words
+D opacity 0.62
+R - .route:disabled
+D cursor default
+R 1 .route:disabled:hover
+D background transparent
+R - .route:focus-visible
+D outline 2px solid var(--focus, var(--live))
+D outline-offset 2px
+R - .routeTitle
+D display flex
+D align-items center
+D gap 6px
+D font-size 13px
+D font-weight 600
+D line-height 18px
+D color var(--t-1)
+R - .routeLine
+D font-size 12px
+D line-height 16px
+D color var(--t-3)
+R - .tag
+D padding 0 6px
+D border-radius 99px
+D font-size 10.5px
+D font-weight 500
+D line-height 16px
+D color var(--live)
+D background color-mix(in srgb, var(--live) 12%, transparent)
+R - .tag[data-quiet]
+D color var(--t-2)
+D background var(--n-2)
+R - .detail
+D display flex
+D flex-direction column
+D gap 10px
+R - .term
+D display flex
+D align-items center
+D gap 10px
+D min-width 0
+D padding 6px 6px 6px 14px
+D border-radius 10px
+D background var(--term)
+R - .prompt
+D font 400 12.5px/20px var(--mono)
+D color var(--term-t4)
+R - .command
+D flex 1
+D min-width 0
+D overflow-x auto
+D font 500 12.5px/20px var(--mono)
+D color var(--term-t1)
+D white-space nowrap
+R - .termCopy
+D flex none
+R - .aside
+D margin 0
+D font-size 12px
+D line-height 1.5
+D color var(--t-3)
+R - .link
+D display inline-flex
+D align-items center
+D gap 3px
+D padding 0
+D font inherit
+D color var(--t-1)
+D text-decoration underline
+D text-decoration-color var(--line-3)
+D text-underline-offset 2px
+D background none
+D cursor pointer
+R 1 .link:hover
+D text-decoration-color currentColor
+R - .dialog
+D view-transition-name connect-dialog
+R - .dialog > :last-child
+D view-transition-name connect-actions
+R - .dialog > :first-child
+D view-transition-name connect-title
+R - .drawing
+D view-transition-name connect-board
+R - .drawing [data-part='here']
+D view-transition-name connect-here
+R - .drawing [data-part='there']
+D view-transition-name connect-workspace
+R - .drawing [data-part='wire']
+D view-transition-name connect-wire
+R - .body
+D view-transition-name connect-body
+R - :global(::view-transition-group(connect-dialog))
+R - :global(::view-transition-group(connect-actions))
+R - :global(::view-transition-group(connect-title))
+R - :global(::view-transition-group(connect-board))
+R - :global(::view-transition-group(connect-here))
+R - :global(::view-transition-group(connect-workspace))
+R - :global(::view-transition-group(connect-wire))
+R - :global(::view-transition-group(connect-body))
+D animation-duration var(--move)
+D animation-timing-function var(--ease-move)
+R - :global(::view-transition-group(connect-dialog))
+D border-radius 14px
+D background var(--paper)
+D box-shadow inset 0 0 0 1px var(--line-2), var(--lift-dialog)
+R - :global(::view-transition-old(connect-dialog))
+R - :global(::view-transition-new(connect-dialog))
+D display none
+R - :global(::view-transition-group(connect-body))
+R - :global(::view-transition-group(connect-here))
+R - :global(::view-transition-group(connect-workspace))
+D overflow clip
+D border-radius 10px
+R - :global(::view-transition-group(connect-body))
+D border-radius 0
+R - :global(::view-transition-old(connect-title))
+R - :global(::view-transition-new(connect-title))
+D inline-size auto
+R - :global(::view-transition-old(connect-actions))
+R - :global(::view-transition-new(connect-actions))
+D inset-inline auto 0
+D inline-size auto
+R - :global(::view-transition-old(connect-title))
+R - :global(::view-transition-old(connect-actions))
+R - :global(::view-transition-old(connect-wire))
+D animation 100ms var(--ease-out) both page-out
+R - :global(::view-transition-new(connect-title))
+R - :global(::view-transition-new(connect-actions))
+R - :global(::view-transition-new(connect-wire))
+D animation 200ms var(--ease-out) 80ms both fade-in
+R - :global(::view-transition-old(connect-board))
+R - :global(::view-transition-new(connect-board))
+R - :global(::view-transition-old(connect-here))
+R - :global(::view-transition-new(connect-here))
+R - :global(::view-transition-old(connect-workspace))
+R - :global(::view-transition-new(connect-workspace))
+D animation-duration 240ms
+R - :global(::view-transition-old(connect-body))
+D animation 120ms var(--ease-out) both page-out
+R - :global(::view-transition-new(connect-body))
+D animation 260ms var(--ease-out) 110ms both page-in
+K - fade-in
+F 0
+D opacity 0
+K - page-out
+F 100
+D opacity 0
+K - page-in
+F 0
+D opacity 0
+D transform translateY(6px)
+R 2 .route
+R 2 .more
+D transition none
+R - .more
+D display inline-flex
+D align-items center
+D gap 4px
+D align-self flex-start
+D padding 2px 0
+D font-size 12.5px
+D color var(--t-2)
+D transition color var(--fast) var(--ease)
+R 1 .more:hover
+D color var(--t-1)
+R - .kind
+D color var(--t-4)
+R - .group + .group
+D margin-left 0.45em
+R - .experimental
+D margin-bottom 14px
+S renderer/features/workspaces/ManageWorkspaces.module.css 316
+Q 1 media reduced-motion=reduce
+R - .workspaces
+D margin 0
+D padding 0
+D list-style none
+R - .workspace
+D padding 14px 0
+R - .workspace + .workspace
+D border-top 1px solid var(--line)
+R - .workspace:first-child
+D padding-top 4px
+R - .head
+D display grid
+D grid-template-columns 30px minmax(0, 1fr) auto 24px
+D gap 12px
+D align-items center
+D min-height 34px
+R - .glyph
+D display grid
+D place-items center
+D width 30px
+D height 30px
+D border-radius 8px
+D background var(--well)
+D color var(--t-2)
+R - .glyph[data-down]
+D color var(--danger)
+R - .words
+D display flex
+D flex-direction column
+D gap 2px
+D min-width 0
+R - .name
+D overflow hidden
+D font-size 14px
+D font-weight 600
+D line-height 18px
+D color var(--t-1)
+D text-overflow ellipsis
+D white-space nowrap
+R - .nameField
+D width calc(100% + 12px)
+D height 26px
+D margin -4px -6px -2px
+D padding 0 6px
+D border none
+D border-radius 6px
+D background var(--paper)
+D box-shadow inset 0 0 0 1.5px var(--signal)
+D font inherit
+D font-size 14px
+D font-weight 600
+D color var(--t-1)
+D outline none
+R - .dropped
+D flex none
+D width 6px
+D height 6px
+D border-radius 99px
+D background var(--danger)
+R - .host
+D overflow hidden
+D font 400 11.5px/15px var(--mono)
+D color var(--t-3)
+D text-overflow ellipsis
+D white-space nowrap
+R - .host[data-words]
+D font 400 12px/15px var(--font)
+R - .status
+D display inline-flex
+D align-items center
+D gap 7px
+D font-size 12.5px
+D color var(--t-2)
+D white-space nowrap
+R - .status[data-down]
+D color var(--danger)
+R - .more
+D grid-column 4
+D opacity 0
+D transition opacity var(--fast) var(--ease)
+R - .workspace:hover .more
+R - .workspace:focus-within .more
+R - .more[data-state='open']
+D opacity 1
+R - .shelf
+D display grid
+D grid-template-columns repeat(auto-fill, minmax(150px, 1fr))
+D gap 8px
+D margin 10px 0 0
+D padding 0 0 0 42px
+D list-style none
+R - .project
+D display grid
+D grid-template-columns 28px minmax(0, 1fr)
+D grid-template-rows auto auto
+D column-gap 10px
+D align-items center
+D width 100%
+D min-height 46px
+D padding 8px 10px
+D border-radius 10px
+D background var(--paper)
+D box-shadow inset 0 0 0 1px var(--line-2), var(--lift-card)
+D text-align left
+D transition box-shadow var(--fast) var(--ease), transform var(--press) var(--ease-out)
+R - .project:hover
+D box-shadow inset 0 0 0 1px var(--line-3), var(--lift-2)
+R - .project:active
+D transform scale(var(--scale-press))
+R - .mark
+D grid-row span 2
+R - .projectName
+D overflow hidden
+D font-size 13px
+D font-weight 500
+D color var(--t-1)
+D text-overflow ellipsis
+D white-space nowrap
+R - .doing
+D overflow hidden
+D font-size 12px
+D color var(--t-3)
+D text-overflow ellipsis
+D white-space nowrap
+R - .project:has(.doing) .projectName
+D align-self end
+R - .doing
+D align-self start
+R - .shelf[data-rest] .project
+D min-height 44px
+D background none
+D box-shadow inset 0 0 0 1px var(--line-2)
+R - .shelf[data-rest] .project:hover
+D background var(--paper)
+R - .project:focus-visible
+D outline 2px solid var(--signal)
+D outline-offset 2px
+R - .shelf[data-rest] .mark
+D grid-row auto
+R - .shelf[data-rest] .projectName
+D color var(--t-2)
+R - .adding
+D background none
+D box-shadow inset 0 0 0 1px var(--line-2)
+R - .adding .projectName
+D color var(--t-2)
+R - .adding:hover .projectName
+D color var(--t-1)
+R - .addMark
+D display grid
+D place-items center
+D width 28px
+D height 28px
+D border-radius 8px
+D border 1px dashed var(--line-3)
+D color var(--t-3)
+R - .empty
+D margin 8px 0 0 42px
+D font-size 12.5px
+D color var(--t-3)
+R - .edit
+D display flex
+D flex-direction column
+D gap 12px
+D margin 12px 0 0 42px
+D padding 12px 14px
+D border-radius 10px
+D background var(--paper)
+D box-shadow inset 0 0 0 1px var(--line-2)
+R - .done
+D display flex
+D justify-content flex-end
+D gap 8px
+R - .add
+D display flex
+D align-items center
+D gap 12px
+D width 100%
+D border-radius 8px
+D font-size 13px
+D font-weight 500
+D color var(--t-2)
+R - .add .glyph
+D background none
+D box-shadow inset 0 0 0 1.5px var(--line-3)
+R - .add:hover
+D color var(--t-1)
+R - .add:hover .glyph
+D background var(--hover-paper)
+R - .undo
+D display flex
+D align-items center
+D gap 8px
+D min-height 28px
+D margin-top 4px
+D font-size 12.5px
+D color var(--t-2)
+R - .undoWords
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
+R 1 .more
+R 1 .project
+D transition none
+R - .keyLine
+D display flex
+D align-items center
+D gap 8px
+D margin 8px 0 0 42px
+D font-size 12.5px
+D line-height 18px
+D color var(--t-2)
+R - .keyProblem
+D margin 8px 0 0 42px
+R - .keyMark
+D flex none
+D color var(--t-3)
+R - .keyAction
+D margin-left auto
+D font-size 12.5px
+R - .experimental
+D margin-bottom 12px
+S renderer/features/workspaces/SetUp.module.css 314
+R - .install
+D display flex
+D flex-direction column
+D gap 10px
+R - .resumeNote
+D display flex
+D align-items center
+D gap 6px
+D margin 0
+D font-size 12.5px
+D color var(--t-2)
+R - .doneNote
+D display flex
+D align-items center
+D gap 8px
+D margin 0
+D font-size 12.5px
+D color var(--t-2)
+R - .doneTick
+D display grid
+D flex none
+D place-items center
+D width 16px
+D height 16px
+D border-radius 99px
+D background var(--live)
+D color var(--paper)
+R - .note
+D font-size 12px
+D line-height 1.5
+D color var(--t-2)
+R - .chipAsk
+D font-weight 500
+D color var(--signal)
+R - .more
+D display inline-flex
+D align-items center
+D gap 4px
+D align-self flex-start
+D padding 2px 0
+D font-size 12.5px
+D color var(--t-2)
+D transition color var(--fast) var(--ease)
+R - .more:hover
+D color var(--t-1)
+R - .log
+D position relative
+D display flex
+D flex-direction column
+D gap 2px
+D max-height 140px
+D margin-top 8px
+D padding 10px 40px 10px 12px
+D overflow auto
+D border-radius 8px
+D background var(--term)
+R - .log code
+D font 400 11.5px/17px var(--mono)
+D color var(--term-t3)
+D white-space pre-wrap
+D overflow-wrap anywhere
+R - .log code:first-of-type
+D color var(--term-t1)
+R - .logCopy
+D position absolute
+D top 6px
+D right 6px
+R - .askIcon
+D color var(--signal)
+R - .link
+D color var(--t-1)
+D text-decoration underline
+D text-decoration-color var(--line-3)
+D text-underline-offset 2px
+D transition text-decoration-color var(--fast) var(--ease)
+R - .link:hover
+D text-decoration-color currentColor
+S renderer/features/workspaces/Workspaces.module.css 313
+Q 1 media reduced-motion=reduce
+R - .chipRow
+D display inline-flex
+D align-items center
+D gap 6px
+D min-width 0
+R - .chip
+D display inline-flex
+D align-items center
+D gap 6px
+D min-width 0
+D max-width 220px
+D height 26px
+D padding 0 9px 0 8px
+D border-radius 7px
+D font-size 12.5px
+D color var(--t-1)
+D transition background var(--fast) var(--ease), transform var(--press) var(--ease-out)
+R - .chip[data-setup]
+D max-width 300px
+R - .chip:hover
+R - .chip[aria-expanded='true']
+D background var(--line)
+R - .chip:active
+D transform scale(var(--scale-press))
+R - .chip svg
+D color var(--t-2)
+R - .chip[data-down] svg
+D color var(--danger)
+R - .chipName
+D min-width 0
+D overflow hidden
+D text-overflow ellipsis
+D white-space nowrap
+R - .chipDown
+D flex none
+D color var(--danger)
+R - .chipQuiet
+D flex none
+D color var(--t-3)
+R - .leading
+D position relative
+D height 28px
+D padding 0 9px 0 10px
+D gap 7px
+D font-weight 500
+D color var(--t-2)
+R - .leading:is(:hover, [aria-expanded='true'])
+D color var(--t-1)
+R - .leading[aria-expanded='true']
+D background var(--line-2)
+R - .leading:not([data-down]) > svg:first-child
+D color var(--t-3)
+R - .leading:not([data-down]):is(:hover, [aria-expanded='true']) > svg:first-child
+D color var(--t-2)
+R - .leading::after
+D content ''
+D position absolute
+D top 6px
+D right -7px
+D width 1px
+D height 16px
+D background var(--line-2)
+R - .chev
+D flex none
+R - .chip .chev
+D color var(--t-3)
+R - .leading .chev
+D margin-left -2px
+D color var(--t-4)
+R - .elsewhere
+D position absolute
+D top -2px
+D right -2px
+D width 8px
+D height 8px
+D border-radius 99px
+D background var(--signal)
+D box-shadow 0 0 0 2px var(--chrome)
+R - .yours
+D display inline-flex
+D align-items center
+D gap 5px
+D font-variant-numeric tabular-nums
+D color var(--t-2)
+R - .dot
+D flex none
+D width 6px
+D height 6px
+D border-radius 99px
+D background var(--signal)
+R - .menuProblem
+D max-width 280px
+D margin 0
+D padding 6px 10px 8px
+D font-size 12.5px
+D line-height 1.45
+D color var(--danger)
+R - .target
+D min-width 0
+D overflow hidden
+D font-family var(--mono)
+D font-size 11.5px
+D color var(--t-3)
+D text-overflow ellipsis
+D white-space nowrap
+R - .target[data-words]
+D font-family var(--font)
+D font-size 12px
+R - .form
+D display flex
+D flex-direction column
+D gap 18px
+R - .method
+D align-self flex-start
+D min-width 220px
+R - .field
+D display flex
+D flex-direction column
+D gap 6px
+D min-width 0
+D font-size 12.5px
+D color var(--t-2)
+R - .fieldLabel
+R - .field > span:first-child
+D font-size 12.5px
+D font-weight 500
+D color var(--t-2)
+R - .mono
+D font-family var(--mono)
+D font-size 12.5px
+R - .mono::placeholder
+D font-family var(--font)
+R - .help
+D margin 0
+D font-size 12px
+D line-height 1.5
+D color var(--t-3)
+R - .more
+D display inline-flex
+D align-items center
+D gap 4px
+D align-self flex-start
+D margin-top -4px
+D padding 2px 0
+D font-size 12.5px
+D color var(--t-2)
+D transition color var(--fast) var(--ease)
+R - .more:hover
+D color var(--t-1)
+R - .options
+D display grid
+D grid-template-columns repeat(2, minmax(0, 1fr))
+D gap 12px 14px
+D padding-top 12px
+R - .option
+D display flex
+D flex-direction column
+D gap 6px
+D min-width 0
+D font-size 12px
+D color var(--t-2)
+R - .found
+D display flex
+D flex-direction column
+D gap 12px
+D padding 12px 14px
+D border-radius 10px
+D background var(--paper)
+D box-shadow inset 0 0 0 1px var(--line-2), var(--lift-card)
+R - .foundHead
+D display grid
+D grid-template-columns 30px minmax(0, 1fr)
+D gap 12px
+D align-items center
+R - .glyph
+D display grid
+D place-items center
+D width 30px
+D height 30px
+D border-radius 8px
+D background var(--well)
+D color var(--t-2)
+R - .foundWords
+D display flex
+D flex-direction column
+D gap 2px
+D min-width 0
+R - .foundWhere
+D overflow hidden
+D font 500 12.5px/18px var(--mono)
+D color var(--t-1)
+D text-overflow ellipsis
+D white-space nowrap
+R - .foundLabel
+D font-size 12px
+D line-height 18px
+D color var(--t-3)
+R - .foundNote
+D margin 0
+D padding-top 10px
+D border-top 1px solid var(--line)
+D font-size 12px
+D line-height 1.5
+D color var(--t-3)
+R - .label
+D font-size 12px
+D color var(--t-3)
+R - .identity
+D display flex
+D align-items center
+D gap 6px
+D min-width 0
+R - .workspaceId
+D min-width 0
+D font-family var(--mono)
+D font-size 11.5px
+D line-height 1.5
+D color var(--t-2)
+D overflow-wrap anywhere
+R - .copy
+D flex none
+R - .working
+D display inline-flex
+D align-items center
+D gap 8px
+D font-size 12.5px
+D color var(--t-2)
+R - .connection
+D display flex
+D flex-direction column
+D gap 10px
+R - .kept
+D display inline-flex
+D align-items center
+D gap 6px
+D font-size 12px
+D color var(--t-3)
+R - .editActions
+D display flex
+D justify-content flex-end
+D gap 6px
+R - .identityRow
+D display flex
+D flex-direction column
+D gap 6px
+D padding-top 10px
+D border-top 1px solid var(--line)
+R - .opening
+D display flex
+D flex-direction column
+D height 100%
+D background var(--n-2)
+R - .openingBody
+D display flex
+D flex 1
+D flex-direction column
+D align-items center
+D justify-content center
+D gap 6px
+D padding 32px
+D text-align center
+R - .openingGlyph
+D margin-bottom 8px
+D color var(--t-3)
+R - .openingName
+D max-width 100%
+D margin 0
+D overflow hidden
+D font-size 17px
+D font-weight 600
+D color var(--t-1)
+D text-overflow ellipsis
+D white-space nowrap
+R - .openingState
+D display flex
+D flex-direction column
+D align-items center
+D gap 14px
+D max-width 440px
+D min-height 72px
+D margin-top 18px
+R - .openingActions
+D display flex
+D gap 8px
+R - .holds
+D display grid
+D gap 14px
+R - .holdsLine
+D display flex
+D align-items center
+D gap 8px
+D margin 0
+D padding 10px 12px
+D border-radius 10px
+D background var(--sunk)
+D font-size 12.5px
+D color var(--t-2)
+R - .holdsIcon
+D flex none
+D color var(--t-3)
+R - .held
+D display grid
+D gap 16px
+D min-width 0
+D margin 0
+D padding 0
+D border 0
+D opacity 0.6
+R 1 .more
+R 1 .chip
+D transition none
+S renderer/features/workspaces/WslFolderOffer.module.css 361
+R - .offer
+D display flex
+D flex-direction column
+D gap 12px
+R - .offerHead
+D display flex
+D flex-direction column
+D gap 2px
+R - .offerTitle
+D margin 0
+D font-size 13px
+D font-weight 600
+D line-height 18px
+D color var(--t-1)
+R - .offerLine
+D max-width 520px
+D margin 0
+D font-size 12px
+D line-height 1.5
+D color var(--t-3)
+R - .offerActions
+D display flex
+D flex-wrap wrap
+D align-items center
+D gap 8px
+R - .offerHere
+D margin 0
+D font-size 12px
+D line-height 1.5
+S renderer/shared/cards/Holders.module.css 327
+R - .holders
+D display flex
+D flex-wrap wrap
+D align-items center
+D gap 8px
+R - .front
+D margin 0
+D color var(--t-2)
+D font-size 12.5px
+S renderer/shared/cards/PutOnHost.module.css 340
+R - .card
+D padding 18px 20px 16px
+D border-radius 14px
+D background var(--paper)
+D box-shadow inset 0 0 0 1px var(--line-2), var(--lift-card)
+R - .note
+D display flex
+D align-items center
+D gap 6px
+D margin 2px 0 0
+D color var(--t-3)
+D font-size 12px
+S renderer/shared/dictation/Carried.module.css 322
+R - .foot
+D position fixed
+D left 50%
+D bottom 20px
+D z-index var(--z-float)
+D display flex
+D justify-content center
+D width min(440px, calc(100vw - 32px))
+D transform translateX(-50%)
+R - .dock
+D position fixed
+D left 50%
+D bottom 20px
+D z-index var(--z-float)
+D width min(440px, calc(100vw - 32px))
+D transform translateX(-50%)
+R - .dock > div.tray
+D border-bottom 1px solid var(--line-2)
+D border-radius 12px
+D background var(--paper)
+D box-shadow var(--lift-card)
+S renderer/shared/tasks/LocalPlace.module.css 334
+R - .place
+D display inline-flex
+D align-items center
+D gap 4px
+D padding 0 6px
+D border-radius 5px
+D font-size 12px
+D color var(--t-3)
+D white-space nowrap
+S renderer/shared/tasks/StandInPlace.module.css 335
+R - .place
+D display inline-flex
+D align-items center
+D min-width 0
+D max-width 220px
+D padding 0 6px
+D border 0
+D border-radius 5px
+D background transparent
+D font inherit
+D font-size 12px
+D color var(--t-3)
+D white-space nowrap
+D overflow hidden
+D text-overflow ellipsis
+D cursor pointer
+D transition background var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--press) var(--ease-out)
+R - .place:hover
+D background var(--hover-paper)
+D color var(--t-2)
+R - .place:active
+D transform scale(var(--scale-press))
+R - .place:focus-visible
+D outline 1.5px solid var(--signal)
+D outline-offset 1px
+S renderer/shared/thread/EarlierTurns.module.css 326
+R - .sentinel:empty
+D display none
+R - .sentinel:empty:first-child + *
+D margin-top 0
+S renderer/shared/thread/ThreadBlocks.module.css 318
+R - .info
+R - .warning
+R - .error
+D margin 4px 0
+D font-size 13px
+R - .info
+D color var(--t-2)
+R - .warning
+D color var(--t-1)
+R - .error
+D color var(--danger)
+R - .failed
+D margin 4px 0
+R - .detail
+D display block
+D margin-top 2px
+D color var(--t-3)
+D font-size 12px
+R - .ways
+D display inline-flex
+D flex-wrap wrap
+D gap 4px 14px
+R - .said
+D padding 4px 0 2px 98px
+D color var(--t-2)
+D font-size 13px
+D line-height 1.55
+R - .reported
+D margin-top 6px
+D color var(--t-2)
+D font-size 13px
+D line-height 1.55
+R - .offer
+D display flex
+D flex-direction column
+D align-items flex-start
+D gap 4px
+S renderer/shared/thread/lines/Lines.module.css 325
+R - .said
+D display flex
+D flex-direction column
+D gap 6px
+D min-width 0
+R - .said > p
+D margin 0
+D color var(--t-3)
+D overflow-wrap anywhere
+R - .summary
+D max-height 360px
+D overflow-y auto
+D color var(--t-2)
+D font-size 13px
+D line-height 1.55
+S renderer/shared/window/Pending.module.css 330
+R - .window
+D display flex
+D flex-direction column
+D height 100%
+D background var(--n-2)
+R - .thread
+D flex 1
+D min-height 0
+D padding-top 40px
+D overflow hidden
+R - .home
+D display grid
+D grid-template-columns minmax(0, 1fr) 280px
+D gap 48px
+D max-width 1080px
+D width 100%
+D margin 0 auto
+D padding 36px 32px
+R - .stream
+R - .side
+R - .page
+R - .part
+D display grid
+D align-content start
+D gap 14px
+R - .page
+D width 100%
+D max-width 640px
+D margin 0 auto
+D padding 40px 32px
+R - .part
+D padding 20px

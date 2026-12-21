@@ -11,7 +11,6 @@ pub mod abandon_task;
 pub mod attach_pull_request;
 pub mod back_crumb;
 pub mod chrome_button;
-#[cfg(feature = "wip-finder")]
 pub mod finder;
 pub mod link_refused;
 pub mod load_meter;
@@ -30,13 +29,11 @@ pub mod run_button;
 pub mod run_place;
 mod sheet;
 pub mod sign_in_ends;
-#[cfg(feature = "wip-finder")]
 pub mod status_line;
 pub mod task_header;
 pub mod task_menu;
 pub mod task_parts;
 pub mod task_waits;
-#[cfg(feature = "wip-finder")]
 pub mod terminal_view;
 pub mod title_bar;
 pub mod update_ready;

@@ -1,0 +1,55 @@
+# Web content
+
+Pages beside a conversation, canvases, offscreen screenshots and PDF export, for the native app
+([the plan](../../../../docs/plans/native.md), "What GPUI lacks", Webviews; [the gate](../../../../docs/research/native-gates.md#web-content-cef-drawn-into-a-gpui-window)).
+
+| Crate | What it holds |
+|---|---|
+| `althar-web` (here) | No GPUI, no CEF: the protocol between the window and the helper, frames over shared memory, CEF's download on first use, when the helper runs, the app's end of it (`Web`, `Devtools`), the agents' pages (`Beside`, `Agent`), screenshots (`shots`), canvases (`canvases`), and the rules Electron's main process kept, each module naming the TypeScript it ports |
+| `althar-web-helper` | CEF, windowless, in a process of its own: each page painted into its mapping, the window's input, DevTools passed through, the guards, dialogs, `<select>` lists, input methods, the canvas scheme |
+| `althar-web-view` | GPUI: a page's newest frame painted as an image, the person's mouse, wheel, keys, focus and input method passed back, its dialog drawn over it |
+
+The app (`crates/app/src/pages.rs`) holds one `Web` for every window, answers the runtime's `page` and `screenshot`
+messages on the control channel, and shows an agent's page beside its conversation (`ThreadScreen::set_beside`).
+
+## Processes
+
+```
+window process ──stdin/stdout, one JSON line a message (protocol.rs)──▶ althar-web-helper ──▶ CEF's subprocesses
+      ▲                                                                       │
+      └──────────── frames: a mapped file per page, two slots (frames.rs) ◀───┘
+```
+
+The helper starts as the first page opens and stops 30 seconds after the last closes (`lifetime.rs`); one page costs
+its eight processes about 274 MB (PSS, Linux), all given back when it stops. Agents drive a page through CEF's
+DevTools API (`SendDevToolsMessage`), never a port.
+
+## Working on it
+
+CEF isn't in the repository or any installer: the app fetches it the first time a page opens. For development, fetch
+it as the app does, then point the live tests at it:
+
+```bash
+cd apps/native
+export CARGO_TARGET_DIR=…   # one for every build
+cargo run --release -p althar-web --example install_cef -- /tmp/althar-data
+export ALTHAR_CEF_DIR=/tmp/althar-data/web/cef-158.0.7-linux64
+cargo test --release -p althar-web                      # the rules, the download against a local server, …
+cargo test --release -p althar-web-helper --test live    # CEF itself: skipped, saying so, without ALTHAR_CEF_DIR
+```
+
+The agents' tests need Electron's in-page driver, built from `apps/desktop`
+(`npx vp build --config vite.overlay.config.ts`, giving `dist/overlay/overlay.js`); the app finds it there in
+development, beside its binary in a package (`resources/overlay/overlay.js`), or at `ALTHAR_OVERLAY`. A packaged app
+also needs `althar-web-helper` beside its own binary.
+
+To see a page in the app under Xvfb: build `althar-native` with `--features test-hooks`, run it with
+`ALTHAR_DRIVER=socket:<path>`, and drive it (`open thread <id>`, `page open <url>`, `page eval <script>`,
+`agent <owner> <call as JSON>`, `click x y`, `type …`). Linux needs Mesa's software Vulkan (`mesa-vulkan-drivers`)
+for the window to draw where there is no GPU. The driver's `screenshot` isn't implemented on X11: take the screen
+(`import -window root`).
+
+## Not here yet
+
+`althar-web`'s crate documentation (`src/lib.rs`) keeps the list of what Electron did that isn't here yet, and of what
+is written for macOS and Windows but only built and run on Linux.

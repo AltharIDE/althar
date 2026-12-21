@@ -74,6 +74,8 @@ pub struct StepTrack {
     status: TaskStatus,
     labels: bool,
     fresh: bool,
+    /// The classes a part made of it gives its root, as `className` does (TaskHeader's `.track`).
+    classes: Vec<(&'static Module, &'static str)>,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -86,11 +88,19 @@ impl StepTrack {
             status: TaskStatus::Running,
             labels: false,
             fresh: false,
+            classes: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
 
     /// Where the task stands: it colours the step it is on. Running unless told.
+    /// A class of the module of a part made of it, as a `className` it is given: its rules reach the track's own
+    /// parts (`.track i`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> StepTrack {
+        self.classes.push((module, class));
+        self
+    }
+
     pub fn status(mut self, status: TaskStatus) -> StepTrack {
         self.status = status;
         self
@@ -116,7 +126,7 @@ impl Styled for StepTrack {
 }
 
 impl RenderOnce for StepTrack {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme().tokens;
         let words = &althar_words::words().kit.primitives.step_track;
         let reduced = cx.reduce_motion();
@@ -250,9 +260,15 @@ impl RenderOnce for StepTrack {
                 )))
             }
         });
+        let classes = std::mem::take(&mut self.classes);
         el(&STYLES, "track")
             .tag("ol")
             .when(self.fresh, |track| track.class(&STYLES, "fresh"))
+            .map(|track| {
+                classes
+                    .into_iter()
+                    .fold(track, |track, (module, class)| track.class(module, class))
+            })
             .attr("data-status", status.as_str())
             // `grid-template-columns: repeat(var(--n), minmax(0, 1fr))`, which the engine can't read a `var()` count
             // of: the count written out.

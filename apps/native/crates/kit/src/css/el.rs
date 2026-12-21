@@ -1473,8 +1473,7 @@ impl Build {
         pieces: &mut Vec<Piece>,
         parent: Option<usize>,
     ) {
-        let own = inherited.under(&self.styles[at]);
-        let css = own.underlining(self.styles[at].clone());
+        let css = self.styles[at].clone();
         let this = self.spans.len();
         self.spans.push({
             let node = self.tree.node(self.parts[at].node);
@@ -1490,6 +1489,8 @@ impl Build {
                 parent,
             }
         });
+        let own = inherited.under(&css);
+        let css = own.underlining(css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if css.decoration_clone == Some(true) {
             span = span.decoration_cloned();
@@ -1893,12 +1894,12 @@ impl Build {
             held,
         };
         let followed = part.followed.take();
-        let scrolls = css.overflows().is_some_and(|(x, y)| {
-            x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
-        });
         // Whether it is a node of the tree (it says so, or it is finished as a part with a role makes itself).
         let observed =
             part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_));
+        let scrolls = css.overflows().is_some_and(|(x, y)| {
+            x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
+        });
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
@@ -3300,6 +3301,39 @@ mod tests {
         assert_eq!(content_box((540., 80.), (40., 38.)), (500., 42.));
     }
 
+    /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animation_that_runs_for_ever_loops() {
+        use crate::observe::ObservePart as _;
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .id("dot")
+                .on(div().id("dot"))
+                .finish(|dot| dot.part("dot").into_any_element())
+                .style("width", "100px")
+                .style("height", "100px")
+                .style("animation", "ping 1s linear infinite")
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let dot = parts
+            .iter()
+            .find(|part| part.name == "dot")
+            .expect("the dot");
+        assert!(dot.looped.is_some());
+        crate::foundations::loops::sample(true);
+        let asked = cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.simulate_next_frame(cx)
+        });
+        crate::foundations::loops::sample(false);
+        assert_eq!(asked, 0);
+    }
+
     /// A radius in percent is a share of the box it rounds, whatever sized that box: WindowButtons' light is a
     /// `::before` with `inset: 6px` and `border-radius: 50%`, a disc in its 24px button with no width said.
     #[cfg(feature = "test-support")]
@@ -3731,39 +3765,6 @@ mod tests {
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
         assert_eq!(drawn(cx), (rest, unlit));
-    }
-
-    /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
-    #[cfg(feature = "test-support")]
-    #[test]
-    fn an_animation_that_runs_for_ever_loops() {
-        use crate::observe::ObservePart as _;
-
-        let mut app = app();
-        let cx = open(&mut app, |_, _| {
-            el(&DOT, "dot")
-                .id("dot")
-                .on(div().id("dot"))
-                .finish(|dot| dot.part("dot").into_any_element())
-                .style("width", "100px")
-                .style("height", "100px")
-                .style("animation", "ping 1s linear infinite")
-                .into_any_element()
-        });
-        frame(cx);
-        let parts = cx.update(|window, _| crate::observe::parts(window));
-        let dot = parts
-            .iter()
-            .find(|part| part.name == "dot")
-            .expect("the dot");
-        assert!(dot.looped.is_some());
-        crate::foundations::loops::sample(true);
-        let asked = cx.update(|window, cx| {
-            window.simulate_next_frame(cx);
-            window.simulate_next_frame(cx)
-        });
-        crate::foundations::loops::sample(false);
-        assert_eq!(asked, 0);
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on
