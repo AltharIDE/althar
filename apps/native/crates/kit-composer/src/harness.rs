@@ -58,6 +58,7 @@ pub(crate) fn open(
 /// Draws the window's next frame, as the gallery does, after what its last asked for.
 pub(crate) fn frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
+        window.keep_painted_text(true);
         althar_kit::observe::begin_frame(window);
         window.simulate_next_frame(cx);
         window.refresh();
@@ -116,4 +117,35 @@ impl Count {
 /// The nodes the last frame drew with a role, as the gallery reads them.
 pub(crate) fn nodes(cx: &mut VisualTestContext) -> Vec<althar_kit::observe::Node> {
     cx.update(|window, _| althar_kit::observe::nodes(window))
+}
+
+/// The lines of text the last frame painted, in the order they were painted.
+pub(crate) fn lines(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|window, _| {
+        althar_kit::observe::painted_text(window)
+            .into_iter()
+            .map(|line| line.text.to_string())
+            .collect()
+    })
+}
+
+/// The words painted inside a node: its lines, joined.
+pub(crate) fn words_of(node: &althar_kit::observe::Node, cx: &mut VisualTestContext) -> String {
+    let painted = cx.update(|window, _| althar_kit::observe::painted_text(window));
+    painted[node.lines.clone()]
+        .iter()
+        .map(|line| line.text.to_string())
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// The nodes of the last frame with the role `role`.
+pub(crate) fn with_role(
+    role: gpui_kit::accesskit::Role,
+    cx: &mut VisualTestContext,
+) -> Vec<althar_kit::observe::Node> {
+    nodes(cx)
+        .into_iter()
+        .filter(|node| node.node.role() == role)
+        .collect()
 }
