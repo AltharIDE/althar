@@ -302,7 +302,6 @@ fn code_span(node: &Node) -> Option<El> {
 /// of the line, as React renders it into the part, so the part's module styles it and it breaks with the words. The
 /// link's host carries its role, named by its words.
 fn link_span(node: &Node) -> Option<El> {
-    use althar_kit::aria::AriaExt as _;
     use gpui_kit::{InteractiveElement as _, Role, StatefulInteractiveElement as _, div};
     let element = node.element().filter(|element| element.is_html())?;
     let bare = ["className", "style", "role", "onClick"]

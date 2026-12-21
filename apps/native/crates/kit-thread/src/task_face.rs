@@ -19,6 +19,7 @@ use crate::{
     furniture::JumpToLatest,
     part::{Held, IntoEl, holding},
     thread::ThreadMeasure,
+    thread_navigator::ThreadNavigator,
 };
 
 static STYLES: Module = Module::new("thread/TaskFace/TaskFace.module.css");
@@ -33,7 +34,7 @@ pub struct TaskFace {
     panel_width: Option<f32>,
     unseen: Option<u32>,
     under: bool,
-    navigator: Option<AnyElement>,
+    navigator: Option<ThreadNavigator>,
 }
 
 impl TaskFace {
@@ -87,8 +88,8 @@ impl TaskFace {
     }
 
     /// The thread's navigator, over the scroller's edge: the host gives it the scroller it walks.
-    pub fn navigator(mut self, navigator: impl IntoElement) -> TaskFace {
-        self.navigator = Some(navigator.into_any_element());
+    pub fn navigator(mut self, navigator: ThreadNavigator) -> TaskFace {
+        self.navigator = Some(navigator);
         self
     }
 }
@@ -127,7 +128,7 @@ impl IntoEl for TaskFace {
                 .child(el(&STYLES, "clear").attr("aria-hidden", "true")),
         );
         if let Some(navigator) = self.navigator {
-            area = area.element(navigator);
+            area = area.child(navigator.into_el(window, cx));
         }
         if !stick.at_bottom {
             let jump = JumpToLatest::new((id.clone(), "jump"), move |window, cx| {
