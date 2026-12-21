@@ -333,24 +333,20 @@ impl WindowView {
         let Some(project_id) = tab.project_id().map(str::to_owned) else {
             return;
         };
-        let asked = self.navigator.asked().clone();
-        if asked.workspace == tab.workspace && asked.project_id() == Some(project_id.as_str()) {
-            let open: Vec<String> = self
-                .navigator
-                .tabs()
-                .iter()
-                .filter(|one| one.workspace == tab.workspace)
-                .filter_map(|one| one.project_id().map(str::to_owned))
-                .collect();
-            let next = match crate::navigation::tabs::after_closing(&open, &project_id) {
-                Some(id) => Place::project(id).in_workspace(&tab.workspace),
-                None => Place::on(tab.workspace.clone(), At::Home { chat: None }),
-            };
+        if let Some(next) = self.navigator.after_closing(&tab) {
             self.go(next, cx);
         }
         self.tabs
             .change(|kept| crate::navigation::tabs::closed(kept, &project_id));
-        self.navigator.close_tab(&tab, |_| false);
+        // Its tasks' screens go with it, as the tabs learnt each task's project.
+        let threads = self.tabs.get();
+        self.navigator.close_tab(&tab, |place| match &place.at {
+            At::Thread { thread_id } => {
+                place.workspace == tab.workspace
+                    && threads.project_of(thread_id) == Some(project_id.as_str())
+            }
+            _ => false,
+        });
         cx.notify();
     }
 
