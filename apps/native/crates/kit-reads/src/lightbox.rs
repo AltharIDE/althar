@@ -94,6 +94,8 @@ pub struct ImageView {
     thumb: bool,
     /// Its picture is there already; else it fades in as it is first drawn.
     loaded: bool,
+    /// How it fills a frame of another shape: whole (`contain`), or covering it from its top (`cover`).
+    fit: Fit,
     text: ImageViewText,
 }
 
@@ -104,6 +106,7 @@ impl ImageView {
             class: None,
             thumb: false,
             loaded: true,
+            fit: Fit::Contain,
             text: words().kit.thread.image_view,
         }
     }
@@ -116,6 +119,11 @@ impl ImageView {
 
     pub fn thumb(mut self, thumb: bool) -> ImageView {
         self.thumb = thumb;
+        self
+    }
+
+    pub fn fit(mut self, fit: Fit) -> ImageView {
+        self.fit = fit;
         self
     }
 
@@ -134,6 +142,7 @@ impl ImageView {
             class,
             thumb,
             loaded,
+            fit,
             text,
         } = self;
         let classed = |el: El| match class {
@@ -174,6 +183,7 @@ impl ImageView {
                 classed(
                     el(&STYLES, "img")
                         .tag("img")
+                        .when(fit == Fit::Cover, |img| img.class(&STYLES, "cover"))
                         .attr("data-state", "loaded")
                         // A browser decodes it the frame it is drawn and fades it in over `--fast` from there, as
                         // `.img[data-state='loaded']`'s transition does: here, as one animation from its first frame.

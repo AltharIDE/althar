@@ -1,0 +1,391 @@
+//! `thread/TablePanel`: a CSV or TSV in the side panel: as a table, its rows read as the person nears their end, or
+//! its source. One that doesn't read as a table is its source alone, under why.
+//!
+//! Not yet as the web's: the head measures itself (`container-type`) so the row count gives way whole where the
+//! panel is narrow; the SidePanel's head is the kit's, outside the engine's tree, so the count stays. The next rows
+//! read as the person nears the end (`onMore` on the table's scroll) wait on the Table's scroll being told.
+
+use std::{rc::Rc, sync::Arc};
+
+use althar_kit::{
+    css::{El, Module, el},
+    foundations::IconName,
+    primitives::{
+        ActionButton, CopyButton, OptionTip, Problem, Segmented, SegmentedOption, SidePanel,
+        SidePanelBody, SidePanelTitle, Skeleton, Width,
+    },
+};
+use althar_kit_reads::{
+    code::{CodeLines, CodeRead},
+    shell::TableRef,
+    table::{Cell, Table, TableProps, columns::columns_of},
+};
+use althar_words::{types::TablePanelText, words};
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div, px,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("thread/TablePanel/TablePanel.module.css");
+
+/// How it shows: as a table, or its source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TableWay {
+    #[default]
+    Table,
+    Source,
+}
+
+impl TableWay {
+    pub fn value(self) -> &'static str {
+        match self {
+            TableWay::Table => "table",
+            TableWay::Source => "source",
+        }
+    }
+}
+
+/// How many of the first rows lay out its columns, which keep those widths as the rest come.
+const LAID_OUT_BY: usize = 100;
+
+/// What a story's JSON gives a table panel.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TablePanelProps {
+    /// Where it is, as the person reads it.
+    pub path: SharedString,
+    /// Its rows as far as they are read; none while its first ones are.
+    pub table: Option<TableRef>,
+    /// More rows than those read.
+    pub more: bool,
+    /// It couldn't be read as a table, in words: said in its place, over its source where that reads.
+    pub error: Option<SharedString>,
+    /// Its source, as written: absent while it is read, null where it can't be.
+    #[serde(deserialize_with = "present")]
+    pub source: Option<Option<CodeRead>>,
+    pub way: Option<TableWay>,
+    pub default_way: Option<TableWay>,
+}
+
+/// A field that is there, null or not, as `Some`; absent, `None`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(de).map(Some)
+}
+
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type OnWay = Rc<dyn Fn(TableWay, &mut Window, &mut App)>;
+
+/// A CSV or TSV beside the conversation.
+#[derive(IntoElement)]
+pub struct TablePanel {
+    id: ElementId,
+    props: TablePanelProps,
+    on_close: Then,
+    on_open: Option<Then>,
+    on_way: Option<OnWay>,
+    text: TablePanelText,
+}
+
+impl TablePanel {
+    pub fn new(
+        id: impl Into<ElementId>,
+        props: TablePanelProps,
+        on_close: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> TablePanel {
+        TablePanel {
+            id: id.into(),
+            props,
+            on_close: Rc::new(on_close),
+            on_open: None,
+            on_way: None,
+            text: words().kit.thread.table_panel,
+        }
+    }
+
+    /// Open it in the editor. Without it, there is no such button.
+    pub fn on_open(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> TablePanel {
+        self.on_open = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_way_change(
+        mut self,
+        on: impl Fn(TableWay, &mut Window, &mut App) + 'static,
+    ) -> TablePanel {
+        self.on_way = Some(Rc::new(on));
+        self
+    }
+}
+
+/// Its name: the last part of its path.
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The way it shows: its source where it doesn't read as a table.
+fn shown_way(chosen: TableWay, error: bool) -> TableWay {
+    if error { TableWay::Source } else { chosen }
+}
+
+impl RenderOnce for TablePanel {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let TablePanel {
+            id,
+            props,
+            on_close,
+            on_open,
+            on_way,
+            text: t,
+        } = self;
+        let child =
+            |what: &str| ElementId::NamedChild(Arc::new(id.clone()), what.to_owned().into());
+        let kept = window.use_keyed_state(child("way"), cx, {
+            let start = props.default_way.unwrap_or_default();
+            move |_, _| start
+        });
+        let chosen = props.way.unwrap_or(*kept.read(cx));
+        let error = props.error.clone();
+        let way = shown_way(chosen, error.is_some());
+        let set_way: OnWay = {
+            let (kept, on_way) = (kept.clone(), on_way.clone());
+            Rc::new(move |way, window, cx| {
+                kept.update(cx, |kept, cx| {
+                    *kept = way;
+                    cx.notify();
+                });
+                if let Some(on) = &on_way {
+                    on(way, window, cx);
+                }
+                window.refresh();
+            })
+        };
+        let name: SharedString = name_of(&props.path).to_owned().into();
+        let shown = props.table.as_ref().filter(|table| !table.head.is_empty());
+        let whole = match &props.source {
+            Some(Some(source)) if !source.cut => Some(source.text.clone()),
+            _ => None,
+        };
+
+        let mut actions: Vec<AnyElement> = Vec::new();
+        if error.is_none() && shown.is_some() {
+            let option = |one: TableWay, label: &str, tip: &str| SegmentedOption {
+                tooltip: Some(OptionTip {
+                    label: tip.to_owned().into(),
+                    kbd: Some(t.show_key.into()),
+                }),
+                ..SegmentedOption::new(one.value(), label.to_owned())
+            };
+            let set_way = set_way.clone();
+            actions.push(
+                Segmented::new(
+                    child("way-switch"),
+                    vec![
+                        option(TableWay::Table, t.table, t.table_tip),
+                        option(TableWay::Source, t.source, t.source_tip),
+                    ],
+                    Some(way.value().into()),
+                )
+                .label(t.show)
+                .on_change(move |value, window, cx| {
+                    let way = match value.as_ref() {
+                        "source" => TableWay::Source,
+                        _ => TableWay::Table,
+                    };
+                    set_way(way, window, cx)
+                })
+                .into_any_element(),
+            );
+        }
+        if let (TableWay::Source, Some(whole)) = (way, whole) {
+            actions.push(CopyButton::new(child("copy"), whole).into_any_element());
+        }
+        if let Some(open) = on_open {
+            actions.push(
+                ActionButton::new(child("open"), t.open)
+                    .icon(IconName::External)
+                    .on_click(move |_, window, cx| open(window, cx))
+                    .into_any_element(),
+            );
+        }
+
+        let head = el(&STYLES, "path").tag("span").text(props.path.clone());
+        let count = shown
+            .and_then(|shown| shown.total)
+            .filter(|_| error.is_none())
+            .map(|total| el(&STYLES, "count").tag("span").text(t.rows(total as f64)));
+
+        let body = match way {
+            TableWay::Source => {
+                let mut body = SidePanelBody::new(child("body"));
+                if let Some(error) = &error {
+                    body = body.child(
+                        el(&STYLES, "problem")
+                            .element(Problem::new(child("problem"), error.clone()).banner(true)),
+                    );
+                }
+                match &props.source {
+                    None => body = body.child(reading(&child("reading"))),
+                    Some(Some(source)) => {
+                        body = body.child(CodeLines::new(
+                            child("source"),
+                            props.path.clone(),
+                            source.clone(),
+                        ))
+                    }
+                    Some(None) if error.is_none() => {
+                        body = body.child(el(&STYLES, "said").tag("p").text(t.unsourced))
+                    }
+                    Some(None) => {}
+                }
+                body.into_any_element()
+            }
+            TableWay::Table => match shown {
+                None => {
+                    let body = SidePanelBody::new(child("body"));
+                    match props.table {
+                        None => body.child(reading(&child("reading"))),
+                        Some(_) => body.child(el(&STYLES, "said").tag("p").text(t.empty)),
+                    }
+                    .into_any_element()
+                }
+                Some(shown) => {
+                    let mut body = SidePanelBody::new(child("body"))
+                        .flex()
+                        .flex_col()
+                        .p(px(0.))
+                        .overflow_hidden()
+                        .child(rows(&child("table"), shown, &name));
+                    if let Some(total) = shown
+                        .total
+                        .filter(|total| !props.more && shown.rows.len() < *total)
+                    {
+                        body = body.child(
+                            el(&STYLES, "held")
+                                .tag("p")
+                                .text(t.held(shown.rows.len() as f64, total as f64)),
+                        );
+                    }
+                    body.into_any_element()
+                }
+            },
+        };
+
+        let close = on_close.clone();
+        let mut panel = SidePanel::new(id.clone(), name.clone(), move |window, cx| {
+            close(window, cx)
+        })
+        .head(SidePanelTitle::new(child("title"), name.clone()))
+        .head(head)
+        .actions(actions);
+        if let Some(count) = count {
+            panel = panel.head(count);
+        }
+        let toggling = error.is_none();
+        let show_key = t.show_key;
+        div()
+            .id(child("keys"))
+            .size_full()
+            .on_key_down(move |event, window, cx| {
+                let keys = &event.keystroke;
+                if !toggling
+                    || keys.key != show_key
+                    || keys.modifiers.platform
+                    || keys.modifiers.control
+                    || keys.modifiers.alt
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                set_way(
+                    match way {
+                        TableWay::Table => TableWay::Source,
+                        TableWay::Source => TableWay::Table,
+                    },
+                    window,
+                    cx,
+                );
+            })
+            .child(panel.child(body))
+    }
+}
+
+/// Its lines' places, while they are read.
+fn reading(id: &ElementId) -> El {
+    let bar = |at: usize, width: f32| {
+        Skeleton::new(ElementId::NamedChild(
+            Arc::new(id.clone()),
+            at.to_string().into(),
+        ))
+        .width(Width::Share(width))
+    };
+    el(&STYLES, "reading")
+        .attr("aria-busy", "true")
+        .element(bar(0, 0.54).height(14.))
+        .element(bar(1, 0.96))
+        .element(bar(2, 0.91))
+        .element(bar(3, 0.72))
+}
+
+/// The table, scrolled both ways in the panel's body: its columns laid out by its first rows, so they keep their
+/// widths as the rest come.
+fn rows(id: &ElementId, table: &TableRef, label: &SharedString) -> AnyElement {
+    let head: Vec<String> = table.head.iter().map(ToString::to_string).collect();
+    let first: Vec<Vec<String>> = table
+        .rows
+        .iter()
+        .take(LAID_OUT_BY)
+        .map(|row| row.iter().map(ToString::to_string).collect())
+        .collect();
+    let laid = columns_of(&head, &first, 4, 40);
+    Table::new(
+        id.clone(),
+        table.head.iter().cloned().map(Cell::from).collect(),
+        table
+            .rows
+            .iter()
+            .map(|row| row.iter().cloned().map(Cell::from).collect())
+            .collect(),
+    )
+    .props(TableProps {
+        row_headers: false,
+        align: laid.align,
+        widths: Some(laid.widths),
+        fill: true,
+        ..TableProps::default()
+    })
+    .label(label.clone())
+    .flex_1()
+    .min_h(px(0.))
+    .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_name_is_the_last_part_of_its_path() {
+        assert_eq!(name_of("reports/refunds-by-day.csv"), "refunds-by-day.csv");
+        assert_eq!(name_of("none.csv"), "none.csv");
+    }
+
+    #[test]
+    fn one_that_does_not_read_as_a_table_is_its_source() {
+        assert_eq!(shown_way(TableWay::Table, true), TableWay::Source);
+        assert_eq!(shown_way(TableWay::Table, false), TableWay::Table);
+        assert_eq!(shown_way(TableWay::Source, false), TableWay::Source);
+    }
+
+    #[test]
+    fn a_null_source_is_there_and_cannot_be_read() {
+        let props: TablePanelProps =
+            serde_json::from_str(r#"{ "path": "a.csv", "source": null }"#).unwrap();
+        assert_eq!(props.source, Some(None));
+        let props: TablePanelProps = serde_json::from_str(r#"{ "path": "a.csv" }"#).unwrap();
+        assert_eq!(props.source, None);
+    }
+}
