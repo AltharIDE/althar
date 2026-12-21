@@ -470,10 +470,15 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             // The innermost: of those holding the same lines, the last, which is inside the others.
             .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
             .is_some_and(|(at, element)| {
-                owned[at]
+                let own = super::script::collapse(&element.text);
+                let own = own.trim();
+                // Cut with "…", the block shows the start of the element's words.
+                let cut = block.cut
                     && block
                         .text
-                        .contains(super::script::collapse(&element.text).trim())
+                        .strip_suffix('…')
+                        .is_some_and(|kept| own.starts_with(kept.trim_end()));
+                owned[at] && (block.text.contains(own) || cut)
             })
     };
     for block in page
@@ -740,6 +745,37 @@ mod tests {
             "title": "docs/releases/notes.md"
         }))
         .unwrap();
+        let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
+        assert_eq!(
+            found,
+            super::Found::One(Some(Element::Dom(DomAt {
+                key: "span.".into(),
+                nth: 0
+            })))
+        );
+    }
+
+    /// An element whose words are cut with "…" is found once, by its own words: the cut line painted is its own, not
+    /// a second thing that says the same.
+    #[test]
+    fn an_element_cut_short_is_found_once() {
+        let mut page = Page::default();
+        let mut until = element("span", Bounds::default(), None);
+        until.text = "no reset time".into();
+        until.lines = 0..1;
+        page.dom = vec![until];
+        page.blocks = vec![crate::plays::page::Block {
+            text: "no reset ti…".into(),
+            lines: 0..1,
+            bounds: Bounds::default(),
+            opacity: 1.,
+            node: None,
+            layer: 0,
+            cut: true,
+        }];
+        let target =
+            crate::plays::script::Target::read(&serde_json::json!({ "text": "no reset time" }))
+                .unwrap();
         let found = super::find(&page, &super::Refs::default(), &target, false).unwrap();
         assert_eq!(
             found,

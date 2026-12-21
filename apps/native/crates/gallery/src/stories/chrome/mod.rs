@@ -10,6 +10,8 @@ pub mod chrome_button;
 pub mod finder;
 pub mod link_refused;
 pub mod load_meter;
+#[cfg(feature = "composer")]
+pub mod move_task;
 pub mod offline;
 pub mod pane_layout;
 pub mod plan_gauge;
@@ -35,8 +37,6 @@ pub mod update_ready;
 pub mod updates;
 pub mod window_buttons;
 pub mod work_status;
-#[cfg(feature = "composer")]
-pub mod move_task;
 
 use crate::tree::Registry;
 
