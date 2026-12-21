@@ -5,9 +5,12 @@
 //! says how one is ported and shown to match.
 
 pub mod charter;
+pub mod control_center;
 #[cfg(test)]
 mod harness;
 pub mod new_project_defaults;
+#[cfg(feature = "wip-b")]
+pub mod phones;
 mod preferences;
 pub mod relay;
 pub mod repository_files;
