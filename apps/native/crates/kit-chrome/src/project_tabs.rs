@@ -152,7 +152,9 @@ struct More {
     list: Option<gpui_kit::Bounds<Pixels>>,
     last: Option<gpui_kit::Bounds<Pixels>>,
     first: Option<gpui_kit::Bounds<Pixels>>,
-    seen: Option<(Option<u64>, usize)>,
+    current: Option<gpui_kit::Bounds<Pixels>>,
+    /// What was last kept in sight: the current tab's key and how many tabs there were.
+    seen: Option<(u64, usize)>,
 }
 
 /// The bar: `ProjectTabs::new("tabs", props).on_select(…)`.
@@ -364,6 +366,7 @@ fn named(name: &str, after: &[String]) -> SharedString {
     let t = words().kit.chrome.project_tabs;
     let mut said = name.to_owned();
     for more in after {
+        said.push(' ');
         said.push_str(&t.after(more));
     }
     said.into()
@@ -454,6 +457,12 @@ fn close_button(
     // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's.
     let _ = &ICON_BUTTON;
     el(&STYLES, "close").tag("button").styling(button)
+}
+
+/// A `<ul>` or `<li>` with its role, so the tree has the list the web's does.
+#[allow(dead_code)]
+fn listed(el: El, id: gpui_kit::ElementId, role: Role) -> El {
+    el.on(div().id(id).role(role)).observed()
 }
 
 fn once(on: &Option<OnPress>) -> Option<OnPress> {
@@ -571,11 +580,21 @@ impl RenderOnce for ProjectTabs {
             strip = strip.child(el(&STYLES, "start").element(start));
         }
 
+        // `nav li:nth-child(3)` counts among the siblings of the projects' list, so its tabs are asked first.
+        let tab_forces: Vec<forced::Forced> = props
+            .tabs
+            .iter()
+            .map(|_| forced::take(Kind::new("li")))
+            .collect();
         // The pinned tabs: the home's, the settings' and Althar's.
         let tab_id = |what: &str| -> gpui_kit::ElementId {
             (id.clone(), SharedString::from(what.to_owned())).into()
         };
-        let mut pinned = el(&STYLES, "pinned").tag("ul");
+        let mut pinned = el(&STYLES, "pinned")
+            .tag("ul")
+            .id(tab_id("pinned"))
+            .on(div().id(tab_id("pinned")).role(Role::List))
+            .observed();
         if props.home {
             let li_id = tab_id("home");
             let name = named(
@@ -606,7 +625,12 @@ impl RenderOnce for ProjectTabs {
             if let Some(yours) = dot(props.yours) {
                 button = button.child(yours);
             }
-            let mut li = el(&STYLES, "tab home").tag("li").id(li_id).child(button);
+            let mut li = el(&STYLES, "tab home")
+                .tag("li")
+                .id(li_id.clone())
+                .on(div().id(li_id).role(Role::ListItem))
+                .observed()
+                .child(button);
             if home_current {
                 li = li.class(&STYLES, "current");
             }
@@ -619,7 +643,7 @@ impl RenderOnce for ProjectTabs {
                     cx,
                 ));
             }
-            pinned = pinned.child(li);
+            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
         }
         if let Some(settings) = props.settings {
             let mut button = select(
@@ -643,6 +667,8 @@ impl RenderOnce for ProjectTabs {
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id("settings"))
+                .on(div().id(tab_id("settings")).role(Role::ListItem))
+                .observed()
                 .child(button);
             if settings.current {
                 li = li.class(&STYLES, "current");
@@ -654,7 +680,7 @@ impl RenderOnce for ProjectTabs {
                 window,
                 cx,
             ));
-            pinned = pinned.child(li);
+            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
         }
         if let Some(althar) = props.althar {
             let name = if althar.news {
@@ -689,6 +715,8 @@ impl RenderOnce for ProjectTabs {
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id("althar"))
+                .on(div().id(tab_id("althar")).role(Role::ListItem))
+                .observed()
                 .child(button);
             if althar.current {
                 li = li.class(&STYLES, "current");
@@ -702,13 +730,15 @@ impl RenderOnce for ProjectTabs {
                     cx,
                 ));
             }
-            pinned = pinned.child(li);
+            pinned = pinned.child(forced_hover(li, forced::take(Kind::new("li"))));
         }
 
         // The projects' tabs, which scroll where more are open than fit.
         let scroll = window.use_keyed_state((id.clone(), "scroll"), cx, |_, _| ScrollHandle::new());
         let scroll = scroll.read(cx).clone();
-        let mut tabs = el(&STYLES, "tabs").tag("ul");
+        let mut tabs = el(&STYLES, "tabs")
+            .tag("ul")
+            .style("overflow-x", "scroll");
         if more.before {
             tabs = tabs.class(&STYLES, "moreBefore");
         }
@@ -716,6 +746,18 @@ impl RenderOnce for ProjectTabs {
             tabs = tabs.class(&STYLES, "moreAfter");
         }
         let count = props.tabs.len();
+        let kept = Kept {
+            scroll: scroll.clone(),
+            key: (
+                {
+                    use std::hash::{Hash as _, Hasher as _};
+                    let mut hasher = std::hash::DefaultHasher::new();
+                    current.hash(&mut hasher);
+                    hasher.finish()
+                },
+                count,
+            ),
+        };
         for (at, tab) in props.tabs.iter().enumerate() {
             let is_current = current.as_ref() == Some(&tab.id);
             let mut after = Vec::new();
@@ -750,6 +792,10 @@ impl RenderOnce for ProjectTabs {
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
                 .id(tab_id(&format!("tab-{}", tab.id)))
+                .on(div()
+                    .id(tab_id(&format!("tab-{}", tab.id)))
+                    .role(Role::ListItem))
+                .observed()
                 .attr("data-move", tab.id.clone())
                 .child(button);
             if is_current {
@@ -767,20 +813,23 @@ impl RenderOnce for ProjectTabs {
                 window,
                 cx,
             ));
+            if is_current {
+                li = li.element(measure(state.clone(), Edge::Current, &kept));
+            }
             if at + 1 == count {
-                li = li.element(measure(state.clone(), Edge::Last));
+                li = li.element(measure(state.clone(), Edge::Last, &kept));
             }
             if at == 0 {
-                li = li.element(measure(state.clone(), Edge::First));
+                li = li.element(measure(state.clone(), Edge::First, &kept));
             }
-            tabs = tabs.child(li);
+            tabs = tabs.child(forced_hover(li, tab_forces[at]));
         }
-        tabs = tabs.element(measure(state.clone(), Edge::List));
-        let tabs = tabs.on(div()
+        tabs = tabs.element(measure(state.clone(), Edge::List, &kept));
+        let tabs = tabs.observed().on(div()
             .id(tab_id("list"))
+            .role(Role::List)
             .overflow_x_scroll()
             .track_scroll(&scroll));
-        let shown = tab_id("shown");
 
         let mut nav = el(&STYLES, "nav")
             .tag("nav")
@@ -792,11 +841,13 @@ impl RenderOnce for ProjectTabs {
             .observed()
             .child(pinned)
             .child(tabs);
-        let _ = shown;
 
         if !props.pages.is_empty() {
             let mut pages = el(&STYLES, "pinned pages")
                 .tag("ul")
+                .id(tab_id("pages"))
+                .on(div().id(tab_id("pages")).role(Role::List))
+                .observed()
                 .attr("aria-label", t.pages);
             for page in &props.pages {
                 let select_page = self.on_select_page.clone().map(|on| {
@@ -831,6 +882,10 @@ impl RenderOnce for ProjectTabs {
                 let mut li = el(&STYLES, "tab project")
                     .tag("li")
                     .id(tab_id(&format!("page-{}", page.id)))
+                    .on(div()
+                        .id(tab_id(&format!("page-{}", page.id)))
+                        .role(Role::ListItem))
+                    .observed()
                     .child(button);
                 if page.current {
                     li = li.class(&STYLES, "current");
@@ -842,7 +897,7 @@ impl RenderOnce for ProjectTabs {
                     window,
                     cx,
                 ));
-                pages = pages.child(li);
+                pages = pages.child(forced_hover(li, forced::take(Kind::new("li"))));
             }
             nav = nav.child(pages);
         }
@@ -851,7 +906,7 @@ impl RenderOnce for ProjectTabs {
         if more.before || more.after {
             let mut menu = Menu::new(
                 tab_id("all"),
-                ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
+                Trigger(ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true)),
                 t.all,
             )
             .align(Align::End)
@@ -885,7 +940,18 @@ impl RenderOnce for ProjectTabs {
                     on_click: Some(Rc::new(
                         move |_: &ClickEvent, window: &mut Window, cx: &mut App| reopen(window, cx),
                     )),
-                    ..Pressable::new(button_id.clone(), t.home.into(), forced)
+                    ..Pressable::new(
+                        button_id.clone(),
+                        named(
+                            t.home,
+                            &if props.yours > 0 {
+                                vec![yours_said(props.yours)]
+                            } else {
+                                Vec::new()
+                            },
+                        ),
+                        forced,
+                    )
                 }
                 .build(window, cx);
                 let mut button = el(&STYLES, "reopenHome")
@@ -922,7 +988,7 @@ impl RenderOnce for ProjectTabs {
         } else {
             let mut menu = Menu::new(
                 tab_id("open"),
-                ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
+                Trigger(ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true)),
                 t.open,
             )
             .align(Align::Start)
@@ -970,23 +1036,31 @@ impl RenderOnce for ProjectTabs {
         }
 
         // Where more tabs are, the edge fades: the bar's own colour over it, as the web's mask lets it through.
-        let _ = more_fade;
-        scroll_into_view(&state, &scroll, current.as_ref(), count, &props.tabs, cx);
         strip
     }
 }
 
-/// Which edge a [`measure`] reads.
+/// Which box a [`measure`] reads.
 #[derive(Clone, Copy)]
 enum Edge {
     List,
     First,
     Last,
+    Current,
+}
+
+/// What keeps the tab with the window in sight: the list's scroll, and what it was last kept for.
+#[derive(Clone)]
+struct Kept {
+    scroll: ScrollHandle,
+    key: (u64, usize),
 }
 
 /// An absolutely placed, empty box over its parent that says where the parent is drawn, so the bar knows whether more
-/// tabs are open than fit (`laidOutEnd`).
-fn measure(state: Entity<More>, edge: Edge) -> impl IntoElement {
+/// tabs are open than fit (`laidOutEnd`), and keeps the tab with the window in sight, clear of the fading edge, by where
+/// it is laid out, as the web's effect sets `scrollLeft` when the tab or the number of tabs changes.
+fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
+    let kept = kept.clone();
     canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
@@ -996,11 +1070,39 @@ fn measure(state: Entity<More>, edge: Edge) -> impl IntoElement {
                 Edge::List => now.list = Some(bounds),
                 Edge::First => now.first = Some(bounds),
                 Edge::Last => now.last = Some(bounds),
+                Edge::Current => now.current = Some(bounds),
             }
-            if let (Some(list), Some(last)) = (now.list, now.last) {
+            if let (Some(list), Some(first), Some(last)) = (now.list, now.first, now.last) {
+                // The list's padding (`padding-inline: 3px`) is where its first tab starts; its scroll is how far
+                // that has moved.
+                let pad = 3.;
+                let left: f32 = first.left().into();
+                let scrolled = f32::from(list.left()) + pad - left;
+                let end = f32::from(last.right()) - left + pad;
+                let width: f32 = list.size.width.into();
                 now.after = f32::from(last.right()) > f32::from(list.right()) + 1.;
-                now.before =
-                    f32::from(list.left()) > f32::from(now.first.unwrap_or(list).left()) + 1.;
+                now.before = scrolled > 1.;
+                let (tab, tab_width) = now.current.map_or((None, 0.), |tab| {
+                    (Some(f32::from(tab.left()) - left + pad), f32::from(tab.size.width))
+                });
+                if let (Some(tab), true) = (tab, now.seen != Some(kept.key)) {
+                    let clear = 32.;
+                    let from = (tab - clear).max(0.);
+                    let to = (end - width).min(tab + tab_width + clear - width);
+                    let mut x = scrolled;
+                    if x > from {
+                        x = from;
+                    } else if x < to {
+                        x = to;
+                    }
+                    now.seen = Some(kept.key);
+                    if (x - scrolled).abs() > 0.01 {
+                        kept.scroll.set_offset(point(px(-x), px(0.)));
+                    }
+                }
+                if now.current.is_none() {
+                    now.seen = Some(kept.key);
+                }
             }
             if now != before {
                 state.update(cx, |state, _| *state = now);
@@ -1014,23 +1116,6 @@ fn measure(state: Entity<More>, edge: Edge) -> impl IntoElement {
     .size_full()
 }
 
-/// The tab with the window is kept in sight, clear of the fading edge, as the web's `scrollLeft` is set when it or
-/// the number of tabs changes.
-fn scroll_into_view(
-    state: &Entity<More>,
-    scroll: &ScrollHandle,
-    current: Option<&SharedString>,
-    count: usize,
-    tabs: &[ProjectTab],
-    cx: &mut App,
-) {
-    let _ = (state, scroll, current, count, tabs, cx);
-    let _ = point::<Pixels>;
-    let _ = px;
-}
-
-fn more_fade() {}
-
 /// An `El` as what a tooltip opens from.
 struct ElOpener(El);
 
@@ -1038,5 +1123,30 @@ impl althar_kit::primitives::Opener for ElOpener {
     fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
         let _ = opening;
         (self.0.into_any_element(), true)
+    }
+}
+
+/// A menu's trigger, which says what it opened as the web's `aria-expanded` does.
+struct Trigger(ChromeButton);
+
+impl althar_kit::primitives::Opener for Trigger {
+    fn opening(self, opening: althar_kit::primitives::Opening) -> (AnyElement, bool) {
+        let button = match opening.expanded {
+            Some(expanded) => self.0.expanded(expanded),
+            None => self.0,
+        };
+        button.opening(opening)
+    }
+}
+
+/// A tab as a `States` cell forces it: `.tab:hover`'s rules are what the pointer over it draws.
+fn forced_hover(tab: El, forced: forced::Forced) -> El {
+    if forced.hover {
+        tab.pointer(althar_kit::control::Pointer {
+            hovered: true,
+            ..Default::default()
+        })
+    } else {
+        tab
     }
 }

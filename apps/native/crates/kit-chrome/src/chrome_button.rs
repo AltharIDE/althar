@@ -211,6 +211,17 @@ impl Styled for ChromeButton {
 /// mark, where there is one, describes it in their place, as the button's own `aria-describedby` wins over Radix's.
 impl Opener for ChromeButton {
     fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
+        // Opened by a menu and then by its own tooltip, as Radix composes two triggers on one button: what the first
+        // said stands where the second says nothing, and the first keeps its focus handle, which focus goes back to.
+        let opening = match self.opening.take() {
+            Some(first) => Opening {
+                popup: first.popup.or(opening.popup),
+                expanded: first.expanded.or(opening.expanded),
+                description: opening.description.or(first.description),
+                focus: first.focus,
+            },
+            None => opening,
+        };
         self.focus = Some(opening.focus.clone());
         self.opening = Some(opening);
         (self.into_any_element(), true)

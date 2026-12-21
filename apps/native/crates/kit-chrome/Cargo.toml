@@ -23,7 +23,6 @@ althar-kit = { path = "../kit", features = ["test-support"] }
 [features]
 # A module still being written, behind its group's switch, so the crate everyone else builds keeps compiling
 # (crates/kit/PORTING.md, "Rules"); the switch comes off each module once it compiles. Nothing is ever left behind one.
-wip-task = []
 wip-meters = ["althar-kit/wip-controls"]
 wip-project = []
 wip-finder = []
