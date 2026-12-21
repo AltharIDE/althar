@@ -6,7 +6,10 @@ use althar_kit_setup::new_project_defaults::{
 };
 use gpui_kit::{AnyElement, App, IntoElement, Window};
 
-use crate::tree::{Props, Registry};
+use crate::{
+    data::Value,
+    tree::{Props, Registry},
+};
 
 const MODULE: &str = "src/setup/NewProjectDefaults/NewProjectDefaults.tsx";
 const STORIES: &str = "src/setup/NewProjectDefaults/NewProjectDefaults.stories.tsx";
@@ -41,10 +44,28 @@ fn new_project_defaults(props: &Props, _: &mut Window, _: &mut App) -> AnyElemen
         for key in KEYS {
             if let Some(said) = differs.node(key) {
                 rows = rows.differs(key, said);
+                if let Some(value) = differs.raw(key) {
+                    rows = rows.differs_said(key, words_of(value).trim().to_string());
+                }
             }
         }
     }
     rows.into_any_element()
+}
+
+/// All a node says, as a browser reads its text: its words, and those of what it holds, in order.
+fn words_of(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Array(values) => values.iter().map(words_of).collect(),
+        Value::Element(element) => element
+            .props
+            .get("children")
+            .map(words_of)
+            .unwrap_or_default(),
+        _ => String::new(),
+    }
 }
 
 /// `Rows`: one choice shows at once, and the story hears of it.
