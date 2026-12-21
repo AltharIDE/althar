@@ -235,12 +235,26 @@ describe('a window’s connection over the pipe', () => {
 })
 
 describe('what says the native app started the runtime', () => {
-  /** A socket's descriptor, as the app's end of the pipe would be: a listening one is a socket as much. */
+  /**
+   * A descriptor of the kind the app hands the runtime. On Unix a socket's: a listening one is a socket as much. Node
+   * gives a socket no descriptor on Windows, where the app hands a pipe: there, the client's end of a named pipe this
+   * test serves, opened as a file is.
+   */
   const socketFd = async () => {
     const server = createServer()
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    opened.push(() => server.close())
-    return (server as unknown as { readonly _handle: { readonly fd: number } })._handle.fd
+    if (process.platform !== 'win32') {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      opened.push(() => server.close())
+      return (server as unknown as { readonly _handle: { readonly fd: number } })._handle.fd
+    }
+    const name = `\\\\.\\pipe\\althar-pipe-${process.pid}-${Math.random().toString(36).slice(2)}`
+    await new Promise<void>((resolve) => server.listen(name, resolve))
+    const fd = openSync(name, 'r+')
+    opened.push(() => {
+      closeSync(fd)
+      server.close()
+    })
+    return fd
   }
 
   it('is the app saying so, read once and taken out of the environment, and a socket on the descriptor', async () => {
@@ -256,6 +270,13 @@ describe('what says the native app started the runtime', () => {
     expect(() => pipeHere(unmarked, fd)).toThrow()
     expect(unmarked).toEqual({ HTTPS_PROXY: 'http://proxy:3128' })
     expect(() => pipeHere({ ALTHAR_PARENT: 'electron' }, fd)).toThrow()
+  })
+
+  it('takes a pipe on Windows, where the app hands one, and a socket elsewhere, and not the other', async () => {
+    const fd = await socketFd()
+    const other = process.platform === 'win32' ? 'linux' : 'win32'
+    expect(pipeHere({ ALTHAR_PARENT: 'pipe' }, fd, process.platform)).toBe(fd)
+    expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, fd, other)).toThrow(/isn't on fd/)
   })
 
   it('refuses a descriptor that isn’t a socket, as a file left open on fd 3 would be', () => {
