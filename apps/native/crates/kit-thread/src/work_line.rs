@@ -179,23 +179,18 @@ impl IntoEl for WorkLine {
                     .child(el(&STYLES, "took").tag("span").text(said));
                 if let Some(summary) = summary {
                     // While it works, each new step it names comes in by a fade, not a flip.
-                    row = row.child(
-                        el(
-                            &STYLES,
-                            if live {
-                                "summary relabelled"
-                            } else {
-                                "summary"
-                            },
-                        )
-                        .tag("span")
-                        // Keyed by what it says, as the web's (`key={summary}`): a new one fades in. Named, as the
-                        // web's capture names what fades in.
-                        .id(SharedString::from(format!("summary-{summary}")))
-                        .on(div().id("summary"))
-                        .finish(|summary| summary.part("summary").into_any_element())
-                        .text(summary),
-                    );
+                    // Keyed by what it says, as the web's (`key={summary}`): while it works a new one fades in,
+                    // named as the web's capture names what fades in.
+                    let said = el(&STYLES, "summary").tag("span");
+                    let said = match live {
+                        true => said
+                            .class(&STYLES, "relabelled")
+                            .id(SharedString::from(format!("summary-{summary}")))
+                            .on(div().id("summary"))
+                            .finish(|summary| summary.part("summary").into_any_element()),
+                        false => said,
+                    };
+                    row = row.child(said.text(summary));
                 }
                 row
             }
