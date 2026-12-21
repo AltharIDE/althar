@@ -1598,7 +1598,7 @@ impl Dress<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-support"))]
 mod tests {
     use std::time::Duration;
 
