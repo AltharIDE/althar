@@ -45,6 +45,10 @@ pub enum Ask {
 /// A saved workspace elsewhere, by the id the app keeps it by: what its window shows while it opens.
 pub type Elsewhere = Rc<dyn Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace>>;
 
+/// The workspaces' menu at the end of the bar, for the workspace the window is on, where the app gives one.
+pub type MenuOf =
+    Rc<dyn Fn(&str, &App) -> Option<crate::features::workspaces::menu_view::WorkspacesMenu>>;
+
 /// A screen the window keeps.
 #[derive(Clone)]
 pub enum Screen {
@@ -118,6 +122,7 @@ pub struct WindowView {
     asks: Option<Asks>,
     /// The saved workspaces elsewhere, which a place on one shows as it opens.
     elsewhere: Option<Elsewhere>,
+    workspaces_menu: Option<MenuOf>,
     started: Instant,
     /// Once the first screen shows as itself: what the window says then, once.
     first_screen: Option<Then>,
@@ -169,6 +174,7 @@ impl WindowView {
             goes,
             asks: None,
             elsewhere: None,
+            workspaces_menu: None,
             started: cx.background_executor().now(),
             first_screen: None,
             looking: None,
@@ -199,6 +205,15 @@ impl WindowView {
         elsewhere: impl Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> + 'static,
     ) {
         self.elsewhere = Some(Rc::new(elsewhere));
+    }
+
+    /// What makes the workspaces' menu at the end of the bar, for the workspace the window is on.
+    pub fn on_workspaces_menu(
+        &mut self,
+        menu: impl Fn(&str, &App) -> Option<crate::features::workspaces::menu_view::WorkspacesMenu>
+        + 'static,
+    ) {
+        self.workspaces_menu = Some(Rc::new(menu));
     }
 
     /// The store of the workspace the place asked for is on, once it is open.
@@ -686,6 +701,17 @@ impl WindowView {
             .border_b_1()
             .border_color(colour(theme.line))
             .children(tabs)
+            .child(div().flex_1())
+            .children(
+                self.workspaces_menu
+                    .as_ref()
+                    .and_then(|menu| menu(&workspace, cx))
+                    .map(|menu| {
+                        div().flex().items_center().px_2().child(
+                            crate::features::workspaces::menu_view::workspaces_menu(menu),
+                        )
+                    }),
+            )
     }
 
     /// The outline of the place opening, from 150 ms: what a screen reader hears it is reading.

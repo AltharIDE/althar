@@ -250,6 +250,7 @@ impl Shell {
             view.update(cx, |view, _| {
                 // The runtime's background work and the first look for updates wait for it.
                 view.on_first_screen(move |_| services.first_screen());
+                view.on_workspaces_menu(asked.workspaces_menu());
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
             });
             // The OS window draws the window shown among those it holds: a workspace's window parked behind another
@@ -330,6 +331,62 @@ impl Shell {
                 .on_edit(host)
         });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
+    }
+
+    /// What makes the workspaces' menu at the end of a window's bar, for the workspace it is on (`HERE`, or a saved
+    /// one's id): what the app knows of every workspace, and what its items do.
+    fn workspaces_menu(
+        self: &Rc<Shell>,
+    ) -> impl Fn(
+        &str,
+        &App,
+    ) -> Option<althar_window::features::workspaces::menu_view::WorkspacesMenu>
+    + 'static {
+        use althar_window::features::workspaces::manage::WorkspacesHost as _;
+        let shell = self.clone();
+        move |id, _| {
+            let owner = shell.elsewhere.owner_of(id)?;
+            let host = Rc::new(elsewhere::AppWorkspaces {
+                elsewhere: shell.elsewhere.clone(),
+                owner,
+            });
+            let state = host.here();
+            let remote = (id != HERE)
+                .then(|| {
+                    shell
+                        .elsewhere
+                        .controller()
+                        .list()
+                        .ok()?
+                        .into_iter()
+                        .find(|one| one.id == id)
+                })
+                .flatten();
+            let dropped = state
+                .filter(|state| {
+                    state.connection
+                        == althar_client::elsewhere::model::ConnectionState::Disconnected
+                })
+                .map(|state| state.problem);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as i64);
+            let (going, reconnecting, connecting, managing) =
+                (host.clone(), shell.clone(), shell.clone(), shell.clone());
+            let window = id.to_owned();
+            Some(
+                althar_window::features::workspaces::menu_view::WorkspacesMenu {
+                    remote,
+                    dropped,
+                    overview: host.overview(),
+                    now,
+                    go: Rc::new(move |id, _, _| going.open(id, None)),
+                    reconnect: Rc::new(move |_, _| reconnecting.elsewhere.reconnect(&window)),
+                    connect: Rc::new(move |_, cx| connecting.connect_dialog(cx)),
+                    manage: Rc::new(move |_, cx| managing.manage(true, cx)),
+                },
+            )
+        }
     }
 
     /// Shows Connect a workspace over the window on show, for its workspace.
@@ -415,6 +472,7 @@ impl Shell {
             let home = Place::on(id.clone(), At::Home { chat: None });
             let elsewhere = self.elsewhere.clone();
             view.update(cx, |view, cx| {
+                view.on_workspaces_menu(asked.workspaces_menu());
                 view.on_ask(move |ask, cx| asked.ask(ask, cx));
                 view.on_elsewhere(move |id| {
                     elsewhere

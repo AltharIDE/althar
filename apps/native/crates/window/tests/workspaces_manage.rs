@@ -395,3 +395,101 @@ mod edit {
         assert_eq!(edit.saved_new(), None);
     }
 }
+
+mod menu {
+    use super::*;
+    use althar_client::elsewhere::model::{WorkspaceProject, WorkspaceProjects};
+    use althar_window::features::workspaces::menu::{
+        Standing, goes_elsewhere, others_of, standing_of,
+    };
+
+    fn project(working: u32, yours: u32) -> WorkspaceProject {
+        WorkspaceProject {
+            id: "project_1".into(),
+            name: "Atlas".into(),
+            ink: "clay".into(),
+            working,
+            yours,
+            remotes: None,
+        }
+    }
+
+    fn overview() -> WorkspacesOverview {
+        let (kestrel, osprey) = (saved("1", "kestrel"), saved("2", "osprey"));
+        let mut overview = WorkspacesOverview {
+            workspaces: vec![kestrel.clone(), osprey.clone()],
+            ..Default::default()
+        };
+        overview
+            .windows
+            .insert(osprey.workspace_id.clone(), ConnectionState::Disconnected);
+        overview.opened.insert(kestrel.id.clone(), 1_000);
+        overview.projects.insert(
+            "local".into(),
+            WorkspaceProjects {
+                live: true,
+                list: vec![project(2, 0), project(1, 0)],
+            },
+        );
+        // What a workspace no window reads now last said counts for nothing.
+        overview.projects.insert(
+            kestrel.workspace_id.clone(),
+            WorkspaceProjects {
+                live: false,
+                list: vec![project(0, 4)],
+            },
+        );
+        overview
+    }
+
+    #[test]
+    fn offers_every_workspace_but_the_windows_own_this_computer_first() {
+        let overview = overview();
+        let names = |own: &str| -> Vec<String> {
+            others_of(own, Some(&overview))
+                .into_iter()
+                .map(|one| one.name)
+                .collect()
+        };
+        assert_eq!(names("local"), ["kestrel", "osprey"]);
+        assert_eq!(
+            names(&overview.workspaces[0].workspace_id),
+            ["This computer", "osprey"]
+        );
+        assert!(goes_elsewhere("local", Some(&overview)));
+        assert!(!goes_elsewhere("local", None));
+        assert!(goes_elsewhere(&overview.workspaces[0].workspace_id, None));
+    }
+
+    #[test]
+    fn says_what_waits_then_what_runs_then_a_dropped_connection_then_when_it_was_opened() {
+        let overview = overview();
+        let ago = |at: Option<i64>| format!("opened at {}", at.unwrap_or(0));
+        let all = others_of(&overview.workspaces[1].workspace_id, Some(&overview));
+        let [this, kestrel] = &all[..] else {
+            panic!("two others")
+        };
+        assert_eq!(
+            standing_of(this, Some(&overview), ago),
+            Some(Standing::Words("3 running".into()))
+        );
+        assert_eq!(
+            standing_of(kestrel, Some(&overview), ago),
+            Some(Standing::Words("opened at 1000".into()))
+        );
+        let mut waiting = kestrel.clone();
+        waiting.yours = 2;
+        assert_eq!(
+            standing_of(&waiting, Some(&overview), ago),
+            Some(Standing::Yours(2))
+        );
+        let osprey = &others_of("local", Some(&overview))[1];
+        assert_eq!(
+            standing_of(osprey, Some(&overview), ago),
+            Some(Standing::Words("Disconnected".into()))
+        );
+        let mut quiet = this.clone();
+        quiet.working = 0;
+        assert_eq!(standing_of(&quiet, Some(&overview), ago), None);
+    }
+}
