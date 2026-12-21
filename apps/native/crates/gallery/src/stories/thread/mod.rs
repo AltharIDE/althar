@@ -5,4 +5,13 @@
 
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub mod flow;
+mod thread;
+mod tool;
+mod turn;
+
+pub fn register(registry: &mut Registry) {
+    thread::register(registry);
+    tool::register(registry);
+    turn::register(registry);
+}

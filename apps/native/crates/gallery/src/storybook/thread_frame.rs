@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// `<ThreadFrame term?>{children}</ThreadFrame>`.
-pub fn build(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     // `data-term` on the frame, which a terminal inside reads (`[data-term='dark'] .term`).
     let term = props.str("term").unwrap_or("paper");
     let inside = props
@@ -56,7 +56,18 @@ pub fn build(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 .when(!states, |column| column.max_w(px(measure)))
                 .pt(px(8.))
                 .pb(px(24.))
-                .children(nodes),
+                .map(|column| {
+                    // The thread's parts stand in one block as elements of its tree, so what CSS says of one
+                    // against the next (`.tool + .tool`) holds as it does under the web's `.column`.
+                    #[cfg(feature = "thread")]
+                    {
+                        column.child(crate::stories::thread::flow::column(nodes, window, cx))
+                    }
+                    #[cfg(not(feature = "thread"))]
+                    {
+                        column.children(nodes)
+                    }
+                }),
         )
         .into_any_element()
 }
