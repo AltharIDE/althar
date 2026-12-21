@@ -6,7 +6,8 @@ use althar_kit_composer::{
     comments::{CommentChip, ComposerComment},
     composer::{
         AddedBy, AddedFile, Composer, ComposerFile, ComposerHandlers, ComposerImage, ComposerProps,
-        Dictation, DictationInput, QueuedMessage,
+        Dictation, DictationInput, QueuedMessage, SharedHistory,
+        history::{ComposerStep, put_back},
     },
     context_ring::{ContextRing, ContextRingProps},
 };
@@ -75,6 +76,55 @@ struct Host {
     added: u32,
     /// The recording's timers, while it runs.
     timers: Option<Task<()>>,
+    /// What was taken off, to put back with Undo: kept beside the draft, as the desktop keeps it.
+    history: SharedHistory,
+}
+
+/// Takes one off a list of the host's, as a step Undo puts back where it was (`takeOff`).
+fn take_off<T: Clone + 'static>(
+    host: &Entity<Host>,
+    list: fn(&mut Host) -> &mut Vec<T>,
+    id: fn(&T) -> &SharedString,
+) -> Rc<dyn Fn(SharedString, &mut Window, &mut App)> {
+    let host = host.clone();
+    Rc::new(
+        move |key: SharedString, window: &mut Window, cx: &mut App| {
+            let (one, before) = {
+                let mut found = None;
+                host.update(cx, |host, _| {
+                    let items = list(host);
+                    if let Some(at) = items.iter().position(|x| id(x) == &key) {
+                        let before: Vec<SharedString> =
+                            items[..at].iter().map(|x| id(x).clone()).collect();
+                        found = Some((items.remove(at), before));
+                    }
+                });
+                match found {
+                    Some(found) => found,
+                    None => return,
+                }
+            };
+            let (back, again, history) =
+                (host.clone(), host.clone(), host.read(cx).history.clone());
+            let (put, gone) = (one.clone(), key.clone());
+            history.borrow_mut().push(ComposerStep {
+                undo: Rc::new(move |cx: &mut App| {
+                    let before: Vec<&str> = before.iter().map(|x| x.as_ref()).collect();
+                    back.update(cx, |host, _| {
+                        let items = list(host);
+                        *items = put_back(items, put.clone(), &before, |x| id(x).as_ref());
+                    });
+                    true
+                }),
+                redo: Rc::new(move |cx: &mut App| {
+                    let gone = gone.clone();
+                    again.update(cx, |host, _| list(host).retain(|x| id(x) != &gone));
+                    true
+                }),
+            });
+            window.refresh();
+        },
+    )
 }
 
 /// Starts the recording's timers: a second each second, a tick of the bars every 140 ms.
@@ -240,6 +290,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     }
                     host.value = SharedString::default();
                     host.images.clear();
+                    host.history.borrow_mut().clear();
                     host.files.clear();
                 });
                 window.refresh();
@@ -321,8 +372,8 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 },
             ) as _
         }),
-        on_remove_image: takes_files.then(|| set(|host, id| host.images.retain(|x| x.id != id))),
-        on_remove_file: takes_files.then(|| set(|host, id| host.files.retain(|x| x.id != id))),
+        on_remove_image: takes_files.then(|| take_off(&host, |host| &mut host.images, |x| &x.id)),
+        on_remove_file: takes_files.then(|| take_off(&host, |host| &mut host.files, |x| &x.id)),
         on_start_dictation: match &given {
             Some(given) => plain(given.handler("onStart")),
             None => Some(Rc::new(move |window: &mut Window, cx: &mut App| {
@@ -380,6 +431,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             })
             .into_any_element()
     });
+    let history = host.read(cx).history.clone();
     let mut composer = Composer::new((id.clone(), "composer"), composer_props)
         .handlers(on)
         .picker(super::model_pick::picker(
@@ -388,6 +440,9 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             cx,
         ))
         .meter(meter);
+    if takes_files {
+        composer = composer.history(history);
+    }
     if let Some(above) = props.node("above") {
         composer = composer.above(above);
     }

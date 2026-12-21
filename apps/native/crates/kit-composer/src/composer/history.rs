@@ -5,6 +5,8 @@
 
 use std::{collections::VecDeque, rc::Rc, time::Duration};
 
+use gpui_kit::App;
+
 /// The words in a composer's field, and where its caret or selection was.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ComposerWords {
@@ -35,9 +37,12 @@ impl ComposerWords {
 /// nothing left to do, as an image whose reading failed since.
 #[derive(Clone)]
 pub struct ComposerStep {
-    pub undo: Rc<dyn Fn() -> bool>,
-    pub redo: Rc<dyn Fn() -> bool>,
+    pub undo: Step,
+    pub redo: Step,
 }
+
+/// Puts an attachment back, or takes it off again: false where there was nothing left to do.
+pub type Step = Rc<dyn Fn(&mut App) -> bool>;
 
 /// How words were changed: typed or deleted in a run that is one step; written by a composition; or otherwise
 /// (`None`): a step of its own.
@@ -173,16 +178,21 @@ impl ComposerHistory {
 
     /// Takes back the last step: an attachment's itself, the words' by `put`. Without `put` it takes back an
     /// attachment's alone, and stops at the words'. False where it took back none.
-    pub fn undo(&mut self, put: Option<&mut dyn FnMut(&ComposerWords)>) -> bool {
-        self.step(true, put)
+    pub fn undo(&mut self, put: Option<&mut dyn FnMut(&ComposerWords)>, cx: &mut App) -> bool {
+        self.step(true, put, cx)
     }
 
     /// Does again the step last taken back, as Undo does.
-    pub fn redo(&mut self, put: Option<&mut dyn FnMut(&ComposerWords)>) -> bool {
-        self.step(false, put)
+    pub fn redo(&mut self, put: Option<&mut dyn FnMut(&ComposerWords)>, cx: &mut App) -> bool {
+        self.step(false, put, cx)
     }
 
-    fn step(&mut self, back: bool, mut put: Option<&mut dyn FnMut(&ComposerWords)>) -> bool {
+    fn step(
+        &mut self,
+        back: bool,
+        mut put: Option<&mut dyn FnMut(&ComposerWords)>,
+        cx: &mut App,
+    ) -> bool {
         loop {
             let from = if back {
                 &mut self.undoing
@@ -217,7 +227,11 @@ impl ComposerHistory {
                     from.pop_back();
                     self.joinable = false;
                     // One with nothing left to put back is skipped, so the key does the next step.
-                    let done = if back { (step.undo)() } else { (step.redo)() };
+                    let done = if back {
+                        (step.undo)(cx)
+                    } else {
+                        (step.redo)(cx)
+                    };
                     if !done {
                         continue;
                     }
@@ -269,6 +283,12 @@ mod tests {
 
     use super::*;
 
+    /// Runs `f` with an app, as the steps are given one.
+    fn with_app(f: impl FnOnce(&mut App)) {
+        let app = crate::harness::app();
+        app.update(f);
+    }
+
     fn clocked() -> (ComposerHistory, Rc<Cell<u64>>) {
         let ms = Rc::new(Cell::new(0));
         let clock = ms.clone();
@@ -280,84 +300,107 @@ mod tests {
 
     #[test]
     fn typing_on_in_one_run_is_one_step_and_a_pause_starts_another() {
-        let (mut history, ms) = clocked();
-        history.wrote(
-            ComposerWords::at("", 0),
-            ComposerWords::at("a", 1),
-            Some(ComposerTyping::Insert),
-        );
-        ms.set(200);
-        history.wrote(
-            ComposerWords::at("a", 1),
-            ComposerWords::at("ab", 2),
-            Some(ComposerTyping::Insert),
-        );
-        ms.set(2000);
-        history.wrote(
-            ComposerWords::at("ab", 2),
-            ComposerWords::at("abc", 3),
-            Some(ComposerTyping::Insert),
-        );
-        let mut now = None;
-        assert!(history.undo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.as_ref().unwrap().text, "ab");
-        assert!(history.undo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.as_ref().unwrap().text, "");
-        assert!(!history.undo(Some(&mut |_: &ComposerWords| {})));
-        assert!(history.redo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.unwrap().text, "ab");
+        with_app(|cx| {
+            let (mut history, ms) = clocked();
+            history.wrote(
+                ComposerWords::at("", 0),
+                ComposerWords::at("a", 1),
+                Some(ComposerTyping::Insert),
+            );
+            ms.set(200);
+            history.wrote(
+                ComposerWords::at("a", 1),
+                ComposerWords::at("ab", 2),
+                Some(ComposerTyping::Insert),
+            );
+            ms.set(2000);
+            history.wrote(
+                ComposerWords::at("ab", 2),
+                ComposerWords::at("abc", 3),
+                Some(ComposerTyping::Insert),
+            );
+            let mut now = None;
+            assert!(history.undo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.as_ref().unwrap().text, "ab");
+            assert!(history.undo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.as_ref().unwrap().text, "");
+            assert!(!history.undo(Some(&mut |_: &ComposerWords| {}), cx));
+            assert!(history.redo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.unwrap().text, "ab");
+        });
     }
 
     #[test]
     fn an_attachment_taken_off_is_a_step_between_the_words() {
-        let (mut history, _) = clocked();
-        let back = Rc::new(Cell::new(0));
-        history.wrote(ComposerWords::at("", 0), ComposerWords::at("hi", 2), None);
-        let counted = back.clone();
-        history.push(ComposerStep {
-            undo: Rc::new(move || {
-                counted.set(counted.get() + 1);
-                true
-            }),
-            redo: Rc::new(|| true),
+        with_app(|cx| {
+            let (mut history, _) = clocked();
+            let back = Rc::new(Cell::new(0));
+            history.wrote(ComposerWords::at("", 0), ComposerWords::at("hi", 2), None);
+            let counted = back.clone();
+            history.push(ComposerStep {
+                undo: Rc::new(move |_: &mut App| {
+                    counted.set(counted.get() + 1);
+                    true
+                }),
+                redo: Rc::new(|_: &mut App| true),
+            });
+            assert!(history.undo(None, cx));
+            assert_eq!(back.get(), 1);
+            // Without a way to put words, it stops at the words' step.
+            assert!(!history.undo(None, cx));
+            let mut now = None;
+            assert!(history.undo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.unwrap().text, "");
         });
-        assert!(history.undo(None));
-        assert_eq!(back.get(), 1);
-        // Without a way to put words, it stops at the words' step.
-        assert!(!history.undo(None));
-        let mut now = None;
-        assert!(history.undo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.unwrap().text, "");
     }
 
     #[test]
     fn an_attachment_with_nothing_left_to_put_back_is_skipped() {
-        let (mut history, _) = clocked();
-        history.wrote(ComposerWords::at("", 0), ComposerWords::at("hi", 2), None);
-        history.push(ComposerStep {
-            undo: Rc::new(|| false),
-            redo: Rc::new(|| true),
+        with_app(|cx| {
+            let (mut history, _) = clocked();
+            history.wrote(ComposerWords::at("", 0), ComposerWords::at("hi", 2), None);
+            history.push(ComposerStep {
+                undo: Rc::new(|_: &mut App| false),
+                redo: Rc::new(|_: &mut App| true),
+            });
+            let mut now = None;
+            assert!(history.undo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.unwrap().text, "");
         });
-        let mut now = None;
-        assert!(history.undo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.unwrap().text, "");
     }
 
     #[test]
     fn a_composition_given_up_is_no_step() {
-        let (mut history, _) = clocked();
-        history.composing();
-        history.wrote(
-            ComposerWords::at("", 0),
-            ComposerWords::at("k", 1),
-            Some(ComposerTyping::Compose),
-        );
-        history.wrote(
-            ComposerWords::at("k", 1),
-            ComposerWords::at("", 0),
-            Some(ComposerTyping::Compose),
-        );
-        assert!(!history.undo(Some(&mut |_: &ComposerWords| {})));
+        with_app(|cx| {
+            let (mut history, _) = clocked();
+            history.composing();
+            history.wrote(
+                ComposerWords::at("", 0),
+                ComposerWords::at("k", 1),
+                Some(ComposerTyping::Compose),
+            );
+            history.wrote(
+                ComposerWords::at("k", 1),
+                ComposerWords::at("", 0),
+                Some(ComposerTyping::Compose),
+            );
+            assert!(!history.undo(Some(&mut |_: &ComposerWords| {}), cx));
+        });
     }
 
     #[test]

@@ -49,7 +49,13 @@ pub fn quote_into(history: &mut ComposerHistory, text: &str, quote: &str) -> Com
 mod tests {
     //! `packages/ui/tests/composer/Composer/quote.test.ts`.
 
+    use gpui_kit::App;
+
     use super::*;
+
+    fn with_app(f: impl FnOnce(&mut App)) {
+        crate::harness::app().update(f);
+    }
     use crate::composer::history::ComposerTyping;
 
     fn caret(text: &str) -> ComposerWords {
@@ -110,24 +116,32 @@ mod tests {
 
     #[test]
     fn from_outside_the_field_where_the_caret_last_was_and_undo_takes_it_back_whole() {
-        let mut history = ComposerHistory::default();
-        history.wrote(
-            caret(""),
-            caret("Yes. Do it."),
-            Some(ComposerTyping::Insert),
-        );
-        history.wrote(
-            ComposerWords::at("Yes. Do it.", 4),
-            ComposerWords::at("Yes. Do it.", 4),
-            None,
-        );
-        let put = quote_into(&mut history, "Yes. Do it.", "It retries.");
-        assert_eq!(put.text, "Yes.\n\n> It retries.\n\nDo it.");
-        assert_eq!(history.known(), Some(&put));
-        let mut now = None;
-        assert!(history.undo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.clone().unwrap(), ComposerWords::at("Yes. Do it.", 4));
-        assert!(history.redo(Some(&mut |words: &ComposerWords| now = Some(words.clone()))));
-        assert_eq!(now.unwrap(), put);
+        with_app(|cx| {
+            let mut history = ComposerHistory::default();
+            history.wrote(
+                caret(""),
+                caret("Yes. Do it."),
+                Some(ComposerTyping::Insert),
+            );
+            history.wrote(
+                ComposerWords::at("Yes. Do it.", 4),
+                ComposerWords::at("Yes. Do it.", 4),
+                None,
+            );
+            let put = quote_into(&mut history, "Yes. Do it.", "It retries.");
+            assert_eq!(put.text, "Yes.\n\n> It retries.\n\nDo it.");
+            assert_eq!(history.known(), Some(&put));
+            let mut now = None;
+            assert!(history.undo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.clone().unwrap(), ComposerWords::at("Yes. Do it.", 4));
+            assert!(history.redo(
+                Some(&mut |words: &ComposerWords| now = Some(words.clone())),
+                cx
+            ));
+            assert_eq!(now.unwrap(), put);
+        });
     }
 }

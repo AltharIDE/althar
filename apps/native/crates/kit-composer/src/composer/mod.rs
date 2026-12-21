@@ -43,8 +43,8 @@ use gpui_kit::{
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
     Subscription, Window,
     base::input::{
-        Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, Paste, Textarea,
-        TextareaState,
+        Escape, IndentInline, InputEditorStyle, InputEvent, MoveDown, MoveUp, Paste, Redo,
+        Textarea, TextareaState, Undo,
     },
     div,
     prelude::FluentBuilder as _,
@@ -139,6 +139,8 @@ pub struct ComposerProps {
 }
 
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A history the consumer keeps beside its draft, and the composer writes its words' steps in.
+pub type SharedHistory = Rc<std::cell::RefCell<history::ComposerHistory>>;
 type On<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 
 /// How a file came to the composer.
@@ -254,6 +256,7 @@ pub struct Composer {
     comments: Vec<AnyElement>,
     commands: Vec<ComposerCommand>,
     picks: Vec<PickSource>,
+    history: Option<SharedHistory>,
     /// The input menu's trigger, forced as a `States` cell asks, taken as it is made.
     inputs_forced: Forced,
     /// The recording button's, likewise.
@@ -276,6 +279,7 @@ impl Composer {
             comments: Vec::new(),
             commands: Vec::new(),
             picks: Vec::new(),
+            history: None,
             inputs_forced: forced::take(Kind::new("button").attr("aria-label", &label)),
             rec_forced: forced::take(Kind::new("button")),
         }
@@ -330,6 +334,14 @@ impl Composer {
         self
     }
 
+    /// One history of the words and the attachments taken off, in the order they happened: Undo (⌘Z, Ctrl+Z) takes
+    /// back the last, and Redo (⇧⌘Z, Ctrl+Y) does it again. The composer keeps the words' steps in it; the consumer
+    /// pushes an attachment's as it takes one off. Without it, the field undoes its words itself.
+    pub fn history(mut self, history: SharedHistory) -> Composer {
+        self.history = Some(history);
+        self
+    }
+
     /// What a sign at the start of any word picks into the words: after `/`, the agent's skills and commands.
     pub fn picks(mut self, picks: Vec<PickSource>) -> Composer {
         self.picks = picks;
@@ -359,6 +371,12 @@ struct Field {
     /// What Enter does, told whether ⌘ (Ctrl) was down: sends, now or queued.
     on_enter: Option<On<bool>>,
     _subscription: Option<Subscription>,
+    /// The consumer's history of the words and attachments, where it keeps one.
+    history: Option<SharedHistory>,
+    /// The words and caret as last seen, for the history's step from them.
+    last: history::ComposerWords,
+    /// A change the history itself made (Undo, Redo), not to record as a step.
+    putting: bool,
 }
 
 impl RenderOnce for Composer {
@@ -396,6 +414,9 @@ impl RenderOnce for Composer {
                 on_change: None,
                 on_enter: None,
                 _subscription: None,
+                history: None,
+                last: history::ComposerWords::caret_at_end(p.value.to_string()),
+                putting: false,
             }
         });
         let state = field.read(cx).state.clone();
@@ -451,6 +472,32 @@ impl RenderOnce for Composer {
                 if matches!(event, InputEvent::Change) {
                     let value = state.read(cx).value();
                     let Some(kept) = kept.upgrade() else { return };
+                    // The step, from the words as they were: typing on in one run joins the last.
+                    let now = {
+                        let input = state.read(cx);
+                        let range = input.selected_range();
+                        history::ComposerWords {
+                            text: value.to_string(),
+                            start: range.start,
+                            end: range.end,
+                        }
+                    };
+                    kept.update(cx, |kept, _| {
+                        let before = std::mem::replace(&mut kept.last, now.clone());
+                        if std::mem::take(&mut kept.putting) {
+                            return;
+                        }
+                        if let Some(history) = &kept.history {
+                            let typing = match now.text.len().cmp(&before.text.len()) {
+                                std::cmp::Ordering::Greater => {
+                                    Some(history::ComposerTyping::Insert)
+                                }
+                                std::cmp::Ordering::Less => Some(history::ComposerTyping::Delete),
+                                std::cmp::Ordering::Equal => None,
+                            };
+                            history.borrow_mut().wrote(before, now, typing);
+                        }
+                    });
                     kept.update(cx, |kept, _| kept.given = value.clone());
                     if let Some(on) = kept.read(cx).on_change.clone() {
                         on(value, window, cx);
@@ -463,6 +510,7 @@ impl RenderOnce for Composer {
             kept.given = p.value.clone();
             kept.placeholder = placeholder_now.clone();
             kept.on_change = on.on_change.clone();
+            kept.history = self.history.clone();
         });
 
         let attached = self.comments.len() + p.images.len() + p.files.len();
@@ -649,6 +697,16 @@ impl RenderOnce for Composer {
                             add(pictures, AddedBy::Paste, window, cx);
                         }
                         read_paths(paths, AddedBy::Paste, add.clone(), window, cx);
+                    })
+                })
+                .when_some(self.history.clone(), |host, history| {
+                    let (redo_history, undo_field, redo_field) =
+                        (history.clone(), field.clone(), field.clone());
+                    host.capture_action(move |_: &Undo, window, cx| {
+                        step_history(&history, &undo_field, true, window, cx)
+                    })
+                    .capture_action(move |_: &Redo, window, cx| {
+                        step_history(&redo_history, &redo_field, false, window, cx)
                     })
                 })
                 .capture_action({
@@ -1511,4 +1569,43 @@ mod tests {
         assert!(!t.stop_key.is_empty());
         assert!(!t.send_now_key.is_empty());
     }
+}
+
+/// Undo or Redo, as the composer's history has them: the words put back in the field, the caret where it was, and the
+/// consumer told; an attachment's step is the consumer's own to put back.
+fn step_history(
+    history: &SharedHistory,
+    field: &Entity<Field>,
+    back: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let mut put = None;
+    {
+        let mut history = history.borrow_mut();
+        let mut take = |words: &history::ComposerWords| put = Some(words.clone());
+        if back {
+            history.undo(Some(&mut take), cx);
+        } else {
+            history.redo(Some(&mut take), cx);
+        }
+    }
+    if let Some(words) = put {
+        let (state, on_change) = {
+            let kept = field.read(cx);
+            (kept.state.clone(), kept.on_change.clone())
+        };
+        field.update(cx, |kept, _| {
+            kept.putting = true;
+            kept.last = words.clone();
+        });
+        state.update(cx, |input, cx| {
+            input.set_value(words.text.clone(), window, cx);
+            input.set_selected_range(words.start..words.end, cx);
+        });
+        if let Some(on) = on_change {
+            on(words.text.into(), window, cx);
+        }
+    }
+    window.refresh();
 }
