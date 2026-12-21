@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 16:09:30 +0000
+Subject: [PATCH] DirectWrite groups the app's fonts by their typographic
+ families
+
+The app's own fonts become a collection of the typographic family model
+(IDWriteFactory6, Windows 10 1903 and later), as CoreText and fontconfig
+group them: faces at weights a weight-stretch-style family doesn't name
+(one per weight, subfamily "450") stay one family, where the default model
+gave each a family of its own and a lookup fell back to the system's font.
+---
+ gpui_platform_windows/src/direct_write.rs | 29 +++++++++++++++++------
+ 1 file changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/gpui_platform_windows/src/direct_write.rs b/gpui_platform_windows/src/direct_write.rs
+index aa584c7..ad25308 100644
+--- a/gpui_platform_windows/src/direct_write.rs
++++ b/gpui_platform_windows/src/direct_write.rs
+@@ -154,11 +154,7 @@ impl DirectWriteTextSystem {
+             result.context("Failed to get system font collection")?
+         };
+         let custom_font_set = unsafe { components.builder.CreateFontSet()? };
+-        let custom_font_collection = unsafe {
+-            components
+-                .factory
+-                .CreateFontCollectionFromFontSet(&custom_font_set)?
+-        };
++        let custom_font_collection = typographic_collection(&components.factory, &custom_font_set)?;
+ 
+         Ok(Self {
+             components,
+@@ -334,8 +330,7 @@ impl DirectWriteState {
+             }
+         }
+         let set = unsafe { components.builder.CreateFontSet()? };
+-        let collection = unsafe { components.factory.CreateFontCollectionFromFontSet(&set)? };
+-        self.custom_font_collection = collection;
++        self.custom_font_collection = typographic_collection(&components.factory, &set)?;
+ 
+         Ok(())
+     }
+@@ -1755,6 +1750,26 @@ fn font_style_from_dwrite(value: DWRITE_FONT_STYLE) -> FontStyle {
+     }
+ }
+ 
++/// The app's own fonts as a collection whose families are their typographic families (name IDs 16 and 17), as
++/// CoreText and fontconfig group them: a family's faces at weights other than the four a weight-stretch-style family
++/// names (one face per weight, its subfamily "450") stay one family, where DirectWrite's default model would give
++/// each a family of its own ("Inter Variable 450") and a lookup of the family would fall back to the system's.
++/// Windows 10 1903 and later (`IDWriteFactory6`); before it, the default model.
++fn typographic_collection(
++    factory: &IDWriteFactory5,
++    set: &IDWriteFontSet,
++) -> Result<IDWriteFontCollection1> {
++    if let Ok(factory) = factory.cast::<IDWriteFactory6>() {
++        let typographic = unsafe {
++            factory.CreateFontCollectionFromFontSet(set, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC)
++        };
++        if let Ok(collection) = typographic.and_then(|collection| collection.cast()) {
++            return Ok(collection);
++        }
++    }
++    Ok(unsafe { factory.CreateFontCollectionFromFontSet(set)? })
++}
++
+ fn font_weight_to_dwrite(weight: FontWeight) -> DWRITE_FONT_WEIGHT {
+     DWRITE_FONT_WEIGHT(weight.0 as i32)
+ }

@@ -118,6 +118,11 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    (letting the pointer through waits for a layered window's drawing through DirectComposition to be confirmed). The
    edge's island round a Mac's notch needs them ([gpui.md](../../../docs/plans/native/gpui.md), 5.1), and the tray's
    sheet kept hidden between clicks.
+18. **DirectWrite groups the app's fonts by their typographic families** (`gpui_platform_windows`). The kit's fonts
+   are one face per weight, each `Inter Variable` with the subfamily `450` and so on; DirectWrite's default
+   weight-stretch-style model made each a family of its own (`Inter Variable 450`), so a lookup of `Inter Variable`
+   fell back to Segoe UI, 7% narrower than Chromium's. The app's collection is now of the typographic model
+   (`IDWriteFactory6`, Windows 10 1903 and later), as CoreText and fontconfig group them.
 
 ### What the patches don't do yet
 
