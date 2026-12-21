@@ -114,6 +114,6 @@ mod tests {
             .iter()
             .find(|node| node.node.role() == Role::Image)
             .expect("the ticks are an image");
-        assert_eq!(image.node.label().as_deref(), Some("11 in progress"));
+        assert_eq!(image.node.label(), Some("11 in progress"));
     }
 }

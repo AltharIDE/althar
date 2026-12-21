@@ -1560,7 +1560,10 @@ mod tests {
     /// Words alone in a block collapse their white space as `white-space: normal` does: `a  or  b` is set as `a or b`.
     #[test]
     fn words_alone_collapse_their_white_space() {
-        assert_eq!(collapsed(&"backoff  or  Fail".into()).as_ref(), "backoff or Fail");
+        assert_eq!(
+            collapsed(&"backoff  or  Fail".into()).as_ref(),
+            "backoff or Fail"
+        );
         assert_eq!(collapsed(&" two\n lines ".into()).as_ref(), "two lines");
         assert_eq!(collapsed(&"as it is".into()).as_ref(), "as it is");
     }
