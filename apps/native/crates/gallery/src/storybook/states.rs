@@ -113,10 +113,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                 // One as wide as the stage (`width: 100%`, in its own style or its root's class) makes its box so:
                 // the share is of the stage, which the box stands between it and.
                 let fills = fills(node.value());
+                // A part given a width of its own (`width={160}`) gives way where its cell is narrower, as a flex
+                // item with no least width does: along a row of its own, where a column would hold it to its width.
+                let sized = sized(node.value());
                 div()
                     .flex()
                     .flex_col()
                     .min_w(px(0.))
+                    .when(sized, |item| item.flex_row())
                     .when(grows, |item| item.flex_1().flex_row())
                     .when(fills && !grows, |item| item.w_full())
                     .child(node)
@@ -127,11 +131,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             let stage = match rules.is_empty() {
                 true => stage.into_any_element(),
                 false => forced::scope(
-                    Rc::new(CellForcer::new(
-                        cell.scope().path().as_ref().into(),
-                        rules,
-                        drawing.counts.clone(),
-                    )),
+                    Rc::new(
+                        CellForcer::new(
+                            cell.scope().path().as_ref().into(),
+                            rules,
+                            drawing.counts.clone(),
+                        )
+                        .held(drawing.pseudo.held.get()),
+                    ),
                     stage,
                 )
                 .into_any_element(),
@@ -252,6 +259,14 @@ fn fills(node: Option<&Value>) -> bool {
             })
         }),
     }
+}
+
+/// Whether a cell's part is given its width as a number: its `width` prop, which a kit component sets on its root.
+fn sized(node: Option<&Value>) -> bool {
+    let Some(Value::Element(element)) = node else {
+        return false;
+    };
+    !element.is_html() && matches!(element.props.get("width"), Some(Value::Number(_)))
 }
 
 /// Whether a cell's part grows in its stage: its own `style` sets `flex` (`flex: 1`), as a part as wide as its cell's.

@@ -237,18 +237,18 @@ impl ModelList {
         }
         span
     }
-}
 
-impl RenderOnce for ModelList {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    /// Its words and chips at the end of `line`, a line of other words: a list among words wraps with them, as the
+    /// web's `<span>` of them does in the line it is in. Nothing where there are no models.
+    pub fn join(self, line: Inline) -> Inline {
         let once = ModelList::once(self.models);
         if once.is_empty() {
-            return div().into_any_element();
+            return line;
         }
         let joins = joins(once.len());
         // Words and chips in one run of lines, as the web's span of them: a chip is a box in the line, on the
         // words' baseline, and the line breaks around it as it does around a word.
-        let mut inline = Inline::new();
+        let mut inline = line;
         for (index, model) in once.into_iter().enumerate() {
             if !joins[index].is_empty() {
                 inline = inline.text(joins[index].clone());
@@ -263,7 +263,16 @@ impl RenderOnce for ModelList {
         if let Some(last) = joins.last().filter(|last| !last.is_empty()) {
             inline = inline.text(last.clone());
         }
-        inline.into_any_element()
+        inline
+    }
+}
+
+impl RenderOnce for ModelList {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        if self.models.is_empty() {
+            return div().into_any_element();
+        }
+        self.join(Inline::new()).into_any_element()
     }
 }
 

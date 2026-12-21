@@ -649,6 +649,13 @@ fn grid(mut part: Div, css: &Css, nodes: Vec<Node>, em: f32) -> Div {
         }]
     });
     let nodes: Vec<Node> = nodes.into_iter().filter(|node| !blank(node)).collect();
+    // Columns each as wide as what they hold (`repeat(2, max-content)`) are as wide as the widest in any row: the
+    // engine's own grid, which rows laid out one by one can't be.
+    if tracks.len() > 1 && tracks.iter().all(|track| *track == Track::Content) {
+        return css
+            .apply_container(part, em)
+            .children(nodes.into_iter().map(IntoElement::into_any_element));
+    }
     let across = css.justify_items.unwrap_or(Align::Stretch);
     let down = css.align_items.unwrap_or(Align::Stretch);
     // Rows share what room the grid has beyond them, as `align-content: normal` stretches auto rows.

@@ -18,12 +18,15 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window,
-    accesskit, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
+    div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
+
+/// The Switch's module, whose classes a switch at a row's end takes.
+static SWITCH: Module = Module::new("primitives/Switch/Switch.module.css");
 
 use crate::primitives::handlers::{Asks, On};
 use crate::primitives::reveal::{Reveal, Revealed};
@@ -31,12 +34,13 @@ use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
-    control::{Pointer, eased_number_over, edge, focus_handle, shadows},
+    control::{Pointer, eased, edge, focus_handle, shadows},
+    css::{Module, State, el},
     fonts::Family,
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::Pop,
-    observe::Observe,
+    observe::{Observe, ObservePart as _},
     primitives::{
         Kbd,
         overlay::{
@@ -1137,6 +1141,8 @@ fn row(row: Row, window: &mut Window, cx: &mut App) -> AnyElement {
                     .flex_none()
                     .text_size(px(11.))
                     .font_weight(gpui_kit::FontWeight::NORMAL)
+                    // `.hint`'s `font-variant-numeric: tabular-nums`: a count's digits are each as wide.
+                    .font_features(crate::primitives::load_peek::tabular())
                     .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
                     .child(hint),
             )
@@ -1357,6 +1363,13 @@ impl RenderOnce for MenuSegments {
             let forced = forced::take(Kind::new("div").role("menuitemradio"));
             let pointer = Pointer::read(&id, &focus, forced, window, cx);
             let highlighted = focus.is_focused(window) || forced.focus;
+            let (ground, ink) = match (checked, highlighted || pointer.hovered || pointer.held) {
+                (true, _) => (colour(theme.segment_on), theme.t_1),
+                (false, true) => (colour(theme.pressed_paper), theme.t_1),
+                (false, false) => (gpui_kit::transparent_black(), theme.t_3),
+            };
+            let ground = eased((id.clone(), "ground"), ground, window, cx);
+            let ink = eased((id.clone(), "ink"), colour(ink), window, cx);
             let mut segment = div()
                 .id(id.clone())
                 .role(Role::MenuItemRadio)
@@ -1370,7 +1383,8 @@ impl RenderOnce for MenuSegments {
                 })
                 .track_focus(&focus)
                 .flex()
-                .flex_1()
+                // `.option`: `flex: 1 1 auto`, each as wide as its words and a like share of the room left.
+                .flex_auto()
                 .min_w(px(0.))
                 .items_center()
                 .justify_center()
@@ -1379,26 +1393,24 @@ impl RenderOnce for MenuSegments {
                 .rounded(px(6.))
                 .text_size(px(11.5))
                 .whitespace_nowrap()
+                // `.option`'s `transition: background, color` over `--fast`: its ground and its words ease to what
+                // its state makes them, as a Segmented's option's do.
+                .bg(ground)
+                .text_color(ink)
                 .map(
                     |segment| match (checked, highlighted || pointer.hovered, pointer.held) {
-                        (true, _, _) => segment
-                            .bg(colour(theme.segment_on))
-                            .text_color(colour(theme.t_1))
-                            .font_weight(gpui_kit::FontWeight(550.))
-                            .shadow({
-                                let mut lift = shadows(theme.lift);
-                                if pointer.focus_visible && highlighted {
-                                    lift.push(edge(1.5, colour(theme.signal)));
-                                }
-                                lift
-                            }),
+                        (true, _, _) => segment.font_weight(gpui_kit::FontWeight(550.)).shadow({
+                            let mut lift = shadows(theme.lift);
+                            if pointer.focus_visible && highlighted {
+                                lift.push(edge(1.5, colour(theme.signal)));
+                            }
+                            lift
+                        }),
                         (false, _, true) | (false, true, _) => segment
-                            .bg(colour(theme.pressed_paper))
-                            .text_color(colour(theme.t_1))
                             .when(pointer.focus_visible && highlighted, |segment| {
                                 segment.shadow(vec![edge(1.5, colour(theme.signal))])
                             }),
-                        (false, false, false) => segment.text_color(colour(theme.t_3)),
+                        (false, false, false) => segment,
                     },
                 )
                 .child(option.label.clone());
@@ -1555,43 +1567,24 @@ impl RenderOnce for MenuSwitchItem {
         let forced = forced::take(Kind::new("div").role("menuitemcheckbox"));
         let pointer = Pointer::read(&id, &focus, forced, window, cx);
         let highlighted = focus.is_focused(window) || forced.focus;
-        let knob = eased_number_over(
-            (id.clone(), "knob"),
-            if on { 12. } else { 0. },
-            tokens::SLIDE,
-            tokens::EASE_SLIDE,
-            window,
-            cx,
-        );
-        let track = div()
-            .relative()
-            .flex_none()
-            .w(px(30.))
-            .h(px(18.))
-            .rounded(px(99.))
-            .when(tall, |track| track.mt(px(1.)))
-            .bg(colour(if on { theme.ink_fill } else { theme.line_2 }))
-            .when(self.held, |track| track.opacity(0.45))
+        // `<span class="switch held?" aria-hidden aria-checked><span class="knob" /></span>`, the Switch's own
+        // module on spans: its fill eases and its knob slides as a switch's do, each named to motion as the web's.
+        // The pointer never reaches it (`pointer-events: none`): the row is what is pressed.
+        let track = el(&SWITCH, "switch")
+            .tag("span")
+            .attr("aria-hidden", "true")
+            .attr("aria-checked", if on { "true" } else { "false" })
+            .id((id.clone(), "switch"))
+            .state(State::Hover, false)
+            .state(State::Active, false)
+            // `.tall > .switch` and `.held`.
+            .when(tall, |track| track.style("margin-top", "1px"))
+            .when(self.held, |track| track.style("opacity", "0.45"))
             .child(
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .left(px(2. + knob))
-                    .size(px(14.))
-                    .rounded(px(99.))
-                    .bg(colour(if on { theme.on_ink } else { theme.knob_off }))
-                    .shadow(vec![gpui_kit::BoxShadow {
-                        color: Hsla::from(gpui_kit::Rgba {
-                            r: 20. / 255.,
-                            g: 20. / 255.,
-                            b: 28. / 255.,
-                            a: 0.22,
-                        }),
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(1.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }]),
+                el(&SWITCH, "knob")
+                    .tag("span")
+                    .on(div().id((id.clone(), "knob")))
+                    .finish(|knob| knob.part("knob").into_any_element()),
             );
         let text = div()
             .flex_1()
@@ -1611,7 +1604,9 @@ impl RenderOnce for MenuSwitchItem {
                     div()
                         .text_size(px(11.))
                         .line_height(Line::Times(1.4))
-                        .text_color(colour(theme.t_3))
+                        // `.item[data-disabled] :where(*)`: all of a row that can't be chosen is in its ink, the
+                        // line under its label too (only a `.description` is still read).
+                        .text_color(colour(if disabled { theme.t_4 } else { theme.t_3 }))
                         .child(note),
                 )
             })
