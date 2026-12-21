@@ -405,9 +405,6 @@ impl RenderOnce for Field {
                 field.aria_description(description)
             })
             .when(!value.is_empty(), |field| field.aria_value(value.clone()))
-            // The input's focus is the textbox's: a screen reader, and a play, find focus on it, as on the web's
-            // input. The input under it, drawn after, still hears the keys.
-            .when(!disabled, |field| field.track_focus(&kept.focus(cx)))
             .when(!placeholder.is_empty(), |field| {
                 field.aria_placeholder(placeholder.clone())
             })
@@ -456,7 +453,7 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
-        field
+        let field = field
             .child(
                 // As wide as twenty letters unless it is given more or less, as a browser sizes an `<input>`.
                 div()
@@ -475,8 +472,14 @@ impl RenderOnce for Field {
                 invalid,
                 has_popup: self.combobox.then_some(crate::aria::HasPopup::Listbox),
                 ..Aria::default()
-            })
-            .observe()
+            });
+        // The input's focus is the textbox's, as on the web's input: GPUI puts it on the input under the frame,
+        // which has no node of its own (and tracking it here too would make the field two tab stops).
+        crate::observe::say(crate::observe::Said {
+            focus: Some(kept.focus(cx)),
+            ..Default::default()
+        });
+        field.observe()
     }
 }
 
