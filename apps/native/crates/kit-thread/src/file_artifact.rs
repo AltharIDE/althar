@@ -19,6 +19,7 @@ use althar_kit::{
     css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
+    observe::ObservePart as _,
     primitives::{
         ActionButton, CopyButton, HeadingLevel, Path, Pressable, Problem, ProblemSize, Skeleton,
         Width,
@@ -236,12 +237,18 @@ impl FileArtifact {
 }
 
 /// The pill a preview shows in its corner: the button's words.
-fn pill(t: &FileArtifactText) -> El {
-    el(&STYLES, "pill").tag("span").text(t.read_more).child(
-        El::new()
-            .tag("svg")
-            .styling(Icon::new(IconName::Arrow).size(11.)),
-    )
+/// A part of its own: it eases in as the preview is pointed at.
+fn pill(id: ElementId, t: &FileArtifactText) -> El {
+    el(&STYLES, "pill")
+        .tag("span")
+        .on(div().id(id))
+        .finish(|pill| pill.part("pill").into_any_element())
+        .text(t.read_more)
+        .child(
+            El::new()
+                .tag("svg")
+                .styling(Icon::new(IconName::Arrow).size(11.)),
+        )
 }
 
 impl RenderOnce for FileArtifact {
@@ -287,11 +294,11 @@ impl RenderOnce for FileArtifact {
                 .on(host)
                 .observed();
             Some(match over {
-                true => (button.child(pill(&t)), None),
+                true => (button.child(pill(child("pill"), &t)), None),
                 // beside it, on the preview: shown as the button is focused, as `.more:focus-visible .pill` shows it
                 false => (
                     button,
-                    Some(pill(&t).when(pointer.focus_visible, |pill| {
+                    Some(pill(child("pill"), &t).when(pointer.focus_visible, |pill| {
                         pill.style("opacity", "1").style("transform", "none")
                     })),
                 ),
