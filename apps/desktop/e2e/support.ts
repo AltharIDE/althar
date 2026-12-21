@@ -151,7 +151,7 @@ const refusedIn = (file: string): ReadonlyArray<string> => {
  * however it closed, softly, so what else failed is said too. Outside a spec, as Playwright closes an app it left
  * open, there is none to fail, and the file is left as it is.
  */
-const failRefused = (file: string) => {
+export const failRefused = (file: string) => {
   try {
     test.info()
   } catch {
@@ -162,11 +162,12 @@ const failRefused = (file: string) => {
   expect.soft(refused, 'Moves the app’s runtime refused, which their lifecycles don’t draw').toEqual([])
 }
 
-export const launch = async (
-  home: string,
-  env: Record<string, string> = {},
-  { scheme, switches = [] }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string> } = {},
-) => {
+/**
+ * The environment the app is launched with on `home`, whichever app it is (e2e/driver: Electron's, or the native app's,
+ * whose runtime and shell read the same): `home` as its home, a PATH without the person's agents, the fake agents, and
+ * what the spec adds.
+ */
+export const appEnv = (home: string, env: Record<string, string> = {}): Record<string, string> => {
   // Run from inside an Electron app, as a lead in Althar is, the shell says to run Electron as Node; the app must run as itself.
   // And from inside an agent's sandbox, git is configured for the agent (its proxy, its safe folders): the app's git is its own.
   // Windows names it Path, and a second spelling beside it would leave which one the app reads to chance.
@@ -174,42 +175,54 @@ export const launch = async (
   // buttons, all three, whatever desktop the person running the specs is on (KWin's frame would draw none, GNOME close alone).
   const inherited = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([name]) =>
-        name !== 'ELECTRON_RUN_AS_NODE' &&
+      (entry): entry is [string, string] =>
+        entry[1] !== undefined &&
+        entry[0] !== 'ELECTRON_RUN_AS_NODE' &&
         // The real keychain is for a spec that asks for it (pairing.spec.ts), never one inherited from the shell.
-        name !== 'ALTHAR_NATIVE_KEYRING' &&
-        !name.startsWith('GIT_') &&
-        name.toUpperCase() !== 'PATH' &&
-        !DESKTOP_NAMES.includes(name),
+        entry[0] !== 'ALTHAR_NATIVE_KEYRING' &&
+        !entry[0].startsWith('GIT_') &&
+        entry[0].toUpperCase() !== 'PATH' &&
+        !DESKTOP_NAMES.includes(entry[0]),
     ),
   )
-  const refused = join(home, 'refused-moves.log')
+  return {
+    ...inherited,
+    ...homeIn(home),
+    PATH: appPath(home),
+    ALTHAR_PROFILE: join(home, 'profile'),
+    ALTHAR_WORKTREES: join(home, 'worktrees'),
+    ALTHAR_FAKE_AGENTS: '1',
+    ALTHAR_CODE_HOME: home,
+    // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
+    ALTHAR_QUIT_WITHOUT_ASKING: '1',
+    // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
+    // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
+    ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
+    // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
+    // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
+    ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
+    ALTHAR_REFUSED_MOVES: refusedLog(home),
+    ...(quiet ? { ALTHAR_QUIET: '1' } : {}),
+    ...env,
+  }
+}
+
+/** Where the app's runtime on `home` says the moves it refused. */
+export const refusedLog = (home: string) => join(home, 'refused-moves.log')
+
+export const launch = async (
+  home: string,
+  env: Record<string, string> = {},
+  { scheme, switches = [] }: { readonly scheme?: 'system'; readonly switches?: ReadonlyArray<string> } = {},
+) => {
+  const refused = refusedLog(home)
   const electronApp = await electron.launch({
     timeout: budget.medium,
     // Chromium refuses to run as root with its sandbox, as in a container: there, without it.
     // And Chromium's switches a spec asks for, as for a camera where the machine has none.
     args: [app, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches, ...switches],
     ...(scheme === 'system' ? { colorScheme: null } : {}),
-    env: {
-      ...inherited,
-      ...homeIn(home),
-      PATH: appPath(home),
-      ALTHAR_PROFILE: join(home, 'profile'),
-      ALTHAR_WORKTREES: join(home, 'worktrees'),
-      ALTHAR_FAKE_AGENTS: '1',
-      ALTHAR_CODE_HOME: home,
-      // Closing the app with work running would otherwise wait on Quit's question; only quit.spec.ts asks it (ALTHAR_QUIT_WITHOUT_ASKING=0).
-      ALTHAR_QUIT_WITHOUT_ASKING: '1',
-      // No tray, whatever the computer running the specs has, so closing the last window quits off a Mac, as on CI's display;
-      // inTray.spec.ts gives it one (ALTHAR_FAKE_TRAY=1). A Mac's menu bar is always there.
-      ...(process.platform === 'darwin' ? {} : { ALTHAR_FAKE_TRAY: '0' }),
-      // Its runtime refuses a move its lifecycles don't draw, as the unit tests' does, saying each in a file read as it
-      // closes (`failRefused`). A packaged app is a release, which never refuses whatever this says.
-      ALTHAR_REFUSE_FORBIDDEN_MOVES: '1',
-      ALTHAR_REFUSED_MOVES: refused,
-      ...(quiet ? { ALTHAR_QUIET: '1' } : {}),
-      ...env,
-    },
+    env: appEnv(home, env),
   })
   electronApp.once('close', () => failRefused(refused))
   // And once a spec's own close has ended, should the app's end come after it.
