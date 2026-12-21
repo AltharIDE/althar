@@ -3,6 +3,10 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+mod checks_wait;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    checks_wait::register(registry);
+}
