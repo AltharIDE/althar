@@ -2,8 +2,8 @@
 //! saved workspace's row with its ⋯ menu and its projects' shelf, and Undo under them after a Forget, laid out by the
 //! renderer's own `ManageWorkspaces.module.css` through the kit's engine.
 //!
-//! Stood in for until they're ported: the rename field and the connection's editor (the menu has neither yet), Connect
-//! a workspace (Add opens nothing yet), the security key's setup, and `ListMotion`'s rows growing in.
+//! Stood in for until they're ported: the connection's editor (the menu has no Edit connection yet), the security
+//! key's setup, and `ListMotion`'s rows growing in.
 
 use std::rc::Rc;
 
@@ -11,8 +11,8 @@ use althar_client::elsewhere::model::WorkspaceProjects;
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{Icon, IconName, ProjectInk, ProjectMark};
 use althar_kit::primitives::{
-    Button, ButtonSize, ButtonVariant, Dialog, IconButton, IconButtonSize, LinkButton, LiveDot,
-    Menu, MenuItem, MenuTone, Problem,
+    Button, ButtonSize, ButtonVariant, Dialog, EscapeKey, Field, IconButton, IconButtonSize,
+    LinkButton, LiveDot, Menu, MenuItem, MenuTone, Problem,
 };
 use althar_words::{Part, words};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -176,6 +176,19 @@ impl ManageWorkspaces {
                 },
             ));
         }
+        {
+            let model = model.clone();
+            let workspace = workspace.clone();
+            let entity = cx.entity().downgrade();
+            menu = menu.child(MenuItem::new(text.rename).icon(IconName::Pencil).on_select(
+                move |_, _, cx| {
+                    model.edit(Some(&workspace));
+                    if let Some(shown) = entity.upgrade() {
+                        shown.update(cx, |_, cx| cx.notify());
+                    }
+                },
+            ));
+        }
         let forgetting = {
             let model = model.clone();
             let workspace = workspace.clone();
@@ -215,7 +228,29 @@ impl ManageWorkspaces {
                     .child(
                         el(&STYLES, "words")
                             .tag("span")
-                            .child(el(&STYLES, "name").tag("span").text(workspace.name.clone()))
+                            .map(|words| {
+                                if model.editing().as_deref() == Some(id.as_str()) {
+                                    // Kept as it's left with Enter, put back with Escape (`NameField`).
+                                    let typing = model.clone();
+                                    words.child(
+                                        el(&STYLES, "nameField").element(
+                                            Field::new(format!("name-{id}"))
+                                                .default_value(workspace.name.clone())
+                                                .aria_label(text.name)
+                                                .on_change(move |typed, _, _| {
+                                                    typing.type_name(typed)
+                                                })
+                                                .into_any_element(),
+                                        ),
+                                    )
+                                } else {
+                                    words.child(
+                                        el(&STYLES, "name")
+                                            .tag("span")
+                                            .text(workspace.name.clone()),
+                                    )
+                                }
+                            })
                             .child(el(&STYLES, "host").tag("span").text(row.place.clone())),
                     )
                     .child(
@@ -354,6 +389,24 @@ impl Render for ManageWorkspaces {
                         .into_any_element(),
                 )
         });
+        // While a name is being changed, Enter keeps it and Escape puts it back, before the dialog takes either.
+        let keeping = model.editing().is_some().then(|| {
+            let model = model.clone();
+            let entity = cx.entity().downgrade();
+            move |_: &mut Window, cx: &mut App| {
+                model.keep_name();
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            }
+        });
+        let escaping = model.editing().is_some().then(|| {
+            let model = model.clone();
+            let entity = cx.entity().downgrade();
+            move |key: &mut EscapeKey, _: &mut Window, cx: &mut App| {
+                key.prevent_default();
+                model.edit(None);
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            }
+        });
         let problem = model.problem();
         Dialog::new("manage-workspaces", text.title, move |window, cx| {
             close(window, cx)
@@ -368,5 +421,9 @@ impl Render for ManageWorkspaces {
             dialog.child(Problem::new("manage-problem", problem).into_any_element())
         })
         .when_some(undo, |dialog, undo| dialog.child(undo.into_any_element()))
+        .when_some(keeping, |dialog, keeping| dialog.on_submit(keeping))
+        .when_some(escaping, |dialog, escaping| {
+            dialog.on_escape_key_down(escaping)
+        })
     }
 }
