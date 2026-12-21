@@ -84,8 +84,6 @@ pub use file_chips::{FileChips, HandedFile};
 pub use fold::{Caret, Disclosure, DisclosureTrigger, Fold, Unfold};
 pub use form_row::{FormRow, RowName, STACKS_BELOW, control_name};
 pub use heading::{Heading, HeadingLevel};
-pub use overlay::after_frame;
-pub use provide::{Provide, provided, providing};
 pub use hover_card::{HoverCard, HoverCardProps, HoverCardProvider, Tipped, Tooltip};
 pub use icon_button::{IconButton, IconButtonProps, IconButtonSize, IconButtonTone, TooltipAt};
 pub use ink_swatches::{InkSwatches, ink_name};
@@ -110,6 +108,7 @@ pub use model::{Model, ModelInfo, ModelList, WithModels, split_by_models};
 pub use next_step::{NextStep, NextSteps};
 pub use note_form::{NoteForm, NoteFormText};
 pub use notice::{Notice, NoticeProps};
+pub use overlay::after_frame;
 pub use overlay::{
     Align, EscapeKey, OWN_ESCAPE, OpenWith, Opener, Opening, Outside, Placement, overlaid,
 };
@@ -118,6 +117,7 @@ pub use path::{Path, visible_path};
 pub use popover::{HOVER_CLOSE, HOVER_OPEN, InitialFocus, Popover, PopoverClose, PopoverProps};
 pub use pressable::{ClickHandler, Pressable};
 pub use problem::{Problem, ProblemProps, ProblemSize};
+pub use provide::{Provide, provided, providing};
 pub use resize_handle::{Edge, ResizeHandle, ResizeHandleProps};
 pub use segmented::{Dot, OptionTip, Segmented, SegmentedOption, SegmentedProps};
 pub use select::{Select, SelectOption, SelectProps, SelectVariant};
