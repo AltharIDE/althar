@@ -8,11 +8,51 @@ use althar_kit_setup::task_previews::{
     PullRequestCard, PullRequestPreview, PullRequestPreviewProps, RoundsPreview,
     RoundsPreviewProps, SettingPreviews,
 };
-use althar_kit_setup::{SettingList, SettingSwitch};
-use gpui_kit::{AnyElement, App, IntoElement, ParentElement, Window};
+use althar_kit_setup::{SettingList, SettingRow, SettingRows, SettingSwitch};
+use gpui_kit::{AnyElement, App, IntoElement, ParentElement, Styled as _, Window, div, px};
 use std::rc::Rc;
 
-use crate::tree::{Props, Registry};
+use crate::tree::{Node, Props, Registry};
+
+const PREFERENCES: &str = "src/setup/Preferences/Preferences.tsx";
+
+/// A `SettingRow` a story of the previews writes out: its control is a function on the web, which the export can't
+/// say, so each story's is made here. `Narrow`'s is words, "Open a draft PR".
+pub(super) fn rows_of(node: &Node, props: &Props) -> Option<Box<dyn SettingRows>> {
+    if !node.is(PREFERENCES, "SettingRow") {
+        return None;
+    }
+    Some(Box::new(setting_row(props)))
+}
+
+fn setting_row(props: &Props) -> SettingRow {
+    let narrow = props.story() == "setup-taskpreviews-differsline--narrow";
+    let mut row = SettingRow::new(props.id(), props.text("title"), move |_, _, _| {
+        match narrow {
+            // `<span style={{ fontSize: 12.5 }}>Open a draft PR</span>`
+            true => div()
+                .text_size(px(12.5))
+                .child("Open a draft PR")
+                .into_any_element(),
+            false => gpui_kit::Empty.into_any_element(),
+        }
+    });
+    match props.str("note") {
+        Some(words) => row = row.note(words.to_owned()),
+        None => {
+            if let Some(note) = props.node("note") {
+                row = row.note(note);
+            }
+        }
+    }
+    if let Some(glyph) = props.node("glyph") {
+        row = row.glyph(glyph);
+    }
+    if let Some(mark) = props.node("mark") {
+        row = row.mark(mark);
+    }
+    row
+}
 
 /// `InRow`: the line as it sits, the note of a setting's row, which describes the row's switch by all it says.
 fn in_row(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
@@ -90,6 +130,11 @@ fn row(props: &Props, line: DiffersLine) -> AnyElement {
 }
 
 pub fn register(registry: &mut Registry) {
+    registry.component(PREFERENCES, "SettingRow", |props, _, _| {
+        SettingList::new()
+            .rows(setting_row(props))
+            .into_any_element()
+    });
     registry.local(
         "src/setup/TaskPreviews/DiffersLine.stories.tsx",
         "InRow",
