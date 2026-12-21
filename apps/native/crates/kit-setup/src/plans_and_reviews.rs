@@ -254,3 +254,8 @@ fn reset_note(
         ]),
     }
 }
+
+/// The settings' own words (`plansAndReviewsText`), for a consumer that writes one of them out itself.
+pub fn plans_and_reviews_text() -> althar_words::types::PlansAndReviewsText {
+    words().kit.setup.plans_and_reviews
+}

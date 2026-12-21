@@ -267,7 +267,7 @@ pub(super) fn rows_of(
     if let Some(rows) = super::tracker_binding::rows_of(node, &props, window, cx) {
         return Some(rows);
     }
-    if let Some(rows) = super::task_previews::rows_of(node, &props) {
+    if let Some(rows) = super::task_previews::rows_of(node, &props, window, cx) {
         return Some(rows);
     }
     let is = |export: &str| node.is(MODULE, export);
@@ -319,6 +319,14 @@ fn setting_group(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement
     }
     if let Some(level) = props.get::<u8>("headingLevel") {
         group = group.heading_level(heading_level(level));
+    }
+    if super::task_previews::after_the_first(props) {
+        use gpui_kit::Styled as _;
+        group = group
+            .mt(gpui_kit::px(12.))
+            .pt(gpui_kit::px(28.))
+            .border_t_1()
+            .border_color(althar_kit::theme::colour(props.theme().line));
     }
     group.into_any_element()
 }
