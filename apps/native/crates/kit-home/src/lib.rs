@@ -9,7 +9,6 @@ mod edge_sheet;
 #[cfg(test)]
 mod harness;
 mod ideas;
-#[cfg(feature = "wip-need")]
 mod island;
 mod need_line;
 mod other_workspaces;
@@ -21,7 +20,6 @@ mod work_ticks;
 pub use chat_list::*;
 pub use edge_sheet::*;
 pub use ideas::*;
-#[cfg(feature = "wip-need")]
 pub use island::*;
 pub use need_line::*;
 pub use other_workspaces::*;
