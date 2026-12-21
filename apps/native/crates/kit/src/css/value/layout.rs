@@ -2,9 +2,9 @@
 //! the flex container's properties, and the grid's track lists as GPUI's grid takes them (vendor patch 0008).
 
 use gpui_kit::{
-    AlignContent, AlignItems, DefiniteLength, FlexDirection, FlexWrap, GridAutoFlow, GridLocation,
-    GridPlacement, GridRepetition, GridTrack, JustifyContent, Styled, TrackMax, TrackMin,
-    TrackSize, px, relative,
+    AlignContent, AlignItems, BoxSizing, DefiniteLength, FlexDirection, FlexWrap, GridAutoFlow,
+    GridLocation, GridPlacement, GridRepetition, GridTrack, JustifyContent, Styled, TrackMax,
+    TrackMin, TrackSize, px, relative,
 };
 
 use super::{Align, Css, Display, Len, Placement, Reading, Term, expand, length, terms};
@@ -239,6 +239,11 @@ impl Css {
         }
         if let Some(ratio) = extra.aspect_ratio {
             style.aspect_ratio = Some(ratio);
+        }
+        // `box-sizing: content-box`: Taffy adds the padding and the border to each size it lays out with, a share
+        // of the containing block's too (`width: 100%` with a padding either side).
+        if extra.content_box == Some(true) {
+            style.box_sizing = Some(BoxSizing::ContentBox);
         }
         part
     }

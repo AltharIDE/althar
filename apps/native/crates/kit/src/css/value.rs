@@ -457,7 +457,10 @@ impl Css {
             "justify-content" => self.justify_content = None,
             "justify-items" => self.justify_items = None,
             "justify-self" => self.justify_self = None,
-            "place-items" => (self.align_items, self.justify_items) = (None, None),
+            "place-items" => {
+                (self.align_items, self.justify_items) = (None, None);
+                (extra.safe_align, extra.safe_justify) = (None, None);
+            }
             "place-content" => (self.align_content, self.justify_content) = (None, None),
             "place-self" => (self.align_self, self.justify_self) = (None, None),
             "gap" | "grid-gap" => (self.row_gap, self.column_gap) = (None, None),
@@ -510,6 +513,8 @@ impl Css {
             "container" => (extra.container, extra.container_name) = (None, None),
             "aspect-ratio" => extra.aspect_ratio = None,
             "order" => extra.order = None,
+            // Its initial value, where base.css's `border-box` on everything is what `None` stands for.
+            "box-sizing" => extra.content_box = Some(true),
             _ => {
                 let Some((property, at)) = name.split_once('-') else {
                     return false;
@@ -843,32 +848,53 @@ impl Css {
                 let Some(align) = named.and_then(align) else {
                     return false;
                 };
+                // `safe`, of what places each item: one that overflows starts at the edge ([`Extra::safe_align`]).
+                let safe = matches!(terms, [Term::Ident(position), _] if position == "safe");
                 let slot = match name {
-                    "align-items" => &mut self.align_items,
+                    "align-items" => {
+                        self.extra.safe_align = Some(safe);
+                        &mut self.align_items
+                    }
                     "align-self" => &mut self.align_self,
                     "align-content" => &mut self.align_content,
                     "justify-content" => &mut self.justify_content,
-                    "justify-items" => &mut self.justify_items,
+                    "justify-items" => {
+                        self.extra.safe_justify = Some(safe);
+                        &mut self.justify_items
+                    }
                     _ => &mut self.justify_self,
                 };
                 *slot = Some(align);
             }
             "place-items" | "place-content" | "place-self" => {
-                let aligns: Option<Vec<Align>> = terms
-                    .iter()
-                    .map(|term| match term {
-                        Term::Ident(ident) => align(ident),
-                        _ => None,
-                    })
-                    .collect();
-                let Some(aligns) = aligns.filter(|aligns| matches!(aligns.len(), 1 | 2)) else {
+                // Each alignment, with whether an overflow position before it says `safe` (`safe center`).
+                let mut aligns: Vec<(Align, bool)> = Vec::new();
+                let mut safe = false;
+                for term in terms {
+                    match term {
+                        Term::Ident(position) if matches!(position.as_str(), "safe" | "unsafe") => {
+                            safe = position == "safe";
+                        }
+                        Term::Ident(ident) => {
+                            let Some(align) = align(ident) else {
+                                return false;
+                            };
+                            aligns.push((align, std::mem::take(&mut safe)));
+                        }
+                        _ => return false,
+                    }
+                }
+                if !matches!(aligns.len(), 1 | 2) {
                     return false;
-                };
-                let (block, inline) = (aligns[0], *aligns.last().unwrap_or(&aligns[0]));
+                }
+                let ((block, safe_block), (inline, safe_inline)) =
+                    (aligns[0], *aligns.last().unwrap_or(&aligns[0]));
                 match name {
                     "place-items" => {
                         self.align_items = Some(block);
                         self.justify_items = Some(inline);
+                        self.extra.safe_align = Some(safe_block);
+                        self.extra.safe_justify = Some(safe_inline);
                     }
                     "place-content" => {
                         self.align_content = Some(block);
@@ -1022,12 +1048,11 @@ impl Css {
                 };
                 self.line_clamp = Some(lines as usize);
             }
-            // What changes nothing the gallery draws: a container's queries are its parts' measured widths, the box is
-            // border-box throughout (base.css), and the pointer and selection aren't shown.
+            // What changes nothing the gallery draws: a container's queries are its parts' measured widths, and the
+            // pointer and selection aren't shown.
             "container-type"
             | "container-name"
             | "container"
-            | "box-sizing"
             | "cursor"
             | "-webkit-box-orient"
             | "z-index"

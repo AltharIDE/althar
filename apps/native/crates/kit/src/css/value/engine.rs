@@ -143,6 +143,12 @@ pub struct Extra {
     pub container_name: Option<SharedString>,
     pub aspect_ratio: Option<f32>,
     pub order: Option<i32>,
+    /// `box-sizing: content-box`: its sizes are its content box's, its padding and border added around them.
+    pub content_box: Option<bool>,
+    /// `align-items: safe center` and `justify-items: safe center` (and `place-items`'s): an item that overflows its
+    /// container starts at its edge, where the scroll reaches it, rather than spilling off both.
+    pub safe_align: Option<bool>,
+    pub safe_justify: Option<bool>,
 }
 
 const EASE: Easing = Easing::CubicBezier(CubicBezier::new(0.25, 0.1, 0.25, 1.));
@@ -798,6 +804,14 @@ impl Css {
             "order" => set(
                 &mut extra.order,
                 one.and_then(number).map(|order| order as i32),
+            ),
+            "box-sizing" => set(
+                &mut extra.content_box,
+                match ident {
+                    Some("content-box") => Some(true),
+                    Some("border-box") => Some(false),
+                    _ => None,
+                },
             ),
             _ => return None,
         })
