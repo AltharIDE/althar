@@ -142,6 +142,13 @@ impl<'a> Props<'a> {
         ))
     }
 
+    /// How many times the story's function `name` has been called: what a story's own state follows, where its
+    /// builder holds that state (`Heard`'s Arrive, which sets what Behind heard).
+    #[cfg(feature = "composer")]
+    pub fn called(&self, name: &str) -> usize {
+        self.at.drawing().calls.of(name).len()
+    }
+
     /// A function prop as the export names it: its name, and the module that exports it where the kit does.
     pub fn function(&self, key: &str) -> Option<&'a FnRef> {
         match self.raw(key)? {
@@ -248,6 +255,13 @@ impl<'a> Props<'a> {
 
     /// A component given its `style`, as a React component spreads it on its root: the box of it (its width, its
     /// limits, how it grows), over the component's own (`<NeedList style={{ maxWidth: 760 }}>`).
+    #[cfg(any(
+        feature = "board",
+        feature = "browser",
+        feature = "files",
+        feature = "home",
+        feature = "outputs"
+    ))]
     pub fn placed<S: Styled>(&self, component: S) -> S {
         use super::css::ReadStyle as _;
         let Some(style) = self.raw("style") else {
@@ -427,6 +441,11 @@ impl Slottable for SlotNode {
         match self.0.element() {
             Some(element) if element.is_html() => {
                 let focusable = html::focusable(element);
+                // A control of the page's own is where Tab goes, with the focus the part gives it.
+                let slotted = Slotted {
+                    focus: slotted.focus.map(|focus| focus.tab_stop(focusable)),
+                    ..slotted
+                };
                 (DrawnSlotted(self.0, slotted).into_any_element(), focusable)
             }
             _ => (self.0.into_any_element(), false),

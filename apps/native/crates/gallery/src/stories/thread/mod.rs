@@ -52,6 +52,25 @@ mod workbench;
 mod worked_for;
 mod you;
 
+pub mod artifact_drawing;
+pub mod artifact_picture;
+pub mod checkout_ask;
+pub mod doc_panel;
+pub mod document;
+pub mod external;
+pub mod file_artifact;
+pub mod gallery;
+pub mod merge_line;
+pub mod permission;
+pub mod push_request;
+pub mod question;
+pub mod review_line;
+pub mod review_offer;
+pub mod reviewer;
+pub mod run_card;
+pub mod small_change;
+pub mod table_panel;
+
 pub fn register(registry: &mut Registry) {
     code_block::register(registry);
     step_graph::register(registry);
@@ -94,4 +113,22 @@ pub fn register(registry: &mut Registry) {
     undo_turn::register(registry);
     computer_use::register(registry);
     asides::register(registry);
+    checkout_ask::register(registry);
+    doc_panel::register(registry);
+    document::register(registry);
+    push_request::register(registry);
+    review_line::register(registry);
+    review_offer::register(registry);
+    reviewer::register(registry);
+    gallery::register(registry);
+    table_panel::register(registry);
+    merge_line::register(registry);
+    external::register(registry);
+    question::register(registry);
+    small_change::register(registry);
+    run_card::register(registry);
+    file_artifact::register(registry);
+    permission::register(registry);
+    artifact_drawing::register(registry);
+    artifact_picture::register(registry);
 }

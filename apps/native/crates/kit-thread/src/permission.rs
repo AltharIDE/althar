@@ -1,0 +1,1555 @@
+//! `thread/Permission`: an agent asking leave to do something, answered in place. ACP permission requests carry
+//! options of four kinds: allow once, allow always, reject once, reject always. The agent asks; Althar answers, so a
+//! rule saved here is Althar's and answers for every agent in the project. Most requests never get here: the project's
+//! rules and the lead answer them, and only what the rules keep for the person arrives as a card.
+//!
+//! What can't be undone (ADR-097) is a card of its own: the action on its button, what can't be taken back, the words
+//! it would post and where the call goes; Not now or the action.
+//!
+//! Several at once are a stack (`Permissions`), one at a time with the rest peeking underneath; what was allowed
+//! without the person is one quiet line that opens to each (`Allowed`).
+//!
+//! Not yet as the web's: the card's beat and exit are drawn on a frame around the Ask card, its radius, since the card
+//! is the kit's; the lead in "answered by the lead" is named in words, as an AskNote holds words only; an option's
+//! focus ring is drawn on it as its radio takes focus (`:has(.radio:focus-visible)`), as an inline outline.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use althar_kit::{
+    control::{Pointer, focus_handle},
+    css::{El, Module, el},
+    forced::{self, Kind},
+    foundations::{
+        Brand, BrandMark, Icon, IconName,
+        vocabulary::{AllowedBy, Decision, PermissionScope},
+    },
+    motion::{now, reduced_motion},
+    primitives::{
+        AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, Code, CopyButton,
+        Disclosure, DisclosureTrigger, Field, FieldProps, Fold, Form, Model, ModelInfo, OpenWith,
+        Provide, Select, SelectOption, SelectVariant, VisuallyHidden,
+    },
+};
+use althar_tokens as tokens;
+use althar_words::{Part, types::PermissionText, words};
+use gpui_kit::{
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
+    accesskit, div, prelude::FluentBuilder as _,
+};
+use serde::{Deserialize, Serialize};
+
+static STYLES: Module = Module::new("thread/Permission/Permission.module.css");
+
+/// Where a call that can't be undone goes: one of the person's MCP servers, by name and mark, and its tool; or a
+/// command.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum IrreversibleThrough {
+    Server {
+        server: SharedString,
+        brand: Option<Brand>,
+        tool: SharedString,
+    },
+    Command {
+        command: SharedString,
+    },
+}
+
+/// What a card that can't be undone says.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct IrreversibleWords {
+    /// The action, as its button says it: Merge #635.
+    pub verb: SharedString,
+    /// What it did, once allowed: Merged #635.
+    pub done: SharedString,
+    /// What can't be taken back, in one line.
+    pub stays: SharedString,
+    /// The words it would post, for one that speaks for the person.
+    #[serde(default)]
+    pub words: Option<SharedString>,
+    pub through: IrreversibleThrough,
+}
+
+/// One request.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PermissionRequest {
+    pub id: SharedString,
+    /// What it wants to do, in a sentence.
+    pub what: SharedString,
+    pub cmd: SharedString,
+    /// Why it asks, in its own words.
+    pub why: Option<SharedString>,
+    /// The model asking.
+    pub agent: Option<ModelInfo>,
+    /// The step it is on.
+    pub step: Option<SharedString>,
+    /// The start of the command an "always" would cover.
+    pub prefix: Option<SharedString>,
+    /// What the request is a kind of, as the scope of an "always".
+    pub kind: Option<SharedString>,
+    /// The answers the agent offers, in its order. Without them: allow once, allow always, deny.
+    pub offers: Option<Vec<Decision>>,
+    /// The scopes each "always" offers. Without it, every scope the request carries.
+    pub scopes: Option<HashMap<Decision, Vec<PermissionScope>>>,
+    /// What can't be undone.
+    pub irreversible: Option<IrreversibleWords>,
+}
+
+/// An answer: what was decided about which command, and how far an "always" reaches or what to do instead.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct PermissionAnswer {
+    pub decision: Decision,
+    pub cmd: SharedString,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<PermissionScope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<SharedString>,
+}
+
+impl PermissionAnswer {
+    fn once(cmd: SharedString) -> PermissionAnswer {
+        PermissionAnswer {
+            decision: Decision::AllowOnce,
+            cmd,
+            scope: None,
+            note: None,
+        }
+    }
+}
+
+/// Who answered a request before the person did.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "by", rename_all = "camelCase")]
+pub enum AnsweredBy {
+    /// The rule, as it is written.
+    Rule {
+        rule: SharedString,
+    },
+    Lead {
+        lead: ModelInfo,
+    },
+}
+
+/// Whether an answer is a no.
+pub fn refuses(decision: Decision) -> bool {
+    matches!(decision, Decision::Deny | Decision::DenyAlways)
+}
+
+const OFFERS: [Decision; 3] = [Decision::AllowOnce, Decision::AllowAlways, Decision::Deny];
+
+/// The scopes an "always" offers for a request, with their words, narrowest first: this command, then how it starts,
+/// then its kind, as far as the request carries them and the consumer allows.
+pub fn scope_choices(
+    request: &PermissionRequest,
+    decision: Decision,
+    exact: &str,
+    prefix: &dyn Fn(&str) -> String,
+) -> Vec<(PermissionScope, SharedString)> {
+    let mut carried = vec![(PermissionScope::Exact, SharedString::from(exact.to_owned()))];
+    if let Some(start) = request.prefix.as_ref().filter(|p| !p.is_empty()) {
+        carried.push((PermissionScope::Prefix, prefix(start).into()));
+    }
+    if let Some(kind) = request.kind.as_ref().filter(|k| !k.is_empty()) {
+        carried.push((PermissionScope::Kind, kind.clone()));
+    }
+    match request
+        .scopes
+        .as_ref()
+        .and_then(|scopes| scopes.get(&decision))
+    {
+        None => carried,
+        Some(allowed) => carried
+            .into_iter()
+            .filter(|(scope, _)| allowed.contains(scope))
+            .collect(),
+    }
+}
+
+/// The scopes an "always" offers for a request, narrowest first.
+pub fn scopes_for(request: &PermissionRequest, decision: Decision) -> Vec<PermissionScope> {
+    scope_choices(request, decision, "", &|_| String::new())
+        .into_iter()
+        .map(|(scope, _)| scope)
+        .collect()
+}
+
+/// The answers a card offers: the request's own, less an "always" with no scope to keep it by.
+pub fn offers_for(request: &PermissionRequest) -> Vec<Decision> {
+    request
+        .offers
+        .clone()
+        .unwrap_or_else(|| OFFERS.to_vec())
+        .into_iter()
+        .filter(|d| match d {
+            Decision::AllowOnce | Decision::Deny => true,
+            Decision::AllowAlways | Decision::DenyAlways => !scopes_for(request, *d).is_empty(),
+        })
+        .collect()
+}
+
+/// An option's words, or what was decided.
+fn option_words(t: &PermissionText, decision: Decision, decided: bool) -> &'static str {
+    let words = if decided { &t.decided } else { &t.option };
+    match decision {
+        Decision::AllowOnce => words.allow_once,
+        Decision::AllowAlways => words.allow_always,
+        Decision::Deny => words.deny,
+        Decision::DenyAlways => words.deny_always,
+    }
+}
+
+/// How far an "always" reaches, in words: a prefix in code.
+fn scope_said(scope: PermissionScope, request: &PermissionRequest, t: &PermissionText) -> El {
+    let said = El::new().tag("span");
+    match scope {
+        PermissionScope::Prefix => match &request.prefix {
+            Some(prefix) => t
+                .prefix_said(prefix.clone())
+                .into_iter()
+                .fold(said, |said, part| match part {
+                    Part::Words(words) => said.text(words.into_owned()),
+                    Part::Item(prefix) => said.inline(Code::new().child(prefix)),
+                }),
+            None => said.text(t.exact),
+        },
+        PermissionScope::Exact => said.text(t.exact),
+        PermissionScope::Kind => said.text(request.kind.clone().unwrap_or(t.exact.into())),
+    }
+}
+
+/// How an answer goes: a yes beats once in violet and lifts away, a no steps aside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Beat,
+    Out,
+    OutNo,
+}
+
+impl Phase {
+    fn class(self) -> &'static str {
+        match self {
+            Phase::Beat => "beat",
+            Phase::Out => "out",
+            Phase::OutNo => "outNo",
+        }
+    }
+}
+
+const BEAT: Duration = Duration::from_millis(420);
+const OUT: Duration = tokens::EXIT;
+
+/// Where a leaving card stands this long after its answer, or none once it has gone.
+fn phase_at(denied: bool, since: Duration) -> Option<Phase> {
+    match denied {
+        true if since < OUT => Some(Phase::OutNo),
+        true => None,
+        false if since < BEAT => Some(Phase::Beat),
+        false if since < BEAT + OUT => Some(Phase::Out),
+        false => None,
+    }
+}
+
+type OnAnswer = Rc<dyn Fn(&PermissionAnswer, &mut Window, &mut App)>;
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+
+fn named(id: &ElementId, what: impl Into<String>) -> ElementId {
+    ElementId::NamedChild(Arc::new(id.clone()), what.into().into())
+}
+
+/// What a card keeps across frames.
+struct CardKept {
+    pick: Decision,
+    scope: PermissionScope,
+    note: SharedString,
+    brought: bool,
+}
+
+/// One card, as a lone permission and a stack's front draw it.
+struct Card<'a> {
+    id: ElementId,
+    request: &'a PermissionRequest,
+    project: SharedString,
+    default_decision: Option<Decision>,
+    default_scope: PermissionScope,
+    pos: usize,
+    total: usize,
+    phase: Option<Phase>,
+    focus_on_mount: bool,
+    held: Option<AnyElement>,
+    words: PermissionWords,
+    on_answer: OnAnswer,
+    on_all: Option<Then>,
+    t: PermissionText,
+}
+
+impl Card<'_> {
+    fn render(self, window: &mut Window, cx: &mut App) -> El {
+        let Card {
+            id,
+            request,
+            project,
+            default_decision,
+            default_scope,
+            pos,
+            total,
+            phase,
+            focus_on_mount,
+            held,
+            words: given,
+            on_answer,
+            on_all,
+            t,
+        } = self;
+        let instead_placeholder = given
+            .instead_placeholder
+            .unwrap_or_else(|| t.instead_placeholder.to_owned());
+        let kicker = |words: &str| {
+            let mut kicker = El::new().tag("span").text(words.to_owned());
+            if total > 1 {
+                kicker = kicker.child(
+                    el(&STYLES, "pos")
+                        .tag("span")
+                        .text(format!(" · {}", t.position(pos as f64, total as f64))),
+                );
+            }
+            kicker
+        };
+        let who = (request.step.is_some() || request.agent.is_some()).then(|| {
+            // the step and the model, each an item of the head's row
+            let mut who = El::new()
+                .tag("span")
+                .style("display", "flex")
+                .style("align-items", "center")
+                .style("gap", "5px");
+            if let Some(step) = &request.step {
+                who = who.child(El::new().tag("span").text(format!("{step} ·")));
+            }
+            if let Some(agent) = &request.agent {
+                who = who.element(Model::new(named(&id, "agent"), agent.clone()).short(true));
+            }
+            who
+        });
+        let answered = phase.is_some();
+
+        if let Some(words) = &request.irreversible {
+            let focus = focus_handle(&named(&id, "act"), window, cx);
+            let mut card = AskCard::new(named(&id, "card"), IconName::Lock, kicker(t.irreversible))
+                .what(El::new().tag("span").text(request.what.clone()));
+            if let Some(who) = who {
+                card = card.who(who);
+            }
+            let mut inside =
+                El::new().child(el(&STYLES, "stays").tag("p").text(words.stays.clone()));
+            if let Some(said) = &words.words {
+                inside = inside.child(el(&STYLES, "words").tag("blockquote").text(said.clone()));
+            }
+            inside = inside.child(
+                el(&STYLES, "from")
+                    .tag("p")
+                    .child(through(&id, &words.through)),
+            );
+            let (deny, allow) = (on_answer.clone(), on_answer.clone());
+            let (cmd_no, cmd_yes) = (request.cmd.clone(), request.cmd.clone());
+            let mut foot = AskFoot::new()
+                .child(
+                    Button::new(named(&id, "not-now"), t.not_now)
+                        .variant(ButtonVariant::Quiet)
+                        .disabled(answered)
+                        .on_click(move |_, window, cx| {
+                            deny(
+                                &PermissionAnswer {
+                                    decision: Decision::Deny,
+                                    cmd: cmd_no.clone(),
+                                    scope: None,
+                                    note: Some("".into()),
+                                },
+                                window,
+                                cx,
+                            )
+                        }),
+                )
+                .child(
+                    Button::new(named(&id, "act"), words.verb.clone())
+                        .variant(ButtonVariant::Signal)
+                        .kbd("↵")
+                        .disabled(answered)
+                        .track_focus(&focus)
+                        .on_click(move |_, window, cx| {
+                            allow(&PermissionAnswer::once(cmd_yes.clone()), window, cx)
+                        }),
+                );
+            if let (true, Some(all)) = (total > 1, on_all) {
+                foot = foot.child(
+                    Button::new(named(&id, "all"), t.allow_all((total - pos + 1) as f64))
+                        .variant(ButtonVariant::Quiet)
+                        .on_click(move |_, window, cx| all(window, cx)),
+                );
+            }
+            if focus_on_mount {
+                let brought = window.use_keyed_state(named(&id, "brought"), cx, |_, _| false);
+                if !*brought.read(cx) {
+                    brought.update(cx, |b, _| *b = true);
+                    window.defer(cx, move |window, cx| focus.focus(window, cx));
+                }
+            }
+            return framed(&id, phase, card.child(inside).child(foot));
+        }
+
+        let offers = offers_for(request);
+        let kept = window.use_keyed_state(named(&id, "kept"), cx, {
+            let offers = offers.clone();
+            move |_, _| CardKept {
+                pick: default_decision
+                    .filter(|d| offers.contains(d))
+                    .or(offers.first().copied())
+                    .unwrap_or(Decision::AllowOnce),
+                scope: default_scope,
+                note: SharedString::default(),
+                brought: false,
+            }
+        });
+        let pick = kept.read(cx).pick;
+        let scope = kept.read(cx).scope;
+        let no = refuses(pick);
+        let denying = pick == Decision::Deny;
+
+        let choices_of =
+            |d: Decision| scope_choices(request, d, t.exact, &|prefix| t.prefix_option(prefix));
+        let scope_of = |d: Decision| {
+            let offered: Vec<PermissionScope> = choices_of(d).into_iter().map(|(s, _)| s).collect();
+            if offered.contains(&scope) {
+                scope
+            } else {
+                offered.first().copied().unwrap_or(PermissionScope::Exact)
+            }
+        };
+        let answer = {
+            let (request, kept) = (request.clone(), kept.clone());
+            move |cx: &App| -> PermissionAnswer {
+                let kept = kept.read(cx);
+                let offered = |d: Decision| -> PermissionScope {
+                    let offered = scopes_for(&request, d);
+                    if offered.contains(&kept.scope) {
+                        kept.scope
+                    } else {
+                        offered.first().copied().unwrap_or(PermissionScope::Exact)
+                    }
+                };
+                let cmd = request.cmd.clone();
+                match kept.pick {
+                    Decision::AllowOnce => PermissionAnswer::once(cmd),
+                    d @ (Decision::AllowAlways | Decision::DenyAlways) => PermissionAnswer {
+                        decision: d,
+                        cmd,
+                        scope: Some(offered(d)),
+                        note: None,
+                    },
+                    Decision::Deny => PermissionAnswer {
+                        decision: Decision::Deny,
+                        cmd,
+                        scope: None,
+                        note: Some(kept.note.clone()),
+                    },
+                }
+            }
+        };
+        let submit: Then = {
+            let on_answer = on_answer.clone();
+            Rc::new(move |window, cx| {
+                if !answered {
+                    on_answer(&answer(cx), window, cx);
+                }
+            })
+        };
+        let set_pick = {
+            let kept = kept.clone();
+            Rc::new(move |d: Decision, window: &mut Window, cx: &mut App| {
+                kept.update(cx, |kept, cx| {
+                    kept.pick = d;
+                    cx.notify();
+                });
+                window.refresh();
+            })
+        };
+
+        // the command, whole, to copy
+        let cmd_id = named(&id, "cmd");
+        let cmd = el(&STYLES, "cmd")
+            .child(
+                el(&STYLES, "prompt")
+                    .tag("span")
+                    .attr("aria-hidden", "true")
+                    .text("$"),
+            )
+            .child(
+                el(&STYLES, "cmdText")
+                    .tag("code")
+                    .id(cmd_id.clone())
+                    .on(div()
+                        .id(cmd_id.clone())
+                        .role(Role::Code)
+                        .aria_label(t.command)
+                        .track_focus(&focus_handle(&cmd_id, window, cx)))
+                    .observed()
+                    .text(request.cmd.clone()),
+            )
+            .child(
+                el(&STYLES, "copy")
+                    .element(CopyButton::new(named(&id, "copy"), request.cmd.clone()).ghost(true)),
+            )
+            // the web's CopyButton says "Copied" in a live region after its button, an item of the row with its gap;
+            // the kit's has none, and the engine draws a childless item as none: it holds a zero-width space
+            .child(
+                El::new()
+                    .tag("span")
+                    .attr("aria-live", "polite")
+                    .text("\u{200b}"),
+            );
+
+        let handles: Vec<FocusHandle> = (0..offers.len())
+            .map(|i| focus_handle(&named(&id, format!("radio-{i}")), window, cx))
+            .collect();
+        if focus_on_mount && !kept.read(cx).brought {
+            kept.update(cx, |kept, _| kept.brought = true);
+            if let Some(at) = offers.iter().position(|d| *d == pick) {
+                let handle = handles[at].clone();
+                window.defer(cx, move |window, cx| handle.focus(window, cx));
+            }
+        }
+        let options_id = named(&id, "options");
+        let mut options = el(&STYLES, "options")
+            .tag("fieldset")
+            .id(options_id.clone())
+            .on(div().id(options_id).role(Role::Group).aria_label(t.legend))
+            .observed()
+            // `.legend`: there for assistive technology alone, as the group's name says it
+            .element(VisuallyHidden::new(t.legend));
+        let count = offers.len();
+        for (i, d) in offers.iter().copied().enumerate() {
+            let on = pick == d;
+            let radio_id = named(&id, format!("radio-{i}"));
+            let focus = handles[i].clone();
+            let pointer = Pointer::read(
+                &radio_id,
+                &focus,
+                forced::take(Kind::new("input")),
+                window,
+                cx,
+            );
+            let host = Pointer::track(
+                &radio_id,
+                div().id(named(&radio_id, "label")).on_click({
+                    let set_pick = set_pick.clone();
+                    move |_, window, cx| set_pick(d, window, cx)
+                }),
+                window,
+                cx,
+            );
+            let radio = {
+                let (set_pick, submit, handles, offers) = (
+                    set_pick.clone(),
+                    submit.clone(),
+                    handles.clone(),
+                    offers.clone(),
+                );
+                div()
+                    .id(radio_id.clone())
+                    .role(Role::RadioButton)
+                    .aria_label(option_words(&t, d, false))
+                    .aria_toggled(if on {
+                        accesskit::Toggled::True
+                    } else {
+                        accesskit::Toggled::False
+                    })
+                    .track_focus(&focus.clone().tab_stop(on))
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let key = event.keystroke.key.as_str();
+                        let to = match key {
+                            "down" | "right" => (i + 1) % count,
+                            "up" | "left" => (i + count - 1) % count,
+                            "space" => i,
+                            "enter" => {
+                                if !event.is_held {
+                                    submit(window, cx);
+                                }
+                                cx.stop_propagation();
+                                return;
+                            }
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        handles[to].focus(window, cx);
+                        set_pick(offers[to], window, cx);
+                    })
+            };
+            let label = el(&STYLES, "optionLabel")
+                .tag("label")
+                .id(named(&radio_id, "label"))
+                .on(host)
+                .observed()
+                .child(
+                    el(&STYLES, "radio")
+                        .tag("input")
+                        .id(radio_id.clone())
+                        .on(radio)
+                        .observed(),
+                )
+                .child(
+                    el(&STYLES, "key")
+                        .tag("span")
+                        .attr("aria-hidden", "true")
+                        .text((i + 1).to_string()),
+                )
+                .child(El::new().tag("span").text(option_words(&t, d, false)));
+            let mut option = el(&STYLES, "option")
+                .id(named(&radio_id, "option"))
+                .when(on, |option| option.class(&STYLES, "on"))
+                .child(label);
+            if pointer.focus_visible {
+                option = option
+                    .style("outline", "1.5px solid var(--signal)")
+                    .style("outline-offset", "1px");
+            }
+            option = option.pointer(Pointer {
+                focus_visible: false,
+                ..pointer
+            });
+            if matches!(d, Decision::AllowAlways | Decision::DenyAlways) {
+                let offered = choices_of(d);
+                if offered.len() > 1 {
+                    let (kept, set_pick) = (kept.clone(), set_pick.clone());
+                    let select = Select::new(
+                        named(&id, format!("scope-{i}")),
+                        offered
+                            .iter()
+                            .map(|(scope, label)| SelectOption {
+                                value: scope_value(*scope).into(),
+                                label: label.clone(),
+                                disabled: false,
+                            })
+                            .collect(),
+                        Some(scope_value(scope_of(d)).into()),
+                    )
+                    .variant(SelectVariant::Filled)
+                    .label(if d == Decision::AllowAlways {
+                        t.scope_label
+                    } else {
+                        t.never_scope_label
+                    })
+                    .on_change(move |value, window, cx| {
+                        if let Some(next) = scope_of_value(&value) {
+                            kept.update(cx, |kept, _| kept.scope = next);
+                        }
+                        set_pick(d, window, cx);
+                    });
+                    option = option.child(
+                        el(&STYLES, "scopeLine")
+                            .tag("span")
+                            .element(select)
+                            .child(El::new().tag("span").text(t.in_project(&project))),
+                    );
+                } else if let Some((only, _)) = offered
+                    .first()
+                    .filter(|(s, _)| *s != PermissionScope::Exact)
+                {
+                    option = option.child(
+                        el(&STYLES, "scopeLine")
+                            .tag("span")
+                            .child(scope_said(*only, request, &t).class(&STYLES, "scopeOnly"))
+                            .child(El::new().tag("span").text(t.in_project(&project))),
+                    );
+                }
+            }
+            if d == Decision::Deny && denying {
+                let kept = kept.clone();
+                let field_id = named(&id, "instead");
+                // as Deny is picked its note takes focus, once
+                let noting = window.use_keyed_state(named(&id, "noting"), cx, |_, _| false);
+                let asked = window.use_keyed_state(named(&id, "asked"), cx, |_, _| {
+                    Rc::new(std::cell::Cell::new(false))
+                });
+                if !*noting.read(cx) {
+                    noting.update(cx, |n, _| *n = true);
+                    asked.read(cx).set(true);
+                }
+                let asked = asked.read(cx).clone();
+
+                option = option.child(
+                    el(&STYLES, "note").element(
+                        Field::new(field_id)
+                            .props(FieldProps {
+                                placeholder: Some(instead_placeholder.clone()),
+                                aria_label: Some(t.instead.to_owned()),
+                                ..FieldProps::default()
+                            })
+                            .focus_when(asked)
+                            .on_change(move |value, _, cx| {
+                                let value = value.clone();
+                                kept.update(cx, |kept, _| kept.note = value);
+                            }),
+                    ),
+                );
+            } else if d == Decision::Deny {
+                let noting = window.use_keyed_state(named(&id, "noting"), cx, |_, _| false);
+                noting.update(cx, |n, _| *n = false);
+            }
+            options = options.child(option);
+        }
+
+        let mut form = El::new()
+            .tag("form")
+            .id(named(&id, "form"))
+            .on(div()
+                .id(named(&id, "form"))
+                .role(Role::Form)
+                .aria_label(match total > 1 {
+                    true => format!("{} · {}", t.kicker, t.position(pos as f64, total as f64)),
+                    false => t.kicker.to_owned(),
+                })
+                .on_key_down({
+                    let (set_pick, offers) = (set_pick.clone(), offers.clone());
+                    move |event: &KeyDownEvent, window, cx| {
+                        let keys = &event.keystroke;
+                        if answered || keys.modifiers.modified() {
+                            return;
+                        }
+                        if let Some(d) = keys
+                            .key
+                            .parse::<usize>()
+                            .ok()
+                            .and_then(|n| n.checked_sub(1))
+                            .and_then(|at| offers.get(at))
+                        {
+                            cx.stop_propagation();
+                            set_pick(*d, window, cx);
+                        }
+                    }
+                }))
+            .observed()
+            .element(Provide::new(Rc::new(Form::new(submit.clone())), options));
+        if let Some(held) = held {
+            form = form.child(el(&STYLES, "why").tag("p").element(held));
+        }
+        let mut foot = AskFoot::new().child({
+            let submit = submit.clone();
+            Button::new(named(&id, "answer"), if no { t.deny } else { t.allow })
+                .variant(ButtonVariant::Signal)
+                .kbd("↵")
+                .submit(true)
+                .on_click(move |_, window, cx| submit(window, cx))
+        });
+        if let (true, Some(all)) = (total > 1, on_all) {
+            foot = foot.child(
+                Button::new(named(&id, "all"), t.allow_all((total - pos + 1) as f64))
+                    .variant(ButtonVariant::Quiet)
+                    .on_click(move |_, window, cx| all(window, cx)),
+            );
+        }
+        foot = foot.child(
+            el(&STYLES, "keys")
+                .tag("span")
+                .attr("aria-hidden", "true")
+                .text(t.keys(count as f64)),
+        );
+        let form = form.element(foot);
+
+        let mut card = AskCard::new(named(&id, "card"), IconName::Lock, kicker(t.kicker))
+            .what(El::new().tag("span").text(request.what.clone()));
+        if let Some(who) = who {
+            card = card.who(who);
+        }
+        let mut inside = El::new().child(cmd);
+        if let Some(why) = &request.why {
+            inside = inside.child(el(&STYLES, "why").tag("p").text(why.clone()));
+        }
+        framed(&id, phase, card.child(inside).child(form))
+    }
+}
+
+/// The card in the frame its motion is drawn on.
+fn framed(id: &ElementId, phase: Option<Phase>, card: AskCard) -> El {
+    let mut frame = el(&STYLES, "card")
+        .id(named(id, "frame"))
+        .style("border-radius", "var(--r-lg)");
+    if let Some(phase) = phase {
+        frame = frame.class(&STYLES, phase.class());
+    }
+    frame.element(card)
+}
+
+fn scope_value(scope: PermissionScope) -> &'static str {
+    match scope {
+        PermissionScope::Prefix => "prefix",
+        PermissionScope::Exact => "exact",
+        PermissionScope::Kind => "kind",
+    }
+}
+
+fn scope_of_value(value: &str) -> Option<PermissionScope> {
+    Some(match value {
+        "prefix" => PermissionScope::Prefix,
+        "exact" => PermissionScope::Exact,
+        "kind" => PermissionScope::Kind,
+        _ => return None,
+    })
+}
+
+/// Where a call that can't be undone goes, quietly: the server's mark, its name and the tool; or the command.
+fn through(id: &ElementId, through: &IrreversibleThrough) -> El {
+    match through {
+        IrreversibleThrough::Command { command } => {
+            let code = named(id, "through");
+            el(&STYLES, "throughCommand")
+                .tag("code")
+                .id(code.clone())
+                .on(div().id(code).role(Role::Code))
+                .observed()
+                .text(command.clone())
+        }
+        IrreversibleThrough::Server {
+            server,
+            brand,
+            tool,
+        } => {
+            let mark = match brand {
+                Some(brand) => El::new()
+                    .tag("svg")
+                    .element(BrandMark::new(*brand).size(11.)),
+                None => El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Plug).size(11.)),
+            };
+            el(&STYLES, "through")
+                .tag("span")
+                .child(mark)
+                .text(server.clone())
+                .child(el(&STYLES, "tool").tag("span").text(tool.clone()))
+        }
+    }
+}
+
+/// What follows an answer once given: the command, its scope, or its note.
+fn said(
+    answer: &PermissionAnswer,
+    request: &PermissionRequest,
+    project: &str,
+    t: &PermissionText,
+) -> AskNote {
+    match answer.decision {
+        Decision::AllowOnce => AskNote::new(answer.cmd.clone()).code(true),
+        Decision::Deny => AskNote::new(
+            answer
+                .note
+                .clone()
+                .filter(|n| !n.is_empty())
+                .unwrap_or(answer.cmd.clone()),
+        )
+        .code(true),
+        Decision::AllowAlways | Decision::DenyAlways => {
+            let scope = match answer.scope.unwrap_or(PermissionScope::Exact) {
+                PermissionScope::Prefix => match &request.prefix {
+                    Some(prefix) => t
+                        .prefix_said(prefix.to_string())
+                        .into_iter()
+                        .map(|part| match part {
+                            Part::Words(words) => words.into_owned(),
+                            Part::Item(prefix) => prefix,
+                        })
+                        .collect(),
+                    None => t.exact.to_owned(),
+                },
+                PermissionScope::Exact => t.exact.to_owned(),
+                PermissionScope::Kind => request
+                    .kind
+                    .clone()
+                    .map(|k| k.to_string())
+                    .unwrap_or(t.exact.to_owned()),
+            };
+            AskNote::new(format!("· {scope} · {}", t.saved_to(project)))
+        }
+    }
+}
+
+/// Who answered before the person did.
+fn by(who: &AnsweredBy, t: &PermissionText) -> AskNote {
+    match who {
+        AnsweredBy::Rule { rule } => AskNote::new(format!("· {}", t.answered_by_rule(rule))),
+        AnsweredBy::Lead { lead } => AskNote::new(format!(
+            "· {}",
+            t.answered_by_lead(lead.short.to_string())
+                .into_iter()
+                .map(|part| match part {
+                    Part::Words(words) => words.into_owned(),
+                    Part::Item(name) => name,
+                })
+                .collect::<String>()
+        )),
+    }
+}
+
+/// What a story's JSON gives a permission beside its request.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PermissionProps {
+    /// What it asks: read beside these from the same props (`{...request}`).
+    #[serde(skip)]
+    pub request: PermissionRequest,
+    /// The project whose rules an "always" answer is saved to.
+    pub project: SharedString,
+    /// The answer, when the consumer holds it: null for not yet answered.
+    #[serde(deserialize_with = "present")]
+    pub answer: Option<Option<PermissionAnswer>>,
+    pub default_answer: Option<PermissionAnswer>,
+    /// It was answered before the person did, by a rule or the lead. Shown without Undo.
+    pub answered_by: Option<AnsweredBy>,
+    pub default_decision: Option<Decision>,
+    pub default_scope: Option<PermissionScope>,
+    /// Take focus as it first shows (`true` or `"idle"`).
+    pub focus_on_mount: Option<FocusOnMount>,
+    /// Its words, in place of the kit's, where given.
+    pub text: PermissionWords,
+}
+
+/// The words a consumer gives in place of the kit's (`text`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PermissionWords {
+    pub instead_placeholder: Option<String>,
+}
+
+/// Whether a card takes focus as it first shows: always, or only while focus is nowhere else (`"idle"`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum FocusOnMount {
+    Always(bool),
+    Idle(String),
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    de: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::<T>::deserialize(de).map(Some)
+}
+
+/// What a permission keeps across frames.
+#[derive(Default)]
+struct Kept {
+    started: bool,
+    answer: Option<PermissionAnswer>,
+    answered_here: bool,
+    /// The answer given here, and when, held on the card until its motion is done.
+    leaving: Option<(PermissionAnswer, Instant)>,
+}
+
+/// One request, answerable in place. Once answered it folds to a line saying what was said, with Undo when the
+/// consumer can take it back.
+#[derive(IntoElement)]
+pub struct Permission {
+    id: ElementId,
+    props: PermissionProps,
+    held: Option<AnyElement>,
+    on_answer: Option<OnAnswer>,
+    on_undo: Option<OnAnswer>,
+    text: PermissionText,
+}
+
+impl Permission {
+    pub fn new(id: impl Into<ElementId>, props: PermissionProps) -> Permission {
+        Permission {
+            id: id.into(),
+            props,
+            held: None,
+            on_answer: None,
+            on_undo: None,
+            text: words().kit.thread.permission,
+        }
+    }
+
+    /// Where the rules keep it for the person: why no "always allow" is offered, and a way out.
+    pub fn held(mut self, held: impl IntoElement) -> Permission {
+        self.held = Some(held.into_any_element());
+        self
+    }
+
+    pub fn on_answer(
+        mut self,
+        on: impl Fn(&PermissionAnswer, &mut Window, &mut App) + 'static,
+    ) -> Permission {
+        self.on_answer = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_undo(
+        mut self,
+        on: impl Fn(&PermissionAnswer, &mut Window, &mut App) + 'static,
+    ) -> Permission {
+        self.on_undo = Some(Rc::new(on));
+        self
+    }
+}
+
+/// Where a leaving card stands now, asking for the next frame while it moves.
+fn leaving_phase(denied: bool, at: Instant, window: &mut Window, cx: &App) -> Option<Phase> {
+    if reduced_motion(cx) {
+        return None;
+    }
+    let phase = phase_at(denied, now(cx).saturating_duration_since(at));
+    if phase.is_some() {
+        window.request_animation_frame();
+    }
+    phase
+}
+
+impl RenderOnce for Permission {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Permission {
+            id,
+            props,
+            held,
+            on_answer,
+            on_undo,
+            text: t,
+        } = self;
+        let kept =
+            window.use_keyed_state(named(&id, "kept-permission"), cx, |_, _| Kept::default());
+        if !kept.read(cx).started {
+            let start = props.default_answer.clone();
+            kept.update(cx, |kept, _| {
+                kept.started = true;
+                kept.answer = start;
+            });
+        }
+        // the card stays while its answer's motion plays
+        let leaving = kept.read(cx).leaving.clone();
+        let phase = leaving
+            .as_ref()
+            .and_then(|(answer, at)| leaving_phase(refuses(answer.decision), *at, window, cx));
+        if let (Some((answer, _)), None) = (&leaving, phase) {
+            let answer = answer.clone();
+            kept.update(cx, |kept, _| {
+                kept.leaving = None;
+                kept.answer = Some(answer);
+            });
+        }
+        let leaving = phase.is_some();
+        let answer = match &props.answer {
+            Some(answer) => answer.clone(),
+            None => kept.read(cx).answer.clone(),
+        };
+        let request = &props.request;
+        if let (Some(answer), false) = (answer, leaving) {
+            let said_words: SharedString = match &request.irreversible {
+                None => option_words(&t, answer.decision, true).into(),
+                Some(_) if refuses(answer.decision) => t.not_now_said.into(),
+                Some(words) => words.done.clone(),
+            };
+            let mut line = AskAnswered::new(named(&id, "answered"), said_words)
+                .denied(refuses(answer.decision))
+                .undo(t.undo)
+                .focus_on_mount(kept.read(cx).answered_here);
+            if let (None, Some(undo)) = (&props.answered_by, on_undo) {
+                let (kept, answer) = (kept.clone(), answer.clone());
+                line = line.on_undo(move |window, cx| {
+                    kept.update(cx, |kept, _| {
+                        kept.answered_here = false;
+                        kept.answer = None;
+                    });
+                    undo(&answer, window, cx);
+                    window.refresh();
+                });
+            }
+            if request.irreversible.is_none() {
+                line = line.child(said(&answer, request, &props.project, &t));
+            }
+            if let Some(who) = &props.answered_by {
+                line = line.child(by(who, &t));
+            }
+            return El::new().element(line);
+        }
+        let answered: OnAnswer = {
+            let kept = kept.clone();
+            Rc::new(
+                move |answer: &PermissionAnswer, window: &mut Window, cx: &mut App| {
+                    if let Some(on) = &on_answer {
+                        on(answer, window, cx);
+                    }
+                    let at = now(cx);
+                    let answer = answer.clone();
+                    kept.update(cx, |kept, _| {
+                        kept.answered_here = true;
+                        kept.leaving = Some((answer, at));
+                    });
+                    window.refresh();
+                },
+            )
+        };
+        Card {
+            id: id.clone(),
+            request,
+            project: props.project.clone(),
+            default_decision: props.default_decision,
+            default_scope: props.default_scope.unwrap_or(PermissionScope::Exact),
+            pos: 1,
+            total: 1,
+            phase,
+            focus_on_mount: props.focus_on_mount.as_ref().is_some_and(|v| {
+                matches!(v, FocusOnMount::Always(true)) || matches!(v, FocusOnMount::Idle(_))
+            }),
+            held,
+            words: props.text.clone(),
+            on_answer: answered,
+            on_all: None,
+            t,
+        }
+        .render(window, cx)
+    }
+}
+
+/// What a stack keeps across frames.
+#[derive(Default)]
+struct StackKept {
+    answers: BTreeMap<SharedString, PermissionAnswer>,
+    answered_here: bool,
+    /// The card in front while its motion plays: its id, whether it was a no, and when.
+    leaving: Option<(SharedString, bool, Instant)>,
+}
+
+type OnEach = Rc<dyn Fn(&PermissionRequest, &PermissionAnswer, &mut Window, &mut App)>;
+
+/// Several waiting at once, as a stack: one at a time, the rest showing underneath.
+#[derive(IntoElement)]
+pub struct Permissions {
+    id: ElementId,
+    items: Vec<PermissionRequest>,
+    project: SharedString,
+    on_answer: Option<OnEach>,
+    on_undo: Option<OnEach>,
+    text: PermissionText,
+}
+
+impl Permissions {
+    pub fn new(
+        id: impl Into<ElementId>,
+        items: Vec<PermissionRequest>,
+        project: impl Into<SharedString>,
+    ) -> Permissions {
+        Permissions {
+            id: id.into(),
+            items,
+            project: project.into(),
+            on_answer: None,
+            on_undo: None,
+            text: words().kit.thread.permission,
+        }
+    }
+
+    pub fn on_answer(
+        mut self,
+        on: impl Fn(&PermissionRequest, &PermissionAnswer, &mut Window, &mut App) + 'static,
+    ) -> Permissions {
+        self.on_answer = Some(Rc::new(on));
+        self
+    }
+
+    pub fn on_undo(
+        mut self,
+        on: impl Fn(&PermissionRequest, &PermissionAnswer, &mut Window, &mut App) + 'static,
+    ) -> Permissions {
+        self.on_undo = Some(Rc::new(on));
+        self
+    }
+}
+
+impl RenderOnce for Permissions {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Permissions {
+            id,
+            items,
+            project,
+            on_answer,
+            on_undo,
+            text: t,
+        } = self;
+        let kept = window.use_keyed_state(named(&id, "stack"), cx, |_, _| StackKept::default());
+        let leaving = kept.read(cx).leaving.clone();
+        let phase = leaving
+            .as_ref()
+            .and_then(|(_, denied, at)| leaving_phase(*denied, *at, window, cx));
+        if leaving.is_some() && phase.is_none() {
+            kept.update(cx, |kept, _| kept.leaving = None);
+        }
+        let leaving_id = phase.and(leaving.map(|(id, ..)| id));
+        let answers = kept.read(cx).answers.clone();
+        let waiting: Vec<&PermissionRequest> = items
+            .iter()
+            .filter(|it| !answers.contains_key(&it.id) || leaving_id.as_ref() == Some(&it.id))
+            .collect();
+        let answered_here = kept.read(cx).answered_here;
+
+        let Some(current) = waiting.first().copied() else {
+            let given: Vec<(&PermissionRequest, &PermissionAnswer)> = items
+                .iter()
+                .filter_map(|it| answers.get(&it.id).map(|a| (it, a)))
+                .collect();
+            let denied = given.iter().filter(|(_, a)| refuses(a.decision)).count();
+            let undo_all = on_undo.map(|undo| {
+                let given: Vec<(PermissionRequest, PermissionAnswer)> = given
+                    .iter()
+                    .map(|(it, a)| ((*it).clone(), (*a).clone()))
+                    .collect();
+                let kept = kept.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    for (it, a) in &given {
+                        undo(it, a, window, cx);
+                    }
+                    kept.update(cx, |kept, _| {
+                        kept.answers.clear();
+                        kept.answered_here = false;
+                    });
+                    window.refresh();
+                }
+            });
+            let line = match (given.as_slice(), items.len()) {
+                ([(it, a)], 1) => AskAnswered::new(
+                    named(&id, "answered"),
+                    SharedString::from(option_words(&t, a.decision, true)),
+                )
+                .denied(refuses(a.decision))
+                .child(said(a, it, &project, &t)),
+                _ => AskAnswered::new(
+                    named(&id, "answered"),
+                    SharedString::from(t.stack_done((given.len() - denied) as f64, denied as f64)),
+                ),
+            };
+            let mut line = line.undo(t.undo).focus_on_mount(answered_here);
+            if let Some(undo) = undo_all {
+                line = line.on_undo(undo);
+            }
+            return El::new().element(line);
+        };
+
+        let pos = items.len() - waiting.len() + 1;
+        let peeks = waiting.len().saturating_sub(1).min(2);
+        let record = {
+            let kept = kept.clone();
+            Rc::new(
+                move |next: BTreeMap<SharedString, PermissionAnswer>,
+                      front: SharedString,
+                      denied: bool,
+                      window: &mut Window,
+                      cx: &mut App| {
+                    let at = now(cx);
+                    kept.update(cx, |kept, _| {
+                        kept.answers = next;
+                        kept.answered_here = true;
+                        kept.leaving = Some((front, denied, at));
+                    });
+                    window.refresh();
+                },
+            )
+        };
+        let on_one: OnAnswer = {
+            let (record, answers, on_answer, current) = (
+                record.clone(),
+                answers.clone(),
+                on_answer.clone(),
+                current.clone(),
+            );
+            Rc::new(
+                move |a: &PermissionAnswer, window: &mut Window, cx: &mut App| {
+                    if let Some(on) = &on_answer {
+                        on(&current, a, window, cx);
+                    }
+                    let mut next = answers.clone();
+                    next.insert(current.id.clone(), a.clone());
+                    record(next, current.id.clone(), refuses(a.decision), window, cx);
+                },
+            )
+        };
+        let on_all: Then = {
+            let waiting: Vec<PermissionRequest> = waiting.iter().map(|it| (*it).clone()).collect();
+            let (answers, front) = (answers.clone(), current.id.clone());
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let mut next = answers.clone();
+                for it in &waiting {
+                    let a = PermissionAnswer::once(it.cmd.clone());
+                    next.insert(it.id.clone(), a.clone());
+                    if let Some(on) = &on_answer {
+                        on(it, &a, window, cx);
+                    }
+                }
+                record(next, front.clone(), false, window, cx);
+            })
+        };
+        let card = Card {
+            id: named(&id, format!("card-{}", current.id)),
+            request: current,
+            project: project.clone(),
+            default_decision: None,
+            default_scope: PermissionScope::Exact,
+            pos,
+            total: items.len(),
+            phase: if leaving_id.as_ref() == Some(&current.id) {
+                phase
+            } else {
+                None
+            },
+            focus_on_mount: false,
+            held: None,
+            words: PermissionWords::default(),
+            on_answer: on_one,
+            on_all: Some(on_all),
+            t,
+        }
+        .render(window, cx);
+        let mut stack = el(&STYLES, "stack")
+            .id(named(&id, "stack-box"))
+            .style("padding-bottom", format!("{}px", peeks * 7))
+            .child(card);
+        for k in 0..2 {
+            let mut peek = el(&STYLES, "peek")
+                .tag("i")
+                .attr("aria-hidden", "true")
+                .style("bottom", format!("{}px", peeks.saturating_sub(k + 1) * 7))
+                .style("left", format!("{}px", 10 * (k + 1)))
+                .style("right", format!("{}px", 10 * (k + 1)))
+                .style("z-index", (2 - k).to_string());
+            if k >= peeks {
+                peek = peek.class(&STYLES, "gone");
+            }
+            stack = stack.child(peek);
+        }
+        stack
+    }
+}
+
+/// Something allowed without the person: by a rule, or by the lead and why.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllowedItem {
+    pub id: SharedString,
+    /// The step it came from, where there are steps to tell apart.
+    #[serde(default)]
+    pub step: Option<SharedString>,
+    pub cmd: SharedString,
+    pub by: AllowedBy,
+    #[serde(default)]
+    pub rule: Option<SharedString>,
+    #[serde(default)]
+    pub lead: Option<ModelInfo>,
+    #[serde(default)]
+    pub why: Option<SharedString>,
+}
+
+/// What a story's JSON gives Allowed.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AllowedProps {
+    pub items: Vec<AllowedItem>,
+    pub project: SharedString,
+    pub open: Option<bool>,
+    pub default_open: bool,
+}
+
+/// What was allowed without the person: one quiet line, which opens to each request and who said yes.
+#[derive(IntoElement)]
+pub struct Allowed {
+    id: ElementId,
+    props: AllowedProps,
+    text: PermissionText,
+}
+
+impl Allowed {
+    pub fn new(id: impl Into<ElementId>, props: AllowedProps) -> Allowed {
+        Allowed {
+            id: id.into(),
+            props,
+            text: words().kit.thread.permission,
+        }
+    }
+}
+
+impl RenderOnce for Allowed {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Allowed { id, props, text: t } = self;
+        let rules = props
+            .items
+            .iter()
+            .filter(|it| it.by == AllowedBy::Rule)
+            .count();
+        let total = props.items.len();
+        let press = named(&id, "row");
+        let row = el(&STYLES, "allowedRow")
+            .tag("button")
+            .child(
+                El::new()
+                    .tag("svg")
+                    .styling(Icon::new(IconName::Lock).size(11.)),
+            )
+            .child(
+                el(&STYLES, "said")
+                    .tag("span")
+                    .text(t.allowed_count(total as f64)),
+            )
+            .child(el(&STYLES, "saidNote").tag("span").text(format!(
+                "· {}",
+                t.allowed_who(rules as f64, (total - rules) as f64, &props.project)
+            )))
+            .child(el(&STYLES, "rule").tag("span").attr("aria-hidden", "true"))
+            .element(Caret::new());
+        let name = format!(
+            "{} · {}",
+            t.allowed_count(total as f64),
+            t.allowed_who(rules as f64, (total - rules) as f64, &props.project)
+        );
+        let trigger = OpenWith(Box::new(move |opening| {
+            let mut host = div()
+                .id(press.clone())
+                .role(Role::Button)
+                .aria_label(SharedString::from(name))
+                .track_focus(&opening.focus);
+            if let Some(expanded) = opening.expanded {
+                host = host.aria_expanded(expanded);
+            }
+            (row.id(press).on(host).observed().into_any_element(), true)
+        }));
+        let list_id = named(&id, "list");
+        let mut list = el(&STYLES, "allowedList")
+            .tag("ul")
+            .id(list_id.clone())
+            .on(div().id(list_id).role(Role::List))
+            .observed();
+        for it in &props.items {
+            let li_id = named(&id, format!("item-{}", it.id));
+            let mut li = El::new()
+                .tag("li")
+                .id(li_id.clone())
+                .on(div().id(li_id).role(Role::ListItem))
+                .observed();
+            if it.step.is_none() {
+                li = li.class(&STYLES, "noStep");
+            }
+            if let Some(step) = &it.step {
+                li = li.child(el(&STYLES, "allowedStep").tag("span").text(step.clone()));
+            }
+            let by = match (it.by, &it.lead) {
+                (AllowedBy::Lead, Some(lead)) => t
+                    .allowed_by_lead(
+                        Model::new(named(&id, format!("lead-{}", it.id)), lead.clone())
+                            .short(true)
+                            .into_any_element(),
+                        it.why.clone().unwrap_or_default().into_any_element(),
+                    )
+                    .into_iter()
+                    .fold(
+                        el(&STYLES, "allowedBy").tag("span"),
+                        |by, part| match part {
+                            Part::Words(words) => by.text(words.into_owned()),
+                            Part::Item(item) => by.element(item),
+                        },
+                    ),
+                _ => el(&STYLES, "allowedBy")
+                    .tag("span")
+                    .text(it.rule.clone().unwrap_or_default()),
+            };
+            let cmd = el(&STYLES, "allowedCmd").tag("code").text(it.cmd.clone());
+            li = match it.step {
+                // the step spans both rows (`grid-row: span 2`), which the engine doesn't place: the command and who
+                // said yes are a column beside it
+                Some(_) => li.child(
+                    El::new()
+                        .style("display", "flex")
+                        .style("flex-direction", "column")
+                        .style("gap", "1px")
+                        .style("min-width", "0")
+                        .child(cmd)
+                        .child(by),
+                ),
+                None => li.child(cmd).child(by),
+            };
+            list = list.child(li);
+        }
+        let mut disclosure =
+            Disclosure::new(named(&id, "disclosure")).default_open(props.default_open);
+        if let Some(open) = props.open {
+            disclosure = disclosure.open(open);
+        }
+        disclosure
+            .child(DisclosureTrigger::new(trigger))
+            .child(Fold::new().child(list))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(json: &str) -> PermissionRequest {
+        serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn an_always_with_no_scope_is_not_offered() {
+        let plain = request(r#"{ "id": "a", "what": "?", "cmd": "ls" }"#);
+        assert_eq!(offers_for(&plain), OFFERS.to_vec());
+        let held = request(
+            r#"{ "id": "a", "what": "?", "cmd": "ls", "offers": ["allow_once", "allow_always", "deny", "deny_always"],
+                 "scopes": { "allow_always": [], "deny_always": ["exact"] } }"#,
+        );
+        assert_eq!(
+            offers_for(&held),
+            vec![Decision::AllowOnce, Decision::Deny, Decision::DenyAlways]
+        );
+    }
+
+    #[test]
+    fn the_scopes_go_narrowest_first_as_far_as_the_request_carries_them() {
+        let staging = request(
+            r#"{ "id": "a", "what": "?", "cmd": "pnpm replay x", "prefix": "pnpm replay", "kind": "staging" }"#,
+        );
+        assert_eq!(
+            scopes_for(&staging, Decision::AllowAlways),
+            vec![
+                PermissionScope::Exact,
+                PermissionScope::Prefix,
+                PermissionScope::Kind
+            ]
+        );
+        let only = request(
+            r#"{ "id": "a", "what": "?", "cmd": "x", "prefix": "p", "scopes": { "allow_always": ["prefix"] } }"#,
+        );
+        assert_eq!(
+            scopes_for(&only, Decision::AllowAlways),
+            vec![PermissionScope::Prefix]
+        );
+    }
+
+    #[test]
+    fn a_yes_beats_then_lifts_and_a_no_steps_aside() {
+        assert_eq!(phase_at(false, Duration::ZERO), Some(Phase::Beat));
+        assert_eq!(phase_at(false, BEAT), Some(Phase::Out));
+        assert_eq!(phase_at(false, BEAT + OUT), None);
+        assert_eq!(phase_at(true, Duration::ZERO), Some(Phase::OutNo));
+        assert_eq!(phase_at(true, OUT), None);
+        assert!(refuses(Decision::DenyAlways) && !refuses(Decision::AllowAlways));
+    }
+
+    #[test]
+    fn an_answer_goes_out_as_the_web_writes_it() {
+        let once = PermissionAnswer::once("ls".into());
+        assert_eq!(
+            serde_json::to_string(&once).unwrap(),
+            r#"{"decision":"allow_once","cmd":"ls"}"#
+        );
+        let through: IrreversibleThrough =
+            serde_json::from_str(r#"{ "command": "git push --force" }"#).unwrap();
+        assert!(matches!(through, IrreversibleThrough::Command { .. }));
+    }
+}
