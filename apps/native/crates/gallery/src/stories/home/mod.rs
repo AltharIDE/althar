@@ -4,7 +4,6 @@
 //! story").
 
 pub mod chat_list;
-#[cfg(feature = "wip-need")]
 pub mod edge_sheet;
 pub mod ideas;
 #[cfg(feature = "wip-need")]
@@ -23,7 +22,6 @@ pub fn register(registry: &mut Registry) {
     need_line::register(registry);
     #[cfg(feature = "wip-need")]
     island::register(registry);
-    #[cfg(feature = "wip-need")]
     edge_sheet::register(registry);
     since_row::register(registry);
     work_ticks::register(registry);
