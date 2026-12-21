@@ -331,22 +331,22 @@ pub struct Bridged {
     pub child: async_process::Child,
 }
 
-/// Connects to a server's workspace over SSH (`@althar/transport-node`'s `ssh/ssh.ts`): OpenSSH runs the workspace's
-/// `althar-host connect-stdio` there, whose stdio is the bridge to its socket, with the SSH account's socket authority.
-/// Its stderr is let go: OpenSSH's diagnostics name hosts and accounts, and are never shown or logged.
-///
-/// The person's own key as the workspace's owner (`connect-stdio --device-id`, signing the workspace's challenge
-/// through the bridge) isn't here yet: an owner's window connects as the SSH account's socket, as one of a workspace
-/// from before owners does.
-pub async fn open(
+/// OpenSSH started with these arguments, its stdio piped and its stderr let go: OpenSSH's diagnostics name hosts and
+/// accounts, and are never shown or logged.
+fn spawn(
     program: &Path,
     environment: &HashMap<String, String>,
-    target: &SshTarget,
-    workspace_id: &str,
-) -> Result<Bridged, Box<ApiError>> {
-    let arguments = ssh_arguments(target, Some(workspace_id), None)?;
+    arguments: &[String],
+) -> Result<
+    (
+        async_process::Child,
+        async_process::ChildStdin,
+        async_process::ChildStdout,
+    ),
+    Box<ApiError>,
+> {
     let mut child = async_process::Command::new(program)
-        .args(&arguments)
+        .args(arguments)
         .env_clear()
         .envs(environment)
         .stdin(async_process::Stdio::piped())
@@ -367,6 +367,19 @@ pub async fn open(
             "OpenSSH's stdio wasn't given.",
         ));
     };
+    Ok((child, stdin, stdout))
+}
+
+/// Connects to a server's workspace over SSH (`@althar/transport-node`'s `ssh/ssh.ts`): OpenSSH runs the workspace's
+/// `althar-host connect-stdio` there, whose stdio is the bridge to its socket, with the SSH account's socket authority.
+pub async fn open(
+    program: &Path,
+    environment: &HashMap<String, String>,
+    target: &SshTarget,
+    workspace_id: &str,
+) -> Result<Bridged, Box<ApiError>> {
+    let arguments = ssh_arguments(target, Some(workspace_id), None)?;
+    let (child, stdin, stdout) = spawn(program, environment, &arguments)?;
     let handshake = super::Handshake::Bridged {
         workspace_id: workspace_id.to_owned(),
     };
@@ -378,4 +391,132 @@ pub async fn open(
         identity,
         child,
     })
+}
+
+/// Connects to a server's workspace over SSH as its owner, the person (`receiveOwnerIdentity`): the bridge opens the way
+/// to the workspace's socket and says nothing for it (`connect-stdio --device-id`), and the window signs in through it
+/// itself, answering the workspace's challenge with its key. Any identity but that device's, a socket's too, is refused
+/// as the workspace not taking the key, within 30 seconds.
+pub async fn open_as_owner(
+    program: &Path,
+    environment: &HashMap<String, String>,
+    target: &SshTarget,
+    workspace_id: &str,
+    device_id: &str,
+    signer: &dyn super::device::Sign,
+) -> Result<Bridged, Box<ApiError>> {
+    use futures_lite::FutureExt as _;
+    let arguments = ssh_arguments(target, Some(workspace_id), Some(device_id))?;
+    let (child, mut stdin, mut stdout) = spawn(program, environment, &arguments)?;
+    let signing = async {
+        let opened = read_value(&mut stdout).await?;
+        match opened.get("type").and_then(serde_json::Value::as_str) {
+            Some("BridgeOpened") => {}
+            Some("BridgeRejected") => return Err(super::handshake::bridge_refusal(&opened)),
+            _ => return Err(super::handshake::owner_refused()),
+        }
+        write_value(
+            &mut stdin,
+            &serde_json::json!({
+                "type": "Hello",
+                "protocol": 1,
+                "workspaceId": workspace_id,
+                "apiVersion": API_VERSION,
+                "auth": { "kind": "device", "deviceId": device_id },
+            }),
+        )
+        .await?;
+        let challenge = super::device::ClientChallenge::read(read_value(&mut stdout).await?)
+            .filter(|challenge| {
+                challenge.workspace_id == workspace_id
+                    && challenge.device_id == device_id
+                    && challenge.api_version == API_VERSION
+            })
+            .ok_or_else(super::handshake::owner_refused)?;
+        let signature = signer
+            .sign(&challenge.message())
+            .map_err(|_| super::handshake::owner_refused())?;
+        write_value(
+            &mut stdin,
+            &serde_json::json!({ "type": "Proof", "challenge": challenge, "signature": signature }),
+        )
+        .await
+    };
+    signing
+        .or(async {
+            async_io::Timer::after(std::time::Duration::from_secs(30)).await;
+            Err(ApiError::new(
+                "HostUnavailable",
+                "The SSH host did not become ready. Check its service and SSH connection.",
+            ))
+        })
+        .await?;
+    let handshake = super::Handshake::Signed {
+        workspace_id: workspace_id.to_owned(),
+        device_id: device_id.to_owned(),
+    };
+    let (connection, driver, identity) = super::Connection::open(stdout, stdin, handshake).await?;
+    let identity = identity.ok_or_else(super::handshake::owner_refused)?;
+    Ok(Bridged {
+        connection,
+        driver,
+        identity,
+        child,
+    })
+}
+
+/// Connects as the owner where one is given, and where the workspace doesn't take the owner (another owner now, its
+/// store restored, a release from before owners) as the SSH account's socket, as before (`openSshConnection`): the
+/// identity says which.
+pub async fn connect(
+    program: &Path,
+    environment: &HashMap<String, String>,
+    target: &SshTarget,
+    workspace_id: &str,
+    owner: Option<(&str, &dyn super::device::Sign)>,
+) -> Result<Bridged, Box<ApiError>> {
+    if let Some((device_id, signer)) = owner {
+        match open_as_owner(
+            program,
+            environment,
+            target,
+            workspace_id,
+            device_id,
+            signer,
+        )
+        .await
+        {
+            Err(error) if error.reason == "AuthenticationFailed" => {}
+            opened => return opened,
+        }
+    }
+    open(program, environment, target, workspace_id).await
+}
+
+async fn read_value<R: futures_lite::AsyncRead + Unpin>(
+    reader: &mut R,
+) -> Result<serde_json::Value, Box<ApiError>> {
+    let ready = || {
+        ApiError::new(
+            "HostUnavailable",
+            "The SSH host did not become ready. Check its service and SSH connection.",
+        )
+    };
+    let body = super::frames::read_frame(reader, super::frames::AUTH_FRAME_LIMIT)
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(ready)?;
+    crate::wire::decode_json(&body).map_err(|_| super::handshake::owner_refused())
+}
+
+async fn write_value<W: futures_lite::AsyncWrite + Unpin>(
+    writer: &mut W,
+    value: &serde_json::Value,
+) -> Result<(), Box<ApiError>> {
+    let body = crate::wire::encode_json(value)
+        .map_err(|error| ApiError::request_failed(error.to_string()))?;
+    super::frames::write_frame(writer, &body)
+        .await
+        .map_err(|_| super::handshake::owner_refused())
 }

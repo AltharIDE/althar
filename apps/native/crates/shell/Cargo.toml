@@ -36,6 +36,8 @@ ureq = { version = "=3.6.0", default-features = false, features = ["rustls-no-pr
 rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "=0.8.5"
 ring = "=0.17.14"
+# A release's addresses, read as the WHATWG URL standard does (workspaces/release.rs); the contract and the kit pin it.
+url = "=2.5.9"
 # Versions as electron-updater compares them, and the zip a report goes in, deflated as Node's zlib does.
 semver = "=1.0.28"
 # What a report and a crash report hide (diagnostics/mask.rs), as the desktop's masker finds it.

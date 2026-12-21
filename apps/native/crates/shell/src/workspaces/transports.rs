@@ -7,15 +7,17 @@
 //!   another folder's OpenSSH may stand in (`ALTHAR_SSH_TOOLS`, as the end-to-end specs give a server of their own).
 //! - What isn't here yet, and says so as a refusal the window shows: a workspace paired over HTTPS (its transport,
 //!   pairing and security-key confirmations, the contract's `https`), a distro in WSL (wsl.exe's bridge, which only
-//!   Windows has), and the person's own key as an SSH workspace's owner (`connect-stdio --device-id`), so an owner's
-//!   window connects as the SSH account's socket.
+//!   Windows has).
+//! - Over SSH as the workspace's owner, where the workspace took this window's key: the window signs in through the
+//!   bridge itself, and where the workspace doesn't take the key any more, goes on as the SSH account's socket.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use althar_client::elsewhere::model::{HostStatus, SetupTarget};
-use althar_client::elsewhere::ports::{ApprovalPage, Dial, Link, Signer, Transports};
+use althar_client::elsewhere::ports::{ApprovalPage, Dial, Link, OwnerKey, Signer, Transports};
+use althar_contract::transport::device::Sign;
 use althar_contract::transport::https::HttpsTarget;
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::transport::ssh::{
@@ -64,6 +66,7 @@ impl ShellTransports {
         &self,
         target: SshTarget,
         workspace_id: String,
+        owner: Option<OwnerKey>,
     ) -> BoxedLocal<Result<Link, Box<ApiError>>> {
         let program = self.ssh();
         let environment = self.environment.clone();
@@ -73,7 +76,16 @@ impl ShellTransports {
                 driver,
                 identity,
                 child,
-            } = ssh::open(&program, &environment, &target, &workspace_id).await?;
+            } = ssh::connect(
+                &program,
+                &environment,
+                &target,
+                &workspace_id,
+                owner
+                    .as_ref()
+                    .map(|owner| (owner.device_id.as_str(), &*owner.signer as &dyn Sign)),
+            )
+            .await?;
             let (end, ended) = async_channel::bounded::<()>(1);
             std::thread::Builder::new()
                 .name("althar-workspace-connection".into())
@@ -157,8 +169,8 @@ impl Transports for ShellTransports {
             Dial::Ssh {
                 target,
                 workspace_id,
-                owner: _,
-            } => self.over_ssh(target, workspace_id),
+                owner,
+            } => self.over_ssh(target, workspace_id, owner),
             Dial::Wsl { .. } => Box::pin(async { Err(not_yet("a distro in WSL")) }),
             Dial::Https { target, .. } => Box::pin(async move {
                 match althar_contract::transport::https::open(&target).await {

@@ -521,6 +521,7 @@ dependencies = [
  "sha1_smol",
  "tempfile",
  "ureq",
+ "url",
  "uuid",
  "windows-registry 0.6.1",
  "windows-sys 0.61.2",
