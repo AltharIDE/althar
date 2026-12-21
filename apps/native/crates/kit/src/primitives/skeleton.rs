@@ -12,6 +12,7 @@ use serde::Deserialize;
 use crate::{
     ActiveTheme,
     control::{edge, shadows},
+    observe::ObservePart as _,
     primitives::looping::looping,
     theme::colour,
 };
@@ -151,6 +152,7 @@ impl RenderOnce for Skeleton {
                 }
             });
         skeleton.style().refine(&self.style);
-        skeleton
+        // The web's `.skeleton`, as its motion names it.
+        skeleton.part("skeleton")
     }
 }
