@@ -6,6 +6,10 @@
 pub mod behind;
 pub mod commands;
 pub mod comments;
+#[allow(
+    clippy::module_inception,
+    reason = "the area's component named as its folder is, `composer/Composer`"
+)]
 pub mod composer;
 pub mod context_ring;
 pub mod dictation_pill;

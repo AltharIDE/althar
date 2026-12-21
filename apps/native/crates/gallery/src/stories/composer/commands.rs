@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use althar_kit::foundations::IconName;
 use althar_kit_composer::{
-    commands::{CommandDetail, CommandOption, ComposerCommand, PickSource},
+    commands::{Action, CommandDetail, CommandOption, ComposerCommand, PickSource},
     composer::{Composer, ComposerHandlers, ComposerProps},
     model_pick::{ModelPick, ModelPickProps},
 };
@@ -54,7 +54,7 @@ struct OptionData {
 
 /// What Enter does with a command's words, as the stories' `action` functions say it: their source can't be exported,
 /// so each is said here by the command it belongs to.
-fn action_of(data: &CommandData) -> Option<Rc<dyn Fn(&str) -> Option<SharedString>>> {
+fn action_of(data: &CommandData) -> Option<Action> {
     let does: &'static str = match data.name.as_ref() {
         "goal" => match (
             &data.now,
