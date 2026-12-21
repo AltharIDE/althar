@@ -277,11 +277,9 @@ dependencies = [
  "libc",
  "ring",
  "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "tempfile",
- "url",
 ]
 
 [[package]]
@@ -577,6 +575,7 @@ dependencies = [
  "althar-client",
  "althar-contract",
  "althar-kit",
+ "althar-kit-chrome",
  "althar-store",
  "althar-tokens",
  "althar-words",
