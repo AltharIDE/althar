@@ -1,33 +1,40 @@
-//! `primitives/Fold`: everything that opens, opening the same way (Radix's `Collapsible`). The height eases out from
-//! the row over `--fold` on `--ease-fold`, and the content settles 6 px down as it fades in, 60 ms behind; folding,
-//! it fades over `--exit` as the height closes. With less motion it is open or shut at once.
+//! `primitives/Fold`: everything that opens, opening the same way (Radix's `Collapsible`), drawn from its module
+//! (`Fold.module.css`): `.fold` is a grid of one row, 0fr shut and 1fr open, and `.inner` settles 6 px down over
+//! `--fold` on `--ease-fold` as it fades in over `--enter`, 60 ms behind; folding, it fades over `--exit`. With less
+//! motion it is open or shut at once.
+//!
+//! A [`Fold`]'s height doesn't ease, as the web's doesn't: Radix measures its content with the panel's transitions
+//! off each time it opens or shuts, so its row is 1fr or 0fr at once and only what is inside moves. An [`Unfold`],
+//! a plain element, eases its row, which is eased here in Rust: the engine eases no size. The [`Caret`]'s half turn
+//! is drawn here too, as the engine draws no `transform` that rotates.
 //!
 //! What is inside isn't made until it first opens ([`Fold::eager`] makes it at once). It is then kept while it is
 //! shut, as the web keeps it mounted and inert: once it has folded away it is laid out but not drawn, so what it holds
 //! keeps its state (a field its text) and is out of the tab order and the accessibility tree.
 
-use std::{f32::consts::PI, rc::Rc, time::Instant};
+use std::{f32::consts::PI, rc::Rc};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
-    Transformation, Window, canvas, div, prelude::FluentBuilder as _, px, radians, svg,
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    Pixels, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Transformation, Window,
+    div, px, radians, svg,
 };
 
 use crate::primitives::handlers::Then;
 use crate::{
-    ActiveTheme,
     aria::{Aria, AriaExt},
     control::{eased_number_over, focus_handle},
+    css::{Module, el},
     foundations::{Icon, IconName, icon::drawing},
-    motion::{Transform, moved},
+    observe::{Looped, ObservePart as _},
     primitives::{
         overlay::{OnOpenChange, Opener, Opening, Trigger, opener},
         provide::{Provide, provided},
     },
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/Fold/Fold.module.css");
 
 /// What a disclosure keeps: open, where nothing outside says, and whether it has ever been open.
 struct Kept {
@@ -208,150 +215,59 @@ impl RenderOnce for DisclosureTrigger {
     }
 }
 
-/// What a fold keeps: its content's height as last laid out, and when it last opened or shut, for its fade.
-#[derive(Default)]
-struct FoldKept {
-    height: Option<Pixels>,
-    /// Open or shut, and since when and from what opacity: never, for what was drawn so from the start.
-    since: Option<(bool, Option<(Instant, f32)>)>,
-}
-
-/// The inner's opacity `elapsed` after it opened or shut at opacity `from`: in over `--enter` 60 ms late, out over
-/// `--exit`. Turned back part way, it goes on from where it was, over as much of its time as it has left to go, as a
-/// CSS transition reversed part way is shortened.
-fn faded(open: bool, elapsed: std::time::Duration, from: f32) -> (f32, bool) {
-    let (delay, duration, to) = match open {
-        true => (std::time::Duration::from_millis(60), tokens::ENTER, 1.),
-        false => (std::time::Duration::ZERO, tokens::EXIT, 0.),
-    };
-    let duration = duration.mul_f32((to - from).abs());
-    let run = elapsed.saturating_sub(delay);
-    let done = run >= duration;
-    let t = match done {
-        true => 1.,
-        false => tokens::EASE_OUT.sample(run.as_secs_f32() / duration.as_secs_f32()),
-    };
-    (from + (to - from) * t, done)
-}
-
-/// Draws a fold of `children`, open as `open` says, its height and fade eased from where they were.
+/// Draws a fold of `children`, open as `open` says: `.fold`, a grid of one row, 0fr shut and 1fr open, and `.inner`
+/// in it, which fades and settles as the module's transitions say. Where it `eases` (an [`Unfold`]), its row is eased
+/// here from where it was, over `--fold` on `--ease-fold`, as the web's `grid-template-rows` transition eases it: the
+/// engine eases no size.
 #[allow(clippy::too_many_arguments)]
 fn fold(
     id: ElementId,
     open: bool,
     made: bool,
     bleed: bool,
+    eases: bool,
     children: Vec<AnyElement>,
     style: StyleRefinement,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let kept: Entity<FoldKept> =
-        window.use_keyed_state((id.clone(), "fold"), cx, |_, _| FoldKept::default());
-    let now = cx.background_executor().now();
-    let reduced = cx.reduce_motion();
-    // How open its height is: 0 to 1 over --fold on --ease-fold, from where it was.
-    let openness = match reduced {
-        true => {
-            if open {
-                1.
-            } else {
-                0.
-            }
-        }
-        false => eased_number_over(
+    let rest = if open { 1. } else { 0. };
+    // How open its row is.
+    let openness = match eases && !cx.reduce_motion() {
+        true => eased_number_over(
             (id.clone(), "height"),
-            if open { 1. } else { 0. },
+            rest,
             tokens::FOLD,
             tokens::EASE_FOLD,
             window,
             cx,
         ),
+        false => rest,
     };
-    let since = match kept.read(cx).since {
-        Some((was, since)) if was == open => since,
-        Some((was, since)) => {
-            // From where the fade it turns back from had got to.
-            let from = match (reduced, since) {
-                (true, _) | (_, None) => {
-                    if was {
-                        1.
-                    } else {
-                        0.
-                    }
-                }
-                (false, Some((since, from))) => {
-                    faded(was, now.saturating_duration_since(since), from).0
-                }
-            };
-            kept.update(cx, |kept, _| kept.since = Some((open, Some((now, from)))));
-            Some((now, from))
-        }
-        None => {
-            // First drawn as it is: nothing fades.
-            kept.update(cx, |kept, _| kept.since = Some((open, None)));
-            None
-        }
-    };
-    let (opacity, faded_done) = match (reduced, since) {
-        (true, _) | (_, None) => (if open { 1. } else { 0. }, true),
-        (false, Some((since, from))) => faded(open, now.saturating_duration_since(since), from),
-    };
-    if !faded_done {
-        window.request_animation_frame();
+    // Folded away: laid out but not drawn, so what it holds keeps its state and its width, as the web keeps it
+    // mounted, and is out of the tab order and the accessibility tree, as the web's inert content is.
+    let gone = !open && openness <= 0.;
+    let mut inner = el(&STYLES, if bleed { "inner bleed" } else { "inner" })
+        .on(div().id("inner"))
+        // Shut, it is `visibility: hidden`, which GPUI draws as nothing at all: here what it holds isn't drawn
+        // once it has folded away, and it is itself, at the opacity it has, as the web's capture reads it.
+        .finish(|host| host.visible().part("inner").into_any_element());
+    for child in made.then_some(children).into_iter().flatten() {
+        inner = match gone {
+            true => inner.element(Unpainted(child)),
+            false => inner.element(child),
+        };
     }
-    let gone = !open && openness <= 0. && faded_done;
-    let height = kept.read(cx).height;
-    let measure = {
-        let kept = kept.clone();
-        canvas(
-            move |bounds, _, cx| {
-                if kept.read(cx).height != Some(bounds.size.height) {
-                    kept.update(cx, |kept, _| kept.height = Some(bounds.size.height));
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-    };
-    let inner = div()
-        .relative()
-        .flex_none()
-        .when(bleed, |inner| inner.mx(px(-8.)).px(px(8.)))
-        .children(made.then_some(children).into_iter().flatten())
-        .child(measure);
-    let mut outer = div()
-        .id(id)
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .map(|outer| match (open && openness >= 1., height) {
-            // Open and still: as tall as what it holds, so what it holds may grow.
-            (true, _) => outer,
-            (false, Some(height)) => outer.h(height * openness),
-            (false, None) => outer.h(px(0.)),
-        });
-    outer.style().refine(&style);
-    match gone {
-        // Folded away: laid out but not drawn, so what it holds keeps its state and its width, as the web keeps it
-        // mounted, and is out of the tab order and the accessibility tree, as the web's inert content is.
-        true => outer
-            .child(Unpainted(inner.into_any_element()))
-            .into_any_element(),
-        false => outer
-            .child(moved(
-                inner,
-                Transform {
-                    dy: -6. * (1. - openness),
-                    opacity,
-                    ..Transform::NONE
-                },
-            ))
-            .into_any_element(),
+    let mut outer = el(&STYLES, "fold")
+        .id(id.clone())
+        .attr("data-state", if open { "open" } else { "closed" })
+        .on(div().id(id))
+        .refine(&style)
+        .finish(|host| host.part("fold").into_any_element());
+    if 0. < openness && openness < 1. {
+        outer = outer.style("grid-template-rows", format!("{openness}fr"));
     }
+    outer.child(inner).into_any_element()
 }
 
 /// What a fold holds once it has folded away: laid out, so its parts keep their state across frames and it is as wide
@@ -469,6 +385,7 @@ impl RenderOnce for Fold {
             open,
             shown || self.eager,
             self.bleed,
+            false,
             self.children,
             self.style,
             window,
@@ -517,6 +434,7 @@ impl RenderOnce for Unfold {
             self.open,
             true,
             false,
+            true,
             self.children,
             self.style,
             window,
@@ -527,9 +445,10 @@ impl RenderOnce for Unfold {
 
 /// The chevron that says a row opens: it turns half a turn when open, over `--fold`, its disclosure's state unless told.
 ///
-/// Still, it is the icon's own picture, pointing down or up, as the web's rotated layer lands pixel for pixel on the
-/// drawing turned over. While it turns, it is the same drawing as GPUI's SVG, rotated about its middle, as the web's
-/// `transform: rotate()` turns it.
+/// It is `<Icon className={s.caret} />`: its ink is the module's. Its turn (`.caretOpen`'s `transform: rotate()`) is
+/// drawn here, as the engine draws none. Still, it is the icon's own picture, pointing down or up, as the web's
+/// rotated layer lands pixel for pixel on the drawing turned over. While it turns, it is the same drawing as GPUI's
+/// SVG, rotated about its middle.
 #[derive(IntoElement)]
 pub struct Caret {
     id: Option<SharedString>,
@@ -586,79 +505,137 @@ impl RenderOnce for Caret {
             (None, Some(id)) => id.into(),
             (None, None) => "caret".into(),
         };
+        let rest = if open { 1. } else { 0. };
         let turned = match cx.reduce_motion() {
-            true => {
-                if open {
-                    1.
-                } else {
-                    0.
-                }
-            }
+            true => rest,
             false => eased_number_over(
                 (id, "turn"),
-                if open { 1. } else { 0. },
+                rest,
                 tokens::FOLD,
                 tokens::EASE_FOLD,
                 window,
                 cx,
             ),
         };
-        let ink = colour(cx.theme().tokens.t_4);
-        if turned <= 0. || turned >= 1. {
-            let mut caret = Icon::new(if turned >= 1. {
+        el(&STYLES, "caret")
+            .tag("svg")
+            .refine(&self.style)
+            .styling(Chevron {
+                turned,
+                style: StyleRefinement::default(),
+            })
+    }
+}
+
+/// The caret's drawing, `turned` of its half turn, in the style its class gives it.
+#[derive(IntoElement)]
+struct Chevron {
+    turned: f32,
+    style: StyleRefinement,
+}
+
+impl Styled for Chevron {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Chevron {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        if self.turned <= 0. || self.turned >= 1. {
+            let mut caret = Icon::new(if self.turned >= 1. {
                 IconName::ChevronU
             } else {
                 IconName::ChevronD
             })
-            .size(CARET)
-            .text_color(ink);
+            .size(CARET);
             caret.style().refine(&self.style);
-            return caret.into_any_element();
+            return caret.into_element().part("caret").into_any_element();
         }
         let mut caret = svg()
             .flex_none()
             .size(px(CARET))
             .data(drawing(IconName::ChevronD.file(), CARET).as_bytes())
-            .text_color(ink)
-            .with_transformation(Transformation::rotate(radians(PI * turned)));
+            .with_transformation(Transformation::rotate(radians(PI * self.turned)));
         caret.style().refine(&self.style);
-        caret.into_any_element()
+        // Named for the motion capture with how far it is turned, as the web's reads its `rotate`.
+        caret
+            .looping_part(
+                "caret",
+                Looped {
+                    rotate: Some(180. * self.turned),
+                    ..Looped::default()
+                },
+            )
+            .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use althar_tokens as tokens;
 
-    use super::faded;
+    use super::STYLES;
+    use crate::css::{
+        Display, Media, Vars,
+        resolve::{resolve, root},
+        tree::{Node, Tree},
+    };
 
-    #[test]
-    fn content_fades_in_late_and_out_at_once() {
-        // Opening, it waits 60 ms, then fades in over --enter.
-        assert_eq!(faded(true, Duration::from_millis(30), 0.), (0., false));
-        let (partway, _) = faded(true, Duration::from_millis(60) + tokens::ENTER / 2, 0.);
-        assert!(0. < partway && partway < 1.);
-        assert_eq!(
-            faded(true, Duration::from_millis(60) + tokens::ENTER, 0.),
-            (1., true)
-        );
-        // Shutting, it fades out over --exit straight away.
-        let (going, _) = faded(false, tokens::EXIT / 2, 1.);
-        assert!(0. < going && going < 1.);
-        assert_eq!(faded(false, tokens::EXIT, 1.), (0., true));
+    /// The fold's and its inner's styles, shut or open, as the engine resolves the module for them.
+    fn styles(open: bool) -> (std::rc::Rc<crate::css::Css>, std::rc::Rc<crate::css::Css>) {
+        let media = Media::desktop(tokens::Theme::light(), (1280., 800.));
+        let mut tree = Tree::default();
+        let top = tree.add(None, root());
+        let (css, vars) = resolve(&tree, top, None, &Vars::default(), &media, false);
+        tree.settle(top, &css, vars.clone());
+        let mut fold = Node::new("div");
+        fold.class(STYLES.sheet(), "fold");
+        fold.attrs.push((
+            "data-state".into(),
+            if open { "open" } else { "closed" }.into(),
+        ));
+        let fold = tree.add(Some(top), fold);
+        let (outer, vars) = resolve(&tree, fold, None, &vars, &media, false);
+        tree.settle(fold, &outer, vars.clone());
+        let mut inner = Node::new("div");
+        inner.class(STYLES.sheet(), "inner");
+        inner.class(STYLES.sheet(), "bleed");
+        let inner = tree.add(Some(fold), inner);
+        (outer, resolve(&tree, inner, None, &vars, &media, false).0)
     }
 
-    /// Turned back part way, it goes on from where it had got to, and takes only the time left of its way.
+    /// The engine reads everything the module says of a fold: nothing of it is left to write again here.
     #[test]
-    fn a_fade_turned_back_goes_on_from_where_it_was() {
-        assert_eq!(faded(false, Duration::ZERO, 0.4), (0.4, false));
-        let (going, _) = faded(false, tokens::EXIT.mul_f32(0.2), 0.4);
-        assert!(0. < going && going < 0.4);
-        assert_eq!(faded(false, tokens::EXIT.mul_f32(0.4), 0.4), (0., true));
-        // Opening again, it waits its 60 ms first, as a transition's delay isn't shortened.
-        assert_eq!(faded(true, Duration::from_millis(30), 0.4), (0.4, false));
+    fn the_module_is_read_whole() {
+        for open in [false, true] {
+            let (outer, inner) = styles(open);
+            assert_eq!(outer.display, Some(Display::Grid));
+            assert!(outer.unread.is_empty(), "{:?}", outer.unread);
+            assert!(inner.unread.is_empty(), "{:?}", inner.unread);
+        }
+    }
+
+    /// Shut, what it holds is clear, 6 px up and hidden; open, it is whole and where it lies. It fades in over
+    /// `--enter`, 60 ms late, and out over `--exit` at once.
+    #[test]
+    fn its_inner_fades_and_settles() {
+        let (_, shut) = styles(false);
+        assert_eq!(shut.opacity, Some(0.));
+        assert_eq!(shut.extra.visible, Some(false));
+        let (_, open) = styles(true);
+        assert_eq!(open.opacity, Some(1.));
+        assert_eq!(open.extra.visible, Some(true));
+        let fade = |css: &crate::css::Css| {
+            let transitions = css.extra.transitions.as_deref().unwrap_or_default();
+            let fade = transitions
+                .iter()
+                .find(|spec| &*spec.property == "opacity")
+                .expect("its opacity eases");
+            (fade.duration, (fade.delay.as_secs_f32() * 1000.).round())
+        };
+        assert_eq!(fade(&shut), (tokens::EXIT, 0.));
+        assert_eq!(fade(&open), (tokens::ENTER, 60.));
     }
 }
 
@@ -666,16 +643,148 @@ mod tests {
 mod kept {
     use std::time::Duration;
 
-    use gpui_kit::{IntoElement, ParentElement, VisualTestContext, accesskit};
+    use althar_tokens as tokens;
+    use gpui_kit::{
+        InteractiveElement as _, IntoElement, ParentElement, Role, StatefulInteractiveElement as _,
+        Styled as _, VisualTestContext, accesskit, div, px,
+    };
 
-    use super::{Disclosure, DisclosureTrigger, Fold};
-    use crate::primitives::{
-        Button, Field,
-        harness::{after, app, click, nodes, open},
+    use super::{Caret, Disclosure, DisclosureTrigger, Fold, Unfold};
+    use crate::{
+        observe::Observe as _,
+        primitives::{
+            Button, Field,
+            harness::{after, app, click, nodes, open},
+        },
     };
 
     fn node(role: accesskit::Role, cx: &mut VisualTestContext) -> Option<crate::observe::Node> {
         nodes(cx).into_iter().find(|node| node.node.role() == role)
+    }
+
+    /// The part named `name`, as the motion capture reads it.
+    fn part(name: &str, cx: &mut VisualTestContext) -> Option<crate::observe::Part> {
+        cx.update(|window, _| crate::observe::parts(window))
+            .into_iter()
+            .find(|part| part.name == name)
+    }
+
+    /// A link 20 px tall, as a fold's story holds one.
+    fn link() -> impl IntoElement {
+        div()
+            .id("link")
+            .role(Role::Link)
+            .h(px(20.))
+            .w(px(120.))
+            .observe()
+    }
+
+    /// The story's play (`Opening`): shut, its trigger says so and what it holds isn't there; pressed, it says it is
+    /// open, and what it holds is reachable once it has eased in.
+    #[test]
+    fn opening_it_eases_the_content_in() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Disclosure::new("worked")
+                .child(DisclosureTrigger::new(Button::new("toggle", "Worked for")))
+                .child(Fold::new().child(link()))
+                .into_any_element()
+        });
+        let trigger = node(accesskit::Role::Button, cx).expect("its trigger");
+        assert_eq!(trigger.node.is_expanded(), Some(false));
+        assert!(node(accesskit::Role::Link, cx).is_none());
+        click(trigger.bounds.center(), cx);
+        after(Duration::ZERO, cx);
+        assert_eq!(
+            node(accesskit::Role::Button, cx).and_then(|button| button.node.is_expanded()),
+            Some(true)
+        );
+        after(Duration::from_secs(1), cx);
+        after(Duration::from_secs(1), cx);
+        let link = node(accesskit::Role::Link, cx).expect("what it holds");
+        assert!(link.visible);
+        assert_eq!(link.opacity, 1.);
+    }
+
+    /// Its parts are named for the motion capture as the web names them, by their classes: shut, the fold has no
+    /// height and its inner is clear, 6 px up; open, the fold is as tall as what it holds at once, as Radix leaves the
+    /// web's, and its inner settles and fades in.
+    #[test]
+    fn its_parts_are_named_as_its_classes() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Disclosure::new("worked")
+                .child(DisclosureTrigger::new(Button::new("toggle", "Worked for")))
+                .child(Caret::new())
+                .child(Fold::new().child(link()))
+                .into_any_element()
+        });
+        let shut = part("fold", cx).expect("the fold");
+        assert_eq!(shut.bounds.size.height, px(0.));
+        let inner = part("inner", cx).expect("its inner");
+        assert_eq!(inner.opacity, 0.);
+        assert_eq!(inner.bounds.size.height, px(0.));
+        assert_eq!(inner.bounds.origin.y, shut.bounds.origin.y - px(6.));
+        // It bleeds 8 px past the column on each side.
+        assert_eq!(inner.bounds.origin.x, shut.bounds.origin.x - px(8.));
+        assert_eq!(inner.bounds.size.width, shut.bounds.size.width + px(16.));
+        assert!(part("caret", cx).is_some());
+
+        let trigger = node(accesskit::Role::Button, cx).expect("its trigger");
+        click(trigger.bounds.center(), cx);
+        after(Duration::ZERO, cx);
+        let fold = part("fold", cx).expect("the fold");
+        assert_eq!(fold.bounds.size.height, px(20.));
+        let inner = part("inner", cx).expect("its inner");
+        assert_eq!(inner.opacity, 0.);
+        after(tokens::FOLD / 2, cx);
+        let inner = part("inner", cx).expect("its inner");
+        let lifted = fold.bounds.origin.y - inner.bounds.origin.y;
+        assert!(px(0.) < lifted && lifted < px(6.), "{lifted:?}");
+        assert!(0. < inner.opacity, "{}", inner.opacity);
+        assert!(
+            part("caret", cx).is_some_and(|caret| caret.looped.is_some()),
+            "the caret says how far it is turned"
+        );
+        after(Duration::from_secs(1), cx);
+        after(Duration::from_secs(1), cx);
+        let inner = part("inner", cx).expect("its inner");
+        assert_eq!(inner.opacity, 1.);
+        assert_eq!(inner.bounds.origin.y, fold.bounds.origin.y);
+        assert!(part("caret", cx).is_some_and(|caret| caret.looped.is_none()));
+    }
+
+    /// An `Unfold` is a plain element on the web, whose row eases: part way, it is part of its height.
+    #[test]
+    fn an_unfold_eases_its_height() {
+        let mut app = app();
+        let shown = std::rc::Rc::new(std::cell::Cell::new(false));
+        let cx = open(&mut app, {
+            let shown = shown.clone();
+            move |_, _| {
+                div()
+                    .w(px(200.))
+                    .child(Unfold::new("more", shown.get()).child(link()))
+                    .into_any_element()
+            }
+        });
+        assert_eq!(
+            part("fold", cx).map(|fold| fold.bounds.size.height),
+            Some(px(0.))
+        );
+        assert!(node(accesskit::Role::Link, cx).is_none());
+        shown.set(true);
+        after(Duration::ZERO, cx);
+        after(tokens::FOLD / 2, cx);
+        let height = part("fold", cx).expect("the fold").bounds.size.height;
+        assert!(px(0.) < height && height < px(20.), "{height:?}");
+        after(Duration::from_secs(1), cx);
+        after(Duration::from_secs(1), cx);
+        assert_eq!(
+            part("fold", cx).map(|fold| fold.bounds.size.height),
+            Some(px(20.))
+        );
+        assert!(node(accesskit::Role::Link, cx).is_some());
     }
 
     /// Folded away, what it holds is kept, as the web keeps it mounted: a field's text is there when it opens again,

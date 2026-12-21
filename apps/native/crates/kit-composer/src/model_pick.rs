@@ -29,8 +29,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
+    accesskit, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -572,13 +572,11 @@ impl RenderOnce for Chip {
                     .observe()
                     .into_any_element()
             })
-            // `.name`, and `.name > span`'s cut, as what the module sets on the model it holds.
             .child(
-                El::new().class(&STYLES, "name").tag("span").element(
-                    Model::new((self.id, "model"), self.model)
-                        .short(true)
-                        .min_w(px(0.)),
-                ),
+                Model::new((self.id, "model"), self.model)
+                    .short(true)
+                    .class(&STYLES, "name")
+                    .el(),
             )
             .child(
                 el(&STYLES, "tail")
@@ -664,11 +662,7 @@ impl Pin {
             .pointer(pointer)
             .on(host)
             .observed()
-            .child(
-                El::new()
-                    .tag("span")
-                    .element(Model::new((id, "model"), model).min_w(px(0.))),
-            )
+            .child(Model::new((id, "model"), model).el())
             .child(
                 el(&STYLES, "check")
                     .tag("svg")

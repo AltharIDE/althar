@@ -1,0 +1,115 @@
+//! A canvas drawn in the helper (`views.ts`'s view, without its window): its page opened at the version's address,
+//! its every request for `althar-canvas://` answered from the artifact store ([`super::serve::serve_canvas`]) for the
+//! versions opened here alone, and none of its requests reaching Althar's own listeners (the helper refuses them,
+//! [`crate::rules::reaches_althar`]).
+//!
+//! The window's canvas viewer, the cover, pins and the ground's messages (views.ts, boards.ts) come with the
+//! window's own canvas screens. A navigation inside the view goes on within its version, out to the person's
+//! browser for an HTTP page (the helper says it as a popup the window opens), and nowhere else.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use base64::Engine;
+
+use super::address::{canvas_address, canvas_host};
+use super::serve::serve_canvas;
+use super::views::{CanvasTarget, load_address};
+use crate::protocol::{FromHelper, PageId, Purpose, ToHelper};
+use crate::web::{OpenError, Opening, PageEvent, Web};
+
+/// The canvases the app draws.
+#[derive(Clone)]
+pub struct Canvases {
+    web: Web,
+    root: PathBuf,
+    /// The manifest digest each version was opened at, by its canvas's host and number.
+    opened: Arc<Mutex<HashMap<(String, u32), String>>>,
+    /// `tokens.css` as a canvas reads it (`/.althar/tokens.css`).
+    tokens: Arc<String>,
+    listening: Arc<Mutex<Vec<u16>>>,
+}
+
+impl Canvases {
+    /// `root` is the artifact store; `tokens` the stylesheet a canvas reads Althar's tokens from.
+    pub fn new(web: Web, root: PathBuf, tokens: String) -> Self {
+        Self {
+            web,
+            root,
+            opened: Arc::default(),
+            tokens: Arc::new(tokens),
+            listening: Arc::default(),
+        }
+    }
+
+    /// The ports of Althar's own listeners, as the runtime says them.
+    pub fn set_listening(&self, ports: Vec<u16>) {
+        *self
+            .listening
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = ports;
+    }
+
+    /// Opens a version of a canvas; `hear` gets its frames and lines, its requests already answered.
+    pub fn open(
+        &self,
+        target: &CanvasTarget,
+        width: u32,
+        height: u32,
+        scale: f32,
+        hear: impl Fn(PageEvent) + Send + Sync + 'static,
+    ) -> Result<PageId, OpenError> {
+        self.opened
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(
+                (canvas_host(&target.canvas_id).to_owned(), target.version),
+                target.manifest.clone(),
+            );
+        let (web, root, opened, tokens) = (
+            self.web.clone(),
+            self.root.clone(),
+            self.opened.clone(),
+            self.tokens.clone(),
+        );
+        let listening = self
+            .listening
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone();
+        self.web.open(
+            Opening {
+                url: load_address(target),
+                width,
+                height,
+                scale,
+                purpose: Purpose::Canvas,
+                profile: None,
+                listening,
+                // Its navigations stay within its version (the helper steers them, `rules::steer_canvas`).
+                allowed: vec![canvas_address(&target.canvas_id, target.version, "")],
+            },
+            move |event| {
+                if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
+                    let opened = |host: &str, version: u32| {
+                        opened
+                            .lock()
+                            .ok()?
+                            .get(&(host.to_owned(), version))
+                            .cloned()
+                    };
+                    let answer = serve_canvas(&root, &opened, &|| tokens.to_string(), "GET", url);
+                    web.send(ToHelper::Respond {
+                        request: *request,
+                        status: answer.status,
+                        headers: answer.headers.clone(),
+                        body: base64::engine::general_purpose::STANDARD.encode(&answer.body),
+                    });
+                    return;
+                }
+                hear(event);
+            },
+        )
+    }
+}

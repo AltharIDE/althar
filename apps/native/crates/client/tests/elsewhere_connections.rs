@@ -1,0 +1,618 @@
+//! The connections to workspaces elsewhere (Electron's main/workspaces/main.ts and process.ts, with
+//! apps/desktop/tests/main/workspaces/workspaceProcess.test.ts's dialing): one connection for each saved workspace however
+//! many windows follow it, each window told as it connects, didn't open or dropped; made again only as the person asks;
+//! taken only from the attempt current and as who it should be; dialed through the relay only while the account is on;
+//! and closed with the last window on it. The transport is a test's: the workspace's end is played here.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+
+use althar_client::elsewhere::cancel::Cancel;
+use althar_client::elsewhere::connections::{Connections, Options};
+use althar_client::elsewhere::controller::{self, Controller};
+use althar_client::elsewhere::dialing::{RelayedDials, dialed};
+use althar_client::elsewhere::model::{
+    ConnectionState, HostStatus, Reach, RemoteWorkspace, SetupTarget, WindowWorkspace,
+};
+use althar_client::elsewhere::ports::{
+    ApprovalPage, Dial, Keys, Link, OwnerKey, PendingKey, Restore, Signer, Transports,
+};
+use althar_client::elsewhere::store::SavedWorkspaces;
+use althar_client::{Standing, Workspaces};
+use althar_contract::transport::Connection;
+use althar_contract::transport::device::Sign;
+use althar_contract::transport::https::HttpsTarget;
+use althar_contract::transport::pairing::PairingCode;
+use althar_contract::{ApiError, Client, ClientIdentity, ClientRole, Handshake, wire};
+use althar_store::sync::Options as StoreOptions;
+use althar_store::testing::TestRuntime;
+use futures_lite::AsyncRead;
+use futures_lite::future::{BoxedLocal, block_on};
+use serde_json::json;
+
+fn workspace_id() -> String {
+    format!("home_{}", "1".repeat(32))
+}
+
+fn identity() -> ClientIdentity {
+    serde_json::from_value(json!({
+        "workspaceId": workspace_id(),
+        "actorId": format!("act_{}", "3".repeat(32)),
+        "deviceId": format!("dev_{}", "2".repeat(32)),
+        "role": "socket",
+    }))
+    .unwrap()
+}
+
+fn over_ssh() -> RemoteWorkspace {
+    RemoteWorkspace {
+        id: format!("remote_{}", "4".repeat(32)),
+        name: "VPS".into(),
+        workspace_id: workspace_id(),
+        reach: Reach::Ssh {
+            ssh: althar_contract::transport::ssh::SshTarget {
+                target: "fixture".into(),
+                ..Default::default()
+            },
+        },
+    }
+}
+
+fn paired(relays: Option<Vec<String>>) -> RemoteWorkspace {
+    RemoteWorkspace {
+        id: format!("remote_{}", "5".repeat(32)),
+        name: "Paired".into(),
+        workspace_id: workspace_id(),
+        reach: Reach::Https {
+            https: HttpsTarget {
+                origin: "https://my-vps.test:6769".into(),
+                workspace_id: workspace_id(),
+                device_id: format!("dev_{}", "2".repeat(32)),
+                tls_key_pin: "ab".repeat(32),
+                tls_certificate: None,
+                relays,
+            },
+        },
+    }
+}
+
+/// The workspace's end of a connection: it says it's ready, then nothing, until the test ends it.
+#[derive(Clone, Default)]
+struct Pipe(Arc<Mutex<PipeState>>);
+
+#[derive(Default)]
+struct PipeState {
+    ready: VecDeque<u8>,
+    ended: bool,
+    waker: Option<Waker>,
+}
+
+impl Pipe {
+    fn new() -> Pipe {
+        let ready = wire::encode_json(&json!([0])).unwrap();
+        let mut frame = (ready.len() as u32).to_be_bytes().to_vec();
+        frame.extend(ready);
+        Pipe(Arc::new(Mutex::new(PipeState {
+            ready: frame.into(),
+            ended: false,
+            waker: None,
+        })))
+    }
+
+    fn end(&self) {
+        let waker = {
+            let mut state = self.0.lock().unwrap();
+            state.ended = true;
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl AsyncRead for Pipe {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        into: &mut [u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let mut state = self.0.lock().unwrap();
+        if !state.ready.is_empty() {
+            let mut read = 0;
+            while read < into.len()
+                && let Some(byte) = state.ready.pop_front()
+            {
+                into[read] = byte;
+                read += 1;
+            }
+            return Poll::Ready(Ok(read));
+        }
+        if state.ended {
+            return Poll::Ready(Ok(0));
+        }
+        state.waker = Some(context.waker().clone());
+        Poll::Pending
+    }
+}
+
+/// How the test's transport answers a dial.
+enum Answer {
+    Open(ClientIdentity),
+    Refuse(Box<ApiError>),
+    /// Answers only once the gate opens, then as given.
+    Held(Cancel, ClientIdentity),
+}
+
+#[derive(Default)]
+struct FakeTransports {
+    answers: RefCell<VecDeque<Answer>>,
+    dials: RefCell<Vec<Dial>>,
+    pipes: RefCell<Vec<Pipe>>,
+    runtime: RefCell<Option<TestRuntime>>,
+}
+
+impl FakeTransports {
+    fn answer(&self, answer: Answer) {
+        self.answers.borrow_mut().push_back(answer);
+    }
+
+    fn opened(&self) -> usize {
+        self.dials.borrow().len()
+    }
+
+    fn last_pipe(&self) -> Pipe {
+        self.pipes.borrow().last().cloned().unwrap()
+    }
+}
+
+impl Transports for FakeTransports {
+    fn inspect(&self, _target: &SetupTarget) -> BoxedLocal<Result<HostStatus, Box<ApiError>>> {
+        unimplemented!()
+    }
+
+    fn pair(
+        &self,
+        _code: &PairingCode,
+        _public_key: &str,
+        _signer: Signer,
+        _name: &str,
+    ) -> BoxedLocal<Result<HttpsTarget, Box<ApiError>>> {
+        unimplemented!()
+    }
+
+    fn open(&self, dial: Dial) -> BoxedLocal<Result<Link, Box<ApiError>>> {
+        self.dials.borrow_mut().push(dial);
+        let answer = self
+            .answers
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Answer::Open(identity()));
+        let pipe = Pipe::new();
+        self.pipes.borrow_mut().push(pipe.clone());
+        let runtime = self.runtime.borrow().clone().unwrap();
+        Box::pin(async move {
+            let identity = match answer {
+                Answer::Refuse(error) => return Err(error),
+                Answer::Open(identity) => identity,
+                Answer::Held(gate, identity) => {
+                    gate.cancelled().await;
+                    identity
+                }
+            };
+            let (connection, driver, _) =
+                Connection::open(pipe, futures_lite::io::sink(), Handshake::Trusted).await?;
+            let ended = Cancel::new();
+            let ending = ended.clone();
+            runtime.start(async move {
+                driver.await;
+                ending.cancel();
+            });
+            Ok(Link {
+                client: Client::unchecked(connection),
+                identity,
+                ended: Box::pin(async move { ended.cancelled().await }),
+            })
+        })
+    }
+
+    fn approve_permission(
+        &self,
+        _target: &HttpsTarget,
+        _signer: Signer,
+        _action: serde_json::Value,
+    ) -> BoxedLocal<Result<ApprovalPage, Box<ApiError>>> {
+        unimplemented!()
+    }
+
+    fn enroll_approval_key(
+        &self,
+        _target: &HttpsTarget,
+        _signer: Signer,
+    ) -> BoxedLocal<Result<ApprovalPage, Box<ApiError>>> {
+        unimplemented!()
+    }
+}
+
+struct Signs;
+
+impl Sign for Signs {
+    fn sign(&self, _message: &str) -> Result<String, Box<ApiError>> {
+        Ok("signed".into())
+    }
+}
+
+#[derive(Default)]
+struct FakeKeys {
+    owner: RefCell<Option<String>>,
+    /// The ids whose keys are kept, and whether forgetting one fails.
+    kept: Rc<RefCell<Vec<String>>>,
+    refuse_forget: Cell<bool>,
+}
+
+impl Keys for FakeKeys {
+    fn pending(
+        &self,
+        _hash: &str,
+        _expires_at: i64,
+        _used: Vec<String>,
+    ) -> BoxedLocal<Result<PendingKey, String>> {
+        unimplemented!()
+    }
+
+    fn device(&self, _id: &str) -> BoxedLocal<Result<Signer, String>> {
+        Box::pin(async { Ok(Rc::new(Signs) as Signer) })
+    }
+
+    fn forget(&self, id: &str) -> BoxedLocal<Result<Option<Restore>, String>> {
+        if self.refuse_forget.get() {
+            return Box::pin(async { Err("The keyring is locked.".to_owned()) });
+        }
+        let kept = self.kept.clone();
+        let id = id.to_owned();
+        let had = kept.borrow().contains(&id);
+        kept.borrow_mut().retain(|one| *one != id);
+        Box::pin(async move {
+            Ok(had.then(|| {
+                let restore: Restore = Box::new(move || {
+                    kept.borrow_mut().push(id);
+                    Box::pin(async { Ok(()) })
+                });
+                restore
+            }))
+        })
+    }
+
+    fn owner(&self, _workspace_id: &str) -> BoxedLocal<Option<OwnerKey>> {
+        let owner = self.owner.borrow().clone();
+        Box::pin(async move {
+            owner.map(|device_id| OwnerKey {
+                device_id,
+                signer: Rc::new(Signs),
+            })
+        })
+    }
+}
+
+struct At {
+    runtime: TestRuntime,
+    transports: Rc<FakeTransports>,
+    keys: Rc<FakeKeys>,
+    relayed: Rc<Cell<bool>>,
+    controller: Rc<Controller>,
+    workspaces: Rc<Workspaces>,
+    connections: Rc<Connections>,
+    _profile: tempfile::TempDir,
+}
+
+fn fixture() -> At {
+    let runtime = TestRuntime::new();
+    let profile = tempfile::tempdir().unwrap();
+    let controller = Controller::new(controller::Options::new(
+        SavedWorkspaces::new(profile.path()),
+        Rc::new(|_, _| unimplemented!()),
+        Rc::new(|_| {}),
+    ));
+    let transports = Rc::new(FakeTransports::default());
+    *transports.runtime.borrow_mut() = Some(runtime.clone());
+    let keys = Rc::new(FakeKeys::default());
+    let relayed = Rc::new(Cell::new(true));
+    let workspaces = Workspaces::new();
+    let reading = relayed.clone();
+    let connections = Connections::new(Options {
+        controller: controller.clone(),
+        workspaces: workspaces.clone(),
+        transports: transports.clone(),
+        keys: keys.clone(),
+        relayed: Rc::new(move || reading.get()),
+        runtime: runtime.runtime(),
+        store: Rc::new(StoreOptions::default),
+    });
+    At {
+        runtime,
+        transports,
+        keys,
+        relayed,
+        controller,
+        workspaces,
+        connections,
+        _profile: profile,
+    }
+}
+
+impl At {
+    fn standing(&self, workspace: &RemoteWorkspace) -> Option<Standing> {
+        self.workspaces.standing(&workspace.id)
+    }
+
+    fn connection(&self, owner: u64) -> ConnectionState {
+        self.controller.state(owner).connection
+    }
+}
+
+#[test]
+fn connects_a_workspace_once_however_many_windows_follow_it_and_tells_each() {
+    let at = fixture();
+    at.connections.follow(1, WindowWorkspace::Local).unwrap();
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    // While it connects, it says so.
+    assert_eq!(
+        at.standing(&over_ssh()),
+        Some(Standing::Opening { stage: None })
+    );
+    assert_eq!(at.connection(2), ConnectionState::Connecting);
+    at.runtime.run();
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
+    assert_eq!(at.connection(2), ConnectionState::Connected);
+    assert_eq!(at.controller.state(2).identity, Some(identity()));
+    assert!(
+        at.workspaces.opened(&over_ssh().id),
+        "its store opens on its first connection"
+    );
+    at.connections
+        .follow(3, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    assert_eq!(at.connection(3), ConnectionState::Connected);
+    assert_eq!(at.transports.opened(), 1);
+    assert_eq!(at.connection(1), ConnectionState::Local);
+    // Over SSH, as its socket where the workspace took no key of this window's.
+    assert!(
+        matches!(&at.transports.dials.borrow()[0], Dial::Ssh { owner: None, workspace_id: dialed_id, .. } if *dialed_id == workspace_id())
+    );
+}
+
+#[test]
+fn says_why_a_workspace_didnt_open_and_connects_again_as_the_person_asks() {
+    let at = fixture();
+    at.transports.answer(Answer::Refuse(ApiError::new(
+        "HostUnavailable",
+        "The SSH host did not answer.",
+    )));
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    let Some(Standing::Failed { reason }) = at.standing(&over_ssh()) else {
+        panic!("it didn't open: {:?}", at.standing(&over_ssh()));
+    };
+    assert!(!reason.is_empty());
+    assert_eq!(at.connection(2), ConnectionState::Disconnected);
+    assert_eq!(at.controller.state(2).problem, Some(reason));
+    // Not made again by itself.
+    at.runtime.adjust(60_000);
+    assert_eq!(at.transports.opened(), 1);
+    at.connections.reconnect(&over_ssh().id);
+    assert_eq!(at.connection(2), ConnectionState::Connecting);
+    at.runtime.run();
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
+    assert_eq!(at.connection(2), ConnectionState::Connected);
+}
+
+#[test]
+fn keeps_its_screens_saying_it_is_disconnected_when_a_connection_drops_and_reconnects_as_the_person_asks()
+ {
+    let at = fixture();
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    at.transports.last_pipe().end();
+    at.runtime.run();
+    let Some(Standing::Disconnected { reason }) = at.standing(&over_ssh()) else {
+        panic!("it dropped: {:?}", at.standing(&over_ssh()));
+    };
+    assert_eq!(
+        reason,
+        "The workspace connection closed. Check the host and reconnect."
+    );
+    assert_eq!(at.connection(2), ConnectionState::Disconnected);
+    assert!(!at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+    at.runtime.adjust(60_000);
+    assert_eq!(
+        at.transports.opened(),
+        1,
+        "a workspace elsewhere isn't made again by itself"
+    );
+    at.connections.reconnect(&over_ssh().id);
+    // Its store showed what it held all along: it says it's reconnecting, over its screens.
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Reconnecting));
+    at.runtime.run();
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
+    assert!(at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+}
+
+#[test]
+fn drops_a_connection_whose_workspace_says_it_took_it_for_another() {
+    let at = fixture();
+    let other = ClientIdentity {
+        workspace_id: format!("home_{}", "8".repeat(32)),
+        ..identity()
+    };
+    at.transports.answer(Answer::Open(other));
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    assert_eq!(
+        at.standing(&over_ssh()),
+        Some(Standing::Failed {
+            reason: "The workspace returned an unexpected identity or authority.".into()
+        })
+    );
+    assert!(!at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+}
+
+#[test]
+fn takes_only_the_attempt_current_and_lets_one_overtaken_go() {
+    let at = fixture();
+    let gate = Cancel::new();
+    at.transports.answer(Answer::Held(gate.clone(), identity()));
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    assert_eq!(at.connection(2), ConnectionState::Connecting);
+    at.connections.reconnect(&over_ssh().id);
+    at.runtime.run();
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
+    let held = at.workspaces.connected(&over_ssh().id).unwrap();
+    gate.cancel();
+    at.runtime.run();
+    assert_eq!(at.transports.opened(), 2);
+    assert_eq!(at.standing(&over_ssh()), Some(Standing::Connected));
+    // The late one ending says nothing of the connection held.
+    at.transports.pipes.borrow()[0].end();
+    at.runtime.run();
+    assert!(held.is_open());
+    assert_eq!(at.connection(2), ConnectionState::Connected);
+}
+
+#[test]
+fn closes_its_connection_with_the_last_window_that_follows_it() {
+    let at = fixture();
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.connections
+        .follow(3, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    at.connections.closed(2);
+    assert!(at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+    at.connections.closed(3);
+    assert!(!at.workspaces.connected(&over_ssh().id).unwrap().is_open());
+    // Followed again, it connects again.
+    at.connections
+        .follow(4, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    assert_eq!(at.connection(4), ConnectionState::Connected);
+    assert_eq!(at.transports.opened(), 2);
+}
+
+#[test]
+fn signs_in_over_ssh_as_the_person_where_the_workspace_took_this_windows_key() {
+    let at = fixture();
+    let device = format!("dev_{}", "7".repeat(32));
+    *at.keys.owner.borrow_mut() = Some(device.clone());
+    let person = ClientIdentity {
+        device_id: device.clone(),
+        role: ClientRole::PairedDevice,
+        ..identity()
+    };
+    at.transports.answer(Answer::Open(person.clone()));
+    at.connections
+        .follow(2, WindowWorkspace::of(over_ssh()))
+        .unwrap();
+    at.runtime.run();
+    assert!(
+        matches!(&at.transports.dials.borrow()[0], Dial::Ssh { owner: Some(owner), .. } if owner.device_id == device)
+    );
+    assert_eq!(at.controller.state(2).identity, Some(person));
+}
+
+#[test]
+fn dials_a_paired_workspace_through_the_relay_only_while_the_account_is_on_and_again_without_it_as_it_goes_off()
+ {
+    let at = fixture();
+    let relays = vec!["h-1.eu.relay.althar.ai".to_owned()];
+    at.connections
+        .follow(2, WindowWorkspace::of(paired(Some(relays.clone()))))
+        .unwrap();
+    at.runtime.run();
+    let relays_of = |dial: &Dial| match dial {
+        Dial::Https { target, .. } => target.relays.clone(),
+        _ => panic!("dialed over HTTPS"),
+    };
+    assert_eq!(relays_of(&at.transports.dials.borrow()[0]), Some(relays));
+    at.relayed.set(false);
+    at.connections.relays_off();
+    at.runtime.run();
+    assert_eq!(at.transports.opened(), 2);
+    assert_eq!(relays_of(&at.transports.dials.borrow()[1]), None);
+    // Dialed at its own address now, it isn't dialed again as the account goes off again.
+    at.connections.relays_off();
+    assert_eq!(at.transports.opened(), 2);
+}
+
+#[test]
+fn dials_a_workspace_through_althars_relay_only_while_accounts_are_on_keeping_its_relay_names_either_way()
+ {
+    let relayed = paired(Some(vec!["h-1.eu.relay.althar.ai".into()]));
+    // Off, as a release has it: its own address alone, as before the relay.
+    assert_eq!(dialed(&relayed, false), paired(None));
+    assert_eq!(
+        relayed.https().unwrap().relays.as_deref(),
+        Some(&["h-1.eu.relay.althar.ai".to_owned()][..])
+    );
+    // On, its names go with it; a workspace with none, or over SSH, is as it is.
+    assert_eq!(dialed(&relayed, true), relayed);
+    assert_eq!(dialed(&over_ssh(), false), over_ssh());
+}
+
+#[test]
+fn names_the_windows_whose_workspace_was_dialed_through_the_relay_too_once_for_dialing_them_again_as_accounts_go_off()
+ {
+    let relayed = paired(Some(vec!["h-1.eu.relay.althar.ai".into()]));
+    let dials = RelayedDials::default();
+    dials.dialed("1", &relayed);
+    dials.dialed("2", &paired(None));
+    dials.dialed("3", &over_ssh());
+    dials.dialed("4", &relayed);
+    // Workspace 4 is dialed again, now at its own address alone: it's no longer one of them.
+    dials.dialed("4", &dialed(&relayed, false));
+    assert_eq!(dials.take(), vec!["1".to_owned()]);
+    assert!(dials.take().is_empty());
+}
+
+#[test]
+fn forgets_a_paired_workspaces_key_with_it_and_puts_both_back_on_undo() {
+    let at = fixture();
+    let workspace = paired(None);
+    let store = althar_client::elsewhere::store::SavedWorkspaces::new(at._profile.path());
+    store.save(&workspace).unwrap();
+    at.keys.kept.borrow_mut().push(workspace.id.clone());
+    at.connections.follow(1, WindowWorkspace::Local).unwrap();
+    let id = json!(workspace.id);
+    block_on(at.connections.forget(1, &id)).unwrap();
+    assert!(at.controller.list().unwrap().is_empty());
+    assert!(at.keys.kept.borrow().is_empty(), "its key went with it");
+    block_on(at.connections.restore(1, &id)).unwrap();
+    assert_eq!(at.controller.list().unwrap(), vec![workspace.clone()]);
+    assert_eq!(
+        *at.keys.kept.borrow(),
+        vec![workspace.id.clone()],
+        "its key came back first"
+    );
+    // Where its key can't be forgotten, the workspace stays.
+    at.keys.refuse_forget.set(true);
+    assert!(block_on(at.connections.forget(1, &id)).is_err());
+    assert_eq!(at.controller.list().unwrap(), vec![workspace]);
+}

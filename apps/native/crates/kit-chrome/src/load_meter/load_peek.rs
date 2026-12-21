@@ -10,29 +10,26 @@
 
 use std::rc::Rc;
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px, relative,
+    App, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+    px,
 };
 use serde::Deserialize;
 
 use althar_kit::{
-    ActiveTheme,
-    control::{FOCUS_OFFSET, eased, focus_ring},
-    fonts::Family,
+    css::{El, el},
     forced::{self, Kind},
     foundations::{BrandMark, Icon, IconName, device::device},
     observe::Observe,
     primitives::{Heading, HeadingLevel, Pressable, Switch},
-    text::{Case, Line, Tracking, Type, Typed},
-    theme::colour,
+    text::Case,
 };
 
 use super::{
+    PEEK,
     load::{LoadAgents, LoadGlance, LoadRow, LoadWorker, WorkerState, percent},
-    peek_rows::{LoadReadings, TITLE_WEIGHT, tabular},
+    peek_rows::LoadReadings,
 };
 
 /// A handler given a row's id: a piece of work, or a worker.
@@ -69,9 +66,6 @@ pub struct LoadPeekProps {
     #[serde(default)]
     pub heading_level: Option<u8>,
 }
-
-/// `.eyebrow`: `font: 500 10.5px/1 var(--font-label)`, spaced and in capitals, quiet.
-const EYEBROW: Type = Type::new(500., 10.5, Line::Times(1.), Family::Mono);
 
 /// How hard this computer works, at length: `LoadPeek::new("peek", load)`.
 #[derive(IntoElement)]
@@ -259,228 +253,130 @@ fn worker_name(worker: &LoadWorker) -> SharedString {
     parts.join(" ").into()
 }
 
-/// `.share`'s look: a row, `13px 1fr auto` with 8px between, 6px in, rounded.
-fn shared<E: ParentElement + Styled>(part: E, content: Vec<AnyElement>) -> E {
-    let mut part = part;
-    part = part
-        .relative()
-        .flex()
-        .items_start()
-        .gap(px(8.))
-        .w_full()
-        .p(px(6.))
-        .rounded(px(6.))
-        .text_left();
-    part.extend(content);
-    part
+/// A heading's tag, as its level says.
+fn tag_of(level: HeadingLevel) -> &'static str {
+    match level {
+        HeadingLevel::H1 => "h1",
+        HeadingLevel::H2 => "h2",
+        HeadingLevel::H3 => "h3",
+        HeadingLevel::H4 => "h4",
+        HeadingLevel::H5 => "h5",
+        HeadingLevel::H6 => "h6",
+    }
 }
 
-/// A row: a button where it is a way in, its background eased under the pointer (`.way`), else words alone.
+/// `.share`: a row, a button (`.way`, its background eased under the pointer) where it is a way in, else words alone.
 fn share(
     id: ElementId,
     name: SharedString,
     on: Option<crate::OnPress>,
-    content: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,
-) -> AnyElement {
+) -> El {
     let Some(on) = on else {
-        return shared(div(), content).into_any_element();
+        return el(&PEEK, "share");
     };
-    let theme = cx.theme().tokens;
-    let forced = forced::take(Kind::new("button"));
     let (root, pointer) = Pressable {
         on_click: Some(Rc::new(move |_, window, cx| on(window, cx))),
-        ..Pressable::new(id.clone(), name, forced)
+        ..Pressable::new(id.clone(), name, forced::take(Kind::new("button")))
     }
     .build(window, cx);
-    let none = colour(tokens::Rgba::TRANSPARENT);
-    let background = eased(
-        (id, "background"),
-        if pointer.hovered {
-            colour(theme.hover_paper)
-        } else {
-            none
-        },
-        window,
-        cx,
-    );
-    shared(root, content)
-        .bg(background)
-        .when(pointer.focus_visible, |button| {
-            button.child(focus_ring(6., FOCUS_OFFSET, cx))
-        })
-        .observe()
-        .into_any_element()
+    el(&PEEK, "share way")
+        .tag("button")
+        .id(id)
+        .pointer(pointer)
+        .on(root)
+        .finish(|host| host.observe().into_any_element())
 }
 
-/// `.mark`: a row's mark, 13px, 2px down to sit on its title's line, quiet.
-fn mark_slot(mark: Option<AnyElement>) -> AnyElement {
+/// A title cut with an ellipsis where it is longer than its room (`.title`'s `text-overflow`): drawn by GPUI, which ends
+/// the cut text where Chromium's box for it ends, as the engine's own cut doesn't for this box.
+fn cut(text: String) -> impl IntoElement {
     div()
-        .flex_none()
-        .w(px(13.))
-        .when_some(mark, |slot, mark| slot.child(mark))
-        .into_any_element()
+        .min_w(px(0.))
+        .overflow_hidden()
+        .text_ellipsis()
+        .whitespace_nowrap()
+        .child(text)
 }
 
 /// A piece of Althar's work: its mark, its title and where it runs, and its CPU over the memory it holds.
-fn row_content(row: &LoadRow, cx: &App) -> Vec<AnyElement> {
+fn row_content(row: &LoadRow) -> Vec<El> {
     let t = &althar_words::words().kit.chrome.load_peek;
-    let theme = cx.theme().tokens;
-    let mark = row.mark.map(|brand| {
-        BrandMark::new(brand)
-            .size(13.)
-            .mt(px(2.))
-            .text_color(colour(theme.t_3))
-            .into_any_element()
-    });
-    let cut = |part: gpui_kit::Div| part.overflow_hidden().text_ellipsis().whitespace_nowrap();
-    vec![
-        mark_slot(mark),
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
-            .min_w(px(0.))
+    let mut content = Vec::new();
+    if let Some(brand) = row.mark {
+        content.push(
+            el(&PEEK, "mark")
+                .tag("svg")
+                .styling(BrandMark::new(brand).size(13.)),
+        );
+    }
+    content.push(
+        el(&PEEK, "words")
+            .tag("span")
             .child(
-                cut(div()
-                    .text_size(px(12.5))
-                    .font_weight(TITLE_WEIGHT)
-                    .text_color(colour(theme.t_1)))
-                .child(row.title.clone()),
+                el(&PEEK, "title")
+                    .tag("span")
+                    .element(cut(row.title.clone())),
             )
-            .child(cut(div().text_size(px(11.)).text_color(colour(theme.t_3))).child(meta_of(row)))
-            .into_any_element(),
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .items_end()
-            .gap(px(1.))
+            .child(el(&PEEK, "meta").tag("span").text(meta_of(row))),
+    );
+    content.push(
+        el(&PEEK, "figures")
+            .tag("span")
             .child(
-                tabular(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(colour(theme.t_1))
-                        .whitespace_nowrap(),
-                )
-                .child(t.percent(f64::from(percent(row.cpu)))),
+                el(&PEEK, "figure")
+                    .tag("span")
+                    .text(t.percent(f64::from(percent(row.cpu)))),
             )
-            .child(
-                tabular(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(colour(theme.t_3))
-                        .whitespace_nowrap(),
-                )
-                .child(row.memory.clone()),
-            )
-            .into_any_element(),
-    ]
+            .child(el(&PEEK, "held").tag("span").text(row.memory.clone())),
+    );
+    content
 }
 
 /// A small meter, its share filled: a worker's CPU or memory, its number in its name.
-fn meter(id: ElementId, name: String, short: &'static str, share: f32, cx: &App) -> AnyElement {
-    let theme = cx.theme().tokens;
-    let fill = if share >= 0.9 {
-        theme.danger
-    } else {
-        theme.t_3
-    };
-    div()
-        .id(id)
-        .role(Role::Image)
-        .aria_label(SharedString::from(name.clone()))
-        .aria_description(SharedString::from(name))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(10.))
-                .text_color(colour(theme.t_3))
-                .child(short),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .w(px(28.))
-                .h(px(4.))
-                .rounded(px(99.))
-                .bg(colour(theme.chip))
-                .overflow_hidden()
-                .child(
-                    div()
-                        .flex_none()
-                        .h_full()
-                        .w(relative(share.clamp(0., 1.)))
-                        .rounded(px(99.))
-                        .bg(colour(fill)),
-                ),
-        )
-        .observe()
-        .into_any_element()
+fn meter(id: ElementId, name: String, short: &'static str, share: f32) -> El {
+    let fill = el(&PEEK, "meterFill")
+        .tag("i")
+        .style("width", format!("{:.4}%", share.clamp(0., 1.) * 100.))
+        .when(share >= 0.9, |fill| fill.class(&PEEK, "meterHigh"));
+    el(&PEEK, "meter")
+        .tag("span")
+        .attr("title", name.clone())
+        .on(div()
+            .id(id)
+            .role(Role::Image)
+            .aria_label(SharedString::from(name.clone()))
+            .aria_description(SharedString::from(name)))
+        .observed()
+        .child(el(&PEEK, "meterName").tag("span").text(short))
+        .child(el(&PEEK, "meterTrack").tag("span").child(fill))
 }
 
 /// A worker, on one line: its name, its CPU and memory where it reports them, and where it stands. Never one task
 /// under it: it runs as many as its number.
-fn worker_content(id: &ElementId, worker: &LoadWorker, cx: &App) -> Vec<AnyElement> {
+fn worker_content(id: &ElementId, worker: &LoadWorker) -> Vec<El> {
     let t = &althar_words::words().kit.chrome.load_peek;
-    let theme = cx.theme().tokens;
     let off = worker.state == WorkerState::Offline;
     let troubled = matches!(worker.state, WorkerState::Full | WorkerState::Unready);
-    let standing_ink = if off {
-        theme.t_3
-    } else if troubled {
-        theme.danger
-    } else {
-        theme.t_2
-    };
     vec![
-        div()
-            .flex_none()
-            .self_center()
-            .w(px(13.))
-            .child(
-                Icon::new(IconName::Worker)
-                    .size(13.)
-                    .text_color(colour(theme.t_3)),
-            )
-            .into_any_element(),
-        div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .min_w(px(0.))
-            .child(
-                div()
-                    .flex_initial()
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .text_size(px(12.5))
-                    .font_weight(TITLE_WEIGHT)
-                    .text_color(colour(if off { theme.t_3 } else { theme.t_1 }))
-                    .child(worker.name.clone()),
-            )
-            .into_any_element(),
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(10.))
+        el(&PEEK, "mark markLine")
+            .tag("svg")
+            .styling(Icon::new(IconName::Worker).size(13.)),
+        el(&PEEK, "words line").tag("span").child(
+            el(&PEEK, "title")
+                .tag("span")
+                .when(off, |title| title.class(&PEEK, "away"))
+                .element(cut(worker.name.clone())),
+        ),
+        el(&PEEK, "usage")
+            .tag("span")
             .when_some(worker.cpu.filter(|_| !off), |usage, cpu| {
                 usage.child(meter(
                     (id.clone(), "cpu").into(),
                     t.worker_cpu(f64::from(percent(cpu))),
                     t.worker_cpu_short,
                     cpu,
-                    cx,
                 ))
             })
             .when_some(worker.memory.filter(|_| !off), |usage, memory| {
@@ -489,89 +385,68 @@ fn worker_content(id: &ElementId, worker: &LoadWorker, cx: &App) -> Vec<AnyEleme
                     t.worker_memory(f64::from(percent(memory))),
                     t.worker_memory_short,
                     memory,
-                    cx,
                 ))
             })
             .child(
-                tabular(
-                    div()
-                        .min_w(px(34.))
-                        .mt(px(1.))
-                        .text_right()
-                        .text_size(px(12.))
-                        .whitespace_nowrap()
-                        .text_color(colour(standing_ink)),
-                )
-                .child(standing_of(worker)),
-            )
-            .into_any_element(),
+                el(&PEEK, "figure standing")
+                    .tag("span")
+                    .when(off, |standing| standing.class(&PEEK, "away"))
+                    .when(troubled, |standing| standing.class(&PEEK, "troubled"))
+                    .attr("title", worker.why.clone().unwrap_or_default())
+                    .text(standing_of(worker)),
+            ),
     ]
 }
 
-/// `.rows`: a section of rows reaching the peek's edges, under its eyebrow heading.
+/// `section.rows`: rows reaching the peek's edges, under its eyebrow heading.
 fn section(
     id: ElementId,
     level: HeadingLevel,
     heading: &str,
     end: Option<&str>,
-    body: Vec<AnyElement>,
-    cx: &App,
-) -> AnyElement {
-    let theme = cx.theme().tokens;
-    let eyebrow = |part: gpui_kit::Div| {
-        part.type_style(EYEBROW)
-            .tracking(Tracking::Em(0.06))
-            .text_color(colour(theme.t_3))
-    };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .mx(px(-6.))
+    body: Vec<El>,
+) -> El {
+    el(&PEEK, "rows")
+        .tag("section")
         .child(
-            eyebrow(div())
-                .flex()
-                .items_baseline()
-                .justify_between()
-                .px(px(6.))
+            el(&PEEK, "rowsHead")
+                .tag("span")
                 .child(
-                    Heading::new((id.clone(), "heading"), level, Case::Upper.of(heading))
-                        .m_0()
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight(500.)),
+                    el(&PEEK, "eyebrow")
+                        .tag(tag_of(level))
+                        .styling(Heading::new(
+                            (id, "heading"),
+                            level,
+                            Case::Upper.of(heading),
+                        )),
                 )
                 .when_some(end, |head, end| {
-                    head.child(div().child(Case::Upper.of(end)))
+                    head.child(el(&PEEK, "eyebrow").tag("span").text(Case::Upper.of(end)))
                 }),
         )
         .children(body)
-        .into_any_element()
 }
 
 /// `ul.list`: rows a pixel apart, each a list item.
-fn list(id: ElementId, items: Vec<AnyElement>) -> AnyElement {
-    div()
-        .id(id.clone())
-        .role(Role::List)
-        .flex()
-        .flex_col()
-        .gap(px(1.))
+fn list(id: ElementId, items: Vec<El>) -> El {
+    el(&PEEK, "list")
+        .tag("ul")
+        .on(div().id(id.clone()).role(Role::List))
+        .observed()
         .children(items.into_iter().enumerate().map(|(i, item)| {
-            div()
-                .id((id.clone(), SharedString::from(i.to_string())))
-                .role(Role::ListItem)
+            El::new()
+                .tag("li")
+                .on(div()
+                    .id((id.clone(), SharedString::from(i.to_string())))
+                    .role(Role::ListItem))
+                .observed()
                 .child(item)
-                .observe()
-                .into_any_element()
         }))
-        .observe()
-        .into_any_element()
 }
 
 impl RenderOnce for LoadPeek {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &althar_words::words().kit.chrome.load_peek;
-        let theme = cx.theme().tokens;
         let id = self.id;
         let props = self.props;
         let level = level(props.heading_level.unwrap_or(2));
@@ -585,13 +460,13 @@ impl RenderOnce for LoadPeek {
                 .map(|worker| {
                     let row_id: ElementId =
                         (id.clone(), SharedString::from(worker.id.clone())).into();
-                    let content = worker_content(&row_id, worker, cx);
                     let on = self.on_worker.clone().map(|on| {
                         let worker = worker.id.clone();
                         Rc::new(move |window: &mut Window, cx: &mut App| on(&worker, window, cx))
                             as Rc<dyn Fn(&mut Window, &mut App)>
                     });
-                    share(row_id, worker_name(worker), on, content, window, cx)
+                    share(row_id.clone(), worker_name(worker), on, window, cx)
+                        .children(worker_content(&row_id, worker))
                 })
                 .collect();
             section(
@@ -600,19 +475,12 @@ impl RenderOnce for LoadPeek {
                 t.workers,
                 None,
                 vec![list((id.clone(), "worker-list").into(), rows)],
-                cx,
             )
         });
 
         let rows_section = load.rows.as_ref().map(|rows| {
             let body = if rows.is_empty() {
-                div()
-                    .px(px(6.))
-                    .py(px(4.))
-                    .text_size(px(12.))
-                    .text_color(colour(theme.t_3))
-                    .child(t.nothing_runs)
-                    .into_any_element()
+                el(&PEEK, "none").tag("p").text(t.nothing_runs)
             } else {
                 let items = rows
                     .iter()
@@ -630,24 +498,18 @@ impl RenderOnce for LoadPeek {
                                 })
                                     as Rc<dyn Fn(&mut Window, &mut App)>
                             });
-                        share(row_id, row_name(row), on, row_content(row, cx), window, cx)
+                        share(row_id, row_name(row), on, window, cx).children(row_content(row))
                     })
                     .collect();
                 list((id.clone(), "rows-list").into(), items)
             };
-            let other = div()
-                .flex()
-                .justify_between()
-                .px(px(6.))
-                .pt(px(6.))
-                .border_t_1()
-                .border_color(colour(theme.line))
-                .text_size(px(12.))
-                .text_color(colour(theme.t_3))
-                .child(t.other_apps)
+            let other = el(&PEEK, "other")
+                .tag("span")
+                .child(El::new().tag("span").text(t.other_apps))
                 .child(
-                    tabular(div().whitespace_nowrap())
-                        .child(t.percent(f64::from(percent(load.cpu - load.work.unwrap_or(0.))))),
+                    el(&PEEK, "figure")
+                        .tag("span")
+                        .text(t.percent(f64::from(percent(load.cpu - load.work.unwrap_or(0.))))),
                 );
             let heading = if workers.is_empty() {
                 t.running.to_string()
@@ -659,41 +521,19 @@ impl RenderOnce for LoadPeek {
                 level.below(),
                 &heading,
                 Some(t.cpu),
-                vec![body, other.into_any_element()],
-                cx,
+                vec![body, other],
             )
         });
 
         let foot = self.on_hide.map(|on_hide| {
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .mt(px(-4.))
-                .pt(px(10.))
-                .pb(px(8.))
-                .border_t_1()
-                .border_color(colour(theme.line))
+            el(&PEEK, "foot")
                 .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(colour(theme.t_1))
-                                .child(t.show),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(colour(theme.t_3))
-                                .child(t.show_note),
-                        ),
+                    el(&PEEK, "footWords")
+                        .tag("span")
+                        .child(el(&PEEK, "footTitle").tag("span").text(t.show))
+                        .child(el(&PEEK, "footNote").tag("span").text(t.show_note)),
                 )
-                .child(
+                .element(
                     Switch::new((id.clone(), "show"), true)
                         .label(t.show)
                         .described_by(t.show_note)
@@ -705,37 +545,22 @@ impl RenderOnce for LoadPeek {
                 )
         });
 
-        let mut peek = div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .pt(px(12.))
-            .px(px(12.))
-            .pb(px(4.))
+        el(&PEEK, "peek")
+            .refine(&self.style)
             .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .justify_between()
-                    .gap(px(12.))
-                    .mb(px(-4.))
-                    .child(
-                        Heading::new((id.clone(), "heading"), level, machine)
-                            .m_0()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight(600.))
-                            .text_color(colour(theme.t_1)),
-                    ),
+                el(&PEEK, "head").tag("span").child(
+                    el(&PEEK, "heading")
+                        .tag(tag_of(level))
+                        .styling(Heading::new((id.clone(), "heading"), level, machine)),
+                ),
             )
-            .child(
+            .element(
                 LoadReadings::new((id.clone(), "readings"), load.clone())
                     .agents(props.agents)
                     .slots(props.slots),
             )
             .children(workers_section)
             .children(rows_section)
-            .children(foot);
-        peek.style().refine(&self.style);
-        peek
+            .children(foot)
     }
 }
