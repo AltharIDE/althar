@@ -554,4 +554,40 @@ mod tests {
     fn a_column_of_data_shares_by_its_width_and_room() {
         assert_eq!(shares(&[1., 2.]), "minmax(0, 4fr) minmax(0, 5fr)");
     }
+
+    /// Columns of data keep a cell for each, and a value longer than its column's width in characters says itself
+    /// whole in its title; one that fits has none.
+    #[test]
+    fn a_value_cut_short_says_itself_whole() {
+        use gpui_kit::IntoElement as _;
+
+        use crate::harness::{app, open};
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Table::new(
+                "refunds",
+                vec!["id".into(), "reason".into()],
+                vec![
+                    vec!["re_1".into()],
+                    vec!["re_2".into(), "Duplicate charge, refunded in full".into()],
+                ],
+            )
+            .props(TableProps {
+                row_headers: false,
+                widths: Some(vec![4., 12.]),
+                ..TableProps::default()
+            })
+            .into_any_element()
+        });
+        let titles: Vec<String> = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .filter(|element| matches!(&*element.tag, "td" | "th"))
+            .flat_map(|element| element.attrs)
+            .filter(|(name, _)| &**name == "title")
+            .map(|(_, value)| value.to_string())
+            .collect();
+        assert_eq!(titles, ["Duplicate charge, refunded in full"]);
+    }
 }
