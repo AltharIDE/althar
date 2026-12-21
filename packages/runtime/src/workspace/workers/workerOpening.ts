@@ -82,6 +82,8 @@ export const workerOpeningOf = (input: {
       ...(setup === undefined ? {} : { setup }),
       ...(teardown === undefined ? {} : { teardown }),
       ...(grouped ? { repositories } : {}),
+      /** Said as the folder opens there with its setup: each setup's item in the thread, under way, for the card to read. */
+      begins: Effect.forEach(plans, ({ plan }) => plan?.begin ?? Effect.void, { discard: true }),
       /** Keeps each setup's outcome, as opening the folder found it. */
       record: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup'>) =>
         Effect.forEach(
@@ -90,6 +92,8 @@ export const workerOpeningOf = (input: {
             plan === undefined ? Effect.void : plan.record(grouped ? opened.repositorySetup?.[folderId] : opened.setup),
           { discard: true },
         ),
+      /** The folder didn't open after all: each setup said under way says it stopped, kept nowhere, to run again. */
+      unfinished: Effect.forEach(plans, ({ plan }) => plan?.unfinished ?? Effect.void, { discard: true }),
     }
   })
 

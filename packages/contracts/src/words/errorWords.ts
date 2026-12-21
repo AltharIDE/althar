@@ -219,6 +219,16 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return workspace.pairingRefused[code.why]
     case 'ApprovalRefused':
       return workspace.approvalRefused[code.why]
+    case 'ApprovalRequired':
+      return workspace.approvalRequired
+    case 'ApprovalExpired':
+      return workspace.approvalExpired
+    case 'ApprovalStale':
+      return workspace.approvalStale
+    case 'ApprovalNotEnrolled':
+      return workspace.approvalNotEnrolled
+    case 'ApproverRefused':
+      return workspace.approverRefused[code.why]
     case 'OpenElsewhere':
       return code.agent === 'unknown' ? undefined : said.openElsewhere(elsewhere[code.agent])
     case 'PhonesRefused':
