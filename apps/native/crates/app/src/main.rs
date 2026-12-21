@@ -285,18 +285,35 @@ struct Shell {
     _hotkey: RefCell<Option<hotkey::Held>>,
 }
 
-/// What the system says of `althar://` links: Windows' installer names the scheme, and a packaged app on Windows would
-/// name it again as it starts for an install from before that (`setAsDefaultProtocolClient`); the native app has no
-/// installer yet, so it neither asks nor names it (wave 5, packaging).
+/// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
+/// installed; on Windows a packaged Althar names itself the opener as it starts, in the person's registry classes
+/// (`althar_shell::links::RegistryLinks`), as Electron's does for an install from before its installer named it.
 struct SystemLinks;
 
 impl LinkApp for SystemLinks {
     fn is_packaged(&self) -> bool {
         packaged()
     }
+    #[cfg(windows)]
+    fn is_default_protocol_client(&self, protocol: &str) -> bool {
+        althar_shell::links::RegistryLinks {
+            packaged: packaged(),
+        }
+        .is_default_protocol_client(protocol)
+    }
+    #[cfg(windows)]
+    fn set_as_default_protocol_client(&self, protocol: &str) -> bool {
+        althar_shell::links::RegistryLinks {
+            packaged: packaged(),
+        }
+        .set_as_default_protocol_client(protocol)
+    }
+    // Asked only of a packaged app on Windows (`claims_scheme`).
+    #[cfg(not(windows))]
     fn is_default_protocol_client(&self, _protocol: &str) -> bool {
         true
     }
+    #[cfg(not(windows))]
     fn set_as_default_protocol_client(&self, _protocol: &str) -> bool {
         false
     }
@@ -415,6 +432,13 @@ impl Shell {
                 ..Default::default()
             }),
             app_id: Some("althar".into()),
+            // The system's frame, everywhere: Electron's window is frameless off a Mac, its own strip drawing the
+            // buttons in the desktop's manner (althar_shell::windows::desktop decides how), but the kit's WindowButtons
+            // and TitleBar aren't ported, and a frameless window without them couldn't be moved or closed. On a Mac
+            // the standard title bar stays for the same reason, where Electron insets its traffic lights.
+            window_decorations: Some(gpui_kit::WindowDecorations::Server),
+            // Althar's icon for the window manager on X11, at the size its property takes (Electron's `windowIcon`).
+            icon: window_icon(),
             ..Default::default()
         };
         let shell = self.clone();
@@ -669,9 +693,35 @@ fn language(places: &Places) -> &'static str {
     )
 }
 
+/// Althar's icon, 128 pixels square: a full-size picture would silently overflow X11's property and leave the window
+/// with none, as Electron's main found.
+fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let bytes = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../desktop/resources/icons/cobalt.png"
+    ));
+    let (width, height, pixels) = tray::rgba(bytes)?;
+    let full = image::RgbaImage::from_raw(width, height, pixels)?;
+    Some(Arc::new(image::imageops::resize(
+        &full,
+        128,
+        128,
+        image::imageops::FilterType::Triangle,
+    )))
+}
+
 /// The window's size, where `ALTHAR_WINDOW_SIZE` says one (`1280x800`), as the specs and the budget ask.
 fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn gives_the_window_manager_althars_icon_at_the_size_x11_takes() {
+        let icon = super::window_icon().expect("an icon");
+        assert_eq!(icon.dimensions(), (128, 128));
+    }
 }

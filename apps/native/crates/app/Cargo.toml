@@ -24,6 +24,8 @@ png = "=0.18.1"
 # Cmd/Ctrl+Shift+Esc from anywhere, as Electron's globalShortcut holds it (hotkey.rs): an X11 grab on Linux, on x11rb as
 # GPUI's X11 platform is.
 global-hotkey = "=0.11.0"
+# The window's icon on X11, which GPUI takes as image's RGBA buffer (in the lock, as GPUI's), made small with its resize.
+image = { version = "=0.25.10", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
