@@ -1,5 +1,5 @@
 # Written by apps/native/scripts/css.ts from packages/ui/src: never edited by hand.
-S styles/base.css
+S styles/base.css 0
 Q 1 media reduced-motion=reduce
 R - *
 R - *::before
@@ -53,7 +53,7 @@ R 1 .ch-root :is([data-radix-popper-content-wrapper] > *, [data-fade])
 D !animation-duration var(--enter)
 R 1 .ch-root :is([data-radix-popper-content-wrapper] > *, [data-fade])[data-state='closed']
 D !animation-duration var(--exit)
-S board/AcceptCard/AcceptCard.module.css
+S board/AcceptCard/AcceptCard.module.css 152
 R - .accept
 D background var(--paper)
 D padding-top 14px
@@ -81,7 +81,7 @@ R - .checks
 D display inline-flex
 D align-items center
 D gap 5px
-S board/ArtifactTile/ArtifactTile.module.css
+S board/ArtifactTile/ArtifactTile.module.css 154
 R - .tile
 D padding 6px
 D gap 8px
@@ -204,7 +204,7 @@ D padding 0 6px 6px
 D font-size 12px
 D line-height 1.45
 D color var(--t-3)
-S board/Board/Board.module.css
+S board/Board/Board.module.css 151
 Q 1 media reduced-motion=reduce
 R - .board
 D display grid
@@ -525,7 +525,7 @@ R 1 .card
 R 1 .row
 R 1 .strip svg
 D transition none
-S board/BoardCard/BoardCard.module.css
+S board/BoardCard/BoardCard.module.css 153
 X you board/AcceptCard/AcceptCard.module.css#accept
 X title board/AcceptCard/AcceptCard.module.css#title
 Q 1 container - width<=180
@@ -740,7 +740,7 @@ R - .mark-danger
 D background var(--danger)
 R - .mark-ok
 D background var(--ok)
-S board/BoardCard/Chips.module.css
+S board/BoardCard/Chips.module.css 109
 R - .chip
 D display flex
 D align-items center
@@ -878,7 +878,7 @@ R - .count
 D white-space nowrap
 D font-weight 600
 D color var(--t-1)
-S board/CallCard/CallCard.module.css
+S board/CallCard/CallCard.module.css 156
 R - .call
 D background var(--paper)
 D padding-top 14px
@@ -939,7 +939,7 @@ R - .holds
 D display inline-flex
 D align-items center
 D gap 6px
-S board/FoldedRow/FoldedRow.module.css
+S board/FoldedRow/FoldedRow.module.css 160
 Q 1 media hover=none
 R - .row
 D display grid
@@ -989,7 +989,7 @@ R - .resume.busy
 D opacity 1
 R 1 .resume
 D opacity 1
-S board/KeptRow/KeptRow.module.css
+S board/KeptRow/KeptRow.module.css 159
 Q 1 media hover=none
 R - .row
 D display grid
@@ -1022,7 +1022,7 @@ R - .error
 D grid-area error
 D position relative
 D z-index 1
-S board/NextLine/NextLine.module.css
+S board/NextLine/NextLine.module.css 157
 Q 1 media reduced-motion=reduce
 R - .list > .item
 D position relative
@@ -1086,7 +1086,7 @@ R 1 .grip
 R 1 .sorting > .item:not(.lifted)
 R 1 .sorting > .settling
 D transition none
-S board/NextRow/NextRow.module.css
+S board/NextRow/NextRow.module.css 158
 Q 1 media hover=none
 R - .place
 D font 500 11px/1 var(--mono)
@@ -1173,7 +1173,7 @@ R 1 .menu
 D opacity 1
 R - .continues
 D color var(--t-2)
-S board/ScratchShelf/ScratchShelf.module.css
+S board/ScratchShelf/ScratchShelf.module.css 155
 Q 1 media hover=none
 R - .shelf
 D padding 0 0 8px
@@ -1243,7 +1243,7 @@ R - .clear:focus-visible
 D opacity 1
 R 1 .clear
 D opacity 1
-S board/SettleWays/SettleWays.module.css
+S board/SettleWays/SettleWays.module.css 162
 Q 1 media reduced-motion=reduce
 R - .ways
 D display inline-flex
@@ -1283,7 +1283,7 @@ R - .part[aria-busy='true']
 D cursor progress
 R 1 .part
 D transition none
-S board/SettledRow/SettledRow.module.css
+S board/SettledRow/SettledRow.module.css 161
 R - .outcome
 D display inline-flex
 D align-items center
@@ -1318,7 +1318,7 @@ D margin-top 1px
 R - .error
 D position relative
 D z-index 1
-S board/WorkCard/WorkCard.module.css
+S board/WorkCard/WorkCard.module.css 163
 R - .status
 D display inline-flex
 D align-items center
@@ -1369,7 +1369,7 @@ D display inline-flex
 D align-items center
 D gap 4px
 D white-space nowrap
-S browser/PageFrame/PageFrame.module.css
+S browser/PageFrame/PageFrame.module.css 192
 Q 1 media reduced-motion=reduce
 R - .frame
 D position absolute
@@ -1493,7 +1493,7 @@ D gap 6px
 R - .remove
 D margin-right auto
 D color var(--danger)
-S browser/PagePanel/PagePanel.module.css
+S browser/PagePanel/PagePanel.module.css 193
 Q 1 container - width<=470
 R - .panel
 D container-type inline-size
@@ -1602,7 +1602,7 @@ R - .page
 D position relative
 D flex 1
 D min-height 0
-S chrome/AbandonTask/AbandonTask.module.css
+S chrome/AbandonTask/AbandonTask.module.css 212
 R - .body
 D display grid
 D gap 14px
@@ -1612,7 +1612,7 @@ D gap 6px
 D margin 0
 D padding-left 18px
 D overflow-wrap anywhere
-S chrome/AttachPullRequest/AttachPullRequest.module.css
+S chrome/AttachPullRequest/AttachPullRequest.module.css 214
 R - .field
 D width 100%
 R - .body
@@ -1624,7 +1624,7 @@ D gap 6px
 D margin 0
 D padding-left 18px
 D overflow-wrap anywhere
-S chrome/BackCrumb/BackCrumb.module.css
+S chrome/BackCrumb/BackCrumb.module.css 79
 Q 1 media reduced-motion=reduce
 R - .crumb
 D display flex
@@ -1702,7 +1702,7 @@ D font-size 12.5px
 R 1 .rename
 R 1 .back
 D transition none
-S chrome/ChromeButton/ChromeButton.module.css
+S chrome/ChromeButton/ChromeButton.module.css 194
 Q 1 media reduced-motion=reduce
 R - .button
 D display inline-flex
@@ -1764,7 +1764,7 @@ D text-align center
 D font-variant-numeric tabular-nums
 R 1 .button
 D transition none
-S chrome/Finder/Finder.module.css
+S chrome/Finder/Finder.module.css 195
 R - .overlay
 D position fixed
 D inset 0
@@ -1911,7 +1911,7 @@ R - .foot > span
 D display inline-flex
 D align-items center
 D gap 4px
-S chrome/LinkRefused/LinkRefused.module.css
+S chrome/LinkRefused/LinkRefused.module.css 211
 R - .projects
 D display grid
 D gap 2px
@@ -1940,7 +1940,7 @@ D min-width 0
 D overflow hidden
 D text-overflow ellipsis
 D white-space nowrap
-S chrome/LoadMeter/LoadMeter.module.css
+S chrome/LoadMeter/LoadMeter.module.css 220
 Q 1 media reduced-motion=reduce
 R - .meter
 D display inline-flex
@@ -2001,7 +2001,7 @@ D background var(--ink-fill)
 R 1 .button
 R 1 .steps i
 D transition none
-S chrome/LoadMeter/LoadPeek.module.css
+S chrome/LoadMeter/LoadPeek.module.css 221
 Q 1 media reduced-motion=reduce
 Q 2 container - width<720
 R - .peek
@@ -2273,7 +2273,7 @@ D min-width 34px
 D text-align right
 R - .meterHigh
 D background var(--danger, var(--t-2))
-S chrome/Offline/Offline.module.css
+S chrome/Offline/Offline.module.css 216
 R - .line
 D display inline-flex
 D align-items center
@@ -2290,11 +2290,11 @@ K - arrive
 F 0
 D opacity 0
 D transform translateX(6px) scale(var(--scale-pop))
-S chrome/PlanGauge/PlanGauge.module.css
+S chrome/PlanGauge/PlanGauge.module.css 222
 R - .plan
 D display inline-flex
 D align-items center
-S chrome/PlanGauge/PlanPeek.module.css
+S chrome/PlanGauge/PlanPeek.module.css 223
 Q 1 media reduced-motion=reduce
 R - .peek
 D display flex
@@ -2511,7 +2511,7 @@ D opacity 0.5
 R 1 .agent
 R 1 .chev
 D transition none
-S chrome/ProjectHeader/ProjectHeader.module.css
+S chrome/ProjectHeader/ProjectHeader.module.css 206
 R - .bar
 D flex none
 R - .crumb
@@ -2559,7 +2559,7 @@ D width 12px
 D height 12px
 D border 1px dashed var(--line-3)
 D border-radius 3px
-S chrome/ProjectSwitcher/ProjectSwitcher.module.css
+S chrome/ProjectSwitcher/ProjectSwitcher.module.css 196
 Q 1 media reduced-motion=reduce
 R - .trigger
 D display inline-flex
@@ -2707,7 +2707,7 @@ R 1 .trigger
 R 1 .caret
 R 1 .row
 D transition none
-S chrome/ProjectTabs/ProjectTabs.module.css
+S chrome/ProjectTabs/ProjectTabs.module.css 197
 Q 1 media reduced-motion=reduce
 R - .strip
 D --bar-pad-start 12px
@@ -2933,10 +2933,10 @@ D transform none
 D transition-property opacity
 R 1 .tab:is(:hover, :has(.close:focus-visible)):has(.close) .yours
 D transform none
-S chrome/QuitWork/QuitWork.module.css
+S chrome/QuitWork/QuitWork.module.css 213
 R - .update
 D margin 0
-S chrome/ReachLine/ReachLine.module.css
+S chrome/ReachLine/ReachLine.module.css 202
 R - .reach
 D display flex
 D flex-wrap wrap
@@ -2972,7 +2972,7 @@ D margin 0
 D font-size 12.5px
 D line-height 1.5
 D color var(--t-2)
-S chrome/RemoveProject/RemoveProject.module.css
+S chrome/RemoveProject/RemoveProject.module.css 210
 R - .body
 D display grid
 D gap 14px
@@ -2981,7 +2981,7 @@ D display grid
 D gap 6px
 D margin 0
 D padding-left 18px
-S chrome/ReportProblem/ReportProblem.module.css
+S chrome/ReportProblem/ReportProblem.module.css 215
 R - .form
 D display grid
 D gap 16px
@@ -3043,7 +3043,7 @@ D overflow-wrap anywhere
 R - .reading
 D font-size 12px
 D color var(--t-3)
-S chrome/RunButton/RunButton.module.css
+S chrome/RunButton/RunButton.module.css 207
 R - .button
 D flex none
 R - .said
@@ -3200,7 +3200,7 @@ D white-space nowrap
 D font-family var(--mono)
 D font-size 11.5px
 D color var(--t-3)
-S chrome/RunPlace/RunPlace.module.css
+S chrome/RunPlace/RunPlace.module.css 208
 R - .chip
 D flex 0 1 auto
 D min-width 0
@@ -3394,7 +3394,7 @@ D text-overflow ellipsis
 D white-space nowrap
 D font-size 11.5px
 D color var(--t-3)
-S chrome/SignInEnds/SignInEnds.module.css
+S chrome/SignInEnds/SignInEnds.module.css 218
 Q 1 media width<=1100
 Q 2 media reduced-motion=reduce
 R - .line
@@ -3433,7 +3433,7 @@ D animation-name fade
 K 2 fade
 F 0
 D opacity 0
-S chrome/StatusLine/StatusLine.module.css
+S chrome/StatusLine/StatusLine.module.css 209
 Q 1 media reduced-motion=reduce
 R - .line
 D flex none
@@ -3638,7 +3638,7 @@ R - .start
 D flex none
 D margin-right auto
 D height 22px
-S chrome/TaskHeader/TaskHeader.module.css
+S chrome/TaskHeader/TaskHeader.module.css 199
 R - .header
 D display flex
 D align-items center
@@ -3740,7 +3740,7 @@ D color var(--t-3)
 R - .parts
 D display inline-flex
 D flex none
-S chrome/TaskMenu/MoveTask.module.css
+S chrome/TaskMenu/MoveTask.module.css 204
 R - .pick
 D display grid
 D gap 10px
@@ -3749,7 +3749,7 @@ D margin 0
 D font-size 13px
 D line-height 1.5
 D color var(--t-2)
-S chrome/TaskMenu/TaskMenu.module.css
+S chrome/TaskMenu/TaskMenu.module.css 203
 R - .branch
 D min-width 0
 D overflow hidden
@@ -3757,7 +3757,7 @@ D font-family var(--mono)
 D font-size 12px
 D text-overflow ellipsis
 D white-space nowrap
-S chrome/TaskParts/TaskParts.module.css
+S chrome/TaskParts/TaskParts.module.css 200
 R - :is(.item, .waitRow)[data-tone='you'] .itemGlyph
 R - .stackGlyph[data-tone='you']
 D color var(--signal)
@@ -4147,7 +4147,7 @@ D background var(--n-2)
 R - .plain
 D font-size 12px
 D color var(--t-3)
-S chrome/TaskParts/WorktreeBody.module.css
+S chrome/TaskParts/WorktreeBody.module.css 201
 R - .body
 D display grid
 D gap 10px
@@ -4333,7 +4333,7 @@ R - .delta
 D display inline-flex
 D flex none
 D gap 6px
-S chrome/TaskWaits/TaskWaits.module.css
+S chrome/TaskWaits/TaskWaits.module.css 198
 R - .pop
 D padding 5px
 D max-height min(70vh, 560px)
@@ -4448,7 +4448,7 @@ D opacity 0.6
 D transition transform var(--fast) var(--ease)
 R - .beside[aria-expanded='true'] .chev
 D transform rotate(180deg)
-S chrome/TerminalView/TerminalView.module.css
+S chrome/TerminalView/TerminalView.module.css 301
 Q 1 media reduced-motion=reduce
 R - .view
 D position relative
@@ -4540,7 +4540,7 @@ R - .none
 D color var(--danger)
 R 1 .toggle
 D transition none
-S chrome/TitleBar/TitleBar.module.css
+S chrome/TitleBar/TitleBar.module.css 81
 Q 1 media reduced-motion=reduce
 R - .bar
 D --bar-pad-start 12px
@@ -4602,7 +4602,7 @@ D height 16px
 D background var(--line)
 R 1 .drawn i
 D transition none
-S chrome/UpdateReady/UpdateReady.module.css
+S chrome/UpdateReady/UpdateReady.module.css 217
 R - .line
 D display inline-flex
 D flex-wrap wrap
@@ -4620,7 +4620,7 @@ K - arrive
 F 0
 D opacity 0
 D transform translateX(6px) scale(var(--scale-pop))
-S chrome/Updates/Updates.module.css
+S chrome/Updates/Updates.module.css 219
 Q 1 media hover=none
 Q 2 media reduced-motion=reduce
 R - .updates
@@ -4767,7 +4767,7 @@ D animation-name still-fade
 K 2 still-fade
 F 0 100
 D opacity 1
-S chrome/WindowButtons/WindowButtons.module.css
+S chrome/WindowButtons/WindowButtons.module.css 80
 Q 1 media reduced-motion=reduce
 R - .lights
 D flex none
@@ -4953,7 +4953,7 @@ R 1 .gnome button::before
 R 1 .kde button::before
 R 1 .windows button
 D transition none
-S chrome/WorkStatus/WorkStatus.module.css
+S chrome/WorkStatus/WorkStatus.module.css 205
 R - .status
 D display inline-flex
 D align-items center
@@ -5069,7 +5069,7 @@ D font-size 11.5px
 D color var(--t-3)
 D text-overflow ellipsis
 D white-space nowrap
-S composer/Behind/Behind.module.css
+S composer/Behind/Behind.module.css 133
 Q 1 media reduced-motion=reduce
 Q 2 container composer-edge width<=520
 Q 3 container composer-edge width<=380
@@ -5278,7 +5278,7 @@ D display flex
 D gap 14px
 D padding 6px 9px 4px
 D font-size 12px
-S composer/Commands/CommandPanel.module.css
+S composer/Commands/CommandPanel.module.css 125
 R - .panel
 D max-height min(340px, 45vh)
 D overflow-y auto
@@ -5427,7 +5427,7 @@ D border-top 1px solid var(--line)
 D font-size 12px
 D line-height 1.45
 D color var(--t-3)
-S composer/Comments/Comments.module.css
+S composer/Comments/Comments.module.css 124
 R - .chip
 D position relative
 D display flex
@@ -5547,7 +5547,7 @@ D width 11px
 D height 11px
 D border-radius 3px
 D box-shadow inset 0 0 0 1px var(--line-2)
-S composer/Composer/Composer.module.css
+S composer/Composer/Composer.module.css 127
 Q 1 container - width<=520
 Q 2 container foot width<=480
 Q 3 media reduced-motion=reduce
@@ -5913,7 +5913,7 @@ D align-self start
 R - .composer textarea.marked
 D color transparent
 D caret-color var(--t-1)
-S composer/ContextRing/ContextRing.module.css
+S composer/ContextRing/ContextRing.module.css 129
 R - .ring
 D display grid
 D place-items center
@@ -6016,7 +6016,7 @@ D font-weight 600
 D color var(--t-1)
 D font-variant-numeric tabular-nums
 D white-space nowrap
-S composer/DictationPill/DictationPill.module.css
+S composer/DictationPill/DictationPill.module.css 130
 Q 1 media reduced-motion=reduce
 R - .root
 D box-sizing border-box
@@ -6138,7 +6138,7 @@ D opacity calc(0.35 + var(--l, 0) * 0.65)
 D transition height 90ms linear
 R 1 .wave i
 D transition none
-S composer/DictationTray/DictationTray.module.css
+S composer/DictationTray/DictationTray.module.css 131
 Q 1 media reduced-motion=reduce
 R - .tray
 D position relative
@@ -6223,7 +6223,7 @@ R 1 .tray
 D animation none
 R 1 .bar::-webkit-progress-value
 D transition none
-S composer/Goal/Goal.module.css
+S composer/Goal/Goal.module.css 138
 R - .goal
 D min-width 0
 D width 100%
@@ -6294,7 +6294,7 @@ D resize vertical
 R - .actions
 D display flex
 D gap 12px
-S composer/MergingPill/MergingPill.module.css
+S composer/MergingPill/MergingPill.module.css 137
 Q 1 container composer-edge width<=480
 Q 2 media reduced-motion=reduce
 R - .contents
@@ -6524,7 +6524,7 @@ R - .backLine
 D color var(--danger)
 R - .backWho
 D font-weight 600
-S composer/ModelBrowser/ModelBrowser.module.css
+S composer/ModelBrowser/ModelBrowser.module.css 134
 Q 1 container - width<=640
 Q 2 container - width<=520
 Q 3 container - width<=440
@@ -6796,7 +6796,7 @@ D --effort-col initial
 R 4 .cols > :nth-last-child(2)
 R 4 .row > :nth-last-child(2)
 D display none
-S composer/ModelPick/ModelPick.module.css
+S composer/ModelPick/ModelPick.module.css 135
 Q 1 container foot width<=380
 R - .button
 D display inline-flex
@@ -6943,7 +6943,7 @@ R - .button > :is(.effort, .chev)
 D flex none
 R 1 .name > span
 D display none
-S composer/PickedWords/PickedWords.module.css
+S composer/PickedWords/PickedWords.module.css 126
 R - .words
 D pointer-events none
 D color var(--t-1)
@@ -6952,7 +6952,7 @@ D border-radius 4px
 D background var(--live-dim)
 D box-shadow 0 0 0 2px var(--live-dim)
 D color var(--live)
-S composer/PlacePick/PlacePick.module.css
+S composer/PlacePick/PlacePick.module.css 136
 Q 1 media reduced-motion=reduce
 R - .button
 D display inline-flex
@@ -7000,7 +7000,7 @@ D margin 0 2px
 D background var(--line-2)
 R 1 .button
 D transition none
-S composer/Running/Running.module.css
+S composer/Running/Running.module.css 132
 Q 1 media reduced-motion=reduce
 R - .pill
 D display inline-flex
@@ -7173,7 +7173,7 @@ D font-size 0.94em
 R - .branchGlyph
 D margin-right 3px
 D vertical-align -1px
-S coordinator/AsideCard/AsideCard.module.css
+S coordinator/AsideCard/AsideCard.module.css 149
 R - .card
 D position relative
 D padding 11px 14px 12px
@@ -7244,7 +7244,7 @@ R - .next
 D margin 11px -14px -12px
 R - .yours .next
 D border-top-color color-mix(in srgb, var(--signal) 14%, transparent)
-S coordinator/AutomationCard/AutomationCard.module.css
+S coordinator/AutomationCard/AutomationCard.module.css 140
 Q 1 container - width<=420
 R - .card
 D container-type inline-size
@@ -7468,7 +7468,7 @@ R - .pick > span
 D min-width 0
 D overflow hidden
 D text-overflow ellipsis
-S coordinator/Issue/Issue.module.css
+S coordinator/Issue/Issue.module.css 141
 R - .issue
 D position relative
 D display grid
@@ -7594,7 +7594,7 @@ D display flex
 D align-items center
 D padding 8px 12px
 D border-top 1px solid var(--line)
-S coordinator/Issue/Pixels.module.css
+S coordinator/Issue/Pixels.module.css 142
 R - .pixels
 D position absolute
 D inset 0
@@ -7604,7 +7604,7 @@ D pointer-events none
 D mask-image linear-gradient(to right, transparent 30%, rgba(0, 0, 0, 0.5) 62%, #000 100%)
 D opacity 0.75
 D transition opacity var(--fast) var(--ease)
-S coordinator/IssueChanges/IssueChanges.module.css
+S coordinator/IssueChanges/IssueChanges.module.css 143
 R - .card
 D border-radius var(--r-lg)
 D background var(--n-1)
@@ -7777,7 +7777,7 @@ D text-decoration-color var(--t-4)
 R - .lineAsk
 D flex none
 D margin-left auto
-S coordinator/IssueDraft/IssueDraft.module.css
+S coordinator/IssueDraft/IssueDraft.module.css 144
 R - .card
 D border-radius var(--r-lg)
 D background var(--n-1)
@@ -7898,7 +7898,7 @@ D white-space normal
 R - .lineAsk
 D flex none
 D margin-left auto
-S coordinator/PresetOffer/PresetOffer.module.css
+S coordinator/PresetOffer/PresetOffer.module.css 146
 R - .offer
 D display inline-flex
 D align-items center
@@ -7941,7 +7941,7 @@ D align-items center
 D margin-top 2px
 R - .grow
 D flex 1
-S coordinator/SettingChange/SettingChange.module.css
+S coordinator/SettingChange/SettingChange.module.css 147
 R - .why
 D margin 0
 D font-size 12.5px
@@ -7957,7 +7957,7 @@ R - .lines li + li
 D margin-top 2px
 R - .more
 D margin 0 0 8px
-S coordinator/TaskAsk/TaskAsk.module.css
+S coordinator/TaskAsk/TaskAsk.module.css 145
 R - .why
 D margin 0
 D font-size 12.5px
@@ -7966,7 +7966,7 @@ R - .title
 D font inherit
 D font-weight 650
 D color inherit
-S coordinator/TaskCard/TaskCard.module.css
+S coordinator/TaskCard/TaskCard.module.css 148
 Q 1 container - width<=374
 Q 2 container - width<=410
 Q 3 container - width<=350
@@ -8189,7 +8189,7 @@ D overflow hidden
 D -webkit-box-orient vertical
 D -webkit-line-clamp 2
 D line-clamp 2
-S coordinator/TaskLaunch/TaskLaunch.module.css
+S coordinator/TaskLaunch/TaskLaunch.module.css 139
 Q 1 container - width<=540
 Q 2 starting
 Q 3 media reduced-motion=reduce
@@ -8651,7 +8651,7 @@ D color var(--live)
 R - .stands[data-stands='stuck']
 R - .stands[data-stands='abandoned']
 D color var(--danger)
-S coordinator/TeamDialog/TeamDialog.module.css
+S coordinator/TeamDialog/TeamDialog.module.css 150
 R - .steps
 D display grid
 D margin 4px 0 0
@@ -8718,7 +8718,7 @@ D margin 16px 0 0
 D font-size 12.5px
 D line-height 1.45
 D color var(--t-2)
-S dock/AcceptPeek/AcceptPeek.module.css
+S dock/AcceptPeek/AcceptPeek.module.css 168
 R - .pr
 D display flex
 D align-items center
@@ -8773,7 +8773,7 @@ R - .none
 D margin 0
 D font-size 12.5px
 D color var(--t-3)
-S dock/CallPeek/CallPeek.module.css
+S dock/CallPeek/CallPeek.module.css 169
 R - .evidence
 D display flex
 D flex-direction column
@@ -8785,7 +8785,7 @@ D line-height 1.5
 D color var(--t-2)
 R - .problem
 D flex-basis 100%
-S dock/Dock/Dock.module.css
+S dock/Dock/Dock.module.css 167
 Q 1 media reduced-motion=reduce
 R - .dock
 D background var(--paper)
@@ -8856,7 +8856,7 @@ D font-size 12px
 D color var(--t-3)
 R 1 .body
 D animation none
-S dock/ListPeek/ListPeek.module.css
+S dock/ListPeek/ListPeek.module.css 170
 Q 1 media reduced-motion=reduce
 R - .action
 D margin 0 0 14px -8px
@@ -8896,7 +8896,7 @@ D font-size 11.5px
 D color var(--t-3)
 R 1 .opens
 D transition none
-S dock/WorkPeek/WorkPeek.module.css
+S dock/WorkPeek/WorkPeek.module.css 171
 R - .steps
 D margin 0
 D padding 0
@@ -8965,7 +8965,7 @@ D gap 6px
 R - .model
 D font-weight 550
 D color var(--t-1)
-S files/FilePanel/FilePanel.module.css
+S files/FilePanel/FilePanel.module.css 166
 R - .path
 D flex 1 1 0
 D max-width max-content
@@ -8978,7 +8978,7 @@ D color var(--t-3)
 R - .viewer
 D flex 1
 D height auto
-S files/FileViewer/Bar.module.css
+S files/FileViewer/Bar.module.css 164
 Q 1 media pointer=coarse
 R - .bar
 D flex none
@@ -9051,7 +9051,7 @@ D font-variant-numeric tabular-nums
 D color var(--t-3)
 R 1 .field
 D width 96px
-S files/FileViewer/FileViewer.module.css
+S files/FileViewer/FileViewer.module.css 165
 Q 1 media reduced-motion=reduce
 R - .viewer
 D display flex
@@ -9135,7 +9135,7 @@ D font inherit
 R - .password:focus-visible
 D border-color var(--signal)
 D outline 0
-S files/Media/Media.module.css
+S files/Media/Media.module.css 306
 R - .room
 D flex 1
 D position relative
@@ -9172,7 +9172,7 @@ D border-radius var(--r)
 D background #000
 R - .audio
 D width min(100%, 520px)
-S files/Notebook/Notebook.module.css
+S files/Notebook/Notebook.module.css 304
 R - .notebook
 D flex 1
 D min-height 0
@@ -9266,7 +9266,7 @@ R - .empty
 D margin 0
 D font-size 13px
 D color var(--t-3)
-S files/Pages/Pages.module.css
+S files/Pages/Pages.module.css 302
 R - .desk
 D flex 1
 D position relative
@@ -9368,7 +9368,7 @@ D color var(--t-1)
 D font inherit
 D font-variant-numeric tabular-nums
 D text-align center
-S files/Rows/Rows.module.css
+S files/Rows/Rows.module.css 305
 R - .table
 D flex 1
 D min-height 0
@@ -9380,7 +9380,7 @@ D margin 0
 D padding 18px
 D font-size 13px
 D color var(--t-3)
-S files/Sheet/Sheet.module.css
+S files/Sheet/Sheet.module.css 303
 R - .name
 D flex none
 D min-width 56px
@@ -9473,7 +9473,7 @@ D color var(--t-1)
 R - .tab[aria-selected='true']
 D background var(--chosen)
 D color var(--t-1)
-S fixtures/world/fixtures.module.css
+S fixtures/world/fixtures.module.css 307
 R - .dash
 D width 100%
 D height 100%
@@ -9543,11 +9543,11 @@ D padding 0.7em 1em
 D border-radius 0.4em
 D background #2b2b2e
 D color #fff
-S foundations/HalftoneMark/HalftoneMark.module.css
+S foundations/HalftoneMark/HalftoneMark.module.css 5
 R - .mark
 D display block
 D flex none
-S foundations/Light/Light.module.css
+S foundations/Light/Light.module.css 4
 R - .light
 D position absolute
 D left -8%
@@ -9569,13 +9569,13 @@ D opacity 0.9
 D filter opacity(var(--grain-scale, 1))
 D background-size 128px 128px
 D mask-image radial-gradient(ellipse 52% 40% at 50% 100%, #000 25%, transparent 78%)
-S foundations/Logo/Logo.module.css
+S foundations/Logo/Logo.module.css 1
 R - .logo
 D flex none
 D fill currentColor
 R - .point
 D fill var(--live)
-S foundations/Marks/Marks.module.css
+S foundations/Marks/Marks.module.css 2
 R - .mark
 D flex none
 D fill currentColor
@@ -9586,7 +9586,7 @@ D place-items center
 D background var(--paper)
 D color var(--t-1)
 D box-shadow inset 0 0 0 1px var(--line-2), var(--lift-card)
-S foundations/ProjectMark/ProjectMark.module.css
+S foundations/ProjectMark/ProjectMark.module.css 3
 Q 1 media reduced-motion=reduce
 R - .mark
 D position relative
@@ -9667,7 +9667,7 @@ D aspect-ratio 1
 D border-radius 99px
 D background var(--signal)
 D box-shadow 0 0 0 2.5px var(--project-mark-ground, var(--n-2))
-S home/ChatList/ChatList.module.css
+S home/ChatList/ChatList.module.css 172
 Q 1 media hover=none
 Q 2 media reduced-motion=reduce
 R - .list
@@ -9805,7 +9805,7 @@ R 2 .actions
 R 2 .withActions .end
 R 2 .archivedLine
 D transition none
-S home/EdgeSheet/EdgeSheet.module.css
+S home/EdgeSheet/EdgeSheet.module.css 175
 R - .sheet
 D display flex
 D flex-direction column
@@ -9880,7 +9880,7 @@ D --signal-fill-pressed var(--signal-on-ink-pressed)
 D --on-signal #141417
 D --danger var(--term-danger)
 D color-scheme dark
-S home/Ideas/Ideas.module.css
+S home/Ideas/Ideas.module.css 176
 Q 1 media reduced-motion=reduce
 R - .ideas
 D display block
@@ -9925,7 +9925,7 @@ R 1 .lead
 D transition none
 R 1 .pressable:active
 D transform none
-S home/Island/Island.module.css
+S home/Island/Island.module.css 177
 Q 1 media reduced-motion=reduce
 R - .island
 D position absolute
@@ -10027,7 +10027,7 @@ R 1 .inner
 D transition none
 R 1 .said
 D animation none
-S home/NeedLine/NeedLine.module.css
+S home/NeedLine/NeedLine.module.css 174
 Q 1 media reduced-motion=no-preference
 Q 2 container - width<=620
 Q 3 container - width<=440
@@ -10189,7 +10189,7 @@ R 3 .whose
 D min-width 0
 D overflow hidden
 D text-overflow ellipsis
-S home/OtherWorkspaces/OtherWorkspaces.module.css
+S home/OtherWorkspaces/OtherWorkspaces.module.css 178
 Q 1 media reduced-motion=reduce
 R - .line
 D display flex
@@ -10246,7 +10246,7 @@ D font-variant-numeric tabular-nums
 D color var(--t-2)
 R 1 .workspace
 D transition none
-S home/ProjectList/ProjectList.module.css
+S home/ProjectList/ProjectList.module.css 180
 Q 1 media hover=none
 Q 2 media reduced-motion=reduce
 R - .list
@@ -10387,7 +10387,7 @@ R 2 .row
 R 2 .more
 R 2 .withMenu :is(.yours, .ticks)
 D transition none
-S home/ProjectWord/ProjectWord.module.css
+S home/ProjectWord/ProjectWord.module.css 173
 R - .word
 D display inline-flex
 D flex none
@@ -10396,7 +10396,7 @@ D gap 6px
 D font-weight 500
 D color var(--t-2)
 D white-space nowrap
-S home/SinceRow/SinceRow.module.css
+S home/SinceRow/SinceRow.module.css 181
 R - .row
 D position relative
 D display grid
@@ -10451,7 +10451,7 @@ D font-size 11.5px
 D font-variant-numeric tabular-nums
 D color var(--t-3)
 D white-space nowrap
-S home/WorkTicks/WorkTicks.module.css
+S home/WorkTicks/WorkTicks.module.css 179
 R - .ticks
 D display inline-flex
 D align-items center
@@ -10470,7 +10470,7 @@ D margin-left 3px
 D font 500 10.5px/1 var(--mono)
 D font-variant-numeric tabular-nums
 D color var(--t-3)
-S outputs/ChangeSet/ChangeSet.module.css
+S outputs/ChangeSet/ChangeSet.module.css 182
 Q 1 container - width>=520
 R - .change
 D position relative
@@ -10761,7 +10761,7 @@ D grid-column 1 / -1
 R 1 .files
 D gap 10px
 D padding 16px 22px 20px
-S outputs/ChangeSet/ChangeTrack.module.css
+S outputs/ChangeSet/ChangeTrack.module.css 184
 Q 1 container - width>=520
 R - .track
 D display flex
@@ -10876,7 +10876,7 @@ D font-weight 600
 D color var(--t-1)
 D text-overflow ellipsis
 D white-space nowrap
-S outputs/ChangeSet/MergeNeeds.module.css
+S outputs/ChangeSet/MergeNeeds.module.css 183
 R - .needs
 D margin 0
 D padding 0
@@ -10938,7 +10938,7 @@ D margin 8px 0 4px
 D font-size 12px
 D font-weight 500
 D color var(--t-3)
-S outputs/ChangeView/ChangeView.module.css
+S outputs/ChangeView/ChangeView.module.css 191
 Q 1 media reduced-motion=reduce
 Q 2 media width<=760
 R - .overlay
@@ -11134,7 +11134,7 @@ D display flex
 D flex-direction column
 D gap 10px
 D margin-bottom 14px
-S outputs/ChecksWait/ChecksWait.module.css
+S outputs/ChecksWait/ChecksWait.module.css 185
 Q 1 media reduced-motion=reduce
 R - .line
 D display flex
@@ -11178,7 +11178,7 @@ F 100
 D opacity 0.45
 R 1 .ticks i
 D !animation none
-S outputs/LineComments/LineComments.module.css
+S outputs/LineComments/LineComments.module.css 190
 Q 1 media reduced-motion=no-preference
 Q 2 media hover=none
 R - .box
@@ -11381,7 +11381,7 @@ D font-size 11.5px
 D color var(--t-3)
 R - .excerpt .said
 D margin 0
-S outputs/NoOutputs/NoOutputs.module.css
+S outputs/NoOutputs/NoOutputs.module.css 186
 Q 1 media reduced-motion=reduce
 R - .none
 D position relative
@@ -11448,7 +11448,7 @@ D transform translateY(-6px)
 D opacity 0
 R 1 .file
 D animation none
-S outputs/PostScreenshots/PostScreenshots.module.css
+S outputs/PostScreenshots/PostScreenshots.module.css 187
 Q 1 media reduced-motion=reduce
 R - .trigger
 D flex none
@@ -11572,7 +11572,7 @@ R - .missing
 D text-align end
 R 1 .thumb
 D transition none
-S outputs/ShipButton/ShipButton.module.css
+S outputs/ShipButton/ShipButton.module.css 188
 R - .ship
 D display flex
 D width 100%
@@ -11713,7 +11713,7 @@ R - .foot
 D margin 4px 0 0
 D font-size 12.5px
 D color var(--t-3)
-S outputs/Usage/Usage.module.css
+S outputs/Usage/Usage.module.css 128
 Q 1 media reduced-motion=reduce
 R - .usage
 D display flex
@@ -11839,7 +11839,7 @@ D border-radius 3px
 R - .figure[data-why]:focus-visible
 D outline 1.5px solid var(--signal)
 D outline-offset 2px
-S outputs/WhatItMade/WhatItMade.module.css
+S outputs/WhatItMade/WhatItMade.module.css 189
 R - .made
 D display flex
 D flex-direction column
@@ -11922,7 +11922,7 @@ R - .note
 D display block
 D color var(--t-3)
 D font-size 12px
-S primitives/ActionButton/ActionButton.module.css
+S primitives/ActionButton/ActionButton.module.css 9
 R - .action
 D --action-h 26px
 D --action-pad 8px
@@ -11980,7 +11980,7 @@ D background rgba(255, 255, 255, 0.16)
 D color var(--on-dark)
 R - .onDark:focus-visible
 D outline-color var(--on-dark-focus)
-S primitives/Ask/Ask.module.css
+S primitives/Ask/Ask.module.css 48
 Q 1 media reduced-motion=reduce
 R - .card
 D padding 13px 14px 12px
@@ -12079,7 +12079,7 @@ R 1 .answered
 D animation none
 R - .answered:focus-visible
 D outline-offset 2px
-S primitives/BranchSelect/BranchSelect.module.css
+S primitives/BranchSelect/BranchSelect.module.css 44
 X trigger primitives/Select/Select.module.css#trigger
 X quiet primitives/Select/Select.module.css#quiet
 X filled primitives/Select/Select.module.css#filled
@@ -12138,7 +12138,7 @@ D border-top 1px solid var(--line)
 D font-size 12px
 D line-height 16px
 D color var(--t-3)
-S primitives/Button/Button.module.css
+S primitives/Button/Button.module.css 11
 R - .button
 D display inline-flex
 D align-items center
@@ -12214,7 +12214,7 @@ R - .busy
 D cursor progress
 R - .signal.busy
 D background var(--signal-fill-hover)
-S primitives/CheckList/CheckList.module.css
+S primitives/CheckList/CheckList.module.css 13
 R - .list
 D display flex
 D flex-direction column
@@ -12275,7 +12275,7 @@ D color var(--on-ink)
 R - .tick
 D display grid
 D place-items center
-S primitives/Checks/Checks.module.css
+S primitives/Checks/Checks.module.css 32
 R - .checks
 D margin 0
 D padding 0
@@ -12352,7 +12352,7 @@ R - .held .detail
 D color var(--signal)
 R - .failed .detail
 D color var(--danger)
-S primitives/Choices/Choices.module.css
+S primitives/Choices/Choices.module.css 14
 R - .group
 D display flex
 D flex-direction column
@@ -12429,7 +12429,7 @@ R - .picture > *
 D max-width 100%
 D max-height 100%
 D filter var(--icon-edge, none)
-S primitives/Code/Code.module.css
+S primitives/Code/Code.module.css 15
 R - .code
 D padding 1px 5px
 D border-radius 4px
@@ -12438,14 +12438,14 @@ D font 0.88em var(--mono)
 D color var(--t-1)
 D overflow-wrap anywhere
 D box-decoration-break clone
-S primitives/CopyButton/CopyButton.module.css
+S primitives/CopyButton/CopyButton.module.css 16
 R - .copy
 D flex none
 R - .done
 D color var(--t-1)
 R - .failed
 D color var(--danger)
-S primitives/CountdownRing/CountdownRing.module.css
+S primitives/CountdownRing/CountdownRing.module.css 33
 Q 1 media reduced-motion=reduce
 R - .ring
 D flex none
@@ -12461,7 +12461,7 @@ D stroke-linecap round
 D transition stroke-dashoffset 1s linear
 R 1 .left
 D transition none
-S primitives/Dialog/Dialog.module.css
+S primitives/Dialog/Dialog.module.css 18
 R - .overlay
 D position fixed
 D inset 0
@@ -12535,7 +12535,7 @@ D transform translateX(-50%) scale(var(--scale-pop))
 K - fade
 F 0
 D opacity 0
-S primitives/Field/Field.module.css
+S primitives/Field/Field.module.css 36
 Q 1 media reduced-motion=reduce
 R - .field
 D min-width 0
@@ -12577,7 +12577,7 @@ D line-height 1.5
 D resize vertical
 R 1 .field
 D transition none
-S primitives/FileChanges/FileChanges.module.css
+S primitives/FileChanges/FileChanges.module.css 35
 Q 1 media reduced-motion=reduce
 R - .files
 D margin 0 -8px
@@ -12633,7 +12633,7 @@ R - .statDel
 D background var(--danger)
 R 1 .file
 D transition none
-S primitives/Fold/Fold.module.css
+S primitives/Fold/Fold.module.css 19
 Q 1 media reduced-motion=reduce
 R - .fold
 D display grid
@@ -12666,7 +12666,7 @@ R 1 .inner
 R 1 .fold[data-state='open'] > .inner
 R 1 .caret
 D transition none
-S primitives/FormRow/FormRow.module.css
+S primitives/FormRow/FormRow.module.css 12
 Q 1 container - width<=560
 R - .row
 D display grid
@@ -12692,7 +12692,7 @@ D min-width 0
 R 1 .row
 D grid-template-columns minmax(0, 1fr)
 D gap 10px
-S primitives/HoverCard/HoverCard.module.css
+S primitives/HoverCard/HoverCard.module.css 7
 R - .card
 D z-index var(--z-tip)
 D display flex
@@ -12732,7 +12732,7 @@ D gap 8px
 D padding 5px 8px
 D border-radius var(--r)
 D color var(--t-1)
-S primitives/IconButton/IconButton.module.css
+S primitives/IconButton/IconButton.module.css 17
 Q 1 media reduced-motion=reduce
 R - .button
 D display inline-grid
@@ -12794,7 +12794,7 @@ D stroke-linecap round
 D transition stroke-dashoffset var(--fast) linear
 R 1 .ringFill
 D transition none
-S primitives/InkSwatches/InkSwatches.module.css
+S primitives/InkSwatches/InkSwatches.module.css 20
 Q 1 media reduced-motion=reduce
 R - .swatches
 D display flex
@@ -12823,7 +12823,7 @@ D transition none
 R 1 .swatch:hover
 R 1 .swatch:active
 D transform none
-S primitives/Kbd/Kbd.module.css
+S primitives/Kbd/Kbd.module.css 6
 R - .kbd
 D display inline-flex
 D align-items center
@@ -12840,7 +12840,7 @@ R - .onFill
 D border-color color-mix(in srgb, currentColor var(--kbd-fill-ring, 0%), transparent)
 D background color-mix(in srgb, currentColor var(--kbd-fill-wash, 18%), transparent)
 D color inherit
-S primitives/KeyValues/KeyValues.module.css
+S primitives/KeyValues/KeyValues.module.css 21
 R - .kv
 D display grid
 D grid-template-columns var(--key) 1fr
@@ -12854,7 +12854,7 @@ D color var(--t-3)
 R - .kv dd
 D margin 0
 D color var(--t-1)
-S primitives/LinkButton/LinkButton.module.css
+S primitives/LinkButton/LinkButton.module.css 22
 R - .link
 D font-size 11.5px
 D color var(--t-3)
@@ -12876,7 +12876,7 @@ D opacity 0
 R - :global(:hover) > .reveal
 R - .reveal:focus-visible
 D opacity 1
-S primitives/LiveDot/LiveDot.module.css
+S primitives/LiveDot/LiveDot.module.css 26
 Q 1 media reduced-motion=reduce
 R - .dot
 D position relative
@@ -12925,7 +12925,7 @@ D animation none
 R 1 .pulse
 D animation none
 D opacity 0.85
-S primitives/Menu/Menu.module.css
+S primitives/Menu/Menu.module.css 28
 R - .menu
 D z-index var(--z-popover)
 D display flex
@@ -13096,7 +13096,7 @@ R - .held
 D opacity 0.45
 R - .switchRow[data-state='checked']
 D font-weight inherit
-S primitives/MergeButton/MergeButton.module.css
+S primitives/MergeButton/MergeButton.module.css 46
 Q 1 media reduced-motion=reduce
 R - .standing
 D display inline-flex
@@ -13187,7 +13187,7 @@ D opacity 0
 D pointer-events none
 R - .pressedSmall .ring
 D border-radius 15px
-S primitives/MergeFeel/MergeFeel.module.css
+S primitives/MergeFeel/MergeFeel.module.css 47
 R - .layer
 D position absolute
 D inset 0
@@ -13206,7 +13206,7 @@ D opacity 0
 R - .spark
 D border-radius 1px
 D transform-origin 0 50%
-S primitives/Model/Model.module.css
+S primitives/Model/Model.module.css 8
 R - .model
 D display inline-flex
 D align-items baseline
@@ -13230,7 +13230,7 @@ D fill currentColor
 R - .route
 D flex none
 D color var(--t-3)
-S primitives/NextStep/NextStep.module.css
+S primitives/NextStep/NextStep.module.css 30
 R - .steps
 D display flex
 D min-width 0
@@ -13278,7 +13278,7 @@ R - .steps .press:focus-visible
 D outline-offset -2px
 R - .press:focus:not(:focus-visible)
 D outline none
-S primitives/NoteForm/NoteForm.module.css
+S primitives/NoteForm/NoteForm.module.css 38
 R - .form
 D flex 1
 D display flex
@@ -13295,7 +13295,7 @@ D display flex
 D align-items center
 D gap 8px
 D margin-left auto
-S primitives/Notice/Notice.module.css
+S primitives/Notice/Notice.module.css 23
 R - .notice
 D --mark 14px
 D display flex
@@ -13322,7 +13322,7 @@ D font-weight 550
 D color var(--t-1)
 R - .body
 D color var(--t-2)
-S primitives/Panel/Panel.module.css
+S primitives/Panel/Panel.module.css 37
 R - .panel
 D container-type inline-size
 D border-radius var(--r-lg)
@@ -13354,7 +13354,7 @@ D border-top 1px solid var(--line)
 D font-size 11.5px
 D line-height 1.5
 D color var(--t-3)
-S primitives/Path/Path.module.css
+S primitives/Path/Path.module.css 34
 R - .path
 D display grid
 D grid-template-columns minmax(0, 1fr)
@@ -13382,7 +13382,7 @@ D width 1px
 D height 1px
 D overflow hidden
 D clip-path inset(50%)
-S primitives/Popover/Popover.module.css
+S primitives/Popover/Popover.module.css 31
 R - .panel
 D z-index var(--z-popover)
 D display flex
@@ -13412,7 +13412,7 @@ K - shut
 F 100
 D opacity 0
 D transform scale(var(--scale-pop))
-S primitives/Problem/Problem.module.css
+S primitives/Problem/Problem.module.css 24
 R - .problem
 D --mark 13px
 D display flex
@@ -13460,7 +13460,7 @@ D margin-top calc((var(--beside) - var(--mark)) / 2)
 R - .banner:has(> .action) .action
 D align-self flex-start
 D margin-block 0
-S primitives/ResizeHandle/ResizeHandle.module.css
+S primitives/ResizeHandle/ResizeHandle.module.css 42
 R - .handle
 D position absolute
 D top 0
@@ -13489,7 +13489,7 @@ R - .handle:focus-visible
 D outline none
 R - .handle:focus-visible::after
 D background var(--signal)
-S primitives/Segmented/Segmented.module.css
+S primitives/Segmented/Segmented.module.css 27
 Q 1 media reduced-motion=reduce
 Q 2 starting
 R - .group
@@ -13587,7 +13587,7 @@ R - .kbd
 D margin-right -3px
 R - .option[aria-checked='true'] .kbd
 D color var(--kbd-ink-chosen, var(--kbd-ink, var(--t-3)))
-S primitives/Select/Select.module.css
+S primitives/Select/Select.module.css 43
 R - .trigger
 D display inline-flex
 D align-items center
@@ -13702,7 +13702,7 @@ R - .none
 D padding 6px 8px
 D font-size 12.5px
 D color var(--t-3)
-S primitives/SidePanel/SidePanel.module.css
+S primitives/SidePanel/SidePanel.module.css 41
 Q 1 media reduced-motion=reduce
 R - .panel
 D min-width 0
@@ -13754,7 +13754,7 @@ R - .body
 D flex 1
 D overflow-y auto
 D padding 22px 28px 40px
-S primitives/Skeleton/Skeleton.module.css
+S primitives/Skeleton/Skeleton.module.css 45
 Q 1 media reduced-motion=reduce
 R - .skeleton
 D display block
@@ -13781,7 +13781,7 @@ F 100
 D opacity 0.55
 R 1 .skeleton
 D animation none
-S primitives/Spinner/Spinner.module.css
+S primitives/Spinner/Spinner.module.css 10
 Q 1 media reduced-motion=reduce
 R - .spin
 D flex none
@@ -13806,7 +13806,7 @@ D animation none
 R - .onFill
 D border-color color-mix(in srgb, currentColor 30%, transparent)
 D border-top-color currentColor
-S primitives/SplitButton/SplitButton.module.css
+S primitives/SplitButton/SplitButton.module.css 29
 R - .split
 D display inline-flex
 R - .split .main
@@ -13839,7 +13839,7 @@ D box-shadow inset 1px 0 0 color-mix(in srgb, var(--on-signal) 28%, transparent)
 R - .signal .more[aria-expanded='true']
 D background var(--signal-fill-pressed)
 D color var(--on-signal)
-S primitives/StepTrack/StepTrack.module.css
+S primitives/StepTrack/StepTrack.module.css 39
 Q 1 media reduced-motion=reduce
 R - .track
 D display grid
@@ -13935,7 +13935,7 @@ R 1 .track i
 D transition none
 R 1 .now i::after
 D content none
-S primitives/Switch/Switch.module.css
+S primitives/Switch/Switch.module.css 25
 Q 1 media reduced-motion=reduce
 R - .switch
 D flex none
@@ -13977,7 +13977,7 @@ D translate 10px 0
 R 1 .switch
 R 1 .knob
 D transition none
-S primitives/TaskGlyph/TaskGlyph.module.css
+S primitives/TaskGlyph/TaskGlyph.module.css 40
 Q 1 media reduced-motion=reduce
 R - .live
 D position relative
@@ -14013,7 +14013,7 @@ D flex none
 D color var(--t-3)
 R 1 .live::after
 D animation none
-S screens/AccountDoor/AccountDoor.module.css
+S screens/AccountDoor/AccountDoor.module.css 278
 Q 1 container - width<=940
 Q 2 media reduced-motion=reduce
 R - .page
@@ -14391,7 +14391,7 @@ D font-size 12.5px
 D color var(--t-3)
 R - .brings
 D margin-top 18px
-S screens/ApiVersionMismatch/ApiVersionMismatch.module.css
+S screens/ApiVersionMismatch/ApiVersionMismatch.module.css 287
 R - .screen
 D display flex
 D flex-direction column
@@ -14433,7 +14433,7 @@ R - .actions
 D display flex
 D flex-wrap wrap
 D gap 8px
-S screens/Artifacts/Artifacts.module.css
+S screens/Artifacts/Artifacts.module.css 300
 Q 1 media reduced-motion=reduce
 Q 2 container - width<=640
 Q 3 media hover=none
@@ -14945,7 +14945,7 @@ R - .cardMoreOpen
 D opacity 1
 R 3 .cardMore
 D opacity 1
-S screens/Automations/AutomationPage.module.css
+S screens/Automations/AutomationPage.module.css 295
 Q 1 media width<=720
 Q 2 container page width>=1100
 Q 3 media reduced-motion=reduce
@@ -15185,7 +15185,7 @@ R 2 .split .select
 D width 100%
 R 3 .bar
 D transition none
-S screens/Automations/Automations.module.css
+S screens/Automations/Automations.module.css 294
 Q 1 container - width<=680
 Q 2 container - width>=1080
 Q 3 container - width<=560
@@ -15599,7 +15599,7 @@ R 4 .starter
 R 4 .idea
 R 4 .ideaPlus
 D transition none
-S screens/ComingNext/ComingNext.module.css
+S screens/ComingNext/ComingNext.module.css 299
 Q 1 container news width<960
 R - .page
 D position relative
@@ -15797,7 +15797,7 @@ R 1 .top .say
 D grid-column 1
 D grid-row auto
 D justify-self start
-S screens/ComingNext/RoadmapPicture.module.css
+S screens/ComingNext/RoadmapPicture.module.css 279
 Q 1 media reduced-motion=reduce
 R - .frame
 D position relative
@@ -16576,7 +16576,7 @@ D !animation none
 R 1 .allowed
 D position static
 D margin 8px 8px 0
-S screens/DataNotMoved/DataNotMoved.module.css
+S screens/DataNotMoved/DataNotMoved.module.css 285
 R - .screen
 D display flex
 D flex-direction column
@@ -16641,7 +16641,7 @@ R - .show
 D margin-top 4px
 R - .report
 D margin-top 10px
-S screens/Home/ChatBar.module.css
+S screens/Home/ChatBar.module.css 288
 R - .bar
 D flex none
 D position relative
@@ -16665,7 +16665,7 @@ D display flex
 D align-items center
 D gap 2px
 D margin-right -7px
-S screens/Home/Home.module.css
+S screens/Home/Home.module.css 289
 Q 1 container home width<=1000
 R - .home
 D display flex
@@ -16803,7 +16803,7 @@ R 1 .middle
 D padding 0 28px
 R 1 .below
 D padding 36px 28px 22vh
-S screens/Launch/Launch.module.css
+S screens/Launch/Launch.module.css 283
 R - .launch
 D position relative
 D height 100%
@@ -16847,7 +16847,7 @@ D mask-image radial-gradient(ellipse 52% 62% at 50% 100%, #000 25%, transparent 
 R - .mark
 D position absolute
 D pointer-events none
-S screens/NewProject/NewProject.module.css
+S screens/NewProject/NewProject.module.css 290
 Q 1 media width<=760
 Q 2 media reduced-motion=reduce
 R - .page
@@ -17161,7 +17161,7 @@ R 2 .name
 D transition none
 R 2 .mark
 D animation none
-S screens/OpenFailed/OpenFailed.module.css
+S screens/OpenFailed/OpenFailed.module.css 284
 R - .screen
 D display flex
 D flex-direction column
@@ -17195,7 +17195,7 @@ D font 12px/1.55 var(--mono)
 D color var(--t-2)
 D overflow-wrap anywhere
 D user-select text
-S screens/ProfileInUse/ProfileInUse.module.css
+S screens/ProfileInUse/ProfileInUse.module.css 286
 R - .screen
 D display flex
 D flex-direction column
@@ -17233,7 +17233,7 @@ D margin 0
 D font-size 13px
 D line-height 1.55
 D color var(--t-2)
-S screens/ProjectRepositories/ProjectRepositories.module.css
+S screens/ProjectRepositories/ProjectRepositories.module.css 293
 R - .repositories
 D border-radius 12px
 R - .over
@@ -17248,7 +17248,7 @@ D display grid
 D min-width 0
 R - .cloning
 D padding-top 14px
-S screens/ProjectRules/ProjectRules.module.css
+S screens/ProjectRules/ProjectRules.module.css 292
 R - .rules
 D min-width 0
 R - .head
@@ -17351,7 +17351,7 @@ D margin-top 0
 R - .askMore
 D margin 4px 0 0
 D font-size 12.5px
-S screens/Welcome/Scenes.module.css
+S screens/Welcome/Scenes.module.css 282
 Q 1 media reduced-motion=reduce
 R - .enter
 D animation rise 620ms var(--ease) both
@@ -17552,7 +17552,7 @@ D stroke-dashoffset 0
 R 1 .piece
 R 1 .sealed
 D transform none
-S screens/Welcome/Station.module.css
+S screens/Welcome/Station.module.css 281
 Q 1 media reduced-motion=reduce
 R - .station
 D position absolute
@@ -17615,7 +17615,7 @@ D animation none
 D stroke-dashoffset 0
 R 1 .sketch
 D display none
-S screens/Welcome/Welcome.module.css
+S screens/Welcome/Welcome.module.css 277
 Q 1 media reduced-motion=reduce
 Q 2 media height<=760
 R - .welcome
@@ -17797,7 +17797,7 @@ D padding 36px 24px 16px
 R 2 .body
 D gap 14px
 D padding-top 16px
-S screens/WhatsNew/Releases.module.css
+S screens/WhatsNew/Releases.module.css 297
 Q 1 container news width<960
 R - .notes
 D display grid
@@ -17879,7 +17879,7 @@ D color var(--t-1)
 D text-decoration underline
 R 1 .releaseNotes
 D padding-left 6px
-S screens/WhatsNew/WhatsNew.module.css
+S screens/WhatsNew/WhatsNew.module.css 296
 Q 1 media reduced-motion=reduce
 Q 2 container news width<960
 R - .page
@@ -18428,7 +18428,7 @@ D grid-template-columns repeat(2, minmax(0, 1fr))
 R 2 .felt li:nth-child(3)
 D padding-left 0
 D box-shadow none
-S screens/WhatsNew/YourWorkers.module.css
+S screens/WhatsNew/YourWorkers.module.css 298
 Q 1 container - width<560
 Q 2 media reduced-motion=reduce
 R - .figure
@@ -18684,7 +18684,7 @@ R 2 .ping
 D animation none
 R 2 .packet
 D opacity 0
-S screens/WorkspaceWelcome/WorkspaceWelcome.module.css
+S screens/WorkspaceWelcome/WorkspaceWelcome.module.css 291
 Q 1 container - width<=640
 Q 2 container - width<=620
 Q 3 container welcome height<=640
@@ -19489,7 +19489,7 @@ D padding-left 14px
 D animation none
 R - .updating[data-layout='strip'] .updateUnsure
 D text-align left
-S screens/YourAccount/YourAccount.module.css
+S screens/YourAccount/YourAccount.module.css 280
 Q 1 media hover=none
 R - .picture
 D display inline-grid
@@ -19747,7 +19747,7 @@ D border-radius 99px
 D background var(--signal)
 R - .cardGo
 D color var(--t-4)
-S setup/AboutAlthar/AboutAlthar.module.css
+S setup/AboutAlthar/AboutAlthar.module.css 231
 Q 1 media hover=hover pointer=fine
 Q 2 media reduced-motion=reduce
 R - .header
@@ -19839,7 +19839,7 @@ D line-height 1.4
 D color var(--t-3)
 R 2 .out
 D transition none
-S setup/Accounts/AccountSignIn.module.css
+S setup/Accounts/AccountSignIn.module.css 230
 Q 1 media reduced-motion=reduce
 R - .signIn
 D display grid
@@ -19953,7 +19953,7 @@ D text-overflow ellipsis
 D white-space nowrap
 R 1 .under
 D animation none
-S setup/Accounts/Accounts.module.css
+S setup/Accounts/Accounts.module.css 229
 R - .accounts
 D min-width 0
 R - .place
@@ -20048,7 +20048,7 @@ D color var(--t-2)
 R - .removed
 D font-weight 400
 D color var(--t-3)
-S setup/AgentCatalog/AgentCatalog.module.css
+S setup/AgentCatalog/AgentCatalog.module.css 227
 Q 1 media width<=540
 R - .failed
 D color var(--signal)
@@ -20075,7 +20075,7 @@ D padding-top 14px
 R 1 .pair
 D grid-template-columns minmax(0, 1fr)
 D gap 0
-S setup/AgentCatalog/CatalogPicker.module.css
+S setup/AgentCatalog/CatalogPicker.module.css 228
 Q 1 media hover=hover pointer=fine
 Q 2 media hover=none
 R - .dialog
@@ -20285,7 +20285,7 @@ D margin-top -12px
 D align-items center
 D justify-content space-between
 D gap 8px
-S setup/AgentInstall/AgentInstall.module.css
+S setup/AgentInstall/AgentInstall.module.css 248
 R - .install
 D display grid
 D grid-template-columns 44px minmax(0, 1fr)
@@ -20329,7 +20329,7 @@ D gap 8px
 D margin 0
 D font-size 12.5px
 D color var(--t-2)
-S setup/AgentTabs/AgentTabs.module.css
+S setup/AgentTabs/AgentTabs.module.css 233
 Q 1 container - width<=520
 R - .list
 D display flex
@@ -20434,7 +20434,7 @@ D min-width 0
 R 1 .body
 D grid-template-columns minmax(0, 1fr)
 D gap 22px
-S setup/AgentsAway/AgentsAway.module.css
+S setup/AgentsAway/AgentsAway.module.css 249
 Q 1 container - width<=420
 R - .away
 D container-type inline-size
@@ -20485,7 +20485,7 @@ D white-space nowrap
 R - .failed
 D grid-column 2 / -1
 D padding-bottom 4px
-S setup/AppVersion/AppVersion.module.css
+S setup/AppVersion/AppVersion.module.css 232
 R - .version
 D display inline-flex
 D align-items baseline
@@ -20508,7 +20508,7 @@ D text-decoration-color currentColor
 R - .notes:active
 D color var(--t-1)
 D text-decoration-thickness 2px
-S setup/Charter/Charter.module.css
+S setup/Charter/Charter.module.css 261
 Q 1 media reduced-motion=reduce
 R - .charter
 D margin 0
@@ -20692,7 +20692,7 @@ D flex-basis 100%
 R 1 .word
 R 1 .token .remove
 D transition none
-S setup/CoAuthor/CoAuthor.module.css
+S setup/CoAuthor/CoAuthor.module.css 262
 Q 1 container - width<420
 Q 2 media reduced-motion=reduce
 R - .coAuthor
@@ -20866,7 +20866,7 @@ D animation none
 R 2 .trailer
 R 2 .althar
 D transition none
-S setup/Computers/Computers.module.css
+S setup/Computers/Computers.module.css 240
 Q 1 container - width<640
 Q 2 container - width<420
 Q 3 container - width<600
@@ -21501,7 +21501,7 @@ D overflow hidden
 D color var(--danger)
 D text-overflow ellipsis
 D white-space nowrap
-S setup/ConnectCard/ConnectCard.module.css
+S setup/ConnectCard/ConnectCard.module.css 258
 Q 1 media reduced-motion=reduce
 R - .card
 D display grid
@@ -21653,7 +21653,7 @@ R 1 .tick
 D animation none
 R 1 .page
 D transition none
-S setup/ConnectCard/ConnectParts.module.css
+S setup/ConnectCard/ConnectParts.module.css 259
 Q 1 media reduced-motion=reduce
 R - .text
 D margin 0
@@ -21933,7 +21933,7 @@ D text-align right
 D white-space nowrap
 R 1 .clip
 D animation none
-S setup/Connections/Connections.module.css
+S setup/Connections/Connections.module.css 256
 Q 1 container - width<=440
 Q 2 container - width<=280
 R - .list
@@ -22031,7 +22031,7 @@ D grid-template-columns minmax(0, 1fr)
 D padding-bottom 6px
 R 2 .needs > .actions
 D margin 2px 0 0 -8px
-S setup/ControlCenter/ControlCenter.module.css
+S setup/ControlCenter/ControlCenter.module.css 237
 Q 1 container - width<=140
 Q 2 media reduced-motion=reduce
 R - .panel
@@ -22445,7 +22445,7 @@ D transition none
 K - appear
 F 0
 D opacity 0
-S setup/Conventions/Conventions.module.css
+S setup/Conventions/Conventions.module.css 260
 R - .rule
 D display flex
 D flex-direction column
@@ -22484,7 +22484,7 @@ D overflow-wrap anywhere
 R - .name
 D margin-right 6px
 D color var(--t-2)
-S setup/EdgeMini/EdgeMini.module.css
+S setup/EdgeMini/EdgeMini.module.css 272
 R - .mini
 D position relative
 D display block
@@ -22613,7 +22613,7 @@ D width 7px
 D height 1.5px
 D border-radius 2px
 D background rgba(var(--taskbar-ink, 20, 20, 28), 0.55)
-S setup/EmptyState/EmptyState.module.css
+S setup/EmptyState/EmptyState.module.css 224
 R - .empty
 D display flex
 D align-items flex-start
@@ -22675,7 +22675,7 @@ D flex-wrap wrap
 D align-items center
 D gap 8px 12px
 D margin-top 9px
-S setup/FirstConnections/FirstConnections.module.css
+S setup/FirstConnections/FirstConnections.module.css 257
 R - .card
 D display grid
 D gap 10px
@@ -22751,7 +22751,7 @@ D font-size 12.5px
 D line-height 1.45
 D color var(--t-2)
 D text-wrap pretty
-S setup/Instructions/Instructions.module.css
+S setup/Instructions/Instructions.module.css 244
 R - .instructions
 D display grid
 D gap 8px
@@ -22807,7 +22807,7 @@ D line-height 1.5
 D color var(--t-2)
 D white-space pre-wrap
 D overflow-wrap anywhere
-S setup/ModelSwitches/ModelSwitches.module.css
+S setup/ModelSwitches/ModelSwitches.module.css 235
 R - .count
 D font-size 12px
 D color var(--t-3)
@@ -22832,7 +22832,7 @@ D margin 0
 D padding 0 2px
 D font-size 12px
 D color var(--t-3)
-S setup/OtherTools/OtherTools.module.css
+S setup/OtherTools/OtherTools.module.css 251
 Q 1 starting
 Q 2 media reduced-motion=reduce
 R - .wrap
@@ -23158,7 +23158,7 @@ R 2 .drawer:not([data-open]) .notch
 D scale none
 R 2 .rise [data-rise]
 D translate none
-S setup/OwnSetup/OwnSetup.module.css
+S setup/OwnSetup/OwnSetup.module.css 234
 R - .group
 D min-width 0
 R - .path
@@ -23169,7 +23169,7 @@ R - .dir
 D color var(--t-3)
 R - .name
 D color var(--t-1)
-S setup/Phones/PairPhone.module.css
+S setup/Phones/PairPhone.module.css 273
 Q 1 container - width<580
 Q 2 media reduced-motion=reduce
 R - .frame
@@ -23361,7 +23361,7 @@ D padding-top 10px
 D border-top 1px solid var(--line)
 D font-size 12px
 D color var(--t-3)
-S setup/Phones/PhoneList.module.css
+S setup/Phones/PhoneList.module.css 274
 Q 1 media reduced-motion=reduce
 Q 2 container - width<640
 R - .rows
@@ -23449,7 +23449,7 @@ D color var(--t-3)
 D text-overflow ellipsis
 R 2 .pair.pair
 D grid-column 1 / -1
-S setup/Preferences/Preferences.module.css
+S setup/Preferences/Preferences.module.css 226
 Q 1 media reduced-motion=reduce
 R - .list
 D display grid
@@ -23880,7 +23880,7 @@ D color var(--t-1)
 R - .track[data-disabled]
 D cursor default
 D opacity 0.6
-S setup/ProjectNotes/ProjectNotes.module.css
+S setup/ProjectNotes/ProjectNotes.module.css 243
 Q 1 media reduced-motion=reduce
 R - .notes
 D display grid
@@ -23950,7 +23950,7 @@ D gap 6px
 D margin-left auto
 R 1 .actions
 D transition none
-S setup/ProjectPulse/InkStrip.module.css
+S setup/ProjectPulse/InkStrip.module.css 241
 Q 1 media hover=hover pointer=fine
 Q 2 media reduced-motion=reduce
 R - .strip
@@ -24044,7 +24044,7 @@ R 2 .dot::before
 D transition none
 R 2 .notch[data-landed]
 D animation none
-S setup/ProjectPulse/ProjectPulse.module.css
+S setup/ProjectPulse/ProjectPulse.module.css 242
 P --pulse-stage true '<color>' | transparent
 P --pulse-mark true '<color>' | transparent
 Q 1 media hover=hover pointer=fine
@@ -24164,7 +24164,7 @@ D transition none
 R 3 .grid i
 R 3 .mark[data-landed]
 D animation none
-S setup/ProjectSetup/ProjectSetup.module.css
+S setup/ProjectSetup/ProjectSetup.module.css 253
 Q 1 media reduced-motion=reduce
 R - .ownerName
 D display grid
@@ -24676,7 +24676,7 @@ D opacity 0.5
 R 1 .landing
 R 1 .repoActOn > svg
 D animation none
-S setup/Relay/Relay.module.css
+S setup/Relay/Relay.module.css 276
 Q 1 container - width<=640
 R - .card
 D overflow hidden
@@ -24795,7 +24795,7 @@ D display inline-flex
 D align-items center
 D gap 6px
 D color var(--ok-ink)
-S setup/Relay/RelayWire.module.css
+S setup/Relay/RelayWire.module.css 275
 Q 1 container - width<=520
 Q 2 media reduced-motion=reduce
 R - .frame
@@ -24983,13 +24983,13 @@ R 2 .comet
 D !animation none
 R 2 .comet
 D display none
-S setup/RepositoryClone/RepositoryClone.module.css
+S setup/RepositoryClone/RepositoryClone.module.css 254
 R - .clone
 D --ink var(--signal)
 D padding 12px 0 16px
 D margin-bottom 8px
 D border-block 1px solid var(--line)
-S setup/RepositoryFiles/RepositoryFiles.module.css
+S setup/RepositoryFiles/RepositoryFiles.module.css 245
 R - .files
 D display grid
 D gap 12px
@@ -25035,7 +25035,7 @@ D color var(--t-3)
 D white-space nowrap
 R - .stateOn
 D color var(--t-1)
-S setup/RepositoryMap/RepositoryMap.module.css
+S setup/RepositoryMap/RepositoryMap.module.css 252
 Q 1 media hover=hover pointer=fine
 Q 2 media reduced-motion=reduce
 R - .map
@@ -25212,7 +25212,7 @@ D animation none
 R 2 .opens
 R 2 .wire .litPath
 D transition none
-S setup/RepositoryPick/RepositoryPick.module.css
+S setup/RepositoryPick/RepositoryPick.module.css 250
 R - .pick
 D display grid
 D gap 12px
@@ -25318,7 +25318,7 @@ R - .repoFacts
 D font-size 12px
 D color var(--t-3)
 D white-space nowrap
-S setup/ReviewSeal/ReviewSeal.module.css
+S setup/ReviewSeal/ReviewSeal.module.css 264
 Q 1 media reduced-motion=reduce
 R - .reviewSeal
 D display grid
@@ -25379,7 +25379,7 @@ D display block
 D flex none
 R 1 .folded
 D transition none
-S setup/Runnables/Runnables.module.css
+S setup/Runnables/Runnables.module.css 246
 R - .stack
 D display grid
 D gap 14px
@@ -25504,7 +25504,7 @@ D border-top 1px solid var(--line)
 D border-bottom 1px solid var(--line)
 R - .more
 D padding-bottom 0
-S setup/Runtimes/Runtimes.module.css
+S setup/Runtimes/Runtimes.module.css 247
 Q 1 container - width<=440
 R - .runtimes
 D container-type inline-size
@@ -25572,7 +25572,7 @@ R 1 .row
 D grid-template-columns 16px minmax(0, 1fr)
 R 1 .actions
 D grid-column 2
-S setup/SettingParts/SettingParts.module.css
+S setup/SettingParts/SettingParts.module.css 225
 Q 1 media hover=hover pointer=fine
 Q 2 media hover=none
 Q 3 media reduced-motion=reduce
@@ -25907,7 +25907,7 @@ D animation-duration 1ms
 R 3 .itemChevron
 R 3 .moreChevron
 D transition none
-S setup/SettingsLayout/SettingsLayout.module.css
+S setup/SettingsLayout/SettingsLayout.module.css 271
 Q 1 media width<820
 R - .page
 D height 100%
@@ -25957,7 +25957,7 @@ D grid-template-columns minmax(0, 1fr)
 D padding-inline 24px
 R 1 .side
 D position static
-S setup/SettingsNav/SettingsNav.module.css
+S setup/SettingsNav/SettingsNav.module.css 270
 Q 1 media reduced-motion=reduce
 R - .nav
 D display grid
@@ -26053,7 +26053,7 @@ R - .danger:active
 D background var(--danger-hover)
 R 1 .section
 D transition none
-S setup/SetupTimeline/SetupTimeline.module.css
+S setup/SetupTimeline/SetupTimeline.module.css 269
 Q 1 media hover=hover pointer=fine
 Q 2 media reduced-motion=reduce
 R - .setup
@@ -26222,7 +26222,7 @@ R 2 .words
 R 2 .actions
 R 2 .adding
 D transition none
-S setup/SetupWalk/SetupWalk.module.css
+S setup/SetupWalk/SetupWalk.module.css 239
 Q 1 media reduced-motion=reduce
 R - .board
 D display grid
@@ -26559,7 +26559,7 @@ R 1 .line .comet
 D animation none
 R 1 .line .comet
 D display none
-S setup/Skills/Skills.module.css
+S setup/Skills/Skills.module.css 236
 R - .description
 D display -webkit-box
 D overflow hidden
@@ -26675,7 +26675,7 @@ R - .actions
 D display flex
 D justify-content flex-end
 D gap 8px
-S setup/Storage/Storage.module.css
+S setup/Storage/Storage.module.css 268
 R - .places > .place[data-opened]
 D background-color transparent
 R - .end
@@ -26723,7 +26723,7 @@ D font-family var(--mono)
 D font-size 11px
 D user-select text
 D color var(--t-2)
-S setup/TaskFolderPlace/TaskFolderPlace.module.css
+S setup/TaskFolderPlace/TaskFolderPlace.module.css 266
 R - .place
 D display inline-flex
 D align-items center
@@ -26794,7 +26794,7 @@ D border-radius 50%
 D background var(--warm)
 R - .problem
 D margin 0
-S setup/TaskFolders/TaskFolders.module.css
+S setup/TaskFolders/TaskFolders.module.css 267
 Q 1 media reduced-motion=reduce
 R - .space
 D display grid
@@ -27031,7 +27031,7 @@ D transition opacity 700ms var(--ease-out)
 R - .glow::before
 D opacity 1
 D transition none
-S setup/TaskPreviews/PullRequestCard.module.css
+S setup/TaskPreviews/PullRequestCard.module.css 263
 R - .pullRequest
 D margin 0
 D min-width 0
@@ -27056,7 +27056,7 @@ D font-weight 600
 D color var(--t-1)
 R - .number
 D color var(--t-3)
-S setup/TaskPreviews/TaskPreviews.module.css
+S setup/TaskPreviews/TaskPreviews.module.css 265
 Q 1 media reduced-motion=reduce
 R - .previews
 D display grid
@@ -27287,7 +27287,7 @@ D padding 0
 D list-style none
 R 1 .bar
 D transition none
-S setup/ToolTiles/ToolTiles.module.css
+S setup/ToolTiles/ToolTiles.module.css 238
 X skillFile setup/ToolTiles/ToolTiles.module.css#file
 Q 1 container - width<560
 Q 2 container - width<340
@@ -27836,13 +27836,13 @@ R - .tile.tile > :last-child > :first-child
 D overflow hidden
 D text-overflow ellipsis
 D white-space nowrap
-S setup/UpstreamOffer/UpstreamOffer.module.css
+S setup/UpstreamOffer/UpstreamOffer.module.css 255
 R - .stays
 D margin 0
 D font-size 11.5px
 D line-height 1.5
 D color var(--t-3)
-S storybook/Introduction.module.css
+S storybook/Introduction.module.css 308
 Q 1 media width<=560
 Q 2 media reduced-motion=reduce
 R - .hero
@@ -28009,7 +28009,7 @@ D box-shadow inset 0 0 0 1px var(--line)
 D font 12px/1.6 var(--mono)
 D color var(--t-1)
 D overflow-x auto
-S storybook/Principles.module.css
+S storybook/Principles.module.css 309
 Q 1 media width<=720
 Q 2 media reduced-motion=reduce
 R - .hero
@@ -28249,7 +28249,7 @@ D grid-column 2
 D justify-self start
 R 2 .indexItem
 D transition none
-S storybook/States.module.css
+S storybook/States.module.css 310
 R - .compact
 R - .wide
 R - .thread
@@ -28290,7 +28290,7 @@ D margin -4px
 D padding 4px
 D border-radius 8px
 D background #1d1c21
-S storybook/ThreadFrame.module.css
+S storybook/ThreadFrame.module.css 311
 R - .frame
 D display grid
 D grid-template-columns minmax(0, 1fr)
@@ -28311,7 +28311,7 @@ R - .note
 D margin 16px 0 0
 D font-size 12px
 D color var(--t-3)
-S thread/AltharLine/AltharLine.module.css
+S thread/AltharLine/AltharLine.module.css 57
 R - .line
 D display flex
 D align-items flex-start
@@ -28343,7 +28343,7 @@ D flex-direction column
 D gap 2px
 D min-width 0
 D padding-left 0
-S thread/Arrived/Arrived.module.css
+S thread/Arrived/Arrived.module.css 63
 R - .head
 D display flex
 D align-items center
@@ -28383,7 +28383,7 @@ D gap 4px 10px
 D margin 6px 0 0 26px
 D font-size 12px
 D color var(--t-3)
-S thread/Asides/Asides.module.css
+S thread/Asides/Asides.module.css 52
 R - .strip
 D position relative
 D z-index 1
@@ -28597,7 +28597,7 @@ D white-space nowrap
 D text-overflow ellipsis
 D font-size 11.5px
 D color var(--t-3)
-S thread/Canvas/ArtifactDrawing.module.css
+S thread/Canvas/ArtifactDrawing.module.css 83
 R - .drawing
 D position relative
 D width 100%
@@ -28642,7 +28642,7 @@ D max-width 100%
 D font-size 13px
 D white-space nowrap
 D text-overflow ellipsis
-S thread/Canvas/ArtifactHead.module.css
+S thread/Canvas/ArtifactHead.module.css 82
 R - .sep
 D flex none
 D color var(--t-4)
@@ -28686,7 +28686,7 @@ D text-overflow ellipsis
 D white-space nowrap
 D font-size 12px
 D color var(--t-3)
-S thread/Canvas/ArtifactPicture.module.css
+S thread/Canvas/ArtifactPicture.module.css 84
 R - .picture
 D display flex
 D flex-direction column
@@ -28826,7 +28826,7 @@ R - .foldedOn
 D flex none
 D margin-left auto
 D white-space nowrap
-S thread/Canvas/Canvas.module.css
+S thread/Canvas/Canvas.module.css 78
 R - .line
 D display flex
 D align-items flex-start
@@ -29206,7 +29206,7 @@ D margin 0
 D font-size 12.5px
 D line-height 1.45
 D color var(--t-1)
-S thread/Canvas/SaveToRepo.module.css
+S thread/Canvas/SaveToRepo.module.css 85
 R - .save
 D display flex
 D flex-direction column
@@ -29423,7 +29423,7 @@ D padding 10px 12px
 D border-top 1px solid var(--line)
 R - .gap
 D flex 1
-S thread/Checked/Checked.module.css
+S thread/Checked/Checked.module.css 74
 R - .checks
 D display flex
 D flex-direction column
@@ -29478,13 +29478,13 @@ D margin 2px 0 8px 22px
 D font-size 13px
 D line-height 1.5
 D color var(--t-2)
-S thread/CheckoutAsk/CheckoutAsk.module.css
+S thread/CheckoutAsk/CheckoutAsk.module.css 110
 R - .untracked
 D margin 8px 0 0
 D font-size 12px
 D line-height 1.45
 D color var(--t-3)
-S thread/Code/Code.module.css
+S thread/Code/Code.module.css 71
 R - .title
 D display inline-flex
 D align-items center
@@ -29920,7 +29920,7 @@ D flex 1
 D min-height 0
 D overflow auto
 D padding 14px 20px 24px
-S thread/CodeBlock/CodeBlock.module.css
+S thread/CodeBlock/CodeBlock.module.css 75
 R - .block
 D margin 0
 D border-radius 10px
@@ -30020,7 +30020,7 @@ D color var(--syn-comment)
 D font-style italic
 R - .punct
 D color var(--syn-punct)
-S thread/ComputerUse/ComputerUse.module.css
+S thread/ComputerUse/ComputerUse.module.css 68
 R - .root
 D display flex
 D flex-direction column
@@ -30130,7 +30130,7 @@ D color var(--t-3)
 R - .save
 D top 20px
 D right 20px
-S thread/Diff/Diff.module.css
+S thread/Diff/Diff.module.css 76
 R - .diff
 D display grid
 D padding 4px 0
@@ -30272,7 +30272,7 @@ D box-shadow inset 0 0 0 100vmax var(--signal-dim)
 R - .picked .n
 D color var(--t-1)
 D background-image linear-gradient(var(--signal-hover), var(--signal-hover))
-S thread/DocPanel/DocPanel.module.css
+S thread/DocPanel/DocPanel.module.css 77
 R - .path
 D flex 1
 D min-width 0
@@ -30292,7 +30292,7 @@ R - .said
 D margin 0
 D font-size 13px
 D color var(--t-3)
-S thread/Document/Document.module.css
+S thread/Document/Document.module.css 86
 Q 1 media reduced-motion=reduce
 R - .doc
 D border-radius var(--r-lg)
@@ -30361,7 +30361,7 @@ R - .more:active
 D background var(--hover-paper)
 R - .more:focus-visible
 D outline-offset -1.5px
-S thread/Evidence/Evidence.module.css
+S thread/Evidence/Evidence.module.css 88
 R - .evidence
 D display flex
 D flex-direction column
@@ -30432,7 +30432,7 @@ D line-height 1.45
 D color var(--t-1)
 R - .unverified li::marker
 D color var(--t-3)
-S thread/External/External.module.css
+S thread/External/External.module.css 89
 R - .ext
 D border-radius 9px
 D box-shadow inset 0 0 0 1px var(--line-2)
@@ -30554,7 +30554,7 @@ D white-space nowrap
 R - .still.result:hover
 D background none
 D color var(--t-2)
-S thread/FailedLogs/FailedLogs.module.css
+S thread/FailedLogs/FailedLogs.module.css 55
 R - .logs
 D display grid
 D gap 10px
@@ -30573,7 +30573,7 @@ D text-underline-offset 3px
 R - .open:hover
 D color var(--t-1)
 D text-decoration-color currentColor
-S thread/FileArtifact/FileArtifact.module.css
+S thread/FileArtifact/FileArtifact.module.css 90
 R - .art
 D border-radius var(--r-lg)
 D background var(--paper)
@@ -30737,7 +30737,7 @@ D color var(--t-1)
 R - .viewed .actions > :not(.view)
 D position relative
 D z-index 1
-S thread/Furniture/Furniture.module.css
+S thread/Furniture/Furniture.module.css 64
 R - .divider
 D display flex
 D align-items center
@@ -30856,7 +30856,7 @@ D display flex
 D flex-direction column
 D gap 2px
 D min-width 0
-S thread/Gallery/Gallery.module.css
+S thread/Gallery/Gallery.module.css 91
 Q 1 media width<=720
 R - .gallery
 D display block
@@ -30932,7 +30932,7 @@ R - .note
 D display block
 D color var(--t-3)
 D font-size 12px
-S thread/Graph/Graph.module.css
+S thread/Graph/Graph.module.css 93
 Q 1 media reduced-motion=reduce
 R - .strip
 D display flex
@@ -31071,7 +31071,7 @@ D padding 10px
 D border-radius var(--r)
 D background var(--paper)
 D box-shadow inset 0 0 0 1px var(--line-2)
-S thread/Inline/Inline.module.css
+S thread/Inline/Inline.module.css 95
 R - .ref
 D display inline-flex
 D align-items center
@@ -31123,7 +31123,7 @@ R - .cite:hover
 R - .cite:focus-visible
 D background var(--ink-fill)
 D color var(--on-ink)
-S thread/Lightbox/Lightbox.module.css
+S thread/Lightbox/Lightbox.module.css 66
 Q 1 media reduced-motion=reduce
 R - .overlay
 D position fixed
@@ -31267,7 +31267,7 @@ D width auto
 D height auto
 D max-width min(100%, calc(var(--nw) * 1px))
 D max-height min(100%, calc(var(--nh) * 1px))
-S thread/Lightbox/SavePicture.module.css
+S thread/Lightbox/SavePicture.module.css 67
 Q 1 media hover=none
 R - .save
 D position absolute
@@ -31293,7 +31293,7 @@ D background var(--danger-dim)
 D color var(--danger)
 R 1 .save
 D opacity 1
-S thread/Markdown/Markdown.module.css
+S thread/Markdown/Markdown.module.css 73
 Q 1 media hover=none
 Q 2 media reduced-motion=reduce
 R - .md
@@ -31525,7 +31525,7 @@ D font-size 14px
 R - .md :is(td, th) :is(h1, h2, h3, h4, h5, h6)
 R - .file :is(td, th) .heading
 D margin 0 0 6px
-S thread/McpAct/McpAct.module.css
+S thread/McpAct/McpAct.module.css 97
 R - .card
 D display grid
 D gap 4px
@@ -31570,7 +31570,7 @@ D display -webkit-box
 D -webkit-line-clamp 4
 D -webkit-box-orient vertical
 D overflow hidden
-S thread/MergeLine/MergeLine.module.css
+S thread/MergeLine/MergeLine.module.css 62
 R - .card
 D display flex
 D flex-direction column
@@ -31689,7 +31689,7 @@ R - .folded .link:hover
 D text-decoration underline
 R - .branch
 D color var(--t-3)
-S thread/NotBroughtIn/NotBroughtIn.module.css
+S thread/NotBroughtIn/NotBroughtIn.module.css 50
 R - .missed
 D display flex
 D flex-direction column
@@ -31721,7 +31721,7 @@ R - .name
 D color var(--t-2)
 R - .missed[data-busy]
 D opacity 0.7
-S thread/NoteDetails/NoteDetails.module.css
+S thread/NoteDetails/NoteDetails.module.css 56
 R - .details
 D min-width 0
 D font-size 12px
@@ -31758,7 +31758,7 @@ D color var(--t-2)
 R - .drawn
 D min-width 0
 D margin-top 4px
-S thread/Permission/Permission.module.css
+S thread/Permission/Permission.module.css 96
 Q 1 media reduced-motion=reduce
 R - .pos
 D font-weight 450
@@ -32016,7 +32016,7 @@ D font 11.5px/1.5 var(--mono)
 D color var(--t-3)
 D white-space pre-wrap
 D word-break break-word
-S thread/Plan/Plan.module.css
+S thread/Plan/Plan.module.css 98
 R - .plan
 D padding 11px 14px 8px
 D border-radius var(--r-lg)
@@ -32068,7 +32068,7 @@ D color var(--t-1)
 D font-weight 500
 R - .queued .text
 D color var(--t-3)
-S thread/PushRequest/PushRequest.module.css
+S thread/PushRequest/PushRequest.module.css 69
 R - .card
 D border-radius var(--r-lg)
 D background var(--n-1)
@@ -32138,7 +32138,7 @@ D gap 10px
 D padding 6px 16px 12px
 R - .commits:last-child
 D padding-bottom 12px
-S thread/Question/Question.module.css
+S thread/Question/Question.module.css 99
 Q 1 media reduced-motion=reduce
 R - .count
 D font-weight 450
@@ -32306,7 +32306,7 @@ D white-space nowrap
 D color var(--t-2)
 R 1 .option
 D transition none
-S thread/RateLimit/RateLimit.module.css
+S thread/RateLimit/RateLimit.module.css 100
 R - .meta
 D margin -3px 0 0
 D font-size 12px
@@ -32314,7 +32314,7 @@ D color var(--t-3)
 R - .picked
 D font-size inherit
 D color inherit
-S thread/Reasoning/Reasoning.module.css
+S thread/Reasoning/Reasoning.module.css 102
 Q 1 media reduced-motion=reduce
 R - .thinking
 D display flex
@@ -32428,7 +32428,7 @@ R 1 .sheen
 D display none
 R 1 .relabelled
 D animation none
-S thread/Relayed/Relayed.module.css
+S thread/Relayed/Relayed.module.css 101
 R - .relayed
 D display flex
 D flex-direction column
@@ -32475,7 +32475,7 @@ D display flex
 D align-items center
 D min-height 18px
 D margin-top 4px
-S thread/Review/Review.module.css
+S thread/Review/Review.module.css 103
 R - .label
 D font-weight 600
 D color var(--t-1)
@@ -32686,7 +32686,7 @@ R - .reach
 D display inline-flex
 D align-items center
 D gap 5px
-S thread/ReviewDraft/ReviewDraft.module.css
+S thread/ReviewDraft/ReviewDraft.module.css 70
 R - .card
 D border-radius var(--r-lg)
 D background var(--n-1)
@@ -32874,7 +32874,7 @@ D white-space nowrap
 D color var(--t-3)
 R - .struck
 D text-decoration line-through
-S thread/ReviewLine/ReviewLine.module.css
+S thread/ReviewLine/ReviewLine.module.css 104
 Q 1 media reduced-motion=reduce
 R - .review
 D display block
@@ -32931,7 +32931,7 @@ D background var(--n-1)
 D box-shadow inset 0 0 0 1px var(--line)
 R 1 .chevron
 D transition none
-S thread/ReviewOffer/ReviewOffer.module.css
+S thread/ReviewOffer/ReviewOffer.module.css 51
 R - .offer
 D display flex
 D flex-direction column
@@ -32959,7 +32959,7 @@ R - .decline
 D color var(--t-3)
 R - .offer[data-busy]
 D opacity 0.7
-S thread/Reviewer/FindingNote.module.css
+S thread/Reviewer/FindingNote.module.css 119
 R - .note
 D max-width 720px
 D padding 9px 12px 10px
@@ -33047,7 +33047,7 @@ R - .commit
 D margin-left 6px
 D font 11.5px/18px var(--mono)
 D color var(--t-3)
-S thread/Reviewer/Reviewer.module.css
+S thread/Reviewer/Reviewer.module.css 120
 R - .verdict
 D display block
 R - .said
@@ -33139,7 +33139,7 @@ R - .name
 D min-width 0
 D overflow hidden
 D text-overflow ellipsis
-S thread/Round/Round.module.css
+S thread/Round/Round.module.css 105
 Q 1 media hover=none
 R - .round
 D display block
@@ -33179,7 +33179,7 @@ D gap 6px
 D font-size 12.5px
 D font-weight 600
 D color var(--t-1)
-S thread/RunCard/RunCard.module.css
+S thread/RunCard/RunCard.module.css 65
 R - .card
 D display flex
 D align-items center
@@ -33336,7 +33336,7 @@ R - .env
 D color var(--syn-type)
 R - .eq
 D color var(--syn-punct)
-S thread/SelectedWords/SelectedWords.module.css
+S thread/SelectedWords/SelectedWords.module.css 53
 R - .sheet
 D position fixed
 D z-index var(--z-float)
@@ -33356,7 +33356,7 @@ K - grow
 F 0
 D opacity 0
 D scale var(--scale-pop)
-S thread/Shots/Shots.module.css
+S thread/Shots/Shots.module.css 87
 R - .wrap
 D display flex
 D flex-direction column
@@ -33440,7 +33440,7 @@ D background var(--n-1)
 D color var(--t-1)
 R - .more:active
 D background var(--hover-paper)
-S thread/SmallChange/SmallChange.module.css
+S thread/SmallChange/SmallChange.module.css 60
 Q 1 media reduced-motion=reduce
 R - .card
 D position relative
@@ -33634,7 +33634,7 @@ R - .to
 D justify-self start
 D margin -3px 0 0 -9px
 D color var(--t-2)
-S thread/Snippet/Snippet.module.css
+S thread/Snippet/Snippet.module.css 107
 R - .snippet
 D display flex
 D align-items center
@@ -33690,7 +33690,7 @@ D color var(--term-t4)
 R - :global([data-term='dark']) .actions button:hover
 D background rgba(255, 255, 255, 0.08)
 D color var(--on-dark)
-S thread/StartedTask/StartedTask.module.css
+S thread/StartedTask/StartedTask.module.css 61
 R - .chip
 D display flex
 D align-items center
@@ -33754,7 +33754,7 @@ D min-width 0
 D max-width 45%
 D overflow hidden
 D text-overflow ellipsis
-S thread/Step/Step.module.css
+S thread/Step/Step.module.css 92
 R - .step
 D display flex
 D align-items center
@@ -33845,7 +33845,7 @@ D padding 4px 0 2px 98px
 D font-size 13px
 D line-height 1.55
 D color var(--t-2)
-S thread/StepGraph/StepGraph.module.css
+S thread/StepGraph/StepGraph.module.css 94
 R - .graph
 D position relative
 D display flex
@@ -34168,7 +34168,7 @@ D font-size 11.5px
 D font-variant-numeric tabular-nums
 D text-align center
 D color var(--t-3)
-S thread/Stuck/Stuck.module.css
+S thread/Stuck/Stuck.module.css 108
 Q 1 media width<=480
 R - .said
 D margin 4px 0 0
@@ -34236,7 +34236,7 @@ R - .report
 D flex-shrink 0
 D margin-left auto
 D white-space nowrap
-S thread/SubAgents/SubAgents.module.css
+S thread/SubAgents/SubAgents.module.css 111
 R - .subs
 D display flex
 D flex-direction column
@@ -34290,7 +34290,7 @@ R - .failed .meta
 D color var(--danger)
 R - .failed .row > svg:first-child
 D color var(--danger)
-S thread/SystemLine/SystemLine.module.css
+S thread/SystemLine/SystemLine.module.css 59
 Q 1 media hover=hover pointer=fine
 Q 2 media reduced-motion=reduce
 R - .line
@@ -34396,7 +34396,7 @@ R 2 .head
 R 2 .opens
 R 2 .chevron
 D transition none
-S thread/Table/Table.module.css
+S thread/Table/Table.module.css 72
 R - .wrap
 D border-radius 10px
 D background var(--paper)
@@ -34480,7 +34480,7 @@ D top 0
 D z-index 1
 D border-bottom 0
 D box-shadow inset 0 -1px 0 var(--line)
-S thread/TablePanel/TablePanel.module.css
+S thread/TablePanel/TablePanel.module.css 112
 Q 1 container - width<=440
 R - .path
 D flex 1 1 0
@@ -34526,7 +34526,7 @@ R - .said
 D margin 0
 D font-size 13px
 D color var(--t-3)
-S thread/TaskFace/TaskFace.module.css
+S thread/TaskFace/TaskFace.module.css 115
 R - .face
 D height 100%
 D min-height 0
@@ -34584,7 +34584,7 @@ D position absolute
 D bottom calc(var(--composer-floats, 0px) + 12px)
 D left 50%
 D translate -50% 0
-S thread/Terminal/Terminal.module.css
+S thread/Terminal/Terminal.module.css 54
 Q 1 media reduced-motion=reduce
 R - .term
 D overflow hidden
@@ -34686,7 +34686,7 @@ D background var(--term-raised)
 D color var(--term-t1)
 R - :global([data-term='dark']) .chevron
 D color var(--term-t4)
-S thread/Thread/Thread.module.css
+S thread/Thread/Thread.module.css 114
 R - .thread
 D display block
 R - .thread > :not(:first-child)
@@ -34723,7 +34723,7 @@ D margin 0 auto
 D padding 0 calc(32px * var(--sp))
 R - .wide
 D max-width calc(var(--measure) + 140px)
-S thread/ThreadNavigator/ThreadNavigator.module.css
+S thread/ThreadNavigator/ThreadNavigator.module.css 113
 Q 1 media reduced-motion=reduce
 Q 2 media pointer=coarse
 R - .navigator
@@ -34796,7 +34796,7 @@ R 1 .tick
 D transition none
 R 2 .stop
 D height 24px
-S thread/ThreadSkeleton/ThreadSkeleton.module.css
+S thread/ThreadSkeleton/ThreadSkeleton.module.css 116
 R - .thread
 D display grid
 D gap 30px
@@ -34809,7 +34809,7 @@ D border-radius 16px 16px 5px 16px
 R - .turn
 D display grid
 D gap 14px
-S thread/Tool/Tool.module.css
+S thread/Tool/Tool.module.css 117
 Q 1 media reduced-motion=reduce
 R - .tool
 D border-radius 10px
@@ -35045,7 +35045,7 @@ R 1 .row
 R 1 .copy
 R 1 .caret
 D transition none
-S thread/Turn/Turn.module.css
+S thread/Turn/Turn.module.css 118
 Q 1 media hover=none
 R - .turn
 D display block
@@ -35122,7 +35122,7 @@ D margin-left 8px
 D font-size 11px
 D color var(--t-3)
 D font-variant-numeric tabular-nums
-S thread/UndoTurn/UndoTurnDialog.module.css
+S thread/UndoTurn/UndoTurnDialog.module.css 49
 Q 1 media width<=450
 R - .selected
 D margin-bottom 16px
@@ -35195,7 +35195,7 @@ D gap 8px
 R 1 .confirm
 D top 8vh
 D max-height 84vh
-S thread/WorkLine/WorkLine.module.css
+S thread/WorkLine/WorkLine.module.css 122
 Q 1 media reduced-motion=reduce
 R - .work
 D display block
@@ -35286,7 +35286,7 @@ D width 100%
 D height 100%
 R 1 .chevron
 D transition none
-S thread/WorkStep/WorkStep.module.css
+S thread/WorkStep/WorkStep.module.css 121
 R - .step
 D display flex
 D align-items baseline
@@ -35329,7 +35329,7 @@ D color var(--t-1)
 R - .action:focus-visible
 D outline-offset 2px
 D border-radius 3px
-S thread/Workbench/Workbench.module.css
+S thread/Workbench/Workbench.module.css 106
 R - .bench
 D --code-surface var(--n-1)
 D position relative
@@ -35346,7 +35346,7 @@ R - .bench aside
 D height 100%
 D background var(--n-1)
 D border-left-color var(--line)
-S thread/WorkedFor/WorkedFor.module.css
+S thread/WorkedFor/WorkedFor.module.css 58
 Q 1 media reduced-motion=reduce
 R - .worked
 D display block
@@ -35468,7 +35468,7 @@ R 1 .doing
 D animation none
 R 1 .sheen
 D display none
-S thread/You/You.module.css
+S thread/You/You.module.css 123
 Q 1 media hover=none
 Q 2 media reduced-motion=reduce
 R - .you
