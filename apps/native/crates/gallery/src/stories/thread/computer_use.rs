@@ -58,8 +58,9 @@ impl RenderOnce for Playing {
         };
         let ask = ComputerAsk {
             id: "ask-1".into(),
-            reason: "Copy the reviewed note from Writer into Reader, and check that Reader shows it."
-                .into(),
+            reason:
+                "Copy the reviewed note from Writer into Reader, and check that Reader shows it."
+                    .into(),
             display: true,
         };
         let computer = if phase == ComputerPhase::Asking || answered.is_none() {
@@ -69,9 +70,7 @@ impl RenderOnce for Playing {
                 SharedString::from("Waiting for you to approve computer use."),
             )
             .ask(ask)
-            .on_answer(move |given, window, cx| {
-                set(ComputerPhase::Active, Some(given))(window, cx)
-            })
+            .on_answer(move |given, window, cx| set(ComputerPhase::Active, Some(given))(window, cx))
         } else {
             ComputerUse::new(
                 (self.id.clone(), "use"),
@@ -87,7 +86,9 @@ impl RenderOnce for Playing {
 }
 
 pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
-    let phase = props.get::<ComputerPhase>("phase").unwrap_or(ComputerPhase::Active);
+    let phase = props
+        .get::<ComputerPhase>("phase")
+        .unwrap_or(ComputerPhase::Active);
     let mut computer = ComputerUse::new(props.id(), phase, props.text("activity"));
     if let Some(ask) = props.get::<ComputerAsk>("ask") {
         computer = computer.ask(ask);

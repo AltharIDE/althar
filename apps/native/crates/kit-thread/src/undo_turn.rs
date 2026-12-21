@@ -333,3 +333,173 @@ mod tests {
         assert!(!blocked(false, true));
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The cases of the web's `UndoTurn.test.tsx`, all five. `aria-controls` on the expander is not carried (see the
+    //! top of this file), so the case that reads the prompt through it reads the painted words instead.
+
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::{ErrorKind, UndoTurnDialog};
+    use crate::{
+        flow_test::{Count, app, keys, named, names, open, press, says},
+        part::IntoEl as _,
+        you::You,
+    };
+
+    #[test]
+    fn it_offers_undo_only_when_the_host_supplies_the_action() {
+        let mut app = app();
+        let undo = Count::default();
+        let cx = open(&mut app, {
+            let undo = undo.clone();
+            move |window, cx| {
+                let undo = undo.clone();
+                You::new("you")
+                    .said("Change the retry limit.")
+                    .on_undo(move |_, _| undo.bump())
+                    .into_el(window, cx)
+                    .into_any_element()
+            }
+        });
+        press(Role::Button, "Undo from here", cx);
+        assert_eq!(undo.get(), 1);
+
+        let mut app = crate::flow_test::app();
+        let cx = open(&mut app, |window, cx| {
+            You::new("you")
+                .said("Change the retry limit.")
+                .into_el(window, cx)
+                .into_any_element()
+        });
+        assert!(named(Role::Button, "Undo from here", cx).is_none());
+    }
+
+    #[test]
+    fn it_explains_the_scope_and_waits_for_an_explicit_choice() {
+        let mut app = app();
+        let (undo, close) = (Count::default(), Count::default());
+        let cx = open(&mut app, {
+            let (undo, close) = (undo.clone(), close.clone());
+            move |_, _| {
+                let (undo, close) = (undo.clone(), close.clone());
+                UndoTurnDialog::new(
+                    "undo",
+                    "Change the retry limit.",
+                    move |_, _| undo.bump(),
+                    move |_, _| close.bump(),
+                )
+                .into_any_element()
+            }
+        });
+        assert!(named(Role::Dialog, "Undo from here?", cx).is_some());
+        assert_eq!(undo.get(), 0);
+        press(Role::Button, "Cancel", cx);
+        assert_eq!((close.get(), undo.get()), (1, 0));
+        press(Role::Button, "Undo from here", cx);
+        assert_eq!(undo.get(), 1);
+    }
+
+    #[test]
+    fn it_keeps_secondary_scope_details_folded_and_lets_the_full_selected_message_be_read() {
+        let prompt = "Keep the timeout behavior and error messages. ".repeat(8);
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            UndoTurnDialog::new("undo", prompt.clone(), |_, _| {}, |_, _| {}).into_any_element()
+        });
+        assert!(!says("Other edits, Git history", cx));
+        press(Role::Button, "What stays", cx);
+        assert!(says("Other edits, Git history", cx));
+        let expand = named(Role::Button, "Show full message", cx).expect("the expander");
+        assert_eq!(expand.node.is_expanded(), Some(false));
+        press(Role::Button, "Show full message", cx);
+        let less = named(Role::Button, "Show less", cx).expect("the expander, open");
+        assert_eq!(less.node.is_expanded(), Some(true));
+        press(Role::Button, "Show less", cx);
+        let more = named(Role::Button, "Show full message", cx).expect("the expander, shut");
+        assert_eq!(more.node.is_expanded(), Some(false));
+    }
+
+    fn blocks_a_file_conflict(kind: ErrorKind, said: &str) {
+        let mut app = app();
+        let (undo, review) = (Count::default(), Count::default());
+        let cx = open(&mut app, {
+            let (undo, review) = (undo.clone(), review.clone());
+            move |_, _| {
+                let (undo, review) = (undo.clone(), review.clone());
+                UndoTurnDialog::new(
+                    "undo",
+                    "Change retry.ts.",
+                    move |_, _| undo.bump(),
+                    |_, _| {},
+                )
+                .error("These files need attention.")
+                .error_files(vec!["src/retry.ts".into()])
+                .error_kind(kind)
+                .on_review_edits(move |_, _| review.bump())
+                .into_any_element()
+            }
+        });
+        assert_eq!(names(Role::Alert, cx).len(), 1);
+        assert!(says("src/retry.ts", cx));
+        assert!(says(said, cx));
+        press(Role::Button, "Undo from here", cx);
+        assert_eq!(undo.get(), 0);
+        press(Role::Button, "Review edits", cx);
+        assert_eq!(review.get(), 1);
+    }
+
+    #[test]
+    fn it_blocks_an_edited_file_conflict_and_opens_its_edits_instead_of_repeating_undo() {
+        blocks_a_file_conflict(ErrorKind::Edited, "Keep or move them");
+    }
+
+    #[test]
+    fn it_blocks_a_staged_file_conflict_and_opens_its_edits_instead_of_repeating_undo() {
+        blocks_a_file_conflict(ErrorKind::Staged, "Unstage them");
+    }
+
+    #[test]
+    fn it_keeps_the_dialog_open_during_undo_and_announces_a_recoverable_refusal() {
+        let mut app = app();
+        let (undo, close) = (Count::default(), Count::default());
+        let cx = open(&mut app, {
+            let (undo, close) = (undo.clone(), close.clone());
+            move |_, _| {
+                let (undo, close) = (undo.clone(), close.clone());
+                UndoTurnDialog::new(
+                    "undo",
+                    "Change the retry limit.",
+                    move |_, _| undo.bump(),
+                    move |_, _| close.bump(),
+                )
+                .busy(true)
+                .into_any_element()
+            }
+        });
+        press(Role::Button, "Undo from here", cx);
+        keys("escape", cx);
+        assert_eq!((undo.get(), close.get()), (0, 0));
+
+        let mut app = crate::flow_test::app();
+        let cx = open(&mut app, {
+            let (undo, close) = (undo.clone(), close.clone());
+            move |_, _| {
+                let (undo, close) = (undo.clone(), close.clone());
+                UndoTurnDialog::new(
+                    "undo",
+                    "Change the retry limit.",
+                    move |_, _| undo.bump(),
+                    move |_, _| close.bump(),
+                )
+                .error("retry.ts changed after this turn. Keep or move those edits before undoing.")
+                .into_any_element()
+            }
+        });
+        assert_eq!(names(Role::Alert, cx).len(), 1);
+        assert!(says("retry.ts changed", cx));
+        press(Role::Button, "Undo from here", cx);
+        assert_eq!(undo.get(), 1);
+    }
+}

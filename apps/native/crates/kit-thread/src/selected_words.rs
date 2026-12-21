@@ -1064,3 +1064,64 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod window_tests {
+    //! The cases of the web's `SelectedWords.test.tsx` that draw the sheet. The ones about the words and where the sheet
+    //! stands are in `tests` above (`words_selected`, `place`, `Sight`, `quotes`). Skipped, as the browser's own:
+    //! "reads the words as the selection settles, and a scroll only moves the sheet" (it spies on `Range`'s
+    //! `intersectsNode` and `getBoundingClientRect`), "stops watching once its conversation goes" (document
+    //! listeners), and the selection's going once the quote takes it (the browser's `getSelection`): the host holds
+    //! what is selected, and answers `on_quote`.
+
+    use std::{cell::RefCell, rc::Rc};
+
+    use gpui_kit::{IntoElement as _, Role};
+
+    use super::SelectedWords;
+    use crate::flow_test::{app, named, names, open, press, texts};
+
+    #[test]
+    fn it_quotes_them_with_a_button_that_says_its_key() {
+        let quoted: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let quoted = quoted.clone();
+            move |_, _| {
+                let quoted = quoted.clone();
+                SelectedWords::new("sheet", (200., 100.), "It retries in two places.")
+                    .on_quote(move |words, _, _| quoted.borrow_mut().push(words.to_owned()))
+                    .into_any_element()
+            }
+        });
+        assert!(named(Role::Button, "Quote", cx).is_some());
+        assert!(named(Role::Button, "Ask in an aside", cx).is_none());
+        assert!(texts(cx).iter().any(|line| line == "Q"));
+        press(Role::Button, "Quote", cx);
+        assert_eq!(*quoted.borrow(), vec!["It retries in two places.".to_owned()]);
+    }
+
+    #[test]
+    fn it_offers_an_aside_beside_the_quote_or_alone_and_nothing_with_neither() {
+        let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let asked = asked.clone();
+            move |_, _| {
+                let asked = asked.clone();
+                SelectedWords::new("sheet", (200., 100.), "It retries in two places.")
+                    .on_ask(move |words, _, _| asked.borrow_mut().push(words.to_owned()))
+                    .into_any_element()
+            }
+        });
+        assert!(named(Role::Button, "Quote", cx).is_none());
+        press(Role::Button, "Ask in an aside", cx);
+        assert_eq!(*asked.borrow(), vec!["It retries in two places.".to_owned()]);
+
+        let mut app = crate::flow_test::app();
+        let cx = open(&mut app, |_, _| {
+            SelectedWords::new("sheet", (200., 100.), "It retries in two places.").into_any_element()
+        });
+        assert!(names(Role::Button, cx).is_empty());
+    }
+}

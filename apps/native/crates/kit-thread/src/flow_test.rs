@@ -189,3 +189,27 @@ pub(crate) fn opus() -> althar_kit::primitives::ModelInfo {
         ..Default::default()
     }
 }
+
+/// Whether a node is checked or on (`toBeChecked`, `aria-checked="true"`).
+#[allow(dead_code)]
+pub(crate) fn checked(node: &althar_kit::observe::Node) -> bool {
+    format!("{:?}", node.node.toggled()).contains("True")
+}
+
+/// The node with `role` whose name starts with `start` and holds `inside`, where the last frame drew one: a regexp
+/// name's `^start.*inside`.
+#[allow(dead_code)]
+pub(crate) fn named_like(
+    role: gpui_kit::Role,
+    start: &str,
+    inside: &str,
+    cx: &mut VisualTestContext,
+) -> Option<althar_kit::observe::Node> {
+    nodes(cx).into_iter().find(|node| {
+        node.node.role() == role
+            && node
+                .node
+                .label()
+                .is_some_and(|label| label.starts_with(start) && label.contains(inside))
+    })
+}

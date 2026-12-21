@@ -66,6 +66,7 @@ mod visually_hidden;
 
 pub use action_button::{ActionButton, ActionButtonProps, ActionSize, ActionTone, Flush};
 pub use ask::{AskAnswered, AskCard, AskFoot, AskNote};
+pub use reveal::{Reveal, Revealed};
 pub use branch_select::{
     BranchSelect, BranchSelectProps, BranchVariant, Row as BranchRow, branch_nameable,
     rows as branch_rows,
