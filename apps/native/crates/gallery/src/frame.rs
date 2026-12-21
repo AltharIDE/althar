@@ -3,7 +3,11 @@
 //! preview's decorator's `.ch-root`, whose type everything inherits; the story's decorators around it, and what is
 //! forced across the whole story (`parameters.pseudo` with no `[data-force]`) put around it all.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use althar_kit::{ActiveTheme, forced, text::Typed, theme::colour};
 use gpui_kit::{
@@ -16,6 +20,9 @@ use crate::{
     data::Layout,
     tree::{CellForcer, Drawing, Node, Scope, html},
 };
+
+/// How long after the story's first frame the forced states apply: the seventh frame, at 1/60 s each.
+const PSEUDO_AFTER: Duration = Duration::from_micros(116_666);
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
 pub const PADDING: f32 = 16.;
@@ -34,6 +41,8 @@ pub struct StoryView {
     layout: Layout,
     /// Where the story's top-level elements were laid out, together, in the last frame.
     root: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// When its first frame was drawn, on the app's clock.
+    opened: Option<Instant>,
 }
 
 impl StoryView {
@@ -46,13 +55,24 @@ impl StoryView {
             drawing,
             layout,
             root,
+            opened: None,
         }
     }
 }
 
 impl Render for StoryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
+        // storybook-addon-pseudo-states forces its states from a timer the story's first effects set, after the
+        // story is drawn: on the conformance's clock they are styled at the frame after 100 ms, and what they force
+        // eases in from there, as on the web.
+        let now = cx.background_executor().now();
+        let opened = *self.opened.get_or_insert(now);
+        let held = now.duration_since(opened) < PSEUDO_AFTER;
+        self.drawing.pseudo.held.set(held);
+        if held && !self.drawing.pseudo.rules.is_empty() {
+            window.request_animation_frame();
+        }
         let padding = match self.layout {
             Layout::Padded | Layout::Centered => px(PADDING),
             Layout::Fullscreen => px(0.),
