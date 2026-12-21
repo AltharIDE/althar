@@ -2,3 +2,12 @@
 //! (`apps/desktop/src/renderer/features/<area>`), its view models GPUI-free and its views beside them behind the `views`
 //! feature (PORTING.md). Each is ported by its own porter, behind its switch until it compiles, passes clippy and its
 //! tests.
+
+#[cfg(feature = "wip-board")]
+pub mod board;
+#[cfg(feature = "wip-finder")]
+pub mod finder;
+#[cfg(feature = "wip-home")]
+pub mod home;
+#[cfg(feature = "wip-project")]
+pub mod project;
