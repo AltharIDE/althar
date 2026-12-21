@@ -495,6 +495,17 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     inline.into_any_element()
 }
 
+/// A part's own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
+fn own_text(kids: &[Kid]) -> SharedString {
+    let mut text = String::new();
+    for kid in kids {
+        if let Kid::Text(words) = kid {
+            text.push_str(words);
+        }
+    }
+    text.into()
+}
+
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
 fn collapsed(text: &SharedString) -> SharedString {
@@ -561,21 +572,53 @@ impl Interpolate for Shadows {
     }
 }
 
-/// A colour that may be absent: no background is a transparent one to a transition.
-#[derive(Clone, Copy, PartialEq)]
-struct Colour(Option<Hsla>);
+/// A colour that may be absent: no background is a transparent one to a transition. With it, whether it is one
+/// `color-mix()` made ([`Css::background_mixed`]): a change with such a colour at either end is drawn in Oklab, as
+/// Chromium draws it (CSS Color 4), and one between two legacy colours in sRGB. Only a background says so yet:
+/// `color`, a border's and a shadow's are eased in sRGB whatever made them.
+#[derive(Clone, Copy)]
+struct Colour(Option<Hsla>, bool);
+
+impl Colour {
+    /// One of CSS's legacy colours, or none.
+    fn legacy(colour: Option<Hsla>) -> Colour {
+        Colour(colour, false)
+    }
+}
+
+/// The same where they paint the same: a colour written another way starts no transition.
+impl PartialEq for Colour {
+    fn eq(&self, other: &Colour) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl Interpolate for Colour {
     fn interpolate(&self, target: &Colour, progress: f32) -> Colour {
+        let mixed = self.1 || target.1;
         match (self.0, target.0) {
-            (None, None) => Colour(None),
-            (from, to) => Colour(Some(mix_colour(
-                from.unwrap_or_else(gpui_kit::transparent_black),
-                to.unwrap_or_else(gpui_kit::transparent_black),
-                progress,
-            ))),
+            (None, None) => Colour(None, mixed),
+            (from, to) => {
+                let from = from.unwrap_or_else(gpui_kit::transparent_black);
+                let to = to.unwrap_or_else(gpui_kit::transparent_black);
+                let colour = match mixed {
+                    true => mix_in_oklab(from, to, progress),
+                    false => mix_colour(from, to, progress),
+                };
+                Colour(Some(colour), mixed)
+            }
         }
     }
+}
+
+/// Between two colours of which one isn't a legacy colour: in Oklab, premultiplied, as the tokens' own mix.
+fn mix_in_oklab(from: Hsla, to: Hsla, progress: f32) -> Hsla {
+    let mixed = |colour: Hsla| {
+        let gpui_kit::Rgba { r, g, b, a } = colour.into();
+        althar_tokens::Rgba::mixed(r, g, b, a)
+    };
+    let althar_tokens::Rgba { r, g, b, a, .. } = mixed(from).interpolate(mixed(to), progress);
+    gpui_kit::Rgba { r, g, b, a }.into()
 }
 
 /// How far an element is drawn from where it is laid out.
@@ -595,6 +638,8 @@ impl Interpolate for Offset {
 #[derive(Clone, PartialEq)]
 struct Look {
     background: Option<Hsla>,
+    /// Whether its background is a colour `color-mix()` made ([`Css::background_mixed`]).
+    background_mixed: bool,
     colour: Option<Hsla>,
     border: Option<Hsla>,
     shadows: Option<Shadows>,
@@ -638,6 +683,7 @@ impl Look {
                 Some(Paint::Colour(colour)) => Some(colour),
                 _ => None,
             },
+            background_mixed: css.background_mixed,
             colour: css.colour,
             border: css.border_colour,
             shadows: css.shadows.clone().map(Shadows),
@@ -667,16 +713,17 @@ impl Look {
     fn mix(&self, to: &Look, progress: f32) -> Look {
         let none = Shadows(Vec::new());
         Look {
-            background: Colour(self.background)
-                .interpolate(&Colour(to.background), progress)
+            background: Colour(self.background, self.background_mixed)
+                .interpolate(&Colour(to.background, to.background_mixed), progress)
                 .0,
+            background_mixed: self.background_mixed || to.background_mixed,
             // An element with no colour of its own has its parent's, which isn't known here: it changes at once.
             colour: match (self.colour, to.colour) {
                 (Some(from), Some(to)) => Some(mix_colour(from, to, progress)),
                 (_, to) => to,
             },
-            border: Colour(self.border)
-                .interpolate(&Colour(to.border), progress)
+            border: Colour::legacy(self.border)
+                .interpolate(&Colour::legacy(to.border), progress)
                 .0,
             shadows: match (&self.shadows, &to.shadows) {
                 (None, None) => None,
@@ -932,6 +979,9 @@ struct Build {
     /// Each part's `::before` and `::after`, where they have `content`.
     pseudos: Vec<[Option<Rc<Css>>; 2]>,
     media: Media,
+    /// The spans set in the runs of the parts being emitted, as the web's elements they stand for: each part takes
+    /// those from where it started.
+    spans: Vec<crate::observe::DomSpan>,
 }
 
 impl Build {
@@ -955,6 +1005,7 @@ impl Build {
             styles: Vec::new(),
             pseudos: Vec::new(),
             media,
+            spans: Vec::new(),
         };
         let root = build.plant(el, spot, None);
         build.resolve_all(window, cx);
@@ -1233,15 +1284,17 @@ impl Build {
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
             {
-                look.background = transition(id, Colour(look.background), policy, window, cx).0;
+                let background = Colour(look.background, look.background_mixed);
+                Colour(look.background, look.background_mixed) =
+                    transition(id, background, policy, window, cx);
             }
             if look.colour.is_some()
                 && let Some((id, policy)) = eased("css-color", &["color"])
             {
-                look.colour = transition(id, Colour(look.colour), policy, window, cx).0;
+                look.colour = transition(id, Colour::legacy(look.colour), policy, window, cx).0;
             }
             if let Some((id, policy)) = eased("css-border", &["border-color", "border"]) {
-                look.border = transition(id, Colour(look.border), policy, window, cx).0;
+                look.border = transition(id, Colour::legacy(look.border), policy, window, cx).0;
             }
             if let Some((id, policy)) = eased("css-shadow", &["box-shadow"]) {
                 let shadows = look.shadows.take().unwrap_or(Shadows(Vec::new()));
@@ -1356,7 +1409,9 @@ impl Build {
             let runs = (elapsed - delay).as_secs_f32() / duration.as_secs_f32();
             (runs.min(count), runs < count)
         };
-        if live && !paused {
+        // One that runs for ever doesn't ask while the gallery samples motion, which draws every frame itself and
+        // doesn't wait for it, as the web's doesn't wait for an infinite CSS animation.
+        if live && !paused && !(count.is_infinite() && crate::foundations::loops::sampled()) {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -1408,8 +1463,33 @@ impl Build {
 
     /// The part `at`, a span, as pieces of its block's run.
     fn span(&mut self, at: usize, inherited: Type, pieces: &mut Vec<Piece>) {
+        self.span_in(at, inherited, pieces, None);
+    }
+
+    fn span_in(
+        &mut self,
+        at: usize,
+        inherited: Type,
+        pieces: &mut Vec<Piece>,
+        parent: Option<usize>,
+    ) {
         let own = inherited.under(&self.styles[at]);
         let css = own.underlining(self.styles[at].clone());
+        let this = self.spans.len();
+        self.spans.push({
+            let node = self.tree.node(self.parts[at].node);
+            crate::observe::DomSpan {
+                tag: node.tag.clone(),
+                classes: node
+                    .classes
+                    .iter()
+                    .map(|(_, class)| SharedString::from(*class))
+                    .collect(),
+                attrs: node.attrs.clone(),
+                text: own_text(&self.parts[at].kids),
+                parent,
+            }
+        });
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if css.decoration_clone == Some(true) {
             span = span.decoration_cloned();
@@ -1452,7 +1532,7 @@ impl Build {
         for kid in kids {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
-                Kid::Part(kid) => self.span(kid, own, pieces),
+                Kid::Part(kid) => self.span_in(kid, own, pieces, Some(this)),
                 Kid::Any { .. } => {}
             }
         }
@@ -1484,7 +1564,75 @@ impl Build {
         // What it holds, in order: `::before`, its children, `::after`. In a block, what sits in a line gathers
         // into a run, until something that doesn't ends it.
         let [before, after] = self.pseudos[at].clone();
+        // Each pseudo-element's background, eased by its `transition` as the part's own is, and the name the
+        // web's motion capture samples it by: its part's first class, then `::before` or `::after`.
+        let host_class = self
+            .tree
+            .node(self.parts[at].node)
+            .classes
+            .first()
+            .map(|(_, class)| *class);
+        let pseudo_key = self.parts[at].key();
+        let mut ease_pseudo = |css: &Option<Rc<Css>>,
+                               which: &'static str|
+         -> Option<(Option<Hsla>, Option<&'static str>)> {
+            let css = css.as_ref()?;
+            let target = Look::of(css, css.font_px(font)).background;
+            let mixed = css.background_mixed;
+            let spec = css
+                .extra
+                .transitions
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .find(|spec| matches!(&*spec.property, "all" | "background" | "background-color"));
+            // Whether a transition of it has run: the web's motion capture samples a pseudo-element from the frame
+            // its first animation starts.
+            let (background, moved) = match (spec, &pseudo_key) {
+                (Some(spec), Some(key)) => {
+                    let easing = spec.easing;
+                    let policy = Policy::new(spec.duration)
+                        .delay(spec.delay)
+                        .ease(move |progress| easing.sample(progress));
+                    let id = ElementId::from((key.clone(), which));
+                    let eased = gpui_kit::base::transition_with_status(
+                        id,
+                        Colour(target, mixed),
+                        policy,
+                        window,
+                        cx,
+                    );
+                    let running = matches!(
+                        eased.status,
+                        gpui_kit::base::MotionStatus::Running
+                            | gpui_kit::base::MotionStatus::Finished
+                    );
+                    let seen = window.use_keyed_state(
+                        ElementId::from((
+                            key.clone(),
+                            SharedString::from(format!("{which}-moved")),
+                        )),
+                        cx,
+                        |_, _| false,
+                    );
+                    if running && !*seen.read(cx) {
+                        seen.update(cx, |seen, _| *seen = true);
+                    }
+                    (eased.value.0, *seen.read(cx))
+                }
+                _ => (target, false),
+            };
+            let name = host_class
+                .filter(|_| moved)
+                .map(|class| crate::observe::intern(format!("{class}::{which}")));
+            Some((background, name))
+        };
+        let eased = [ease_pseudo(&before, "before"), ease_pseudo(&after, "after")];
         let kids = std::mem::take(&mut self.parts[at].kids);
+        // Its own words, as Testing Library's `getNodeText` reads them, and where its spans start.
+        let text = own_text(&kids);
+        let spans_from = self.spans.len();
         let flow = matches!(
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)
@@ -1525,12 +1673,19 @@ impl Build {
             }
         };
         let nothing = Css::default();
-        let pseudo = |css: Option<Rc<Css>>, run: &mut Vec<Piece>, held: &mut Vec<AnyElement>| {
+        let pseudo = |css: Option<Rc<Css>>,
+                      eased: Option<(Option<Hsla>, Option<&'static str>)>,
+                      run: &mut Vec<Piece>,
+                      held: &mut Vec<AnyElement>| {
             let Some(css) = css else {
                 return;
             };
             let font = css.font_px(font);
-            let part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let mut part = css.apply_container(css.apply_item(css.apply_box(div(), font)), font);
+            let (background, name) = eased.unwrap_or((None, None));
+            if let Some(background) = background {
+                part = part.bg(background);
+            }
             let text = match &css.extra.content {
                 Some(Some(text)) if !text.is_empty() => Some(own.words(text)),
                 _ => None,
@@ -1564,14 +1719,15 @@ impl Build {
                 run.push(Piece::Close);
                 return;
             }
-            place(
-                part.children(text).into_any_element(),
-                inline.then_some(&*css),
-                run,
-                held,
-            );
+            let element = part.children(text).into_any_element();
+            let element = match name {
+                Some(name) => crate::observe::pseudo_part(element, name, background),
+                None => element,
+            };
+            place(element, inline.then_some(&*css), run, held);
         };
-        pseudo(before, &mut run, &mut held);
+        let [eased_before, eased_after] = eased;
+        pseudo(before, eased_before, &mut run, &mut held);
         // Its children, each with what it inherits where it is: from this part, or from a child of it that is
         // `display: contents`, whose own children stand in its place.
         let mut queue: VecDeque<(Kid, Type)> = kids.into_iter().map(|kid| (kid, own)).collect();
@@ -1643,7 +1799,7 @@ impl Build {
                 }
             }
         }
-        pseudo(after, &mut run, &mut held);
+        pseudo(after, eased_after, &mut run, &mut held);
         end_run(&mut run, &mut held);
 
         // `writing-mode: vertical-rl`: what it holds is laid out as it lays it out across the page, in a box of
@@ -1740,6 +1896,9 @@ impl Build {
         let scrolls = css.overflows().is_some_and(|(x, y)| {
             x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
         });
+        // Whether it is a node of the tree (it says so, or it is finished as a part with a role makes itself).
+        let observed =
+            part.observed || part.finish.is_some() || matches!(part.host, Host::Styled(_));
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
@@ -1752,6 +1911,18 @@ impl Build {
                     .map(|(_, class)| SharedString::from(*class))
                     .collect(),
                 attrs: node.attrs.clone(),
+                text,
+                spans: self.spans.split_off(spans_from),
+                style: node.inline.clone(),
+                computed: vec![(
+                    "text-align".into(),
+                    match own.run.align.unwrap_or(TextAlign::Left) {
+                        TextAlign::Left => "left",
+                        TextAlign::Center => "center",
+                        TextAlign::Right => "right",
+                    }
+                    .into(),
+                )],
             }
         };
         let element = match (host, followed, part.key()) {
@@ -1767,6 +1938,21 @@ impl Build {
                     attrs: self.tree.node(part.node).attrs.clone(),
                     focus: None,
                     part: None,
+                    // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
+                    looped: css
+                        .extra
+                        .animations
+                        .as_ref()
+                        .is_some_and(|animations| {
+                            animations.iter().any(|animation| {
+                                css.extra
+                                    .animation_count
+                                    .unwrap_or(animation.count)
+                                    .is_infinite()
+                            })
+                        })
+                        .then(crate::observe::Looped::default),
+                    modal: false,
                 };
                 let host = dress.on(host);
                 crate::observe::say(said);
@@ -1795,6 +1981,51 @@ impl Build {
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
         };
+        // An element with no role of its own is sampled by its class, with its colours, as the web's motion capture
+        // samples any element whose colours a transition of its own moves.
+        // Only what eases its own colours: one that inherits them moving isn't said to move, as on the web.
+        let eases_colours = css.extra.transitions.as_deref().is_some_and(|transitions| {
+            transitions.iter().any(|spec| {
+                matches!(
+                    &*spec.property,
+                    "all" | "background" | "background-color" | "color"
+                )
+            })
+        });
+        // One whose animation runs for ever loops: nothing waits for it to settle.
+        let loops = css
+            .extra
+            .animations
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|animation| {
+                css.extra
+                    .animation_count
+                    .unwrap_or(animation.count)
+                    .is_infinite()
+            });
+        let moved = !observed && eases_colours;
+        let element = match (moved, part_name(&self.tree, part.node)) {
+            (true, Some(name)) => {
+                // What it is from one frame to the next, as its kept state is found: its name changes with its
+                // classes, and the web samples the element.
+                let kept = part.key().map(|key| {
+                    let mut hasher = DefaultHasher::new();
+                    key.hash(&mut hasher);
+                    hasher.finish()
+                });
+                crate::observe::styled_part(
+                    element,
+                    name,
+                    kept,
+                    look.background,
+                    look.colour,
+                    loops.then(crate::observe::Looped::default),
+                )
+            }
+            _ => element,
+        };
         let element = crate::observe::dom_element(element, dom);
         let element = match self.parts[at].focus.take() {
             Some(focus) => Scoped {
@@ -1817,6 +2048,30 @@ impl Build {
                 .into_any_element(),
         )
     }
+}
+
+/// The name the web's motion capture gives an element that isn't a node of the case: its first class, or, with
+/// none, its `role` or its tag after the first class of the nearest element above it that has one (`done i`, the
+/// bar of a step that is done); nothing where none above it has a class either.
+fn part_name(tree: &Tree, node: u32) -> Option<&'static str> {
+    let class = |node: u32| tree.node(node).classes.first().map(|(_, class)| *class);
+    if let Some(own) = class(node) {
+        return Some(crate::observe::intern(own.to_string()));
+    }
+    let mut above = tree.node(node).parent;
+    while let Some(at) = above {
+        if let Some(class) = class(at) {
+            let own = tree.node(node);
+            let what = own.attr("role").unwrap_or(&own.tag);
+            return Some(crate::observe::intern(format!("{class} {what}")));
+        }
+        above = tree.node(at).parent;
+    }
+    // Under nothing named, by what it is alone, as the web's capture names it.
+    let own = tree.node(node);
+    Some(crate::observe::intern(
+        own.attr("role").unwrap_or(&own.tag).to_string(),
+    ))
 }
 
 /// The content box of a box whose padding box is `size`, with `padding` across and down.
@@ -2050,10 +2305,81 @@ mod tests {
         assert!(to.interpolate(&outer, 0.5) == outer);
     }
 
+    /// An element is named for the motion capture as the web names one: by its first class, or, with none, by its
+    /// tag after the first class of the nearest element above it that has one.
+    #[test]
+    fn names_a_part_by_its_class_or_its_tag_under_the_nearest_class_above() {
+        let classed = |tag: &'static str, classes: &[&'static str]| {
+            let mut node = Node::new(tag);
+            node.classes = classes.iter().map(|class| (0, *class)).collect();
+            node
+        };
+        let mut tree = Tree::default();
+        let track = tree.add(None, classed("ol", &["track", "fresh"]));
+        let step = tree.add(Some(track), classed("li", &["done"]));
+        let bar = tree.add(Some(step), Node::new("i"));
+        let bare = tree.add(None, Node::new("div"));
+        let under_bare = tree.add(Some(bare), Node::new("span"));
+        assert_eq!(part_name(&tree, track), Some("track"));
+        assert_eq!(part_name(&tree, step), Some("done"));
+        assert_eq!(part_name(&tree, bar), Some("done i"));
+        // Past an element with no class, to the nearest that has one; by its role, where it says one.
+        let inner = tree.add(Some(bar), Node::new("b"));
+        assert_eq!(part_name(&tree, inner), Some("done b"));
+        let mut said = Node::new("span");
+        said.attrs.push(("role".into(), "presentation".into()));
+        let said = tree.add(Some(bar), said);
+        assert_eq!(part_name(&tree, said), Some("done presentation"));
+        // Under nothing with a class, by what it is alone, as the web names it.
+        assert_eq!(part_name(&tree, under_bare), Some("span"));
+    }
+
+    /// A change between two legacy colours is drawn in sRGB; with a colour `color-mix()` made at either end, in
+    /// Oklab, as Chromium draws it: `color-mix(in oklab, red, blue)` is its `rgb(140 83 162)`.
+    #[test]
+    fn eases_a_mixed_colour_in_oklab() {
+        let rgb = |r: f32, g: f32, b: f32| -> Hsla { gpui_kit::Rgba { r, g, b, a: 1. }.into() };
+        let bytes = |colour: Colour| {
+            let gpui_kit::Rgba { r, g, b, .. } = colour.0.expect("a colour").into();
+            [r, g, b].map(|channel| (channel * 255.).round() as u8)
+        };
+        let (red, blue) = (rgb(1., 0., 0.), rgb(0., 0., 1.));
+        let legacy = Colour::legacy(Some(red)).interpolate(&Colour::legacy(Some(blue)), 0.5);
+        assert_eq!(bytes(legacy), [128, 0, 128]);
+        assert!(!legacy.1);
+        for (from, to) in [
+            (Colour(Some(red), false), Colour(Some(blue), true)),
+            (Colour(Some(red), true), Colour(Some(blue), false)),
+        ] {
+            let mixed = from.interpolate(&to, 0.5);
+            assert_eq!(bytes(mixed), [140, 83, 162]);
+            // What comes of it isn't a legacy colour either: turned back half way, it goes on in Oklab.
+            assert!(mixed.1);
+        }
+        // The step track's bar as its step starts: from `--n-3` to `--live-step`, which the tokens mix, about an
+        // eighth of the way and three sevenths, as Chromium sampled them (`#e5e9fa`, `#afbfff`), to a byte: in sRGB
+        // they would be `#e7e8f8` and `#b6bafa`.
+        let n_3 = Colour::legacy(Some(rgb(251. / 255., 250. / 255., 247. / 255.)));
+        let live_step = Colour(Some(rgb(89. / 255., 101. / 255., 253. / 255.)), true);
+        for (progress, chromium) in [(0.1235, [0xe5, 0xe9, 0xfa]), (0.426, [0xaf, 0xbf, 0xff])] {
+            let eased = bytes(n_3.interpolate(&live_step, progress));
+            assert!(
+                eased
+                    .iter()
+                    .zip(chromium)
+                    .all(|(one, two): (&u8, u8)| one.abs_diff(two) <= 1),
+                "{eased:?} at {progress}"
+            );
+        }
+        // A colour written another way paints the same, and starts no transition.
+        assert!(Colour(Some(red), true) == Colour(Some(red), false));
+    }
+
     #[test]
     fn samples_keyframes_property_by_property() {
         let base = Look {
             background: None,
+            background_mixed: false,
             colour: None,
             border: None,
             shadows: None,
@@ -3405,6 +3731,39 @@ mod tests {
         cx.update(|window, cx| window.blur(cx));
         frame(cx);
         assert_eq!(drawn(cx), (rest, unlit));
+    }
+
+    /// A part whose animation runs for ever loops for the motion capture, and while it samples, asks for no frames.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animation_that_runs_for_ever_loops() {
+        use crate::observe::ObservePart as _;
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .id("dot")
+                .on(div().id("dot"))
+                .finish(|dot| dot.part("dot").into_any_element())
+                .style("width", "100px")
+                .style("height", "100px")
+                .style("animation", "ping 1s linear infinite")
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        let dot = parts
+            .iter()
+            .find(|part| part.name == "dot")
+            .expect("the dot");
+        assert!(dot.looped.is_some());
+        crate::foundations::loops::sample(true);
+        let asked = cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.simulate_next_frame(cx)
+        });
+        crate::foundations::loops::sample(false);
+        assert_eq!(asked, 0);
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on

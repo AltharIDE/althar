@@ -8,14 +8,19 @@
 //! A play runs on the same clock through its driver, in a host that splits the driver's ticks at each sample, so the
 //! frames sampled are drawn at the sample's time whatever the play does between them.
 
-use std::{collections::HashMap, rc::Rc, time::Duration};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+    time::Duration,
+};
 
 use althar_kit::Appearance;
 use anyhow::Result;
 use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
 use serde_json::{Value, json};
 
-use althar_kit::observe::Looped;
+use althar_kit::observe::{self, Looped};
 
 use crate::{
     capture::open_in_tree,
@@ -48,11 +53,14 @@ struct Row {
     laid: Bounds<Pixels>,
 }
 
-/// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second).
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second),
+/// or, where the kit says what it is from one frame to the next, by that: its name may change as its classes do
+/// (a step's bar, `now i` then `done i`), and the web samples the element.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Key {
     Node(u64),
     Part(String),
+    Kept(u64),
 }
 
 struct Recorder {
@@ -67,7 +75,11 @@ struct Recorder {
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Each node's nearest recorded ancestor, as last drawn.
-    parents: HashMap<u64, u64>,
+    parents: HashMap<Key, Key>,
+    /// The name of each part kept by what it is, as last drawn.
+    names: HashMap<Key, &'static str>,
+    /// Each thing's box in the last frame drawn, and in how many frames it changed from the frame before.
+    steps: HashMap<Key, (Bounds<Pixels>, usize)>,
 }
 
 impl Recorder {
@@ -88,6 +100,7 @@ impl Recorder {
         let at = self.next_sample();
         self.asked = tree.apply(&Op::Frame)?.asked;
         let published = tree.published();
+        self.watch(published);
         let drawn = read(published);
         // In the order they were drawn, so the items are listed in it.
         for (key, _) in &drawn {
@@ -96,22 +109,44 @@ impl Recorder {
             }
         }
         let read: HashMap<Key, Row> = drawn.into_iter().collect();
-        // A node's ancestors are the nodes whose paths its own path starts with.
-        let ids: HashMap<_, u64> = published
-            .nodes
-            .iter()
-            .map(|node| (&node.path[..], node.id))
-            .collect();
+        // What each thing was drawn in: the nearest node or named part around it.
+        let part_keys = part_keys(published);
+        let key_of = |above: observe::Above| match above {
+            observe::Above::Node(at) => published.nodes.get(at).map(|node| Key::Node(node.id)),
+            observe::Above::Part(at) => part_keys.get(at).cloned(),
+        };
         for node in &published.nodes {
-            if let Some(&parent) = (1..node.path.len())
-                .rev()
-                .find_map(|end| ids.get(&node.path[..end]))
-            {
-                self.parents.insert(node.id, parent);
+            if let Some(parent) = node.above.and_then(key_of) {
+                self.parents.insert(Key::Node(node.id), parent);
+            }
+        }
+        for (part, key) in published.parts.iter().zip(&part_keys) {
+            if let Some(parent) = part.above.and_then(key_of) {
+                self.parents.insert(key.clone(), parent);
+            }
+            if matches!(key, Key::Kept(_)) {
+                self.names.insert(key.clone(), part.name);
             }
         }
         self.samples.push((at, read));
         Ok(())
+    }
+
+    /// Notes each thing's box in a frame just drawn, a sample or one between two: a box that an animation moves
+    /// changes frame after frame, and one laid out anew (its words changed, what is beside it grew) in one.
+    fn watch(&mut self, published: &Published) {
+        for (key, row) in read(published) {
+            match self.steps.get_mut(&key) {
+                Some((before, changed)) => {
+                    if boxes_differ(*before, row.bounds) {
+                        (*before, *changed) = (row.bounds, *changed + 1);
+                    }
+                }
+                None => {
+                    self.steps.insert(key, (row.bounds, 0));
+                }
+            }
+        }
     }
 
     /// The clock moved on by `by`, with each sample due on the way taken at its time.
@@ -149,6 +184,41 @@ impl Recorder {
     }
 }
 
+/// Each named part's key: its name, numbered among those of the same name drawn before it (`indicator#2`); or, where
+/// the kit says what it is from one frame to the next, that, under the node or part it was drawn in. What such a
+/// part holds is kept with it, by its name there (its pseudo-element, which is that element's on the web).
+fn part_keys(published: &Published) -> Vec<Key> {
+    fn kept(above: Option<Key>, own: impl Hash) -> Key {
+        let mut hasher = DefaultHasher::new();
+        (above, own).hash(&mut hasher);
+        Key::Kept(hasher.finish())
+    }
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    let mut keys: Vec<Key> = Vec::with_capacity(published.parts.len());
+    for part in &published.parts {
+        let count = named.entry(part.name).or_default();
+        *count += 1;
+        // A part is recorded after what it was drawn in, so its parent's key is made already.
+        let above = match part.above {
+            Some(observe::Above::Node(at)) => {
+                published.nodes.get(at).map(|node| Key::Node(node.id))
+            }
+            Some(observe::Above::Part(at)) => keys.get(at).cloned(),
+            None => None,
+        };
+        let key = match (part.kept, above) {
+            (Some(own), above) => kept(above, own),
+            (None, above @ Some(Key::Kept(_))) => kept(above, part.name),
+            (None, _) => Key::Part(match *count {
+                1 => part.name.to_owned(),
+                nth => format!("{}#{nth}", part.name),
+            }),
+        };
+        keys.push(key);
+    }
+    keys
+}
+
 /// What a frame drew of what can move: each node and named part drawn, with its box and opacity, in the window or
 /// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
@@ -166,21 +236,14 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             },
         ));
     }
-    let mut named: HashMap<&str, usize> = HashMap::new();
-    for part in &published.parts {
-        let count = named.entry(part.name).or_default();
-        *count += 1;
-        let name = match *count {
-            1 => part.name.to_owned(),
-            nth => format!("{}#{nth}", part.name),
-        };
+    for (part, key) in published.parts.iter().zip(part_keys(published)) {
         read.push((
-            Key::Part(name),
+            key,
             Row {
                 bounds: part.bounds,
                 opacity: part.opacity,
                 looped: part.looped,
-                colours: None,
+                colours: part.colours,
                 alias: None,
                 laid: part.laid,
             },
@@ -217,7 +280,11 @@ impl Host for Sampled<'_, '_> {
                 .push(json!({ "t": t, "kind": "key", "key": keystroke.key })),
             _ => {}
         }
-        self.tree.apply(op)
+        let done = self.tree.apply(op)?;
+        if matches!(op, Op::Frame) {
+            self.recorder.watch(self.tree.published());
+        }
+        Ok(done)
     }
 
     fn published(&self) -> &Published {
@@ -259,6 +326,8 @@ pub fn capture(
         interactions: Vec::new(),
         asked: 0,
         parents: HashMap::new(),
+        names: HashMap::new(),
+        steps: HashMap::new(),
     };
     // The trigger: the story's first frame.
     let mut tree = Tree::new(cx, window);
@@ -303,6 +372,7 @@ pub fn capture(
             recorder.advance(frame, &mut tree)?;
             if recorder.samples.len() == sampled {
                 tree.apply(&Op::Frame)?;
+                recorder.watch(tree.published());
             }
             frames += 1;
         }
@@ -346,6 +416,31 @@ fn file(
             .iter()
             .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
     };
+    // The web numbers parts of one name among those that move (`handle::after`, `handle::after#2`), in the order
+    // they were first drawn: a part that stays still takes no number.
+    // A part kept by what it is goes by the name it was last drawn with, as the web names an element where it
+    // settles.
+    let mut renamed: HashMap<&Key, String> = HashMap::new();
+    let mut counted: HashMap<String, usize> = HashMap::new();
+    for key in &recorder.seen {
+        let base = match key {
+            Key::Part(name) => name.split('#').next().unwrap_or(name).to_owned(),
+            Key::Kept(_) => match recorder.names.get(key) {
+                Some(name) => (*name).to_owned(),
+                None => continue,
+            },
+            Key::Node(_) => continue,
+        };
+        if moves_itself(recorder, key) {
+            let count = counted.entry(base.clone()).or_default();
+            *count += 1;
+            let numbered = match *count {
+                1 => base,
+                nth => format!("{base}#{nth}"),
+            };
+            renamed.insert(key, numbered);
+        }
+    }
     let mut items = Vec::new();
     let mut moving = Vec::new();
     for key in &recorder.seen {
@@ -371,7 +466,8 @@ fn file(
                 (None, Some(name)) => json!({ "part": name, "what": name, "gone": true }),
                 (None, None) => continue,
             },
-            Key::Part(name) => {
+            Key::Part(_) | Key::Kept(_) => {
+                let name = &renamed[key];
                 let mut item = json!({ "part": name, "what": name });
                 if !stays {
                     item["gone"] = json!(true);
@@ -396,7 +492,7 @@ fn file(
             Some(at) => json!({ "index": at }),
             None => json!({ "part": alias(key) }),
         },
-        Key::Part(name) => json!({ "part": name }),
+        Key::Part(_) | Key::Kept(_) => json!({ "part": renamed[key] }),
     };
     let samples: Vec<Value> = recorder
         .samples
@@ -421,9 +517,18 @@ fn file(
                         looped.scale.unwrap_or(scale),
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
+                    // A loop's own move is its keyframes' too, from where its round starts: where the web has it
+                    // settle, paused at its start.
+                    let (dx, dy) = match looped.shift {
+                        Some((across, down)) => (
+                            across * f32::from(row.bounds.size.width),
+                            down * f32::from(row.bounds.size.height),
+                        ),
+                        None => (here.0 - there.0, here.1 - there.1),
+                    };
                     entry["opacity"] = json!(round(opacity, 1000.));
-                    entry["dx"] = json!(round(here.0 - there.0, 100.));
-                    entry["dy"] = json!(round(here.1 - there.1, 100.));
+                    entry["dx"] = json!(round(dx, 100.));
+                    entry["dy"] = json!(round(dy, 100.));
                     entry["scale"] = json!(round(scale, 10000.));
                     if let Some((background, color)) = row.colours {
                         entry["background"] = json!(hex(background));
@@ -483,16 +588,17 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         .iter()
         .filter_map(|(_, read)| {
             let row = read.get(key)?;
-            let parent = match key {
-                Key::Node(id) => recorder
-                    .parents
-                    .get(id)
-                    .and_then(|parent| read.get(&Key::Node(*parent))),
-                Key::Part(_) => None,
-            };
+            let parent = recorder
+                .parents
+                .get(key)
+                .and_then(|parent| read.get(parent));
             Some((row, parent))
         })
         .collect();
+    // What loops for ever moves of itself, whatever holds it.
+    if pairs.iter().any(|(row, _)| row.looped.is_some()) {
+        return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
+    }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
     let own: Vec<f32> = pairs
         .iter()
@@ -515,6 +621,32 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         .any(|two| colours(two[0].0) != colours(two[1].0))
     {
         return true;
+    }
+    // What layout alone took along didn't move of itself.
+    if carried(recorder, key) {
+        return false;
+    }
+    // A node whose box jumps where the layout changes (a press opens what's under it) and stays: no transition or
+    // animation of its own moves it, as one would frame after frame, through boxes between where it was and where it
+    // goes (a box that changed in one frame alone was laid out anew). A named part is named for what its own CSS
+    // moves, which the web lists however it moves (a fold that opens at once).
+    let boxes: Vec<_> = pairs.iter().map(|(row, _)| row.bounds).collect();
+    let between = boxes
+        .windows(3)
+        .any(|three| three[1] != three[0] && three[1] != three[2]);
+    let once = recorder
+        .steps
+        .get(key)
+        .is_some_and(|(_, changed)| *changed == 1);
+    // An engine's part (a bar of a track that narrowed) moved once was laid anew too; a part a component names is
+    // named for what its own CSS moves, which the web lists however it moves (a fold that opens at once).
+    let laid_anew = match key {
+        Key::Node(_) => !between || once,
+        Key::Kept(_) => once,
+        Key::Part(_) => false,
+    };
+    if laid_anew {
+        return false;
     }
     // Where its parent's transform puts it: its box where both settle, scaled and moved as its parent's was.
     let Some(&(rest, Some(parent_rest))) = pairs.last() else {
@@ -548,14 +680,63 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     })
 }
 
+/// Whether a thing only went where layout took it: it kept its size, and each time it moved, something drawn wholly
+/// before it (above it, or to its left) grew by as much between the same two samples, as the rows under a fold go
+/// down when it opens. The web lists no such thing, whose own style never changed; only what grew.
+fn carried(recorder: &Recorder, key: &Key) -> bool {
+    let near = |one: f32, two: f32| (one - two).abs() < 0.05;
+    let at = |row: &Row| {
+        (
+            f32::from(row.bounds.origin.x),
+            f32::from(row.bounds.origin.y),
+            f32::from(row.bounds.size.width),
+            f32::from(row.bounds.size.height),
+        )
+    };
+    let mut moved = false;
+    for two in recorder.samples.windows(2) {
+        let (Some(was), Some(is)) = (two[0].1.get(key), two[1].1.get(key)) else {
+            continue;
+        };
+        let ((x, y, w, h), (to_x, to_y, to_w, to_h)) = (at(was), at(is));
+        if !near(w, to_w) || !near(h, to_h) {
+            return false;
+        }
+        let (dx, dy) = (to_x - x, to_y - y);
+        if near(dx, 0.) && near(dy, 0.) {
+            continue;
+        }
+        moved = true;
+        let pushed = two[0].1.iter().any(|(other, before)| {
+            let Some(after) = two[1].1.get(other).filter(|_| other != key) else {
+                return false;
+            };
+            let ((left, top, width, height), (_, _, to_width, to_height)) = (at(before), at(after));
+            near(to_width - width, dx)
+                && near(to_height - height, dy)
+                && (near(dy, 0.) || top + height <= y + 0.05)
+                && (near(dx, 0.) || left + width <= x + 0.05)
+        });
+        if !pushed {
+            return false;
+        }
+    }
+    moved
+}
+
+/// Whether two boxes differ by more than their rounding.
+fn boxes_differ(one: Bounds<Pixels>, two: Bounds<Pixels>) -> bool {
+    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.005;
+    !near(one.origin.x, two.origin.x)
+        || !near(one.origin.y, two.origin.y)
+        || !near(one.size.width, two.size.width)
+        || !near(one.size.height, two.size.height)
+}
+
 /// Whether two samples of a thing differ by more than their rounding.
 fn differ(one: &Row, two: &Row) -> bool {
-    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.005;
     (one.opacity - two.opacity).abs() >= 0.0005
-        || !near(one.bounds.origin.x, two.bounds.origin.x)
-        || !near(one.bounds.origin.y, two.bounds.origin.y)
-        || !near(one.bounds.size.width, two.bounds.size.width)
-        || !near(one.bounds.size.height, two.bounds.size.height)
+        || boxes_differ(one.bounds, two.bounds)
         || one.looped != two.looped
         || one.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))))
             != two.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))))
@@ -610,10 +791,88 @@ mod tests {
     use althar_kit::{Appearance, observe};
     use gpui_kit::{AppContext as _, Bounds, TestAppContext, TestDispatcher, px, size};
 
-    use super::capture;
+    use super::{Key, Recorder, Row, capture, moves_itself};
     use crate::{
         capture::open_in_tree, case, data::Data, frame::frame_width, plays, stories, tree::Frame,
     };
+
+    /// A box the layout moves at once (a press opens what's above it) isn't moving of itself, as no transition of its
+    /// own moves it; one that passes through boxes between is.
+    #[test]
+    fn a_box_that_jumps_moves_not_of_itself() {
+        use std::collections::HashMap;
+
+        use gpui_kit::point;
+
+        use super::{Key, Recorder, Row, moves_itself};
+
+        let row = |height: f32| Row {
+            bounds: Bounds::new(point(px(0.), px(0.)), size(px(100.), px(height))),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::default(),
+        };
+        let key = Key::Node(1);
+        let recorded = |heights: &[f32]| Recorder {
+            now: std::time::Duration::ZERO,
+            samples: heights
+                .iter()
+                .enumerate()
+                .map(|(at, height)| (at as u64 * 16, HashMap::from([(key.clone(), row(*height))])))
+                .collect(),
+            seen: vec![key.clone()],
+            interactions: Vec::new(),
+            asked: 0,
+            parents: HashMap::new(),
+            names: Default::default(),
+            steps: Default::default(),
+        };
+        assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
+        assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
+    }
+
+    /// What a growing box pushes down is carried by layout, and isn't listed as moving, as the web lists only what
+    /// grew: a fold that opens over the row under it. A row that moves by itself, with nothing growing before it, is.
+    #[test]
+    fn what_layout_carries_along_does_not_move_of_itself() {
+        let row = |y: f32, height: f32| Row {
+            bounds: Bounds::new(gpui_kit::point(px(0.), px(y)), size(px(200.), px(height))),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::new(gpui_kit::point(px(0.), px(y)), size(px(200.), px(height))),
+        };
+        let (fold, under, slid) = (Key::Part("fold".into()), Key::Node(1), Key::Node(2));
+        // The fold opens by 112.25 px at once, the row under it goes down by as much; another row slides up 40 px.
+        let sample = |t: u64, open: f32, up: f32| {
+            let read = [
+                (fold.clone(), row(28., open)),
+                (under.clone(), row(28. + open, 28.)),
+                (slid.clone(), row(400. - up, 28.)),
+            ];
+            (t, read.into_iter().collect())
+        };
+        let recorder = Recorder {
+            now: Default::default(),
+            samples: vec![
+                sample(0, 0., 0.),
+                sample(16, 112.25, 20.),
+                sample(33, 112.25, 40.),
+            ],
+            seen: vec![fold.clone(), under.clone(), slid.clone()],
+            interactions: Vec::new(),
+            asked: 0,
+            parents: Default::default(),
+            names: Default::default(),
+            steps: Default::default(),
+        };
+        assert!(moves_itself(&recorder, &fold));
+        assert!(!moves_itself(&recorder, &under));
+        assert!(moves_itself(&recorder, &slid));
+    }
 
     /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
     /// `motion.json`: the samples after the play read the tree as the play left it, not one that has published

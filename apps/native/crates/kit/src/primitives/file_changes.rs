@@ -160,6 +160,11 @@ impl RenderOnce for FileChanges {
                         window,
                         cx,
                     );
+                    // Its wash, as the motion capture reads a background the CSS engine paints.
+                    crate::observe::say(crate::observe::Said {
+                        background: Some(wash),
+                        ..Default::default()
+                    });
                     inner(button)
                         .relative()
                         .bg(wash)
