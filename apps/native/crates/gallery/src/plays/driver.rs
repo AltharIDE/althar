@@ -155,16 +155,17 @@ impl<'a, H: Host> Driver<'a, H> {
             // Storybook puts focus down the moment the last animation it waited for finishes, before that
             // animation's own end is heard: focus an exit gives back as it ends (a popover's, to its trigger) is
             // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
-            let mut focus = self.page()?.focus;
-            let mut before_last = None;
+            // What it goes to may start more of its own (a button's tooltip), which nothing waits for either.
+            let held = self.page()?.focus;
             let given_back = loop {
                 let asked = self.frame()?;
                 let now = self.page()?.focus;
-                if asked == 0 || self.elapsed >= until {
-                    break before_last.is_some_and(|before| now.is_some() && now != before);
+                if now.is_some() && now != held {
+                    break true;
                 }
-                before_last = Some(focus);
-                focus = now;
+                if asked == 0 || self.elapsed >= until {
+                    break false;
+                }
                 self.op(Op::Tick(FRAME))?;
             };
             if !given_back {

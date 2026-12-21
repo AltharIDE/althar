@@ -2,7 +2,7 @@
 //! own component by its builder or its first render. Drawn as its parent is laid out ([`Drawn`]), so what it reads of
 //! the window (the type it inherits, what is forced on it) is what is there.
 
-use althar_kit::slot::Slotted;
+use althar_kit::{css, slot::Slotted};
 use gpui_kit::{
     AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
     rgb,
@@ -84,7 +84,7 @@ pub fn draw(
                 }
                 ElementKind::Local(_) => local(element, at, window, cx),
             };
-            match at.placed() || !html::inline_level(element, at) {
+            match at.placed() || !html::inline_level(element, at) || css::el::is_item() {
                 true => drawn,
                 // Inline-level where a component lays it out as GPUI does, which stretches a block's children: in a
                 // line of its own, as wide as it is, as CSS lays an inline-level box in a block.
