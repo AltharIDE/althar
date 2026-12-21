@@ -541,6 +541,7 @@ version = "0.0.0"
 dependencies = [
  "althar-client",
  "althar-contract",
+ "althar-kit",
  "althar-store",
  "althar-tokens",
  "althar-words",
@@ -548,6 +549,7 @@ dependencies = [
  "futures-lite",
  "gpui-kit",
  "indexmap",
+ "jiff 1.1.1",
  "rusty-leveldb",
  "serde",
  "serde_json",

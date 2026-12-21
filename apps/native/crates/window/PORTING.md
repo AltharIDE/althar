@@ -23,7 +23,7 @@ only through a press, which shows first. What changes is the language, and what 
 | `data/synced.ts`'s `useHeld` | `althar_window::data::Holds` |
 | `data/*` that only the window uses (read ahead, merges, models shared by pickers, `useGoneAtOnce`, …) | `althar_window::data` |
 | `features/settings/setting/useSetting.ts` | `althar_window::data::Setting` |
-| `features/tabs`' state, `kept.ts`, `router.tsx`'s pending | `althar_window::navigation` |
+| `features/tabs`' state (`tabs.ts`, `store.ts`), `kept.ts`, `router.tsx`'s pending | `althar_window::navigation` (`tabs::Tabs`, `kept`, `timing`) |
 | `localStorage`, `sessionStorage`, IndexedDB | `althar_window::state` (what the window keeps on disk, moved from Electron's profile once) |
 | `window.althar` (the `Host`, `data/Services.tsx`) | `althar_window::host::Host`: the window's port to the shell, faked in tests |
 | `@althar/ui/<area>` | `althar_kit` (primitives, foundations) and `althar_kit_<area>` ([the kit's guide](../kit/PORTING.md)) |
@@ -83,6 +83,37 @@ Every change a person makes goes through one of three, each made with what it sh
 What failed is taken back with a line in words (`failed.words()`), where the person pressed; where the runtime answers
 but did nothing, the model reads again and says so. A command's id is made by the window (`althar_client::command_id()`),
 and so is a new project's or task's (`althar_client::ids`).
+
+## A conversation
+
+A screen with a thread and a composer stands on the one conversation model, never a copy of it (AGENTS.md, "A screen with
+a conversation"):
+
+- `shared::conversation::Conversation<S>` (`useConversation`): made with a `ConversationOf` (its head's read,
+  `keys::thread` or `keys::coordinator`, its thread's id, whether a pick starts a lead). Its items are the store's (the
+  screen holds its `Thread` collection); what the person says is `say`/`send_now`, a press on the store that shows the
+  message at once; every other press (`try_again`, `compact`, `choose`, the issue drafts, the launches) goes through
+  `act`, under way by its key until a head read after its answer is in, a failure said in words (`error`). The task
+  screen's `views::thread` is its first user.
+- `shared::conversation::Lead` (`useLead`): who leads it as the picker says it, given the thread's session as it stands
+  at each read; its `choose` is the conversation's.
+- What is the screen's own (a task's steps, the coordinator's plans) stays around it, made of the conversation's presses.
+
+## What the window keeps
+
+The renderer's `localStorage` keys stay its keys: `state::Saved` holds every one as text, as the renderer wrote it, so
+what Electron's profile held moves across on the first native launch (`state::electron`, read from its LevelDB) and a
+module reads its key as the renderer did (`saved.get_json::<T>("althar.lanes")`). The app opens it from the window folder
+(`state::open`) and gives it to the window; a module takes the `Saved` it is given, never a file of its own. The tabs
+(`navigation::Tabs`, `althar.tabs`) are the example. `sessionStorage` is a `Saved::in_memory()`.
+
+## Kept views
+
+A screen is an entity the window keeps (`views::Screen`): Home, the last four projects, the last three threads and the
+settings' section stay drawn, hidden, and are told so (`set_shown`). A workspace's window is an entity too
+(`views::WindowView`), and the OS window draws the one shown among those it holds (`views::Frame`): GPUI can't hide,
+show or move an open OS window, so a window parked behind another stays alive there, every screen in it hidden
+(`set_parked`). A view never assumes which OS window draws it.
 
 ## Reads
 
@@ -149,7 +180,11 @@ cargo fmt --check
 - **The read**, `althar_client::reads::keys::instructions`: the renderer's `['instructions', projectId]`, which the feed
   reads again as a change touches the person's instructions.
 - **The view**, [`shared/instructions/view.rs`](src/shared/instructions/view.rs): `InstructionsSection` draws the model on
-  the kit (a setting group, the field, its save and cancel), its words from `words().app.conversation.instructions_section`.
+  the kit's `Field` and `Button`s, its words from `words().app.conversation.instructions_section`; the kit's
+  `SettingGroup` and `PartPending` aren't ported yet, so they are placeholders marked `// kit: … once ported`. The kit's
+  field keeps what is typed, so a value the model puts back (a save, a cancel) is a field made anew.
+- **Where it shows**, [`views/settings.rs`](src/views/settings.rs): Settings' `instructions` section, a screen the window
+  keeps; the app's driver opens it (`open settings instructions`).
 - **The tests**, [`tests/instructions.rs`](tests/instructions.rs): what is kept shows once read and nothing before; what is
   written is held; a save shows in the frame it is pressed and is sent behind it; a refused one comes back into the field
   with why, and what is kept is read again.
