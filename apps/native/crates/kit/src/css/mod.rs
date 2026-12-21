@@ -11,6 +11,7 @@
 //!   theme's tokens and the custom properties set above it.
 
 pub mod el;
+mod marker;
 pub mod resolve;
 pub mod select;
 pub mod sheet;
@@ -21,4 +22,4 @@ pub use el::{El, Environment, el};
 pub use resolve::{Media, Vars};
 pub use select::{State, States};
 pub use sheet::{Module, Sheet};
-pub use value::{Align, Css, Display, Len, LineHeight, Paint, Reading, Track};
+pub use value::{Align, Css, Display, Len, LineHeight, ListType, Paint, Reading, Track};

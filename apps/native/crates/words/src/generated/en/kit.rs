@@ -3507,6 +3507,21 @@ pub(crate) const KIT: Kit = Kit {
             just_now: "Paired just now",
             paired: crate::generated::en::kit::setup_computer_phones::phone_list_paired,
         },
+        phone_approval: KitSetupPhoneApproval {
+            let_approve: "Let it approve",
+            waiting: crate::generated::en::kit::setup_computer_phones::phone_approval_waiting,
+            left: crate::generated::en::kit::setup_computer_phones::phone_approval_left,
+            check: crate::generated::en::kit::setup_computer_phones::phone_approval_check,
+            kept: crate::generated::en::kit::setup_computer_phones::phone_approval_kept,
+            note: crate::generated::en::kit::setup_computer_phones::phone_approval_note,
+            confirm: "Confirm",
+            decline: "Don’t confirm",
+            on: crate::generated::en::kit::setup_computer_phones::phone_approval_on,
+            stop: "Stop approvals",
+            stop_title: crate::generated::en::kit::setup_computer_phones::phone_approval_stop_title,
+            stop_note: crate::generated::en::kit::setup_computer_phones::phone_approval_stop_note,
+            cancel: "Cancel",
+        },
         relay_wire: RelayWireText {
             relay: "Althar’s relay",
             linking: "linking",
@@ -7946,6 +7961,46 @@ pub(crate) mod setup_computer_phones {
     /// `kit.setup.pairPhone.paired`
     pub(crate) fn pair_phone_paired(phone: &str) -> String {
         format!("{} is paired", phone)
+    }
+
+    /// `kit.setup.phoneApproval.check`
+    pub(crate) fn phone_approval_check(phone: &str) -> String {
+        format!("Check that {} shows this key", phone)
+    }
+
+    /// `kit.setup.phoneApproval.kept`
+    pub(crate) fn phone_approval_kept(place: &str) -> String {
+        format!("Kept in {}", place)
+    }
+
+    /// `kit.setup.phoneApproval.left`
+    pub(crate) fn phone_approval_left(time: &str) -> String {
+        format!("{} left", time)
+    }
+
+    /// `kit.setup.phoneApproval.note`
+    pub(crate) fn phone_approval_note(phone: &str, unlock: &str) -> String {
+        format!("Confirming lets {} do anything this window can, asking for {} each time.", phone, unlock)
+    }
+
+    /// `kit.setup.phoneApproval.on`
+    pub(crate) fn phone_approval_on(since: &str, place: &str) -> String {
+        format!("Approves since {}, its key in {}", since, place)
+    }
+
+    /// `kit.setup.phoneApproval.stopNote`
+    pub(crate) fn phone_approval_stop_note(phone: &str) -> String {
+        format!("{} stays paired. To approve from it again, let it approve from here and confirm its new key.", phone)
+    }
+
+    /// `kit.setup.phoneApproval.stopTitle`
+    pub(crate) fn phone_approval_stop_title(phone: &str) -> String {
+        format!("Stop approvals from {}?", phone)
+    }
+
+    /// `kit.setup.phoneApproval.waiting`
+    pub(crate) fn phone_approval_waiting(phone: &str) -> String {
+        format!("Open Althar on {} to finish", phone)
     }
 
     /// `kit.setup.phoneList.paired`

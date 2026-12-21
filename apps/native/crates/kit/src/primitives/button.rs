@@ -25,9 +25,6 @@ use crate::{
 
 static STYLES: Module = Module::new("primitives/Button/Button.module.css");
 
-/// `.button:disabled { opacity: 0.45 }`, for the presses that aren't drawn from their modules yet.
-pub(crate) const DISABLED_OPACITY: f32 = 0.45;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ButtonVariant {
@@ -97,6 +94,10 @@ pub struct Button {
     label: SharedString,
     /// What it shows in place of its words, where they are more than words.
     content: Option<AnyElement>,
+    /// What its words run on into, in the same line: an icon the web puts in its label after them.
+    inline: Vec<AnyElement>,
+    /// The classes a part made of it gives it, as `className` does (a split button's halves).
+    classes: Vec<(&'static Module, &'static str)>,
     props: ButtonProps,
     on_click: Option<ClickHandler>,
     aria_label: Option<SharedString>,
@@ -124,6 +125,8 @@ impl Button {
             id: id.into(),
             label: label.into(),
             content: None,
+            inline: Vec::new(),
+            classes: Vec::new(),
             props: ButtonProps::default(),
             on_click: None,
             aria_label: None,
@@ -191,6 +194,18 @@ impl Button {
     }
 
     /// What it shows in place of its words: its name is still its words.
+    /// A class of the module of a part made of it, as a `className` it is given (`.split .main`).
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Button {
+        self.classes.push((module, class));
+        self
+    }
+
+    /// Something its words run on into, in their line (`<Button>Effort: High <Icon …/></Button>`).
+    pub fn inline(mut self, element: impl IntoElement) -> Button {
+        self.inline.push(element.into_any_element());
+        self
+    }
+
     pub fn content(mut self, content: impl IntoElement) -> Button {
         self.content = Some(content.into_any_element());
         self
@@ -321,6 +336,18 @@ impl RenderOnce for Button {
             .tag("button")
             .class(&STYLES, variant.class())
             .when(small, |button| button.class(&STYLES, "small"))
+            .map(|button| {
+                self.classes.iter().fold(button, |button, (module, class)| {
+                    button.class(module, class)
+                })
+            })
+            // What a selector of a part made of it reads (`.split .more[aria-expanded='true']`).
+            .when_some(self.expanded, |button, on| {
+                button.attr("aria-expanded", if on { "true" } else { "false" })
+            })
+            .when_some(self.pressed, |button, on| {
+                button.attr("aria-pressed", if on { "true" } else { "false" })
+            })
             .when(busy, |button| {
                 button
                     .class(&STYLES, "busy")
@@ -384,7 +411,10 @@ impl RenderOnce for Button {
             .map(|button| match self.content {
                 Some(content) => button.element(content),
                 // `.button > span`: a label longer than the room it has is cut, never run out of the button.
-                None => button.child(El::new().tag("span").text(self.label)),
+                None => {
+                    let span = El::new().tag("span").text(self.label);
+                    button.child(self.inline.into_iter().fold(span, El::inline))
+                }
             })
             .when_some(trailing_icon, |button, icon| {
                 button.element(Icon::new(icon).size(if small { 11. } else { 12. }))

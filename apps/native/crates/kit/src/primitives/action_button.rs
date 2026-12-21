@@ -1,29 +1,25 @@
 //! `primitives/ActionButton`: a small action on a message, a block or a row: copy, quote, open.
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
-    ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
-    control::{FOCUS_OFFSET, eased, eased_number, focus_ring, focus_ring_in},
+    css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion::{press_scale, scaled},
     observe::Observe,
     primitives::{
         Kbd,
-        button::DISABLED_OPACITY,
         pressable::{ClickHandler, Pressable},
     },
     slot::{Slottable, Slotted},
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/ActionButton/ActionButton.module.css");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,9 +81,8 @@ pub struct ActionButton {
     tab_index: Option<isize>,
     focus: Option<FocusHandle>,
     forced: Forced,
-    /// Its words' colour at rest, where a part made of it sets its own (a copy that has copied, or failed): as a
-    /// class after its own, which its hover and press still win over.
-    rest_ink: Option<Hsla>,
+    /// The classes a part made of it gives it, as `className` does (a copy's, that has copied or failed).
+    classes: Vec<(&'static Module, &'static str)>,
     /// What a part wrapping it puts on it ([`Slottable`]).
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
@@ -144,7 +139,7 @@ impl ActionButton {
             tab_index: None,
             focus: None,
             forced,
-            rest_ink: None,
+            classes: Vec::new(),
             slot: Slotted::default(),
             style: StyleRefinement::default(),
         }
@@ -213,6 +208,12 @@ impl ActionButton {
         self
     }
 
+    /// Its accessible description, as a `title` on it gives one (GPUI shows no tooltip of that kind).
+    pub fn description(mut self, description: impl Into<SharedString>) -> ActionButton {
+        self.slot.description = Some(description.into());
+        self
+    }
+
     pub fn track_focus(mut self, focus: &FocusHandle) -> ActionButton {
         self.focus = Some(focus.clone());
         self
@@ -226,9 +227,9 @@ impl ActionButton {
         self
     }
 
-    /// Its words' colour at rest, over its tone's.
-    pub(crate) fn rest_ink(mut self, ink: Option<Hsla>) -> ActionButton {
-        self.rest_ink = ink;
+    /// A class of a module that a part made of it gives it, as `className` does.
+    pub(crate) fn class(mut self, module: &'static Module, class: &'static str) -> ActionButton {
+        self.classes.push((module, class));
         self
     }
 
@@ -249,33 +250,6 @@ impl ActionButton {
 impl Styled for ActionButton {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
-    }
-}
-
-/// Its background and words' colour where the pointer has it.
-fn look(tone: ActionTone, hovered: bool, active: bool, cx: &App) -> (Hsla, Hsla) {
-    let theme = cx.theme().tokens;
-    let none = colour(tokens::Rgba::TRANSPARENT);
-    match tone {
-        ActionTone::Default => match (active, hovered) {
-            (true, _) => (colour(theme.pressed_paper), colour(theme.t_1)),
-            (false, true) => (colour(theme.sunk), colour(theme.t_1)),
-            (false, false) => (none, colour(theme.t_3)),
-        },
-        ActionTone::Strong => (
-            match (active, hovered) {
-                (true, _) => colour(theme.signal_hover),
-                (false, true) => colour(theme.signal_dim),
-                (false, false) => none,
-            },
-            colour(theme.signal),
-        ),
-        // `rgba(255, 255, 255, 0.1)` and `0.16`: white washed over the ink it sits on.
-        ActionTone::OnDark => match (active, hovered) {
-            (true, _) => (colour(tokens::ON_DARK.alpha(0.16)), colour(tokens::ON_DARK)),
-            (false, true) => (colour(tokens::ON_DARK.alpha(0.1)), colour(tokens::ON_DARK)),
-            (false, false) => (none, colour(tokens::ON_DARK_2)),
-        },
     }
 }
 
@@ -309,86 +283,71 @@ impl RenderOnce for ActionButton {
             ..Pressable::new(id.clone(), name, self.forced)
         }
         .build(window, cx);
-        let hovered = pointer.hovered && !disabled;
-        let held = pointer.held && !disabled;
-        // `.default[aria-pressed='true'], .default[aria-expanded='true']` look pressed.
-        let shown_pressed = held
-            || (props.tone == ActionTone::Default
-                && (props.pressed == Some(true) || props.expanded == Some(true)));
-        let (background, mut ink) = look(props.tone, hovered, shown_pressed, cx);
-        if let Some(rest) = self.rest_ink.filter(|_| !hovered && !shown_pressed) {
-            ink = rest;
-        }
-        let background = eased((id.clone(), "background"), background, window, cx);
-        let ink = eased((id.clone(), "color"), ink, window, cx);
-        let opacity = eased_number(
-            (id.clone(), "opacity"),
-            if disabled { DISABLED_OPACITY } else { 1. },
-            window,
-            cx,
-        );
-        let scale = press_scale(id.clone(), held, window, cx);
-
-        // `--action-h`, `--action-pad`; an icon-only one is as wide as it is high, its glyph in the middle.
-        let height = if small { 22. } else { 26. };
         let icon_only = self.label.is_none();
-        let pad = match icon_only {
-            true => (height - 12.) / 2.,
-            false if small => 6.,
-            false => 8.,
-        };
-        let radius = if small { 5. } else { 6. };
-        let mut action = root
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(if small { 4. } else { 5. }))
-            .h(px(height))
-            .rounded(px(radius))
-            .text_size(px(11.5))
-            .whitespace_nowrap()
-            .bg(background)
-            .text_color(ink)
-            .opacity(opacity)
-            .when(props.tone == ActionTone::Strong, |action| {
-                action.font_weight(FontWeight::SEMIBOLD)
-            })
-            .map(|action| match icon_only {
-                true => action.justify_center().w(px(height)),
-                false => action.px(px(pad)),
-            })
-            .map(|action| match props.flush {
-                Some(Flush::Start) => action.ml(px(-pad)),
-                Some(Flush::End) => action.mr(px(-pad)),
-                None => action,
-            });
-        action.style().refine(&self.style);
-
         let on_dark = props.tone == ActionTone::OnDark;
-        let action = action
-            .when_some(props.icon, |action, icon| {
-                action.child(Icon::new(icon).size(12.))
+
+        let mut action = el(&STYLES, "action")
+            .tag("button")
+            .class(
+                &STYLES,
+                match props.tone {
+                    ActionTone::Default => "default",
+                    ActionTone::Strong => "strong",
+                    ActionTone::OnDark => "onDark",
+                },
+            )
+            .when(small, |action| action.class(&STYLES, "small"))
+            .when(icon_only, |action| action.class(&STYLES, "iconOnly"))
+            .when_some(props.flush, |action, flush| {
+                action.class(
+                    &STYLES,
+                    match flush {
+                        Flush::Start => "flushStart",
+                        Flush::End => "flushEnd",
+                    },
+                )
+            });
+        for (module, class) in self.classes {
+            action = action.class(module, class);
+        }
+        action
+            .when_some(props.pressed, |action, on| {
+                action.attr("aria-pressed", if on { "true" } else { "false" })
             })
-            .when_some(self.label, |action, label| action.child(div().child(label)))
+            .when_some(props.expanded, |action, on| {
+                action.attr("aria-expanded", if on { "true" } else { "false" })
+            })
+            .id(id)
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(root)
+            .finish(move |action| {
+                action
+                    .aria(Aria {
+                        disabled,
+                        has_popup,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .refine(&self.style)
+            .when_some(props.icon, |action, icon| {
+                action.element(Icon::new(icon).size(12.))
+            })
+            .when_some(self.label, |action, label| {
+                action.child(el_span().text(label))
+            })
             .when_some(props.trailing_icon, |action, icon| {
-                action.child(Icon::new(icon).size(10.))
+                action.element(Icon::new(icon).size(10.))
             })
             .when_some(props.kbd, |action, kbd| {
-                action.child(Kbd::new(kbd).on_fill(on_dark))
+                action.element(Kbd::new(kbd).on_fill(on_dark))
             })
-            .when(pointer.focus_visible, |action| {
-                action.child(match on_dark {
-                    // `.onDark:focus-visible { outline-color: var(--on-dark-focus) }`.
-                    true => focus_ring_in(radius, FOCUS_OFFSET, colour(tokens::ON_DARK_FOCUS)),
-                    false => focus_ring(radius, FOCUS_OFFSET, cx),
-                })
-            })
-            .aria(Aria {
-                disabled,
-                has_popup,
-                ..Aria::default()
-            })
-            .observe();
-        scaled(action, scale)
     }
+}
+
+/// `<span>`.
+fn el_span() -> El {
+    El::new().tag("span")
 }

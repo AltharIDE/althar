@@ -83,6 +83,21 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    after a hyphen or a question mark, before an opening bracket), by UAX #14 elsewhere
    (`line_break_opportunities`). And an element that paints one line in several pieces can make one record of them
    for patch 7's tests (`Window::painted_text_mut`).
+10. **Text reports its first baseline when its measure is cached** (`gpui`). A text measured again at the widths it
+   was measured at gave its size from the cache and no baseline, and Taffy aligned it by its bottom: GPUI measures a
+   line cut with "…" again at the width it was cut at, so a truncated label in a row with `align-items: baseline`
+   sat off its neighbours' text. The cached path reports the first measure's baseline.
+11. **Images take their natural size as CSS gives it** (`gpui`). An `img` with neither width nor height was given
+   both its natural width and height, so `max-width: 100%` narrowed it and left it as tall, and one given a share
+   of its parent's width kept its natural height. As CSS sizes a replaced element, it takes its natural width
+   alone, and its height, or whichever dimension isn't set beside one that is, follows through its ratio.
+12. **A line cut with its affix starts at the line's start** (`gpui`). A line too long for its box, cut short with
+   "…", was set by its `text-align`, so a right-aligned table cell's cut words stood off its left edge by what the
+   cut left over. CSS sets a line that overflows at its start, and so does Chromium; a clamped paragraph's last
+   line keeps its alignment, as Chromium's does.
+13. **An element's given label** (`gpui`). `Interactivity::given_label` reads the accessible label an element was
+   given, so the kit names a link by its words only where nothing else has named it, as an accessible name is
+   worked out: an `aria-label` first, the content after.
 
 ### What the patches don't do yet
 

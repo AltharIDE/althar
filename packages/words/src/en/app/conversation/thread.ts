@@ -144,7 +144,8 @@ const threadBlocks = {
       `${setup.kept ? `Set up ${setup.repository}` : `Installed dependencies in ${setup.repository}`}${tookFrom(setup)}`,
     failed: (setup: { readonly kept: boolean; readonly repository: string }) =>
       `${setup.kept ? `Couldn’t set up ${setup.repository}` : `Couldn’t install dependencies in ${setup.repository}`}.`,
-    stopped: (setup: { readonly repository: string }) => `Setting up ${setup.repository} stopped when Althar quit.`,
+    /** Cut short before it ended: as Althar quit, or as a stop cut its lead's start short. It runs again as the folder next opens. */
+    stopped: (setup: { readonly repository: string }) => `Setting up ${setup.repository} stopped before it finished.`,
     /** A recorded setup that ran, but couldn't copy files it names from the person's checkout. */
     missing: (setup: { readonly repository: string }, files: ReadonlyArray<string>) =>
       `Couldn’t copy ${list(files, 'unit')} into ${setup.repository}’s folder.`,

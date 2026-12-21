@@ -7605,6 +7605,7 @@ pub struct KitSetup {
     pub first_connections: FirstConnectionsText,
     pub pair_phone: KitSetupPairPhone,
     pub phone_list: KitSetupPhoneList,
+    pub phone_approval: KitSetupPhoneApproval,
     pub relay_wire: RelayWireText,
     pub relay: RelayText,
     pub add_worker: AddWorkerText,
@@ -9530,6 +9531,63 @@ impl KitSetupPhoneList {
     /// When it paired, in words: 3 Nov, Today.
     pub fn paired(&self, when: &str) -> String {
         crate::js::Whole::whole((self.paired)(when))
+    }
+}
+
+/// Whether a paired phone approves (ADR-119), under its row: Let it approve; waiting for the phone to finish; its key to
+/// confirm, by the print the phone shows too; and, once it approves, Stop approvals. `place` is where its key is kept and
+/// `unlock` what each approval asks for, as the window words them: "the Secure Enclave", "Face ID or Touch ID".
+///
+/// `kit.setup.phoneApproval`
+#[derive(Clone, Copy)]
+pub struct KitSetupPhoneApproval {
+    pub let_approve: &'static str,
+    pub(crate) waiting: fn(&str) -> String,
+    pub(crate) left: fn(&str) -> String,
+    pub(crate) check: fn(&str) -> String,
+    pub(crate) kept: fn(&str) -> String,
+    pub(crate) note: fn(&str, &str) -> String,
+    pub confirm: &'static str,
+    pub decline: &'static str,
+    pub(crate) on: fn(&str, &str) -> String,
+    pub stop: &'static str,
+    pub(crate) stop_title: fn(&str) -> String,
+    pub(crate) stop_note: fn(&str) -> String,
+    pub cancel: &'static str,
+}
+impl KitSetupPhoneApproval {
+    pub fn waiting(&self, phone: &str) -> String {
+        crate::js::Whole::whole((self.waiting)(phone))
+    }
+
+    /// The time left, read out: 4:59 left.
+    pub fn left(&self, time: &str) -> String {
+        crate::js::Whole::whole((self.left)(time))
+    }
+
+    pub fn check(&self, phone: &str) -> String {
+        crate::js::Whole::whole((self.check)(phone))
+    }
+
+    pub fn kept(&self, place: &str) -> String {
+        crate::js::Whole::whole((self.kept)(place))
+    }
+
+    pub fn note(&self, phone: &str, unlock: &str) -> String {
+        crate::js::Whole::whole((self.note)(phone, unlock))
+    }
+
+    /// It approves: since Today, 3 Nov.
+    pub fn on(&self, since: &str, place: &str) -> String {
+        crate::js::Whole::whole((self.on)(since, place))
+    }
+
+    pub fn stop_title(&self, phone: &str) -> String {
+        crate::js::Whole::whole((self.stop_title)(phone))
+    }
+
+    pub fn stop_note(&self, phone: &str) -> String {
+        crate::js::Whole::whole((self.stop_note)(phone))
     }
 }
 

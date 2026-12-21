@@ -3,6 +3,17 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+#[cfg(feature = "wip-browser")]
+pub mod page_frame;
+#[cfg(feature = "wip-browser")]
+pub mod page_panel;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    #[cfg(feature = "wip-browser")]
+    page_frame::register(registry);
+    #[cfg(feature = "wip-browser")]
+    page_panel::register(registry);
+    let _ = registry;
+}

@@ -496,6 +496,13 @@ pub struct ErrorsWorkspace {
     /// Reach this computer from anywhere not changed as asked, by why.
     pub relay_refused: ErrorsWorkspaceRelayRefused,
     pub approval_refused: ErrorsWorkspaceApprovalRefused,
+    /// A phone's approvals (ADR-119): what the workspace says of one it can't take.
+    pub approval_required: &'static str,
+    pub approval_expired: &'static str,
+    pub approval_stale: &'static str,
+    pub approval_not_enrolled: &'static str,
+    /// A phone's approval key not enrolled, or an approver not changed, by why.
+    pub approver_refused: ErrorsWorkspaceApproverRefused,
     pub workers_off: ErrorsWorkspaceWorkersOff,
     /// A folder snapshot not made, by why: the workspace's copy behind, or the worker's own refusal, as the workspace says it.
     pub folder_snapshot_refused: ErrorsWorkspaceFolderSnapshotRefused,
@@ -595,6 +602,25 @@ pub struct ErrorsWorkspaceApprovalRefused {
     pub unverified: &'static str,
     pub unavailable: &'static str,
     pub key_refused: &'static str,
+    pub mismatch: &'static str,
+    pub not_needed: &'static str,
+    pub unknown: Option<&'static str>,
+}
+
+/// A phone's approval key not enrolled, or an approver not changed, by why.
+///
+/// `errors.workspace.approverRefused`
+#[derive(Clone, Copy)]
+pub struct ErrorsWorkspaceApproverRefused {
+    pub enrollment: &'static str,
+    pub other_device: &'static str,
+    pub device: &'static str,
+    pub proof: &'static str,
+    pub key_taken: &'static str,
+    pub attestation: &'static str,
+    pub attestation_unavailable: &'static str,
+    pub not_found: &'static str,
+    pub revoked: &'static str,
     pub unknown: Option<&'static str>,
 }
 
