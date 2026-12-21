@@ -188,7 +188,7 @@ fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
 
 /// The web's `.line line`: a stroke 1.25 wide along the middle of a box 12 high, dashed 3 on and 4 off in screen
 /// pixels unless `solid`, from `from` to `to` as shares of the box's width.
-fn stroke(
+pub(crate) fn stroke(
     bounds: Bounds<Pixels>,
     (from, to): (f32, f32),
     ink: Hsla,
@@ -261,7 +261,7 @@ fn line(stage: LineStage, broken: bool, copied: bool, cx: &App) -> El {
 }
 
 /// The board's dots: `radial-gradient(circle, var(--line-2) 0.8px, transparent 1.2px)` every 14px, from its corner.
-fn dots(cx: &App) -> AnyElement {
+pub(crate) fn dots(cx: &App) -> AnyElement {
     let ink = colour(cx.theme().tokens.line_2);
     div()
         .absolute()

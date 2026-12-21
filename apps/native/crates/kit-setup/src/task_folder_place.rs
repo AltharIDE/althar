@@ -329,10 +329,11 @@ impl RenderOnce for TaskFolderPlace {
                     let default = default.clone();
                     let default_path = props.default_path.clone();
                     move |value, window, cx| {
-                        if value.as_ref() == default_path && !at_default {
-                            if let Some(on) = &default {
-                                on(window, cx);
-                            }
+                        if value.as_ref() == default_path
+                            && !at_default
+                            && let Some(on) = &default
+                        {
+                            on(window, cx);
                         }
                     }
                 });
@@ -373,5 +374,209 @@ impl RenderOnce for TaskFolderPlace {
             row = row.under(Problem::new((id, "problem"), error).size(ProblemSize::Small));
         }
         row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use althar_kit::observe::Node;
+    use gpui_kit::{IntoElement, ParentElement as _, Role};
+    use serde_json::json;
+
+    use super::{TaskFolderPlace, TaskFolderPlaceProps, line_of};
+    use crate::{
+        SettingList,
+        harness::{Count, after, app, click, nodes, open},
+    };
+
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+    fn props(change: serde_json::Value) -> TaskFolderPlaceProps {
+        let mut given = json!({
+            "crumbs": ["Studio SSD", "Althar"],
+            "path": "/Volumes/Studio SSD/Althar",
+            "defaultPath": "~/Althar",
+            "inUse": "/Volumes/Studio SSD/Althar",
+            "from": "setting",
+            "problem": null,
+            "free": 612.0 * GB,
+            "earlier": [{ "folder": "~/Althar", "count": 11 }],
+        });
+        given
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        serde_json::from_value(given).expect("the props read")
+    }
+
+    fn named<'a>(nodes: &'a [Node], role: Role, name: &str) -> Option<&'a Node> {
+        nodes
+            .iter()
+            .find(|node| node.node.role() == role && node.node.label() == Some(name))
+    }
+
+    fn place(
+        props: TaskFolderPlaceProps,
+        handlers: &(Count, Count, Count),
+    ) -> impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyElement + 'static {
+        let (choose, default, show) = handlers.clone();
+        move |_, _| {
+            let (choose, default, show) = (choose.clone(), default.clone(), show.clone());
+            SettingList::new()
+                .child(
+                    TaskFolderPlace::new("place", props.clone())
+                        .on_choose(move |_, _| choose.bump())
+                        .on_default(move |_, _| default.bump())
+                        .on_show(move |_, _| show.bump()),
+                )
+                .into_any_element()
+        }
+    }
+
+    fn trigger(nodes: &[Node]) -> &Node {
+        nodes
+            .iter()
+            .find(|node| {
+                node.node.role() == Role::Button
+                    && node
+                        .node
+                        .label()
+                        .is_some_and(|name| name.starts_with("Task folders"))
+            })
+            .expect("the place's button")
+    }
+
+    #[test]
+    fn says_the_place_as_a_file_manager_does_its_full_path_on_hover_and_one_line_of_facts() {
+        let line = line_of(&props(json!({})));
+        assert_eq!(line.trouble, None);
+        assert_eq!(
+            line.facts,
+            ["612 GB free", "11 earlier folders still in ~/Althar"]
+        );
+        let mut app = app();
+        let cx = open(&mut app, place(props(json!({})), &Default::default()));
+        let nodes = nodes(cx);
+        let button = trigger(&nodes);
+        assert_eq!(button.node.label(), Some("Task folders Studio SSD Althar"));
+        assert_eq!(
+            button.node.description(),
+            Some("612 GB free ·11 earlier folders still in ~/Althar")
+        );
+    }
+
+    #[test]
+    fn leads_with_whats_wrong_and_the_menu_leads_with_the_way_back() {
+        let line = line_of(&props(
+            json!({ "problem": "missing", "inUse": "~/Althar", "free": null, "earlier": [] }),
+        ));
+        assert_eq!(
+            line.trouble.as_deref(),
+            Some("Not connected · new tasks use ~/Althar")
+        );
+        assert!(line.facts.is_empty());
+        let handlers = Default::default();
+        let mut app = app();
+        let cx = open(
+            &mut app,
+            place(
+                props(
+                    json!({ "problem": "missing", "inUse": "~/Althar", "free": null, "earlier": [] }),
+                ),
+                &handlers,
+            ),
+        );
+        let at = trigger(&nodes(cx)).bounds.center();
+        click(at, cx);
+        after(Duration::from_millis(400), cx);
+        let nodes = nodes(cx);
+        let item = named(&nodes, Role::MenuItem, "Use ~/Althar instead")
+            .expect("the way back leads the menu");
+        click(item.bounds.center(), cx);
+        after(Duration::from_millis(400), cx);
+        assert_eq!(handlers.1.get(), 1);
+    }
+
+    #[test]
+    fn says_when_the_disk_has_little_room_left() {
+        let line = line_of(&props(json!({ "free": 1.2 * GB, "earlier": [] })));
+        assert_eq!(line.trouble.as_deref(), Some("1.2 GB left"));
+        assert!(line.facts.is_empty());
+    }
+
+    #[test]
+    fn offers_the_chosen_folder_and_the_default_another_folder_and_the_folder_in_the_file_manager()
+    {
+        let handlers = Default::default();
+        let mut app = app();
+        let cx = open(&mut app, place(props(json!({})), &handlers));
+        let at = trigger(&nodes(cx)).bounds.center();
+        click(at, cx);
+        after(Duration::from_millis(400), cx);
+        let found = nodes(cx);
+        let radios: Vec<_> = found
+            .iter()
+            .filter(|node| node.node.role() == Role::MenuItemRadio)
+            .map(|node| node.node.label().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(radios.len(), 2);
+        assert!(radios[0].starts_with("/Volumes/Studio SSD/Althar"));
+        assert!(radios[1].starts_with("~/Althar"));
+        let default = found
+            .iter()
+            .find(|node| {
+                node.node.role() == Role::MenuItemRadio
+                    && node
+                        .node
+                        .label()
+                        .is_some_and(|name| name.starts_with("~/Althar"))
+            })
+            .unwrap();
+        click(default.bounds.center(), cx);
+        after(Duration::from_millis(400), cx);
+        assert_eq!(handlers.1.get(), 1);
+        let at = trigger(&nodes(cx)).bounds.center();
+        click(at, cx);
+        after(Duration::from_millis(400), cx);
+        let found = nodes(cx);
+        let choose = named(&found, Role::MenuItem, "Choose another folder…").expect("choose");
+        click(choose.bounds.center(), cx);
+        after(Duration::from_millis(400), cx);
+        assert_eq!(handlers.0.get(), 1);
+    }
+
+    #[test]
+    fn only_says_so_where_it_is_set_outside_althar() {
+        let line = line_of(&props(json!({ "from": "environment", "earlier": [] })));
+        assert!(line.facts.contains(&"Set by ALTHAR_WORKTREES".to_owned()));
+        let mut app = app();
+        let cx = open(
+            &mut app,
+            place(
+                props(json!({ "from": "environment", "earlier": [] })),
+                &Default::default(),
+            ),
+        );
+        let nodes = nodes(cx);
+        assert!(trigger(&nodes).node.is_disabled());
+    }
+
+    #[test]
+    fn says_a_refused_pick_in_red_under_the_row() {
+        let mut app = app();
+        let cx = open(
+            &mut app,
+            place(
+                props(
+                    json!({ "error": "That folder is in a git repository. Choose one outside it." }),
+                ),
+                &Default::default(),
+            ),
+        );
+        let nodes = nodes(cx);
+        // Its words are painted, not in the node (the compare holds them); the alert is announced.
+        assert!(nodes.iter().any(|node| node.node.role() == Role::Alert));
     }
 }

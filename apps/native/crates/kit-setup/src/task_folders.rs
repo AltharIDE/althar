@@ -15,20 +15,25 @@ use std::rc::Rc;
 use althar_kit::{
     aria::AriaExt as _,
     control::focus_handle,
-    css::{El, Module, el},
+    css::{El, Module, State, el},
     forced::{self, Kind},
-    foundations::{Icon, IconName},
+    foundations::{
+        Icon, IconName,
+        picture::{Picture, css},
+    },
     observe::Observe as _,
     primitives::{
         Button, ButtonSize, ButtonVariant, Caret, LinkButton, Opener, Opening, Popover, Pressable,
         Problem, ProblemSize, Select, SelectOption,
     },
+    theme::colour,
 };
 use althar_words::{types::TaskFoldersText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
+    InteractiveElement as _, IntoElement, LayoutId, ParentElement as _, Pixels, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Style, Window, div, prelude::FluentBuilder as _,
+    relative,
 };
 use serde::Deserialize;
 
@@ -448,7 +453,8 @@ impl RenderOnce for TaskFolders {
                         .child(
                             el(&STYLES, "goesPart")
                                 .tag("i")
-                                .style("width", width(going.unwrap_or(0.0))),
+                                .style("width", width(going.unwrap_or(0.0)))
+                                .element(Hatch::element(2., 5., 0.)),
                         )
                 });
 
@@ -458,30 +464,29 @@ impl RenderOnce for TaskFolders {
                     let mut name = Vec::new();
                     if !p.goes.is_empty() {
                         let figure = total_words(&goes_sizes, p.measuring, &t);
-                        keys.push(put_total(
+                        keys.push(
                             el(&STYLES, "key")
                                 .tag("span")
-                                .child(el(&STYLES, "hatch").tag("i").attr("aria-hidden", "true"))
+                                .child(
+                                    el(&STYLES, "hatch")
+                                        .tag("i")
+                                        .attr("aria-hidden", "true")
+                                        .element(Hatch::element(1.5, 3.5, 2.)),
+                                )
                                 .text(format!("{} ", t.can_go))
-                                .child(El::new().tag("b")),
-                            &goes_sizes,
-                            p.measuring,
-                            &t,
-                        ));
+                                .child(put_total(El::new().tag("b"), &goes_sizes, p.measuring, &t)),
+                        );
                         name.push(format!("{} {}", t.can_go, figure));
                     }
                     if !p.held.is_empty() {
                         let figure = total_words(&held_sizes, p.measuring, &t);
-                        keys.push(put_total(
+                        keys.push(
                             el(&STYLES, "key")
                                 .tag("span")
                                 .child(el(&STYLES, "pale").tag("i").attr("aria-hidden", "true"))
                                 .text(format!("{} ", t.held))
-                                .child(El::new().tag("b")),
-                            &held_sizes,
-                            p.measuring,
-                            &t,
-                        ));
+                                .child(put_total(El::new().tag("b"), &held_sizes, p.measuring, &t)),
+                        );
                         name.push(format!("{} {}", t.held, figure));
                     }
                     let list_id = sub("list");
@@ -677,8 +682,11 @@ fn folder_list(
                             )
                         }
                         .build(window, cx);
+                        let within =
+                            focus_handle(&button_id, window, cx).contains_focused(window, cx);
                         row(el(&STYLES, "item opens")
                             .tag("button")
+                            .state(State::FocusWithin, within)
                             .attr("type", "button")
                             .id(button_id)
                             .pointer(pointer)
@@ -709,7 +717,10 @@ fn folder_list(
                         })
                     }
                 };
+                let within = focus_handle(&sub(format!("within-{}", one.id)), window, cx);
+                let in_focus = within.contains_focused(window, cx);
                 let item = el(&STYLES, "item")
+                    .state(State::FocusWithin, in_focus)
                     .when(asking_this, |item| item.class(&STYLES, "asking"))
                     .when(removable && !asking_this, |item| {
                         item.class(&STYLES, "removable")
@@ -776,9 +787,105 @@ fn folder_list(
                                 ),
                         )
                     });
-                item_of(sub(format!("held-{}", one.id)), item)
+                let item_id = sub(format!("held-{}", one.id));
+                item.on(div()
+                    .id(item_id)
+                    .role(Role::ListItem)
+                    .track_focus(&within.tab_stop(false)))
+                    .observed()
             }));
         list = list.child(section(!p.goes.is_empty(), t.held_head, held_sizes).child(rows));
     }
     list
+}
+
+/// What the engine can't draw, a `repeating-linear-gradient(-45deg, live 0 a, live 28% a b)` (a hatch, and the bar's part
+/// of what could go): an SVG pattern of the same stripes, drawn at the box's own size, its phase from the box's
+/// bottom right corner where a gradient pointing up and left starts.
+struct Hatch {
+    /// Where the solid stripe ends and the pale one ends, along the gradient.
+    solid: f32,
+    period: f32,
+    /// The box's corners' radius.
+    radius: f32,
+}
+
+impl Hatch {
+    fn element(solid: f32, period: f32, radius: f32) -> Hatch {
+        Hatch {
+            solid,
+            period,
+            radius,
+        }
+    }
+}
+
+impl Element for Hatch {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = relative(1.).into();
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        use althar_kit::ActiveTheme as _;
+        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if w <= 0. || h <= 0. {
+            return;
+        }
+        let live = css(colour(cx.theme().tokens.live));
+        // Along the gradient, 225° from the pattern's x axis, from the bottom right corner.
+        let doc = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\
+             <defs><pattern id=\"p\" width=\"{period}\" height=\"{period}\" patternUnits=\"userSpaceOnUse\" \
+             patternTransform=\"translate({w} {h}) rotate(225)\">\
+             <rect width=\"{solid}\" height=\"{period}\" fill=\"{live}\"/>\
+             <rect x=\"{solid}\" width=\"{pale}\" height=\"{period}\" fill=\"{live}\" fill-opacity=\"0.28\"/>\
+             </pattern></defs>\
+             <rect width=\"{w}\" height=\"{h}\" rx=\"{radius}\" fill=\"url(#p)\"/></svg>",
+            period = self.period,
+            solid = self.solid,
+            pale = self.period - self.solid,
+            radius = self.radius,
+        );
+        Picture::new(doc).paint(id, inspector, bounds, &mut (), &mut (), window, cx);
+    }
 }
