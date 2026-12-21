@@ -717,8 +717,22 @@ impl RenderOnce for PullRequestPreview {
             .child(
                 el(&STYLES, "text")
                     .tag("p")
+                    // `.sealIn` floats right, which the engine doesn't lay out: the seal is placed at the
+                    // paragraph's top right corner instead, the words keep clear of it (its 58px and its 12px
+                    // margin) and the paragraph holds it whole (its 58px and the 6px under it), as a flex item
+                    // holds its float. That is the web's for as long as the words end beside the seal, in four
+                    // lines or fewer; a longer body's later lines would run under it on the web, and don't here.
                     .when(seal, |text| {
-                        text.child(seal_glyph(&sample.facts, 58., cx).class(&STYLES, "sealIn"))
+                        text.style("position", "relative")
+                            .style("padding-right", "70px")
+                            .style("min-height", "64px")
+                            .child(
+                                seal_glyph(&sample.facts, 58., cx)
+                                    .class(&STYLES, "sealIn")
+                                    .style("position", "absolute")
+                                    .style("top", "0")
+                                    .style("right", "0"),
+                            )
                     })
                     .text(sample.body),
             )
