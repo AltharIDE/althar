@@ -53,11 +53,8 @@ mod platform {
             return Ok(());
         }
         let program = std::env::current_exe()?;
-        key.set_string(
-            NAME,
-            &format!("\"{}\" {}", program.display(), super::HIDDEN),
-        )
-        .map_err(std::io::Error::other)
+        key.set_string(NAME, format!("\"{}\" {}", program.display(), super::HIDDEN))
+            .map_err(std::io::Error::other)
     }
 }
 

@@ -4,19 +4,18 @@
 //! this app doesn't know, as a newer runtime could send, is passed over.
 
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
 use althar_contract::{Client, Connection, Handshake, HeardAttention};
 
-use crate::runtime::{Role, Runtime};
+use crate::runtime::{Role, Runtime, Stream};
 
 /// How long the connection waits for a runtime to be running.
 const WAIT: Duration = Duration::from_secs(30);
 
 /// Hearing the runtime's attention: it stops as this is dropped.
 pub struct Watching {
-    stream: UnixStream,
+    stream: Stream,
 }
 
 impl Drop for Watching {

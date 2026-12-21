@@ -15,7 +15,6 @@ pub mod quit;
 pub mod report;
 pub mod runtime;
 pub mod runtime_process;
-#[cfg(unix)]
 pub mod services;
 pub mod system;
 pub mod updates;

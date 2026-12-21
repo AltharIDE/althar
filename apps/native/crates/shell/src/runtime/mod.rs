@@ -20,28 +20,29 @@
 //! language, being online, the meter, the account, the command line, the folder for tasks), and with every ask the
 //! last one left unanswered answered as gone.
 //!
-//! Unix only, for now. On Windows the runtime's end has to reach Node as a C runtime descriptor (`STARTUPINFO`'s
-//! `lpReserved2`, as libuv passes fd 3 and up), which `std::process` can't give, so the shell will start it with
-//! `CreateProcessW` itself, that handle alone inheritable; and a window's stream in the app needs a duplex of its own
-//! in place of a socket pair.
+//! The same host on every platform, over two seams. The pipe to the runtime is a socket pair on Unix and, on Windows, a
+//! named pipe made for the launch, the runtime's end reaching Node as the C runtime's fd 3 as libuv passes it
+//! (`STARTUPINFO`'s `lpReserved2`), which `std::process` can't give, so the shell starts it with `CreateProcessW`
+//! itself, that handle and its outputs' alone inheritable ([`launch`]). A window's stream in the app is a socket pair
+//! on Unix and a loopback connection of the app's own on Windows ([`stream`]).
 
 mod control;
 pub mod frames;
-#[cfg(unix)]
 mod host;
 mod launch;
 mod log;
 pub(crate) mod proxy;
 mod restarts;
+mod stream;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 pub use control::{Answer, FromRuntime, Hidden, Sealed, ToRuntime};
-#[cfg(unix)]
 pub use host::{Runtime, Stopped};
 pub use launch::{find_bundle, find_node};
 pub use restarts::{AfterExit, RESTARTS_PER_MINUTE};
+pub use stream::Stream;
 
 /// What a runtime is started with: where Electron's main says today, in the same variables. The app gives the shell a way
 /// to make them ([`Runtime::start`]), read again for each launch, as main reads the language, the folder for tasks and
