@@ -19,10 +19,10 @@ use std::rc::Rc;
 
 use althar_kit::{
     aria::{Aria, AriaCurrent, AriaExt as _},
-    css::{El, Module, el},
+    css::{El, Module, State, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, Logo, ProjectInk, ProjectMark},
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::{
         Align, ClickHandler, IconButton, IconButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator,
         Placement, Pressable, Tipped as _, Tooltip,
@@ -45,7 +45,6 @@ use crate::{
 };
 
 static STYLES: Module = Module::new("chrome/ProjectTabs/ProjectTabs.module.css");
-static ICON_BUTTON: Module = Module::new("primitives/IconButton/IconButton.module.css");
 
 /// A project as its tab shows it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -377,8 +376,19 @@ fn yours_said(n: u32) -> String {
 }
 
 /// Something waits on you: a violet dot beside a tab's name (its words are the tab's name).
-fn dot(n: u32) -> Option<El> {
-    (n > 0).then(|| el(&STYLES, "yours").tag("span").attr("aria-hidden", "true"))
+fn dot(n: u32, id: gpui_kit::ElementId) -> Option<El> {
+    (n > 0).then(|| yours("yours", id))
+}
+
+/// `<span className={s.yours} aria-hidden>`: the dot, named as the web's motion capture names it where it turns into
+/// the tab's × (it swells and fades), by its class.
+fn yours(class: &'static str, id: gpui_kit::ElementId) -> El {
+    el(&STYLES, class)
+        .tag("span")
+        .attr("aria-hidden", "true")
+        .id(id.clone())
+        .on(div().id(id))
+        .finish(|dot| dot.part("yours").into_any_element())
 }
 
 /// What a tab's button does where it is pressed or pointed at.
@@ -457,10 +467,31 @@ fn close_button(
             on_click(window, cx)
         });
     }
-    let button = button.tipped((id.clone(), "tip"), window, cx);
-    // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's.
-    let _ = &ICON_BUTTON;
-    el(&STYLES, "close").tag("button").styling(button)
+    let tip: gpui_kit::ElementId = (id.clone(), "tip").into();
+    // The focus its tooltip gives it, by the same name: `.close:focus-visible` shows the × the keyboard reached,
+    // and `.tab:has(.close:focus-visible)` turns the tab's dot into it.
+    let focus = althar_kit::control::focus_handle(&(tip.clone(), "button").into(), window, cx);
+    let reached = focus.is_focused(window) && window.last_input_was_keyboard();
+    let button = button.tipped(tip, window, cx);
+    // Its own module's `.button .small .default` are the IconButton's; this one's `.close` is the tab's: where it
+    // is placed, its size, and that it shows only on the tab pointed at or where the keyboard has it. (Its ring
+    // stays the IconButton's own, outside it: `outline-offset: -2px` isn't something `Styled` hands on.)
+    el(&STYLES, "close")
+        .tag("button")
+        .state(State::Focus, reached)
+        .state(State::FocusVisible, reached)
+        .styling(Classed {
+            class: StyleRefinement::default(),
+            part: button,
+            declared: |class, style| {
+                style.position = class.position;
+                style.inset = class.inset.clone();
+                style.margin = class.margin.clone();
+                style.size = class.size.clone();
+                style.opacity = class.opacity;
+            },
+            hold: IntoElement::into_any_element,
+        })
 }
 
 fn once(on: &Option<OnPress>) -> Option<OnPress> {
@@ -620,7 +651,7 @@ impl RenderOnce for ProjectTabs {
                     .styling(Logo::new().size(15.)),
             )
             .child(el(&STYLES, "name").tag("span").text(t.home));
-            if let Some(yours) = dot(props.yours) {
+            if let Some(yours) = dot(props.yours, tab_id("home-yours")) {
                 button = button.child(yours);
             }
             let mut li = el(&STYLES, "tab home")
@@ -704,11 +735,7 @@ impl RenderOnce for ProjectTabs {
             )
             .child(el(&STYLES, "name").tag("span").text(t.althar));
             if althar.news {
-                button = button.child(
-                    el(&STYLES, "yours news")
-                        .tag("span")
-                        .attr("aria-hidden", "true"),
-                );
+                button = button.child(yours("yours news", tab_id("althar-news")));
             }
             let mut li = el(&STYLES, "tab project")
                 .tag("li")
@@ -782,7 +809,7 @@ impl RenderOnce for ProjectTabs {
                 ),
             )
             .child(el(&STYLES, "name").tag("span").text(tab.name.clone()));
-            if let Some(yours) = dot(tab.yours) {
+            if let Some(yours) = dot(tab.yours, tab_id(&format!("yours-{}", tab.id))) {
                 button = button.child(yours);
             }
             let mut li = el(&STYLES, "tab project")
@@ -903,19 +930,11 @@ impl RenderOnce for ProjectTabs {
 
         // More tabs than fit: a menu of every one.
         if more.before || more.after {
-            let mut menu = Menu::new(
-                tab_id("all"),
-                Trigger(
-                    ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
-                ),
-                t.all,
-            )
-            .align(Align::End)
-            .width(260.);
+            let mut items = Vec::new();
             for tab in &props.tabs {
                 let on = self.on_select.clone();
                 let target = tab.id.clone();
-                menu = menu.child(
+                items.push(
                     MenuItem::new(tab.name.clone())
                         .lead(
                             ProjectMark::new(tab.seed.clone(), tab.ink)
@@ -929,7 +948,21 @@ impl RenderOnce for ProjectTabs {
                         }),
                 );
             }
-            nav = nav.element(menu);
+            let menu_id = tab_id("all");
+            nav = nav.child(plus(
+                ChromeButton::new(tab_id("all-button"), IconName::List, t.all).compact(true),
+                move |button| {
+                    items
+                        .into_iter()
+                        .fold(
+                            Menu::new(menu_id, Trigger(button), t.all)
+                                .align(Align::End)
+                                .width(260.),
+                            |menu, item| menu.child(item),
+                        )
+                        .into_any_element()
+                },
+            ));
         }
 
         // Home dismissed: its mark comes back to reopen it, with the dot while anything waits in any project.
@@ -966,7 +999,7 @@ impl RenderOnce for ProjectTabs {
                             .tag("svg")
                             .styling(Logo::new().size(15.)),
                     );
-                if let Some(yours) = dot(props.yours) {
+                if let Some(yours) = dot(props.yours, tab_id("reopen-yours")) {
                     button = button.child(yours);
                 }
                 nav = nav.element(
@@ -979,23 +1012,15 @@ impl RenderOnce for ProjectTabs {
         // The + : with no other project to open, it starts a new one at once.
         if offered.is_empty() {
             if let Some(new) = self.on_new_project.clone() {
-                nav = nav.element(
+                nav = nav.child(plus(
                     ChromeButton::new(tab_id("new"), IconName::Plus, t.new_project)
                         .kbd(althar_kit::foundations::keys::mod_key("N"))
                         .compact(true)
                         .on_click(move |_, window, cx| new(window, cx)),
-                );
+                    IntoElement::into_any_element,
+                ));
             }
         } else {
-            let mut menu = Menu::new(
-                tab_id("open"),
-                Trigger(
-                    ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
-                ),
-                t.open,
-            )
-            .align(Align::Start)
-            .width(260.);
             let mut group = MenuGroup::new(t.others);
             for other in &offered {
                 let on = self.on_open.clone();
@@ -1014,16 +1039,26 @@ impl RenderOnce for ProjectTabs {
                         }),
                 );
             }
-            menu = menu.child(group);
-            if let Some(new) = self.on_new_project.clone() {
-                menu = menu.child(MenuSeparator::new()).child(
-                    MenuItem::new(t.new_project)
-                        .icon(IconName::Plus)
-                        .kbd(althar_kit::foundations::keys::mod_key("N"))
-                        .on_select(move |_, window, cx| new(window, cx)),
-                );
-            }
-            nav = nav.element(menu);
+            let new_project = self.on_new_project.clone();
+            let menu_id = tab_id("open");
+            nav = nav.child(plus(
+                ChromeButton::new(tab_id("open-button"), IconName::Plus, t.open).compact(true),
+                move |button| {
+                    let mut menu = Menu::new(menu_id, Trigger(button), t.open)
+                        .align(Align::Start)
+                        .width(260.)
+                        .child(group);
+                    if let Some(new) = new_project {
+                        menu = menu.child(MenuSeparator::new()).child(
+                            MenuItem::new(t.new_project)
+                                .icon(IconName::Plus)
+                                .kbd(althar_kit::foundations::keys::mod_key("N"))
+                                .on_select(move |_, window, cx| new(window, cx)),
+                        );
+                    }
+                    menu.into_any_element()
+                },
+            ));
         }
         strip = strip.child(nav);
 
@@ -1120,6 +1155,54 @@ fn measure(state: Entity<More>, edge: Edge, kept: &Kept) -> impl IntoElement {
     .top_0()
     .left_0()
     .size_full()
+}
+
+/// `<ChromeButton className={s.plus} />`, alone or as what a `Menu` opens from: the button keeps its width where the
+/// tabs give way (`.plus`), inside what `hold` makes of it, which is laid out as the button is.
+fn plus(button: ChromeButton, hold: impl FnOnce(ChromeButton) -> AnyElement + 'static) -> El {
+    el(&STYLES, "plus").tag("button").styling(Classed {
+        class: StyleRefinement::default(),
+        part: button,
+        declared: |class, style| {
+            style.flex_basis = class.flex_basis;
+            style.flex_grow = class.flex_grow;
+            style.flex_shrink = class.flex_shrink;
+        },
+        hold,
+    })
+}
+
+/// A button of the kit given one of this module's classes (`className={s.plus}`, `className={s.close}`), drawn
+/// inside what holds it.
+///
+/// The kit's buttons take a class from outside through `Styled` alone, and the box the engine makes of an element
+/// with that one class says everything a `<button>` has (a block with no padding and no wash), which over the
+/// button's own module would undo it: its glyph off its middle, its wash under the pointer gone. So only what the
+/// class declares (`declared`, which names it) is handed on to the button.
+struct Classed<Part, Hold> {
+    /// The class's box, as the engine dresses it.
+    class: StyleRefinement,
+    part: Part,
+    /// Copies what the class declares from its box to the button's style.
+    declared: fn(&StyleRefinement, &mut StyleRefinement),
+    hold: Hold,
+}
+
+impl<Part, Hold> Styled for Classed<Part, Hold> {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.class
+    }
+}
+
+impl<Part: Styled + 'static, Hold: FnOnce(Part) -> AnyElement + 'static> IntoElement
+    for Classed<Part, Hold>
+{
+    type Element = AnyElement;
+
+    fn into_element(mut self) -> AnyElement {
+        (self.declared)(&self.class, self.part.style());
+        (self.hold)(self.part)
+    }
 }
 
 /// An `El` as what a tooltip opens from.
