@@ -771,7 +771,17 @@ impl Css {
             }
             "align-items" | "align-self" | "align-content" | "justify-content"
             | "justify-items" | "justify-self" => {
-                let Some(align) = ident().and_then(align) else {
+                // An overflow position before it (`safe center`) is read past: what overflows is placed as the
+                // alignment says, as `unsafe` would.
+                let named = match terms {
+                    [Term::Ident(position), Term::Ident(one)]
+                        if matches!(position.as_str(), "safe" | "unsafe") =>
+                    {
+                        Some(one.as_str())
+                    }
+                    _ => ident(),
+                };
+                let Some(align) = named.and_then(align) else {
                     return false;
                 };
                 let slot = match name {

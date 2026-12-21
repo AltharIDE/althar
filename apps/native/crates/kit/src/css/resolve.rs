@@ -702,6 +702,23 @@ mod tests {
         assert_eq!(css.font_size, Some(Len::Px(14.)));
     }
 
+    /// An alignment after an overflow position (`justify-content: safe center`, the board's) reads as the alignment.
+    #[test]
+    fn reads_an_alignment_past_its_overflow_position() {
+        let none = |_: &str| None;
+        let mut css = Css::default();
+        css.read_text(
+            "justify-content: safe center; align-items: unsafe end",
+            &crate::css::Reading {
+                theme: tokens::Theme::light(),
+                var: &none,
+                viewport: (900., 700.),
+            },
+        );
+        assert_eq!(css.justify_content, Some(crate::css::Align::Center));
+        assert_eq!(css.align_items, Some(crate::css::Align::End));
+    }
+
     #[test]
     fn notes_the_states_that_matter() {
         let mut tree = Tree::default();
