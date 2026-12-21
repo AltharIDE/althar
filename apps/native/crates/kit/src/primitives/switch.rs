@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, ElementId, FocusHandle, IntoElement, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit,
+    App, ElementId, FocusHandle, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, div,
 };
 use serde::Deserialize;
 
@@ -12,7 +12,7 @@ use crate::{
     aria::{Aria, AriaExt},
     css::{Module, el},
     forced::{self, Forced, Kind},
-    observe::Observe,
+    observe::{Observe, ObservePart},
     primitives::pressable::Pressable,
 };
 
@@ -147,7 +147,13 @@ impl RenderOnce for Switch {
                     .into_any_element()
             })
             .refine(&self.style)
-            .child(el(&STYLES, "knob").tag("span"))
+            // `.knob`, as the web's motion capture names what its slide moves.
+            .child(
+                el(&STYLES, "knob")
+                    .tag("span")
+                    .on(div().id("knob"))
+                    .finish(|knob| knob.part("knob").into_any_element()),
+            )
     }
 }
 
