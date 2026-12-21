@@ -634,7 +634,9 @@ mod tests {
     #[test]
     fn a_profile_is_a_folder_under_the_cache_and_never_a_path_out_of_it() {
         let web = Web::new("x".into(), "/cache".into(), "t");
-        assert_eq!(web.profile_dir("task-1").as_deref(), Some("/cache/task-1"));
+        // Joined as the platform joins a path: with a backslash on Windows.
+        let under = std::path::Path::new("/cache").join("task-1");
+        assert_eq!(web.profile_dir("task-1").map(PathBuf::from), Some(under));
         assert_eq!(web.profile_dir("../etc"), None);
         assert_eq!(web.profile_dir(""), None);
     }

@@ -9,6 +9,21 @@ use cef::*;
 
 use crate::{pages, say};
 
+/// The system's own cursor, which the helper never looks at: CEF names its type on Linux and Windows, and hands a bare
+/// pointer on macOS.
+#[cfg(target_os = "macos")]
+type CursorHandle = *mut u8;
+
+/// A permission's bit among those a page asked for: CEF's flags are unsigned on Linux and macOS, signed on Windows.
+#[cfg(not(windows))]
+fn bit(raw: u32) -> u32 {
+    raw
+}
+#[cfg(windows)]
+fn bit(raw: i32) -> u32 {
+    raw as u32
+}
+
 /// What a page's size is, and where its frames go.
 pub struct View {
     /// In points.
@@ -231,7 +246,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: ::std::os::raw::c_ulong,
+            _cursor: CursorHandle,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
@@ -470,7 +485,7 @@ wrap_permission_handler! {
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
             // No page gets the camera, the microphone or the screen (guards.ts): refused, and said where it was asked.
-            let has = |kind: MediaAccessPermissionTypes| requested_permissions & kind.get_raw() != 0;
+            let has = |kind: MediaAccessPermissionTypes| requested_permissions & bit(kind.get_raw()) != 0;
             let mut types = Vec::new();
             if has(MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE) {
                 types.push("video");
@@ -496,7 +511,7 @@ wrap_permission_handler! {
             requested_permissions: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> ::std::os::raw::c_int {
-            let has = |kind: PermissionRequestTypes| requested_permissions & kind.get_raw() != 0;
+            let has = |kind: PermissionRequestTypes| requested_permissions & bit(kind.get_raw()) != 0;
             let named = [
                 (PermissionRequestTypes::GEOLOCATION, "geolocation"),
                 (PermissionRequestTypes::NOTIFICATIONS, "notifications"),
