@@ -4,7 +4,8 @@
 //! The mapping is a file: in `/dev/shm` on Linux (memory, never disk), in the temporary folder elsewhere, where the
 //! system keeps a mapped file's pages in memory while both ends hold it. Only the window makes or grows one: Windows
 //! can't grow a file another process maps, so a page that outgrows its mapping gets a new file
-//! ([`crate::protocol::ToHelper::Resize`]'s `frames`).
+//! ([`crate::protocol::ToHelper::Resize`]'s `frames`). Nor can Windows remove one that is mapped: there a closed
+//! page's file goes once both ends have let go of it.
 //!
 //! The layout: a header of [`HEADER`] bytes, then two slots of `capacity` bytes each, BGRA, rows `width * 4` bytes
 //! long. The helper paints into the slot the window isn't reading; each slot is a seqlock (its counter odd while it is
@@ -13,7 +14,8 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering, fence};
 
 use memmap2::MmapMut;
 
@@ -54,6 +56,37 @@ pub struct Frames {
     path: PathBuf,
     // Held so the mapping's file stays open where the system needs it.
     _file: File,
+    // Last, so the mapping and the file are let go before it: fields are dropped in the order they are written.
+    removal: Removal,
+}
+
+/// The mapping's file, removed as its end lets go where it couldn't be while mapped. Linux and macOS unlink a mapped
+/// file at once; Windows refuses while any end maps it, so there the file goes once the window's own mapping has,
+/// or, where the helper still holds its end, the next time one is let go or the helper ends ([`sweep`]).
+struct Removal {
+    path: PathBuf,
+    asked: AtomicBool,
+}
+
+/// Files Windows wouldn't remove yet.
+static LEFT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl Drop for Removal {
+    fn drop(&mut self) {
+        if self.asked.load(Ordering::Relaxed) {
+            LEFT.lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(std::mem::take(&mut self.path));
+            sweep();
+        }
+    }
+}
+
+/// Removes the files that couldn't be removed while they were mapped, where they can be now.
+pub fn sweep() {
+    LEFT.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .retain(|path| std::fs::remove_file(path).is_err() && path.exists());
 }
 
 impl Frames {
@@ -78,6 +111,10 @@ impl Frames {
             capacity,
             path: path.to_owned(),
             _file: file,
+            removal: Removal {
+                path: path.to_owned(),
+                asked: AtomicBool::new(false),
+            },
         })
     }
 
@@ -110,6 +147,10 @@ impl Frames {
             capacity,
             path: path.to_owned(),
             _file: file,
+            removal: Removal {
+                path: path.to_owned(),
+                asked: AtomicBool::new(false),
+            },
         })
     }
 
@@ -206,7 +247,9 @@ impl Frames {
 
     /// Removes the mapping's file (the window does this as the page closes); the mapping lasts while either end holds it.
     pub fn remove(&self) {
-        let _ = std::fs::remove_file(&self.path);
+        if std::fs::remove_file(&self.path).is_err() {
+            self.removal.asked.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -267,6 +310,21 @@ mod tests {
         assert_eq!(&read[0..16], &pixels[0..16]);
         assert_eq!(&read[16..32], &pixels[stride..stride + 16]);
         window.remove();
+    }
+
+    #[test]
+    fn a_closed_page_s_file_goes_once_both_ends_have_let_go() {
+        let path = temp("gone");
+        let window = Frames::create(&path, bytes_for(2, 2)).unwrap();
+        let helper = Frames::open(&path).unwrap();
+        // The window removes it as the page closes, while the helper may still hold its end.
+        window.remove();
+        drop(window);
+        // Windows keeps a file that is still mapped; the others have unlinked it already.
+        assert_eq!(path.exists(), cfg!(windows));
+        drop(helper);
+        sweep();
+        assert!(!path.exists());
     }
 
     #[test]

@@ -64,6 +64,12 @@ pub fn closed(page: PageId) {
         let mut pages = pages.borrow_mut();
         if let Some(gone) = pages.remove(&page) {
             crate::schemes::page_is(gone.browser.identifier(), None);
+            // Its frames are let go before the window hears: Windows removes their file only once no end maps it.
+            gone.shared
+                .view
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .frames = None;
         }
         pages.len()
     });

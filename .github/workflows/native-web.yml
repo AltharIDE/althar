@@ -201,7 +201,6 @@ jobs:
       - name: Live on macOS, the bundles signed with the hardened runtime
         if: ${{ !cancelled() && runner.os == 'macOS' }}
         timeout-minutes: 20
-        continue-on-error: true
         env:
           ALTHAR_CEF_DIR: ${{ steps.cef.outputs.dir }}
         run: |
