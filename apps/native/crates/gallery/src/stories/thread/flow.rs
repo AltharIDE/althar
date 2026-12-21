@@ -1,0 +1,77 @@
+//! What the builders of the thread's flow share: how a story's nodes go into an element of the kit's CSS.
+
+use althar_kit::css::El;
+use althar_kit_thread::part::{Held, holding};
+use gpui_kit::{App, Window};
+
+use crate::tree::{Node, Props, html};
+
+/// How a part of the flow is made from a story's props, as the element selectors read.
+pub type MakePart = fn(&Props, &mut Window, &mut App) -> El;
+
+/// The parts of the flow, by module and export: what a thread, a turn or a group holds as an element of its own tree,
+/// so its spacing reads each part's class and rhythm.
+const PARTS: &[(&str, &str, MakePart)] = &[
+    ("src/thread/Thread/Thread.tsx", "Thread", super::thread::part),
+    ("src/thread/Turn/Turn.tsx", "Turn", super::turn::part),
+    ("src/thread/Turn/Turn.tsx", "Prose", super::turn::prose_part),
+    ("src/thread/Tool/Tool.tsx", "Tool", super::tool::part),
+];
+
+/// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
+pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
+    nodes
+        .into_iter()
+        .map(|node| {
+            let make = PARTS
+                .iter()
+                .find(|(module, export, _)| node.is(module, export))
+                .map(|(_, _, make)| *make);
+            match (make, node.props()) {
+                (Some(make), Some(props)) => Held::El(make(&props, window, cx)),
+                _ => Held::Any(gpui_kit::IntoElement::into_any_element(node)),
+            }
+        })
+        .collect()
+}
+
+/// A plain block holding `nodes`, the parts of the flow among them as its own elements: what a story's frame holds
+/// its story in, where the web's is a `div` whose children CSS reads one against the next.
+pub fn column(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> El {
+    holding(El::new(), held(nodes, window, cx))
+}
+
+/// `nodes` as `el`'s children, as React renders them into it: words as words, what sits in a line of them as an
+/// inline box, and anything else as a block.
+pub fn fill(mut el: El, nodes: Vec<Node>) -> El {
+    for node in nodes {
+        el = match (node.text(), node.element()) {
+            (Some(text), _) => el.text(text),
+            (None, Some(element)) if html::inline_level(element, node.scope()) => el.inline(node),
+            _ => el.element(node),
+        };
+    }
+    el
+}
+
+/// What a node says, as a button that holds it is named by it: its words, or what the words under it join to.
+pub fn says(node: &Node) -> gpui_kit::SharedString {
+    fn gather(value: &crate::data::Value, into: &mut Vec<String>) {
+        match value {
+            crate::data::Value::String(text) => into.push(text.to_string()),
+            crate::data::Value::Number(number) => into.push(format!("{number}")),
+            crate::data::Value::Array(values) => values.iter().for_each(|value| gather(value, into)),
+            crate::data::Value::Element(element) => {
+                if let Some(children) = element.props.get("children") {
+                    gather(children, into);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut words = Vec::new();
+    if let Some(value) = node.value() {
+        gather(value, &mut words);
+    }
+    words.join(" ").into()
+}

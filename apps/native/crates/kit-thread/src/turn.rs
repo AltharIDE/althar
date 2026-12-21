@@ -1,0 +1,226 @@
+//! `thread/Turn`: the agent's turn, one name for the whole of it, then whatever it holds; and `Prose`, a paragraph of
+//! what the agent said.
+
+use std::rc::Rc;
+
+use althar_kit::{
+    css::{El, Module, el},
+    primitives::{ActionButton, CopyButton, CopyText, Model, ModelInfo},
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+};
+
+use althar_kit::foundations::IconName;
+
+use crate::part::{Held, IntoEl, holding};
+
+static STYLES: Module = Module::new("thread/Turn/Turn.module.css");
+
+/// Who speaks: a model, or a voice that is not one, like the coordinator, with its mark where it has one.
+pub enum Speaker {
+    Model(ModelInfo),
+    Voice {
+        voice: SharedString,
+        mark: Option<AnyElement>,
+    },
+}
+
+type OnQuote = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The agent's turn: one name for the whole turn, then whatever it holds. Its actions row, when it has Copy, Quote
+/// or a note, waits for the turn to be hovered or reached by keyboard.
+#[derive(IntoElement)]
+pub struct Turn {
+    id: ElementId,
+    speaker: Speaker,
+    at: Option<SharedString>,
+    children: Vec<Held>,
+    meta: Option<AnyElement>,
+    copy: Option<SharedString>,
+    on_quote: Option<OnQuote>,
+    bare: bool,
+    style: StyleRefinement,
+}
+
+impl Turn {
+    pub fn new(id: impl Into<ElementId>, speaker: Speaker) -> Turn {
+        Turn {
+            id: id.into(),
+            speaker,
+            at: None,
+            children: Vec::new(),
+            meta: None,
+            copy: None,
+            on_quote: None,
+            bare: false,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    /// A model's turn.
+    pub fn model(id: impl Into<ElementId>, model: ModelInfo) -> Turn {
+        Turn::new(id, Speaker::Model(model))
+    }
+
+    /// The turn of a voice that is not a model.
+    pub fn voice(id: impl Into<ElementId>, voice: impl Into<SharedString>) -> Turn {
+        Turn::new(
+            id,
+            Speaker::Voice {
+                voice: voice.into(),
+                mark: None,
+            },
+        )
+    }
+
+    /// The voice's mark, before its name.
+    pub fn mark(mut self, mark: impl IntoElement) -> Turn {
+        if let Speaker::Voice { mark: slot, .. } = &mut self.speaker {
+            *slot = Some(mark.into_any_element());
+        }
+        self
+    }
+
+    pub fn at(mut self, at: impl Into<SharedString>) -> Turn {
+        self.at = Some(at.into());
+        self
+    }
+
+    /// The quiet note at the end of the actions row: tokens, time.
+    pub fn meta(mut self, meta: impl IntoElement) -> Turn {
+        self.meta = Some(meta.into_any_element());
+        self
+    }
+
+    /// The text Copy puts on the clipboard. Without it, there is no Copy.
+    pub fn copy(mut self, copy: impl Into<SharedString>) -> Turn {
+        self.copy = Some(copy.into());
+        self
+    }
+
+    /// Quote the turn into the composer. Without it, there is no Quote.
+    pub fn on_quote(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Turn {
+        self.on_quote = Some(Rc::new(on));
+        self
+    }
+
+    /// No name line: a continuation of the turn above.
+    pub fn bare(mut self, bare: bool) -> Turn {
+        self.bare = bare;
+        self
+    }
+
+    /// Its accessible name: who speaks.
+    fn name(&self) -> SharedString {
+        match &self.speaker {
+            Speaker::Model(model) => model.name.clone(),
+            Speaker::Voice { voice, .. } => voice.clone(),
+        }
+    }
+}
+
+impl Turn {
+    /// A part of the flow it holds, which its spacing reads.
+    pub fn part(mut self, part: El) -> Turn {
+        self.children.push(Held::El(part));
+        self
+    }
+
+    pub fn held(mut self, held: impl IntoIterator<Item = Held>) -> Turn {
+        self.children.extend(held);
+        self
+    }
+}
+
+impl ParentElement for Turn {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements.into_iter().map(Held::Any));
+    }
+}
+
+impl Styled for Turn {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Turn {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.into_el(window, cx)
+    }
+}
+
+impl IntoEl for Turn {
+    fn into_el(self, _: &mut Window, _: &mut App) -> El {
+        let t = words().kit.thread.turn;
+        let name = self.name();
+        let id = self.id.clone();
+        let mut turn = el(&STYLES, "turn")
+            .tag("article")
+            .attr("data-arrivals", "")
+            .attr("data-turn", "")
+            .on(div().id(self.id).role(Role::Article).aria_label(name))
+            .observed()
+            .refine(&self.style);
+        if !self.bare {
+            let who = match self.speaker {
+                // `.model` is a flex row of its own, which the class given it leaves as it is.
+                Speaker::Model(model) => el(&STYLES, "agent")
+                    .tag("span")
+                    .style("display", "inline-flex")
+                    .styling(Model::new((id.clone(), "model"), model).strong(true)),
+                Speaker::Voice { voice, mark } => {
+                    let who = match mark {
+                        Some(mark) => el(&STYLES, "who marked").tag("span").element(mark),
+                        None => el(&STYLES, "who").tag("span"),
+                    };
+                    who.text(voice)
+                }
+            };
+            let mut head = el(&STYLES, "head").tag("header").child(who);
+            if let Some(at) = self.at {
+                head = head.child(el(&STYLES, "at").tag("span").text(at));
+            }
+            turn = turn.child(head);
+        }
+        turn = holding(turn, self.children);
+        if self.copy.is_some() || self.on_quote.is_some() || self.meta.is_some() {
+            let mut actions = el(&STYLES, "actions").attr("data-turn-actions", "");
+            if let Some(copy) = self.copy {
+                let text = t.copy.map_or_else(CopyText::default, |copy| CopyText {
+                    copy: copy.copy.map(Into::into),
+                    copied: copy.copied.map(Into::into),
+                    failed: copy.failed.map(Into::into),
+                });
+                actions = actions.element(CopyButton::new((id.clone(), "copy"), copy).text(text));
+            }
+            if let Some(on_quote) = self.on_quote {
+                actions = actions.element(
+                    ActionButton::new((id.clone(), "quote"), t.quote)
+                        .icon(IconName::Quote)
+                        .on_click(move |_, window, cx| on_quote(window, cx)),
+                );
+            }
+            if let Some(meta) = self.meta {
+                actions = actions.child(el(&STYLES, "meta").tag("span").element(meta));
+            }
+            turn = turn.child(actions);
+        }
+        turn
+    }
+}
+
+/// A paragraph of what the agent said: `prose(false)` then its words and what sits among them.
+pub fn prose(dim: bool) -> El {
+    el(&STYLES, if dim { "prose dim" } else { "prose" })
+        .tag("p")
+        .attr("data-thread-preview", "")
+}
+
+/// The class for prose rendered by something else, like a stream: `el(prose_class().0, prose_class().1)`.
+pub fn prose_class() -> (&'static Module, &'static str) {
+    (&STYLES, "prose")
+}
