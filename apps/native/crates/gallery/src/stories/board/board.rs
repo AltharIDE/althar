@@ -20,6 +20,7 @@ pub fn register(registry: &mut Registry) {
     registry.component(MODULE, "BoardEmpty", empty);
     registry.component(MODULE, "BoardDivider", divider);
     register_local(registry);
+    register_up_next(registry);
 }
 
 fn board(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
@@ -351,4 +352,78 @@ fn kestrel(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         board = board.narrowest(narrowest);
     }
     board.into_any_element()
+}
+
+/// `StoppedUpNext.stories.tsx`' own `UpNext`: Up next with a row held for the person, and two tasks a lead stopped
+/// once their work went into its own task, folded rows under it.
+pub fn register_up_next(registry: &mut Registry) {
+    registry.local(
+        "src/board/Board/StoppedUpNext.stories.tsx",
+        "UpNext",
+        up_next,
+    );
+}
+
+fn up_next(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    use althar_kit::foundations::vocabulary::Wait;
+    use althar_kit_board::{FoldedRow, FoldedRowProps, NextRow, NextRowProps, board_list};
+    use gpui_kit::ElementId;
+
+    const PAIRING: &str = "Phone pairs with this Mac over Wi-Fi";
+    let id = props.id();
+    let at = |key: &'static str| ElementId::from((id.clone(), key));
+    let held = NextRow::new(
+        at("held"),
+        NextRowProps {
+            place: 1,
+            task: "".into(),
+            kind: None,
+            continues: None,
+            title: "Slim the coordinator’s brief".into(),
+            wait: Wait::You,
+            reason: "Held. Starts when you say".into(),
+            current: false,
+        },
+    )
+    .task_words(|_| String::new())
+    .on_open(|_, _| {});
+    let folded = |key: &'static str, title: &'static str| {
+        FoldedRow::new(
+            at(key),
+            FoldedRowProps {
+                title: title.into(),
+                into: PAIRING.into(),
+                at: Some("just now".into()),
+                current: false,
+                resuming: false,
+            },
+        )
+        .on_open_into(|_, _| {})
+        .on_open(|_, _| {})
+        .on_resume(|_, _| {})
+        .into_any_element()
+    };
+    let column = BoardColumn::new(at("next"), BoardLane::Next, 2).children([
+        board_list(&at("held-list"), [held.into_any_element()]).into_any_element(),
+        board_list(
+            &at("folded-list"),
+            [
+                folded(
+                    "pull",
+                    "Mobile: crisp pull-to-reload icon, no scroll jump after",
+                ),
+                folded(
+                    "picker",
+                    "Mobile: model picker’s segment control doesn’t change model",
+                ),
+            ],
+        )
+        .into_any_element(),
+    ]);
+    let lanes = vec![LaneCount {
+        lane: BoardLane::Next,
+        count: 2,
+        filled: None,
+    }];
+    Board::new(id, "Althar’s work", lanes, [column.into_any_element()]).into_any_element()
 }
