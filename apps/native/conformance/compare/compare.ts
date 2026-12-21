@@ -83,6 +83,11 @@ const opacitySlack = 0.02
 const motionShare = 0.01
 /** …and never less than this: both sides round positions to 0.01 px, scale to 0.0001 and turns to 0.01°. */
 const motionFloor = { px: 0.02, scale: 0.001, degrees: 0.1 }
+/**
+ * How far apart the sizes a moving thing settles at may be: two text engines add a line's advances up a few
+ * hundredths of a pixel apart. How it gets to its size is still held to the values above.
+ */
+const motionRest = 0.25
 /** Two colours are the same within this much on each 0–255 channel: each side rounds its own conversion to sRGB. */
 const colourSlack = 1
 /** Rounding: both sides write boxes to 0.01 px, so an edge on the limit may be over it by that. */
@@ -512,8 +517,8 @@ const motionValues: readonly { name: string; read: (entry: MotionValues) => numb
 
 /*
  * Rule 6: the same samples, and at each, the same things drawn with the same values: opacity within 0.02, each other
- * value within 1% of its range over the web's samples of that thing (with a floor for rounding), and the same
- * colours where both give them. A thing is a node by its index or a part by its name. Where the web passes the value
+ * value within 1% of its range over the web's samples of that thing (with a floor for rounding; the size it settles
+ * at may be 0.25 px off, and its way there is compared from it), and the same colours where both give them. A thing is a node by its index or a part by its name. Where the web passes the value
  * it settles at (a spring's overshoot, often under 1% of the range), native must pass it too, on the same side.
  */
 const compareMotion = (web: Motion | null, native: Motion | null, nodes: readonly CaseNode[]): string[] => {
@@ -580,11 +585,13 @@ const compareMotion = (web: Motion | null, native: Motion | null, nodes: readonl
         const two = read(twin)
         if (one === undefined || two === undefined) continue
         const slack = Math.max(motionShare * (ranges.get(`${key} ${name}`) ?? 0), floor)
-        // A turn is the same a whole turn on: -179° and 181° are a degree from 180°.
-        const apart = name === 'rotate' ? Math.abs(((one - two + 540) % 360) - 180) : Math.abs(one - two)
-        if (apart > slack) off.push(`${name} ${value(one)} → ${value(two)} (±${value(slack)})`)
         const ours = webEnds.get(`${key} ${name}`)
         const theirs = nativeEnds.get(`${key} ${name}`)
+        // A turn is the same a whole turn on: -179° and 181° are a degree from 180°.
+        const apart = name === 'rotate' ? Math.abs(((one - two + 540) % 360) - 180) : Math.abs(one - two)
+        const rests = ours && theirs && (name === 'width' || name === 'height') ? theirs.last - ours.last : 0
+        const sameWay = Math.abs(rests) <= motionRest + rounding && Math.abs(two - one - rests) <= slack
+        if (apart > slack && !sameWay) off.push(`${name} ${value(one)} → ${value(two)} (±${value(slack)})`)
         if (name === 'rotate' || !ours || !theirs || web.settled === false) continue
         const past = one - ours.last
         if ((ours.first - ours.last) * past < 0 && Math.abs(past) > floor) {

@@ -999,7 +999,7 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         }
         let children = Props::new(&element.props, inner.clone()).nodes("children");
         if link {
-            // Its role and name, as Chromium's tree has them, over its box on its first line.
+            // Its role and name, as Chromium's tree has them, on the box the line gives it (`Span::host`).
             span = span.host(accessible(div().size_full(), "a", element, &inner, None));
         }
         inline = flow(inline.open(span), children, own_size).close();

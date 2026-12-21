@@ -5,12 +5,14 @@
 
 use std::{cell::Cell, time::Duration};
 
+use std::path::PathBuf;
+
 use althar_kit::observe;
 use anyhow::{Result, bail};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, DispatchPhase, ElementId,
-    HeadlessAppContext, IntoElement, Keystroke, MouseMoveEvent, PaintedText, Pixels, PlatformInput,
-    Styled, TestAppContext, Window, canvas,
+    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardEntry, ClipboardItem, DispatchPhase,
+    ElementId, ExternalPaths, HeadlessAppContext, IntoElement, Keystroke, MouseMoveEvent,
+    PaintedText, Pixels, PlatformInput, Styled, TestAppContext, Window, canvas,
 };
 
 /// One thing done to a window.
@@ -27,6 +29,8 @@ pub enum Op {
     Blur,
     /// Text put on the clipboard, for a paste.
     Clipboard(String),
+    /// Files put on the clipboard, as copying them in the system's file manager puts them.
+    ClipboardFiles(Vec<PathBuf>),
     /// The page deaf to the pointer, or hearing it again (`Deaf`).
     Deaf(bool),
     /// A frame: what waits for one runs, and the window is drawn, as the capture's own frames are.
@@ -107,11 +111,17 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
         Op::FocusPrev => window.focus_prev(cx),
         Op::Blur => window.blur(cx),
         Op::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
+        Op::ClipboardFiles(paths) => cx.write_to_clipboard(ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                paths.clone().into(),
+            ))],
+        }),
         Op::Deaf(deaf) => DEAF.set(*deaf),
         Op::Frame => {
             observe::begin_frame(window);
             window.keep_painted_text(keep.is_some());
             done.asked = window.simulate_next_frame(cx);
+            crate::frame::frame_asked(done.asked);
             window.refresh();
             window.draw(cx).clear(cx);
             if let Some(keep) = keep {

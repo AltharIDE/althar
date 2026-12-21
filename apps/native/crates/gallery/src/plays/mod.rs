@@ -49,7 +49,8 @@ pub struct Played {
     /// The step it stopped at, and why.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed: Option<Failed>,
-    /// `called` steps of a mock the story makes for itself, which the gallery can't read.
+    /// `called` steps of a mock the gallery can't read (the stories file's own, which nothing it draws stands for), or
+    /// can't tell from another the args have under the same key.
     pub unread: usize,
     /// `called` steps read, which held.
     pub calls: usize,
