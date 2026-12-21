@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 21 Dec 2026 18:24:29 +0000
-Subject: [PATCH 28/31] DirectWrite kerns a font given features
+Subject: [PATCH 28/32] DirectWrite kerns a font given features
 
 A range of a layout given a typography is shaped with that typography's
 features alone, and the one made for every font named liga, clig and calt
