@@ -25,10 +25,13 @@ use gpui_kit::{
 };
 
 use super::style::{self, EDGE, GAP, colour, theme};
-use super::{BoardScreen, Goes, Going, HomeScreen, Live, SettingsScreen, ThreadScreen};
+use super::{Goes, Going, HomeScreen, Live, ProjectScreen, SettingsScreen, ThreadScreen};
+use crate::features::finder::screen::FinderOverlay;
+use crate::model::Scope;
 use crate::models::home::name_of;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::composer::open_coordinator::Coordinators;
 use crate::state::Saved;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
@@ -53,7 +56,8 @@ pub type MenuOf =
 #[derive(Clone)]
 pub enum Screen {
     Home(Entity<HomeScreen>),
-    Board(Entity<BoardScreen>),
+    /// A project's screen: its conversation beside its board.
+    Board(Entity<ProjectScreen>),
     Thread(Entity<ThreadScreen>),
     Settings(Entity<SettingsScreen>),
 }
@@ -109,6 +113,13 @@ pub struct WindowView {
     navigator: Navigator,
     /// The projects' tabs, kept between launches as the renderer kept them (`althar.tabs`).
     tabs: Tabs,
+    /// What the window keeps on disk, for the screens that keep the person's habits (the board's lanes and order).
+    saved: Saved,
+    /// Which project's coordinator is asked for, in each workspace: Home says words to one, its project's screen takes
+    /// them.
+    coordinators: HashMap<String, Coordinators>,
+    /// Each workspace's finder, once it was opened: drawn over the window, closed or not, so what it says shows.
+    finders: HashMap<String, Entity<FinderOverlay>>,
     /// The screens made, by their key: those kept, the one opening, and the one read ahead.
     screens: HashMap<String, Screen>,
     /// Which made screens are told they show, so each is told once as that changes.
@@ -164,7 +175,10 @@ impl WindowView {
             workspaces: workspaces.clone(),
             lives: HashMap::new(),
             navigator: Navigator::new(),
-            tabs: Tabs::new(saved),
+            tabs: Tabs::new(saved.clone()),
+            saved,
+            coordinators: HashMap::new(),
+            finders: HashMap::new(),
             screens: HashMap::new(),
             shown: HashMap::new(),
             observing: HashMap::new(),
@@ -564,6 +578,17 @@ impl WindowView {
         }
     }
 
+    /// The asks for a coordinator in a place's workspace, made the first time a screen of it is.
+    fn coordinators_of(&mut self, place: &Place, live: &Entity<Live>, cx: &App) -> Coordinators {
+        self.coordinators
+            .entry(place.workspace.clone())
+            .or_insert_with(|| {
+                let runtime = live.read(cx).workspace().runtime().clone();
+                Coordinators::new(&Scope::new(runtime, || {}))
+            })
+            .clone()
+    }
+
     /// The screen of a place, made the first time it is asked for; none while its workspace's store isn't open.
     fn screen(&mut self, key: &str, place: &Place, cx: &mut Context<WindowView>) -> Option<Screen> {
         if let Some(screen) = self.screens.get(key) {
@@ -571,20 +596,29 @@ impl WindowView {
         }
         let live = self.live_of(&place.workspace)?.clone();
         let goes = self.goes.clone();
-        let screen = match &place.at {
-            At::Project { project_id, .. } => {
-                let project_id = project_id.clone();
-                Screen::Board(cx.new(|cx| BoardScreen::new(project_id, live, goes, cx)))
-            }
-            At::Thread { thread_id } => {
-                let thread_id = thread_id.clone();
-                Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
-            }
-            At::Settings { section } => {
-                Screen::Settings(cx.new(|cx| SettingsScreen::new(section, live, cx)))
-            }
-            _ => Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, cx))),
-        };
+        let screen =
+            match &place.at {
+                At::Project { project_id, .. } => {
+                    let project_id = project_id.clone();
+                    let (saved, coordinators) =
+                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                    Screen::Board(cx.new(|cx| {
+                        ProjectScreen::new(project_id, live, goes, saved, coordinators, cx)
+                    }))
+                }
+                At::Thread { thread_id } => {
+                    let thread_id = thread_id.clone();
+                    Screen::Thread(cx.new(|cx| ThreadScreen::new(thread_id, live, cx)))
+                }
+                At::Settings { section } => {
+                    Screen::Settings(cx.new(|cx| SettingsScreen::new(section, live, cx)))
+                }
+                _ => {
+                    let (saved, coordinators) =
+                        (self.saved.clone(), self.coordinators_of(place, &live, cx));
+                    Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, coordinators, cx)))
+                }
+            };
         let observing = match &screen {
             Screen::Home(home) => cx.observe(home, |this: &mut WindowView, _, cx| this.moved(cx)),
             Screen::Board(board) => {
@@ -901,6 +935,19 @@ impl WindowView {
         })
     }
 
+    /// The finder of the workspace on show, made the first time it is asked for: opened, or closed where it is open.
+    pub fn toggle_finder(&mut self, cx: &mut Context<WindowView>) {
+        let place = self.navigator.asked().clone();
+        if let Some(finder) = self.finders.get(&place.workspace) {
+            finder.update(cx, |finder, cx| finder.toggle(cx));
+        } else if let Some(live) = self.live_of(&place.workspace).cloned() {
+            let (goes, saved) = (self.goes.clone(), self.saved.clone());
+            let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, cx));
+            self.finders.insert(place.workspace.clone(), finder);
+        }
+        cx.notify();
+    }
+
     /// Tab and Shift-Tab move the keys' focus between what the window's screens can focus.
     fn key_down(
         &mut self,
@@ -910,6 +957,12 @@ impl WindowView {
     ) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
+        // ⌘K, or Ctrl+K off a Mac: the finder, over the window where the person is.
+        if keystroke.key == "k" && (modifiers.platform || modifiers.control) && !modifiers.alt {
+            self.toggle_finder(cx);
+            cx.stop_propagation();
+            return;
+        }
         if keystroke.key != "tab" || modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }
@@ -1040,5 +1093,17 @@ impl Render for WindowView {
                 )
             })
             .child(div().flex_1().min_h_0().child(body))
+            // Over the window, out of its flow: the box and its scrim take no room among the screens.
+            .children(
+                self.finder_over(&workspace)
+                    .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
+            )
+    }
+}
+
+impl WindowView {
+    /// The finder of the workspace on show, over the window, once it was opened.
+    fn finder_over(&self, workspace: &str) -> Option<Entity<FinderOverlay>> {
+        self.finders.get(workspace).cloned()
     }
 }

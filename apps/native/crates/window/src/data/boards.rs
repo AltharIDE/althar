@@ -3,15 +3,19 @@
 //! [`HomeCall`]). What the store holds shows at once; nothing shows before the first read, never an empty board; a read
 //! that failed, or a project the workspace hasn't, says so.
 
+use std::sync::Arc;
+
 use althar_client::Failed;
 use althar_contract::{
-    ApiError, BoardSnapshot, BoardTask, CheckoutWait, ErrorCode, ErrorCodeNotFound,
+    ApiError, BoardCall, BoardSnapshot, BoardTask, CheckoutWait, ErrorCode, ErrorCodeNotFound,
     ErrorCodeNotFoundWhat, HeardBoardCall, HomeCall, HomeTask, Queued,
 };
 use althar_store::screens::{Board, HeldPart, HomeScreen};
 use althar_store::store::Shown;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
+
+use crate::shared::tasks::waiting::Placed;
 
 /// Why what a screen holds of the store doesn't show.
 #[derive(Clone, Debug)]
@@ -21,6 +25,20 @@ pub enum HeldError {
     /// The workspace answered, but with what the store can't hold, as a newer workspace's, or still short of what was
     /// asked: the store asks again in a moment. A screen says it in words that ask the person to update this one.
     Unreadable,
+}
+
+impl HeldError {
+    /// What a screen says of it. The renderer writes the sentence for what can't be read where it is said too
+    /// (`UNREADABLE`, `data/boards.ts`): it is said before any words are read.
+    pub fn words(&self) -> String {
+        match self {
+            HeldError::Said(said) => said.clone(),
+            HeldError::Unreadable => {
+                "This workspace sent what this Althar can’t read. Update this one, then open it again."
+                    .to_owned()
+            }
+        }
+    }
 }
 
 /// What a held part is of: a project or a task.
@@ -222,4 +240,73 @@ pub fn home_of(home: &HomeScreen) -> Option<(Vec<HomeTask>, Vec<HomeCall>)> {
         .collect();
     calls.sort_by(by_created);
     Some((named_in(tasks), calls))
+}
+
+/// A task as Home holds it: its board's card, the same one, with the project it is in (the contract's `HomeTask`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HomeWork {
+    pub project_id: String,
+    pub task: Arc<BoardTask>,
+}
+
+impl Placed for HomeWork {
+    fn card(&self) -> &BoardTask {
+        &self.task
+    }
+}
+
+impl crate::features::board::lanes::InProject for HomeWork {
+    fn project_id(&self) -> &str {
+        &self.project_id
+    }
+}
+
+/// A call as Home holds it: its board's, with the project it is in (the contract's `HomeCall`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HomeAsked {
+    pub project_id: String,
+    pub call: BoardCall,
+}
+
+/// Home's cards and calls as its boards hold them, each with its project, so Home places them by the board's own lanes
+/// (`home_of`, in the board's shapes): none before the projects and their open cards are read. A call of a kind this
+/// client doesn't know is left out, as nothing here can say it.
+pub fn home_board_of(home: &HomeScreen) -> Option<(Vec<HomeWork>, Vec<HomeAsked>)> {
+    if !home.held.read {
+        return None;
+    }
+    let (projects, tasks): (Vec<String>, Vec<BoardTask>) = home
+        .cards
+        .iter()
+        .filter_map(|card| Some((card.project_id()?.to_owned(), task_of(card)?)))
+        .unzip();
+    let tasks = projects
+        .into_iter()
+        .zip(named_in(tasks))
+        .map(|(project_id, task)| HomeWork {
+            project_id,
+            task: Arc::new(task),
+        })
+        .collect();
+    let mut calls: Vec<HomeAsked> = home
+        .calls
+        .iter()
+        .filter_map(|one| {
+            let call = match decoded::<HeardBoardCall>(one.call().clone())? {
+                HeardBoardCall::BoardCall(call) => call,
+                _ => return None,
+            };
+            Some(HomeAsked {
+                project_id: one.card.project_id()?.to_owned(),
+                call,
+            })
+        })
+        .collect();
+    calls.sort_by(|a, b| {
+        a.call
+            .created_at
+            .cmp(&b.call.created_at)
+            .then_with(|| a.call.id.cmp(&b.call.id))
+    });
+    Some((tasks, calls))
 }
