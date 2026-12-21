@@ -35,14 +35,20 @@ fn kept(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let (on_edit, on_remove) = (props.handler("onEdit"), props.handler("onRemove"));
     let editable = on_edit.is_some();
     let (edited, removed) = (held.clone(), held);
-    let mut notes = ProjectNotes::new(props.id(), ProjectNotesProps { notes: now, ..given })
-        .on_remove(move |id, window, cx| {
-            if let Some(on) = &on_remove {
-                on.call([id.to_string()]);
-            }
-            removed.update(cx, |notes, _| notes.retain(|note| note.id != *id));
-            window.refresh();
-        });
+    let mut notes = ProjectNotes::new(
+        props.id(),
+        ProjectNotesProps {
+            notes: now,
+            ..given
+        },
+    )
+    .on_remove(move |id, window, cx| {
+        if let Some(on) = &on_remove {
+            on.call([id.to_string()]);
+        }
+        removed.update(cx, |notes, _| notes.retain(|note| note.id != *id));
+        window.refresh();
+    });
     if editable {
         notes = notes.on_edit(move |id, body, window, cx| {
             if let Some(on) = &on_edit {
