@@ -5,14 +5,21 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
 use serde::Deserialize;
 
+// What only reading a description and opening its socket use is Unix's for now: on Windows a profile's socket is a
+// named pipe, which this client doesn't open yet (`read_endpoint`, `open`).
 use super::connection::{Connection, Driver};
+#[cfg(unix)]
 use super::handshake::Handshake;
+#[cfg(unix)]
+use crate::API_VERSION;
+use crate::ApiError;
 use crate::generated::ClientIdentity;
-use crate::{API_VERSION, ApiError};
 
 /// The longest description a profile may have.
+#[cfg(unix)]
 const MAX_ENDPOINT: u64 = 16_384;
 
 /// Where a profile's workspace listens, as its description says.
@@ -21,6 +28,13 @@ pub struct LocalEndpoint {
     pub workspace_id: String,
     pub api_version: i64,
     pub address: PathBuf,
+    #[cfg_attr(
+        not(unix),
+        expect(
+            dead_code,
+            reason = "said back in the Hello, once a profile's named pipe is opened here"
+        )
+    )]
     secret: String,
     /// The pairing settings of the process that listens there, where it has some.
     pub network_fingerprint: Option<String>,
@@ -40,6 +54,7 @@ impl std::fmt::Debug for LocalEndpoint {
 
 /// The description as written: the workspace's id keeps the key `homeId` it had in protocol 1, so a client of any
 /// release reads the version it serves.
+#[cfg(unix)]
 #[derive(Deserialize)]
 struct Described {
     protocol: i64,
@@ -53,6 +68,7 @@ struct Described {
     network_fingerprint: Option<String>,
 }
 
+#[cfg(unix)]
 fn hex(text: &str, length: usize) -> bool {
     text.len() == length
         && text

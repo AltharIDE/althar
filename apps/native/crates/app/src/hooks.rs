@@ -1,6 +1,6 @@
 //! What the specs and the memory budget drive the app through (`test-hooks`, never in a release; docs/plans/native.md,
-//! "C4. Budgets"): a driver on a Unix socket or stdin (`ALTHAR_DRIVER=socket:<path>` or `stdin`), one command a line,
-//! each answered with a line of JSON. It speaks gpui-kit's protocol (`click label:Send`, `type hello`, `key enter`,
+//! "C4. Budgets"): a driver on a Unix socket or stdin (`ALTHAR_DRIVER=socket:<path>`, on Unix, or `stdin`), one command
+//! a line, each answered with a line of JSON. It speaks gpui-kit's protocol (`click label:Send`, `type hello`, `key enter`,
 //! `find role:button`, `screenshot /tmp/shot.png`, …), which gpui-kit's own driver serves only in a debug build, and
 //! the app's own commands besides:
 //!
@@ -23,10 +23,11 @@
 //! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
 //! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
 //! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
+//! - `quit`: quits as the menu's Quit does, answered before the app goes;
 //! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
 //!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -120,10 +121,19 @@ fn listen(path: String, lines: async_channel::Sender<Line>) -> std::io::Result<(
                 let Ok(writer) = stream.try_clone() else {
                     continue;
                 };
-                serve(BufReader::new(stream), writer, &lines);
+                serve(std::io::BufReader::new(stream), writer, &lines);
             }
         })?;
     Ok(())
+}
+
+/// The driver's socket is a Unix socket: on Windows a driver speaks on the app's stdin (`ALTHAR_DRIVER=stdin`).
+#[cfg(not(unix))]
+fn listen(_path: String, _lines: async_channel::Sender<Line>) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "ALTHAR_DRIVER=socket:<path> is a Unix socket; on this system the driver is ALTHAR_DRIVER=stdin",
+    ))
 }
 
 /// Reads one connection's lines, each answered before the next is read.
@@ -205,6 +215,14 @@ async fn run(
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
         })),
+        ["quit"] => {
+            // Asked once this line is answered: the app may be gone before another is read.
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.update(|cx| cx.dispatch_action(&crate::menus::Quit));
+            })
+            .detach();
+            Ok(json!({}))
+        }
         ["tree"] => tree(window, cx),
         ["window"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))

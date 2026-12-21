@@ -90,8 +90,24 @@ pub struct Launching {
 /// Node take fd 3 for a parent of its own; others turn certificates off (`NODE_TLS_REJECT_UNAUTHORIZED`), load code
 /// (`NODE_PATH`), or write what the runtime does to a file (`NODE_V8_COVERAGE`, `NODE_DEBUG`). Only the app's own say
 /// (`RuntimeOptions::env`) sets one.
-fn nodes_own(name: &OsStr) -> bool {
-    name.as_encoded_bytes().starts_with(b"NODE_")
+fn nodes_own(name: &OsStr, windows: bool) -> bool {
+    let name = name.as_encoded_bytes();
+    if windows {
+        name.len() >= 5 && name[..5].eq_ignore_ascii_case(b"NODE_")
+    } else {
+        name.starts_with(b"NODE_")
+    }
+}
+
+/// Whether two names are one variable's: Windows reads a variable's name whatever its case (`Path` is `PATH`), so two
+/// spellings there are one variable, and both in an environment would leave which one a process reads to chance.
+/// ASCII's case, as every name the app sets or takes away is ASCII's.
+fn same_name(name: &OsStr, other: &str, windows: bool) -> bool {
+    if windows {
+        name.eq_ignore_ascii_case(other)
+    } else {
+        name == other
+    }
 }
 
 /// What the runtime gives back to what it starts, of what the person's environment had and the runtime's own Node
@@ -135,21 +151,33 @@ pub fn launching(
     inherited: &[(OsString, OsString)],
     system: Option<System>,
 ) -> Launching {
+    launching_on(cfg!(windows), options, node, bundle, inherited, system)
+}
+
+/// [`launching`], on Windows or not: there a variable's name is read whatever its case ([`same_name`]).
+fn launching_on(
+    windows: bool,
+    options: &RuntimeOptions,
+    node: &Path,
+    bundle: &Path,
+    inherited: &[(OsString, OsString)],
+    system: Option<System>,
+) -> Launching {
     let theirs = |name: &str| -> Option<String> {
         inherited
             .iter()
-            .find(|(key, _)| key == name)
+            .find(|(key, _)| same_name(key, name, windows))
             .and_then(|(_, value)| value.to_str().map(str::to_owned))
     };
     let proxy = runtime_env(&found(&theirs, system), &theirs);
     let path = |path: &Path| path.as_os_str().to_owned();
     let mut env: Vec<(OsString, OsString)> = inherited
         .iter()
-        .filter(|(name, _)| !nodes_own(name))
+        .filter(|(name, _)| !nodes_own(name, windows))
         .cloned()
         .collect();
     let mut set = |name: &str, value: Option<OsString>| {
-        env.retain(|(key, _)| key != name);
+        env.retain(|(key, _)| !same_name(key, name, windows));
         if let Some(value) = value {
             env.push((name.into(), value));
         }
@@ -210,7 +238,10 @@ pub fn launching(
         Some(serde_json::Value::Object(give_back).to_string().into()),
     );
     for (name, value) in &options.env {
-        env.retain(|(key, _)| key != name);
+        env.retain(|(key, _)| match name.to_str() {
+            Some(name) => !same_name(key, name, windows),
+            None => key != name,
+        });
         env.push((name.clone(), value.clone()));
     }
     // Trusting the certificates the system does, as Chromium's network did; following the proxy the system says, where
@@ -459,6 +490,64 @@ mod tests {
             1
         );
         assert_eq!(launched.args, ["--use-system-ca", "/b/runtime.js"]);
+    }
+
+    #[test]
+    fn takes_a_variables_name_whatever_its_case_on_windows_and_as_written_elsewhere() {
+        let inherited: Vec<(OsString, OsString)> = [
+            ("Path", r"C:\theirs"),
+            ("node_options", "--inspect"),
+            ("Althar_Profile", "/theirs"),
+            ("althar_parent", "electron"),
+        ]
+        .iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+        let mut options = options();
+        options.env = vec![("PATH".into(), "/ours".into())];
+        let on = |windows: bool| {
+            launching_on(
+                windows,
+                &options,
+                Path::new("/n/node"),
+                Path::new("/b/runtime.js"),
+                &inherited,
+                None,
+            )
+        };
+        let named = |launched: &Launching, name: &str| -> Vec<(String, String)> {
+            launched
+                .env
+                .iter()
+                .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(key, value)| {
+                    (
+                        key.to_str().unwrap().to_owned(),
+                        value.to_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        // One variable each on Windows, the app's: never the person's beside it under another spelling.
+        let windows = on(true);
+        assert_eq!(named(&windows, "PATH"), [("PATH".into(), "/ours".into())]);
+        assert_eq!(
+            named(&windows, "ALTHAR_PROFILE"),
+            [("ALTHAR_PROFILE".into(), "/p".into())]
+        );
+        assert_eq!(
+            named(&windows, "ALTHAR_PARENT"),
+            [("ALTHAR_PARENT".into(), "pipe".into())]
+        );
+        assert!(named(&windows, "NODE_OPTIONS").is_empty());
+        // Elsewhere each spelling is a variable of its own, and stays.
+        let unix = on(false);
+        assert_eq!(named(&unix, "PATH").len(), 2);
+        assert_eq!(named(&unix, "ALTHAR_PROFILE").len(), 2);
+        assert_eq!(
+            named(&unix, "NODE_OPTIONS"),
+            [("node_options".into(), "--inspect".into())]
+        );
     }
 
     #[test]
