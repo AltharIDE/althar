@@ -95,6 +95,12 @@ impl Navigator {
             .and_then(|opening| opening.next_look(now, ready))
     }
 
+    /// The projects' tabs as the window keeps them (`tabs::Tabs`), in their order: those not among them go, and those
+    /// missing come, without going to any.
+    pub fn set_tabs(&mut self, tabs: Vec<Place>) {
+        self.tabs = tabs;
+    }
+
     /// The person reaches for a place: its screen is made ahead, hidden.
     pub fn prepare(&mut self, place: &Place) {
         self.kept.prepare(place);
