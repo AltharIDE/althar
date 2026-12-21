@@ -4,18 +4,21 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    css::{El, Module, el},
+    css::{El, Module, State, el},
+    forced::{self, Kind},
+    observe::ObservePart as _,
     primitives::{ActionButton, CopyButton, CopyText, Model, ModelInfo},
 };
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
     Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 
 use althar_kit::foundations::IconName;
 
-use crate::part::{Held, IntoEl, holding};
+use crate::part::{Held, IntoEl, holding, lazy};
 
 static STYLES: Module = Module::new("thread/Turn/Turn.module.css");
 
@@ -158,8 +161,11 @@ impl IntoEl for Turn {
         let t = words().kit.thread.turn;
         let name = self.name();
         let id = self.id.clone();
+        // A story's forced hover, which shows its actions as the pointer over it does.
+        let forced = forced::take(Kind::new("article").attr("aria-label", &name));
         let mut turn = el(&STYLES, "turn")
             .tag("article")
+            .when(forced.hover, |turn| turn.state(State::Hover, true))
             .attr("data-arrivals", "")
             .attr("data-turn", "")
             .on(div().id(self.id).role(Role::Article).aria_label(name))
@@ -188,21 +194,28 @@ impl IntoEl for Turn {
         }
         turn = holding(turn, self.children);
         if self.copy.is_some() || self.on_quote.is_some() || self.meta.is_some() {
-            let mut actions = el(&STYLES, "actions").attr("data-turn-actions", "");
+            let mut actions = el(&STYLES, "actions")
+                .attr("data-turn-actions", "")
+                .on(div().id((id.clone(), "actions")))
+                .finish(|actions| actions.part("actions").into_any_element());
             if let Some(copy) = self.copy {
                 let text = t.copy.map_or_else(CopyText::default, |copy| CopyText {
                     copy: copy.copy.map(Into::into),
                     copied: copy.copied.map(Into::into),
                     failed: copy.failed.map(Into::into),
                 });
-                actions = actions.element(CopyButton::new((id.clone(), "copy"), copy).text(text));
+                // Copy, and beside it the live region the web says its result through: empty, and an item of the row.
+                actions = actions
+                    .element(CopyButton::new((id.clone(), "copy"), copy).text(text))
+                    .child(El::new().tag("span"));
             }
             if let Some(on_quote) = self.on_quote {
-                actions = actions.element(
-                    ActionButton::new((id.clone(), "quote"), t.quote)
+                let quote: ElementId = (id.clone(), "quote").into();
+                actions = actions.element(lazy(move |_, _| {
+                    ActionButton::new(quote, t.quote)
                         .icon(IconName::Quote)
-                        .on_click(move |_, window, cx| on_quote(window, cx)),
-                );
+                        .on_click(move |_, window, cx| on_quote(window, cx))
+                }));
             }
             if let Some(meta) = self.meta {
                 actions = actions.child(el(&STYLES, "meta").tag("span").element(meta));

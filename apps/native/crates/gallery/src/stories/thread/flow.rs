@@ -61,6 +61,14 @@ pub fn says(node: &Node) -> gpui_kit::SharedString {
             crate::data::Value::String(text) => into.push(text.to_string()),
             crate::data::Value::Number(number) => into.push(format!("{number}")),
             crate::data::Value::Array(values) => values.iter().for_each(|value| gather(value, into)),
+            // A change's size says its lines added and removed.
+            crate::data::Value::Element(element) if &*element.name == "Delta" => {
+                let count = |key: &str| match element.props.get(key) {
+                    Some(crate::data::Value::Number(count)) => *count,
+                    _ => 0.,
+                };
+                into.push(format!("+{} −{}", count("add"), count("del")));
+            }
             crate::data::Value::Element(element) => {
                 if let Some(children) = element.props.get("children") {
                     gather(children, into);
