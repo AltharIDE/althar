@@ -16,6 +16,10 @@ use gpui_kit::{
     Window, div, px,
 };
 
+use althar_kit::{aria::AriaExt as _, observe::Observe as _};
+use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _};
+use serde::Deserialize as _;
+
 use crate::tree::{Handler, Props, Registry};
 
 const STORIES: &str = "src/composer/Composer/Composer.stories.tsx";
@@ -23,6 +27,7 @@ const STORIES: &str = "src/composer/Composer/Composer.stories.tsx";
 pub fn register(registry: &mut Registry) {
     registry.component("src/composer/Composer/Composer.tsx", "Composer", composer);
     registry.local(STORIES, "Example", example);
+    registry.local(STORIES, "SendWhileDictating", send_while_dictating);
     registry.local(STORIES, "Picker", |props, window, cx| {
         super::model_pick::picker(props.id(), window, cx)
     });
@@ -565,4 +570,195 @@ pub fn composer(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         composer = composer.tray(tray);
     }
     composer.into_any_element()
+}
+
+/// Where `SendWhileDictating`'s recording is.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Phase {
+    #[default]
+    Recording,
+    Writing,
+    Idle,
+}
+
+/// What `SendWhileDictating` keeps.
+#[derive(Default)]
+struct Dictated {
+    value: SharedString,
+    phase: Phase,
+    failed: bool,
+    sent: Vec<String>,
+    seconds: u32,
+    tick: u32,
+    images: Vec<ComposerImage>,
+    timers: Option<Task<()>>,
+}
+
+/// Runs `SendWhileDictating`'s clock: while recording, a second each second and a tick of the bars every 140 ms;
+/// once stopped, what was said is written down 600 ms on (or fails to be), unless it holds.
+fn run_dictated(
+    kept: &Entity<Dictated>,
+    hold: bool,
+    fails: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let weak = kept.downgrade();
+    let task = window.spawn(cx, async move |cx| {
+        let mut ms = 0u32;
+        let mut writing_since: Option<u32> = None;
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(20))
+                .await;
+            ms += 20;
+            let Some(kept) = weak.upgrade() else { return };
+            let going = cx.update(|window, cx| {
+                kept.update(cx, |kept, _| match kept.phase {
+                    Phase::Recording => {
+                        if ms.is_multiple_of(1000) {
+                            kept.seconds += 1;
+                        }
+                        if ms.is_multiple_of(140) {
+                            kept.tick += 1;
+                        }
+                    }
+                    Phase::Writing if !hold => {
+                        let since = *writing_since.get_or_insert(ms);
+                        if ms - since >= 600 {
+                            if fails {
+                                kept.failed = true;
+                            } else {
+                                let before = kept.value.trim_end().to_string();
+                                kept.value = if before.is_empty() {
+                                    SAID.to_string()
+                                } else {
+                                    format!("{before} {SAID}")
+                                }
+                                .into();
+                            }
+                            kept.phase = Phase::Idle;
+                        }
+                    }
+                    _ => {}
+                });
+                window.refresh();
+            });
+            if going.is_err() {
+                return;
+            }
+        }
+    });
+    kept.update(cx, |kept, _| kept.timers = Some(task));
+}
+
+/// `SendWhileDictating`: a host whose transcriber takes a moment, to send while it writes down what was said.
+fn send_while_dictating(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let id = props.id();
+    let hold = props.get::<bool>("hold").unwrap_or(false);
+    let fails = props.get::<bool>("fails").unwrap_or(false);
+    let kept = window.use_keyed_state((id.clone(), "dictated"), cx, |_, _| Dictated {
+        value: props.get::<String>("typed").unwrap_or_default().into(),
+        seconds: 4,
+        images: vec![ComposerImage {
+            id: "i1".into(),
+            name: "refunds-before.png".into(),
+            src: shot_before(),
+            reading: false,
+        }],
+        ..Dictated::default()
+    });
+    if kept.read(cx).timers.is_none() {
+        run_dictated(&kept, hold, fails, window, cx);
+    }
+    let now = kept.read(cx);
+    let dictation = Dictation {
+        elapsed: (now.phase == Phase::Recording).then(|| clock(now.seconds).into()),
+        levels: Some(voice(now.tick)),
+        busy: now.phase == Phase::Writing,
+        failed: now.failed.then_some(serde::de::IgnoredAny),
+        kbd: Some("⌘⇧D".into()),
+        ..Dictation::default()
+    };
+    let composer_props = ComposerProps {
+        value: now.value.clone(),
+        placeholder: "Tell the lead".into(),
+        hint: Some("/".into()),
+        dictation: Some(dictation),
+        images: now.images.clone(),
+        ..ComposerProps::default()
+    };
+    let sent = match now.sent.is_empty() {
+        true => "Nothing sent".to_string(),
+        false => format!("Sent: {}", now.sent.join(" | ")),
+    };
+    let (change, submit, start, stop) = (kept.clone(), kept.clone(), kept.clone(), kept.clone());
+    let on = ComposerHandlers {
+        on_change: Some(Rc::new(
+            move |value: SharedString, window: &mut Window, cx: &mut App| {
+                change.update(cx, |kept, _| kept.value = value);
+                window.refresh();
+            },
+        )),
+        on_submit: Some(Rc::new(
+            move |text: SharedString, window: &mut Window, cx: &mut App| {
+                submit.update(cx, |kept, _| {
+                    let images = kept.images.len();
+                    kept.sent.push(format!("{text} + {images} image"));
+                    kept.value = SharedString::default();
+                    kept.images.clear();
+                });
+                window.refresh();
+            },
+        )),
+        on_start_dictation: Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+            start.update(cx, |kept, _| {
+                kept.phase = Phase::Recording;
+                kept.seconds = 0;
+            });
+            window.refresh();
+        })),
+        on_stop_dictation: Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+            stop.update(cx, |kept, _| kept.phase = Phase::Writing);
+            window.refresh();
+        })),
+        ..ComposerHandlers::default()
+    };
+    let composer = Composer::new((id.clone(), "composer"), composer_props)
+        .handlers(on)
+        .picker(super::model_pick::picker(
+            (id.clone(), "picker").into(),
+            window,
+            cx,
+        ));
+    // `<output data-testid="sent" style={{ display: 'block', marginTop: 12, font: '12px var(--mono)' }}>`.
+    let output = div()
+        .id((id, "sent"))
+        .role(gpui_kit::Role::Status)
+        .mt(px(12.))
+        .text_size(px(12.))
+        // `font: 12px var(--mono)`: the shorthand's normal line height, JetBrains Mono's 1.32, which Chromium rounds
+        // to the pixel.
+        .line_height(px(16.))
+        .font_family(althar_kit::fonts::Family::Mono.name())
+        .child(sent)
+        .aria(althar_kit::aria::Aria {
+            live: Some(althar_kit::aria::Live::Polite),
+            ..althar_kit::aria::Aria::default()
+        })
+        .observe();
+    div()
+        .max_w(px(700.))
+        .pt(px(60.))
+        .child(composer)
+        .child(output)
+        .into_any_element()
+}
+
+/// The screenshot the stories attach (`fixtures/thread/shots.ts`' `SHOT_BEFORE`), as the export wrote it.
+fn shot_before() -> Option<SharedString> {
+    let shot = crate::data::Data::new()
+        .fixture("thread/shots#/SHOT_BEFORE/src")
+        .ok()?;
+    String::deserialize(&shot).ok().map(Into::into)
 }
