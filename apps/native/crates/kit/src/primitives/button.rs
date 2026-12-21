@@ -2,22 +2,18 @@
 
 use std::rc::Rc;
 
-use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, FontWeight, Hsla, IntoElement,
-    ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, FocusHandle, IntoElement, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
     aria::{Aria, AriaExt, HasPopup},
-    control::{FOCUS_OFFSET, eased, eased_number, edge, faded, focus_ring},
+    css::{El, Module, el},
     forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion::{press_scale, scaled},
-    observe::Observe,
+    observe::Observe as _,
     primitives::{
         Kbd, Spinner, SpinnerSize, SpinnerTone,
         dialog::submit_form,
@@ -25,10 +21,11 @@ use crate::{
         pressable::{ClickHandler, Pressable},
     },
     slot::{Slottable, Slotted},
-    theme::colour,
 };
 
-/// `.button:disabled { opacity: 0.45 }`.
+static STYLES: Module = Module::new("primitives/Button/Button.module.css");
+
+/// `.button:disabled { opacity: 0.45 }`, for the presses that aren't drawn from their modules yet.
 pub(crate) const DISABLED_OPACITY: f32 = 0.45;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -48,6 +45,17 @@ pub enum ButtonVariant {
 }
 
 impl ButtonVariant {
+    /// Its class in the module.
+    fn class(self) -> &'static str {
+        match self {
+            ButtonVariant::Default => "default",
+            ButtonVariant::Signal => "signal",
+            ButtonVariant::Quiet => "quiet",
+            ButtonVariant::Danger => "danger",
+            ButtonVariant::Ink => "ink",
+        }
+    }
+
     /// Whether it is filled, so what sits on it (a spinner, a keycap) takes its words' colour.
     pub fn filled(self) -> bool {
         matches!(self, ButtonVariant::Signal | ButtonVariant::Ink)
@@ -265,72 +273,6 @@ impl Styled for Button {
     }
 }
 
-/// How a button looks where the pointer has it: what its variant's rules say.
-struct Look {
-    background: Hsla,
-    ink: Hsla,
-    /// The inset hairline, transparent where it has none.
-    edge: Hsla,
-    /// How much of `--lift` it casts: all of it raised, none pressed.
-    lift: f32,
-}
-
-fn look(variant: ButtonVariant, hovered: bool, active: bool, busy: bool, cx: &App) -> Look {
-    let theme = cx.theme().tokens;
-    let none = colour(tokens::Rgba::TRANSPARENT);
-    match variant {
-        ButtonVariant::Default | ButtonVariant::Danger => {
-            let danger = variant == ButtonVariant::Danger;
-            let background = match (danger, active, hovered) {
-                (true, true, _) => theme.danger_hover,
-                (true, false, true) => theme.danger_dim,
-                (false, true, _) => theme.hover_paper,
-                _ => theme.paper,
-            };
-            Look {
-                background: colour(background),
-                ink: colour(if danger { theme.danger } else { theme.t_1 }),
-                edge: colour(if active || hovered {
-                    theme.line_3
-                } else {
-                    theme.line_2
-                }),
-                lift: if active { 0. } else { 1. },
-            }
-        }
-        ButtonVariant::Signal => Look {
-            background: colour(match (active, hovered || busy) {
-                (true, _) => theme.signal_fill_pressed,
-                (false, true) => theme.signal_fill_hover,
-                (false, false) => theme.signal_fill,
-            }),
-            ink: colour(theme.on_signal),
-            edge: none,
-            lift: 0.,
-        },
-        ButtonVariant::Ink => Look {
-            background: colour(match (active, hovered) {
-                (true, _) => theme.ink_pressed,
-                (false, true) => theme.ink_hover,
-                (false, false) => theme.ink_fill,
-            }),
-            ink: colour(theme.on_ink),
-            edge: none,
-            lift: 0.,
-        },
-        ButtonVariant::Quiet => Look {
-            background: match (active, hovered) {
-                (true, _) => colour(theme.pressed_paper),
-                (false, true) => colour(theme.sunk),
-                (false, false) => none,
-            },
-            ink: colour(if hovered { theme.t_1 } else { theme.t_3 }),
-            edge: none,
-            lift: 0.,
-        },
-    }
-}
-
 /// Put in a slot, as Radix's trigger props itself onto `<Button>`: what the part says goes on the button's own root,
 /// and the part's handlers are heard after the button's.
 impl Slottable for Button {
@@ -373,79 +315,60 @@ impl RenderOnce for Button {
             ..Pressable::new(id.clone(), self.name(), self.forced)
         }
         .build(window, cx);
-        // `:hover:not(:disabled, .busy)` and `:active:not(:disabled, .busy)`.
-        let inert = disabled || busy;
-        let hovered = pointer.hovered && !inert;
-        let active = pointer.held && !inert;
-        let mut look = look(variant, hovered, active, busy, cx);
+        let on_fill = variant.filled();
+
+        let mut button = el(&STYLES, "button")
+            .tag("button")
+            .class(&STYLES, variant.class())
+            .when(small, |button| button.class(&STYLES, "small"))
+            .when(busy, |button| {
+                button
+                    .class(&STYLES, "busy")
+                    .attr("aria-busy", "true")
+                    .attr("aria-disabled", "true")
+            })
+            .id(id.clone())
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(root)
+            .finish(move |button| {
+                button
+                    .aria(Aria {
+                        disabled: disabled || busy,
+                        has_popup,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
+            })
+            .refine(&self.style);
         if let Some(signal) = self.strip {
-            // `.steps .step .press.signal:hover:not(:disabled)`: busy, it still washes.
-            let theme = cx.theme().tokens;
+            // What `NextStep`'s module says of a button in its strip, until the strip is drawn from that module and
+            // gives the button its class: `.steps .press`, `.steps .step .press.signal` and its `:hover` and
+            // `:active`, which wash it busy too, and `.steps .press:focus-visible`, the ring inside the strip, which
+            // clips.
             let (over, held) = (pointer.hovered && !disabled, pointer.held && !disabled);
+            button = button.style("outline-offset", "-2px");
             match signal {
                 true => {
-                    look.ink = colour(theme.signal);
+                    button = button.style("color", "var(--signal)");
                     if held {
-                        look.background = colour(theme.signal_hover);
+                        button = button.style("background", "var(--signal-hover)");
                     } else if over {
-                        look.background = colour(theme.signal_dim);
+                        button = button.style("background", "var(--signal-dim)");
                     }
                 }
-                // `.steps .press { color: var(--t-2) }`, under `.quiet:hover`'s.
-                false if !hovered => look.ink = colour(theme.t_2),
+                // `.steps .press { color: var(--t-2) }`, under `.quiet:hover:not(:disabled, .busy)`'s.
+                false if !(pointer.hovered && !disabled && !busy) => {
+                    button = button.style("color", "var(--t-2)");
+                }
                 false => {}
             }
         }
-        let background = eased((id.clone(), "background"), look.background, window, cx);
-        let ink = eased((id.clone(), "color"), look.ink, window, cx);
-        let edge_colour = eased((id.clone(), "edge"), look.edge, window, cx);
-        let lift = eased_number((id.clone(), "lift"), look.lift, window, cx);
-        let opacity = eased_number(
-            (id.clone(), "opacity"),
-            if disabled { DISABLED_OPACITY } else { 1. },
-            window,
-            cx,
-        );
-        // `:active:not(:disabled, .busy, [aria-disabled='true'])`.
-        let scale = press_scale(id.clone(), active, window, cx);
 
-        let radius = if small { 6. } else { 7. };
-        let mut shadows = vec![edge(1., edge_colour)];
-        if lift > 0. {
-            shadows.extend(faded(cx.theme().tokens.lift, lift));
-        }
-        let on_fill = variant.filled();
-
-        let mut button = root
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(if small { 6. } else { 7. }))
-            .h(px(if small { 26. } else { 30. }))
-            .px(px(if small { 9. } else { 12. }))
-            .max_w_full()
-            .rounded(px(radius))
-            .text_size(px(if small { 12. } else { 12.5 }))
-            .font_weight(FontWeight::MEDIUM)
-            .whitespace_nowrap()
-            .bg(background)
-            .text_color(ink)
-            .shadow(shadows)
-            .opacity(opacity);
-        button.style().refine(&self.style);
-
-        let content = self.content.unwrap_or_else(|| {
-            // `.button > span`: a label longer than the room it has is cut, never run out of the button.
-            div()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .text_ellipsis()
-                .child(self.label)
-                .into_any_element()
-        });
-        let button = button
+        button
             .when(busy, |button| {
-                button.child(
+                button.element(
                     Spinner::new((id.clone(), "spinner"))
                         .size(SpinnerSize::Small)
                         .tone(if on_fill {
@@ -456,31 +379,19 @@ impl RenderOnce for Button {
                 )
             })
             .when_some(icon.filter(|_| !busy), |button, icon| {
-                button.child(Icon::new(icon).size(12.))
+                button.element(Icon::new(icon).size(12.))
             })
-            .child(content)
+            .map(|button| match self.content {
+                Some(content) => button.element(content),
+                // `.button > span`: a label longer than the room it has is cut, never run out of the button.
+                None => button.child(El::new().tag("span").text(self.label)),
+            })
             .when_some(trailing_icon, |button, icon| {
-                button.child(Icon::new(icon).size(if small { 11. } else { 12. }))
+                button.element(Icon::new(icon).size(if small { 11. } else { 12. }))
             })
             .when_some(kbd.clone(), |button, kbd| {
-                button.child(Kbd::new(kbd).on_fill(on_fill))
+                button.element(Kbd::new(kbd).on_fill(on_fill))
             })
-            .when(pointer.focus_visible, |button| {
-                // `.signal:focus-visible, .ink:focus-visible { outline-offset: 2px }`; in a strip, which clips, inside.
-                let (radius, offset) = match (self.strip, on_fill) {
-                    (Some(_), _) => (0., -2.),
-                    (None, true) => (radius, 2.),
-                    (None, false) => (radius, FOCUS_OFFSET),
-                };
-                button.child(focus_ring(radius, offset, cx))
-            })
-            .aria(Aria {
-                disabled: disabled || busy,
-                has_popup,
-                ..Aria::default()
-            })
-            .observe();
-        scaled(button, scale)
     }
 }
 
