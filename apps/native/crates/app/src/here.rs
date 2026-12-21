@@ -115,6 +115,7 @@ impl Here {
             Heard::Answer(answer) => {
                 self.runtime.post(answer);
             }
+            Heard::Pages(ask) => crate::pages::hear(ask, self.runtime.clone()),
             Heard::Stage(stage) => {
                 // Logged, as main logs each, and shown as the window opens.
                 eprintln!("Startup stage stage={stage}");

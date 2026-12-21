@@ -14,6 +14,7 @@ mod here;
 mod hooks;
 #[cfg(unix)]
 mod instance;
+mod pages;
 mod places;
 #[cfg(unix)]
 mod signals;
@@ -203,6 +204,9 @@ impl Shell {
             app_id: Some("althar".into()),
             ..Default::default()
         };
+        if !cx.has_global::<pages::Pages>() {
+            pages::set_up(&Places::here().profile, cx);
+        }
         let shell = self.clone();
         let opening = gpui_kit::open_window(options, cx, move |window, cx| {
             window.on_next_frame(|_, _| println!("first frame"));
@@ -225,6 +229,7 @@ impl Shell {
             if let Ok((window, frame)) = opening.await {
                 let view = cx.update(|cx| frame.read(cx).shown().clone());
                 *shell.window.borrow_mut() = Some((window, view.clone()));
+                cx.update(|cx| pages::show_beside(view.clone(), cx));
                 #[cfg(feature = "test-hooks")]
                 cx.update(|cx| hooks::start(window, view, cx));
                 #[cfg(not(feature = "test-hooks"))]
