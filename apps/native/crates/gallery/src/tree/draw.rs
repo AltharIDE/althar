@@ -112,7 +112,13 @@ fn local(element: &Element, at: &Scope, window: &mut Window, cx: &mut App) -> An
         ),
         (None, Some(renders)) => {
             let nodes = Node::flatten(renders, &at.child(&*element.name));
+            // What it renders inline-level (a menu's trigger button) is as wide as it is, as in a line.
+            let inline = nodes.len() == 1 && nodes[0].element().is_some_and(super::html::is_inline);
             match nodes.len() {
+                1 if inline => nodes
+                    .into_iter()
+                    .next()
+                    .map(|node| div().flex().child(node).into_any_element()),
                 1 => nodes.into_iter().next().map(IntoElement::into_any_element),
                 _ => Some(div().flex().children(nodes).into_any_element()),
             }
