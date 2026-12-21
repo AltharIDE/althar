@@ -26,6 +26,8 @@ png = "=0.18.1"
 global-hotkey = "=0.11.0"
 # The window's icon on X11, which GPUI takes as image's RGBA buffer (in the lock, as GPUI's), made small with its resize.
 image = { version = "=0.25.10", default-features = false }
+# When a season's icon ends, as the shell's icons read it.
+jiff.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
@@ -35,6 +37,12 @@ libc = "=0.2.192"
 # runs in this app.
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
+
+# A Mac's Dock (dock.rs): its icon and badge through AppKit, in the lock as GPUI's Mac platform has them.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSString"] }
 
 # The tray's mark on a Mac and Windows (tray.rs): tray-icon without its Linux default (libappindicator).
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
