@@ -8,13 +8,14 @@ use gpui_kit::{
     rgb,
 };
 
+use super::Scope;
 use super::{
     Props, html,
     props::{Node, What},
     registry::registry,
     scope::Content,
 };
-use crate::data::{ElementKind, Value};
+use crate::data::{Element, ElementKind, Value};
 
 /// A node, drawn when it is laid out.
 #[derive(IntoElement)]
@@ -48,7 +49,11 @@ pub fn draw(
         What::Story => {
             let drawing = at.drawing().clone();
             return match &drawing.content {
-                Content::Drawn(build) => build(&Props::new(&drawing.args, at.clone()), window, cx),
+                Content::Drawn(build) => build(
+                    &Props::new(&drawing.args, at.with_placed(false)),
+                    window,
+                    cx,
+                ),
                 Content::Tree(_) => missing(format!("the story {}", drawing.id)),
             };
         }
@@ -63,32 +68,57 @@ pub fn draw(
             };
             text.into_any_element()
         }
-        Value::Element(element) => match &element.kind {
-            ElementKind::Html => html::draw(element, at, slotted, window),
-            ElementKind::Component(module) => {
-                match registry().component_of(module, &element.name) {
-                    Some(build) => build(&Props::new(&element.props, at.clone()), window, cx),
-                    None => missing(format!("{} ({module})", element.name)),
-                }
-            }
-            ElementKind::Local(renders) => {
-                let file = at.drawing().file.clone();
-                match (registry().local_of(&file, &element.name), renders) {
-                    (Some(build), _) => build(&Props::new(&element.props, at.clone()), window, cx),
-                    (None, Some(renders)) => {
-                        let nodes = Node::flatten(renders, &at.child(&*element.name));
-                        match nodes.len() {
-                            1 => nodes.into_iter().next().map(IntoElement::into_any_element),
-                            _ => Some(div().flex().children(nodes).into_any_element()),
-                        }
-                        .unwrap_or_else(|| div().into_any_element())
+        Value::Element(element) => {
+            let drawn = match &element.kind {
+                ElementKind::Html => html::draw(element, at, slotted, window),
+                ElementKind::Component(module) => {
+                    match registry().component_of(module, &element.name) {
+                        // What it is given, it lays out itself.
+                        Some(build) => build(
+                            &Props::new(&element.props, at.with_placed(false)),
+                            window,
+                            cx,
+                        ),
+                        None => missing(format!("{} ({module})", element.name)),
                     }
-                    (None, None) => missing(format!("{}, a component of {file}", element.name)),
                 }
+                ElementKind::Local(_) => local(element, at, window, cx),
+            };
+            match at.placed() || !html::inline_level(element, at) {
+                true => drawn,
+                // Inline-level where a component lays it out as GPUI does, which stretches a block's children: in a
+                // line of its own, as wide as it is, as CSS lays an inline-level box in a block.
+                false => html::placing(element, at, window)
+                    .child(drawn)
+                    .into_any_element(),
             }
-        },
+        }
         Value::Thrown(thrown) => missing(format!("a render that threw: {thrown}")),
         _ => div().into_any_element(),
+    }
+}
+
+/// A story's own component: by its builder, or as its first render.
+fn local(element: &Element, at: &Scope, window: &mut Window, cx: &mut App) -> AnyElement {
+    let file = at.drawing().file.clone();
+    let ElementKind::Local(renders) = &element.kind else {
+        return div().into_any_element();
+    };
+    match (registry().local_of(&file, &element.name), renders) {
+        (Some(build), _) => build(
+            &Props::new(&element.props, at.with_placed(false)),
+            window,
+            cx,
+        ),
+        (None, Some(renders)) => {
+            let nodes = Node::flatten(renders, &at.child(&*element.name));
+            match nodes.len() {
+                1 => nodes.into_iter().next().map(IntoElement::into_any_element),
+                _ => Some(div().flex().children(nodes).into_any_element()),
+            }
+            .unwrap_or_else(|| div().into_any_element())
+        }
+        (None, None) => missing(format!("{}, a component of {file}", element.name)),
     }
 }
 

@@ -463,7 +463,7 @@ pub struct TextStyle {
     /// The font size to use, in pixels or rems.
     pub font_size: AbsoluteLength,
 
-    /// The line height to use, in pixels or fractions
+    /// The line height to use, in pixels or fractions, or `normal` ([`crate::line_height_normal`]).
     pub line_height: DefiniteLength,
 
     /// The font weight, e.g. bold
@@ -605,9 +605,19 @@ impl TextStyle {
             .to_pixels(self.font_size.to_pixels(px(16.)))
     }
 
-    /// Returns the rounded line height in pixels.
+    /// Returns the line height in pixels, in 64ths of one. `normal` wants the font's own
+    /// metrics, which [`crate::TextSystem::layout_line_height`] reads; without them it's taken
+    /// as 1.2 times the font size.
     pub fn line_height_in_pixels(&self, rem_size: Pixels) -> Pixels {
+        if self.line_height_is_normal() {
+            return crate::layout_unit(self.font_size.to_pixels(rem_size) * 1.2);
+        }
         crate::layout_unit(self.line_height.to_pixels(self.font_size, rem_size))
+    }
+
+    /// Whether the line height is `normal` ([`crate::line_height_normal`]).
+    pub fn line_height_is_normal(&self) -> bool {
+        matches!(self.line_height, DefiniteLength::Fraction(fraction) if fraction < 0.)
     }
 
     /// Convert this text style into a [`TextRun`], for the given length of the text.

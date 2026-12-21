@@ -6,6 +6,9 @@
 //! a node's box, and the states GPUI's divs can't set but a part of its own may write (disabled, required, invalid,
 //! busy, modal, live, has-popup, current). Those the gallery takes from this record of the same node, found by its id.
 //!
+//! While the window keeps the lines it paints (`Window::keep_painted_text`), each part also takes the lines painted
+//! inside it, so a play finds a line's part and a part's words ([`painted_text`], `Node::lines`).
+//!
 //! A part with a role calls [`Observe::observe`] last, which also registers it with gpui-base's `.test_support()`, so
 //! gpui-kit's test queries and its driver find it too.
 //!
@@ -52,11 +55,12 @@ mod recording {
         cell::RefCell,
         collections::HashMap,
         hash::{Hash, Hasher},
+        ops::Range,
     };
 
     use gpui_kit::{
-        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-        Window, accesskit, px,
+        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+        PaintedText, Pixels, Window, accesskit, px,
     };
 
     /// A part's accessibility node, as GPUI builds it for a screen reader, and where it was painted.
@@ -73,11 +77,16 @@ mod recording {
         pub visible: bool,
         /// The overlay it is in, numbered 1, 2, … in the order they are drawn; 0 for the page.
         pub layer: usize,
+        /// The lines of text painted inside it, as indices into [`painted_text`]: its words. Empty while the window
+        /// doesn't keep what it paints.
+        pub lines: Range<usize>,
     }
 
     #[derive(Default)]
     struct Frame {
         nodes: Vec<Node>,
+        /// The lines of text the frame painted, taken from the window as each part paints.
+        lines: Vec<PaintedText>,
     }
 
     thread_local! {
@@ -105,6 +114,30 @@ mod recording {
     pub fn begin_frame(window: &Window) {
         LAYER.set((0, 0));
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
+    }
+
+    /// The lines of text the window painted since [`begin_frame`], in the order they were painted, whatever drew them:
+    /// read in place of `Window::take_painted_text`, since each part takes the lines painted inside it as it paints.
+    pub fn painted_text(window: &mut Window) -> Vec<PaintedText> {
+        take_lines(window);
+        FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.lines.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Moves the lines the window painted since the last call into the frame's; how many the frame has then.
+    fn take_lines(window: &mut Window) -> usize {
+        let painted = window.take_painted_text();
+        FRAMES.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            let frame = frames.entry(key(window)).or_default();
+            frame.lines.extend(painted);
+            frame.lines.len()
+        })
     }
 
     /// The nodes the window painted since [`begin_frame`], in the order they were painted: the tree's order, parents
@@ -137,6 +170,19 @@ mod recording {
         let mut taken = Taken(0);
         id.hash(&mut taken);
         taken.0
+    }
+
+    /// Changes the frame's node at `index`, as its part paints.
+    fn update(window: &Window, index: usize, change: impl FnOnce(&mut Node)) {
+        FRAMES.with(|frames| {
+            if let Some(node) = frames
+                .borrow_mut()
+                .get_mut(&key(window))
+                .and_then(|frame| frame.nodes.get_mut(index))
+            {
+                change(node);
+            }
+        });
     }
 
     fn shows(bounds: Bounds<Pixels>, window: &Window) -> bool {
@@ -201,6 +247,7 @@ mod recording {
                             bounds: window.paint_scale().map_bounds(bounds),
                             visible: false,
                             layer: LAYER.get().0,
+                            lines: 0..0,
                         });
                         Some(frame.nodes.len() - 1)
                     })
@@ -226,18 +273,19 @@ mod recording {
         ) {
             if let Some(index) = prepaint.1 {
                 let visible = shows(bounds, window);
-                FRAMES.with(|frames| {
-                    if let Some(node) = frames
-                        .borrow_mut()
-                        .get_mut(&key(window))
-                        .and_then(|f| f.nodes.get_mut(index))
-                    {
-                        node.visible = visible;
-                    }
+                // What was painted before it is around it; what is painted from now, inside it.
+                let start = take_lines(window);
+                update(window, index, |node| {
+                    node.visible = visible;
+                    node.lines = start..start;
                 });
             }
             self.inner
                 .paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx);
+            if let Some(index) = prepaint.1 {
+                let end = take_lines(window);
+                update(window, index, |node| node.lines.end = end);
+            }
         }
 
         fn a11y_role(&self) -> Option<gpui_kit::Role> {

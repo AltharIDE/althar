@@ -427,18 +427,23 @@ const TAG_DISPLAYS: Readonly<Record<string, string>> = {
   table: 'table',
 }
 
-/** Each CSS module's classes that set `display`, by the class's name: as a rule of the class alone sets it, last wins. */
-const moduleDisplays = new Map<string, ReadonlyMap<string, string>>()
-const displaysOf = (file: string): ReadonlyMap<string, string> => {
-  const known = moduleDisplays.get(file)
+/** What of a root's CSS places it among its parent's children, besides its `display`: how it grows and aligns in a
+ * flex or grid parent, and how wide it is. */
+const PLACING = ['flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'width', 'min-width', 'max-width']
+
+/** Each CSS module's classes' `display` and placing declarations, by the class's name: as a rule of the class alone
+ * sets them, last wins. */
+const moduleRules = new Map<string, ReadonlyMap<string, ReadonlyMap<string, string>>>()
+const rulesOf = (file: string): ReadonlyMap<string, ReadonlyMap<string, string>> => {
+  const known = moduleRules.get(file)
   if (known) return known
-  const displays = new Map<string, string>()
-  moduleDisplays.set(file, displays)
+  const rules = new Map<string, Map<string, string>>()
+  moduleRules.set(file, rules)
   let css = ''
   try {
     css = readFileSync(join(kit, file), 'utf8')
   } catch {
-    return displays
+    return rules
   }
   // Comments, then every at-rule's block (a query's rules hold only where it matches): what's left is the plain rules.
   css = css.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -457,60 +462,64 @@ const displaysOf = (file: string): ReadonlyMap<string, string> => {
       .map((selector) => /^\s*\.([\w-]+)\s*$/.exec(selector)?.[1])
       .filter((name): name is string => name !== undefined)
     if (names.length === 0) continue
+    const declared = new Map<string, string>()
     // `composes: other`: the class has the other's rules first; `from` another file isn't followed here.
-    const composed = /composes:\s*([\w\s-]+?)\s*(?:;|$)/.exec(body)?.[1]
-    const display = [...body.matchAll(/(?:^|;)\s*display:\s*([\w-]+)/g)].at(-1)?.[1]
-    for (const name of names) {
-      const own =
-        display ??
-        composed
-          ?.split(/\s+/)
-          .map((other) => displays.get(other))
-          .findLast(Boolean)
-      if (own) displays.set(name, own)
-    }
+    for (const other of /composes:\s*([\w\s-]+?)\s*(?:;|$)/.exec(body)?.[1]?.split(/\s+/) ?? [])
+      for (const [property, value] of rules.get(other) ?? []) declared.set(property, value)
+    for (const [, property = '', value = ''] of body.matchAll(/(?:^|;)\s*([\w-]+)\s*:\s*([^;]+?)\s*(?=;|$)/g))
+      if (property === 'display' || PLACING.includes(property)) declared.set(property, value)
+    for (const name of names) rules.set(name, new Map([...(rules.get(name) ?? []), ...declared]))
   }
-  return displays
+  return rules
 }
 
-/** An HTML element's `display`: its inline style's, else its classes' (the last that sets one), else its tag's. */
-const hostDisplay = (tag: string, props: Readonly<Record<string, unknown>>): string => {
-  const style = props.style as { display?: unknown } | undefined
-  if (typeof style?.display === 'string') return style.display
-  let display: string | undefined
+/** An HTML element's `display` and placing declarations: its inline style's, over its classes' (the last that sets
+ * each), over its tag's `display`. */
+const hostRules = (tag: string, props: Readonly<Record<string, unknown>>): Map<string, string> => {
+  const rules = new Map<string, string>()
   for (const name of typeof props.className === 'string' ? props.className.split(/\s+/) : []) {
     const [file, className] = name.split('#')
-    const own = file && className ? displaysOf(file).get(className) : undefined
-    if (own) display = own
+    for (const [property, value] of (file && className ? rulesOf(file).get(className) : undefined) ?? []) rules.set(property, value)
   }
-  return display ?? TAG_DISPLAYS[tag] ?? 'inline'
+  const style = (props.style ?? {}) as Readonly<Record<string, unknown>>
+  for (const [key, value] of Object.entries(style)) {
+    const property = key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+    if ((property === 'display' || PLACING.includes(property)) && (typeof value === 'string' || typeof value === 'number'))
+      rules.set(property, typeof value === 'number' && !['flex', 'flex-grow', 'flex-shrink'].includes(property) ? `${value}px` : `${value}`)
+  }
+  if (!rules.has('display')) rules.set('display', TAG_DISPLAYS[tag] ?? 'inline')
+  return rules
 }
 
 /**
- * The `display` a component's root has on the web, where the gallery lays it out among what is around it (an
- * inline-level root lies in a line, as wide as it is; a block's fills its block): it is called as its first render
- * calls it, through the components it makes (a Radix trigger's `asChild` child, a provider's children), to the first
- * HTML element it renders. `contents` where it renders nothing of its own (only what floats in a portal), and
- * undefined where it couldn't be followed.
+ * The `display` a component's root has on the web, and what of its CSS places it, where the gallery lays it out among
+ * what is around it (an inline-level root lies in a line, as wide as it is; a block's fills its block): it is called as
+ * its first render calls it, through the components it makes (a Radix trigger's `asChild` child, a provider's
+ * children), to the first HTML element it renders. `contents` where it renders nothing of its own (only what floats in
+ * a portal), and undefined where it couldn't be followed.
  */
-const displayOf = (element: Element, depth = 0): string | undefined => {
+type Provided = Array<readonly [{ _currentValue: unknown }, unknown]>
+
+const only = (display: string) => new Map([['display', display]])
+
+const rootOf = (element: Element, depth = 0, provided: Provided = []): Map<string, string> | undefined => {
   // Radix nests a trigger some twenty components deep.
   if (depth > 64) return undefined
   const { type, props } = element
-  if (typeof type === 'string') return hostDisplay(type, props)
-  const first = (made: unknown): string | undefined => {
-    if (made === null || made === undefined || typeof made === 'boolean') return 'contents'
-    if (typeof made === 'string' || typeof made === 'number') return 'inline'
+  if (typeof type === 'string') return hostRules(type, props)
+  const first = (made: unknown): Map<string, string> | undefined => {
+    if (made === null || made === undefined || typeof made === 'boolean') return only('contents')
+    if (typeof made === 'string' || typeof made === 'number') return only('inline')
     if (Array.isArray(made)) {
       for (const one of made) {
-        const display = first(one)
-        if (display !== 'contents') return display
+        const root = first(one)
+        if (root?.get('display') !== 'contents') return root
       }
-      return 'contents'
+      return only('contents')
     }
     if (typeof made !== 'object') return undefined
-    if ((made as { $$typeof?: symbol }).$$typeof === symbol('portal')) return 'contents'
-    return isElement(made) ? displayOf(made, depth + 1) : undefined
+    if ((made as { $$typeof?: symbol }).$$typeof === symbol('portal')) return only('contents')
+    return isElement(made) ? rootOf(made, depth + 1, provided) : undefined
   }
   if (typeof type === 'symbol') return first(props.children)
   const exotic = type as { $$typeof?: symbol; type?: unknown; render?: (props: object, ref: unknown) => unknown; _context?: Context }
@@ -519,7 +528,7 @@ const displayOf = (element: Element, depth = 0): string | undefined => {
     if ((type as { prototype?: { isReactComponent?: object } }).prototype?.isReactComponent) return undefined
     call = () => (type as (props: object) => unknown)(props)
   } else if (exotic.$$typeof === symbol('memo')) {
-    return displayOf({ ...element, type: exotic.type }, depth + 1)
+    return rootOf({ ...element, type: exotic.type }, depth + 1, provided)
   } else if (exotic.$$typeof === symbol('forward_ref') && exotic.render) {
     const render = exotic.render
     call = () => render(props, (props as { ref?: unknown }).ref ?? null)
@@ -528,6 +537,7 @@ const displayOf = (element: Element, depth = 0): string | undefined => {
     const context = type as { _currentValue: unknown }
     const outer = context._currentValue
     context._currentValue = props.value
+    provided.push([context, props.value])
     try {
       return first(props.children)
     } finally {
@@ -545,21 +555,46 @@ const displayOf = (element: Element, depth = 0): string | undefined => {
   return 'made' in rendered ? first(rendered.made) : undefined
 }
 
-/** `{ display }` where it was found, for a component's element or a story's component. */
-const displayed = (element: Element): { display?: string } => {
-  const display = displayOf(element)
-  return display === undefined ? {} : { display }
+/** `{ display, placing }` where they were found, for a component's element or a story's component: `placing` the
+ * declarations of its root's CSS that place it among its parent's children (`flex: 1; min-width: 0`), where it has
+ * any. `provided`, the contexts its first render provides on the way to its root, which what it is given is made
+ * inside. */
+const displayed = (element: Element, provided: Provided = []): { display?: string; placing?: string } => {
+  const root = rootOf(element, 0, provided)
+  const display = root?.get('display')
+  if (root === undefined || display === undefined) return {}
+  const placing = [...root]
+    .filter(([property]) => property !== 'display')
+    .map(([property, value]) => `${property}: ${value}`)
+    .join('; ')
+  return placing === '' ? { display } : { display, placing }
+}
+
+/** `write`, with each of `provided`'s contexts reading its value, as what a component is given reads them rendered. */
+const within = <T>(provided: Provided, make: () => T): T => {
+  const outer = provided.map(([context]) => context._currentValue)
+  for (const [context, value] of provided) context._currentValue = value
+  try {
+    return make()
+  } finally {
+    provided.forEach(([context], at) => (context._currentValue = outer[at]))
+  }
 }
 
 const writeElement = (element: Element, path: string, scope: Scope, ancestors: Set<object>): Json => {
-  const props: Record<string, Json> = {}
-  for (const [key, value] of sortedEntries(element.props))
-    if (value !== undefined) props[key] = write(value, pointer(`${path}/props`, key), key, scope, ancestors)
-  if (element.type === storyStandIn) return Object.keys(props).length === 0 ? { $story: true } : { $story: true, props }
   const { name, module, call } = describe(element.type)
+  // A kit component's display, and the contexts it provides what it is given (a disclosure its trigger).
+  const provided: Provided = []
+  const display = module && element.type !== storyStandIn ? displayed(element, provided) : {}
+  const props: Record<string, Json> = {}
+  within(provided, () => {
+    for (const [key, value] of sortedEntries(element.props))
+      if (value !== undefined) props[key] = write(value, pointer(`${path}/props`, key), key, scope, ancestors)
+  })
+  if (element.type === storyStandIn) return Object.keys(props).length === 0 ? { $story: true } : { $story: true, props }
   const written: Record<string, Json> = { $element: name }
   if (module) written.module = module
-  if (module) Object.assign(written, displayed(element))
+  Object.assign(written, display)
   if (call) written.local = true
   written.props = props
   if (call && scope.depth < DEPTH) {

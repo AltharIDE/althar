@@ -298,6 +298,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff 1.1.1",
+ "regex",
  "serde",
  "serde_json",
 ]

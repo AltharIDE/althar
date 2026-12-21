@@ -12,9 +12,9 @@ use std::{rc::Rc, time::Duration};
 use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, DispatchPhase, ElementId, Entity, FocusHandle,
-    InteractiveElement, IntoElement, MouseMoveEvent, ParentElement, Pixels, Point, Refineable,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task,
-    Window, div, prelude::FluentBuilder as _, px,
+    InteractiveElement, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
+    Styled, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -325,7 +325,7 @@ impl RenderOnce for HoverCard {
         }
         if let Some(layer) = kept.read(cx).layer.clone() {
             let changer = changer.clone();
-            layer.on_outside(Rc::new(move |_, window, cx| {
+            layer.on_outside(Rc::new(move |_: &MouseDownEvent, window, cx| {
                 changer.change(false, window, cx)
             }));
         }
@@ -561,6 +561,8 @@ pub struct Tooltip {
     trigger: MakeOpener,
     label: SharedString,
     kbd: Option<SharedString>,
+    /// Drawn in place of the label and its key, which stay its words.
+    content: Option<AnyElement>,
     placement: Placement,
     align: Align,
     shut: bool,
@@ -580,6 +582,7 @@ impl Tooltip {
             trigger: opener(trigger),
             label: label.into(),
             kbd: None,
+            content: None,
             placement: Placement::Above,
             align: Align::Start,
             shut: false,
@@ -596,6 +599,12 @@ impl Tooltip {
     }
 
     /// Its shortcut, shown after the label; the consumer binds it.
+    /// What it shows, in place of its label and shortcut, which stay what describes its trigger.
+    pub fn content(mut self, content: impl IntoElement) -> Tooltip {
+        self.content = Some(content.into_any_element());
+        self
+    }
+
     pub fn kbd(mut self, kbd: impl Into<SharedString>) -> Tooltip {
         self.kbd = Some(kbd.into());
         self
@@ -656,21 +665,26 @@ impl Tipped for IconButton {
 
 impl RenderOnce for Tooltip {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // Its words as a browser reads them from the card: the label and the key, a word apart ("Graph g").
         let words: SharedString = match &self.kbd {
-            Some(kbd) => format!("{}{kbd}", self.label).into(),
+            Some(kbd) => format!("{} {kbd}", self.label).into(),
             None => self.label.clone(),
         };
-        let card = div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(self.label)
-            .when_some(self.kbd, |card, kbd| card.child(Kbd::new(kbd)));
+        let card = match self.content {
+            Some(content) => content,
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(self.label)
+                .when_some(self.kbd, |card, kbd| card.child(Kbd::new(kbd)))
+                .into_any_element(),
+        };
         let trigger = self.trigger;
         let mut tip = HoverCard {
             id: self.id,
             trigger,
-            card: card.into_any_element(),
+            card,
             words,
             props: HoverCardProps {
                 placement: self.placement,
