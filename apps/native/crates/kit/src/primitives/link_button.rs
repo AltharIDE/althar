@@ -2,9 +2,9 @@
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AbsoluteLength, AnyElement, App, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, ParentElement, Refineable, RenderOnce, SharedString, StyleRefinement, Styled,
-    Window, baseline_in_line, div, prelude::FluentBuilder as _, px,
+    AbsoluteLength, AnyElement, App, ClickEvent, DefiniteLength, ElementId, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
+    StyleRefinement, Styled, Window, baseline_in_line, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -227,11 +227,22 @@ impl RenderOnce for LinkButton {
             Some(AbsoluteLength::Rems(rems)) => rems.to_pixels(rem),
             None => px(SIZE),
         };
-        let line_height = style.line_height.to_pixels(size.into(), rem);
+        // `normal` is the font's own line, as the words' are set in (GPUI writes it as a negative share).
+        // Its own line height where the consumer gives one, as its size.
+        let line_height = self.style.text.line_height.unwrap_or(style.line_height);
+        let line_height = match matches!(line_height, DefiniteLength::Fraction(share) if share < 0.)
+        {
+            true => window
+                .text_system()
+                .normal_line_height(font_id, size, window.scale_factor()),
+            false => line_height.to_pixels(size.into(), rem),
+        };
         let baseline = baseline_in_line(
             line_height,
             window.text_system().ascent(font_id, size),
-            window.text_system().descent(font_id, size),
+            // The font's descent is below the baseline, which the text system gives as a negative number; a line's
+            // layout gives it as a distance.
+            window.text_system().descent(font_id, size).abs(),
         );
 
         let mut link = root

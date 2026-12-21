@@ -1477,7 +1477,7 @@ fn baseline(family: Family, size: f32, window: &Window) -> f32 {
     f32::from(gpui_kit::baseline_in_line(
         px(size * althar_tokens::root::LINE_HEIGHT),
         system.ascent(id, px(size)),
-        system.descent(id, px(size)),
+        system.descent(id, px(size)).abs(),
     ))
 }
 
