@@ -5,22 +5,22 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, ParentElement,
-    Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, ElementId, InteractiveElement, IntoElement, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
     control::edge,
+    css::{Module, el},
     foundations::{Icon, IconName},
-    observe::Observe,
     primitives::{
         Button, ButtonProps, ButtonSize, ButtonVariant,
         overlay::{OpenWith, Opener, Opening},
     },
-    theme::{colour, wash},
+    theme::colour,
 };
 
 /// What a story's JSON gives a split button, beside its words, handlers and menu.
@@ -36,6 +36,8 @@ pub struct SplitButtonProps {
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type MakeMenu = Box<dyn FnOnce(OpenWith) -> AnyElement>;
 type Around = Box<dyn FnOnce(AnyElement) -> AnyElement>;
+
+static STYLES: Module = Module::new("primitives/SplitButton/SplitButton.module.css");
 
 /// One action with its alternatives: `SplitButton::new("merge", "Merge", "Merge another way").menu(|chevron| …)`.
 #[derive(IntoElement)]
@@ -148,12 +150,11 @@ impl RenderOnce for SplitButton {
         let signal = props.variant == ButtonVariant::Signal;
         let mut main = Button::new((self.id.clone(), "main"), self.label.clone())
             .props(props.clone())
-            .flex_1()
-            .justify_center()
-            .rounded_tr(px(0.))
-            .rounded_br(px(0.));
+            .class(&STYLES, "main");
         if let Some(signal) = self.strip {
-            main = strip_sized(main.strip(signal))
+            main = strip_sized(main.flex_1().justify_center().strip(signal))
+                .rounded_tr(px(0.))
+                .rounded_br(px(0.))
                 .flex_basis(px(0.))
                 .min_w(px(0.));
         }
@@ -177,12 +178,6 @@ impl RenderOnce for SplitButton {
         );
         let chevron = OpenWith(Box::new(move |opening: Opening| {
             let open = opening.expanded == Some(true);
-            let (background, ink) = match (open, signal) {
-                (true, true) => (Some(theme.signal_fill_pressed), theme.on_signal),
-                (true, false) => (Some(theme.pressed_paper), theme.t_1),
-                (false, true) => (None, theme.on_signal),
-                (false, false) => (None, theme.t_3),
-            };
             let button = Button::new((id, "more"), more_label.clone())
                 .props(ButtonProps {
                     variant,
@@ -194,39 +189,26 @@ impl RenderOnce for SplitButton {
                 .content(Icon::new(IconName::ChevronD).size(10.))
                 // The chevron's press opens its menu and goes no further, as the web's stops it.
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .flex_none()
-                .justify_center()
-                .px(px(0.));
+                // `.split .more`: 28 wide (24 small), no corners where it meets the main half, in the third ink, and
+                // pressed while what it opens is open; on the fill, in its ink, a hairline parting the halves.
+                .class(&STYLES, "more");
             let button = match strip {
-                None => button
-                    .w(px(if small { 24. } else { 28. }))
-                    .when(!signal, |button| button.ml(px(-1.)))
-                    .rounded_tl(px(0.))
-                    .rounded_bl(px(0.))
-                    .text_color(colour(ink))
-                    .when_some(background, |button, background| {
-                        button.bg(colour(background))
-                    })
-                    // On the fill, a hairline parts the halves.
-                    .when(signal, |button| {
-                        button.shadow(vec![gpui_kit::BoxShadow {
-                            offset: gpui_kit::point(px(1.), px(0.)),
-                            ..edge(0., wash(colour(theme.on_signal), 0.28))
-                        }])
-                    }),
+                None => button,
                 // `.steps .split .more`: 28 wide, a hairline at its start, in the strip's ink; open, pressed.
-                Some(strip_signal) => strip_sized(button.strip(strip_signal))
-                    .px(px(0.))
-                    .w(px(28.))
-                    .ml(px(-1.))
-                    .shadow(vec![gpui_kit::BoxShadow {
-                        offset: gpui_kit::point(px(1.), px(0.)),
-                        ..edge(0., colour(theme.line))
-                    }])
-                    .when(open, |button| button.bg(colour(theme.pressed_paper)))
-                    .when(open && !strip_signal, |button| {
-                        button.text_color(colour(theme.t_1))
-                    }),
+                Some(strip_signal) => {
+                    strip_sized(button.flex_none().justify_center().strip(strip_signal))
+                        .px(px(0.))
+                        .w(px(28.))
+                        .ml(px(-1.))
+                        .shadow(vec![gpui_kit::BoxShadow {
+                            offset: gpui_kit::point(px(1.), px(0.)),
+                            ..edge(0., colour(theme.line))
+                        }])
+                        .when(open, |button| button.bg(colour(theme.pressed_paper)))
+                        .when(open && !strip_signal, |button| {
+                            button.text_color(colour(theme.t_1))
+                        })
+                }
             };
             button.opening(opening)
         }));
@@ -243,14 +225,16 @@ impl RenderOnce for SplitButton {
                     .0
             }
         };
-        let mut group = div()
-            .id(self.id)
-            .role(Role::Group)
-            .flex()
-            .child(main)
-            .child(menu);
-        group.style().refine(&self.style);
-        group.observe()
+        // `<span role="group" class="split small? signal?">`: the halves in a row, their classes read under it.
+        el(&STYLES, "split")
+            .tag("span")
+            .when(small, |group| group.class(&STYLES, "small"))
+            .when(signal, |group| group.class(&STYLES, "signal"))
+            .on(div().id(self.id).role(Role::Group))
+            .observed()
+            .refine(&self.style)
+            .element(main)
+            .element(menu)
     }
 }
 

@@ -14,6 +14,7 @@ mod host;
 mod keys;
 mod page;
 mod script;
+mod selectors;
 mod targets;
 mod values;
 

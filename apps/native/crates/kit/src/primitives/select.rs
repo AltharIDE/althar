@@ -450,7 +450,7 @@ impl RenderOnce for Select {
                     })
             });
 
-        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
         let content = pop.shown.then(|| {
             let anchored = anchor.get();
             let available = placed.get().map(|placed| placed.available);
@@ -691,6 +691,7 @@ fn searchable(select: Select, window: &mut Window, cx: &mut App) -> AnyElement {
             })
             .child(
                 Field::new((id.clone(), "find"))
+                    .combobox()
                     .placeholder(text.search)
                     .aria_label(text.search)
                     .w_full()
