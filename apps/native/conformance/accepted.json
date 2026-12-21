@@ -68,5 +68,54 @@
     "rules": ["boxes"],
     "reason": "A right-aligned value cut with \u2026 : Chromium starts an overflowing line at its start, GPUI's truncation aligns the cut words right (a change to GPUI's text layout, apps/native/vendor, which this port may not make)",
     "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--actual-size/*@*",
+    "component": "Lightbox",
+    "rules": ["play"],
+    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--unsized/*@*",
+    "component": "Lightbox",
+    "rules": ["play"],
+    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--unsized-small/*@*",
+    "component": "Lightbox",
+    "rules": ["play"],
+    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--width-only/*@*",
+    "component": "Lightbox",
+    "rules": ["play"],
+    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--actual-size-resets/*@*",
+    "component": "Lightbox",
+    "rules": ["play", "boxes", "motion"],
+    "reason": "The play's second step reads an element's parentElement, which the play translator can't say, so the native play stops there, at actual size, where the web's goes on to move away and back (fitted): the boxes and motion that follow differ for that alone",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-lightbox--loading/*@*",
+    "component": "Lightbox",
+    "rules": ["motion"],
+    "reason": "Its only motion is the waiting box's infinite breathe; the native motion capture samples it to its 5 s cap, where the web's stops once only infinite animations run",
+    "by": "native-kit-reads"
+  },
+  {
+    "case": "thread-diff--long/*@*",
+    "component": "Diff",
+    "rules": ["texts"],
+    "reason": "A coloured line wider than the diff: the web's capture leaves out the spans clipped away whole past the diff's edge, native records the line as one run, painted and clipped",
+    "by": "native-kit-reads"
   }
 ]
