@@ -420,6 +420,7 @@ dependencies = [
  "althar-words",
  "fancy-regex",
  "gpui-kit",
+ "markdown",
  "regex",
  "serde",
  "serde_json",

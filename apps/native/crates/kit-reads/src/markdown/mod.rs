@@ -10,10 +10,20 @@ use std::{
     rc::Rc,
 };
 
-use althar_kit::primitives::HeadingLevel;
+mod draw;
+
+pub use draw::{blocks_of, safe_href, words_of};
+
+use althar_kit::{
+    css::{Module, el},
+    primitives::HeadingLevel,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+
+static STYLES: Module = Module::new("thread/Markdown/Markdown.module.css");
 use gpui_kit::{
-    AnyElement, App, ElementId, IntoElement, ParentElement, Refineable, RenderOnce, SharedString,
-    StyleRefinement, Styled, Window, div,
+    AnyElement, App, ElementId, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled,
+    Window,
 };
 use serde::Deserialize;
 
@@ -163,16 +173,31 @@ impl Styled for Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        // Being written: each block as its plain words, until the blocks are drawn.
-        let _ = (&self.id, &self.file, &self.marks);
-        let mut root = div().flex().flex_col();
-        root.style().refine(&self.style);
-        root.children(
-            self.props
-                .source
-                .split("\n\n")
-                .filter(|block| !block.trim().is_empty())
-                .map(|block| div().child(SharedString::from(block.trim().to_owned()))),
-        )
+        // What isn't drawn yet as the web draws it (draw.rs): a file's images and links, a change's marks, and the
+        // pace and fade of what is still being written; meanwhile a file and its marks are kept.
+        let _ = (&self.file, &self.marks);
+        let props = &self.props;
+        let text = althar_words::words().kit.thread.markdown;
+        let blocks = draw::blocks_of(&props.source);
+        let to = props.to.unwrap_or(blocks.len()).min(blocks.len());
+        let from = props.from.unwrap_or(0).min(to);
+        let mut drawing = draw::Drawing {
+            id: &self.id,
+            base: props.heading_level.unwrap_or(3),
+            text: &text,
+            made: 0,
+        };
+        let mut root = el(&STYLES, "md")
+            .attr("data-thread-preview", "")
+            .when(props.size == MarkdownSize::Panel, |root| {
+                root.class(&STYLES, "panel")
+            })
+            .when(self.file.is_some(), |root| root.class(&STYLES, "file"))
+            .when(props.streaming, |root| root.attr("aria-busy", "true"))
+            .refine(&self.style);
+        for block in &blocks[from..to] {
+            root = drawing.block(block).add_to(root);
+        }
+        root
     }
 }

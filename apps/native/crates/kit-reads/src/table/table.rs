@@ -455,9 +455,13 @@ impl RenderOnce for Table {
         } else if !fixed {
             // Columns wider together than the room make the table wider, and it scrolls.
             let measured = measured.read(cx);
-            let least: f32 = if wraps { &measured.narrowest } else { &measured.widest }
-                .iter()
-                .sum();
+            let least: f32 = if wraps {
+                &measured.narrowest
+            } else {
+                &measured.widest
+            }
+            .iter()
+            .sum();
             if least > measured.room {
                 table = table.style("width", format!("{least}px"));
             }
