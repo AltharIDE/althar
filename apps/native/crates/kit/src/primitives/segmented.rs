@@ -182,22 +182,34 @@ struct SegmentedKept {
     /// Where the selection was drawn last.
     at: Option<(f32, f32)>,
     moving: Option<Sliding>,
+    /// The value the selection was last drawn for.
+    value: Option<SharedString>,
     /// Where each option was laid out, and the group, as the last frame left them: the selection is placed by them.
     options: Vec<Rc<Cell<Option<Bounds<Pixels>>>>>,
     group: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl SegmentedKept {
-    /// Where the selection is drawn now, going to `to`, which it slides to if the person chose.
-    fn draw(&mut self, to: (f32, f32), now: Instant, reduced: bool) -> ((f32, f32), bool) {
+    /// Where the selection is drawn now, going to `to`, which it slides to if the person chose; `changed` is
+    /// whether the value is another than the last drawn.
+    fn draw(
+        &mut self,
+        to: (f32, f32),
+        changed: bool,
+        now: Instant,
+        reduced: bool,
+    ) -> ((f32, f32), bool) {
         let going = self.moving.map_or(self.at, |(_, to, _)| Some(to));
-        if going != Some(to) {
-            // The choice is spent when the selection goes to where it was chosen, which may be a frame after the
-            // press: the value comes back through the consumer. A selection already sliding goes on, to wherever
-            // its option now is, as the web's `.sliding` stays until it lands.
-            let chose = std::mem::take(&mut self.chose);
-            let sliding = self.moving.is_some();
-            match (self.at, (chose || sliding) && !reduced) {
+        // The choice is spent when the value it chose arrives, which may be a frame after the press: the value
+        // comes back through the consumer. A value that arrives any other way places the selection, a slide under
+        // way or not, as the web's `sliding` is whether the person chose this value. Under the same value, a
+        // selection already sliding goes on to wherever its option now is, as `.sliding` stays until it lands.
+        let slides = match changed {
+            true => std::mem::take(&mut self.chose),
+            false => self.moving.is_some(),
+        };
+        if changed || going != Some(to) {
+            match (self.at, slides && !reduced) {
                 (Some(from), true) => {
                     self.moving = Some((from, to, now));
                     self.sliding = true;
@@ -271,7 +283,11 @@ impl RenderOnce for Segmented {
                 f32::from(option.size.width).round(),
             );
             let (now, reduced) = (motion::now(cx), cx.reduce_motion());
-            let (at, moving) = kept.update(cx, |kept, _| kept.draw(to, now, reduced));
+            let (at, moving) = kept.update(cx, |kept, _| {
+                let changed = kept.value != value;
+                kept.value = value.clone();
+                kept.draw(to, changed, now, reduced)
+            });
             if moving {
                 window.request_animation_frame();
             }
@@ -683,25 +699,48 @@ mod tests {
         let start = Instant::now();
         let mut kept = SegmentedKept::default();
         // Placed at first, and placed again when the value arrives from elsewhere.
-        assert_eq!(kept.draw((2., 60.), start, false), ((2., 60.), false));
-        assert_eq!(kept.draw((64., 40.), start, false), ((64., 40.), false));
+        assert_eq!(kept.draw((2., 60.), true, start, false), ((2., 60.), false));
+        assert_eq!(
+            kept.draw((64., 40.), true, start, false),
+            ((64., 40.), false)
+        );
         // Chosen: it slides from where it was, and lands.
         kept.chose = true;
-        let (at, moving) = kept.draw((2., 60.), start, false);
+        let (at, moving) = kept.draw((2., 60.), true, start, false);
         assert_eq!(at, (64., 40.));
         assert!(moving && kept.sliding);
-        let (partway, _) = kept.draw((2., 60.), start + tokens::SLIDE / 2, false);
+        let (partway, _) = kept.draw((2., 60.), false, start + tokens::SLIDE / 2, false);
         assert!(2. < partway.0 && partway.0 < 64.);
         assert_eq!(
-            kept.draw((2., 60.), start + tokens::SLIDE, false),
+            kept.draw((2., 60.), false, start + tokens::SLIDE, false),
             ((2., 60.), false)
         );
         assert!(!kept.sliding);
         // With less motion a choice is placed at once.
         kept.chose = true;
         assert_eq!(
-            kept.draw((64., 40.), start + Duration::from_secs(1), true),
+            kept.draw((64., 40.), true, start + Duration::from_secs(1), true),
             ((64., 40.), false)
         );
+    }
+
+    /// A slide under way goes on where its option moves under the same value, and stops where another value
+    /// arrives that the person didn't choose: the selection is placed there (a model's efforts, as the model changes).
+    #[test]
+    fn a_value_that_arrives_places_a_selection_that_was_sliding() {
+        let start = Instant::now();
+        let mut kept = SegmentedKept::default();
+        kept.draw((2., 60.), true, start, false);
+        kept.chose = true;
+        assert!(kept.draw((64., 40.), true, start, false).1);
+        // Its option moves under the same value: it goes on, to there.
+        let (_, moving) = kept.draw((70., 40.), false, start + tokens::SLIDE / 4, false);
+        assert!(moving && kept.sliding);
+        // Another value arrives: placed, and no longer sliding.
+        assert_eq!(
+            kept.draw((30., 50.), true, start + tokens::SLIDE / 2, false),
+            ((30., 50.), false)
+        );
+        assert!(!kept.sliding);
     }
 }
