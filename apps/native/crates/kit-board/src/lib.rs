@@ -16,7 +16,6 @@ mod folded_row;
 #[cfg(test)]
 mod harness;
 mod kept_row;
-#[cfg(feature = "wip-next")]
 mod next_line;
 mod next_row;
 mod scratch_shelf;
@@ -33,7 +32,6 @@ pub use card::{BOARD, Open, Shape, board_list, card, card_title, own_press};
 pub use chips::*;
 pub use folded_row::*;
 pub use kept_row::*;
-#[cfg(feature = "wip-next")]
 pub use next_line::*;
 pub use next_row::*;
 pub use scratch_shelf::*;
