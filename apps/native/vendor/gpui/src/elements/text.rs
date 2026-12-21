@@ -671,11 +671,25 @@ impl TextMeasure {
         } = self;
         let font_size = *font_size;
         let line_height = *line_height;
+        // Chromium wraps a line where its advance in LayoutUnits passes the width, both on
+        // the same grid. Here the width comes back from layout in device pixels through the
+        // scale factor, and the advance is a float; layout's rounding up to a LayoutUnit, read
+        // with slack, can leave the width a hair short of the advance it came from, so the
+        // comparison allows the same slack and more.
+        let slack = Pixels(1. / 2048. / self.scale_factor);
         let wrap_width = if text_style.white_space == WhiteSpace::Normal {
-            known_dimensions.width.or(match available_space.width {
-                crate::AvailableSpace::Definite(x) => Some(x),
-                _ => None,
-            })
+            known_dimensions
+                .width
+                .or(match available_space.width {
+                    crate::AvailableSpace::Definite(x) => Some(x),
+                    // Its min-content width: laid out as narrow as it goes, so its widest line
+                    // is its widest run between break opportunities (UAX #14, a hyphen's
+                    // after it), or under `overflow-wrap: anywhere` its widest letter, which
+                    // a flex item of text shrinks to, as CSS's does.
+                    crate::AvailableSpace::MinContent => Some(Pixels::ZERO),
+                    crate::AvailableSpace::MaxContent => None,
+                })
+                .map(|width| width + slack)
         } else {
             None
         };
@@ -690,6 +704,7 @@ impl TextMeasure {
                     _ => None,
                 });
 
+                let width = width.map(|width| width + slack);
                 match text_overflow {
                     TextOverflow::Truncate(s) => (width, s, TruncateFrom::End),
                     TextOverflow::TruncateStart(s) => (width, s, TruncateFrom::Start),
@@ -814,20 +829,34 @@ impl TextMeasure {
             });
         }
 
+        // Its lines' height, whole LayoutUnits each, and its widest line's advance, which
+        // layout takes up to a LayoutUnit (`ShapeResult::SnappedWidth`), as Chromium measures
+        // a text: neither is rounded to a pixel until it's painted, so a 10.5px line leaves
+        // what follows it at a half. A wrapped text is as wide as it was wrapped at, or its
+        // widest row where a word that can't break overflows that, as CSS's fit-content is:
+        // laid out at a min-content width of zero, that's its min-content width.
         let mut size: Size<Pixels> = Size::default();
         for line in &lines {
             let line_size = line.size(line_height);
             size.height += line_size.height;
             size.width = size.width.max(line_size.width);
+            if line.layout.unwrapped_layout.width > line_size.width {
+                size.width = size.width.max(line.widest_row());
+            }
         }
-        // Chromium keeps a text's box in 64ths of a pixel and rounds its edges to the device's
-        // pixels as it paints; GPUI rounds a measured size up to them. Measured as near as the
-        // device allows: the width up to its next pixel, so the text never wraps again at the
-        // width it was given, and the height to its nearest, so lines of 22.05px take 22, as
-        // Chromium paints them, not 23 (a half, a 10.5px line, goes up).
-        let scale_factor = self.scale_factor;
-        size.width = Pixels((size.width.0 * scale_factor).ceil() / scale_factor);
-        size.height = Pixels((size.height.0 * scale_factor + 0.5).floor() / scale_factor);
+        // Its first line's baseline, where `paint_line` draws it, for what aligns boxes by
+        // their baselines (`align-items: baseline`).
+        if let Some(first) = lines.first() {
+            let layout = &first.layout.unwrapped_layout;
+            let scale_factor = self.scale_factor;
+            window.report_first_baseline(
+                crate::baseline_in_line(
+                    line_height * scale_factor,
+                    layout.ascent * scale_factor,
+                    layout.descent * scale_factor,
+                ) / scale_factor,
+            );
+        }
         if final_layout || element_state.0.borrow().is_none() {
             element_state.0.borrow_mut().replace(TextLayoutInner {
                 lines,
@@ -889,13 +918,9 @@ impl TextLayout {
     ) -> TextMeasure {
         let text_style = window.text_style();
         let font_size = text_style.font_size.to_pixels(window.rem_size());
-        // Kept in 64ths of a pixel, as Chromium keeps it, rather than snapped to the device:
-        // a paragraph's lines then add up to the height Chromium gives it.
-        let line_height = crate::layout_unit(
-            text_style
-                .line_height
-                .to_pixels(font_size.into(), window.rem_size()),
-        );
+        // In LayoutUnits, as Chromium lays a line out, rather than snapped to the device: a
+        // paragraph's lines then add up to the height Chromium gives it.
+        let line_height = window.line_height();
 
         let runs = if let Some(runs) = runs {
             runs
@@ -1453,17 +1478,14 @@ mod tests {
                 width: crate::AvailableSpace::MaxContent,
                 ..narrow
             };
-            // The height of the lines a layout would paint, to the device's nearest pixel, as the
-            // text's box is measured.
-            let scale_factor = window.scale_factor();
+            // The height of the lines a layout would paint.
             let painted_height = |layout: &TextLayout| {
                 layout.0.borrow().as_ref().map(|measured| {
-                    let height = measured
+                    measured
                         .lines
                         .iter()
                         .map(|line| line.size(measured.line_height).height)
-                        .sum::<Pixels>();
-                    Pixels((height.0 * scale_factor + 0.5).floor() / scale_factor)
+                        .sum::<Pixels>()
                 })
             };
             let fresh_size =
@@ -1508,6 +1530,144 @@ mod tests {
             let mut changed = TextLayout::default().measurement("Other text".into(), None, window);
             assert!(!changed.reuse_measurement(&mut next));
         });
+    }
+
+    #[crate::test]
+    fn text_is_measured_in_layout_units(cx: &mut crate::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let unconstrained = Size {
+                width: crate::AvailableSpace::MaxContent,
+                height: crate::AvailableSpace::MaxContent,
+            };
+            let mut measure_at =
+                |font_size: f32, line_height: crate::DefiniteLength, scale: f32| {
+                    window.set_scale_factor(scale);
+                    window.text_style_stack.push(crate::TextStyleRefinement {
+                        font_size: Some(crate::px(font_size).into()),
+                        line_height: Some(line_height),
+                        ..Default::default()
+                    });
+                    let size = TextLayout::default()
+                        .measurement("States".into(), None, window)
+                        .measure(Size::default(), unconstrained, true, window, cx);
+                    window.text_style_stack.pop();
+                    size
+                };
+
+            // A 10.5px line is 10.5px tall, as Chromium lays it out, not a pixel's worth; and its
+            // advance, six letters of 0.6em at 7px, is left for layout to take up to a 64th.
+            let size = measure_at(7., crate::px(10.5).into(), 1.);
+            assert_eq!(size.height, crate::px(10.5));
+            assert_eq!(size.width, crate::px(6. * 0.6 * 7.));
+
+            // A number times the font size is truncated to a LayoutUnit: 11 x 1.45 is 15.95.
+            assert_eq!(
+                measure_at(11., crate::relative(1.45), 1.).height,
+                crate::px(1020. / 64.)
+            );
+
+            // `normal` is the font's ascent (1.025em), descent (0.275em) and line gap (none),
+            // each rounded at the size the device draws it.
+            let normal = crate::line_height_normal();
+            assert_eq!(measure_at(11., normal, 1.).height, crate::px(11. + 3.));
+            assert_eq!(
+                measure_at(11., normal, 2.).height,
+                crate::px((23. + 6.) / 2.)
+            );
+            assert_eq!(measure_at(13., normal, 1.).height, crate::px(13. + 4.));
+        });
+    }
+
+    #[crate::test]
+    fn text_has_a_min_content_width(cx: &mut crate::TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, cx| {
+            let min_content = Size {
+                width: crate::AvailableSpace::MinContent,
+                height: crate::AvailableSpace::MaxContent,
+            };
+            let mut measure_with = |overflow_wrap: crate::OverflowWrap| {
+                window.text_style_stack.push(crate::TextStyleRefinement {
+                    font_size: Some(crate::px(10.).into()),
+                    overflow_wrap: Some(overflow_wrap),
+                    ..Default::default()
+                });
+                let size = TextLayout::default()
+                    .measurement("tastemakers-site".into(), None, window)
+                    .measure(Size::default(), min_content, false, window, cx);
+                window.text_style_stack.pop();
+                size.width
+            };
+            // Its widest run between break opportunities, "tastemakers-", 12 letters of 6px;
+            // where it may break anywhere, a letter.
+            assert_eq!(measure_with(crate::OverflowWrap::Normal), crate::px(72.));
+            assert_eq!(measure_with(crate::OverflowWrap::Anywhere), crate::px(6.));
+        });
+    }
+
+    #[crate::test]
+    fn painted_lines_are_kept_where_layout_puts_them(cx: &mut crate::TestAppContext) {
+        use crate::{OverflowWrap, ParentElement as _, Styled as _, div, point, px, size};
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.keep_painted_text(true));
+        cx.draw(
+            point(px(0.), px(0.)),
+            size(px(300.), px(300.)).map(crate::AvailableSpace::Definite),
+            |_, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .text_size(px(10.))
+                    .line_height(px(12.))
+                    .overflow_wrap(OverflowWrap::Normal)
+                    // A line 10.5px tall, and the text after it at a half.
+                    .child(div().line_height(px(10.5)).child("States"))
+                    .child(div().child("Hg"))
+                    // A flex item of text in a row too narrow for it shrinks to its min-content
+                    // width, and wraps after its hyphen.
+                    .child(
+                        div()
+                            .flex()
+                            .w(px(40.))
+                            .child(div().child("tastemakers-site")),
+                    )
+                    // A text after another on its line: its box starts at its first word, as a
+                    // browser measures it, not at the space before it.
+                    .child(
+                        div()
+                            .flex()
+                            .child(div().child("Sonnet"))
+                            .child(div().child(" and")),
+                    )
+            },
+        );
+        let lines: Vec<(String, Bounds<Pixels>)> = cx.update(|window, _| {
+            window
+                .take_painted_text()
+                .into_iter()
+                .map(|line| (line.text.to_string(), line.bounds))
+                .collect()
+        });
+        let line = |text: &str, x: f32, y: f32, width: f32, height: f32| {
+            (
+                text.to_owned(),
+                Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
+            )
+        };
+        // Each letter of the test font is 0.6em wide.
+        assert_eq!(
+            lines,
+            [
+                line("States", 0., 0., 36., 10.5),
+                line("Hg", 0., 10.5, 12., 12.),
+                line("tastemakers-", 0., 22.5, 72., 12.),
+                line("site", 0., 34.5, 24., 12.),
+                line("Sonnet", 0., 46.5, 36., 12.),
+                line("and", 42., 46.5, 18., 12.),
+            ]
+        );
     }
 
     #[test]

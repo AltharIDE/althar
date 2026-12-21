@@ -25,6 +25,7 @@ pub mod kbd;
 pub mod key_values;
 pub mod link_button;
 pub mod live_dot;
+pub mod load_peek;
 pub mod menu;
 pub mod merge_button;
 pub mod model;
@@ -74,6 +75,7 @@ pub fn register(registry: &mut Registry) {
     link_button::register(registry);
     merge_button::register(registry);
     next_step::register(registry);
+    load_peek::register(registry);
     icon_button::register(registry);
     copy_button::register(registry);
     button::register(registry);

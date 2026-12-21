@@ -6,7 +6,11 @@
  * their difference).
  *
  *   bun apps/native/conformance/compare/compare.ts [--web <dir>] [--native <dir>] [--out <dir>]
- *     [--accepted <file>] [--cases <glob>]
+ *     [--accepted <file>] [--cases <glob,…>] [--full]
+ *
+ * It prints, per component, how many of its cases pass, and a line for each failing case with its first failing rule
+ * and why; --full prints every difference of every failing case instead. It also writes out/compare.json, each case's
+ * result and the rules it failed, which `bun run ledger` reads.
  *
  * It exits non-zero when a case fails that accepted.json doesn't accept. A case only one side has is listed, not
  * failed: the native side covers the kit a story at a time.
@@ -46,17 +50,22 @@ const options = (() => {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]!
     if (!arg.startsWith('--')) fail(`what is ${arg}? Every option is a --flag`)
+    if (arg === '--full') {
+      given.set('full', '')
+      continue
+    }
     const [name = '', inline] = arg.slice(2).split('=', 2)
     index += inline === undefined ? 1 : 0
     given.set(name, inline ?? argv[index] ?? fail(`--${name} needs a value`))
   }
-  for (const name of given.keys()) if (!['web', 'native', 'out', 'accepted', 'cases'].includes(name)) fail(`there is no --${name}`)
+  for (const name of given.keys()) if (!['web', 'native', 'out', 'accepted', 'cases', 'full'].includes(name)) fail(`there is no --${name}`)
   return {
     web: resolve(given.get('web') ?? join(conformance, 'out/web')),
     native: resolve(given.get('native') ?? join(conformance, 'out/native')),
     out: resolve(given.get('out') ?? join(conformance, 'out')),
     accepted: resolve(given.get('accepted') ?? join(conformance, 'accepted.json')),
     cases: given.get('cases'),
+    full: given.has('full'),
   }
 })()
 
@@ -81,7 +90,7 @@ const rounding = 0.005
 /** How many differences of a rule the report spells out. */
 const shown = 5
 
-const rules = ['tree', 'boxes', 'texts', 'pixels', 'focus', 'motion'] as const
+const rules = ['tree', 'boxes', 'texts', 'pixels', 'focus', 'motion', 'play'] as const
 type Rule = (typeof rules)[number]
 const isRule = (rule: string): rule is Rule => (rules as readonly string[]).includes(rule)
 
@@ -678,6 +687,10 @@ const compareCase = (key: string, webFolder: string, nativeFolder: string): Outc
     'motion',
     ...compareMotion(readJson<Motion>(join(webFolder, 'motion.json')), readJson<Motion>(join(nativeFolder, 'motion.json')), webNodes),
   )
+  // The web's play failing makes its case an error (above): here only native's can have.
+  const played = native.play
+  if (played?.failed) say('play', `native's play stopped at step ${played.failed.step}: ${played.failed.why}`)
+  if (played?.diverged) say('play', `the pixels' window went another way than the tree's: ${played.diverged}`)
 
   const failures = rules
     .filter((rule) => (found.get(rule)?.length ?? 0) > 0)
@@ -700,8 +713,10 @@ const compareCase = (key: string, webFolder: string, nativeFolder: string): Outc
 
 const webCases = casesOf(options.web)
 const nativeCases = casesOf(options.native)
-const wanted = options.cases === undefined ? null : glob(options.cases)
-const keys = [...new Set([...webCases.keys(), ...nativeCases.keys()])].filter((key) => !wanted || wanted.test(key)).toSorted()
+const wanted = options.cases === undefined ? null : options.cases.split(',').map((one) => glob(one.trim()))
+const keys = [...new Set([...webCases.keys(), ...nativeCases.keys()])]
+  .filter((key) => !wanted || wanted.some((one) => one.test(key)))
+  .toSorted()
 if (keys.length === 0) fail(`there are no cases in ${relative(process.cwd(), options.web)} or ${relative(process.cwd(), options.native)}`)
 
 rmSync(join(options.out, 'compare'), { recursive: true, force: true })
@@ -756,19 +771,56 @@ mkdirSync(options.out, { recursive: true })
 writeFileSync(join(options.out, 'report.md'), report)
 
 const failing = outcomes.filter((one) => one.result === 'fail' || one.result === 'native error')
+
+// What the ledger reads (`bun run ledger`): each case's result, and each rule it failed, accepted or not.
+writeFileSync(
+  join(options.out, 'compare.json'),
+  `${JSON.stringify(
+    {
+      cases: Object.fromEntries(
+        outcomes.map((one) => [
+          one.key,
+          { result: one.result, failed: one.failures.map((failure) => ({ rule: failure.rule, accepted: failure.accepted })) },
+        ]),
+      ),
+      onlyWeb,
+      onlyNative,
+    },
+    null,
+    1,
+  )}\n`,
+)
+
+/** A case's component: its story's id before `--`, Storybook's title. */
+const componentOf = (key: string) => key.split('--')[0] ?? key
+const clip = (text: string, length: number) => (text.length > length ? `${text.slice(0, length - 1)}…` : text)
+const byComponent = new Map<string, Outcome[]>()
+for (const one of outcomes) byComponent.set(componentOf(one.key), [...(byComponent.get(componentOf(one.key)) ?? []), one])
+const lines = options.full
+  ? failing.flatMap((one) => [
+      `${one.result}: ${one.key}`,
+      ...one.failures
+        .filter((failure) => !failure.accepted)
+        .flatMap((failure) => failure.differences.map((difference) => `    ${failure.rule}: ${difference}`)),
+    ])
+  : [
+      ...[...byComponent].map(([component, all]) => {
+        const passing = all.filter((one) => one.result === 'pass' || one.result === 'accepted').length
+        return `  ${component}: ${passing}/${all.length}`
+      }),
+      ...failing.map((one) => {
+        const first = one.failures.find((failure) => !failure.accepted)
+        const rest = one.failures.filter((failure) => !failure.accepted).length - 1
+        const why = first ? `${first.rule}${rest > 0 ? ` (+${rest})` : ''}: ${first.differences[0] ?? ''}` : ''
+        return clip(`  ✗ ${one.key} ${why.replaceAll('\n', ' ')}`, 200)
+      }),
+    ]
 process.stdout.write(
   `${[
     `compare: ${tally}`,
     `  ${onlyWeb.length} only on the web, ${onlyNative.length} only on native; ${unused.length} accepted differences unused`,
-    ...failing.slice(0, 20).map(
-      (one) =>
-        `  ${one.result}: ${one.key}: ${one.failures
-          .filter((failure) => !failure.accepted)
-          .map((failure) => failure.rule)
-          .join(', ')}`,
-    ),
-    ...(failing.length > 20 ? [`  … and ${failing.length - 20} more`] : []),
-    `  report: ${relative(process.cwd(), join(options.out, 'report.md'))}`,
+    ...lines,
+    `  report: ${relative(process.cwd(), join(options.out, 'report.md'))}${options.full ? '' : ' (--full prints every difference)'}`,
   ].join('\n')}\n`,
 )
 process.exit(failing.length > 0 ? 1 : 0)

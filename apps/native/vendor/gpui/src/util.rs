@@ -160,6 +160,61 @@ pub(crate) fn ceil_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
     (logical * scale_factor).ceil()
 }
 
+// Blink lays a page out in `LayoutUnit`s, 64ths of a pixel (layout_unit.h: `FixedPoint<6>`), of
+// the device's pixels where the device scale is applied as a zoom, as it is for a real display's.
+// These take a length in device pixels to one, and back to a whole pixel as Blink paints it.
+//
+// A value meant to be on that grid can be off it by float error, a LayoutUnit taken to logical
+// pixels at a fractional scale factor and back: each reads it with a 64th of a LayoutUnit (a
+// 4096th of a pixel) of slack, so it lands where Blink's integer arithmetic does.
+
+/// LayoutUnits per pixel.
+pub(crate) const LAYOUT_UNITS_PER_PIXEL: f32 = 64.;
+const LAYOUT_UNIT_SLACK: f32 = 1. / 64.;
+
+/// A length as a LayoutUnit, truncated toward zero, as Blink takes a CSS length or a float it
+/// worked out (`FixedPoint(float value)`, layout_unit.h).
+#[inline]
+pub(crate) fn to_layout_unit(device: f32) -> f32 {
+    let units = device * LAYOUT_UNITS_PER_PIXEL;
+    (units + LAYOUT_UNIT_SLACK.copysign(units)).trunc() / LAYOUT_UNITS_PER_PIXEL
+}
+
+/// A length rounded up to a LayoutUnit, as Blink takes a shaped text's advance
+/// (`LayoutUnit::FromFloatCeil`, by `ShapeResult::SnappedWidth`).
+#[inline]
+pub(crate) fn ceil_to_layout_unit(device: f32) -> f32 {
+    (device * LAYOUT_UNITS_PER_PIXEL - LAYOUT_UNIT_SLACK).ceil() / LAYOUT_UNITS_PER_PIXEL
+}
+
+/// A length rounded to the nearest LayoutUnit (`LayoutUnit::FromFloatRound`).
+#[inline]
+pub(crate) fn round_to_layout_unit(device: f32) -> f32 {
+    (device * LAYOUT_UNITS_PER_PIXEL).round() / LAYOUT_UNITS_PER_PIXEL
+}
+
+/// A LayoutUnit to the nearest whole pixel, a half up, as Blink snaps an edge as it paints
+/// (`LayoutUnit::Round`: `ToInt() + ((Fraction().RawValue() + 32) >> 6)`). Read on the grid
+/// first, so float error at a half can't turn it down.
+#[inline]
+pub(crate) fn snap_to_pixel(device: f32) -> f32 {
+    (round_to_layout_unit(device) + 0.5).floor()
+}
+
+/// A border's width as Blink computes it: whole device pixels, rounded down, but never less
+/// than one if it's more than none (`StyleBuilderConverter::ClampLineWidth`).
+#[inline]
+pub(crate) fn border_width_to_device_pixel(logical: f32, scale_factor: f32) -> f32 {
+    let device = logical * scale_factor;
+    if device <= 0. {
+        0.
+    } else if device < 1. {
+        1.
+    } else {
+        (device + LAYOUT_UNIT_SLACK / LAYOUT_UNITS_PER_PIXEL).floor()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::TestAppContext;
@@ -214,6 +269,42 @@ mod tests {
         assert_eq!(round_to_device_pixel(2.0, 2.0), 4.0);
         assert_eq!(floor_to_device_pixel(2.0, 2.0), 4.0);
         assert_eq!(ceil_to_device_pixel(2.0, 2.0), 4.0);
+    }
+
+    #[test]
+    fn test_layout_units() {
+        // A CSS length is truncated toward zero to a 64th, as `LayoutUnit(float)` does.
+        assert_eq!(to_layout_unit(10.4), 665. / 64.);
+        assert_eq!(to_layout_unit(-10.4), -665. / 64.);
+        assert_eq!(to_layout_unit(10.5), 10.5);
+        // Centring halves a LayoutUnit, and Blink's integer division drops the half.
+        assert_eq!(to_layout_unit(641. / 128.), 5.);
+        assert_eq!(to_layout_unit(-641. / 128.), -5.);
+        // A LayoutUnit taken through a fractional scale factor and back stays where it was.
+        for units in [1, 63, 641, 2080, 6401] {
+            let device = units as f32 / 64.;
+            let back = (device / 1.5) * 1.5;
+            assert_eq!(to_layout_unit(back), device);
+            assert_eq!(ceil_to_layout_unit(back), device);
+            assert_eq!(snap_to_pixel(back), (device + 0.5).floor());
+        }
+        // A text's advance is rounded up to a 64th.
+        assert_eq!(ceil_to_layout_unit(10.001), 641. / 64.);
+        assert_eq!(round_to_layout_unit(15.95), 1021. / 64.);
+
+        // An edge snaps to the nearest pixel, a half up, as `LayoutUnit::Round` does.
+        assert_eq!(snap_to_pixel(32.5), 33.);
+        assert_eq!(snap_to_pixel(32.49), 32.);
+        assert_eq!(snap_to_pixel(-0.5), 0.);
+        assert_eq!(snap_to_pixel(-1.5), -1.);
+        assert_eq!(snap_to_pixel(-0.6), -1.);
+
+        // A border is whole device pixels, down, and at least one.
+        assert_eq!(border_width_to_device_pixel(0., 1.), 0.);
+        assert_eq!(border_width_to_device_pixel(0.4, 1.), 1.);
+        assert_eq!(border_width_to_device_pixel(1.5, 1.), 1.);
+        assert_eq!(border_width_to_device_pixel(1., 1.75), 1.);
+        assert_eq!(border_width_to_device_pixel(2., 1.5), 3.);
     }
 
     #[test]

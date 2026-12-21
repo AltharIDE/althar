@@ -1,12 +1,14 @@
 //! What the primitives' tests draw in: a window of GPUI's test app with the kit's theme, showing what a test's closure
-//! makes, as the web kit's tests render a component into a page. Its parts' nodes are read as the gallery reads them
+//! makes, as the web kit's tests render a component into a page. The window is opened as the app opens its own
+//! (`gpui_kit::open_window`): gpui-base set up, and the view inside its `Root`, which binds Tab and Shift-Tab to its
+//! own moves of focus, so a test presses keys as a person does in the app. Its parts' nodes are read as the gallery reads them
 //! (`crate::observe`), so run them with `--features test-support`.
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
-    ParentElement, Pixels, Point, Render, Styled, TestAppContext, TestDispatcher,
+    AnyElement, App, AppContext as _, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, ParentElement, Pixels, Point, Render, Styled, TestAppContext, TestDispatcher,
     VisualTestContext, Window, div, point, px,
 };
 
@@ -31,10 +33,11 @@ impl Render for Harness {
     }
 }
 
-/// A test app with the kit's theme put in place.
+/// A test app with gpui-base set up and the kit's theme put in place, as the app's are.
 pub(crate) fn app() -> TestAppContext {
     let app = TestAppContext::build(TestDispatcher::new(0), None);
     app.update(|cx| {
+        gpui_kit::base::init(cx);
         crate::fonts::load(cx);
         Theme::set(Appearance::Light, cx);
     });
@@ -46,8 +49,11 @@ pub(crate) fn open(
     app: &mut TestAppContext,
     draw: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
 ) -> &mut VisualTestContext {
-    let (_, cx) = app.add_window_view(|_, _| Harness {
-        draw: Box::new(draw),
+    let (_, cx) = app.add_window_view(|window, cx| {
+        let view = cx.new(|_| Harness {
+            draw: Box::new(draw),
+        });
+        gpui_kit::base::Root::new(view, window, cx)
     });
     frame(cx);
     cx

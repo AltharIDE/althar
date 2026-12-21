@@ -1,24 +1,108 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: vendor <vendor@localhost>
 Date: Sun, 20 Dec 2026 17:39:02 +0000
-Subject: [PATCH 7/7] Lines painted, for tests that read what was drawn
+Subject: [PATCH 7/9] Lines painted, for tests that read what was drawn
 
 With test-support, a window can keep each line of text it paints (Window::keep_painted_text,
-take_painted_text): each row's text, its line box from its first glyph to the end of its
-last character, its baseline, its first font's ascent and descent, its first run's colour,
-and the content mask, opacity and paint scale it was painted at. A conformance suite reads
-every line a frame drew this way, whichever element drew it, a text element, an editor or
-a markdown view, rather than each element recording its own.
----
- gpui/src/text_system/line.rs | 124 +++++++++++++++++++++++++++++++++++
- gpui/src/window.rs           |  61 +++++++++++++++++
- 2 files changed, 185 insertions(+)
+take_painted_text): each row's text, its line box from its first printed glyph to the end of
+its last character (spaces at either end aren't its words, as a browser measures a range of
+them), its baseline, its first font's ascent and descent, its first printed character's
+colour, and the content mask, opacity and paint scale it was painted at. A conformance suite
+reads every line a frame drew this way, whichever element drew it, a text element, an editor
+or a markdown view, rather than each element recording its own. And an element's paint can be read for the opacity
+it was painted at (Window::painted_opacity): the first one it set, its own times its
+ancestors', as a suite samples how a part fades.
 
+A test draws texts through layout and reads their lines back where layout put them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01De4V3qCtfaos43SvaQCeS2
+---
+ gpui/src/elements/text.rs    |  64 +++++++++++++++++
+ gpui/src/text_system/line.rs | 133 +++++++++++++++++++++++++++++++++++
+ gpui/src/window.rs           |  82 +++++++++++++++++++++
+ 3 files changed, 279 insertions(+)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index 2fc375c..0bde14d 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -1593,6 +1593,70 @@ mod tests {
+         });
+     }
+ 
++    #[crate::test]
++    fn painted_lines_are_kept_where_layout_puts_them(cx: &mut crate::TestAppContext) {
++        use crate::{OverflowWrap, ParentElement as _, Styled as _, div, point, px, size};
++        let cx = cx.add_empty_window();
++        cx.update(|window, _| window.keep_painted_text(true));
++        cx.draw(
++            point(px(0.), px(0.)),
++            size(px(300.), px(300.)).map(crate::AvailableSpace::Definite),
++            |_, _| {
++                div()
++                    .flex()
++                    .flex_col()
++                    .items_start()
++                    .text_size(px(10.))
++                    .line_height(px(12.))
++                    .overflow_wrap(OverflowWrap::Normal)
++                    // A line 10.5px tall, and the text after it at a half.
++                    .child(div().line_height(px(10.5)).child("States"))
++                    .child(div().child("Hg"))
++                    // A flex item of text in a row too narrow for it shrinks to its min-content
++                    // width, and wraps after its hyphen.
++                    .child(
++                        div()
++                            .flex()
++                            .w(px(40.))
++                            .child(div().child("tastemakers-site")),
++                    )
++                    // A text after another on its line: its box starts at its first word, as a
++                    // browser measures it, not at the space before it.
++                    .child(
++                        div()
++                            .flex()
++                            .child(div().child("Sonnet"))
++                            .child(div().child(" and")),
++                    )
++            },
++        );
++        let lines: Vec<(String, Bounds<Pixels>)> = cx.update(|window, _| {
++            window
++                .take_painted_text()
++                .into_iter()
++                .map(|line| (line.text.to_string(), line.bounds))
++                .collect()
++        });
++        let line = |text: &str, x: f32, y: f32, width: f32, height: f32| {
++            (
++                text.to_owned(),
++                Bounds::new(point(px(x), px(y)), size(px(width), px(height))),
++            )
++        };
++        // Each letter of the test font is 0.6em wide.
++        assert_eq!(
++            lines,
++            [
++                line("States", 0., 0., 36., 10.5),
++                line("Hg", 0., 10.5, 12., 12.),
++                line("tastemakers-", 0., 22.5, 72., 12.),
++                line("site", 0., 34.5, 24., 12.),
++                line("Sonnet", 0., 46.5, 36., 12.),
++                line("and", 42., 46.5, 18., 12.),
++            ]
++        );
++    }
++
+     #[test]
+     fn test_into_element_for() {
+         use crate::{ParentElement as _, SharedString, div};
 diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
-index 39f0b1c..c6239b3 100644
+index 8257c0b..39d705b 100644
 --- a/gpui/src/text_system/line.rs
 +++ b/gpui/src/text_system/line.rs
-@@ -141,6 +141,18 @@ impl ShapedLine {
+@@ -142,6 +142,18 @@ impl ShapedLine {
              &mut Window,
          ),
      ) -> Result<()> {
@@ -37,7 +121,7 @@ index 39f0b1c..c6239b3 100644
          paint_line(
              origin,
              &self.layout,
-@@ -471,6 +483,18 @@ impl WrappedLine {
+@@ -516,6 +528,18 @@ impl WrappedLine {
              None => self.layout.wrap_width,
          };
  
@@ -56,7 +140,7 @@ index 39f0b1c..c6239b3 100644
          paint_line(
              origin,
              &self.layout.unwrapped_layout,
-@@ -944,6 +968,106 @@ fn paint_line_background(
+@@ -1006,6 +1030,115 @@ fn paint_line_background(
      })
  }
  
@@ -117,9 +201,18 @@ index 39f0b1c..c6239b3 100644
 +        if printed.is_empty() {
 +            continue;
 +        }
++        // Its printed characters, from the first that isn't a space, as a browser measures a
++        // range of a text's words: a space before them, after an element on the same line,
++        // is that line's but not theirs.
++        let printed_start = start_byte + printed.len() - printed.trim_start().len();
++        let printed = printed.trim_start();
++        let first_x = (start..end)
++            .map(at)
++            .find(|(byte, _)| *byte >= printed_start)
++            .map_or(start_x, |(_, x)| x);
 +        // Where the glyph after its last character starts: its last character's advance and
 +        // spacing are the line's.
-+        let printed_end = start_byte + printed.len();
++        let printed_end = printed_start + printed.len();
 +        let end_x = (start..end)
 +            .map(at)
 +            .find(|(byte, _)| *byte >= printed_end)
@@ -133,20 +226,20 @@ index 39f0b1c..c6239b3 100644
 +            &align,
 +            layout,
 +            wrap_boundaries.get(row).as_ref(),
-+        ) + (start_x - row_x);
++        ) + (first_x - row_x);
 +        let mut run_end = 0;
 +        let color = decoration_runs
 +            .iter()
 +            .find(|run| {
 +                run_end += run.len as usize;
-+                start_byte < run_end
++                printed_start < run_end
 +            })
 +            .map_or(black(), |run| run.color);
 +        let line = crate::PaintedText {
 +            text: printed.to_owned().into(),
 +            bounds: Bounds::new(
 +                point(left, origin.y + line_height * row as f32),
-+                size(end_x - start_x, line_height),
++                size(end_x - first_x, line_height),
 +            ),
 +            baseline,
 +            ascent: layout.ascent,
@@ -164,20 +257,24 @@ index 39f0b1c..c6239b3 100644
      origin: Point<Pixels>,
      align_width: Pixels,
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index cb3ba4c..9b0e680 100644
+index b3d3e10..49ff0c4 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
-@@ -1553,6 +1553,9 @@ pub struct Window {
+@@ -1555,6 +1555,13 @@ pub struct Window {
      pub(crate) element_offset_stack: Vec<Point<Pixels>>,
      pub(crate) element_opacity: f32,
      pub(crate) paint_scale: PaintScale,
 +    /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
 +    #[cfg(any(test, feature = "test-support"))]
 +    pub(crate) painted_text: Option<Vec<PaintedText>>,
++    /// While an element's paint is read for its opacity ([`Window::painted_opacity`]): the
++    /// first opacity it set, once it has set one.
++    #[cfg(any(test, feature = "test-support"))]
++    pub(crate) opacity_probe: Option<Option<f32>>,
      pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
      pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
      /// The [`TextInputConfiguration`] most recently forwarded to the platform
-@@ -1797,6 +1800,62 @@ impl PaintScale {
+@@ -1799,6 +1806,72 @@ impl PaintScale {
      }
  }
  
@@ -186,10 +283,10 @@ index cb3ba4c..9b0e680 100644
 +#[cfg(any(test, feature = "test-support"))]
 +#[derive(Clone, Debug)]
 +pub struct PaintedText {
-+    /// Its text, without the spaces at its end, which hang past it.
++    /// Its text, without the spaces at its end, which hang past it, or at its start.
 +    pub text: SharedString,
-+    /// Its line box, in the element space it was painted in: from its first glyph to the end of
-+    /// its last character, letter-spacing included, and as tall as its line height.
++    /// Its line box, in the element space it was painted in: from its first printed glyph to the
++    /// end of its last character, letter-spacing included, and as tall as its line height.
 +    pub bounds: Bounds<Pixels>,
 +    /// Where its baseline is, from the top of its line box.
 +    pub baseline: Pixels,
@@ -226,6 +323,16 @@ index cb3ba4c..9b0e680 100644
 +            .unwrap_or_default()
 +    }
 +
++    /// Runs `f`, an element's paint, and gives back the opacity it was painted at: the first
++    /// one it set, its own times its ancestors', or, where it set none, the one it was painted
++    /// in. For a test that reads how a part fades.
++    pub fn painted_opacity<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, f32) {
++        let outer = self.opacity_probe.replace(None);
++        let result = f(self);
++        let probed = std::mem::replace(&mut self.opacity_probe, outer).flatten();
++        (result, probed.unwrap_or(self.element_opacity))
++    }
++
 +    pub(crate) fn keeps_painted_text(&self) -> bool {
 +        self.painted_text.is_some()
 +    }
@@ -240,12 +347,26 @@ index cb3ba4c..9b0e680 100644
  #[derive(Clone, Copy, Debug, Eq, PartialEq)]
  pub(crate) enum DrawPhase {
      None,
-@@ -2825,6 +2884,8 @@ impl Window {
+@@ -2827,6 +2900,10 @@ impl Window {
              content_mask_stack: Vec::new(),
              element_opacity: 1.0,
              paint_scale: PaintScale::default(),
 +            #[cfg(any(test, feature = "test-support"))]
 +            painted_text: None,
++            #[cfg(any(test, feature = "test-support"))]
++            opacity_probe: None,
              requested_autoscroll: None,
              last_text_input_configuration: None,
              focused_text_input: None,
+@@ -5239,6 +5316,11 @@ impl Window {
+     ) -> R {
+         self.invalidator.debug_assert_paint_or_prepaint();
+ 
++        #[cfg(any(test, feature = "test-support"))]
++        if let Some(probe @ None) = self.opacity_probe.as_mut() {
++            *probe = Some(self.element_opacity * opacity.unwrap_or(1.));
++        }
++
+         let Some(opacity) = opacity else {
+             return f(self);
+         };

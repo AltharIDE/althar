@@ -1,7 +1,8 @@
 //! What the kit's buttons share beneath their looks: a `<button>`'s behaviour. Its role, its focus (a stop for Tab
 //! unless disabled, and kept while it's focused as it becomes disabled, so Tab goes on from it), the pointer and Space
 //! followed for `:hover` and `:active` ([`Pointer`]), a press by the pointer, Enter or Space, and a disabled button
-//! swallowing a press so nothing under it hears it, as a browser's disabled button does.
+//! swallowing a press so nothing under it hears it, as a browser's disabled button does; and what a part that wraps it
+//! puts on it ([`Slotted`]), merged onto its own root as Radix's `Slot` merges a trigger's props onto its `asChild`.
 
 use std::rc::Rc;
 
@@ -14,12 +15,13 @@ use gpui_kit::{
 use crate::{
     control::{Pointer, focus_handle},
     forced::Forced,
+    slot::Slotted,
 };
 
-pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// A button's behaviour, before its look.
-pub(crate) struct Pressable {
+pub struct Pressable {
     pub id: ElementId,
     /// Its name: its words, or its `aria-label`.
     pub name: SharedString,
@@ -35,6 +37,9 @@ pub(crate) struct Pressable {
     pub expanded: Option<bool>,
     pub description: Option<SharedString>,
     pub forced: Forced,
+    /// What a part wrapping it puts on it: its focus handle, `aria-expanded` and description in place of the button's
+    /// own, and its handlers heard after the button's. Its `aria-haspopup` is the button's to say, with its own.
+    pub slot: Slotted,
 }
 
 impl Pressable {
@@ -51,6 +56,7 @@ impl Pressable {
             expanded: None,
             description: None,
             forced,
+            slot: Slotted::default(),
         }
     }
 
@@ -58,7 +64,11 @@ impl Pressable {
     pub fn build(self, window: &mut Window, cx: &mut App) -> (Stateful<Div>, Pointer) {
         let id = self.id;
         let disabled = self.disabled;
-        let focus = self.focus.unwrap_or_else(|| focus_handle(&id, window, cx));
+        let slot = self.slot;
+        let focus = slot
+            .focus
+            .or(self.focus)
+            .unwrap_or_else(|| focus_handle(&id, window, cx));
         let pointer = Pointer::read(&id, &focus, self.forced, window, cx);
         let mut root = div()
             .id(id.clone())
@@ -66,9 +76,10 @@ impl Pressable {
             .role(Role::Button)
             .aria_label(self.name)
             .when(!disabled, |root| root.cursor_pointer())
-            .when_some(self.description, |root, description| {
-                root.aria_description(description)
-            })
+            .when_some(
+                slot.description.or(self.description),
+                |root, description| root.aria_description(description),
+            )
             .when_some(self.pressed, |root, pressed| {
                 root.aria_toggled(if pressed {
                     accesskit::Toggled::True
@@ -76,7 +87,9 @@ impl Pressable {
                     accesskit::Toggled::False
                 })
             })
-            .when_some(self.expanded, |root, expanded| root.aria_expanded(expanded));
+            .when_some(slot.expanded.or(self.expanded), |root, expanded| {
+                root.aria_expanded(expanded)
+            });
         if !disabled || focus.is_focused(window) {
             let mut handle = focus.clone().tab_stop(!disabled);
             if let Some(index) = self.tab_index {
@@ -87,9 +100,27 @@ impl Pressable {
         if disabled {
             root = root.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         } else {
-            root = Pointer::track(&id, root, window, cx);
-            if let Some(on_click) = self.on_click.filter(|_| !self.ignores_presses) {
-                root = root.on_click(move |event, window, cx| on_click(event, window, cx));
+            root = Pointer::track_hearing(&id, root, slot.on_hover, window, cx);
+            // The slot's click after the button's own, and neither while it ignores presses, as the web's `press`
+            // guards the `onClick` Radix composed.
+            let (own, slotted) = (self.on_click, slot.on_click);
+            if !self.ignores_presses && (own.is_some() || slotted.is_some()) {
+                root = root.on_click(move |event, window, cx| {
+                    if let Some(own) = &own {
+                        own(event, window, cx);
+                    }
+                    if let Some(slotted) = &slotted {
+                        slotted(event, window, cx);
+                    }
+                });
+            }
+            if let Some(on) = slot.on_press {
+                root = root.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    on(event, window, cx)
+                });
+            }
+            if let Some(on) = slot.on_key_down {
+                root = root.on_key_down(move |event, window, cx| on(event, window, cx));
             }
         }
         (root, pointer)
