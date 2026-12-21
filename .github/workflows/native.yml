@@ -82,8 +82,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
-    # Windows builds the app twice over (as it ships, and with the tests' hooks) and the runtime's bundle besides.
-    timeout-minutes: 90
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: apps/native
@@ -113,29 +112,42 @@ jobs:
         run: cargo test --locked --release -p althar-kit --features test-support
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
+
+  # The app and a real window on Windows, beside the suites above rather than after them: each builds what it needs,
+  # and a person waiting on Windows' answer waits for the longer of the two, not their sum.
+  windows-app:
+    name: Native app on Windows
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - run: rustup show
       # The app itself on Windows, with Althar's real runtime, not a stand-in: its bundle built here as apps/desktop
       # builds it, the built app started on it, and the app's own driver (a build with the tests' hooks, on its stdin)
       # asked what only the app can say: that its window is connected to the runtime and its first screen has what it
       # read from it, with a frame drawn (`ready`), that the window has a size and the frame its parts and lines of
       # text, and to quit, which must end it with 0 and its runtime with 0 (crates/app/tests/launch.rs). Built first,
       # so the run's five minutes are the app's alone: a hang fails there rather than stalling the job.
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        uses: ./.github/actions/electron
+      - uses: ./.github/actions/electron
         with:
           binary: 'false'
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: bunx vp build --config vite.node.config.ts
+      - run: bunx vp build --config vite.node.config.ts
         working-directory: apps/desktop
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        timeout-minutes: 5
+      - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
+      - timeout-minutes: 5
         run: cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
       # A window as a panel on Windows, asked of the system itself: the pointer let through it (the window under a
       # point), drawn all the same (the screen's pixel), and its shadow off and on. Real windows, so by name and last.
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+      - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support --test panel -- --ignored --nocapture
