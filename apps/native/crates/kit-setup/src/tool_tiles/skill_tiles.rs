@@ -33,7 +33,10 @@ use super::{
         SkillTileModel, TOOL_ROLES, ToolAgentView, ToolProjectView, ToolRoleId, ToolSyncModel,
     },
 };
-use crate::{control_center::ControlToggle, said::Said};
+use crate::{
+    control_center::ControlToggle,
+    said::{Bit, Said},
+};
 
 /// Where a repository keeps its own skills.
 const SKILLS_FOLDER: &str = ".claude/skills";
@@ -421,9 +424,10 @@ impl RenderOnce for SkillTiles {
                     tw.in_repository(&project_name(&self.projects, &project)),
                     level,
                 )
-                .note(Said::element(
+                // Among the note's words, as the web's `<code>` is in its line: the line is as tall as the two faces make it.
+                .note(Said::Line(vec![Bit::Span(Box::new(
                     el(&STYLES, "code").tag("code").text(SKILLS_FOLDER),
-                ))
+                ))]))
                 .child(grid),
             );
         }

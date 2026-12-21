@@ -23,14 +23,25 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Window,
-    div,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div,
 };
 
 use super::{
     STYLES,
     tools::{NewServerView, ServerStarter, StarterWay, ToolAgentView},
 };
+
+/// A field in the module's `.mono`: on the web the class is the field's own (`className={s.mono}`), its 12px over
+/// the field's 12.5px. The kit's `Field` takes no class, so the size is said to it, and the face comes down from
+/// the class around it.
+fn mono(field: Field) -> El {
+    el(&STYLES, "mono").element(
+        field
+            .text_size(gpui_kit::px(12.))
+            .line_height(gpui_kit::px(12. * 1.45)),
+    )
+}
 
 type Do = Rc<dyn Fn(&mut Window, &mut App)>;
 type OnAdd = Rc<dyn Fn(&NewServerView, Vec<SharedString>, &mut Window, &mut App)>;
@@ -491,7 +502,7 @@ impl RenderOnce for AddServerDialog {
                     }))
                     .element(way_bar),
             )
-            .child(el(&STYLES, "mono").element(runs_field));
+            .child(mono(runs_field));
         if let Some(error) = error_of("runs") {
             runs_row = runs_row.element(error);
         }
@@ -592,8 +603,8 @@ impl RenderOnce for AddServerDialog {
             };
             let mut row = el(&STYLES, "pairRow").child(
                 el(&STYLES, "pair")
-                    .child(el(&STYLES, "mono").element(name_input))
-                    .child(el(&STYLES, "mono").element(value_input))
+                    .child(mono(name_input))
+                    .child(mono(value_input))
                     .element(remove),
             );
             if let Some(error) = error_of(&key) {
