@@ -255,8 +255,10 @@ dependencies = [
  "althar-store",
  "althar-words",
  "futures-lite",
+ "libc",
  "serde",
  "serde_json",
+ "tempfile",
  "uuid",
 ]
 

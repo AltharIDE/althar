@@ -6,7 +6,13 @@
 //! shell, which hands a connection only something that signs.
 //!
 //! - [`model`]: what the window and the shell share, in the JSON shape Electron's Althar kept.
+//! - [`controller`]: which workspace each window follows, and how its connection stands.
+//! - [`cancel`]: a cancel the work hears.
+//! - [`store`]: the workspaces saved on this computer, in homes.json.
 //! - [`ports`]: what it needs from outside the client: the shell's keys, the contract's transports, the system.
 
+pub mod cancel;
+pub mod controller;
 pub mod model;
 pub mod ports;
+pub mod store;
