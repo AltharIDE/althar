@@ -191,9 +191,11 @@ impl RenderOnce for Trace {
 /// `.row`'s figure and name (`.name`, `.figure`): a reading's first line.
 fn head(name: SharedString, figure: SharedString, cx: &App) -> impl IntoElement {
     let theme = cx.theme().tokens;
+    // `align-items: baseline` on the web: the two are one size on one line, so their tops are where their baselines
+    // put them, and GPUI's flex finds no baseline in a box of words.
     div()
         .flex()
-        .items_baseline()
+        .items_start()
         .justify_between()
         .child(
             div()
