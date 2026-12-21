@@ -151,10 +151,24 @@ impl<'a, H: Host> Driver<'a, H> {
             // finite animation still running finishes.
             self.advance(COMPLETING)?;
             let until = self.elapsed + PATIENCE;
-            while self.frame()? > 0 && self.elapsed < until {
+            // Storybook puts focus down the moment the last animation it waited for finishes, before that
+            // animation's own end is heard: focus an exit gives back as it ends (a popover's, to its trigger) is
+            // given after, and stays. So where focus moved as the last animation finished, it isn't put down.
+            let mut focus = self.page()?.focus;
+            let mut before_last = None;
+            let given_back = loop {
+                let asked = self.frame()?;
+                let now = self.page()?.focus;
+                if asked == 0 || self.elapsed >= until {
+                    break before_last.is_some_and(|before| now.is_some() && now != before);
+                }
+                before_last = Some(focus);
+                focus = now;
                 self.op(Op::Tick(FRAME))?;
+            };
+            if !given_back {
+                self.op(Op::Blur)?;
             }
-            self.op(Op::Blur)?;
             self.op(Op::Park)?;
             Ok(())
         })();
