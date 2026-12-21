@@ -13,8 +13,8 @@ mod harness;
 pub mod new_project_defaults;
 pub mod phones;
 mod preferences;
-#[cfg(feature = "wip-a")]
 pub mod project_pulse;
+pub mod project_notes;
 pub mod project_setup;
 pub mod relay;
 pub mod repository_clone;

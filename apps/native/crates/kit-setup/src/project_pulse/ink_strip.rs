@@ -48,6 +48,7 @@ const TURN_LATE: Duration = Duration::from_millis(406 + 60);
 type Pick = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
 type Point = Rc<dyn Fn(Option<ProjectInk>, &mut Window, &mut App)>;
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type Make = Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>;
 type Roll = Rc<dyn Fn(ProjectInk, &mut Window, &mut App)>;
 
 /// The copy of ink `at` nearest the strip's place: where a turn the shorter way goes.
@@ -152,7 +153,7 @@ fn another(not: ProjectInk) -> ProjectInk {
 
 /// What a dot is made from once the tooltip round it has said what it needs to.
 #[derive(IntoElement)]
-struct Made(Box<dyn FnOnce(&mut Window, &mut App) -> AnyElement>);
+struct Made(Make);
 
 impl RenderOnce for Made {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -161,6 +162,7 @@ impl RenderOnce for Made {
 }
 
 /// A dot of the strip: its own element, or the tooltip round a radio.
+#[allow(clippy::large_enum_variant)]
 enum Dot {
     Plain(El),
     Radio(Tooltip),

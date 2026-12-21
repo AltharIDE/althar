@@ -4,7 +4,9 @@
 use althar_kit_setup::computers::{
     AddWorkerDialog, WorkerCodeView, WorkerSetupView, WorkerUnavailable, WorkerWay,
 };
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{
+    AnyElement, App, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+};
 
 use crate::tree::{Props, Registry};
 
@@ -51,6 +53,7 @@ fn held(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     })
     .address(address.read(cx).clone())
     .on_address(move |value, window, cx| {
+        eprintln!("ADDR {value}");
         on_address.update(cx, |address, _| *address = value.to_string());
         window.refresh();
     })
@@ -87,5 +90,6 @@ fn held(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     if let Some(relay) = props.node("relay") {
         dialog = dialog.relay(relay);
     }
-    dialog.into_any_element()
+    // The web's dialog is in a portal and draws nothing where the story is: its root is empty.
+    div().size(px(0.)).child(dialog).into_any_element()
 }
