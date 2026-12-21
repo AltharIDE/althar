@@ -61,8 +61,8 @@ for the window to draw where there is no GPU. The driver's `screenshot` isn't im
 ## macOS and Windows
 
 `.github/workflows/native-web.yml` builds, lints and runs all of the above on Linux, macOS and Windows, fetching CEF
-with the same example. The live tests take the helper to start from `ALTHAR_WEB_HELPER` where it is set, which is how
-the workflow starts it as a package would:
+with the same example and building the in-page driver, so no live test is skipped. The live tests take the helper to
+start from `ALTHAR_WEB_HELPER` where it is set, which is how the workflow starts it as a package would:
 
 - Windows: a copy in a folder that holds no CEF (cargo's build leaves CEF beside the binary it built), so `libcef.dll`
   is found through `PATH`, where the download unpacked it.
@@ -70,7 +70,11 @@ the workflow starts it as a package would:
   it for each kind of subprocess (`(Renderer)`, `(GPU)`, `(Plugin)`, `(Alerts)`), each a copy of the helper, signed
   ad hoc; with `hardened`, signed with the hardened runtime and `helper.entitlements`, as a notarized app's are.
   Althar's package puts them in `Althar.app/Contents/Frameworks` and signs them with its own identity. Without
-  `ALTHAR_WEB_HELPER` the tests run the plain program cargo built, which starts itself for every subprocess.
+  `ALTHAR_WEB_HELPER` the tests run the plain program cargo built, which starts itself for every subprocess. With
+  `strict`, the hardened runtime and no entitlement, no page draws: V8 needs the JIT's.
+
+With `ALTHAR_WEB_DEBUG` set, the live tests say each line a page's helper said and the helper says what Chromium told
+it of a popup, which is how a failure on a platform nobody has at hand is read from its run.
 
 ## Not here yet
 

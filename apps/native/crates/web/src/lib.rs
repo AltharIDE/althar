@@ -27,7 +27,8 @@
 //!   dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
 //!   window before the dialog CEF would ask it at is made (the handler stays, for a CEF that does). `<select>` lists,
 //!   input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
-//!   own platform; headless where there is no display) and the guards on a page's navigations and pop-ups are here.
+//!   own platform, headless where there is no display; on macOS and Windows as Chromium has it) and the guards on a
+//!   page's navigations and pop-ups are here.
 //! - Canvases: the window has no canvas viewer yet (it comes with its canvas screens); [`canvases::shown`] draws one
 //!   in the helper, served from the artifact store, steered as `canvasNavigation` steers it.
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).
@@ -38,8 +39,9 @@
 //! # macOS and Windows
 //!
 //! Built, linted and run live on both by CI (`.github/workflows/native-web.yml`, on macOS 15 on Apple silicon and
-//! Windows Server 2025), with CEF fetched as the app fetches it. Nobody has looked at a page on either: what the live
-//! tests assert is what is known.
+//! Windows Server 2025), with CEF fetched as the app fetches it: every live test passes on both, the agents' and the
+//! system clipboard's among them. Nobody has looked at a page on either, and the GPUI view (`althar-web-view`) isn't
+//! built there: what the live tests assert of the helper is what is known.
 //!
 //! - Windows: the helper finds `libcef.dll` through `PATH` ([`process`]), started from a folder that holds no CEF,
 //!   as a package has it. It carries the manifest that says which Windows it was written for (`althar-web-helper`'s
