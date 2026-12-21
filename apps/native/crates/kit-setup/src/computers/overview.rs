@@ -552,6 +552,8 @@ pub(super) fn detail(
         button = button.on_click(move |_, window, cx| on_back(window, cx));
     }
     let mut page = el(&CONTROL, "detail")
+        // Its identity across frames, which its growing in is kept by.
+        .id(sub(id, "opened"))
         .on(div().id(sub(id, "detail")))
         // Named as the web's motion names it, by its class: it grows in as it opens.
         .finish(|detail| detail.part("detail").into_any_element())
