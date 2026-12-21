@@ -23,11 +23,46 @@ async-io = "=2.7.0"
 futures-lite.workspace = true
 gpui-kit.workspace = true
 serde_json.workspace = true
+# The tray's mark, read from resources/tray's PNGs into the pixels each platform's tray takes (in the lock, as GPUI's).
+png = "=0.18.1"
+# Cmd/Ctrl+Shift+Esc from anywhere, as Electron's globalShortcut holds it (hotkey.rs): an X11 grab on Linux, on x11rb as
+# GPUI's X11 platform is.
+global-hotkey = "=0.11.0"
+# The window's icon on X11, which GPUI takes as image's RGBA buffer (in the lock, as GPUI's), made small with its resize.
+image = { version = "=0.25.10", default-features = false }
+# When a season's icon ends, as the shell's icons read it.
+jiff.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "=0.2.192"
+
+# The tray's mark on Linux: a StatusNotifierItem on the session bus, as Electron hands its mark over (tray.rs). Not
+# tray-icon, which needs GTK and a GTK loop there; ksni speaks D-Bus on zbus, with no GTK, on async-io as zbus already
+# runs in this app.
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "blocking"] }
+
+# A Mac's Dock (dock.rs): its icon and badge through AppKit, in the lock as GPUI's Mac platform has them.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSDockTile",
+  "NSImage",
+  "NSResponder",
+] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSString"] }
+
+# The tray's mark on a Mac and Windows (tray.rs): tray-icon without its Linux default (libappindicator).
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = { version = "=0.28.0", default-features = false }
 
 [features]
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
 test-hooks = ["gpui-kit/driver", "althar-window/test-hooks", "dep:althar-kit"]
+
+# The app's own tests: the window's drafts on the store's test runtime.
+[dev-dependencies]
+althar-store = { path = "../store", features = ["testing"] }

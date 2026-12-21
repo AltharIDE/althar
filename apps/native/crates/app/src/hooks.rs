@@ -22,6 +22,8 @@
 //! - `manage`, `manage connect`, `manage close`: shows Manage workspaces, or Connect a workspace, over the window on
 //!   show, or takes it away;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
+//! - `tray click`: a click on Althar's mark in the tray, which a spec can't press, as Electron's specs emit it;
+//! - `tray state`: whether the mark is in the tray and its sheet is open;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
 //!   didn't go;
@@ -49,6 +51,7 @@ use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixe
 use serde_json::{Value, json};
 
 use crate::Shell;
+use crate::edge::Edge;
 
 /// How long a command that waits waits, unless it says.
 const WAIT: Duration = Duration::from_secs(30);
@@ -78,7 +81,12 @@ pub fn chosen_folders() -> Option<Vec<PathBuf>> {
 }
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
-pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, cx: &mut App) {
+pub fn start(
+    window: AnyWindowHandle,
+    shell: Rc<Shell>,
+    edge: Option<Rc<Edge>>,
+    cx: &mut App,
+) {
     let Some(asked) = std::env::var("ALTHAR_DRIVER")
         .ok()
         .filter(|asked| !asked.is_empty())
@@ -111,7 +119,7 @@ pub fn start(window: AnyWindowHandle, shell: Rc<Shell>, cx: &mut App) {
             };
             let said = match workspace_command(&line, &shell, cx).await {
                 Some(said) => said,
-                None => run(&line, &view, window, &mut session, cx).await,
+                None => run(&line, &view, window, edge.as_ref(), &mut session, cx).await,
             };
             let _ = answer.send(said).await;
         }
@@ -256,6 +264,7 @@ async fn run(
     line: &str,
     view: &Entity<WindowView>,
     window: AnyWindowHandle,
+    edge: Option<&Rc<Edge>>,
     session: &mut Session,
     cx: &mut AsyncApp,
 ) -> String {
@@ -297,6 +306,17 @@ async fn run(
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
+        ["tray", "click"] => match edge {
+            Some(edge) => {
+                cx.update(|cx| edge.clicked(cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".into()),
+        },
+        ["tray", "state"] => Ok(json!({
+            "inTray": edge.is_some_and(|edge| edge.in_tray()),
+            "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
+        })),
         ["tree"] => tree(window, cx),
         ["window"] => cx
             .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
