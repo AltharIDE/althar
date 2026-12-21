@@ -321,3 +321,61 @@ pub fn ssh_program(executable: Option<&Path>, environment: &HashMap<String, Stri
     }
     PathBuf::from("/usr/bin/ssh")
 }
+
+/// A connection opened over OpenSSH's stdio: the connection, its driver (which the caller runs), who the workspace took
+/// it for, and OpenSSH itself, killed as this goes, which ends the connection from this end.
+pub struct Bridged {
+    pub connection: super::Connection,
+    pub driver: super::Driver,
+    pub identity: crate::generated::ClientIdentity,
+    pub child: async_process::Child,
+}
+
+/// Connects to a server's workspace over SSH (`@althar/transport-node`'s `ssh/ssh.ts`): OpenSSH runs the workspace's
+/// `althar-host connect-stdio` there, whose stdio is the bridge to its socket, with the SSH account's socket authority.
+/// Its stderr is let go: OpenSSH's diagnostics name hosts and accounts, and are never shown or logged.
+///
+/// The person's own key as the workspace's owner (`connect-stdio --device-id`, signing the workspace's challenge
+/// through the bridge) isn't here yet: an owner's window connects as the SSH account's socket, as one of a workspace
+/// from before owners does.
+pub async fn open(
+    program: &Path,
+    environment: &HashMap<String, String>,
+    target: &SshTarget,
+    workspace_id: &str,
+) -> Result<Bridged, Box<ApiError>> {
+    let arguments = ssh_arguments(target, Some(workspace_id), None)?;
+    let mut child = async_process::Command::new(program)
+        .args(&arguments)
+        .env_clear()
+        .envs(environment)
+        .stdin(async_process::Stdio::piped())
+        .stdout(async_process::Stdio::piped())
+        .stderr(async_process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| {
+            ApiError::new(
+                "HostUnavailable",
+                "OpenSSH couldn't be started on this computer.",
+            )
+            .with_detail(error.to_string())
+        })?;
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(ApiError::new(
+            "HostUnavailable",
+            "OpenSSH's stdio wasn't given.",
+        ));
+    };
+    let handshake = super::Handshake::Bridged {
+        workspace_id: workspace_id.to_owned(),
+    };
+    let (connection, driver, identity) = super::Connection::open(stdout, stdin, handshake).await?;
+    let identity = identity.ok_or_else(ApiError::authentication_failed)?;
+    Ok(Bridged {
+        connection,
+        driver,
+        identity,
+        child,
+    })
+}

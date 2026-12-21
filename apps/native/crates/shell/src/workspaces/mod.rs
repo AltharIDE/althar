@@ -10,6 +10,7 @@
 //! - [`owner`]: the person's window made the owner of a workspace it sets up or updates over SSH (`claim-owner`).
 //! - [`update`]: a workspace updated from its window, over SSH or through wsl.exe.
 //! - [`wsl`]: WSL's distros on this PC, the keepers that keep one running, and its folders as Windows reaches them.
+//! - [`transports`]: what reaches a workspace elsewhere: OpenSSH's bridge, run off the window's thread.
 //! - [`setup`]: a workspace set up over SSH, or in a WSL distro, one at a time for the whole app.
 //! - [`workers`]: a worker added over SSH from Settings › Computers, and an agent's sign-in there.
 
@@ -18,6 +19,7 @@ pub mod owner;
 pub mod release;
 pub mod run;
 pub mod setup;
+pub mod transports;
 pub mod update;
 pub mod workers;
 pub mod wsl;

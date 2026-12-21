@@ -230,7 +230,7 @@ pub fn run_program(program: &Path, args: &[String], options: RunOptions<'_>) -> 
         }
     }
     if !partial.is_empty()
-        && let Some(line) = line.as_deref_mut()
+        && let Some(line) = line
     {
         line(&String::from_utf8_lossy(&partial));
     }
