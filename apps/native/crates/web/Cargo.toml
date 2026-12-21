@@ -8,6 +8,7 @@ license.workspace = true
 description = "Web content for the native app, without GPUI or CEF: the helper's protocol, its frames over shared memory, CEF's first-use download, the helper's lifetime, and the rules Electron's main process kept for pages and canvases."
 
 [dependencies]
+althar-words = { path = "../words" }
 base64 = "=0.22.1"
 # CEF's archive is a tar compressed with bzip2 (libbz2-rs-sys: Rust, no C library to link).
 bzip2 = "=0.6.1"

@@ -1,0 +1,529 @@
+//! A web page in a GPUI window (docs/plans/native.md, Webviews): the helper paints it into shared memory, and this
+//! view paints its newest frame as an image, the size it is given, and passes the person's mouse, wheel, keys and
+//! focus back to it as lines ([`althar_web::protocol`]). Menus, focus and shortcuts stay the window's: a key goes to
+//! the page only while the page has the window's focus, so the app's own shortcuts behave the same over a page as
+//! anywhere else.
+//!
+//! The first time a page opens there is no CEF: the view shows the download's progress ([`althar_web::install`])
+//! and opens the page once CEF is there.
+//!
+//! Each frame is a new image in GPUI's atlas, the previous one dropped as the next is drawn: GPUI has no image it
+//! updates in place (the gate's note, docs/research/native-gates.md), the one patch to GPUI worth making early.
+
+mod keys;
+
+use std::sync::Arc;
+
+use althar_tokens::{Rgba as TokenRgba, Theme};
+use althar_web::install::{Installer, State};
+use althar_web::protocol::{Button, FromHelper, KeyKind, MouseKind, PageId, Purpose, ToHelper};
+use althar_web::web::{Opening, PageEvent, Web};
+use gpui_kit::{
+    App, Bounds, Context, Corners, FocusHandle, Focusable, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Pixels, Point, Render, RenderImage, Rgba, ScrollDelta, ScrollEvent,
+    SharedString, Styled, Task, Window, canvas, div, px,
+};
+
+/// How the page stands, as its bar shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Standing {
+    /// CEF is being fetched, the first time a page opens.
+    Installing(State),
+    /// Waiting for its size, or the helper.
+    Opening,
+    Open,
+    /// It closed, or the helper went.
+    Gone,
+}
+
+/// A page, drawn.
+pub struct PageView {
+    web: Web,
+    url: String,
+    title: String,
+    loading: bool,
+    profile: Option<String>,
+    page: Option<PageId>,
+    standing: Standing,
+    frame: Option<Arc<RenderImage>>,
+    /// Frames painted before the newest, dropped from the atlas as the next frame is drawn.
+    stale: Vec<Arc<RenderImage>>,
+    /// Where the page area is in the window, and its scale, as last laid out.
+    bounds: Option<(Bounds<Pixels>, f32)>,
+    focus: FocusHandle,
+    frames: u64,
+    _hearing: Task<()>,
+    tell: async_channel::Sender<Heard>,
+}
+
+/// What the view hears from off its thread.
+enum Heard {
+    Page(PageEvent),
+    Install(State),
+}
+
+fn colour(token: TokenRgba) -> Hsla {
+    Rgba {
+        r: token.r,
+        g: token.g,
+        b: token.b,
+        a: token.a,
+    }
+    .into()
+}
+
+impl PageView {
+    /// A page at `url`, for `profile`'s owner (a task's or a project's id), drawn as soon as it is laid out.
+    /// `installer` fetches CEF where it isn't there yet.
+    pub fn new(
+        web: Web,
+        url: String,
+        profile: Option<String>,
+        installer: Option<Installer>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (tell, heard) = async_channel::unbounded::<Heard>();
+        let hearing = cx.spawn(async move |this, cx| {
+            while let Ok(first) = heard.recv().await {
+                // Only the newest frame matters: those queued behind it are passed over.
+                let mut batch = vec![first];
+                while let Ok(more) = heard.try_recv() {
+                    batch.push(more);
+                }
+                let newest_frame = batch
+                    .iter()
+                    .rposition(|heard| matches!(heard, Heard::Page(PageEvent::Frame { .. })));
+                let kept: Vec<Heard> = batch
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(at, heard)| {
+                        !matches!(heard, Heard::Page(PageEvent::Frame { .. }))
+                            || Some(*at) == newest_frame
+                    })
+                    .map(|(_, heard)| heard)
+                    .collect();
+                if this
+                    .update(cx, |this, cx| {
+                        kept.into_iter().for_each(|heard| this.heard(heard, cx))
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let standing = if web.has_cef() {
+            Standing::Opening
+        } else {
+            Standing::Installing(State::Absent)
+        };
+        if let (false, Some(installer)) = (web.has_cef(), installer) {
+            let tell = tell.clone();
+            web.install(installer, move |state| {
+                let _ = tell.send_blocking(Heard::Install(state));
+            });
+        }
+        Self {
+            web,
+            url,
+            title: String::new(),
+            loading: false,
+            profile,
+            page: None,
+            standing,
+            frame: None,
+            stale: Vec::new(),
+            bounds: None,
+            focus: cx.focus_handle(),
+            frames: 0,
+            _hearing: hearing,
+            tell,
+        }
+    }
+
+    pub fn page(&self) -> Option<PageId> {
+        self.page
+    }
+
+    pub fn standing(&self) -> &Standing {
+        &self.standing
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// How many frames it has drawn.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Goes to another address.
+    pub fn navigate(&mut self, url: String) {
+        if let Some(page) = self.page {
+            self.web.send(ToHelper::Navigate {
+                page,
+                url: url.clone(),
+            });
+        }
+        self.url = url;
+    }
+
+    fn heard(&mut self, heard: Heard, cx: &mut Context<Self>) {
+        match heard {
+            Heard::Install(state) => {
+                if matches!(self.standing, Standing::Installing(_)) {
+                    self.standing = match state {
+                        State::Ready { .. } => Standing::Opening,
+                        other => Standing::Installing(other),
+                    };
+                    cx.notify();
+                }
+            }
+            Heard::Page(PageEvent::Frame {
+                width,
+                height,
+                pixels,
+            }) => {
+                let pixels = Arc::try_unwrap(pixels).unwrap_or_else(|shared| (*shared).clone());
+                // BGRA, as GPUI's atlas holds images: no swizzle.
+                if let Some(buffer) = image::RgbaImage::from_raw(width, height, pixels) {
+                    let image = Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(
+                        buffer
+                    )]));
+                    if let Some(old) = self.frame.replace(image) {
+                        self.stale.push(old);
+                    }
+                    self.frames += 1;
+                    self.standing = Standing::Open;
+                    cx.notify();
+                }
+            }
+            Heard::Page(PageEvent::Said(said)) => {
+                match said {
+                    FromHelper::Address { url, loading, .. } => {
+                        self.url = url;
+                        self.loading = loading;
+                    }
+                    FromHelper::Title { title, .. } => self.title = title,
+                    FromHelper::Closed { .. } => {
+                        self.page = None;
+                        self.standing = Standing::Gone;
+                    }
+                    _ => return,
+                }
+                cx.notify();
+            }
+            Heard::Page(PageEvent::Gone) => {
+                self.page = None;
+                self.standing = Standing::Gone;
+                cx.notify();
+            }
+        }
+    }
+
+    /// Laid out at `bounds`: opens the page at that size the first time, and tells it a new size after.
+    fn laid_out(&mut self, bounds: Bounds<Pixels>, scale: f32) {
+        let width = f32::from(bounds.size.width).round().max(1.0) as u32;
+        let height = f32::from(bounds.size.height).round().max(1.0) as u32;
+        let before = self.bounds.replace((bounds, scale));
+        match self.page {
+            Some(page) => {
+                let changed = before
+                    .map(|(old, old_scale)| old.size != bounds.size || old_scale != scale)
+                    .unwrap_or(true);
+                if changed {
+                    self.web.resize(page, width, height, scale);
+                }
+            }
+            None if self.standing == Standing::Opening && self.web.has_cef() => {
+                let tell = self.tell.clone();
+                let opening = Opening {
+                    url: self.url.clone(),
+                    width,
+                    height,
+                    scale,
+                    purpose: Purpose::Beside,
+                    profile: self.profile.clone(),
+                    listening: Vec::new(),
+                    allowed: Vec::new(),
+                };
+                match self.web.open(opening, move |event| {
+                    let _ = tell.send_blocking(Heard::Page(event));
+                }) {
+                    Ok(page) => self.page = Some(page),
+                    Err(_) => self.standing = Standing::Gone,
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Where a point of the window is in the page, in points.
+    fn inside(&self, at: Point<Pixels>) -> (f32, f32) {
+        let origin = self
+            .bounds
+            .map(|(bounds, _)| bounds.origin)
+            .unwrap_or_default();
+        (f32::from(at.x - origin.x), f32::from(at.y - origin.y))
+    }
+
+    fn mouse(
+        &self,
+        kind: MouseKind,
+        at: Point<Pixels>,
+        button: Option<MouseButton>,
+        clicks: usize,
+        modifiers: u32,
+    ) {
+        let Some(page) = self.page else { return };
+        let (x, y) = self.inside(at);
+        let button = button.and_then(|button| match button {
+            MouseButton::Left => Some(Button::Left),
+            MouseButton::Middle => Some(Button::Middle),
+            MouseButton::Right => Some(Button::Right),
+            _ => None,
+        });
+        self.web.send(ToHelper::Mouse {
+            page,
+            kind,
+            x,
+            y,
+            button,
+            clicks: clicks as u32,
+            modifiers,
+        });
+    }
+
+    fn key(&self, kind: KeyKind, event_key: &str, typed: Option<&str>, modifiers: u32) {
+        let Some(page) = self.page else { return };
+        let key_code = keys::windows_code(event_key);
+        let character = typed.and_then(|typed| {
+            let mut chars = typed.chars();
+            let first = chars.next()?;
+            chars.next().is_none().then_some(first)
+        });
+        self.web.send(ToHelper::Key {
+            page,
+            kind,
+            key_code,
+            native: 0,
+            character,
+            modifiers,
+        });
+        if kind == KeyKind::Down
+            && let Some(character) = character.or_else(|| keys::typed_by(event_key))
+        {
+            self.web.send(ToHelper::Key {
+                page,
+                kind: KeyKind::Char,
+                key_code,
+                native: 0,
+                character: Some(character),
+                modifiers,
+            });
+        }
+    }
+}
+
+impl Focusable for PageView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Drop for PageView {
+    fn drop(&mut self) {
+        if let Some(page) = self.page {
+            self.web.close(page);
+        }
+    }
+}
+
+impl Render for PageView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::light();
+        // The frames drawn before the newest leave the atlas now that it is drawn in their place.
+        for old in self.stale.drain(..) {
+            cx.drop_image(old, Some(window));
+        }
+        let entity = cx.entity().downgrade();
+        let frame = self.frame.clone();
+        let progress = match &self.standing {
+            Standing::Installing(state) => state.fraction(),
+            _ => None,
+        };
+        let bar_label = if self.title.is_empty() {
+            self.url.clone()
+        } else {
+            format!("{} — {}", self.title, self.url)
+        };
+        let surface = canvas(
+            move |bounds, window, cx| {
+                let scale = window.scale_factor();
+                if let Some(entity) = entity.upgrade() {
+                    entity.update(cx, |this, _| this.laid_out(bounds, scale));
+                }
+            },
+            move |bounds, (), window, _| {
+                if let Some(frame) = frame {
+                    let _ = window.paint_image(bounds, bounds, Corners::default(), frame, 0, false);
+                }
+            },
+        )
+        .size_full();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colour(theme.n_1))
+            .child(
+                div()
+                    .id("page-bar")
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .h(px(32.))
+                    .border_b_1()
+                    .border_color(colour(theme.line))
+                    .text_size(px(12.))
+                    .text_color(colour(theme.t_2))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(SharedString::from(bar_label)),
+                    )
+                    .children(progress.map(|fraction| {
+                        div()
+                            .w(px(120.))
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(colour(theme.n_3))
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded(px(2.))
+                                    .w(px(120. * fraction))
+                                    .bg(colour(theme.t_2)),
+                            )
+                    })),
+            )
+            .child(
+                div()
+                    .id("page")
+                    .flex_1()
+                    .overflow_hidden()
+                    .bg(gpui_kit::white())
+                    .track_focus(&self.focus)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            if let Some(page) = this.page {
+                                this.web.send(ToHelper::Focus {
+                                    page,
+                                    focused: true,
+                                });
+                            }
+                            this.mouse(
+                                MouseKind::Down,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            this.mouse(
+                                MouseKind::Down,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseUpEvent, _, _| {
+                            this.mouse(
+                                MouseKind::Up,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseUpEvent, _, _| {
+                            this.mouse(
+                                MouseKind::Up,
+                                event.position,
+                                Some(event.button),
+                                event.click_count,
+                                keys::flags(&event.modifiers),
+                            );
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                        this.mouse(
+                            MouseKind::Move,
+                            event.position,
+                            None,
+                            0,
+                            keys::flags(&event.modifiers),
+                        );
+                    }))
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, _| {
+                        let Some(page) = this.page else { return };
+                        let (dx, dy) = match event.delta {
+                            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+                            // A line is about 40 points, as Chromium scrolls one.
+                            ScrollDelta::Lines(delta) => (delta.x * 40.0, delta.y * 40.0),
+                        };
+                        let (x, y) = this.inside(event.position);
+                        this.web.send(ToHelper::Wheel {
+                            page,
+                            x,
+                            y,
+                            dx,
+                            dy,
+                            modifiers: keys::flags(&event.modifiers),
+                        });
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        let stroke = &event.keystroke;
+                        this.key(
+                            KeyKind::Down,
+                            &stroke.key,
+                            stroke.key_char.as_deref(),
+                            keys::flags(&stroke.modifiers),
+                        );
+                        cx.stop_propagation();
+                    }))
+                    .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                        let stroke = &event.keystroke;
+                        this.key(
+                            KeyKind::Up,
+                            &stroke.key,
+                            None,
+                            keys::flags(&stroke.modifiers),
+                        );
+                    }))
+                    .child(surface),
+            )
+    }
+}

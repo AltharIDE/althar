@@ -39,7 +39,12 @@ impl Default for Lifetime {
 
 impl Lifetime {
     pub fn new() -> Self {
-        Self { running: false, pages: 0, idle_since: None, linger: LINGER }
+        Self {
+            running: false,
+            pages: 0,
+            idle_since: None,
+            linger: LINGER,
+        }
     }
 
     pub fn running(&self) -> bool {
@@ -89,7 +94,9 @@ impl Lifetime {
     /// Looked at now and then: whether it is time to stop.
     pub fn tick(&mut self, now: Instant) -> Act {
         match self.idle_since {
-            Some(since) if self.running && self.pages == 0 && now.duration_since(since) >= self.linger => {
+            Some(since)
+                if self.running && self.pages == 0 && now.duration_since(since) >= self.linger =>
+            {
                 self.running = false;
                 self.idle_since = None;
                 Act::Stop
@@ -107,7 +114,9 @@ impl Lifetime {
 
     /// When to look again, if anything waits on time.
     pub fn next_tick(&self) -> Option<Instant> {
-        self.idle_since.filter(|_| self.running && self.pages == 0).map(|since| since + self.linger)
+        self.idle_since
+            .filter(|_| self.running && self.pages == 0)
+            .map(|since| since + self.linger)
     }
 }
 
@@ -122,10 +131,17 @@ mod tests {
         assert_eq!(life.opened(), Act::Start);
         assert_eq!(life.opened(), Act::Nothing);
         life.closed(start);
-        assert_eq!(life.tick(start + LINGER * 2), Act::Nothing, "a page is still open");
+        assert_eq!(
+            life.tick(start + LINGER * 2),
+            Act::Nothing,
+            "a page is still open"
+        );
         life.closed(start);
         assert_eq!(life.next_tick(), Some(start + LINGER));
-        assert_eq!(life.tick(start + LINGER - Duration::from_millis(1)), Act::Nothing);
+        assert_eq!(
+            life.tick(start + LINGER - Duration::from_millis(1)),
+            Act::Nothing
+        );
         assert_eq!(life.tick(start + LINGER), Act::Stop);
         assert!(!life.running());
         assert_eq!(life.tick(start + LINGER * 3), Act::Nothing, "stops once");

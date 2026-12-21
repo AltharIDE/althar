@@ -474,6 +474,8 @@ dependencies = [
  "althar-contract",
  "althar-shell",
  "althar-store",
+ "althar-web",
+ "althar-web-view",
  "althar-window",
  "althar-words",
  "async-channel",
@@ -541,6 +543,7 @@ name = "althar-web"
 version = "0.0.0"
 dependencies = [
  "althar-shell",
+ "althar-words",
  "base64 0.22.1",
  "bzip2",
  "memmap2",
@@ -562,6 +565,18 @@ dependencies = [
  "cef",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "althar-web-view"
+version = "0.0.0"
+dependencies = [
+ "althar-tokens",
+ "althar-web",
+ "async-channel",
+ "gpui-kit",
+ "image",
+ "smallvec",
 ]
 
 [[package]]

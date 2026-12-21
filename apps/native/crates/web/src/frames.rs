@@ -73,7 +73,12 @@ impl Frames {
         let mut map = unsafe { MmapMut::map_mut(&file)? };
         map[AT_MAGIC..AT_MAGIC + 4].copy_from_slice(&MAGIC.to_le_bytes());
         map[AT_CAPACITY..AT_CAPACITY + 8].copy_from_slice(&(capacity as u64).to_le_bytes());
-        Ok(Self { map, capacity, path: path.to_owned(), _file: file })
+        Ok(Self {
+            map,
+            capacity,
+            path: path.to_owned(),
+            _file: file,
+        })
     }
 
     /// Opens a mapping the window made (the helper does this).
@@ -81,14 +86,31 @@ impl Frames {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         // SAFETY: as in `create`; the header is checked before anything is read through it.
         let map = unsafe { MmapMut::map_mut(&file)? };
-        if map.len() < HEADER || u32::from_le_bytes(map[0..4].try_into().unwrap_or_default()) != MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not a page's frames"));
+        if map.len() < HEADER
+            || u32::from_le_bytes(map[0..4].try_into().unwrap_or_default()) != MAGIC
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a page's frames",
+            ));
         }
-        let capacity = u64::from_le_bytes(map[AT_CAPACITY..AT_CAPACITY + 8].try_into().unwrap_or_default()) as usize;
+        let capacity = u64::from_le_bytes(
+            map[AT_CAPACITY..AT_CAPACITY + 8]
+                .try_into()
+                .unwrap_or_default(),
+        ) as usize;
         if map.len() < HEADER + capacity * SLOTS as usize {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "frames cut short"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "frames cut short",
+            ));
         }
-        Ok(Self { map, capacity, path: path.to_owned(), _file: file })
+        Ok(Self {
+            map,
+            capacity,
+            path: path.to_owned(),
+            _file: file,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -123,13 +145,21 @@ impl Frames {
 
     fn slot_ptr(&self, slot: u32) -> *mut u8 {
         // SAFETY: the slot lies inside the mapping, as `open` and `create` checked.
-        unsafe { self.map.as_ptr().add(HEADER + slot as usize * self.capacity) as *mut u8 }
+        unsafe {
+            self.map
+                .as_ptr()
+                .add(HEADER + slot as usize * self.capacity) as *mut u8
+        }
     }
 
     /// Paints a frame into `slot` from rows `stride` bytes apart (the helper does this); false where it doesn't fit.
     pub fn paint(&self, slot: u32, width: u32, height: u32, pixels: &[u8], stride: usize) -> bool {
         let row = width as usize * 4;
-        if slot >= SLOTS || !self.fits(width, height) || stride < row || pixels.len() < stride * (height as usize).saturating_sub(1) + row {
+        if slot >= SLOTS
+            || !self.fits(width, height)
+            || stride < row
+            || pixels.len() < stride * (height as usize).saturating_sub(1) + row
+        {
             return false;
         }
         let counter = self.counter(slot);
@@ -139,7 +169,9 @@ impl Frames {
         let to = self.slot_ptr(slot);
         for y in 0..height as usize {
             // SAFETY: `fits` checked the slot holds `height` rows of `row` bytes, and the source was checked above.
-            unsafe { std::ptr::copy_nonoverlapping(pixels.as_ptr().add(y * stride), to.add(y * row), row) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(pixels.as_ptr().add(y * stride), to.add(y * row), row)
+            };
         }
         let (w, h) = self.size(slot);
         w.store(width, Ordering::Relaxed);
