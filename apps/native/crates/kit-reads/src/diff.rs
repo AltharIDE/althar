@@ -89,6 +89,10 @@ impl DiffLine {
     }
 
     /// Its number in the new file, where it has one.
+    #[allow(
+        clippy::new_ret_no_self,
+        reason = "the line's number in the new file, as the web's `new`"
+    )]
     pub fn new(&self) -> Option<u32> {
         match self {
             DiffLine::Context { new, .. } | DiffLine::Added { new, .. } => Some(*new),
