@@ -529,7 +529,9 @@ impl RenderOnce for Light {
                         )
                 }))
                 // Grain only where the light is.
-                .child(div().absolute().inset_0().child(Grain { strength })),
+                .child(div().absolute().inset_0().child(Grain { strength }))
+                // `.light`, which the web's motion capture samples swaying.
+                .part("light"),
         )
     }
 }
