@@ -1,0 +1,2129 @@
+//! `board/NextLine`: the line up next, the tasks waiting for a free agent, in the order they start, which the person
+//! puts in the order they want. Any part of a row takes hold of it: pressed and moved, the row lifts and follows the
+//! pointer, the others slide aside to show where it would land, and the lane scrolls when the pointer is held at its
+//! edge. Let go, and it settles into its place and the line keeps that order; a press that doesn't move is a click,
+//! and still opens the task. Pointing at a row shows its grip in the lane's margin: a click on it, or Enter on it,
+//! opens the same moves as a menu, the way without dragging, and ⌥⇧↑ and ⌥⇧↓ on a row move it a place. Escape while
+//! dragging puts the row back. Moved by its menu or by key, or put back where a move failed, a row slides to its place
+//! ([`list_motion`], the board's where it is in one); dragged, it is the drag's.
+//!
+//! The line is one order however its rows differ: a row of one group (what continues, the line, plans waiting to
+//! start) goes anywhere in it that [`NextLine::place`] lets it stand, and a group's heading heads the first of its rows
+//! wherever they stand. A row's menu may offer more than moves, after them ([`NextLine::more`]).
+//!
+//! **How it is dragged.** The web binds pointer events to each row and captures the pointer. A GPUI window hears every
+//! mouse move and release wherever the pointer is (`Window::on_mouse_event`), so the line, as it paints, listens to the
+//! window: the press (in the capture phase, so no button in the row can keep it from the line, and the click a
+//! button in the row makes still reaches it where the press doesn't move), the moves, and the release, which where
+//! it ends a drag is kept from the row under it, so the click that ends a drag reaches nothing. What a drag is, its
+//! arithmetic and its keys, is [`Reorder`] (`useReorder`), down a column here; this module wires it to the window and
+//! gives each row its shift as the web's `transform: translateY(…)`, which the module's own `transition` slides. The
+//! lane scrolls through the [`ScrollHandle`] it is given ([`NextLine::scroller`]), a frame at a time while the
+//! pointer is held at its edge. The press on a row's grip is not a press on its menu: the menu opens by the click,
+//! which a drag from the grip doesn't make.
+//!
+//! What the engine doesn't draw: `z-index`, so the row lifted is drawn under the rows that follow it where it passes
+//! them (it has its paper, not its stack).
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
+
+use althar_kit::{
+    aria::{Aria, AriaExt as _},
+    css::{Module, el},
+    forced::{self, Kind},
+    foundations::IconName,
+    motion::{
+        list_motion::{Options as MotionOptions, list_motion},
+        reduced_motion,
+        reorder::{Axis, Landing, Moved, Release, Reorder},
+    },
+    observe::Observe as _,
+    primitives::{
+        Align, MenuItem, MenuSeparator, Opener, Opening, Placement, Pressable, after_frame,
+        {ClickHandler, Menu},
+    },
+    slot::Slotted,
+};
+use althar_words::words;
+use gpui_kit::{
+    AnyElement, App, Bounds, DispatchPhase, ElementId, Entity, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
+};
+use serde::Deserialize;
+
+use crate::BOARD;
+
+static STYLES: Module = Module::new("board/NextLine/NextLine.module.css");
+
+/// How long a row takes to settle into its place once let go: the others' slide (`--base`).
+pub const LAND: Duration = Duration::from_millis(180);
+
+/// How long an acknowledged move shows before the line given rules again, should the runtime never say otherwise. A
+/// backstop, not the way a move ends: the line shows the order put until the runtime's list says it, however long
+/// that takes.
+pub const SETTLE: Duration = Duration::from_millis(15000);
+
+/// How far the grip stands out of the row, into the lane's margin (`NextLine.module.css`' `.grip`).
+const GRIP_MARGIN: f32 = 19.;
+
+/// A row of the line.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextLineRow {
+    pub id: SharedString,
+    /// What the row's grip names.
+    pub title: SharedString,
+    /// Which of the line's groups it is in: a heading of the group's goes over the first of them after another
+    /// group's.
+    #[serde(default)]
+    pub group: Option<SharedString>,
+}
+
+/// A group whose first rows stand apart from the rest of it by their place rather than by which rows they are: the
+/// first `first` of `group`, as the line shows them, stay in it, and those after go in `rest`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextLineSplit {
+    pub group: SharedString,
+    pub first: usize,
+    pub rest: SharedString,
+}
+
+/// What a story's JSON gives a line beside its slots and handlers.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextLineProps {
+    pub rows: Vec<NextLineRow>,
+    #[serde(default)]
+    pub split: Option<NextLineSplit>,
+}
+
+/// A move's promise, as the web's `onMove` returns one: the line shows the order put at once, and goes back where it is
+/// [refused](MoveAnswer::refuse).
+#[derive(Clone, Default)]
+pub struct MoveAnswer(Rc<RefCell<Said>>);
+
+type Then = Box<dyn FnOnce(bool, &mut App)>;
+
+#[derive(Default)]
+struct Said {
+    said: Option<bool>,
+    then: Option<Then>,
+}
+
+impl MoveAnswer {
+    pub fn new() -> MoveAnswer {
+        MoveAnswer::default()
+    }
+
+    /// The runtime took the move.
+    pub fn acknowledge(&self, cx: &mut App) {
+        self.say(true, cx);
+    }
+
+    /// The runtime refused it: the line goes back.
+    pub fn refuse(&self, cx: &mut App) {
+        self.say(false, cx);
+    }
+
+    fn say(&self, ok: bool, cx: &mut App) {
+        let then = {
+            let mut said = self.0.borrow_mut();
+            said.said.get_or_insert(ok);
+            said.then.take()
+        };
+        if let Some(then) = then {
+            then(ok, cx);
+        }
+    }
+
+    fn then(&self, then: impl FnOnce(bool, &mut App) + 'static, cx: &mut App) {
+        let said = self.0.borrow().said;
+        match said {
+            Some(ok) => then(ok, cx),
+            None => self.0.borrow_mut().then = Some(Box::new(then)),
+        }
+    }
+}
+
+/// The person moved a row to a place, from 0, the rest keeping their order.
+pub type NextLineMove = Rc<dyn Fn(&str, usize, &mut App) -> Option<MoveAnswer>>;
+/// A row at its place in line, from 1.
+pub type NextLineRender = Rc<dyn Fn(&str, usize, &mut Window, &mut App) -> AnyElement>;
+/// Where a row put at `to` among `others` goes: another place where it can't stand there, or none where it doesn't
+/// move at all.
+pub type NextLinePlace = Rc<dyn Fn(&str, usize, &[SharedString]) -> Option<usize>>;
+/// NextLineMore of what a row's menu offers, after its moves.
+pub type NextLineMore = Rc<dyn Fn(&str) -> Vec<MenuItem>>;
+/// A group's heading.
+pub type NextLineHead = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// An order the person gave, shown at once, before the line given says it: what the line was when they gave it, or once
+/// the move was acknowledged, the line then. The next line given after the acknowledgement is the runtime's word,
+/// whatever joined or left meanwhile, so the order put goes then, or after a long while where the line given never
+/// changes.
+struct Put {
+    order: Vec<SharedString>,
+    from: Vec<SharedString>,
+    settled: bool,
+    /// Which move this is, for what waits on it.
+    key: u64,
+}
+
+/// The focus of each row's grip.
+type Grips = Rc<RefCell<HashMap<SharedString, gpui_kit::FocusHandle>>>;
+
+/// Where each row stands, as the last frame drew it.
+#[derive(Default)]
+struct Layout {
+    items: Vec<(SharedString, Bounds<Pixels>)>,
+    list: Bounds<Pixels>,
+}
+
+struct State {
+    put: Option<Put>,
+    menu: Option<SharedString>,
+    reorder: Reorder,
+    moves: u64,
+    /// A row moved by key, whose grip is given the focus again once it is put where it goes.
+    refocus: Option<SharedString>,
+    /// The line as last drawn, so a row joining or leaving under a drag drops it.
+    measured: String,
+    /// The line last drawn, for what an acknowledgement waits to see change.
+    drawn: Vec<SharedString>,
+    layout: Rc<RefCell<Layout>>,
+    /// Each row's grip's focus, as its menu has made it (the focus handle is keyed where the menu is drawn).
+    grips: Grips,
+    /// Listening for Escape, while a row is dragged.
+    escape: Option<gpui_kit::Subscription>,
+    /// Waiting out the backstop of a move.
+    settling: Option<Task<()>>,
+    /// Waiting for a dragged row to settle into its place.
+    landing: Option<Task<()>>,
+}
+
+fn same(a: &[SharedString], b: &[SharedString]) -> bool {
+    a == b
+}
+
+/// The line with `id` moved to `to`, from 0.
+fn moved(order: &[SharedString], id: &SharedString, to: usize) -> Vec<SharedString> {
+    let mut others: Vec<SharedString> = order.iter().filter(|one| *one != id).cloned().collect();
+    let at = to.min(others.len());
+    others.insert(at, id.clone());
+    others
+}
+
+/// What a render's handlers share: the line as drawn, and how a move is made.
+struct Ctx {
+    state: Entity<State>,
+    ids: Vec<SharedString>,
+    shown: Vec<SharedString>,
+    place: Option<NextLinePlace>,
+    on_move: Option<NextLineMove>,
+}
+
+impl Ctx {
+    /// The line with a row put at `to`, where it can stand; none where that moves nothing.
+    fn putting(&self, id: &SharedString, to: usize) -> Option<Vec<SharedString>> {
+        let at = match &self.place {
+            None => Some(to),
+            Some(place) => {
+                let others: Vec<SharedString> = self
+                    .shown
+                    .iter()
+                    .filter(|one| *one != id)
+                    .cloned()
+                    .collect();
+                place(id, to, &others)
+            }
+        };
+        let next = match at {
+            None => self.shown.clone(),
+            Some(at) => moved(&self.shown, id, at),
+        };
+        (!same(&next, &self.shown)).then_some(next)
+    }
+
+    fn move_row(self: &Rc<Self>, id: &SharedString, to: usize, cx: &mut App) {
+        let Some(next) = self.putting(id, to) else {
+            return;
+        };
+        let at = next.iter().position(|one| one == id).unwrap_or(0);
+        let going = self.on_move.as_ref().and_then(|on| on(id, at, cx));
+        let key = self.state.update(cx, |state, _| {
+            state.moves += 1;
+            state.put = Some(Put {
+                order: next,
+                from: self.ids.clone(),
+                settled: going.is_none(),
+                key: state.moves,
+            });
+            state.moves
+        });
+        match going {
+            None => settle_later(&self.state, key, cx),
+            Some(answer) => {
+                let state = self.state.clone();
+                answer.then(
+                    move |ok, cx| {
+                        state.update(cx, |kept, _| match (&mut kept.put, ok) {
+                            (Some(put), true) if put.key == key => {
+                                put.from = kept.drawn.clone();
+                                put.settled = true;
+                            }
+                            (Some(put), false) if put.key == key => kept.put = None,
+                            _ => {}
+                        });
+                        if ok {
+                            settle_later(&state, key, cx)
+                        }
+                        cx.refresh_windows();
+                    },
+                    cx,
+                );
+            }
+        }
+        cx.refresh_windows();
+    }
+
+    /// A row let go, or moved by key: before the row it names, at the end where none.
+    fn land(self: &Rc<Self>, landing: Landing, cx: &mut App) {
+        let others: Vec<&SharedString> = self
+            .shown
+            .iter()
+            .filter(|one| **one != landing.id)
+            .collect();
+        let at = landing
+            .before
+            .as_ref()
+            .and_then(|before| others.iter().position(|one| *one == before))
+            .unwrap_or(others.len());
+        self.move_row(&landing.id, at, cx);
+    }
+
+    /// A dragged row settles into its place, and then the order is given.
+    fn settle_row(self: &Rc<Self>, after: Duration, cx: &mut App) {
+        let this = self.clone();
+        let task = cx.spawn(async move |cx| {
+            cx.background_executor().timer(after).await;
+            cx.update(|cx| {
+                let landing = this.state.update(cx, |state, _| {
+                    state.landing = None;
+                    state.reorder.settled()
+                });
+                if let Some(landing) = landing {
+                    this.land(landing, cx);
+                }
+                cx.refresh_windows();
+            });
+        });
+        self.state.update(cx, |state, _| state.landing = Some(task));
+    }
+
+    /// What a release or a drop did, once the reorder has said it.
+    fn released(self: &Rc<Self>, release: Release, cx: &mut App) -> bool {
+        match release {
+            Release::Nothing | Release::Click => false,
+            Release::Landed(landing) => {
+                if let Some(landing) = landing {
+                    self.land(landing, cx);
+                }
+                true
+            }
+            Release::Settling(after) => {
+                self.settle_row(after, cx);
+                true
+            }
+        }
+    }
+}
+
+/// Where the line given rules again, should the runtime never say the move.
+fn settle_later(state: &Entity<State>, key: u64, cx: &mut App) {
+    let kept = state.clone();
+    let task = cx.spawn(async move |cx| {
+        cx.background_executor().timer(SETTLE).await;
+        cx.update(|cx| {
+            kept.update(cx, |state, _| {
+                if state.put.as_ref().is_some_and(|put| put.key == key) {
+                    state.put = None;
+                }
+            });
+            cx.refresh_windows();
+        });
+    });
+    state.update(cx, |state, _| state.settling = Some(task));
+}
+
+/// The grip in the lane's margin: a button that opens its row's moves as a menu, by the click it makes, which a drag
+/// from it doesn't.
+#[derive(IntoElement)]
+struct Grip {
+    id: ElementId,
+    label: SharedString,
+    on_click: ClickHandler,
+    /// Where it says its focus, by row.
+    grips: Grips,
+    row: SharedString,
+    opening: Option<Opening>,
+}
+
+impl Opener for Grip {
+    fn opening(mut self, opening: Opening) -> (AnyElement, bool) {
+        self.opening = Some(opening);
+        (self.into_any_element(), true)
+    }
+}
+
+impl RenderOnce for Grip {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let opening = self.opening.expect("a grip is made by the menu it opens");
+        let expanded = opening.expanded.unwrap_or(false);
+        let popup = opening.popup;
+        self.grips
+            .borrow_mut()
+            .insert(self.row.clone(), opening.focus.clone());
+        let (root, pointer) = Pressable {
+            on_click: Some(self.on_click),
+            slot: Slotted {
+                popup: opening.popup,
+                expanded: opening.expanded,
+                description: opening.description,
+                focus: Some(opening.focus),
+                ..Slotted::default()
+            },
+            ..Pressable::new(self.id, self.label, forced::take(Kind::new("button")))
+        }
+        .build(window, cx);
+        el(&STYLES, "grip")
+            .tag("button")
+            .attr("type", "button")
+            .attr("data-grip", "")
+            .attr("data-state", if expanded { "open" } else { "closed" })
+            .pointer(pointer)
+            .on(root)
+            .finish(move |host| {
+                host.aria(Aria {
+                    has_popup: popup,
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
+            })
+    }
+}
+
+/// The line up next.
+#[derive(IntoElement)]
+pub struct NextLine {
+    id: ElementId,
+    props: NextLineProps,
+    render: NextLineRender,
+    on_move: Option<NextLineMove>,
+    place: Option<NextLinePlace>,
+    heads: HashMap<SharedString, NextLineHead>,
+    more: Option<NextLineMore>,
+    scroller: Option<ScrollHandle>,
+    #[cfg(test)]
+    sink: Option<Grips>,
+}
+
+impl NextLine {
+    /// The rows in line, in the order they start, each drawn by `render` at its place in line, from 1: while one is
+    /// dragged, its place as it stands, and the new one once it is let go.
+    pub fn new(
+        id: impl Into<ElementId>,
+        props: NextLineProps,
+        render: impl Fn(&str, usize, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> NextLine {
+        NextLine {
+            id: id.into(),
+            props,
+            render: Rc::new(render),
+            on_move: None,
+            place: None,
+            heads: HashMap::new(),
+            more: None,
+            scroller: None,
+            #[cfg(test)]
+            sink: None,
+        }
+    }
+
+    /// The person moved a row to a place, from 0, the rest keeping their order: the line shows it so at once, and goes
+    /// back where the [`MoveAnswer`] it gives is refused. Without it, nothing moves and no grip shows.
+    pub fn on_move(
+        mut self,
+        on_move: impl Fn(&str, usize, &mut App) -> Option<MoveAnswer> + 'static,
+    ) -> NextLine {
+        self.on_move = Some(Rc::new(on_move));
+        self
+    }
+
+    /// Where a row put at `to`, from 0, among the others (the line without it) goes: another place where it can't
+    /// stand there, or none where it doesn't move at all. Without it, where it is put. The line shows it there, and the
+    /// menu offers only moves that move it.
+    pub fn place(
+        mut self,
+        place: impl Fn(&str, usize, &[SharedString]) -> Option<usize> + 'static,
+    ) -> NextLine {
+        self.place = Some(Rc::new(place));
+        self
+    }
+
+    /// A heading by group, over the first of its rows that follows another group's: a quiet divider, such as Planned.
+    pub fn head(
+        mut self,
+        group: impl Into<SharedString>,
+        head: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+    ) -> NextLine {
+        self.heads.insert(group.into(), Rc::new(head));
+        self
+    }
+
+    /// NextLineMore of what a row's menu offers, after its moves; none for nothing more. A row with more has its grip though
+    /// nothing moves.
+    pub fn more(mut self, more: impl Fn(&str) -> Vec<MenuItem> + 'static) -> NextLine {
+        self.more = Some(Rc::new(more));
+        self
+    }
+
+    /// Hands out each row's grip's focus as the line is drawn: what a test focuses to use the keys.
+    #[cfg(test)]
+    fn grips(mut self, sink: Grips) -> NextLine {
+        self.sink = Some(sink);
+        self
+    }
+
+    /// The scroller the line is in, which scrolls when the pointer is held at its edge while a row is dragged.
+    pub fn scroller(mut self, scroller: ScrollHandle) -> NextLine {
+        self.scroller = Some(scroller);
+        self
+    }
+}
+
+impl RenderOnce for NextLine {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let text = &words().kit.board.next_line;
+        let id = self.id;
+        let props = self.props;
+        let state = window.use_keyed_state((id.clone(), "line"), cx, |_, _| State {
+            put: None,
+            menu: None,
+            reorder: Reorder::default().axis(Axis::Y).settle(LAND),
+            moves: 0,
+            refocus: None,
+            measured: String::new(),
+            drawn: Vec::new(),
+            layout: Rc::new(RefCell::new(Layout::default())),
+            grips: Grips::default(),
+            escape: None,
+            settling: None,
+            landing: None,
+        });
+        #[cfg(test)]
+        if let Some(sink) = &self.sink {
+            state.update(cx, |kept, _| kept.grips = sink.clone());
+        }
+        let ids: Vec<SharedString> = props.rows.iter().map(|row| row.id.clone()).collect();
+        let given: HashMap<&SharedString, &NextLineRow> =
+            props.rows.iter().map(|row| (&row.id, row)).collect();
+
+        // What was put, with what joined since at its end and what left gone.
+        let shown_for = |put: &Option<Put>| -> Vec<SharedString> {
+            match put {
+                None => ids.clone(),
+                Some(put) => put
+                    .order
+                    .iter()
+                    .filter(|one| given.contains_key(one))
+                    .cloned()
+                    .chain(ids.iter().filter(|one| !put.order.contains(one)).cloned())
+                    .collect(),
+            }
+        };
+        let mut shown = shown_for(&state.read(cx).put);
+        // The line given says what is shown, or has changed since the move was acknowledged: it rules again.
+        let rules = state
+            .read(cx)
+            .put
+            .as_ref()
+            .is_some_and(|put| same(&shown, &ids) || (put.settled && !same(&ids, &put.from)));
+        if rules {
+            state.update(cx, |state, _| state.put = None);
+            shown = ids.clone();
+        }
+        // Each row with the group it stands in as shown: a split group's first rows keep it, the rest are its rest.
+        let mut group_of: HashMap<SharedString, Option<SharedString>> = HashMap::new();
+        let mut seen = 0;
+        for one in &shown {
+            let Some(row) = given.get(one) else { continue };
+            let group = match (&props.split, &row.group) {
+                (Some(split), Some(group)) if *group == split.group => {
+                    seen += 1;
+                    match seen <= split.first {
+                        true => Some(group.clone()),
+                        false => Some(split.rest.clone()),
+                    }
+                }
+                _ => row.group.clone(),
+            };
+            group_of.insert(one.clone(), group);
+        }
+        let movable = self.on_move.is_some() && props.rows.len() > 1;
+
+        // Rows measured at the press are no longer the rows there are, where one joined or left under the pointer.
+        let line = shown.join("\n");
+        let refocus = state.update(cx, |kept, _| {
+            kept.reorder
+                .set_ids(shown.clone(), if movable { shown.len() } else { 0 });
+            if kept.measured != line {
+                kept.reorder.cancel();
+                kept.landing = None;
+                kept.measured = line.clone();
+            }
+            kept.drawn = ids.clone();
+            kept.refocus.take()
+        });
+        let ctx = Rc::new(Ctx {
+            state: state.clone(),
+            ids: ids.clone(),
+            shown: shown.clone(),
+            place: self.place.clone(),
+            on_move: self.on_move.clone(),
+        });
+        // A row moved by key has been taken out of the document and put back where it goes: its grip is given the
+        // focus again.
+        if let Some(row) = refocus {
+            let grip = state.read(cx).grips.borrow().get(&row).cloned();
+            if let Some(grip) = grip {
+                after_frame(window, cx, move |window, cx| grip.focus(window, cx));
+            }
+        }
+
+        let dragging = state.read(cx).reorder.dragging().cloned();
+        if dragging.is_none() && state.read(cx).escape.is_some() {
+            state.update(cx, |kept, _| kept.escape = None);
+        }
+        let lists = list_motion(
+            (id.clone(), "motion"),
+            vec![(SharedString::from("line"), shown.clone())],
+            MotionOptions {
+                still: dragging.is_some(),
+                ..MotionOptions::default()
+            },
+            window,
+            cx,
+        );
+        let layout = state.read(cx).layout.clone();
+        let grips = state.read(cx).grips.clone();
+        let open_menu = state.read(cx).menu.clone();
+
+        let mut rows = Vec::new();
+        for (index, row_id) in shown.iter().enumerate() {
+            let Some(row) = given.get(row_id) else {
+                continue;
+            };
+            let group = group_of.get(row_id).cloned().flatten();
+            let lifted = dragging.as_ref().is_some_and(|drag| drag.id == *row_id);
+            let extra = self
+                .more
+                .as_ref()
+                .map(|more| more(row_id))
+                .unwrap_or_default();
+            let before = index
+                .checked_sub(1)
+                .and_then(|at| shown.get(at))
+                .and_then(|one| group_of.get(one));
+            let head = match (&group, before) {
+                (Some(group), Some(before)) if before.as_ref() != Some(group) => {
+                    self.heads.get(group).map(|head| head(window, cx))
+                }
+                _ => None,
+            };
+            let shift = match &dragging {
+                None => 0.,
+                Some(drag) if drag.id == *row_id => drag.offset,
+                Some(drag) => drag.shifts.get(row_id).copied().unwrap_or(0.),
+            };
+            let settling = lifted && dragging.as_ref().is_some_and(|drag| drag.settling);
+            let host = div()
+                .id((id.clone(), SharedString::from(format!("row-{row_id}"))))
+                .role(Role::ListItem)
+                // Ahead of the grip's own: ⌥⇧↓ must not open its menu.
+                .capture_key_down({
+                    let (ctx, row_id) = (ctx.clone(), row_id.clone());
+                    let state = state.clone();
+                    move |event: &KeyDownEvent, window, cx| {
+                        let key = &event.keystroke;
+                        // Not the menu's, which is the row's too in the tree.
+                        let menu = state.read(cx).menu.as_ref() == Some(&row_id);
+                        if menu {
+                            return;
+                        }
+                        let others = key.modifiers.control || key.modifiers.platform;
+                        let landing = state.read(cx).reorder.key(
+                            &row_id,
+                            &key.key,
+                            key.modifiers.alt,
+                            key.modifiers.shift,
+                            others,
+                        );
+                        let Some(landing) = landing else { return };
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        state.update(cx, |kept, _| kept.refocus = Some(row_id.clone()));
+                        ctx.land(landing, cx);
+                    }
+                });
+            let place = index + 1;
+            let body = {
+                let mut body = el(&STYLES, "body");
+                if movable || !extra.is_empty() {
+                    let label = SharedString::from(text.grip(&row.title));
+                    let mid = menu_id(&id, row_id);
+                    let grip = Grip {
+                        id: (mid.clone(), "grip").into(),
+                        label,
+                        on_click: Rc::new({
+                            let (state, row_id) = (state.clone(), row_id.clone());
+                            move |_, window: &mut Window, cx: &mut App| {
+                                state.update(cx, |kept, _| kept.menu = Some(row_id.clone()));
+                                window.refresh();
+                            }
+                        }),
+                        grips: grips.clone(),
+                        row: row_id.clone(),
+                        opening: None,
+                    };
+                    let mut menu = Menu::new(mid, grip, text.menu)
+                        .placement(Placement::Below)
+                        .align(Align::Start)
+                        .open(open_menu.as_ref() == Some(row_id))
+                        .on_open_change({
+                            let (state, row_id) = (state.clone(), row_id.clone());
+                            move |open, window, cx| {
+                                // Opened by its click, which a drag from it doesn't make, rather than by the press
+                                // that may start one.
+                                if open && !window.last_input_was_keyboard() {
+                                    return;
+                                }
+                                state.update(cx, |kept, _| {
+                                    kept.menu = open.then(|| row_id.clone());
+                                });
+                                window.refresh();
+                            }
+                        });
+                    if movable {
+                        let go = |to: usize| {
+                            let (ctx, row_id) = (ctx.clone(), row_id.clone());
+                            move |_, _: &mut Window, cx: &mut App| ctx.move_row(&row_id, to, cx)
+                        };
+                        let last = shown.len().saturating_sub(1);
+                        menu = menu
+                            .child(
+                                MenuItem::new(text.front)
+                                    .icon(IconName::Up)
+                                    .disabled(ctx.putting(row_id, 0).is_none())
+                                    .on_select(go(0)),
+                            )
+                            .child(
+                                MenuItem::new(text.up)
+                                    .disabled(
+                                        index == 0
+                                            || ctx
+                                                .putting(row_id, index.saturating_sub(1))
+                                                .is_none(),
+                                    )
+                                    .on_select(go(index.saturating_sub(1))),
+                            )
+                            .child(
+                                MenuItem::new(text.down)
+                                    .disabled(ctx.putting(row_id, index + 1).is_none())
+                                    .on_select(go(index + 1)),
+                            )
+                            .child(
+                                MenuItem::new(text.back)
+                                    .icon(IconName::Down)
+                                    .disabled(ctx.putting(row_id, last).is_none())
+                                    .on_select(go(last)),
+                            );
+                    }
+                    if movable && !extra.is_empty() {
+                        menu = menu.child(MenuSeparator::new());
+                    }
+                    for item in extra {
+                        menu = menu.child(item);
+                    }
+                    body = body.element(menu);
+                }
+                body.element((self.render)(row_id, place, window, cx))
+            };
+            let mut item = el(&STYLES, "item")
+                .when(head.is_some(), |item| item.class(&STYLES, "headed"))
+                .when(lifted, |item| item.class(&STYLES, "lifted"))
+                .when(settling, |item| item.class(&STYLES, "settling"))
+                .tag("li")
+                .attr("data-row", row_id.clone())
+                .attr("data-move", row_id.clone())
+                .on(host)
+                .element({
+                    let (layout, row_id) = (layout.clone(), row_id.clone());
+                    canvas(
+                        move |bounds, _, _| layout.borrow_mut().items.push((row_id, bounds)),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0()
+                })
+                .when_some(head, |item, head| {
+                    item.child(el(&STYLES, "head").element(head))
+                })
+                .child(body);
+            if shift != 0. {
+                item = item.style("transform", format!("translateY({shift}px)"));
+            }
+            let lists = lists.clone();
+            let key = row_id.clone();
+            rows.push(item.finish(move |host| {
+                // Moved as a whole, which its own box, the row's, is not a part of.
+                lists
+                    .item(key, div().child(host.observe()))
+                    .into_any_element()
+            }));
+        }
+
+        let sorting = dragging.is_some();
+        let hearing = {
+            let (ctx, state, scroller) = (ctx.clone(), state.clone(), self.scroller.clone());
+            move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                hear(&ctx, &state, scroller.as_ref(), bounds, window, cx)
+            }
+        };
+        let gather = layout.clone();
+        let list = el(&BOARD, "list")
+            .class(&STYLES, "list")
+            .when(sorting, |list| list.class(&STYLES, "sorting"))
+            .tag("ol")
+            .on(div().id(id.clone()).role(Role::List))
+            .observed()
+            .element(
+                canvas(
+                    move |bounds, _, _| {
+                        let mut layout = gather.borrow_mut();
+                        layout.items.clear();
+                        layout.list = bounds;
+                    },
+                    move |bounds, (), window, cx| hearing(bounds, window, cx),
+                )
+                .absolute()
+                .inset_0(),
+            )
+            .children(rows);
+        lists.root(list)
+    }
+}
+
+fn menu_id(id: &ElementId, row: &SharedString) -> ElementId {
+    (id.clone(), SharedString::from(format!("menu-{row}"))).into()
+}
+
+/// Listens to the window while the line paints: the press that may start a drag, the moves that follow, the release
+/// that ends it, Escape that puts the row back, and a frame at a time the lane scrolling at its edge.
+fn hear(
+    ctx: &Rc<Ctx>,
+    state: &Entity<State>,
+    scroller: Option<&ScrollHandle>,
+    list: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let scrolled = |scroller: Option<&ScrollHandle>| match scroller {
+        Some(handle) => -f32::from(handle.offset().y),
+        None => 0.,
+    };
+    let room = move |scroller: Option<&ScrollHandle>| match scroller {
+        Some(handle) => handle.bounds(),
+        None => list,
+    };
+    let at = |position: gpui_kit::Point<Pixels>| f32::from(position.y);
+
+    window.on_mouse_event({
+        let (state, scroller) = (state.clone(), scroller.cloned());
+        move |event: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                return;
+            }
+            let kept = state.read(cx);
+            // A menu, or a press outside the line, isn't a press on a row.
+            if kept.menu.is_some() {
+                return;
+            }
+            let layout = kept.layout.clone();
+            let layout = layout.borrow();
+            // A row's grip stands in the lane's margin, which is still the row: a press there takes it.
+            let Some((id, _)) = layout.items.iter().find(|(_, bounds)| {
+                event.position.y >= bounds.top()
+                    && event.position.y < bounds.bottom()
+                    && event.position.x >= bounds.left() - px(GRIP_MARGIN)
+                    && event.position.x < bounds.right()
+            }) else {
+                return;
+            };
+            let items: Vec<Bounds<Pixels>> =
+                layout.items.iter().map(|(_, bounds)| *bounds).collect();
+            let (id, scroll, room) = (
+                id.clone(),
+                scrolled(scroller.as_ref()),
+                room(scroller.as_ref()),
+            );
+            drop(layout);
+            state.update(cx, |kept, _| {
+                kept.reorder
+                    .press(&id, at(event.position), &items, room, scroll)
+            });
+            window.refresh();
+        }
+    });
+    window.on_mouse_event({
+        let (ctx, state, scroller) = (ctx.clone(), state.clone(), scroller.cloned());
+        move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
+                return;
+            }
+            let held = event.pressed_button == Some(MouseButton::Left);
+            let _ = &scroller;
+            let moved = state.update(cx, |kept, _| kept.reorder.moved(at(event.position), held));
+            match moved {
+                Moved::Nothing => {}
+                Moved::Dragging => {
+                    // Escape puts the row back, wherever the focus is: heard for as long as it is dragged.
+                    if state.read(cx).escape.is_none() {
+                        let (ctx, kept) = (ctx.clone(), state.clone());
+                        let sub = cx.intercept_keystrokes(move |event, window, cx| {
+                            if event.keystroke.key != "escape" {
+                                return;
+                            }
+                            if kept.read(cx).reorder.dragging().is_none() {
+                                kept.update(cx, |kept, _| kept.escape = None);
+                                return;
+                            }
+                            cx.stop_propagation();
+                            let reduced = reduced_motion(cx);
+                            let release =
+                                kept.update(cx, |kept, _| kept.reorder.release(false, reduced));
+                            ctx.released(release, cx);
+                            window.refresh();
+                        });
+                        state.update(cx, |kept, _| kept.escape = Some(sub));
+                    }
+                    clear_selection(window);
+                    window.refresh();
+                }
+                Moved::Ended => {
+                    // Its release was missed: it settles back where it was taken from.
+                    let settling = state
+                        .read(cx)
+                        .reorder
+                        .dragging()
+                        .is_some_and(|drag| drag.settling);
+                    if settling {
+                        ctx.settle_row(LAND, cx);
+                    }
+                    window.refresh();
+                }
+            }
+        }
+    });
+    window.on_mouse_event({
+        let (ctx, state) = (ctx.clone(), state.clone());
+        move |event: &MouseUpEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+                return;
+            }
+            let reduced = reduced_motion(cx);
+            let release = state.update(cx, |kept, _| kept.reorder.release(true, reduced));
+            // The click that ends a drag reaches nothing.
+            if ctx.released(release, cx) {
+                cx.stop_propagation();
+            }
+            window.refresh();
+        }
+    });
+    let dragging = state.read(cx).reorder.dragging().is_some();
+    if !dragging {
+        return;
+    }
+    // The lane scrolls while the pointer is held at its edge.
+    let by = state.read(cx).reorder.edge(room(scroller));
+    if let Some(handle) = scroller
+        && by != 0.
+    {
+        let was = handle.offset();
+        let limit = handle.max_offset().y;
+        let to = (was.y - px(by)).clamp(-limit, px(0.));
+        if to != was.y {
+            handle.set_offset(point(was.x, to));
+            let scroll = -f32::from(to);
+            state.update(cx, |kept, _| kept.reorder.scrolled(scroll));
+            window.refresh();
+        }
+    }
+    window.request_animation_frame();
+    let _ = cx;
+}
+
+/// The words under a dragged row are not for selecting.
+fn clear_selection(_: &mut Window) {}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        collections::HashMap,
+        rc::Rc,
+        time::Duration,
+    };
+
+    use althar_kit::{
+        observe::{Node, Observe as _},
+        primitives::MenuItem,
+    };
+    use gpui_kit::{
+        AnyElement, App, InteractiveElement as _, IntoElement as _, Modifiers, MouseButton,
+        ParentElement as _, Point, Role, ScrollHandle, SharedString,
+        StatefulInteractiveElement as _, Styled as _, VisualTestContext, Window, div, point, px,
+    };
+
+    use super::{LAND, MoveAnswer, NextLine, NextLineProps, NextLineRow, NextLineSplit, SETTLE};
+    use crate::harness::{after, app, click, frame, keys, open};
+
+    const PLAIN: Modifiers = Modifiers {
+        control: false,
+        alt: false,
+        shift: false,
+        platform: false,
+        function: false,
+    };
+
+    /// What a test draws the line from, and what it hears of it.
+    #[derive(Clone)]
+    struct Rig {
+        rows: Rc<RefCell<Vec<NextLineRow>>>,
+        /// A row's height, 40 where not said.
+        heights: Rc<RefCell<HashMap<String, f32>>>,
+        moves: Rc<RefCell<Vec<(String, usize)>>>,
+        answers: Rc<RefCell<Vec<MoveAnswer>>>,
+        opened: Rc<RefCell<Vec<String>>>,
+        /// Moves answer with a promise the test gives.
+        promises: bool,
+        /// Without a way to move them.
+        fixed: bool,
+        split: Option<NextLineSplit>,
+        heads: Vec<(&'static str, &'static str)>,
+        more: Option<&'static str>,
+        scroller: Option<ScrollHandle>,
+        shown: Rc<Cell<bool>>,
+        /// Each row's grip's focus, taken as the line is drawn.
+        grips: super::Grips,
+    }
+
+    fn row(id: &str) -> NextLineRow {
+        NextLineRow {
+            id: id.to_string().into(),
+            title: format!("Task {id}").into(),
+            group: None,
+        }
+    }
+
+    impl Rig {
+        fn new(ids: &[&str]) -> Rig {
+            Rig {
+                rows: Rc::new(RefCell::new(ids.iter().map(|id| row(id)).collect())),
+                heights: Rc::default(),
+                moves: Rc::default(),
+                answers: Rc::default(),
+                opened: Rc::default(),
+                promises: false,
+                fixed: false,
+                split: None,
+                heads: Vec::new(),
+                more: None,
+                scroller: None,
+                shown: Rc::new(Cell::new(true)),
+                grips: Rc::default(),
+            }
+        }
+
+        fn promising(mut self) -> Rig {
+            self.promises = true;
+            self
+        }
+
+        fn set(&self, ids: &[&str]) {
+            *self.rows.borrow_mut() = ids.iter().map(|id| row(id)).collect();
+        }
+
+        /// Rows given their groups.
+        fn grouped(&self, rows: &[(&str, &str)]) {
+            *self.rows.borrow_mut() = rows
+                .iter()
+                .map(|(id, group)| NextLineRow {
+                    group: Some(group.to_string().into()),
+                    ..row(id)
+                })
+                .collect();
+        }
+
+        fn height(&self, id: &str, height: f32) {
+            self.heights.borrow_mut().insert(id.to_string(), height);
+        }
+
+        fn drawn(&self) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+            let rig = self.clone();
+            move |_, _| {
+                if !rig.shown.get() {
+                    return div().into_any_element();
+                }
+                let (heights, opened) = (rig.heights.clone(), rig.opened.clone());
+                let mut line = NextLine::new(
+                    "line",
+                    NextLineProps {
+                        rows: rig.rows.borrow().clone(),
+                        split: rig.split.clone(),
+                    },
+                    move |id, place, _, _| {
+                        let height = heights.borrow().get(id).copied().unwrap_or(40.);
+                        let opened = opened.clone();
+                        let name = id.to_string();
+                        div()
+                            .h(px(height))
+                            .w(px(300.))
+                            .flex()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("p-{id}")))
+                                    .role(Role::Paragraph)
+                                    .aria_label(format!("{place}: Task {id}"))
+                                    .w(px(180.))
+                                    .h_full()
+                                    .observe(),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("open-{id}")))
+                                    .role(Role::Button)
+                                    .aria_label(format!("Open {id}"))
+                                    .on_click(move |_, _, _| opened.borrow_mut().push(name.clone()))
+                                    .w(px(100.))
+                                    .h_full()
+                                    .observe(),
+                            )
+                            .into_any_element()
+                    },
+                );
+                line = line.grips(rig.grips.clone());
+                if !rig.fixed {
+                    let (moves, answers, promises) =
+                        (rig.moves.clone(), rig.answers.clone(), rig.promises);
+                    line = line.on_move(move |id, to, _| {
+                        moves.borrow_mut().push((id.to_string(), to));
+                        promises.then(|| {
+                            let answer = MoveAnswer::new();
+                            answers.borrow_mut().push(answer.clone());
+                            answer
+                        })
+                    });
+                }
+                for &(group, words) in &rig.heads {
+                    line = line.head(group, move |_, _| {
+                        div()
+                            .id(SharedString::from(format!("head-{words}")))
+                            .role(Role::Heading)
+                            .aria_label(words)
+                            .h(px(20.))
+                            .observe()
+                            .into_any_element()
+                    });
+                }
+                if let Some(label) = rig.more {
+                    let picked = rig.opened.clone();
+                    line = line.more(move |id| match id == "b" {
+                        true => {
+                            let picked = picked.clone();
+                            vec![MenuItem::new(label).on_select(move |_, _, _| {
+                                picked.borrow_mut().push(format!("{label} b"))
+                            })]
+                        }
+                        false => Vec::new(),
+                    });
+                }
+                if let Some(scroller) = &rig.scroller {
+                    line = line.scroller(scroller.clone());
+                    return div()
+                        .id("lane")
+                        .h(px(200.))
+                        .overflow_y_scroll()
+                        .track_scroll(scroller)
+                        .child(line)
+                        .into_any_element();
+                }
+                line.into_any_element()
+            }
+        }
+    }
+
+    /// The nodes of a role, in the order the tree has them.
+    fn of(role: Role, cx: &mut VisualTestContext) -> Vec<Node> {
+        // What the window drew as it settled (a menu shutting draws it again) is read once, from a frame of its own.
+        frame(cx);
+        raw(role, cx)
+    }
+
+    /// The nodes of a role the last frame drew, with no frame of ours: positions read mid-drag.
+    fn raw(role: Role, cx: &mut VisualTestContext) -> Vec<Node> {
+        crate::harness::nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == role)
+            .collect()
+    }
+
+    fn named(role: Role, name: &str, cx: &mut VisualTestContext) -> Node {
+        of(role, cx)
+            .into_iter()
+            .find(|node| node.node.label() == Some(name))
+            .unwrap_or_else(|| panic!("a {role:?} named {name}"))
+    }
+
+    /// The rows' words, in the order the line draws them.
+    fn shown(cx: &mut VisualTestContext) -> Vec<String> {
+        of(Role::Paragraph, cx)
+            .iter()
+            .filter_map(|node| node.node.label().map(str::to_string))
+            .collect()
+    }
+
+    fn texts(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    /// Where a row's words are drawn, as the line has it now.
+    fn at(id: &str, cx: &mut VisualTestContext) -> Point<gpui_kit::Pixels> {
+        raw(Role::Paragraph, cx)
+            .into_iter()
+            .find(|node| {
+                node.node
+                    .label()
+                    .is_some_and(|label| label.ends_with(&format!("Task {id}")))
+            })
+            .unwrap_or_else(|| panic!("row {id}"))
+            .bounds
+            .center()
+    }
+
+    fn top_of(id: &str, cx: &mut VisualTestContext) -> f32 {
+        f32::from(
+            raw(Role::Paragraph, cx)
+                .into_iter()
+                .find(|node| {
+                    node.node
+                        .label()
+                        .is_some_and(|label| label.ends_with(&format!("Task {id}")))
+                })
+                .unwrap_or_else(|| panic!("row {id}"))
+                .bounds
+                .top(),
+        )
+    }
+
+    fn press(position: Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_down(position, MouseButton::Left, PLAIN);
+        frame(cx);
+    }
+
+    fn drag_to(position: Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(position, MouseButton::Left, PLAIN);
+        frame(cx);
+    }
+
+    fn release(position: Point<gpui_kit::Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_up(position, MouseButton::Left, PLAIN);
+        frame(cx);
+    }
+
+    fn settle(cx: &mut VisualTestContext) {
+        after(LAND + Duration::from_millis(1), cx);
+    }
+
+    /// `to` px below where `point` is.
+    fn below(point: Point<gpui_kit::Pixels>, by: f32) -> Point<gpui_kit::Pixels> {
+        gpui_kit::point(point.x, point.y + px(by))
+    }
+
+    /// Presses a row's own part, or its grip.
+    fn grip_of(id: &str, cx: &mut VisualTestContext) -> Point<gpui_kit::Pixels> {
+        named(Role::Button, &format!("Move Task {id} in the line"), cx)
+            .bounds
+            .center()
+    }
+
+    fn focus_grip(rig: &Rig, id: &str, cx: &mut VisualTestContext) {
+        let handle = rig.grips.borrow()[&SharedString::from(id.to_string())].clone();
+        cx.update(|window, cx| handle.focus(window, cx));
+        frame(cx);
+    }
+
+    fn focused_grip(rig: &Rig, id: &str, cx: &mut VisualTestContext) -> bool {
+        let handle = rig.grips.borrow()[&SharedString::from(id.to_string())].clone();
+        cx.update(|window, _| handle.is_focused(window))
+    }
+
+    /// Moves a row from its grip's menu.
+    fn move_from_menu(rig: &Rig, id: &str, to: &str, cx: &mut VisualTestContext) {
+        focus_grip(rig, id, cx);
+        keys("enter", cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(
+            of(Role::Menu, cx)
+                .iter()
+                .filter_map(|menu| menu.node.label().map(str::to_string))
+                .collect::<Vec<_>>(),
+            texts(&["Move in the line"])
+        );
+        let at = named(Role::MenuItem, to, cx).bounds.center();
+        click(at, cx);
+        after(Duration::from_millis(300), cx);
+    }
+
+    fn say(answer: &MoveAnswer, ok: bool, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| match ok {
+            true => answer.acknowledge(cx),
+            false => answer.refuse(cx),
+        });
+        frame(cx);
+    }
+
+    /// How far each row stands from where the line puts it.
+    fn base(ids: &[&str], cx: &mut VisualTestContext) -> Vec<f32> {
+        ids.iter().map(|id| top_of(id, cx)).collect()
+    }
+
+    /// The rows headed, by their words.
+    fn headed(cx: &mut VisualTestContext) -> Vec<String> {
+        let mut heads = Vec::new();
+        let mut waiting = false;
+        for node in crate::harness::nodes(cx) {
+            match node.node.role() {
+                Role::Heading => waiting = true,
+                Role::Paragraph if waiting => {
+                    heads.push(node.node.label().unwrap_or_default().to_string());
+                    waiting = false;
+                }
+                _ => {}
+            }
+        }
+        heads
+    }
+
+    // ---- NextLine.test.tsx: the line up next, put in the person's order ----
+
+    #[test]
+    fn shows_a_move_at_once_and_the_runtimes_line_once_it_says_it() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        move_from_menu(&rig, "c", "Move to the front of the line", cx);
+        assert_eq!(*rig.moves.borrow(), vec![("c".to_string(), 0)]);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        say(&rig.answers.borrow()[0], true, cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        rig.set(&["c", "a", "b"]);
+        frame(cx);
+        // Then put back the oldest first, as the runtime says.
+        rig.set(&["a", "b", "c"]);
+        frame(cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+    }
+
+    #[test]
+    fn goes_back_where_the_runtime_refuses_the_move() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        move_from_menu(&rig, "c", "Move up", cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task c", "3: Task b"]));
+        say(&rig.answers.borrow()[0], false, cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+    }
+
+    #[test]
+    fn follows_the_runtime_once_it_acknowledged_the_move_though_a_task_joined_before_it_said_the_new_order()
+     {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        move_from_menu(&rig, "c", "Move to the front of the line", cx);
+        // One joins before the runtime says the order put: it goes at the end, the order put kept.
+        rig.set(&["a", "b", "c", "d"]);
+        frame(cx);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task c", "2: Task a", "3: Task b", "4: Task d"])
+        );
+        say(&rig.answers.borrow()[0], true, cx);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task c", "2: Task a", "3: Task b", "4: Task d"])
+        );
+        rig.set(&["c", "a", "b", "d"]);
+        frame(cx);
+        // The runtime's line now rules: the person put it back to the oldest first.
+        rig.set(&["a", "b", "c", "d"]);
+        frame(cx);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task a", "2: Task b", "3: Task c", "4: Task d"])
+        );
+    }
+
+    #[test]
+    fn follows_the_runtime_shortly_after_it_acknowledged_the_move_though_its_line_never_changed() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        move_from_menu(&rig, "c", "Move to the front of the line", cx);
+        rig.set(&["a", "b", "c", "d"]);
+        frame(cx);
+        say(&rig.answers.borrow()[0], true, cx);
+        // The move and a reset to the oldest first came in one fetch: the line given is as it was at the
+        // acknowledgement.
+        rig.set(&["a", "b", "c", "d"]);
+        frame(cx);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task c", "2: Task a", "3: Task b", "4: Task d"])
+        );
+        after(SETTLE, cx);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task a", "2: Task b", "3: Task c", "4: Task d"])
+        );
+    }
+
+    #[test]
+    fn follows_the_runtime_once_it_acknowledged_the_move_though_one_left_before_it_said_the_new_order()
+     {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        move_from_menu(&rig, "c", "Move to the front of the line", cx);
+        // The oldest starts before the runtime says the order put.
+        rig.set(&["b", "c"]);
+        frame(cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task b"]));
+        say(&rig.answers.borrow()[0], true, cx);
+        // The runtime's next word: the person moved b first from its own view.
+        rig.set(&["b", "c", "e"]);
+        frame(cx);
+        assert_eq!(shown(cx), texts(&["1: Task b", "2: Task c", "3: Task e"]));
+    }
+
+    // ---- the line up next, moving as a whole ----
+
+    #[test]
+    fn slides_a_row_moved_by_key_to_its_place_and_back_where_the_move_is_refused() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let (a, b) = (top_of("a", cx), top_of("b", cx));
+        focus_grip(&rig, "a", cx);
+        keys("alt-shift-down", cx);
+        assert_eq!(shown(cx), texts(&["1: Task b", "2: Task a", "3: Task c"]));
+        // Each row is drawn where it stood, and slides to where the line has it.
+        assert!(
+            top_of("a", cx) < b - 1.0 + (b - a),
+            "a starts from its own place"
+        );
+        assert!(
+            (top_of("a", cx) - a).abs() < 1.0,
+            "a is still where it stood"
+        );
+        assert!(
+            (top_of("b", cx) - b).abs() < 1.0,
+            "b is still where it stood"
+        );
+        after(Duration::from_millis(600), cx);
+        assert!((top_of("b", cx) - a).abs() < 1.5, "b is in a's place");
+        assert!((top_of("a", cx) - b).abs() < 1.5, "a is in b's place");
+        say(&rig.answers.borrow()[0], false, cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+        assert!(
+            (top_of("a", cx) - b).abs() < 1.0,
+            "a starts back from where it stood"
+        );
+        after(Duration::from_millis(600), cx);
+        assert!((top_of("a", cx) - a).abs() < 1.5, "a is home");
+    }
+
+    // ---- the line up next, its first rows apart by their place ----
+
+    #[test]
+    fn heads_the_rows_past_the_first_ones_and_the_heading_stays_at_that_place_when_a_row_is_moved_past_it()
+     {
+        let mut rig = Rig::new(&["a", "b", "c"]).promising();
+        rig.grouped(&[("a", "waiting"), ("b", "waiting"), ("c", "waiting")]);
+        rig.split = Some(NextLineSplit {
+            group: "waiting".into(),
+            first: 2,
+            rest: "after".into(),
+        });
+        rig.heads = vec![("after", "After")];
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        assert_eq!(headed(cx), texts(&["3: Task c"]));
+        // The last put first: the row that was second goes past the first two, under the heading.
+        move_from_menu(&rig, "c", "Move to the front of the line", cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        assert_eq!(headed(cx), texts(&["3: Task b"]));
+    }
+
+    // ---- the line up next, across its groups ----
+
+    #[test]
+    fn heads_the_first_of_a_group_after_anothers_and_moves_a_row_across_them() {
+        let mut rig = Rig::new(&["a", "b", "p"]);
+        rig.grouped(&[("a", "waiting"), ("b", "waiting"), ("p", "planned")]);
+        rig.heads = vec![("planned", "Planned")];
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        assert_eq!(headed(cx), texts(&["3: Task p"]));
+        move_from_menu(&rig, "p", "Move to the front of the line", cx);
+        assert_eq!(*rig.moves.borrow(), vec![("p".to_string(), 0)]);
+        assert_eq!(shown(cx), texts(&["1: Task p", "2: Task a", "3: Task b"]));
+        assert_eq!(headed(cx), Vec::<String>::new());
+    }
+
+    #[test]
+    fn offers_more_than_moves_in_a_rows_menu_after_them_and_a_grip_for_it_though_nothing_moves() {
+        let mut rig = Rig::new(&["a", "b", "p"]);
+        rig.grouped(&[("a", "waiting"), ("b", "waiting"), ("p", "planned")]);
+        rig.more = Some("Cancel this turn");
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        move_from_menu(&rig, "b", "Cancel this turn", cx);
+        assert_eq!(*rig.opened.borrow(), texts(&["Cancel this turn b"]));
+
+        let mut alone = Rig::new(&["b"]);
+        alone.fixed = true;
+        alone.more = Some("Cancel this turn");
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, alone.drawn());
+        focus_grip(&alone, "b", cx);
+        keys("enter", cx);
+        after(Duration::from_millis(300), cx);
+        let menu: Vec<String> = of(Role::MenuItem, cx)
+            .iter()
+            .filter_map(|item| item.node.label().map(str::to_string))
+            .collect();
+        assert_eq!(menu, texts(&["Cancel this turn"]));
+    }
+
+    // ---- NextLineDrag.test.tsx: dragging a row up next ----
+
+    /// A press on `id`, `by` px on, and the drag's frames.
+    fn pull(id: &str, by: f32, cx: &mut VisualTestContext) -> Point<gpui_kit::Pixels> {
+        let from = at(id, cx);
+        press(from, cx);
+        drag_to(below(from, by), cx);
+        after(Duration::from_millis(300), cx);
+        below(from, by)
+    }
+
+    #[test]
+    fn lifts_a_row_pressed_by_its_grip_though_the_pointer_leaves_the_row_before_it_has_gone_far_enough()
+     {
+        let rig = Rig::new(&["a", "b", "c", "d"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c", "d"], cx);
+        let grip = grip_of("d", cx);
+        press(grip, cx);
+        // Up and off the row at once, into the lane's margin.
+        drag_to(point(px(-10.), grip.y - px(40.)), cx);
+        // The last row has no gap after it: the others give way by its height alone.
+        let pitch = 40.;
+        after(Duration::from_millis(300), cx);
+        assert!(top_of("d", cx) < tops[3], "the row follows");
+        drag_to(point(px(-10.), px(-200.)), cx);
+        after(Duration::from_millis(300), cx);
+        assert!(
+            (top_of("a", cx) - (tops[0] + pitch)).abs() < 1.0,
+            "a gives way"
+        );
+        release(point(px(-10.), px(-200.)), cx);
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("d".to_string(), 0)]);
+    }
+
+    #[test]
+    fn follows_a_press_no_longer_once_the_line_is_gone() {
+        let rig = Rig::new(&["a", "b", "c", "d"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c", "d"], cx);
+        let grip = grip_of("d", cx);
+        press(grip, cx);
+        rig.shown.set(false);
+        frame(cx);
+        drag_to(point(px(-10.), px(0.)), cx);
+        rig.shown.set(true);
+        frame(cx);
+        release(point(px(-10.), px(0.)), cx);
+        settle(cx);
+        assert!(rig.moves.borrow().is_empty());
+        assert_eq!(base(&["a", "b", "c", "d"], cx), tops);
+    }
+
+    #[test]
+    fn lifts_the_row_with_the_pointer_the_others_giving_way_and_lands_it_where_it_is_let_go() {
+        let rig = Rig::new(&["a", "b", "c", "d"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c", "d"], cx);
+        let pitch = tops[1] - tops[0];
+        let from = at("a", cx);
+        press(from, cx);
+        drag_to(below(from, 90.), cx);
+        after(Duration::from_millis(300), cx);
+        // The row follows the pointer; the document keeps its order, and only the shifts say where each would be.
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task a", "2: Task b", "3: Task c", "4: Task d"])
+        );
+        assert!((top_of("a", cx) - (tops[0] + 90.)).abs() < 0.5);
+        // Past the middles of b and c: they give way by a row.
+        assert!((top_of("b", cx) - (tops[1] - pitch)).abs() < 0.5);
+        assert!((top_of("c", cx) - (tops[2] - pitch)).abs() < 0.5);
+        assert!((top_of("d", cx) - tops[3]).abs() < 0.5);
+        drag_to(below(from, -15.), cx);
+        after(Duration::from_millis(300), cx);
+        assert!((top_of("a", cx) - tops[0]).abs() < 0.5);
+        assert!((top_of("b", cx) - tops[1]).abs() < 0.5);
+        drag_to(below(from, 150.), cx);
+        after(Duration::from_millis(300), cx);
+        assert!((top_of("d", cx) - (tops[3] - pitch)).abs() < 0.5);
+        release(below(from, 150.), cx);
+        // Let go, it settles into the place it lands in, the others where they are, and the line is told after.
+        assert!((top_of("a", cx) - (tops[0] + 3. * pitch)).abs() < 0.5);
+        assert!(rig.moves.borrow().is_empty());
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("a".to_string(), 3)]);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task b", "2: Task c", "3: Task d", "4: Task a"])
+        );
+        assert_eq!(
+            base(&["b", "c", "d", "a"], cx),
+            vec![tops[0], tops[1], tops[2], tops[3]]
+        );
+        // Nothing follows the pointer once it is let go.
+        drag_to(below(from, 10.), cx);
+        assert_eq!(
+            base(&["b", "c", "d", "a"], cx),
+            vec![tops[0], tops[1], tops[2], tops[3]]
+        );
+    }
+
+    #[test]
+    fn gives_way_by_the_height_of_the_row_held_and_settles_by_the_heights_of_those_it_passes() {
+        let rig = Rig::new(&["a", "b", "c", "d"]);
+        rig.height("b", 90.);
+        rig.height("c", 60.);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c", "d"], cx);
+        let from = at("a", cx);
+        press(from, cx);
+        // a's leading edge (40 tall) passes b's middle but not c's.
+        drag_to(below(from, 80.), cx);
+        after(Duration::from_millis(300), cx);
+        assert!((top_of("a", cx) - (tops[0] + 80.)).abs() < 0.5);
+        assert!((top_of("b", cx) - (tops[1] - 41.)).abs() < 0.5);
+        assert!((top_of("c", cx) - tops[2]).abs() < 0.5);
+        drag_to(below(from, 150.), cx);
+        after(Duration::from_millis(300), cx);
+        assert!((top_of("c", cx) - (tops[2] - 41.)).abs() < 0.5);
+        release(below(from, 150.), cx);
+        // Its bottom edge ends where c's does: b and c, 150 pixels and their rules, above it.
+        assert!((top_of("a", cx) - (tops[2] + 60. - 40.)).abs() < 0.5);
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("a".to_string(), 2)]);
+        assert_eq!(
+            shown(cx),
+            texts(&["1: Task b", "2: Task c", "3: Task a", "4: Task d"])
+        );
+        // Back up, the row held goes to the top of the place it takes.
+        let tops = base(&["b", "c", "a", "d"], cx);
+        let from = at("d", cx);
+        press(from, cx);
+        drag_to(below(from, -300.), cx);
+        after(Duration::from_millis(300), cx);
+        assert!((top_of("d", cx) - tops[0]).abs() < 0.5);
+        release(below(from, -300.), cx);
+        assert!((top_of("d", cx) - tops[0]).abs() < 0.5);
+    }
+
+    #[test]
+    fn goes_no_further_than_the_first_place_and_the_last_however_far_the_pointer_goes() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let from = at("b", cx);
+        press(from, cx);
+        drag_to(below(from, -500.), cx);
+        assert!((top_of("b", cx) - tops[0]).abs() < 0.5);
+        drag_to(below(from, 2000.), cx);
+        assert!((top_of("b", cx) - tops[2]).abs() < 0.5);
+        release(below(from, 2000.), cx);
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("b".to_string(), 2)]);
+    }
+
+    #[test]
+    fn lets_go_where_it_was_taken_from_without_moving_anything() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let from = at("b", cx);
+        press(from, cx);
+        drag_to(below(from, 10.), cx);
+        assert!((top_of("b", cx) - (tops[1] + 10.)).abs() < 0.5);
+        release(below(from, 10.), cx);
+        // It settles back into its own place.
+        settle(cx);
+        assert!(rig.moves.borrow().is_empty());
+        assert_eq!(base(&["a", "b", "c"], cx), tops);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+    }
+
+    #[test]
+    fn takes_a_press_that_doesnt_move_as_a_click_which_reaches_the_button_pressed() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let button = named(Role::Button, "Open c", cx).bounds.center();
+        press(button, cx);
+        // A few pixels is still a press.
+        drag_to(below(button, 2.), cx);
+        assert_eq!(base(&["a", "b", "c"], cx), tops);
+        release(below(button, 2.), cx);
+        assert_eq!(*rig.opened.borrow(), texts(&["c"]));
+        assert!(rig.moves.borrow().is_empty());
+    }
+
+    #[test]
+    fn can_be_taken_by_the_button_in_the_row_and_the_click_that_ends_the_drag_reaches_nothing_though_the_next_one_does()
+     {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let button = named(Role::Button, "Open a", cx).bounds.center();
+        press(button, cx);
+        drag_to(below(button, 80.), cx);
+        assert!((top_of("a", cx) - (tops[0] + 80.)).abs() < 0.5);
+        release(below(button, 80.), cx);
+        assert!(rig.opened.borrow().is_empty());
+        settle(cx);
+        let again = named(Role::Button, "Open a", cx).bounds.center();
+        click(again, cx);
+        assert_eq!(*rig.opened.borrow(), texts(&["a"]));
+    }
+
+    #[test]
+    fn opens_the_moves_as_a_menu_where_the_grip_is_clicked_and_not_where_it_is_dragged_from() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        click(grip_of("c", cx), cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(of(Role::Menu, cx).len(), 1);
+        // The last row can go up, not down.
+        assert!(named(Role::MenuItem, "Move down", cx).node.is_disabled());
+        assert!(
+            named(Role::MenuItem, "Move to the back of the line", cx)
+                .node
+                .is_disabled()
+        );
+        assert!(!named(Role::MenuItem, "Move up", cx).node.is_disabled());
+        assert!(rig.moves.borrow().is_empty());
+
+        // Pressed on the grip and dragged, it opens no menu.
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, rig.drawn());
+        let grip = grip_of("c", cx);
+        press(grip, cx);
+        after(Duration::from_millis(300), cx);
+        assert!(
+            of(Role::Menu, cx).is_empty(),
+            "a press on the grip opens nothing"
+        );
+        drag_to(below(grip, -90.), cx);
+        release(below(grip, -90.), cx);
+        settle(cx);
+        after(Duration::from_millis(300), cx);
+        assert!(of(Role::Menu, cx).is_empty());
+        assert_eq!(*rig.moves.borrow(), vec![("c".to_string(), 0)]);
+    }
+
+    #[test]
+    fn puts_the_row_back_on_escape_settling_into_its_own_place_and_the_release_after_it_moves_nothing()
+     {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let to = pull("a", 60., cx);
+        // Another key leaves the drag be.
+        keys("tab", cx);
+        assert!((top_of("a", cx) - (tops[0] + 60.)).abs() < 0.5);
+        keys("escape", cx);
+        after(Duration::from_millis(300), cx);
+        assert_eq!(base(&["a", "b", "c"], cx), tops);
+        release(to, cx);
+        settle(cx);
+        assert!(rig.moves.borrow().is_empty());
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+    }
+
+    #[test]
+    fn takes_a_move_with_no_button_down_as_hover_after_a_missed_release_and_puts_the_row_back() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let to = pull("a", 90., cx);
+        cx.simulate_mouse_move(below(to, 5.), None, PLAIN);
+        frame(cx);
+        settle(cx);
+        assert_eq!(base(&["a", "b", "c"], cx), tops);
+        release(below(to, 5.), cx);
+        assert!(rig.moves.borrow().is_empty());
+    }
+
+    #[test]
+    fn lets_a_new_press_take_over_from_one_whose_release_was_missed() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        press(at("a", cx), cx);
+        let from = at("c", cx);
+        press(from, cx);
+        // The first press is no longer followed.
+        drag_to(below(from, -90.), cx);
+        after(Duration::from_millis(300), cx);
+        assert!(
+            (top_of("a", cx) - (tops[0] + 40.)).abs() < 0.5,
+            "a gives way to c"
+        );
+        release(below(from, -90.), cx);
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("c".to_string(), 0)]);
+    }
+
+    #[test]
+    fn takes_no_new_press_while_the_row_let_go_settles() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let to = pull("a", 90., cx);
+        release(to, cx);
+        let from = at("c", cx);
+        press(from, cx);
+        drag_to(below(from, -90.), cx);
+        after(Duration::from_millis(50), cx);
+        // c gives way to a, and is not itself lifted.
+        assert!((top_of("c", cx) - (tops[2] - 41.)).abs() < 12.0 || top_of("c", cx) < tops[2]);
+        assert!(top_of("c", cx) > tops[0]);
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("a".to_string(), 2)]);
+    }
+
+    #[test]
+    fn doesnt_drag_on_a_press_with_another_button() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let tops = base(&["a", "b", "c"], cx);
+        let from = at("a", cx);
+        cx.simulate_mouse_down(from, MouseButton::Right, PLAIN);
+        frame(cx);
+        cx.simulate_mouse_move(below(from, 90.), MouseButton::Right, PLAIN);
+        frame(cx);
+        cx.simulate_mouse_up(below(from, 90.), MouseButton::Right, PLAIN);
+        frame(cx);
+        settle(cx);
+        assert_eq!(base(&["a", "b", "c"], cx), tops);
+        assert!(rig.moves.borrow().is_empty());
+    }
+
+    #[test]
+    fn lands_at_once_for_someone_who_asked_for_less_motion() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let tops = base(&["a", "b", "c"], cx);
+        let to = pull("a", 90., cx);
+        release(to, cx);
+        assert_eq!(*rig.moves.borrow(), vec![("a".to_string(), 2)]);
+        assert_eq!(shown(cx), texts(&["1: Task b", "2: Task c", "3: Task a"]));
+        assert_eq!(base(&["b", "c", "a"], cx), tops);
+    }
+
+    #[test]
+    fn stops_the_drag_once_a_row_joined_or_left_under_it() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        let to = pull("a", 90., cx);
+        // b starts while a is held.
+        rig.set(&["a", "c"]);
+        frame(cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task c"]));
+        let tops = base(&["a", "c"], cx);
+        assert!((tops[0] - 13.).abs() < 0.5 && (tops[1] - 54.).abs() < 0.5);
+        release(to, cx);
+        settle(cx);
+        assert!(rig.moves.borrow().is_empty());
+    }
+
+    #[test]
+    fn shows_no_grip_with_one_row_in_line_or_without_a_way_to_move_them_and_takes_no_drag() {
+        let rig = Rig::new(&["a"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        assert!(of(Role::Button, cx).iter().all(|button| {
+            !button
+                .node
+                .label()
+                .unwrap_or_default()
+                .ends_with("in the line")
+        }));
+        let mut fixed = Rig::new(&["a", "b"]);
+        fixed.fixed = true;
+        let mut app = crate::harness::app();
+        let cx = open(&mut app, fixed.drawn());
+        assert!(of(Role::Button, cx).iter().all(|button| {
+            !button
+                .node
+                .label()
+                .unwrap_or_default()
+                .ends_with("in the line")
+        }));
+        let tops = base(&["a", "b"], cx);
+        let to = pull("a", 90., cx);
+        assert_eq!(base(&["a", "b"], cx), tops);
+        release(to, cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b"]));
+    }
+
+    // ---- scrolling the lane while a row is dragged ----
+
+    #[test]
+    fn scrolls_while_the_pointer_is_held_at_an_edge_the_row_going_with_it() {
+        let mut rig = Rig::new(&["a", "b", "c", "d", "e", "f", "g", "h"]);
+        let scroller = ScrollHandle::new();
+        rig.scroller = Some(scroller.clone());
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        frame(cx);
+        let lane = scroller.bounds();
+        let from = at("a", cx);
+        press(from, cx);
+        let edge = point(from.x, lane.bottom() - px(8.));
+        drag_to(edge, cx);
+        let held = top_of("a", cx);
+        let first = scroller.offset().y;
+        assert!(
+            first < px(0.),
+            "the lane scrolls while the pointer is held at its edge"
+        );
+        frame(cx);
+        assert_eq!(scroller.offset().y, first - px(10.));
+        // The row is still under the pointer, though the lane has moved.
+        assert!((top_of("a", cx) - held).abs() < 0.5);
+        frame(cx);
+        assert_eq!(scroller.offset().y, first - px(20.));
+        // Away from the edge, it stops.
+        drag_to(below(from, 40.), cx);
+        frame(cx);
+        let stopped = scroller.offset().y;
+        frame(cx);
+        assert_eq!(scroller.offset().y, stopped);
+        // At the top's edge, back the other way, as far as the top.
+        drag_to(point(from.x, lane.top() + px(4.)), cx);
+        for _ in 0..4 {
+            frame(cx);
+        }
+        assert_eq!(scroller.offset().y, px(0.));
+        release(point(from.x, lane.top() + px(4.)), cx);
+        settle(cx);
+        // Let go, it scrolls no more.
+        cx.simulate_mouse_move(edge, None, PLAIN);
+        frame(cx);
+        frame(cx);
+        assert_eq!(scroller.offset().y, px(0.));
+    }
+
+    #[test]
+    fn reaches_the_last_place_by_scrolling_to_it() {
+        let mut rig = Rig::new(&["a", "b", "c", "d", "e", "f", "g", "h"]);
+        let scroller = ScrollHandle::new();
+        rig.scroller = Some(scroller.clone());
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        frame(cx);
+        let lane = scroller.bounds();
+        let from = at("a", cx);
+        press(from, cx);
+        let edge = point(from.x, lane.bottom() - px(8.));
+        drag_to(edge, cx);
+        for _ in 0..40 {
+            frame(cx);
+        }
+        assert_eq!(scroller.offset().y, -scroller.max_offset().y);
+        release(edge, cx);
+        settle(cx);
+        assert_eq!(*rig.moves.borrow(), vec![("a".to_string(), 7)]);
+    }
+
+    // ---- moving a row up next by key ----
+
+    #[test]
+    fn moves_the_focused_row_one_place_either_way_with_alt_shift_arrows_without_opening_its_menu() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        focus_grip(&rig, "b", cx);
+        keys("alt-shift-down", cx);
+        assert_eq!(rig.moves.borrow().last(), Some(&("b".to_string(), 2)));
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task c", "3: Task b"]));
+        keys("alt-shift-up", cx);
+        assert_eq!(rig.moves.borrow().last(), Some(&("b".to_string(), 1)));
+        assert!(of(Role::Menu, cx).is_empty());
+    }
+
+    #[test]
+    fn stops_at_either_end_and_leaves_other_keys_and_other_modifiers_alone() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        focus_grip(&rig, "a", cx);
+        keys("alt-shift-up", cx);
+        focus_grip(&rig, "c", cx);
+        keys("alt-shift-down", cx);
+        focus_grip(&rig, "b", cx);
+        keys("alt-down", cx);
+        keys("shift-down", cx);
+        keys("ctrl-alt-shift-down", cx);
+        keys("alt-shift-left", cx);
+        assert!(rig.moves.borrow().is_empty());
+    }
+
+    #[test]
+    fn gives_the_grip_the_focus_again_once_the_row_is_put_where_it_goes() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        focus_grip(&rig, "c", cx);
+        keys("alt-shift-up", cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task c", "3: Task b"]));
+        frame(cx);
+        assert!(focused_grip(&rig, "c", cx));
+    }
+
+    // ---- a move the line given has yet to say ----
+
+    /// A row pulled from where it stands, `by` px on, and let go.
+    fn drag(id: &str, by: f32, cx: &mut VisualTestContext) {
+        let to = pull(id, by, cx);
+        release(to, cx);
+        settle(cx);
+    }
+
+    #[test]
+    fn keeps_the_order_put_after_a_drop_until_the_runtimes_list_says_it_however_long_that_takes() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        drag("c", -100., cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        say(&rig.answers.borrow()[0], true, cx);
+        // The board's list hasn't caught up: the line stays as it was put.
+        after(SETTLE - Duration::from_millis(1), cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        rig.set(&["c", "a", "b"]);
+        frame(cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        after(SETTLE, cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+    }
+
+    #[test]
+    fn keeps_the_order_put_while_the_runtime_has_yet_to_acknowledge_it_however_long_that_takes() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        drag("c", -100., cx);
+        after(10 * SETTLE, cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+    }
+
+    #[test]
+    fn goes_back_where_the_runtime_refuses_a_move_dropped() {
+        let rig = Rig::new(&["a", "b", "c"]).promising();
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        drag("c", -100., cx);
+        say(&rig.answers.borrow()[0], false, cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+    }
+
+    #[test]
+    fn shows_a_move_with_no_promise_at_once_and_the_line_given_again_after_a_long_while() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        drag("c", -100., cx);
+        assert_eq!(*rig.moves.borrow(), vec![("c".to_string(), 0)]);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        after(SETTLE - Duration::from_millis(1) - LAND, cx);
+        assert_eq!(shown(cx), texts(&["1: Task c", "2: Task a", "3: Task b"]));
+        after(LAND + Duration::from_millis(2), cx);
+        assert_eq!(shown(cx), texts(&["1: Task a", "2: Task b", "3: Task c"]));
+    }
+
+    #[test]
+    fn opens_from_the_keyboard_as_before() {
+        let rig = Rig::new(&["a", "b", "c"]);
+        let mut app = app();
+        let cx = open(&mut app, rig.drawn());
+        focus_grip(&rig, "c", cx);
+        keys("enter", cx);
+        after(Duration::from_millis(300), cx);
+        let at = named(Role::MenuItem, "Move up", cx).bounds.center();
+        click(at, cx);
+        assert_eq!(rig.moves.borrow().last(), Some(&("c".to_string(), 1)));
+    }
+}
