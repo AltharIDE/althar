@@ -13,8 +13,8 @@ use althar_kit::{
     foundations::{Icon, IconName, vocabulary::ToolState},
     observe::Observe as _,
     primitives::{
-        Caret, Disclosure, DisclosureTrigger, Fold, Model, ModelInfo, OpenWith, Pressable,
-        Spinner, SpinnerSize, VisuallyHidden,
+        Caret, Disclosure, DisclosureTrigger, Fold, Model, ModelInfo, OpenWith, Pressable, Spinner,
+        SpinnerSize, VisuallyHidden,
     },
 };
 use althar_words::words;
@@ -122,10 +122,8 @@ impl IntoEl for SubAgents {
         let id = self.id.clone();
         let default_open = self.default_open.clone();
         let kept = window.use_keyed_state((id.clone(), "sub-agents"), cx, move |_, _| default_open);
-        let current: Option<SharedString> = self
-            .open
-            .clone()
-            .unwrap_or_else(|| kept.read(cx).clone());
+        let current: Option<SharedString> =
+            self.open.clone().unwrap_or_else(|| kept.read(cx).clone());
         let (controlled, on) = (self.open.is_some(), self.on_open_change);
         let mut subs = el(&STYLES, "subs")
             .tag("ul")
@@ -146,13 +144,17 @@ impl IntoEl for SubAgents {
             let row_id: ElementId = (item.clone(), "row").into();
             let name: SharedString = {
                 let by = model.as_ref().map(|model| model.short.to_string());
-                [Some(format!("{label} , {}", state_word(state))), by, Some(meta.to_string())]
-                    .into_iter()
-                    .flatten()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .into()
+                [
+                    Some(format!("{label} , {}", state_word(state))),
+                    by,
+                    Some(meta.to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+                .into()
             };
             // Opened, its content is a region named by its row, as Radix's `aria-labelledby` makes it.
             let body = holding(el(&STYLES, "body"), calls).when(opened, |body| {
@@ -188,15 +190,9 @@ impl IntoEl for SubAgents {
                                     .on(root)
                                     .finish(|row| row.observe().into_any_element())
                                     .child(glyph(&glyph_id, state))
-                                    .child(
-                                        el(&STYLES, "label")
-                                            .tag("span")
-                                            .text(label)
-                                            .element(VisuallyHidden::new(format!(
-                                                ", {}",
-                                                state_word(state)
-                                            ))),
-                                    );
+                                    .child(el(&STYLES, "label").tag("span").text(label).element(
+                                        VisuallyHidden::new(format!(", {}", state_word(state))),
+                                    ));
                                 if let Some(model) = model {
                                     row = row.child(
                                         El::new().style("display", "inline-flex").styling(

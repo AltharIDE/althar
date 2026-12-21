@@ -4,7 +4,7 @@
 use althar_kit::{css::El, primitives::ModelInfo};
 use althar_kit_thread::{
     part::IntoEl as _,
-    work_line::{WorkLine, WorkNote, WorkSaid, WorkShot, WorkShots},
+    work_line::{WorkLine, WorkNote, WorkSaid, WorkShots},
 };
 use gpui_kit::{App, IntoElement, Window};
 
@@ -39,7 +39,10 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     if let Some(who) = props.get::<ModelInfo>("who") {
         line = line.who(who);
     }
-    if props.raw("children").is_some_and(|children| !matches!(children, Value::Null)) {
+    if props
+        .raw("children")
+        .is_some_and(|children| !matches!(children, Value::Null))
+    {
         line = line.held(held(props.nodes("children"), window, cx));
     }
     line.into_el(window, cx)
@@ -54,6 +57,6 @@ pub fn note_part(props: &Props, window: &mut Window, cx: &mut App) -> El {
 }
 
 pub fn shots_part(props: &Props, window: &mut Window, cx: &mut App) -> El {
-    let shots = props.get::<Vec<WorkShot>>("shots").unwrap_or_default();
+    let shots = super::shots::shots_of(props, "shots");
     WorkShots::new(props.id(), shots).into_el(window, cx)
 }
