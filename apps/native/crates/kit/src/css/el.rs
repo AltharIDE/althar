@@ -27,10 +27,12 @@
 //!   lines) and its inline boxes are one run of the kit's inline formatting context ([`crate::text::inline`]), which
 //!   breaks them as `text-wrap` asks and cuts them short as the block's `text-overflow: ellipsis` or
 //!   `-webkit-line-clamp` asks. An inline element that carries a role (its own host, [`El::on`]) is a box in the run.
-//! - **Pseudo-elements** with `content` are drawn as the element's first and last child.
+//! - **Pseudo-elements** with `content` are drawn as the element's first and last child; a list item's `::marker`
+//!   outside it, on its first line ([`Marker`]).
 //! - **Motion.** A `transition` eases a property that changes from where it was (colours, shadows, opacity,
-//!   `transform`), and an `animation` plays its `@keyframes`, on the kit's clock ([`crate::motion::now`]); both
-//!   need the element to have an id or be under one. With less motion base.css stills them, as on the web.
+//!   `transform`, a `width` or `height` from one length to another), and an `animation` plays its `@keyframes`, on the
+//!   kit's clock ([`crate::motion::now`]); both need the element to have an id or be under one. With less motion
+//!   base.css stills them, as on the web.
 //! - **Containers.** A `container-type` element's content box is measured as it is drawn, and its queries hold from
 //!   the next frame. A padding of a share of its parent's width isn't taken off. A container needs an id, or to be
 //!   under one, to keep its size from one frame to the next: one that has none is measured as the viewport, and says
@@ -40,10 +42,11 @@
 //!   `calc()` of both, and by fractions of a pixel, drawn there as Chromium draws a moved layer
 //!   ([`crate::motion::Moved`]).
 //!
-//! What isn't drawn yet, or GPUI can't draw: a transition of a size (`width`, `margin`), `@starting-style`, a
-//! `transform` that rotates, `z-index` (elements paint in tree order), `pointer-events`, a border of more than one
-//! colour, and `calc()` of a percentage and px in a size, a margin or a padding, laid out as its share (an inset of
-//! what is placed absolutely takes it whole). A part that needs one is written in Rust beside its `El`.
+//! What isn't drawn yet, or GPUI can't draw: a transition of a margin or of a size to or from `auto`,
+//! `@starting-style`, a `transform` that rotates, `z-index` (elements paint in tree order), `pointer-events`, a border
+//! of more than one colour, and `calc()` of a percentage and px in a size, a margin or a padding, which isn't read, so
+//! what was declared before it stands (an inset of what is placed absolutely takes it whole). A part that needs one is
+//! written in Rust beside its `El`.
 //! What the reader can't read at all is said in [`Css::unread`].
 
 use std::{
@@ -55,9 +58,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, Global, GlobalElementId,
-    Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId, MouseButton,
-    ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
+    AnyElement, App, Bounds, BoxShadow, Div, Element, ElementId, Entity, FocusHandle, Global,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement, IntoElement, LayoutId,
+    MouseButton, ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, TextAlign, Window,
     base::{Interpolate, Transition as Policy, transition},
     canvas, div, point, px,
@@ -65,11 +68,13 @@ use gpui_kit::{
 
 use super::{
     Css, Display, Len, LineHeight, ListType, Paint,
+    marker::Marker,
     resolve::{self, Media, Vars},
     select::State,
     sheet::Module,
     tree::{Node, Tree},
-    value::{Animation, TextWrap, Transition, WhiteSpace, WordBreak},
+    turned::Turned,
+    value::{self, Animation, TextWrap, Transition, WhiteSpace, WordBreak},
 };
 use crate::{
     ActiveTheme,
@@ -339,15 +344,26 @@ thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A foreign element, drawn with the elements above it in reach of any `El` made inside it.
+/// An element drawn as it is, with what the engine keeps around it: a foreign element with the elements above it
+/// (`above`) in reach of any `El` made inside it; and an element whose focus the engine follows, with the handle
+/// (`focus`) that says whether the focus is in it.
+///
+/// GPUI knows where the focus is by the handles its elements set as they are drawn, each under the ones around
+/// it. The engine's handle, set here around the element, is never focused itself: asked whether it contains the
+/// focus, it says whether anything drawn in the element has it, a component the engine didn't make too
+/// ([`Build::follow`]).
 struct Scoped {
-    above: Rc<Above>,
+    above: Option<Rc<Above>>,
+    focus: Option<FocusHandle>,
     child: AnyElement,
 }
 
 impl Scoped {
     fn within<R>(&mut self, draw: impl FnOnce(&mut AnyElement) -> R) -> R {
-        ABOVE.with_borrow_mut(|above| above.push(self.above.clone()));
+        let Some(scope) = &self.above else {
+            return draw(&mut self.child);
+        };
+        ABOVE.with_borrow_mut(|above| above.push(scope.clone()));
         let drawn = draw(&mut self.child);
         ABOVE.with_borrow_mut(|above| above.pop());
         drawn
@@ -385,6 +401,9 @@ impl Element for Scoped {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if let Some(focus) = &self.focus {
+            window.set_focus_handle(focus, cx);
+        }
         self.within(|child| child.prepaint(window, cx));
     }
 
@@ -586,6 +605,9 @@ struct Look {
     /// A further move by shares of its own width and height: `translate: -50%`.
     sx: f32,
     sy: f32,
+    /// Its `width` and `height`, where they are lengths: what a transition of a size eases (Switch's knob).
+    width: Option<f32>,
+    height: Option<f32>,
 }
 
 impl Look {
@@ -637,6 +659,8 @@ impl Look {
                 transform.map(|transform| transform.y),
                 alone.map(|(_, y)| y),
             ),
+            width: css.width.and_then(|width| width.px(em)),
+            height: css.height.and_then(|height| height.px(em)),
         }
     }
 
@@ -668,6 +692,8 @@ impl Look {
             dy: motion::mix(self.dy, to.dy, progress),
             sx: motion::mix(self.sx, to.sx, progress),
             sy: motion::mix(self.sy, to.sy, progress),
+            width: to.width,
+            height: to.height,
         }
     }
 }
@@ -774,6 +800,8 @@ struct Type {
     run: Run,
     /// `list-style-type`, which a list's items inherit.
     list: Option<ListType>,
+    /// `text-underline-offset` in px, `None` for `auto`: a line under words takes the one it inherits.
+    offset: Option<f32>,
 }
 
 #[derive(Clone, Copy)]
@@ -807,6 +835,9 @@ impl Type {
             },
             case: css.case.unwrap_or(self.case),
             list: css.list_type.or(self.list),
+            offset: css.underline_offset.map_or(self.offset, |offset| {
+                offset.and_then(|offset| offset.px(font))
+            }),
             run: Run {
                 align: css.text_align.or(self.run.align),
                 indent: css
@@ -826,16 +857,30 @@ impl Type {
     fn words(&self, text: &SharedString) -> SharedString {
         self.case.map_or_else(|| text.clone(), |case| case.of(text))
     }
+
+    /// `css` with the offset its line takes from above, where it says a line under its words and no offset of its
+    /// own: the line is the element's, and how far under the baseline it is drawn inherits.
+    fn underlining(&self, css: Rc<Css>) -> Rc<Css> {
+        match self.offset {
+            Some(offset) if css.underline == Some(true) && css.underline_offset.is_none() => {
+                let mut own = (*css).clone();
+                own.underline_offset = Some(Some(Len::Px(offset)));
+                Rc::new(own)
+            }
+            _ => css,
+        }
+    }
 }
 
 enum Kid {
     Part(usize),
     Text(SharedString),
-    /// A foreign element, and its place in the tree.
+    /// A foreign element, its place in the tree, and the handle its focus is followed by where a selector asks.
     Any {
         element: AnyElement,
         inline: bool,
         slot: u32,
+        focus: Option<FocusHandle>,
     },
 }
 
@@ -861,6 +906,8 @@ struct Part {
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
+    /// The handle its focus is followed by, where a selector asks whether the focus is in it.
+    focus: Option<FocusHandle>,
     measured: Option<Entity<(f32, f32)>>,
 }
 
@@ -889,6 +936,7 @@ struct Build {
 
 impl Build {
     fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
+        value::drawn_at(window.scale_factor());
         let media = media(window, cx);
         let (tree, spot) = match ABOVE.with_borrow(|above| above.last().cloned()) {
             Some(above) => (Tree::within(above.tree.clone(), above.slot), Spot::In),
@@ -920,6 +968,7 @@ impl Build {
             case: None,
             run: Run::default(),
             list: None,
+            offset: None,
         };
         build
             .emit(root, inherited, window, cx)
@@ -953,6 +1002,7 @@ impl Build {
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
+            focus: None,
             measured: None,
         });
         let mut kids = Vec::with_capacity(el.children.len());
@@ -975,6 +1025,7 @@ impl Build {
                         element,
                         inline,
                         slot,
+                        focus: None,
                     }
                 }
             });
@@ -1020,8 +1071,10 @@ impl Build {
                         self.media.viewport
                     }
                 };
-                self.tree().node_mut(node).container =
-                    Some((css.extra.container_name.clone(), size));
+                let block = css.extra.container_block == Some(true);
+                let node = self.tree().node_mut(node);
+                node.container = Some((css.extra.container_name.clone(), size));
+                node.container_block = block;
             }
             self.tree().settle(node, &css, vars.clone());
             let pseudo = |name: &str| {
@@ -1035,36 +1088,117 @@ impl Build {
         }
     }
 
-    /// Reads the pointer over each part a selector asked `:hover` or `:active` of and whose component doesn't say
-    /// them; whether any is in a state its node didn't have.
+    /// Reads the states the engine follows itself, of each part a selector asked them of and whose component
+    /// doesn't say them; whether any is in a state its node didn't have.
+    ///
+    /// The pointer, for `:hover` and `:active`. And the focus, wherever it is under the part, in a component the
+    /// engine didn't make too ([`Scoped`]): for `:focus-within`; for `:focus` and `:focus-visible` of a part that
+    /// stands for a control a foreign element draws inside it (`El::new().tag("textarea").element(field)`: an
+    /// `input`, a `textarea`, a `select`), so `.box:has(textarea:focus)` holds while the field has the focus; and
+    /// for the same three of a foreign element itself, which a selector reaches from an element around it
+    /// (`.pickable:has(:focus-visible)`). A part is followed by its id, or the one above it.
     fn follow(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let mut changed = false;
-        let followable = State::Hover as u16 | State::Active as u16;
+        let pointer = State::Hover as u16 | State::Active as u16;
+        let focus = State::Focus as u16 | State::FocusVisible as u16;
+        let within = State::FocusWithin as u16;
+        // A handle kept from one frame to the next, and whether the focus was in what it was drawn around. Drawn
+        // for the first time it can't say yet, so another frame follows.
+        let kept = |key: ElementId, window: &mut Window, cx: &mut App| {
+            let handle = window
+                .use_keyed_state(key, cx, |window, cx| {
+                    window.request_animation_frame();
+                    cx.focus_handle()
+                })
+                .read(cx)
+                .clone();
+            let holds = handle.contains_focused(window, cx);
+            (handle, holds)
+        };
+        let keyboard = window.last_input_was_keyboard();
         let tree =
             Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
         for part in &mut self.parts {
-            let node = tree.node_mut(part.node);
-            if node.asked.get() & followable & !part.supplied == 0 {
-                continue;
-            }
             let Some(key) = part.key() else {
                 continue;
             };
-            let followed =
-                window.use_keyed_state(ElementId::from((key, "css-pointer")), cx, |_, _| {
-                    Followed::default()
-                });
-            let now = *followed.read(cx);
-            part.followed = Some(followed);
+            let node = tree.node_mut(part.node);
+            let asked = node.asked.get() & !part.supplied;
             let mut states = node.states;
-            if part.supplied & State::Hover as u16 == 0 {
-                states = states.with(State::Hover, now.hover);
+            if asked & pointer != 0 {
+                let followed = window.use_keyed_state(
+                    ElementId::from((key.clone(), "css-pointer")),
+                    cx,
+                    |_, _| Followed::default(),
+                );
+                let now = *followed.read(cx);
+                part.followed = Some(followed);
+                if part.supplied & State::Hover as u16 == 0 {
+                    states = states.with(State::Hover, now.hover);
+                }
+                if part.supplied & State::Active as u16 == 0 {
+                    states = states.with(State::Active, now.active);
+                }
             }
-            if part.supplied & State::Active as u16 == 0 {
-                states = states.with(State::Active, now.active);
+            // What stands for a control drawn inside it has the focus while the control does; one that takes
+            // text shows it however it came, as Chromium's `:focus-visible` does, another only from the keyboard.
+            let control = matches!(&*node.tag, "input" | "textarea" | "select");
+            let followed = within | if control { focus } else { 0 };
+            if asked & followed != 0 {
+                let (handle, holds) = kept(ElementId::from((key.clone(), "css-focus")), window, cx);
+                part.focus = Some(handle);
+                let text = match &*node.tag {
+                    "textarea" => true,
+                    "input" => !matches!(
+                        node.attr("type").map(|kind| &**kind),
+                        Some(
+                            "button"
+                                | "checkbox"
+                                | "color"
+                                | "file"
+                                | "image"
+                                | "radio"
+                                | "range"
+                                | "reset"
+                                | "submit"
+                        )
+                    ),
+                    _ => false,
+                };
+                for (state, on) in [
+                    (State::FocusWithin, holds),
+                    (State::Focus, holds),
+                    (State::FocusVisible, holds && (text || keyboard)),
+                ] {
+                    if asked & followed & state as u16 != 0 {
+                        states = states.with(state, on);
+                    }
+                }
             }
             changed |= states != node.states;
             node.states = states;
+            // A foreign element, where a selector asked one of them of it.
+            for (index, kid) in part.kids.iter_mut().enumerate() {
+                let Kid::Any {
+                    slot, focus: of, ..
+                } = kid
+                else {
+                    continue;
+                };
+                let node = tree.node_mut(*slot);
+                if node.asked.get() & (focus | within) == 0 {
+                    continue;
+                }
+                let name = SharedString::from(format!("css-focus-{index}"));
+                let (handle, holds) = kept(ElementId::from((key.clone(), name)), window, cx);
+                *of = Some(handle);
+                let states = (node.states)
+                    .with(State::FocusWithin, holds)
+                    .with(State::Focus, holds)
+                    .with(State::FocusVisible, holds && keyboard);
+                changed |= states != node.states;
+                node.states = states;
+            }
         }
         changed
     }
@@ -1123,6 +1257,17 @@ impl Build {
             if let Some((id, policy)) = eased("css-move", &["transform", "translate"]) {
                 let Offset(dx, dy) = transition(id, Offset(look.dx, look.dy), policy, window, cx);
                 (look.dx, look.dy) = (dx, dy);
+            }
+            // A size from one length to another; to or from `auto` or a share, at once, as CSS has it.
+            if let Some(width) = look.width
+                && let Some((id, policy)) = eased("css-width", &["width"])
+            {
+                look.width = Some(transition(id, width, policy, window, cx));
+            }
+            if let Some(height) = look.height
+                && let Some((id, policy)) = eased("css-height", &["height"])
+            {
+                look.height = Some(transition(id, height, policy, window, cx));
             }
         }
         for (index, animation) in animations.iter().enumerate() {
@@ -1244,13 +1389,15 @@ impl Build {
             Some(display) => display == Display::Inline,
             None => inline_tag(&self.tree.node(part.node).tag),
         };
+        // A link among words (`<a>` on its host, with its role and handlers) is one too: its host stands for it
+        // ([`Span::host`]), and what its states change of its words changes at once, without its transition.
+        let hosted = matches!(part.host, Host::Stateful(_));
         inline
             && css.position != Some(gpui_kit::Position::Absolute)
-            && matches!(part.host, Host::Plain)
-            && part.id.is_none()
-            && part.followed.is_none()
+            && (hosted
+                || matches!(part.host, Host::Plain) && part.id.is_none() && part.followed.is_none())
             && self.pseudos[at].iter().all(Option::is_none)
-            && css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
+            && (hosted || css.extra.transitions.as_ref().is_none_or(Vec::is_empty))
             && css.extra.animations.as_ref().is_none_or(Vec::is_empty)
             && part.kids.iter().all(|kid| match kid {
                 Kid::Text(_) => true,
@@ -1261,8 +1408,8 @@ impl Build {
 
     /// The part `at`, a span, as pieces of its block's run.
     fn span(&mut self, at: usize, inherited: Type, pieces: &mut Vec<Piece>) {
-        let css = self.styles[at].clone();
-        let own = inherited.under(&css);
+        let own = inherited.under(&self.styles[at]);
+        let css = own.underlining(self.styles[at].clone());
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if let Some(align) = css.vertical_align {
             span = span.vertical_align(align.of(own.font, own.line.px(own.font)));
@@ -1273,8 +1420,33 @@ impl Build {
         if let Some(word_break) = css.word_break {
             span = span.word_break(word_break);
         }
+        let kids = std::mem::take(&mut self.parts[at].kids);
+        // A link's host, filling its box, named by its words where it has no name of its own.
+        if let Host::Stateful(host) = std::mem::replace(&mut self.parts[at].host, Host::Plain) {
+            let part = &mut self.parts[at];
+            let host = match part.followed.take() {
+                Some(followed) => follow_pointer(host, followed),
+                None => host,
+            };
+            let words: String = (kids.iter())
+                .filter_map(|kid| match kid {
+                    Kid::Text(text) => Some(own.words(text).to_string()),
+                    _ => None,
+                })
+                .collect();
+            // Named by its words only where nothing else named it: a button's or a link's own label comes first.
+            let mut host = host.size_full();
+            if host.interactivity().given_label().is_none() {
+                host = host.aria_label(words.trim().to_owned());
+            }
+            span = span.host(match (part.finish.take(), part.observed) {
+                (Some(finish), _) => finish(host),
+                (None, true) => host.observe().into_any_element(),
+                (None, false) => host.into_any_element(),
+            });
+        }
         pieces.push(Piece::Open(Box::new(span)));
-        for kid in std::mem::take(&mut self.parts[at].kids) {
+        for kid in kids {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
                 Kid::Part(kid) => self.span(kid, own, pieces),
@@ -1298,6 +1470,7 @@ impl Build {
         }
         let own = inherited.under(&css);
         let font = own.font;
+        css = own.underlining(css);
         if css.counts_lines() {
             let mut settled = (*css).clone();
             settled.settle(own.line.px(font));
@@ -1316,7 +1489,7 @@ impl Build {
         let mut held: Vec<AnyElement> = Vec::with_capacity(kids.len() + 3);
         let mut run: Vec<Piece> = Vec::new();
         let clips = css
-            .overflow
+            .overflows()
             .is_some_and(|(x, _)| x != gpui_kit::Overflow::Visible);
         let block = Run {
             ellipsis: clips && css.ellipsis == Some(true),
@@ -1414,6 +1587,14 @@ impl Build {
                     }
                 }
                 Kid::Part(kid) => {
+                    // An item placed by the name of one of its grid's areas, at that area's lines.
+                    if let Some(name) = self.styles[kid].extra.area.clone()
+                        && let Some((row, column)) = css.area(&name)
+                    {
+                        let mut placed = (*self.styles[kid]).clone();
+                        (placed.extra.row, placed.extra.column) = (Some(row), Some(column));
+                        self.styles[kid] = Rc::new(placed);
+                    }
                     let style = self.styles[kid].clone();
                     if style.display == Some(Display::Contents) {
                         let own = own.under(&style);
@@ -1439,13 +1620,15 @@ impl Build {
                     element,
                     inline,
                     slot,
+                    focus,
                 } => {
                     let above = Rc::new(Above {
                         tree: self.tree.clone(),
                         slot,
                     });
                     let scoped = Scoped {
-                        above,
+                        above: Some(above),
+                        focus,
                         child: element,
                     };
                     place(
@@ -1460,7 +1643,21 @@ impl Build {
         pseudo(after, &mut run, &mut held);
         end_run(&mut run, &mut held);
 
-        // `::marker`, outside the item: its words ending where the item's start, on its first line, in its type.
+        // `writing-mode: vertical-rl`: what it holds is laid out as it lays it out across the page, in a box of
+        // its own, and turned ([`Turned`]); its lines as long as its height leaves them, where it has one in px.
+        if css.extra.vertical == Some(true) {
+            let px_of = |len: Option<Len>| len.and_then(|len| len.px(font));
+            let inline = px_of(css.height).map(|height| {
+                let around = |side: usize| {
+                    px_of(css.padding[side]).unwrap_or(0.) + css.border[side].unwrap_or(0.)
+                };
+                (height - around(0) - around(2)).max(0.)
+            });
+            let inner = css.apply_container(div(), font).children(held.drain(..));
+            held.push(Turned::new(inner, inline).into_any_element());
+        }
+
+        // `::marker`, outside the item, on its first line ([`Marker`]).
         if css.display == Some(Display::ListItem)
             && let Some(marker) = own.list.and_then(|list| {
                 let node = self.parts[at].node;
@@ -1470,19 +1667,12 @@ impl Build {
                     ordinal += usize::from(&*self.tree.node(sibling).tag == "li");
                     before = self.tree.node(sibling).prev;
                 }
-                list.marker(ordinal)
+                let padding =
+                    |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
+                Marker::new(list, ordinal, (padding(3), padding(0)))
             })
         {
-            held.insert(
-                0,
-                div()
-                    .absolute()
-                    .top_0()
-                    .right(gpui_kit::relative(1.))
-                    .whitespace_nowrap()
-                    .child(marker)
-                    .into_any_element(),
-            );
+            held.insert(0, marker.into_any_element());
         }
 
         // `outline`: base.css's focus ring, or the module's own, round its corners.
@@ -1500,10 +1690,14 @@ impl Build {
             let radius = refined
                 .or_else(|| css.radius[0].and_then(|len| len.px(font)))
                 .unwrap_or(0.);
-            held.push(
-                outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink)
-                    .into_any_element(),
-            );
+            let mut ring = outline(radius, css.extra.outline_offset.unwrap_or(0.), width, ink);
+            // Round a corner that is a share of its box, the same share of the ring's: a circle's ring is a circle.
+            if let (None, Some(Len::Percent(share))) = (refined, css.radius[0]) {
+                let shares = &mut ring.style().corner_shares;
+                (shares.top_left, shares.top_right) = (Some(Some(share)), Some(Some(share)));
+                (shares.bottom_right, shares.bottom_left) = (Some(Some(share)), Some(Some(share)));
+            }
+            held.push(ring.into_any_element());
         }
 
         let part = &mut self.parts[at];
@@ -1540,6 +1734,9 @@ impl Build {
             held,
         };
         let followed = part.followed.take();
+        let scrolls = css.overflows().is_some_and(|(x, y)| {
+            x == gpui_kit::Overflow::Scroll || y == gpui_kit::Overflow::Scroll
+        });
         let host = std::mem::replace(&mut part.host, Host::Plain);
         // The web element it stands for, as a play's `querySelector` finds it.
         let dom = {
@@ -1578,19 +1775,33 @@ impl Build {
                 crate::observe::unsay();
                 element
             }
-            (host, Some(followed), Some(key)) => {
+            // What follows the pointer, or scrolls, keeps it by its key: GPUI keeps how far an element with an id
+            // has scrolled, and moves it by the wheel.
+            (host, followed, Some(key)) if followed.is_some() || scrolls => {
                 let host = match host {
                     Host::Div(host) => host,
                     _ => div(),
+                }
+                .id(key);
+                let host = match followed {
+                    Some(followed) => follow_pointer(host, followed),
+                    None => host,
                 };
-                dress
-                    .on(follow_pointer(host.id(key), followed))
-                    .into_any_element()
+                dress.on(host).into_any_element()
             }
             (Host::Div(host), ..) => dress.on(host).into_any_element(),
             _ => dress.on(div()).into_any_element(),
         };
         let element = crate::observe::dom_element(element, dom);
+        let element = match self.parts[at].focus.take() {
+            Some(focus) => Scoped {
+                above: None,
+                focus: Some(focus),
+                child: element,
+            }
+            .into_any_element(),
+            None => element,
+        };
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
         if look.scale == 1. && look.dx == 0. && look.dy == 0. && look.sx == 0. && look.sy == 0. {
             return Some(element);
@@ -1721,6 +1932,12 @@ impl Dress<'_> {
         } = self;
         let mut part = css.apply_container(css.apply_item(css.apply_box(host, font)), font);
         let style = part.style();
+        if let Some(width) = look.width {
+            style.size.width = Some(px(width).into());
+        }
+        if let Some(height) = look.height {
+            style.size.height = Some(px(height).into());
+        }
         if let Some(background) = look.background {
             style.background = Some(background.into());
         }
@@ -1743,7 +1960,20 @@ impl Dress<'_> {
             part = part.text_color(colour);
         }
         if let Some(refine) = &refine {
-            part.style().refine(refine);
+            let style = part.style();
+            style.refine(refine);
+            // A corner the consumer sets is no longer the share of the box its CSS made it.
+            let (set, shares) = (&refine.corner_radii, &mut style.corner_shares);
+            for (set, share) in [
+                (set.top_left, &mut shares.top_left),
+                (set.top_right, &mut shares.top_right),
+                (set.bottom_right, &mut shares.bottom_right),
+                (set.bottom_left, &mut shares.bottom_left),
+            ] {
+                if set.is_some() && refine.corner_shares == Default::default() {
+                    *share = Some(None);
+                }
+            }
         }
         (part, held)
     }
@@ -1830,6 +2060,8 @@ mod tests {
             dy: 0.,
             sx: 0.,
             sy: 0.,
+            width: None,
+            height: None,
         };
         let frame = |opacity: f32, dy: f32| Look {
             opacity,
@@ -1965,6 +2197,35 @@ mod tests {
         assert_eq!(width(cx), rest);
     }
 
+    /// A `width` from one length to another is eased as its `transition` says, as Switch's knob grows while it is
+    /// pressed: half way there half way through.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn eases_a_transition_of_a_size() {
+        let mut app = app();
+        let wide = Rc::new(std::cell::Cell::new(false));
+        let now = wide.clone();
+        let cx = open(&mut app, move |_, _| {
+            div()
+                .child(
+                    seen("knob", Role::Image, "10px")
+                        .style("width", if now.get() { "26px" } else { "16px" })
+                        .style("transition", "width 200ms linear"),
+                )
+                .into_any_element()
+        });
+        let width =
+            |cx: &mut gpui_kit::VisualTestContext| f32::from(bounds_of(cx, Role::Image).size.width);
+        assert_eq!(width(cx), 16.);
+        wide.set(true);
+        frame(cx);
+        after(Duration::from_millis(100), cx);
+        let between = width(cx);
+        assert!((between - 21.).abs() < 1.5, "{between}");
+        after(Duration::from_millis(200), cx);
+        assert_eq!(width(cx), 26.);
+    }
+
     /// A component drawn inside another's element through `.element()` stands where it is among that element's
     /// children: Composer's `.notice > * + * { margin-top: 4px }` reaches a second child that is a kit component.
     #[cfg(feature = "test-support")]
@@ -1989,8 +2250,296 @@ mod tests {
         assert_eq!(f32::from(third.origin.y - second.origin.y), 14.);
     }
 
+    /// A row that aligns its items by their baselines (`align-items: baseline`, `align-self: baseline`) stands each
+    /// item's first line on one line: words alone, a block of them, a flex container of them, a chip in a box.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_row_aligns_by_baselines() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(500.))
+                .child(
+                    El::new()
+                        .id("row")
+                        .style("display", "flex")
+                        .style("align-items", "baseline")
+                        .style("gap", "8px")
+                        .child(El::new().style("font-size", "20px").text("Large"))
+                        .child(El::new().style("font-size", "11px").text("Small"))
+                        .child(
+                            El::new()
+                                .style("display", "flex")
+                                .style("align-items", "center")
+                                .style("padding", "9px 4px 2px")
+                                .child(El::new().text("Flexed")),
+                        )
+                        .child(
+                            El::new()
+                                .style("display", "inline-flex")
+                                .style("border", "1px solid red")
+                                .child(El::tag(El::new(), "span").text("Chip")),
+                        )
+                        .child(
+                            El::new()
+                                .style("align-self", "baseline")
+                                .style("padding-top", "5px")
+                                .child(El::new().style("font-size", "15px").text("Selfish")),
+                        ),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let scale = cx.update(|window, _| window.scale_factor());
+        // Where GPUI draws each line's baseline: from its top at a device pixel, a half up, as Chromium draws a line's
+        // glyphs, and its ascent and descent there.
+        let baseline_of = |words: &str| -> f32 {
+            let line = (painted.iter())
+                .find(|line| &*line.text == words)
+                .unwrap_or_else(|| panic!("no {words:?} in {painted:?}"));
+            let top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5).floor()
+                / scale;
+            let (height, ascent, descent) = (line.bounds.size.height, line.ascent, line.descent);
+            top + f32::from(gpui_kit::baseline_in_line(
+                height * scale,
+                ascent * scale,
+                descent * scale,
+            )) / scale
+        };
+        let large = baseline_of("Large");
+        for words in ["Small", "Flexed", "Chip", "Selfish"] {
+            let baseline = baseline_of(words);
+            // Each line's top at its own device pixel: as far apart as one of them, at most.
+            assert!(
+                (baseline - large).abs() <= 1. / scale,
+                "{words:?} stands at {baseline}, \"Large\" at {large}"
+            );
+        }
+    }
+
+    /// Words that fit aren't cut: `text-overflow` changes nothing of the layout, so a span that cuts its words with
+    /// an ellipsis is as wide as they are at its least (its min-content), and the button it is in (ProjectSwitcher's
+    /// trigger, tracked closer) doesn't shrink below them in a row too narrow for it, as Chromium has it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn words_that_fit_are_not_cut() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(500.))
+                .child(
+                    El::new()
+                        .id("bar")
+                        .style("display", "flex")
+                        .style("width", "40px")
+                        .child(
+                            El::new()
+                                .tag("button")
+                                .style("display", "inline-flex")
+                                .style("align-items", "center")
+                                .style("gap", "6px")
+                                .style("padding", "0 7px 0 9px")
+                                .style("font-size", "13px")
+                                .style("font-weight", "560")
+                                .style("letter-spacing", "-0.012em")
+                                .child(
+                                    El::tag(El::new(), "span")
+                                        .style("max-width", "220px")
+                                        .style("overflow", "hidden")
+                                        .style("text-overflow", "ellipsis")
+                                        .style("white-space", "nowrap")
+                                        .text("Kestrel"),
+                                )
+                                .child(seen("caret", Role::Image, "11px").style("width", "11px")),
+                        ),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let words: Vec<&str> = painted.iter().map(|line| &*line.text).collect();
+        assert_eq!(words, ["Kestrel"]);
+        let caret = bounds_of(cx, Role::Image);
+        assert_eq!(
+            f32::from(caret.origin.x - painted[0].bounds.right()).round(),
+            6.
+        );
+    }
+
+    /// The other side of the same rule: a flex item that cuts its words with an ellipsis has no least width of its
+    /// own (`min-width: auto` is 0 where it clips), so in a row with no room left for it it shrinks to nothing, not
+    /// to its "…" (ProjectTabs' tab list, TaskParts' worktree row).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_cut_item_shrinks_to_nothing() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(500.))
+                .child(
+                    El::new()
+                        .id("row")
+                        .style("display", "flex")
+                        .style("width", "60px")
+                        .style("font-size", "11.5px")
+                        .child(
+                            seen("cut", Role::Heading, "auto")
+                                .tag("span")
+                                .style("overflow", "hidden")
+                                .style("text-overflow", "ellipsis")
+                                .style("white-space", "nowrap")
+                                .text("changelog-entry-for-your-own-host"),
+                        )
+                        .child(
+                            seen("tail", Role::Image, "10px")
+                                .style("flex", "none")
+                                .style("width", "60px"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let cut = bounds_of(cx, Role::Heading);
+        let tail = bounds_of(cx, Role::Image);
+        assert_eq!(f32::from(cut.size.width), 0.);
+        assert_eq!(tail.origin.x, cut.origin.x);
+    }
+
+    /// A component drawn as a flex item through `.element()` (a field in a row) is laid out by the flex its own
+    /// `El` sets, as a browser lays out the element that stands in its place: `flex: 1` beside a box that doesn't
+    /// grow, and a basis of its own.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_foreign_flex_item_takes_its_basis() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(500.))
+                .child(
+                    El::new()
+                        .id("row")
+                        .style("display", "flex")
+                        .style("width", "300px")
+                        .element(
+                            seen("field", Role::Heading, "10px")
+                                .style("flex", "1")
+                                .style("min-width", "0"),
+                        )
+                        .element(seen("based", Role::Note, "10px").style("flex", "0 0 50px"))
+                        .child(
+                            seen("fixed", Role::Image, "10px")
+                                .style("width", "100px")
+                                .style("flex", "none"),
+                        ),
+                )
+                .into_any_element()
+        });
+        assert_eq!(f32::from(bounds_of(cx, Role::Note).size.width), 50.);
+        assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 150.);
+    }
+
+    /// An `inline-block` among words sits in their line as a box of its own: its words on the line's baseline, its
+    /// padding and border round them; one with no words stands on the baseline by its bottom, as Chromium has it.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_inline_block_sits_on_the_baseline() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(400.))
+                .child(
+                    El::new()
+                        .id("para")
+                        .tag("p")
+                        .text("Before ")
+                        .child(
+                            seen("chip", Role::Note, "auto")
+                                .tag("span")
+                                .style("display", "inline-block")
+                                .style("padding", "4px 6px")
+                                .style("border", "1px solid red")
+                                .text("chip"),
+                        )
+                        .text(" between ")
+                        .child(
+                            seen("square", Role::Image, "10px")
+                                .tag("span")
+                                .style("display", "inline-block")
+                                .style("width", "10px"),
+                        )
+                        .text(" after"),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let line = |words: &str| {
+            (painted.iter())
+                .find(|line| line.text.contains(words))
+                .unwrap_or_else(|| panic!("no {words:?} in {painted:?}"))
+                .clone()
+        };
+        let (words, chip_words) = (line("Before"), line("chip"));
+        let baseline = words.bounds.origin.y + words.baseline;
+        assert!((chip_words.bounds.origin.y + chip_words.baseline - baseline).abs() < px(0.51));
+        let chip = bounds_of(cx, Role::Note);
+        // Its box: its words' line, and 4px of padding and 1px of border above and below them.
+        assert_eq!(chip.size.height, chip_words.bounds.size.height + px(10.));
+        assert_eq!(chip_words.bounds.origin.x - chip.origin.x, px(7.));
+        let square = bounds_of(cx, Role::Image);
+        assert!(
+            (square.bottom() - baseline).abs() < px(0.51),
+            "{square:?} on {baseline:?}"
+        );
+    }
+
+    /// A grid places its items by the names of its `grid-template-areas`, by `grid-area`'s lines, and takes its
+    /// rows and columns from `grid-template`'s.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn grids_place_by_area() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(300.))
+                .child(
+                    El::new()
+                        .id("grid")
+                        .style("display", "grid")
+                        .style("grid-template", "20px 30px / 100px 50px")
+                        .style("grid-template-areas", "'title done' 'at done'")
+                        .child(seen("at", Role::Heading, "auto").style("grid-area", "at"))
+                        .child(seen("done", Role::Image, "auto").style("grid-area", "done"))
+                        .child(seen("title", Role::Note, "auto").style("grid-area", "title"))
+                        .child(
+                            seen("over", Role::Article, "auto")
+                                .style("grid-area", "1 / 1 / span 2 / 2"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let title = bounds_of(cx, Role::Note);
+        let at = bounds_of(cx, Role::Heading);
+        let done = bounds_of(cx, Role::Image);
+        let over = bounds_of(cx, Role::Article);
+        let size =
+            |bounds: Bounds<Pixels>| (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        assert_eq!(size(title), (100., 20.));
+        assert_eq!(f32::from(at.origin.y - title.origin.y), 20.);
+        assert_eq!(size(at), (100., 30.));
+        assert_eq!(f32::from(done.origin.x - title.origin.x), 100.);
+        assert_eq!(size(done), (50., 50.));
+        assert_eq!(over.origin, title.origin);
+        assert_eq!(size(over), (100., 50.));
+    }
+
     /// Lists as the browser's own sheet sets them: a list's padding for its markers, and each item's `::marker`
-    /// outside it, a disc or its number, its words ending where the item's start; a list in a list has circles.
+    /// outside it, on its first line: a disc, or in a list in a list a circle, drawn as Chromium draws them, a shape
+    /// a third of the ascent across, two thirds of it and 7px before the content; or its number, which the web's
+    /// capture doesn't read as a line of text and neither does a test.
     #[cfg(feature = "test-support")]
     #[test]
     fn lists_have_markers() {
@@ -2005,50 +2554,82 @@ mod tests {
                         .child(
                             El::new()
                                 .tag("ul")
-                                .child(El::new().tag("li").child(seen(
-                                    "disc",
-                                    Role::Heading,
-                                    "10px",
-                                )))
+                                .child(El::new().tag("li").style("padding-top", "10px").text("one"))
                                 .child(El::new().tag("li").child(
-                                    El::new().tag("ul").child(El::new().tag("li").child(seen(
-                                        "circle",
-                                        Role::Note,
-                                        "10px",
-                                    ))),
+                                    El::new().tag("ul").child(El::new().tag("li").text("two")),
                                 )),
                         )
                         .child(
                             El::new()
                                 .tag("ol")
-                                .child(El::new().tag("li").text("one"))
-                                .child(El::new().tag("li").child(seen("two", Role::Image, "10px"))),
+                                .child(El::new().tag("li").text("three"))
+                                .child(El::new().tag("li").child(seen(
+                                    "four",
+                                    Role::Image,
+                                    "10px",
+                                ))),
                         ),
                 )
                 .into_any_element()
         });
-        let disc = bounds_of(cx, Role::Heading);
-        let circle = bounds_of(cx, Role::Note);
-        let two = bounds_of(cx, Role::Image);
+        let four = bounds_of(cx, Role::Image);
         let edge = bounds_of(cx, Role::Article).origin.x;
-        assert_eq!(f32::from(disc.origin.x - edge), 40.);
-        assert_eq!(f32::from(circle.origin.x - edge), 80.);
-        assert_eq!(f32::from(two.origin.x - edge), 40.);
+        assert_eq!(f32::from(four.origin.x - edge), 40.);
         cx.update(|window, _| window.keep_painted_text(true));
         frame(cx);
         let painted = cx.update(|window, _| crate::observe::painted_text(window));
         let words: Vec<&str> = painted.iter().map(|line| &*line.text).collect();
-        for marker in ["•", "◦", "1.", "2."] {
-            let line = (painted.iter())
-                .find(|line| line.text.trim_end_matches('\u{a0}') == marker)
-                .unwrap_or_else(|| panic!("no marker {marker:?} in {words:?}"));
-            let start = edge + if marker == "◦" { px(80.) } else { px(40.) };
-            assert!(
-                line.bounds.right() <= start && line.bounds.right() > start - px(14.),
-                "{marker:?} ends at {:?}, the item starts at {start:?}",
-                line.bounds.right()
-            );
+        assert_eq!(words, ["one", "two", "three"]);
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        // Each shape once, however many pieces its round corners are painted in.
+        let mut shapes: Vec<&gpui_kit::Quad> = Vec::new();
+        for quad in &quads {
+            let size = quad.bounds.size;
+            if size.width == size.height
+                && size.width.as_f32() / scale < 10.
+                && shapes.iter().all(|shape| shape.bounds != quad.bounds)
+            {
+                shapes.push(quad);
+            }
         }
+        // A disc for each item of the list, the second's on the line of the list in it; a circle for that list's.
+        assert_eq!(shapes.len(), 3, "{shapes:?}");
+        let at = |length: gpui_kit::ScaledPixels| length.as_f32() / scale;
+        for (shape, line, start) in [
+            (shapes[0], &painted[0], 40.),
+            (shapes[1], &painted[1], 40.),
+            (shapes[2], &painted[1], 80.),
+        ] {
+            let stroke = at(shape.border_widths.left);
+            let ascent = f32::from(line.ascent * scale).round();
+            let (offset, side) = (
+                (ascent * 2. / 3.).floor(),
+                ((ascent * 2. / 3.).floor() + 1.) / 2.,
+            );
+            let device = |length: f32| length.floor() / scale;
+            // A circle's stroke is along its edge, half of it outside.
+            let out = stroke / 2.;
+            assert_eq!(at(shape.bounds.size.width), device(side) + 2. * out);
+            assert_eq!(
+                at(shape.bounds.origin.x) - f32::from(edge),
+                start - device(offset) - 7. - out
+            );
+            // Where GPUI draws the line's baseline: from its top at a device pixel, a half up.
+            let drawn_top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5)
+                .floor()
+                / scale;
+            let baseline = drawn_top
+                + f32::from(gpui_kit::baseline_in_line(
+                    line.bounds.size.height * scale,
+                    line.ascent * scale,
+                    line.descent * scale,
+                )) / scale;
+            let top = baseline - device(ascent) + device(3. * (ascent - offset) / 2.) - out;
+            assert_eq!(at(shape.bounds.origin.y), top);
+        }
+        // The discs are filled, the circle stroked.
+        assert_eq!(shapes[0].border_widths.left, gpui_kit::ScaledPixels(0.));
+        assert_ne!(shapes[2].border_widths.left, gpui_kit::ScaledPixels(0.));
     }
 
     /// An inline element that carries a role (DictationTray's `<output>`, a live region among its words) stands in
@@ -2082,6 +2663,104 @@ mod tests {
         // Under the block before it, on the line, after "Before ".
         assert!(live.origin.y >= block.bottom() && live.origin.y < block.bottom() + px(8.));
         assert!(live.origin.x > block.origin.x + px(30.), "{live:?}");
+    }
+
+    /// A link among words that was given a name of its own keeps it: its words name it only where nothing else has,
+    /// as a button's label from its pressable does.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_named_link_among_words_keeps_its_name() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(110.))
+                .child(
+                    El::new()
+                        .tag("p")
+                        .text("Read the ")
+                        .child(
+                            El::new()
+                                .tag("a")
+                                .on(div()
+                                    .id("plan")
+                                    .role(Role::Link)
+                                    .aria_label("Open the plan"))
+                                .observed()
+                                .text("plan for the week"),
+                        )
+                        .text(" now"),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        let link = (nodes(cx).into_iter())
+            .find(|node| node.node.role() == Role::Link)
+            .expect("the link's node");
+        assert_eq!(link.node.label(), Some("Open the plan"));
+    }
+
+    /// A link among words (Markdown's `<a>`, Fold's, a citation's) is a span of their lines: its words break with
+    /// theirs, and its host is a node of its own with its role, named by its words, over its box on its first line,
+    /// which a press on it reaches.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_link_among_words_is_a_span_of_their_lines() {
+        let mut app = app();
+        let pressed = crate::primitives::harness::Count::default();
+        let count = pressed.clone();
+        let cx = open(&mut app, move |_, _| {
+            let count = count.clone();
+            div()
+                .w(px(110.))
+                .child(
+                    El::new()
+                        .id("para")
+                        .tag("p")
+                        .text("Read the ")
+                        .child(
+                            El::new()
+                                .tag("a")
+                                .style("color", "blue")
+                                .on(div()
+                                    .id("plan")
+                                    .role(Role::Link)
+                                    .on_click(move |_, _, _| count.bump()))
+                                .observed()
+                                .text("plan for the week"),
+                        )
+                        .text(" now"),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted = cx.update(|window, _| crate::observe::painted_text(window));
+        let words: Vec<&str> = painted.iter().map(|line| &*line.text).collect();
+        assert!(words[0].starts_with("Read the plan"), "{words:?}");
+        let link = (nodes(cx).into_iter())
+            .find(|node| node.node.role() == Role::Link)
+            .expect("the link's node");
+        assert_eq!(link.node.label(), Some("plan for the week"));
+        let first = &painted[0];
+        // Its box is its words' content area on the line: their ascent above the line's baseline.
+        let baseline = first.bounds.origin.y + first.baseline;
+        assert!(
+            (link.bounds.origin.y + first.ascent - baseline).abs() < px(0.51),
+            "{:?} {first:?}",
+            link.bounds
+        );
+        assert!(
+            link.bounds.origin.x > first.bounds.origin.x + px(40.),
+            "{:?}",
+            link.bounds
+        );
+        assert!(
+            link.bounds.right() <= first.bounds.right() + px(0.5),
+            "{:?}",
+            link.bounds
+        );
+        crate::primitives::harness::click(link.bounds.center(), cx);
+        assert_eq!(pressed.get(), 1);
     }
 
     /// `calc()` of a percentage and px, as Composer's `.floats` sets on what floats above it (`bottom: calc(100% +
@@ -2124,6 +2803,43 @@ mod tests {
         let moved = bounds_of(cx, Role::Note);
         assert_eq!(f32::from(base.origin.y - floats.bottom()), 8.);
         assert_eq!(f32::from(moved.origin.x - base.origin.x), 18.);
+    }
+
+    /// A size or a margin of `calc()` of a share and px isn't laid out as its share alone: GPUI's lengths are one or
+    /// the other, so it isn't read and what was declared before it stands. A row as wide as its box and the gutters
+    /// its margins reach into is so with its width left `auto`.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn calc_of_a_share_and_px_keeps_the_earlier_size() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(300.))
+                .pl(px(50.))
+                .child(
+                    El::new()
+                        .id("outer")
+                        .style("height", "200px")
+                        .child(seen("edge", Role::Heading, "10px"))
+                        .child(
+                            seen("row", Role::Image, "10px")
+                                .style("width", "calc(100% + 16px)")
+                                .style("margin", "0 -8px"),
+                        )
+                        .child(
+                            seen("tall", Role::Note, "auto")
+                                .style("min-height", "30px")
+                                .style("min-height", "calc(46% + 38px)"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let edge = bounds_of(cx, Role::Heading);
+        let row = bounds_of(cx, Role::Image);
+        let tall = bounds_of(cx, Role::Note);
+        assert_eq!(f32::from(row.origin.x - edge.origin.x), -8.);
+        assert_eq!(f32::from(row.size.width - edge.size.width), 16.);
+        assert_eq!(f32::from(tall.size.height), 30.);
     }
 
     /// `translate` by a percentage moves by a share of the element's own size, and by a fraction of a pixel it is
@@ -2253,6 +2969,439 @@ mod tests {
         assert_eq!(f32::from(bounds_of(cx, Role::Image).size.width), 500.);
         assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 500.);
         assert_eq!(content_box((540., 80.), (40., 38.)), (500., 42.));
+    }
+
+    /// A radius in percent is a share of the box it rounds, whatever sized that box: WindowButtons' light is a
+    /// `::before` with `inset: 6px` and `border-radius: 50%`, a disc in its 24px button with no width said.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_radius_in_percent_is_a_share_of_the_used_box() {
+        static LIGHTS: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&LIGHTS, "lights")
+                .child(el(&LIGHTS, "close").tag("button"))
+                // A box sized by its insets and its parent, rounded by a share of its own.
+                .child(
+                    El::new()
+                        .style("position", "relative")
+                        .style("width", "40px")
+                        .style("height", "30px")
+                        .child(
+                            El::new()
+                                .style("position", "absolute")
+                                .style("inset", "5px 4px")
+                                .style("border-radius", "25%")
+                                .style("background", "#e0685c"),
+                        ),
+                )
+                .into_any_element()
+        });
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        // A box with round corners is painted in pieces, the one in its middle square: any of the others says them.
+        let sized = |width: f32, height: f32| {
+            quads
+                .iter()
+                .rfind(|quad| {
+                    quad.bounds.size.width.as_f32() == width * scale
+                        && quad.bounds.size.height.as_f32() == height * scale
+                })
+                .unwrap_or_else(|| panic!("no quad of {width} by {height}: {quads:?}"))
+        };
+        let radii = |quad: &gpui_kit::Quad| {
+            let corners = &quad.corner_radii;
+            [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left,
+            ]
+            .map(|radius| radius.as_f32() / scale)
+        };
+        // The light: 24px less 6px a side, and half of that its radius.
+        assert_eq!(radii(sized(12., 12.)), [6.; 4]);
+        // 32px by 20px: a quarter of its shorter side, as far as a round corner goes for an elliptical one.
+        assert_eq!(radii(sized(32., 20.)), [5.; 4]);
+    }
+
+    /// A line under words is where its style puts it, as Chromium draws it: its top `text-underline-offset` under
+    /// the baseline, as thick as `text-decoration-thickness`, in `text-decoration-color`. LinkButton's, 12.5px with
+    /// its line 4px down in `--line-3`; then an element's own line, 3px thick, by the offset it inherits; and one
+    /// with neither said, a tenth of its font thick and half of that under the baseline.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_line_under_words_is_where_its_style_puts_it() {
+        static LINK: Module = Module::new("primitives/LinkButton/LinkButton.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .child(
+                    El::new().child(
+                        el(&LINK, "link")
+                            .tag("button")
+                            .style("font-size", "12.5px")
+                            .style("text-underline-offset", "4px")
+                            .style("text-decoration-color", "var(--line-3)")
+                            .text("Reads ana's branch"),
+                    ),
+                )
+                .child(
+                    El::new()
+                        .style("font-size", "20px")
+                        .style("line-height", "30px")
+                        .style("text-underline-offset", "0.25em")
+                        .child(
+                            El::new()
+                                .style("text-decoration", "underline 3px")
+                                .text("thick"),
+                        ),
+                )
+                .child(
+                    El::new()
+                        .style("font-size", "17px")
+                        .style("line-height", "24px")
+                        .style("text-decoration", "underline")
+                        .text("plain"),
+                )
+                .child(
+                    El::new()
+                        .style("width", "7px")
+                        .style("height", "7px")
+                        .style("background", "var(--line-3)"),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let (lines, underlines, quads, scale) = cx.update(|window, _| {
+            (
+                crate::observe::painted_text(window),
+                window.painted_underlines(),
+                window.painted_quads(),
+                window.scale_factor(),
+            )
+        });
+        let words: Vec<&str> = lines.iter().map(|line| &*line.text).collect();
+        assert_eq!(words, ["Reads ana's branch", "thick", "plain"]);
+        assert_eq!(underlines.len(), 3, "{underlines:?}");
+        // What is drawn of each, in device pixels: how far its top is under the baseline of its words, and how thick.
+        let drawn = |at: usize| {
+            let (line, under) = (&lines[at], &underlines[at]);
+            let top = ((f32::from(line.bounds.origin.y) * scale * 64.).round() / 64. + 0.5).floor();
+            let baseline = top
+                + f32::from(gpui_kit::baseline_in_line(
+                    line.bounds.size.height * scale,
+                    line.ascent * scale,
+                    line.descent * scale,
+                ));
+            (
+                under.bounds.origin.y.as_f32() - baseline,
+                under.thickness.as_f32(),
+            )
+        };
+        // 4px down, and a tenth of 12.5px rounded down, a pixel at least.
+        assert_eq!(drawn(0), (4. * scale, (1.25 * scale).floor().max(1.)));
+        let line_3 = quads
+            .iter()
+            .find(|quad| quad.bounds.size.width.as_f32() == 7. * scale)
+            .and_then(|quad| quad.background.as_solid())
+            .expect("the swatch");
+        assert_eq!(underlines[0].color, line_3);
+        // A quarter of 20px down, which it inherits as 5px, and 3px thick.
+        assert_eq!(drawn(1), (5. * scale, 3. * scale));
+        // A tenth of 17px, and under the baseline by half of that rounded up.
+        let thickness = 1.7 * scale;
+        assert_eq!(
+            drawn(2),
+            ((thickness / 2.).ceil().max(1.), thickness.floor().max(1.))
+        );
+        // In its words' colour where no other is said.
+        assert_ne!(underlines[2].color, line_3);
+    }
+
+    /// `writing-mode: vertical-rl` reads down the page: the board's folded column names its lane on a line turned a
+    /// quarter clockwise (`.railName`). Its box is as wide as its line is tall and as tall as its words are long,
+    /// and its words are drawn in it, turned: as the same heading across the page, on its side.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_vertical_line_reads_down_the_page() {
+        static BOARD: Module = Module::new("board/Board/Board.module.css");
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let name = |classes: &'static str, id: &'static str, role: Role| {
+                el(&BOARD, classes)
+                    .tag("h2")
+                    .id(id)
+                    .on(div().id(id).role(role))
+                    .observed()
+                    .text("In review")
+            };
+            // A folded column: what it holds one under another, each in its middle.
+            El::new()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .style("align-items", "center")
+                .style("width", "120.5px")
+                .child(name("title", "across", Role::Label))
+                .child(name("title railName", "down", Role::Heading))
+                .child(
+                    El::new()
+                        .id("held")
+                        .on(div().id("held").role(Role::Group))
+                        .observed()
+                        .style("writing-mode", "vertical-rl")
+                        .child(
+                            El::new()
+                                .style("width", "30px")
+                                .style("height", "10px")
+                                .style("border-radius", "4px 0 0 0")
+                                .style("background", "#e0685c"),
+                        ),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let (across, down) = (bounds_of(cx, Role::Label), bounds_of(cx, Role::Heading));
+        assert_eq!(down.size.width, across.size.height);
+        assert_eq!(down.size.height, across.size.width);
+        // `margin-top: 4px`, its own, is where CSS says it: above it.
+        assert_eq!(down.top() - across.bottom(), px(4.));
+        let (lines, quads, scale) = cx.update(|window, _| {
+            (
+                crate::observe::painted_text(window),
+                window.painted_quads(),
+                window.scale_factor(),
+            )
+        });
+        let words: Vec<&str> = lines.iter().map(|line| &*line.text).collect();
+        assert_eq!(words, ["In review", "In review"]);
+        // The line's box, turned: the heading's, its right edge and its top at whole pixels of the screen, a half up,
+        // as Chromium draws a line's letters from one.
+        let (flat, turned) = (lines[0].bounds, lines[1].bounds);
+        assert_eq!(turned.size.width, flat.size.height);
+        assert_eq!(turned.size.height, flat.size.width);
+        let whole = |length: Pixels| px((f32::from(length) * scale + 0.5).floor() / scale);
+        assert_eq!(turned.right(), whole(down.right()));
+        assert_eq!(turned.top(), whole(down.top()));
+        // What it holds is turned with its words: the box 30px across and 10px down stands 10px across and 30px
+        // down, and the corner rounded at its top left is at its top right.
+        let held = bounds_of(cx, Role::Group);
+        assert_eq!(held.size, gpui_kit::size(px(10.), px(30.)));
+        let quad = quads
+            .iter()
+            .rfind(|quad| quad.bounds.size.width.as_f32() == 10. * scale)
+            .expect("the box");
+        let at = |length: gpui_kit::ScaledPixels| length.as_f32() / scale;
+        assert_eq!(at(quad.bounds.size.height), 30.);
+        assert_eq!(px(at(quad.bounds.right())), whole(held.right()));
+        assert_eq!(px(at(quad.bounds.top())), whole(held.top()));
+        let corners = &quad.corner_radii;
+        assert_eq!(
+            [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left
+            ]
+            .map(at),
+            [0., 4., 0., 0.]
+        );
+    }
+
+    /// `overflow-y: auto` scrolls what overflows it: the wheel moves what it holds, no further than its end, and it
+    /// stays there in the frames after, kept by the part's id.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn what_overflows_scrolls() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .id("list")
+                .style("height", "100px")
+                .style("width", "200px")
+                .style("overflow-y", "auto")
+                .child(seen("first", Role::Heading, "150px"))
+                .child(seen("last", Role::Image, "150px"))
+                .into_any_element()
+        });
+        let top =
+            |cx: &mut gpui_kit::VisualTestContext| f32::from(bounds_of(cx, Role::Heading).top());
+        let wheel = |down: f32, cx: &mut gpui_kit::VisualTestContext| {
+            cx.simulate_event(gpui_kit::ScrollEvent {
+                position: inside(10., 10.),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-down))),
+                modifiers: Modifiers::none(),
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                source: gpui_kit::ScrollSource::Pointer,
+            });
+            frame(cx);
+        };
+        let rest = top(cx);
+        wheel(60., cx);
+        assert_eq!(top(cx), rest - 60.);
+        // It stays where it was scrolled to.
+        frame(cx);
+        assert_eq!(top(cx), rest - 60.);
+        // 300px in 100px: 200px to scroll, and no more.
+        wheel(500., cx);
+        assert_eq!(top(cx), rest - 200.);
+        wheel(-500., cx);
+        assert_eq!(top(cx), rest);
+    }
+
+    /// The container units are shares of the nearest container's content box: `50cqw` of a container 400px wide
+    /// is 200px, `25cqi` 100px, and `cqh` a share of the viewport's height where no container has one, as an
+    /// `inline-size` container hasn't. A part drawn inside a foreign element reads the container around that
+    /// element, and its `@container` queries are that container's: AgentTabs' body, one column in a narrow panel.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn container_units_are_shares_of_the_container() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let half = || {
+                seen("half", Role::Heading, "10px")
+                    .style("width", "calc(50cqw - 20px)")
+                    .style("margin-left", "25cqi")
+            };
+            div()
+                .w(px(600.))
+                .child(
+                    El::new()
+                        .id("box")
+                        .style("container-type", "inline-size")
+                        .style("width", "400px")
+                        .style("padding", "0 20px")
+                        .child(half())
+                        .child(seen("tall", Role::Label, "10cqh"))
+                        // What a component the engine didn't make draws inside it is in the same container.
+                        .element(
+                            div()
+                                .child(seen("inside", Role::Image, "10px").style("width", "50cqw")),
+                        ),
+                )
+                .child(
+                    el(&TABS, "panel")
+                        .id("panel")
+                        .style("width", "540px")
+                        .element(
+                            div().child(
+                                el(&TABS, "body")
+                                    .child(el(&TABS, "main").child(seen(
+                                        "main",
+                                        Role::Note,
+                                        "10px",
+                                    )))
+                                    .child(el(&TABS, "aside").child(seen(
+                                        "aside",
+                                        Role::Group,
+                                        "10px",
+                                    ))),
+                            ),
+                        ),
+                )
+                .into_any_element()
+        });
+        // A container is measured as it is drawn: what reads it holds from the next frame.
+        frame(cx);
+        let (half, inside) = (bounds_of(cx, Role::Heading), bounds_of(cx, Role::Image));
+        // 400px less 20px of padding a side: 360px of content.
+        assert_eq!(f32::from(half.size.width), 160.);
+        assert_eq!(f32::from(inside.size.width), 180.);
+        assert_eq!(f32::from(half.left() - inside.left()), 90.);
+        let viewport = cx.update(|window, _| window.viewport_size().height);
+        assert_eq!(bounds_of(cx, Role::Label).size.height, viewport / 10.);
+        // One column: the panel's 500px of content are under its 520px.
+        assert_eq!(f32::from(bounds_of(cx, Role::Note).size.width), 500.);
+        assert_eq!(f32::from(bounds_of(cx, Role::Group).size.width), 500.);
+    }
+
+    /// The engine follows the focus into what it didn't make. A part that stands for a control a foreign element
+    /// draws (`tag("input")`) has `:focus` and `:focus-visible` while that element has the focus, so Question's
+    /// `.option:has(.input:focus-visible)` rings its option; a foreign element itself is asked them from around it,
+    /// as TaskLaunch's `.pickable:has(:focus-visible)` asks, and shows the focus the keyboard gave; and
+    /// `:focus-within` holds of a part that doesn't say it, as WindowButtons' lights take their colours.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn the_focus_in_a_foreign_element_is_seen() {
+        use gpui_kit::FocusHandle;
+        static QUESTION: Module = Module::new("thread/Question/Question.module.css");
+        static LAUNCH: Module = Module::new("coordinator/TaskLaunch/TaskLaunch.module.css");
+        static LIGHTS: Module = Module::new("chrome/WindowButtons/WindowButtons.module.css");
+        let handles: Rc<RefCell<Vec<FocusHandle>>> = Rc::default();
+        let mut app = app();
+        let cx = open(&mut app, {
+            let handles = handles.clone();
+            move |window, cx| {
+                handles.borrow_mut().clear();
+                // What a component of GPUI's own draws: something that takes the focus, with no class and no state
+                // the engine is told.
+                let mut field = |name: &'static str| {
+                    let handle = window
+                        .use_keyed_state(name, cx, |_, cx| cx.focus_handle())
+                        .read(cx)
+                        .clone();
+                    handles.borrow_mut().push(handle.clone());
+                    div().id(name).track_focus(&handle).w(px(40.)).h(px(10.))
+                };
+                El::new()
+                    .child(
+                        el(&QUESTION, "option")
+                            .id("option")
+                            .child(el(&QUESTION, "input").tag("input").element(field("typed"))),
+                    )
+                    .child(el(&LAUNCH, "pickable").id("row").element(field("picked")))
+                    .child(
+                        el(&LIGHTS, "lights")
+                            .id("lights")
+                            .child(el(&LIGHTS, "close").tag("button"))
+                            .element(field("among")),
+                    )
+                    .into_any_element()
+            }
+        });
+        // An outline is a box with a border and nothing in it; the light is the only disc.
+        let drawn = |cx: &mut gpui_kit::VisualTestContext| {
+            let quads = cx.update(|window, _| window.painted_quads());
+            let mut rings: Vec<Bounds<gpui_kit::ScaledPixels>> = Vec::new();
+            for quad in &quads {
+                if quad.border_widths.top.as_f32() > 0. && !rings.contains(&quad.bounds) {
+                    rings.push(quad.bounds);
+                }
+            }
+            let light = quads
+                .iter()
+                .rfind(|quad| {
+                    quad.corner_radii.top_left.as_f32() > 0.
+                        && quad.border_widths.top.as_f32() == 0.
+                })
+                .and_then(|quad| quad.background.as_solid())
+                .expect("the light");
+            (rings.len(), light)
+        };
+        let focus = |at: usize, cx: &mut gpui_kit::VisualTestContext| {
+            let handle = handles.borrow()[at].clone();
+            cx.update(|window, cx| handle.focus(window, cx));
+            frame(cx);
+        };
+        let (rest, unlit) = drawn(cx);
+        // A control that takes text shows its focus however it came.
+        focus(0, cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        // Another shows the focus the keyboard gave it.
+        focus(1, cx);
+        assert_eq!(drawn(cx), (rest, unlit));
+        crate::primitives::harness::keys("a", cx);
+        frame(cx);
+        assert_eq!(drawn(cx), (rest + 1, unlit));
+        // `.lights:focus-within .close::before`: red while the focus is among the lights.
+        focus(2, cx);
+        let (rings, lit) = drawn(cx);
+        assert_eq!(rings, rest);
+        assert_ne!(lit, unlit);
+        cx.update(|window, cx| window.blur(cx));
+        frame(cx);
+        assert_eq!(drawn(cx), (rest, unlit));
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on

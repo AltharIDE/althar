@@ -201,6 +201,7 @@ pub fn draw(
     window: &mut Window,
 ) -> AnyElement {
     let tag = &*element.name;
+    althar_kit::css::value::drawn_at(window.scale_factor());
     let Read { css, styles, .. } = read(element, at);
     let parent_font = f32::from(window.text_style().font_size.to_pixels(window.rem_size()));
     let em = css.font_px(parent_font);
