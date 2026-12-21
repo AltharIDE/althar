@@ -8,7 +8,9 @@ use crate::tree::Registry;
 pub mod flow;
 mod step;
 mod code_block;
+mod failed_logs;
 mod inline;
+mod mcp_act;
 mod plan;
 mod round;
 mod snippet;
@@ -16,6 +18,8 @@ mod terminal;
 mod thread;
 mod tool;
 mod turn;
+mod clear_chat;
+mod system_line;
 mod relayed;
 mod model_move;
 mod althar_line;
@@ -25,10 +29,13 @@ mod worked_for;
 mod reasoning;
 mod not_brought_in;
 mod thread_skeleton;
+mod work_line;
 
 pub fn register(registry: &mut Registry) {
     code_block::register(registry);
+    failed_logs::register(registry);
     inline::register(registry);
+    mcp_act::register(registry);
     plan::register(registry);
     round::register(registry);
     snippet::register(registry);
@@ -46,4 +53,7 @@ pub fn register(registry: &mut Registry) {
     althar_line::register(registry);
     model_move::register(registry);
     relayed::register(registry);
+    system_line::register(registry);
+    clear_chat::register(registry);
+    work_line::register(registry);
 }

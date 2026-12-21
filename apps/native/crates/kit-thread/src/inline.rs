@@ -11,9 +11,7 @@ use althar_kit::{
     },
 };
 use althar_words::words;
-use gpui_kit::{
-    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, Window,
-};
+use gpui_kit::{App, ElementId, IntoElement, RenderOnce, SharedString, Window};
 
 use crate::part::IntoEl;
 
@@ -71,7 +69,12 @@ impl RenderOnce for FileRef {
 impl IntoEl for FileRef {
     fn into_el(self, _: &mut Window, _: &mut App) -> El {
         let t = words().kit.thread.file_ref;
-        let name = self.path.rsplit('/').next().unwrap_or(&self.path).to_owned();
+        let name = self
+            .path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&self.path)
+            .to_owned();
         let at = self.line.map(whole);
         let place: SharedString = match &at {
             Some(line) => format!("{}:{line}", self.path).into(),
@@ -122,9 +125,9 @@ impl IntoEl for FileRef {
                 true,
             )
         }));
-        El::new().style("display", "contents").element(
-            Tooltip::new((self.id, "tip"), opener, tip).align(Align::Start),
-        )
+        El::new()
+            .style("display", "contents")
+            .element(Tooltip::new((self.id, "tip"), opener, tip).align(Align::Start))
     }
 }
 
@@ -188,17 +191,25 @@ impl IntoEl for Cite {
             (
                 Trigger {
                     pressable,
-                    root: el(&STYLES, "cite").tag("button").id(id).text(n),
+                    root: el(&STYLES, "cite")
+                        .tag("button")
+                        .style("vertical-align", "baseline")
+                        .id(id)
+                        .text(n),
                 }
                 .into_any_element(),
                 true,
             )
         }));
-        El::new().style("display", "contents").element(
-            HoverCard::new((self.id, "card"), opener, self.card, self.says)
-                .width(260.)
-                .placement(Placement::Above),
-        )
+        // The card is drawn round the button, an inline box of its own: it sits where the button does (`vertical-align: 4px`).
+        El::new()
+            .style("display", "inline-block")
+            .style("vertical-align", "4px")
+            .element(
+                HoverCard::new((self.id, "card"), opener, self.card, self.says)
+                    .width(260.)
+                    .placement(Placement::Above),
+            )
     }
 }
 

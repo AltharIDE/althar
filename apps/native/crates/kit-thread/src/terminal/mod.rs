@@ -12,8 +12,8 @@ use std::rc::Rc;
 
 use althar_kit::{
     css::{El, Module, el},
-    foundations::{Icon, IconName},
     forced::{self, Kind},
+    foundations::{Icon, IconName},
     primitives::{Pressable, Skeleton, Width},
 };
 use althar_words::words;
@@ -21,10 +21,7 @@ use gpui_kit::{
     App, ElementId, IntoElement, RenderOnce, SharedString, Window, prelude::FluentBuilder as _,
 };
 
-use crate::{
-    part::IntoEl,
-    terminal::exit_shown::ExitShown,
-};
+use crate::{part::IntoEl, terminal::exit_shown::ExitShown};
 
 static STYLES: Module = Module::new("thread/Terminal/Terminal.module.css");
 
@@ -75,7 +72,10 @@ pub fn plain_terminal_line(line: &str) -> String {
                 // OSC: up to BEL or ESC \, not crossing another escape.
                 Some(']') => {
                     let mut end = at + 2;
-                    while chars.get(end).is_some_and(|c| *c != '\u{7}' && *c != '\u{1b}') {
+                    while chars
+                        .get(end)
+                        .is_some_and(|c| *c != '\u{7}' && *c != '\u{1b}')
+                    {
                         end += 1;
                     }
                     match (chars.get(end), chars.get(end + 1)) {
@@ -118,7 +118,9 @@ fn ends_in_wc(command: &str) -> bool {
     let mut words = after.split_whitespace();
     words.next() == Some("wc")
         && words.all(|flag| {
-            flag.len() > 1 && flag.starts_with('-') && flag[1..].chars().all(|c| c.is_ascii_alphabetic())
+            flag.len() > 1
+                && flag.starts_with('-')
+                && flag[1..].chars().all(|c| c.is_ascii_alphabetic())
         })
 }
 
@@ -276,10 +278,7 @@ impl RenderOnce for Terminal {
 
 /// A line: its words, ended by the newline the web's carries, which is what gives an empty one its height.
 fn line(class: &'static str, text: impl Into<SharedString>) -> El {
-    el(&STYLES, class)
-        .tag("span")
-        .text(text)
-        .text("\n")
+    el(&STYLES, class).tag("span").text(text).text("\n")
 }
 
 impl IntoEl for Terminal {
@@ -423,9 +422,14 @@ impl RenderOnce for Earlier {
             .on(root)
             .observed()
             .child(
-                el(&STYLES, "chevron")
-                    .tag("svg")
-                    .styling(Icon::new(if self.open { IconName::ChevronD } else { IconName::ChevronU }).size(10.)),
+                el(&STYLES, "chevron").tag("svg").styling(
+                    Icon::new(if self.open {
+                        IconName::ChevronD
+                    } else {
+                        IconName::ChevronU
+                    })
+                    .size(10.),
+                ),
             )
             .text(self.label)
     }
@@ -437,7 +441,10 @@ mod tests {
 
     #[test]
     fn plain_line_takes_off_colour_title_and_link_codes() {
-        assert_eq!(plain_terminal_line("\u{1b}[31mFAIL\u{1b}[0m a.test.ts"), "FAIL a.test.ts");
+        assert_eq!(
+            plain_terminal_line("\u{1b}[31mFAIL\u{1b}[0m a.test.ts"),
+            "FAIL a.test.ts"
+        );
         assert_eq!(plain_terminal_line("\u{1b}]0;bun test\u{7}done"), "done");
         assert_eq!(
             plain_terminal_line("see \u{1b}]8;;https://a.test\u{1b}\\a.test\u{1b}]8;;\u{1b}\\"),
@@ -462,10 +469,16 @@ mod tests {
     #[test]
     fn tidy_drops_the_padding_wc_sets_its_count_in() {
         assert_eq!(
-            tidy_terminal_lines(&["docs/a.md", "      95"], Some("ls docs; ls docs/decisions | wc -l")),
+            tidy_terminal_lines(
+                &["docs/a.md", "      95"],
+                Some("ls docs; ls docs/decisions | wc -l")
+            ),
             ["docs/a.md", "95"]
         );
-        assert_eq!(tidy_terminal_lines(&["      95"], Some("cat a | wc -l")), ["95"]);
+        assert_eq!(
+            tidy_terminal_lines(&["      95"], Some("cat a | wc -l")),
+            ["95"]
+        );
         assert_eq!(
             tidy_terminal_lines(&["  12 docs/a.md", "   3 docs/b.md"], None),
             ["12 docs/a.md", " 3 docs/b.md"]
@@ -488,8 +501,15 @@ mod tests {
             tidy_terminal_lines(&["counts:", "  total:", "      95"], None),
             ["counts:", "  total:", "      95"]
         );
-        assert_eq!(tidy_terminal_lines(&["retries", "  3", "  12"], None), ["retries", "  3", "  12"]);
-        for command in ["cat config.yaml", "wc -l a | cat config.yaml", "cat a | wc -l; cat config.yaml"] {
+        assert_eq!(
+            tidy_terminal_lines(&["retries", "  3", "  12"], None),
+            ["retries", "  3", "  12"]
+        );
+        for command in [
+            "cat config.yaml",
+            "wc -l a | cat config.yaml",
+            "cat a | wc -l; cat config.yaml",
+        ] {
             assert_eq!(
                 tidy_terminal_lines(&["value:", "      95"], Some(command)),
                 ["value:", "      95"]

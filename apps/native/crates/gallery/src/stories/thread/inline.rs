@@ -23,7 +23,7 @@ pub fn register(registry: &mut Registry) {
     });
 }
 
-fn file_ref(props: &Props, window: &mut Window, cx: &mut App) -> El {
+pub fn file_ref(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let mut file = FileRef::new(props.id(), props.text("path"));
     if let Some(line) = props.get::<f64>("line") {
         file = file.line(line);
@@ -34,7 +34,7 @@ fn file_ref(props: &Props, window: &mut Window, cx: &mut App) -> El {
     file.into_el(window, cx)
 }
 
-fn cite(props: &Props, window: &mut Window, cx: &mut App) -> El {
+pub fn cite(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let says: String = props
         .nodes("children")
         .iter()

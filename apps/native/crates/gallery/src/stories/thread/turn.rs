@@ -8,7 +8,7 @@ use althar_kit_thread::{
 };
 use gpui_kit::{App, IntoElement, Window};
 
-use super::flow::{fill, held};
+use super::flow::{fill_parts, held};
 use crate::tree::{Props, Registry};
 
 const TURN: &str = "src/thread/Turn/Turn.tsx";
@@ -50,6 +50,6 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     turn.into_el(window, cx)
 }
 
-pub fn prose_part(props: &Props, _: &mut Window, _: &mut App) -> El {
-    fill(prose(props.bool("dim")), props.nodes("children"))
+pub fn prose_part(props: &Props, window: &mut Window, cx: &mut App) -> El {
+    fill_parts(prose(props.bool("dim")), props.nodes("children"), window, cx)
 }

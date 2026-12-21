@@ -24,3 +24,12 @@ pub mod reasoning;
 pub mod plan;
 pub mod relayed;
 pub mod round;
+pub mod failed_logs;
+pub mod mcp_act;
+pub mod system_line;
+pub mod virtual_blocks;
+
+#[cfg(test)]
+mod flow_test;
+pub mod work_line;
+pub mod clear_chat;

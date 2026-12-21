@@ -20,6 +20,8 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/AltharLine/AltharLine.tsx", "AltharLine", super::althar_line::part),
     ("src/thread/ModelMove/ModelMove.tsx", "ModelMove", super::model_move::part),
     ("src/thread/Relayed/Relayed.tsx", "Relayed", super::relayed::part),
+    ("src/thread/SystemLine/SystemLine.tsx", "SystemLine", super::system_line::part),
+    ("src/thread/ClearChat/ClearedLine.tsx", "ClearedLine", super::clear_chat::part),
     ("src/thread/You/You.tsx", "You", super::you::part),
     ("src/thread/Step/Step.tsx", "Step", super::step::part),
     ("src/thread/WorkedFor/WorkedFor.tsx", "WorkedFor", super::worked_for::part),
@@ -29,8 +31,16 @@ const PARTS: &[(&str, &str, MakePart)] = &[
     ("src/thread/Terminal/Terminal.tsx", "Terminal", super::terminal::part),
     ("src/thread/Snippet/Snippet.tsx", "Snippet", super::snippet::part),
     ("src/thread/Plan/Plan.tsx", "Plan", super::plan::part),
+    ("src/thread/McpAct/McpAct.tsx", "McpAct", super::mcp_act::part),
+    ("src/thread/FailedLogs/FailedLogs.tsx", "FailedLogs", super::failed_logs::part),
     ("src/thread/Round/Round.tsx", "Round", super::round::part),
     ("src/thread/CodeBlock/CodeBlock.tsx", "CodeBlock", super::code_block::part),
+    ("src/thread/WorkLine/WorkLine.tsx", "WorkLine", super::work_line::part),
+    ("src/thread/WorkLine/WorkLine.tsx", "WorkSaid", super::work_line::said_part),
+    ("src/thread/WorkLine/WorkLine.tsx", "WorkNote", super::work_line::note_part),
+    ("src/thread/WorkLine/WorkLine.tsx", "WorkShots", super::work_line::shots_part),
+    ("src/thread/Inline/Inline.tsx", "FileRef", super::inline::file_ref),
+    ("src/thread/Inline/Inline.tsx", "Cite", super::inline::cite),
 ];
 
 /// `nodes` as what a part of the flow holds: each part of the flow as its element, anything else as it is drawn.
@@ -56,8 +66,58 @@ pub fn column(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> El {
     holding(El::new(), held(nodes, window, cx))
 }
 
-/// `nodes` as `el`'s children, as React renders them into it: words as words, what sits in a line of them as an
-/// inline box, and anything else as a block.
+/// One of a line's nodes, made: words, a part of the flow that sits in the line (whose own CSS places it there), what
+/// else sits in it as an inline box, or a block.
+pub enum Piece {
+    Text(gpui_kit::SharedString),
+    Part(El),
+    Inline(Node),
+    Block(Node),
+}
+
+/// `nodes` as the pieces of a line, each part of the flow among them made as its element.
+pub fn pieces(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Piece> {
+    nodes
+        .into_iter()
+        .map(|node| {
+            if let Some(text) = node.text() {
+                return Piece::Text(text);
+            }
+            let make = PARTS
+                .iter()
+                .find(|(module, export, _)| node.is(module, export))
+                .map(|(_, _, make)| *make);
+            match (make, node.props()) {
+                (Some(make), Some(props)) => Piece::Part(make(&props, window, cx)),
+                _ => match node.element() {
+                    Some(element) if html::inline_level(element, node.scope()) => {
+                        Piece::Inline(node)
+                    }
+                    _ => Piece::Block(node),
+                },
+            }
+        })
+        .collect()
+}
+
+/// `pieces` as `el`'s children, as React renders them into it: words as words, a part as an element of its tree,
+/// what else sits in a line as an inline box, and anything else as a block.
+pub fn put(el: El, pieces: Vec<Piece>) -> El {
+    pieces.into_iter().fold(el, |el, piece| match piece {
+        Piece::Text(text) => el.text(text),
+        Piece::Part(part) => el.child(part),
+        Piece::Inline(node) => el.inline(node),
+        Piece::Block(node) => el.element(node),
+    })
+}
+
+/// `nodes` as `el`'s children, the parts of the flow among them made as elements of its tree ([`pieces`], [`put`]).
+pub fn fill_parts(el: El, nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> El {
+    put(el, pieces(nodes, window, cx))
+}
+
+/// `nodes` as `el`'s children, where no window is at hand to make a part of the flow with: words as words, what
+/// sits in a line of them as an inline box, and anything else as a block.
 pub fn fill(mut el: El, nodes: Vec<Node>) -> El {
     for node in nodes {
         el = match (node.text(), node.element()) {

@@ -4,7 +4,6 @@
 use althar_kit::{
     css::{El, Module, el},
     foundations::{Brand, BrandMark, Icon, IconName},
-    observe::ObservePart as _,
 };
 use althar_words::{Part, words};
 use gpui_kit::{

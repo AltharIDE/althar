@@ -1,0 +1,541 @@
+//! `thread/Thread/VirtualBlocks`: a long thread's blocks, drawn only near the view: what is on screen, and about a
+//! screen above and below it, so the thread opens, scrolls and switches as fast with two thousand messages as with
+//! twenty (DEV-57).
+//!
+//! On the web the blocks stay the thread's own children under one scroller, with gaps as tall as what isn't drawn.
+//! Natively the thread drawn in part is GPUI's `list` ([`ListState`]): it is the scroller, it lays out only what
+//! shows and [`OVERSCAN`] beyond it, keeps the height each block was last drawn at, follows its bottom while the
+//! person is at it, and holds what is in view where it was as blocks above it grow or come.
+//!
+//! Each block is drawn in the thread's column of its own (`.measure > .thread`), since a list's rows know nothing of
+//! one another. The thread's rhythm (Thread.module.css) reads a part against the one before it, so each block
+//! starts with a stand-in for the end of the block before: an element that draws nothing and carries its rhythm
+//! ([`Ending`]), as the web's gap takes the rhythm of the block it stands after. What follows is spaced as it would
+//! be in a thread drawn whole.
+//!
+//! What it keeps working: a reply streaming in place (a block in view is laid out again each frame), the thread
+//! following its bottom, the navigator's stops and a search or link that takes the person to an item
+//! (`althar_kit::dom::virtual_thread`, which draws its block first), and its blocks' heights for the thread opened
+//! again ([`Blocks::remembered`]).
+
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+
+use althar_kit::{
+    css::{El, Module, el},
+    dom::{
+        Rhythm,
+        virtual_thread::{VirtualStop, VirtualThread},
+    },
+};
+use gpui_kit::{
+    AnyElement, App, FollowMode, Global, IntoElement, ListAlignment, ListOffset, ListState,
+    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, div, list, px,
+};
+
+use crate::part::{Held, holding};
+
+static STYLES: Module = Module::new("thread/Thread/Thread.module.css");
+
+/// How far beyond the view it draws, at least, in px.
+pub const OVERSCAN: f32 = 900.;
+/// Threads whose heights are kept, at most.
+const MEMORIES: usize = 40;
+
+/// How a block ends: what the block after it is spaced against.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ending {
+    /// Its last part's rhythm.
+    pub rhythm: Option<Rhythm>,
+    /// Its last part is a turn with an actions row, which is the space under it already.
+    pub actions: bool,
+}
+
+/// What a block is to the rest of the window: its key, which stays with it as blocks come before or after it, the
+/// navigator's stop where it is a message of the person's, and the items it holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Block {
+    pub key: SharedString,
+    pub stop: Option<(SharedString, SharedString)>,
+    pub items: Vec<SharedString>,
+}
+
+struct Inner {
+    list: ListState,
+    blocks: RefCell<Vec<Block>>,
+}
+
+/// A thread drawn in part, as its consumer keeps it: the blocks it has and where the person is in them.
+#[derive(Clone)]
+pub struct Blocks(Rc<Inner>);
+
+/// The threads whose heights are kept, the latest used last.
+#[derive(Default)]
+struct Memories(VecDeque<(SharedString, Blocks)>);
+
+impl Global for Memories {}
+
+impl Default for Blocks {
+    fn default() -> Blocks {
+        Blocks::new()
+    }
+}
+
+impl Blocks {
+    /// A thread with no blocks yet, which opens at its bottom and follows it.
+    pub fn new() -> Blocks {
+        let list = ListState::new(0, ListAlignment::Bottom, px(OVERSCAN));
+        list.set_follow_mode(FollowMode::Tail);
+        Blocks(Rc::new(Inner {
+            list,
+            blocks: RefCell::new(Vec::new()),
+        }))
+    }
+
+    /// The thread kept under `memory` (its id), so one opened again is laid out as it was; a new one where none is.
+    pub fn remembered(memory: impl Into<SharedString>, cx: &mut App) -> Blocks {
+        let memory: SharedString = memory.into();
+        let memories = &mut cx.default_global::<Memories>().0;
+        if let Some(at) = memories.iter().position(|(key, _)| *key == memory) {
+            let kept = memories.remove(at).expect("the one found");
+            memories.push_back(kept.clone());
+            return kept.1;
+        }
+        let made = Blocks::new();
+        memories.push_back((memory, made.clone()));
+        while memories.len() > MEMORIES {
+            memories.pop_front();
+        }
+        made
+    }
+
+    /// The blocks the thread has now. Those that stay keep the height they were drawn at: only what changed between
+    /// the blocks that open and close both lists is laid out anew.
+    pub fn set(&self, blocks: Vec<Block>) {
+        let mut kept = self.0.blocks.borrow_mut();
+        let (was, now) = (kept.len(), blocks.len());
+        let head = kept
+            .iter()
+            .zip(&blocks)
+            .take_while(|(old, new)| old.key == new.key)
+            .count();
+        let tail = kept[head..]
+            .iter()
+            .rev()
+            .zip(blocks[head..].iter().rev())
+            .take_while(|(old, new)| old.key == new.key)
+            .count();
+        if head + tail < was || head + tail < now {
+            self.0.list.splice(head..was - tail, now - head - tail);
+        }
+        *kept = blocks;
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.blocks.borrow().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Whether the thread follows its bottom: the person is at it.
+    pub fn follows(&self) -> bool {
+        self.0.list.is_following_tail()
+    }
+
+    /// Takes the person to the thread's bottom, which it then follows.
+    pub fn to_bottom(&self) {
+        self.0.list.scroll_to_end();
+    }
+
+    /// Scrolls by `distance` px, as a wheel does: up from the bottom, it stops following it.
+    pub fn scroll_by(&self, distance: f32) {
+        if distance < 0. {
+            self.0.list.pause_following_tail();
+        }
+        self.0.list.scroll_by(px(distance));
+    }
+
+    /// The list's own state, for a scrollbar.
+    pub fn list(&self) -> &ListState {
+        &self.0.list
+    }
+
+    fn index_of(&self, key: &str) -> Option<usize> {
+        self.0
+            .blocks
+            .borrow()
+            .iter()
+            .position(|block| &*block.key == key)
+    }
+}
+
+impl VirtualThread for Blocks {
+    fn stops(&self, _: &App) -> Vec<VirtualStop> {
+        self.0
+            .blocks
+            .borrow()
+            .iter()
+            .filter_map(|block| {
+                let (prompt, reply) = block.stop.clone()?;
+                Some(VirtualStop {
+                    key: block.key.clone(),
+                    prompt,
+                    reply,
+                })
+            })
+            .collect()
+    }
+
+    fn top_of(&self, key: &str, _: &App) -> Option<f32> {
+        // Where a block drawn is, from the view's top; one not drawn has no place until it is brought.
+        let at = self.index_of(key)?;
+        let (item, view) = (self.0.list.bounds_for_item(at)?, self.0.list.viewport_bounds());
+        Some(f32::from(item.top() - view.top()))
+    }
+
+    fn bring(&self, key: &str, offset: f32, _: &mut App) {
+        if let Some(at) = self.index_of(key) {
+            self.0.list.scroll_to(ListOffset {
+                item_ix: at,
+                offset_in_item: px(-offset),
+            });
+        }
+    }
+
+    fn bring_item(&self, item: &str, _: &mut App) -> bool {
+        let at = self
+            .0
+            .blocks
+            .borrow()
+            .iter()
+            .position(|block| block.items.iter().any(|one| &**one == item));
+        match at {
+            Some(at) => {
+                self.0.list.scroll_to_reveal_item(at);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+type RenderBlock = Rc<dyn Fn(usize, &mut Window, &mut App) -> Vec<Held>>;
+type EndingOf = Rc<dyn Fn(usize) -> Ending>;
+
+/// A long thread, drawn in part: the scroller, and in it each block near the view in the thread's column.
+#[derive(IntoElement)]
+pub struct VirtualBlocks {
+    blocks: Blocks,
+    render: RenderBlock,
+    ending: EndingOf,
+    wide: bool,
+}
+
+impl VirtualBlocks {
+    /// The thread `blocks` keeps, each block drawn by `render` as the parts of the flow it holds.
+    pub fn new(
+        blocks: &Blocks,
+        render: impl Fn(usize, &mut Window, &mut App) -> Vec<Held> + 'static,
+    ) -> VirtualBlocks {
+        VirtualBlocks {
+            blocks: blocks.clone(),
+            render: Rc::new(render),
+            ending: Rc::new(|_| Ending::default()),
+            wide: false,
+        }
+    }
+
+    /// How each block ends, which the block after it is spaced against.
+    pub fn ending(mut self, ending: impl Fn(usize) -> Ending + 'static) -> VirtualBlocks {
+        self.ending = Rc::new(ending);
+        self
+    }
+
+    /// The wider column (`ThreadMeasure`'s `wide`).
+    pub fn wide(mut self, wide: bool) -> VirtualBlocks {
+        self.wide = wide;
+        self
+    }
+}
+
+/// What stands for the end of the block before: nothing drawn, with its rhythm and its actions row for the
+/// selectors that read them.
+fn stand_in(ending: Ending) -> El {
+    let mut before = El::new().style("display", "none");
+    if let Some(rhythm) = ending.rhythm {
+        before = before.attr("data-rhythm", rhythm.name());
+    }
+    if ending.actions {
+        before = before.child(El::new().attr("data-turn-actions", ""));
+    }
+    before
+}
+
+/// One block in the thread's column: `.measure > .thread`, after the stand-in for the block before it.
+fn block(at: usize, held: Vec<Held>, before: Option<Ending>, wide: bool) -> AnyElement {
+    let mut thread = el(&STYLES, "thread")
+        .attr("data-arrivals", "")
+        .attr("data-thread-column", "")
+        .id(SharedString::from(format!("block-{at}")));
+    if let Some(before) = before {
+        thread = thread.child(stand_in(before));
+    }
+    let thread = holding(thread, held);
+    // A row of its own, so the first part's margin stays inside it: a list's rows are measured each by itself.
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .child(el(&STYLES, if wide { "measure wide" } else { "measure" }).child(thread))
+        .into_any_element()
+}
+
+impl RenderOnce for VirtualBlocks {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let (render, ending, wide) = (self.render, self.ending, self.wide);
+        list(self.blocks.0.list.clone(), move |at, window, cx| {
+            let before = at.checked_sub(1).map(|before| ending(before));
+            block(at, render(at, window, cx), before, wide)
+        })
+        .size_full()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use althar_kit::{
+        dom::{Rhythm, virtual_thread::VirtualThread as _},
+        foundations::vocabulary::ToolKind,
+        primitives::ModelInfo,
+    };
+    use gpui_kit::{App, IntoElement as _, ParentElement as _, Role, Styled as _, Window, div, px};
+
+    use super::{Block, Blocks, Ending, VirtualBlocks};
+    use crate::{
+        flow_test::{app, frame, nodes, open},
+        part::{Held, IntoEl as _},
+        tool::Tool,
+        turn::{Turn, prose},
+        you::You,
+    };
+
+    fn blocks(keys: &[&str]) -> Vec<Block> {
+        keys.iter()
+            .map(|key| Block {
+                key: (*key).into(),
+                stop: key
+                    .starts_with('y')
+                    .then(|| (format!("asked {key}").into(), "answered".into())),
+                items: vec![format!("item-{key}").into()],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn it_has_the_blocks_it_was_last_given() {
+        let thread = Blocks::new();
+        assert!(thread.is_empty());
+        thread.set(blocks(&["y1", "t1", "y2"]));
+        assert_eq!(thread.len(), 3);
+        assert_eq!(thread.list().item_count(), 3);
+        thread.set(blocks(&["y0", "y1", "t1", "y2", "t2"]));
+        assert_eq!(thread.list().item_count(), 5);
+        thread.set(blocks(&["y1"]));
+        assert_eq!(thread.list().item_count(), 1);
+    }
+
+    #[test]
+    fn it_follows_its_bottom_from_the_start() {
+        assert!(Blocks::new().follows());
+    }
+
+    #[test]
+    fn it_tells_the_navigator_every_message_it_holds_drawn_or_not() {
+        let cx = app();
+        let thread = Blocks::new();
+        thread.set(blocks(&["y1", "t1", "y2", "t2"]));
+        cx.update(|cx| {
+            let stops = thread.stops(cx);
+            assert_eq!(
+                stops.iter().map(|stop| &*stop.key).collect::<Vec<_>>(),
+                ["y1", "y2"]
+            );
+            assert_eq!(&*stops[0].prompt, "asked y1");
+            assert!(thread.bring_item("item-t2", cx));
+            assert!(!thread.bring_item("nowhere", cx));
+        });
+    }
+
+    #[test]
+    fn it_remembers_a_thread_opened_again() {
+        let cx = app();
+        cx.update(|cx| {
+            let first = Blocks::remembered("thread-1", cx);
+            first.set(blocks(&["y1", "t1"]));
+            assert_eq!(Blocks::remembered("thread-1", cx).len(), 2);
+            assert_eq!(Blocks::remembered("thread-2", cx).len(), 0);
+        });
+    }
+
+    /// A thread of `count` blocks, a message of the person's and the turn that answered it by turns, in a window a
+    /// little smaller than a laptop's.
+    fn long_thread(count: usize) -> (Blocks, Vec<Block>) {
+        let keys: Vec<Block> = (0..count)
+            .map(|at| Block {
+                key: format!("b{at}").into(),
+                stop: (at % 2 == 0).then(|| (format!("asked {at}").into(), "answered".into())),
+                items: vec![format!("item-{at}").into()],
+            })
+            .collect();
+        let thread = Blocks::new();
+        thread.set(keys.clone());
+        (thread, keys)
+    }
+
+    fn draw_block(at: usize, window: &mut Window, cx: &mut App) -> Vec<Held> {
+        if at % 2 == 0 {
+            return vec![Held::part(
+                You::new(("you", at))
+                    .said(format!("Refunds should rate-limit like charges do. Match the headers exactly. ({at})"))
+                    .at("2h ago"),
+                window,
+                cx,
+            )];
+        }
+        let model = ModelInfo {
+            id: "opus".into(),
+            name: "Claude Opus 5".into(),
+            short: "Opus 5".into(),
+            ..ModelInfo::default()
+        };
+        vec![Held::part(
+            Turn::model(("turn", at), model)
+                .at("2h ago")
+                .part(Tool::new(("read", at), ToolKind::Read, "Read", "src/charges/limit.ts").meta("42 lines").into_el(window, cx))
+                .part(Tool::new(("run", at), ToolKind::Run, "Ran", "pnpm test refunds").took("4s").into_el(window, cx))
+                .part(prose(false).text(format!(
+                    "Refunds now share the partner budget with charges and answer 429 with Retry-After in seconds. \
+                     Tests and lint pass. The refund router was added after the limiter and never wrapped, so it now \
+                     goes through the same bucket as charges do. ({at})"
+                )))
+                .copy("Done."),
+            window,
+            cx,
+        )]
+    }
+
+    fn ending(at: usize) -> Ending {
+        Ending {
+            rhythm: (at % 2 == 0).then_some(Rhythm::You),
+            actions: at % 2 == 1,
+        }
+    }
+
+    fn show<'a>(
+        thread: &Blocks,
+        app: &'a mut gpui_kit::TestAppContext,
+    ) -> &'a mut gpui_kit::VisualTestContext {
+        let thread = thread.clone();
+        open(app, move |_, _| {
+            div()
+                .w(px(900.))
+                .h(px(800.))
+                .child(VirtualBlocks::new(&thread, draw_block).ending(ending))
+                .into_any_element()
+        })
+    }
+
+    #[test]
+    fn it_opens_a_long_thread_at_its_bottom_drawing_only_what_is_near_it() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        let articles: Vec<_> = nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Article)
+            .collect();
+        // What fits in 800 px and 900 px either side of it, never the four hundred.
+        assert!(
+            articles.len() > 2 && articles.len() < 60,
+            "{} articles drawn",
+            articles.len()
+        );
+        assert!(thread.follows());
+        // Its last block ends at the view's bottom: the window is 16 px in, and 800 px tall.
+        let lowest = articles
+            .iter()
+            .map(|node| f32::from(node.bounds.bottom()))
+            .fold(0., f32::max);
+        assert!((lowest - 816.).abs() < 40., "the last block ends at {lowest}");
+    }
+
+    #[test]
+    fn it_draws_what_scrolls_into_view_and_stops_following_once_the_person_scrolls_up() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        thread.scroll_by(-4000.);
+        frame(cx);
+        assert!(!thread.follows());
+        let articles = nodes(cx)
+            .into_iter()
+            .filter(|node| node.node.role() == Role::Article)
+            .count();
+        assert!(articles > 2 && articles < 60, "{articles} articles drawn");
+    }
+
+    #[test]
+    fn it_brings_a_block_far_off_into_view() {
+        let mut app = app();
+        let (thread, _) = long_thread(400);
+        let cx = show(&thread, &mut app);
+        cx.update(|_, cx| thread.bring("b10", 0., cx));
+        frame(cx);
+        let top = cx.update(|_, cx| thread.top_of("b10", cx));
+        assert!(top.is_some_and(|top| top.abs() < 1.), "b10 at {top:?}");
+    }
+
+    /// How long a thread of two thousand blocks takes to lay out and to scroll (DEV-57), printed for whoever runs it:
+    /// `cargo test --release -p althar-kit-thread two_thousand -- --nocapture`. It holds only to bounds no machine
+    /// that runs the suite should miss; the figures are the test platform's, which lays out, prepaints and paints
+    /// each frame's scene without a GPU behind it.
+    #[test]
+    fn a_thread_of_two_thousand_blocks_lays_out_and_scrolls() {
+        let mut app = app();
+        let (thread, _) = long_thread(2000);
+        let began = Instant::now();
+        let cx = show(&thread, &mut app);
+        let opened = began.elapsed();
+        // A second frame, with its styles kept from the first.
+        let began = Instant::now();
+        frame(cx);
+        let again = began.elapsed();
+        // A wheel's worth at a time, up through two hundred frames.
+        let mut frames = Vec::new();
+        for _ in 0..200 {
+            let began = Instant::now();
+            thread.scroll_by(-120.);
+            frame(cx);
+            frames.push(began.elapsed());
+        }
+        // A jump far off, to a block never drawn, as a search or the navigator makes.
+        let began = Instant::now();
+        cx.update(|_, cx| thread.bring("b100", 0., cx));
+        frame(cx);
+        let jumped = began.elapsed();
+        frames.sort();
+        let mean = frames.iter().sum::<Duration>() / frames.len() as u32;
+        println!(
+            "2,000 blocks: opened in {opened:?}, next frame {again:?}; scrolling 120 px a frame: mean {mean:?}, \
+             median {:?}, p95 {:?}, worst {:?}; a jump to block 100 {jumped:?}",
+            frames[frames.len() / 2],
+            frames[frames.len() * 95 / 100],
+            frames[frames.len() - 1],
+        );
+        assert!(opened < Duration::from_secs(5), "opening took {opened:?}");
+        assert!(mean < Duration::from_millis(250), "a scrolled frame took {mean:?}");
+    }
+}

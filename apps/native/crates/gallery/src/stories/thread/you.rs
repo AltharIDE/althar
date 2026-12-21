@@ -7,7 +7,7 @@ use althar_kit_thread::{
 };
 use gpui_kit::{App, IntoElement, Window};
 
-use super::flow::fill;
+use super::flow::{pieces, put};
 use crate::tree::{Props, Registry};
 
 const YOU: &str = "src/thread/You/You.tsx";
@@ -25,7 +25,8 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
     let said = props.nodes("children");
     let empty = said.is_empty() || (said.len() == 1 && said[0].text().is_some_and(|text| text.is_empty()));
     if !empty {
-        you = you.said_with(move |p| fill(p, said));
+        let said = pieces(said, window, cx);
+        you = you.said_with(move |p| put(p, said));
     }
     if let Some(at) = props.str("at") {
         you = you.at(at.to_owned());

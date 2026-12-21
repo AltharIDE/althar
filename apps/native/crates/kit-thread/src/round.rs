@@ -10,8 +10,7 @@ use althar_kit::{
 };
 use gpui_kit::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, Window, div,
-    prelude::FluentBuilder as _,
+    Role, SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::part::{Held, IntoEl, holding};
@@ -118,10 +117,9 @@ impl IntoEl for Round {
             None => El::new()
                 .style("display", "inline-flex")
                 .styling(Model::new((id.clone(), "model"), self.model).strong(true)),
-            Some(Signed { voice, mark }) => el(&STYLES, "signed")
-                .tag("span")
-                .element(mark)
-                .text(voice),
+            Some(Signed { voice, mark }) => {
+                el(&STYLES, "signed").tag("span").element(mark).text(voice)
+            }
         };
         let mut head = el(&STYLES, "head").tag("header").child(who);
         if let Some(part) = self.part {
