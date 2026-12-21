@@ -9,18 +9,21 @@
 //!
 //! # What Electron did that isn't here yet
 //!
-//! - From pages.ts: yielding to the person mid-action (`personUsed`), the comment overlay's marks and pins, network
-//!   logs beyond failed loads and refusals, downloads, permission prompts (all refused, as Electron refused all but
-//!   writing to the clipboard), the page's sleep and wake, and the worker previews and tunnels (`workerPreview*.ts`,
-//!   `workerTunnels.ts`).
-//! - From the helper: the cursor's custom images, file choosers, drag and drop, context menus, accessibility through
-//!   the helper, and the Linux sandbox (the helper runs CEF with `no_sandbox`). `<select>` lists, input methods,
-//!   JavaScript dialogs and the guards on a page's navigations and pop-ups are here.
+//! - From pages.ts: the comment overlay's marks and pins, what an action set going (`aftermath`), network logs
+//!   beyond failed loads, refusals and downloads, and the worker previews and tunnels (`workerPreview*.ts`,
+//!   `workerTunnels.ts`, which go through the workspace's connection). Here: the agents' calls, yielding to the
+//!   person, dialogs, the viewport's emulation, console logs, sleep and wake, downloads refused and offered to the
+//!   person's browser, permissions refused, and each owner's profile on disk.
+//! - From the helper: the cursor's custom images, file choosers, drag and drop, accessibility through the helper,
+//!   and the Linux sandbox (the helper runs CEF with `no_sandbox`). A page has no context menu, as Electron's had
+//!   none. `<select>` lists, input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
+//!   own platform; headless where there is no display) and the guards on a page's navigations and pop-ups are here.
 //! - Canvases: the window has no canvas viewer yet (it comes with its canvas screens); [`canvases::shown`] draws one
 //!   in the helper, served from the artifact store, steered as `canvasNavigation` steers it.
 //! - CEF's H.264, HEVC and AAC: its standard build plays none (the gate's note).
 //! - A dialog an agent answers goes through the window's protocol, not DevTools: CEF doesn't hand DevTools'
-//!   `Page.handleJavaScriptDialog` to the dialog the helper holds.
+//!   `Page.handleJavaScriptDialog` to the dialog the helper holds. CEF's Alloy runtime denies notifications and the
+//!   location itself, so those requests aren't said in the page's line.
 //!
 //! # macOS and Windows
 //!
