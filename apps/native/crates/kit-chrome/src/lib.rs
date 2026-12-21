@@ -35,13 +35,10 @@ mod sheet;
 pub mod sign_in_ends;
 #[cfg(feature = "wip-finder")]
 pub mod status_line;
-#[cfg(feature = "wip-task")]
 pub mod task_header;
 #[cfg(feature = "wip-task")]
 pub mod task_menu;
-#[cfg(feature = "wip-task")]
 pub mod task_parts;
-#[cfg(feature = "wip-task")]
 pub mod task_waits;
 #[cfg(feature = "wip-finder")]
 pub mod terminal_view;

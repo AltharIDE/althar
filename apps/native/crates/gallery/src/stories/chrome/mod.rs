@@ -30,13 +30,10 @@ pub mod run_place;
 pub mod sign_in_ends;
 #[cfg(feature = "chrome-wip-finder")]
 pub mod status_line;
-#[cfg(feature = "chrome-wip-task")]
 pub mod task_header;
 #[cfg(feature = "chrome-wip-task")]
 pub mod task_menu;
-#[cfg(feature = "chrome-wip-task")]
 pub mod task_parts;
-#[cfg(feature = "chrome-wip-task")]
 pub mod task_waits;
 #[cfg(feature = "chrome-wip-finder")]
 pub mod terminal_view;
@@ -51,19 +48,16 @@ use crate::tree::Registry;
 pub fn register(registry: &mut Registry) {
     chrome_button::register(registry);
     window_buttons::register(registry);
-        back_crumb::register(registry);
-        room_switch::register(registry);
-        work_status::register(registry);
-        project_switcher::register(registry);
-        title_bar::register(registry);
+    back_crumb::register(registry);
+    room_switch::register(registry);
+    work_status::register(registry);
+    project_switcher::register(registry);
+    title_bar::register(registry);
     run_button::register(registry);
     #[cfg(feature = "chrome-wip-task")]
     task_menu::register(registry);
-    #[cfg(feature = "chrome-wip-task")]
     task_waits::register(registry);
-    #[cfg(feature = "chrome-wip-task")]
     task_header::register(registry);
-    #[cfg(feature = "chrome-wip-task")]
     task_parts::register(registry);
     load_meter::register(registry);
     #[cfg(feature = "chrome-wip-meters")]
