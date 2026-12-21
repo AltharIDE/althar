@@ -9,5 +9,8 @@
 //! says how one is ported and shown to match.
 
 pub mod code;
+pub mod diff;
+pub mod inked;
 pub mod markdown;
 pub mod shell;
+pub mod table;

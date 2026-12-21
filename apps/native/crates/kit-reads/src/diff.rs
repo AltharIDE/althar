@@ -1,0 +1,891 @@
+//! `thread/Diff`: the file's own lines in their colours, with the changed words inside a line marked more strongly, so
+//! the eye lands on what moved.
+//!
+//! A long diff's rows go in chunks as the web's do (`lib/code/chunks.ts`); GPUI paints only what its scroller shows,
+//! so each chunk is laid out but not painted off screen, and takes its colours with the rest.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+    sync::LazyLock,
+};
+
+use althar_kit::{
+    code::{
+        Run,
+        chunks::{CHUNK, chunk_of, width_of},
+        syntax::{TokenLines, tokens},
+    },
+    css::{El, Module, el},
+    forced::{self, Kind},
+    foundations::DiffLineKind,
+    primitives::{Pressable, VisuallyHidden},
+};
+use althar_words::{types::DiffText, words};
+use gpui_kit::{
+    AnyElement, App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
+};
+use regex::Regex;
+use serde::Deserialize;
+
+use crate::inked::{Stretch, inked, stretches_of};
+
+static STYLES: Module = Module::new("thread/Diff/Diff.module.css");
+
+/// A line of a diff. Context lines carry both numbers; an added line only its new one, a removed line only its old
+/// one. `changed` names the stretches of the line that differ from its counterpart, marked where they occur.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DiffLine {
+    Hunk {
+        text: String,
+    },
+    Context {
+        old: u32,
+        new: u32,
+        text: String,
+    },
+    Added {
+        new: u32,
+        text: String,
+        #[serde(default)]
+        changed: Vec<String>,
+    },
+    Removed {
+        old: u32,
+        text: String,
+        #[serde(default)]
+        changed: Vec<String>,
+    },
+}
+
+impl DiffLine {
+    pub fn kind(&self) -> DiffLineKind {
+        match self {
+            DiffLine::Hunk { .. } => DiffLineKind::Hunk,
+            DiffLine::Context { .. } => DiffLineKind::Context,
+            DiffLine::Added { .. } => DiffLineKind::Added,
+            DiffLine::Removed { .. } => DiffLineKind::Removed,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        match self {
+            DiffLine::Hunk { text }
+            | DiffLine::Context { text, .. }
+            | DiffLine::Added { text, .. }
+            | DiffLine::Removed { text, .. } => text,
+        }
+    }
+
+    /// Its number in the file as it was, where it has one.
+    pub fn old(&self) -> Option<u32> {
+        match self {
+            DiffLine::Context { old, .. } | DiffLine::Removed { old, .. } => Some(*old),
+            _ => None,
+        }
+    }
+
+    /// Its number in the new file, where it has one.
+    pub fn new(&self) -> Option<u32> {
+        match self {
+            DiffLine::Context { new, .. } | DiffLine::Added { new, .. } => Some(*new),
+            _ => None,
+        }
+    }
+
+    fn changed(&self) -> &[String] {
+        match self {
+            DiffLine::Added { changed, .. } | DiffLine::Removed { changed, .. } => changed,
+            _ => &[],
+        }
+    }
+}
+
+/// Something said about a line, shown under it: a review's finding, or a comment of the person's, there.
+pub struct DiffNote {
+    pub key: SharedString,
+    /// The line it is about, from 1: of the new file, or with `old`, of the file as it was, for a line taken out.
+    pub line: u32,
+    pub old: bool,
+    /// Where it goes among the lines given, by its place in them, in place of its line: a comment being written,
+    /// under the lines picked.
+    pub at: Option<usize>,
+    pub node: AnyElement,
+}
+
+/// A stretch of the lines picked, by where they are in the lines given, `from` to `to` inclusive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct DiffPick {
+    pub from: usize,
+    pub to: usize,
+}
+
+/// What a story's JSON gives a diff.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DiffProps {
+    pub lines: Vec<DiffLine>,
+    /// What changed: usually the file.
+    pub label: Option<SharedString>,
+    /// The file, whose name says the language its lines are coloured in. Without it, or in a language not coloured,
+    /// they show plain.
+    pub path: Option<SharedString>,
+    /// Show the old line numbers beside the new ones. Off in narrow places, where the new numbers are enough.
+    pub old_numbers: bool,
+    /// Fold unchanged stretches longer than this many lines on each side of a change into a row that opens them in
+    /// place: for a diff of a whole file. Without it, every line shows, hunk headers and all.
+    pub fold: Option<usize>,
+    /// The lines picked, marked; those beside them kept out of the folds.
+    pub picked: Option<DiffPick>,
+}
+
+/// Picks the line at `at` among those given, to comment on: with `extend` (Shift held), from the line picked already.
+pub type OnPick = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
+
+/// A line to show; a folded stretch of unchanged ones, from where it starts in the lines and how many; or where a diff
+/// read in hunks skips lines, with the function git names there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    Line { at: usize },
+    Fold { at: usize, count: usize },
+    Gap { at: usize, place: String },
+}
+
+impl Row {
+    /// Where it is in the diff's lines: the line it shows, the first it folds, or the hunk that marks its gap.
+    fn place(&self) -> usize {
+        match self {
+            Row::Line { at } | Row::Fold { at, .. } | Row::Gap { at, .. } => *at,
+        }
+    }
+}
+
+/// A hunk's header, `@@ -10,6 +10,8 @@ checkout`: where its old lines start, and the function it is in.
+fn hunk_of(text: &str) -> (u32, String) {
+    static HUNK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@ ?(.*)$").expect("a hunk's pattern")
+    });
+    match HUNK.captures(text) {
+        Some(found) => (
+            found[1].parse().unwrap_or(1),
+            found
+                .get(2)
+                .map(|m| m.as_str().trim().to_owned())
+                .unwrap_or_default(),
+        ),
+        None => (1, String::new()),
+    }
+}
+
+/// The lines with each long unchanged stretch folded, but for `keep` lines beside a change; a stretch that opens or
+/// ends the file keeps only the side that faces a change. A hunk header that opens the whole file goes; one after lines
+/// skipped, in a diff too long to read whole, marks the gap.
+pub fn folded(
+    lines: &[DiffLine],
+    keep: usize,
+    opened: &BTreeSet<usize>,
+    kept: &BTreeSet<usize>,
+) -> Vec<Row> {
+    let mut rows = Vec::new();
+    let context = |at: usize| matches!(lines.get(at), Some(DiffLine::Context { .. }));
+    let mut i = 0;
+    while i < lines.len() {
+        let line = &lines[i];
+        if let DiffLine::Hunk { text } = line {
+            let (from, place) = hunk_of(text);
+            if i > 0 || from > 1 {
+                rows.push(Row::Gap { at: i, place });
+            }
+            i += 1;
+            continue;
+        }
+        // A changed line, or one a note is about, shows with the lines beside it.
+        if !context(i) || kept.contains(&i) {
+            rows.push(Row::Line { at: i });
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while context(end) && !kept.contains(&end) {
+            end += 1;
+        }
+        let before = if i == 0
+            || lines[..i]
+                .iter()
+                .all(|one| one.kind() == DiffLineKind::Hunk)
+        {
+            0
+        } else {
+            keep
+        };
+        let after = if end >= lines.len() { 0 } else { keep };
+        let hidden = (end - i) as isize - before as isize - after as isize;
+        for at in i..end {
+            let shown = at < i + before
+                || at + after >= end
+                || opened.contains(&(i + before))
+                || hidden <= 1;
+            if shown {
+                rows.push(Row::Line { at });
+            } else if at == i + before {
+                rows.push(Row::Fold {
+                    at,
+                    count: hidden as usize,
+                });
+            }
+        }
+        i = end;
+    }
+    rows
+}
+
+/// Which of the lines a note about the new file's `line` goes under: that line, or where it isn't among them (taken
+/// out, or in a stretch a diff read in hunks skips), the last line before it; the first line, with none.
+pub fn note_at(lines: &[DiffLine], line: u32, old: bool) -> usize {
+    if old {
+        // A line taken out goes under itself where it shows; else as the new file's line it was taken out after would.
+        if let Some(found) = lines.iter().position(|one| {
+            matches!(one, DiffLine::Removed { .. } | DiffLine::Context { .. })
+                && one.old() == Some(line)
+        }) {
+            return found;
+        }
+    }
+    let mut before = None;
+    for (at, one) in lines.iter().enumerate() {
+        let Some(new) = one.new() else { continue };
+        if new == line {
+            return at;
+        }
+        if new < line {
+            before = Some(at);
+        }
+    }
+    before.unwrap_or_else(|| {
+        lines
+            .iter()
+            .position(|one| one.kind() != DiffLineKind::Hunk)
+            .unwrap_or(0)
+    })
+}
+
+/// A diff's two sides, each as a file of its own, so what spans lines (a block comment, a template string, JSX)
+/// colours as it would in the file: the old side its context and removed lines, the new side its context and added
+/// ones, in order, and where each line of the diff is in them (`None` where it isn't).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub old: String,
+    pub new: String,
+    pub old_at: Vec<Option<usize>>,
+    pub new_at: Vec<Option<usize>>,
+}
+
+pub fn sides_of(lines: &[DiffLine]) -> Sides {
+    let mut old: Vec<&str> = Vec::new();
+    let mut new: Vec<&str> = Vec::new();
+    let mut sides = Sides::default();
+    for line in lines {
+        let in_old = matches!(line, DiffLine::Context { .. } | DiffLine::Removed { .. });
+        let in_new = matches!(line, DiffLine::Context { .. } | DiffLine::Added { .. });
+        sides.old_at.push(in_old.then(|| {
+            old.push(line.text());
+            old.len() - 1
+        }));
+        sides.new_at.push(in_new.then(|| {
+            new.push(line.text());
+            new.len() - 1
+        }));
+    }
+    sides.old = old.join("\n");
+    sides.new = new.join("\n");
+    sides
+}
+
+/// Where a line's changed stretches are, a flag for each of its bytes: every occurrence of each; overlapping ones
+/// merge.
+fn marks_of(text: &str, changed: &[String]) -> Vec<bool> {
+    let mut on = vec![false; text.len()];
+    for word in changed.iter().filter(|word| !word.is_empty()) {
+        let mut from = 0;
+        while let Some(found) = text[from..].find(word.as_str()) {
+            let start = from + found;
+            on[start..start + word.len()].fill(true);
+            from = start + word.len();
+        }
+    }
+    on
+}
+
+/// A run of a line's stretches, marked as changed or not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Painted {
+    pub marked: bool,
+    pub stretches: Vec<Stretch>,
+}
+
+/// A line's text in its inks, where it has them, with its changed stretches marked over them: each stretch cut where a
+/// mark starts or ends, so a mark holds whole pieces of them.
+pub fn paint(text: &str, runs: Option<&[Run]>, changed: &[String]) -> Vec<Painted> {
+    let stretches = stretches_of(text, runs);
+    if changed.is_empty() {
+        return vec![Painted {
+            marked: false,
+            stretches,
+        }];
+    }
+    let on = marks_of(text, changed);
+    let mut painted: Vec<Painted> = Vec::new();
+    let mut at = 0;
+    for stretch in stretches {
+        let bytes = stretch.text.len();
+        let mut from = 0;
+        while from < bytes {
+            let marked = on[at + from];
+            let mut to = from + 1;
+            while to < bytes && (on[at + to] == marked || !stretch.text.is_char_boundary(to)) {
+                to += 1;
+            }
+            let piece = Stretch {
+                text: stretch.text[from..to].to_owned(),
+                style: stretch.style,
+            };
+            match painted.last_mut() {
+                Some(last) if last.marked == marked => last.stretches.push(piece),
+                _ => painted.push(Painted {
+                    marked,
+                    stretches: vec![piece],
+                }),
+            }
+            from = to;
+        }
+        at += bytes;
+    }
+    painted
+}
+
+/// The file's own lines in their colours, with the changed words inside a line marked more strongly, so the eye lands
+/// on what moved.
+#[derive(IntoElement)]
+pub struct Diff {
+    id: ElementId,
+    props: DiffProps,
+    notes: Vec<DiffNote>,
+    on_pick: Option<OnPick>,
+    text: DiffText,
+    style: StyleRefinement,
+}
+
+impl Diff {
+    pub fn new(id: impl Into<ElementId>, lines: Vec<DiffLine>) -> Diff {
+        Diff::from_props(
+            id,
+            DiffProps {
+                lines,
+                ..DiffProps::default()
+            },
+        )
+    }
+
+    pub fn from_props(id: impl Into<ElementId>, props: DiffProps) -> Diff {
+        Diff {
+            id: id.into(),
+            props,
+            notes: Vec::new(),
+            on_pick: None,
+            text: words().kit.thread.diff,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn label(mut self, label: impl Into<SharedString>) -> Diff {
+        self.props.label = Some(label.into());
+        self
+    }
+
+    pub fn path(mut self, path: impl Into<SharedString>) -> Diff {
+        self.props.path = Some(path.into());
+        self
+    }
+
+    pub fn old_numbers(mut self, on: bool) -> Diff {
+        self.props.old_numbers = on;
+        self
+    }
+
+    pub fn fold(mut self, keep: usize) -> Diff {
+        self.props.fold = Some(keep);
+        self
+    }
+
+    pub fn notes(mut self, notes: Vec<DiffNote>) -> Diff {
+        self.notes = notes;
+        self
+    }
+
+    /// Makes each line's number a button that picks it, to comment on.
+    pub fn on_pick(
+        mut self,
+        on_pick: impl Fn(usize, bool, &mut Window, &mut App) + 'static,
+    ) -> Diff {
+        self.on_pick = Some(Rc::new(on_pick));
+        self
+    }
+
+    pub fn picked(mut self, picked: Option<DiffPick>) -> Diff {
+        self.props.picked = picked;
+        self
+    }
+
+    pub fn text(mut self, text: DiffText) -> Diff {
+        self.text = text;
+        self
+    }
+}
+
+impl Styled for Diff {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// What every line of one diff is drawn with.
+struct Drawing<'a> {
+    id: &'a ElementId,
+    lines: &'a [DiffLine],
+    sides: Option<&'a Sides>,
+    old: Option<&'a TokenLines>,
+    new: Option<&'a TokenLines>,
+    old_numbers: bool,
+    on_pick: Option<&'a OnPick>,
+    picked: Option<DiffPick>,
+    tab_at: Option<usize>,
+    focus_at: gpui_kit::Entity<Option<usize>>,
+    text: &'a DiffText,
+}
+
+impl Drawing<'_> {
+    /// A line's runs, where it has any: from its side's colours, none for a hunk's header.
+    fn runs(&self, at: usize) -> Option<&[Run]> {
+        let sides = self.sides?;
+        match &self.lines[at] {
+            DiffLine::Hunk { .. } => None,
+            DiffLine::Removed { .. } => self.old?.get(sides.old_at[at]?),
+            _ => self.new?.get(sides.new_at[at]?),
+        }
+    }
+
+    fn line(&self, at: usize, window: &mut Window, cx: &mut App) -> El {
+        let line = &self.lines[at];
+        let (sign, said, class) = match line {
+            DiffLine::Added { .. } => ("+", Some(self.text.added), Some("add")),
+            DiffLine::Removed { .. } => ("-", Some(self.text.removed), Some("del")),
+            DiffLine::Hunk { .. } => ("", None, Some("hunk")),
+            DiffLine::Context { .. } => ("", None, None),
+        };
+        let picked = self.picked.is_some_and(|p| at >= p.from && at <= p.to);
+        let number_cell = |n: Option<u32>| {
+            let cell = el(&STYLES, "n").tag("span");
+            match n {
+                Some(n) => cell.text(n.to_string()),
+                None => cell,
+            }
+        };
+        // a removed line has no new number; in the one-column form it shows its old one
+        let numbers: Vec<El> = if self.old_numbers {
+            vec![number_cell(line.old()), number_cell(line.new())]
+        } else {
+            vec![number_cell(line.new().or(line.old()))]
+        };
+        let mut row = el(&STYLES, "line");
+        if let Some(class) = class {
+            row = row.class(&STYLES, class);
+        }
+        if picked {
+            row = row.class(&STYLES, "picked").attr("data-picked", "true");
+        }
+        let number = line.new().or(line.old());
+        row = match (self.on_pick, number) {
+            (Some(on_pick), Some(number)) => {
+                let name = self.text.pick(f64::from(number), line.new().is_none());
+                let id = ElementId::NamedInteger("pick".into(), at as u64);
+                let on_pick = on_pick.clone();
+                let focus_at = self.focus_at.clone();
+                let (host, pointer) = Pressable {
+                    pressed: Some(picked),
+                    tab_index: Some(if self.tab_at == Some(at) { 0 } else { -1 }),
+                    on_click: Some(Rc::new(move |event, window, cx| {
+                        focus_at.update(cx, |focus_at, _| *focus_at = Some(at));
+                        on_pick(at, event.modifiers().shift, window, cx);
+                    })),
+                    ..Pressable::new(
+                        id.clone(),
+                        name.into(),
+                        forced::take(Kind::new("button").attr("data-at", "")),
+                    )
+                }
+                .build(window, cx);
+                row.child(
+                    el(&STYLES, "pick")
+                        .tag("button")
+                        .attr("data-at", at.to_string())
+                        .id(id)
+                        .pointer(pointer)
+                        .on(host)
+                        .observed()
+                        .children(numbers),
+                )
+            }
+            _ => row.children(numbers),
+        };
+        let mut sign_cell = el(&STYLES, "sign").tag("span").text(sign);
+        if let Some(said) = said {
+            sign_cell = sign_cell.element(VisuallyHidden::new(format!(" {said}")));
+        }
+        let mut words = El::new().tag("span");
+        for run in paint(line.text(), self.runs(at), line.changed()) {
+            words = if run.marked {
+                words.child(inked(El::new().tag("mark"), &run.stretches))
+            } else {
+                inked(words, &run.stretches)
+            };
+        }
+        row.child(sign_cell).child(words)
+    }
+
+    /// Rows of a diff: its lines, in their colours where they have them, with the notes under them; its folds and its
+    /// gaps.
+    fn rows(
+        &self,
+        rows: &[Row],
+        under: &mut BTreeMap<usize, Vec<AnyElement>>,
+        opened: &gpui_kit::Entity<BTreeSet<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<El> {
+        let mut out = Vec::new();
+        for row in rows {
+            match row {
+                Row::Gap { place, .. } => {
+                    let mut gap = el(&STYLES, "line hunk").child(el(&STYLES, "n").tag("span"));
+                    if self.old_numbers {
+                        gap = gap.child(el(&STYLES, "n").tag("span"));
+                    }
+                    out.push(
+                        gap.child(el(&STYLES, "sign").tag("span").text("⋯"))
+                            .child(El::new().tag("span").text(place.clone())),
+                    );
+                }
+                Row::Fold { at, count } => {
+                    let words: SharedString = self.text.unchanged(*count as f64).into();
+                    let id = ElementId::NamedChild(
+                        std::sync::Arc::new(self.id.clone()),
+                        format!("fold-{at}").into(),
+                    );
+                    let opened = opened.clone();
+                    let at = *at;
+                    let (host, pointer) = Pressable {
+                        on_click: Some(Rc::new(move |_, window, cx| {
+                            opened.update(cx, |opened, _| {
+                                opened.insert(at);
+                            });
+                            window.refresh();
+                        })),
+                        ..Pressable::new(
+                            id.clone(),
+                            words.clone(),
+                            forced::take(Kind::new("button")),
+                        )
+                    }
+                    .build(window, cx);
+                    out.push(
+                        el(&STYLES, "fold")
+                            .tag("button")
+                            .id(id)
+                            .pointer(pointer)
+                            .on(host)
+                            .observed()
+                            .text(words),
+                    );
+                }
+                Row::Line { at } => {
+                    out.push(self.line(*at, window, cx));
+                    for node in under.remove(at).unwrap_or_default() {
+                        out.push(el(&STYLES, "under").element(node));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+impl RenderOnce for Diff {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Diff {
+            id,
+            props,
+            notes,
+            on_pick,
+            text,
+            style,
+        } = self;
+        let lines = &props.lines;
+        let opened = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "opened".into()),
+            cx,
+            |_, _| BTreeSet::<usize>::new(),
+        );
+        // The line number in the tab order, where lines can be picked: the last one picked, else the first line.
+        let focus_at = window.use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
+            cx,
+            |_, _| None::<usize>,
+        );
+        // The notes by the line they go under, in the order given.
+        let mut under: BTreeMap<usize, Vec<AnyElement>> = BTreeMap::new();
+        for note in notes {
+            let at = note
+                .at
+                .unwrap_or_else(|| note_at(lines, note.line, note.old));
+            under.entry(at).or_default().push(note.node);
+        }
+        let mut kept: BTreeSet<usize> = under.keys().copied().collect();
+        if let Some(picked) = props.picked {
+            kept.extend(picked.from..=picked.to);
+        }
+        let rows: Vec<Row> = match props.fold {
+            None => (0..lines.len()).map(|at| Row::Line { at }).collect(),
+            Some(keep) => folded(lines, keep, opened.read(cx), &kept),
+        };
+        // Of the lines shown, the one whose number is in the tab order: the last gone to, else the last picked, else
+        // the first.
+        let shown: Vec<usize> = rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Line { at } if lines[*at].kind() != DiffLineKind::Hunk => Some(*at),
+                _ => None,
+            })
+            .collect();
+        let tab_at = [*focus_at.read(cx), props.picked.map(|p| p.to)]
+            .into_iter()
+            .flatten()
+            .find(|at| shown.contains(at))
+            .or(shown.first().copied());
+        let sides = props.path.as_ref().map(|_| sides_of(lines));
+        let path = props.path.clone().unwrap_or_default();
+        let side_tokens =
+            |which: &str, text: Option<&String>, window: &mut Window, cx: &mut App| {
+                let text = text
+                    .filter(|text| !text.is_empty())
+                    .map(|text| SharedString::from(text.clone()));
+                tokens(
+                    ElementId::NamedChild(std::sync::Arc::new(id.clone()), which.to_owned().into()),
+                    text.as_ref(),
+                    &path,
+                    window,
+                    cx,
+                )
+            };
+        let old = side_tokens("old", sides.as_ref().map(|s| &s.old), window, cx);
+        let new = side_tokens("new", sides.as_ref().map(|s| &s.new), window, cx);
+        let drawing = Drawing {
+            id: &id,
+            lines,
+            sides: sides.as_ref(),
+            old: old.as_ref(),
+            new: new.as_ref(),
+            old_numbers: props.old_numbers,
+            on_pick: on_pick.as_ref(),
+            picked: props.picked,
+            tab_at,
+            focus_at,
+            text: &text,
+        };
+        let label: SharedString = props.label.clone().unwrap_or_else(|| text.changes.into());
+        let mut root = el(&STYLES, "diff")
+            .when(props.old_numbers, |root| root.class(&STYLES, "both"))
+            .attr("data-diff", "")
+            .id(id.clone())
+            .on(div()
+                .id(id.clone())
+                .role(Role::Group)
+                .aria_label(label)
+                .overflow_x_scroll())
+            .observed()
+            .refine(&style);
+        if rows.len() <= CHUNK {
+            root = root.children(drawing.rows(&rows, &mut under, &opened, window, cx));
+        } else {
+            // A long diff's rows in chunks, by where each is in the lines, so opening a fold adds its lines to the
+            // chunks they are in.
+            let mut chunks: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
+            for row in rows {
+                chunks.entry(chunk_of(row.place())).or_default().push(row);
+            }
+            for chunk in chunks.values() {
+                let mut widest = 0;
+                let mut folds = 0;
+                let mut notes = 0;
+                for row in chunk {
+                    match row {
+                        Row::Fold { .. } => folds += 1,
+                        Row::Line { at } => {
+                            widest = widest.max(width_of(lines[*at].text()));
+                            notes += under.get(at).map_or(0, Vec::len);
+                        }
+                        Row::Gap { .. } => {}
+                    }
+                }
+                root = root.child(
+                    el(&STYLES, "chunk")
+                        .style("--rows", (chunk.len() - folds).to_string())
+                        .style("--folds", folds.to_string())
+                        .style("--notes", notes.to_string())
+                        .style("--cols", widest.to_string())
+                        .children(drawing.rows(chunk, &mut under, &opened, window, cx)),
+                );
+            }
+        }
+        root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn context(old: u32, new: u32) -> DiffLine {
+        DiffLine::Context {
+            old,
+            new,
+            text: format!("line {new}"),
+        }
+    }
+
+    fn added(new: u32) -> DiffLine {
+        DiffLine::Added {
+            new,
+            text: format!("added {new}"),
+            changed: Vec::new(),
+        }
+    }
+
+    fn removed(old: u32) -> DiffLine {
+        DiffLine::Removed {
+            old,
+            text: format!("removed {old}"),
+            changed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn reads_a_line_as_the_web_writes_it() {
+        let line: DiffLine =
+            serde_json::from_str(r#"{ "kind": "added", "new": 3, "text": "a", "changed": ["a"] }"#)
+                .unwrap();
+        assert_eq!(
+            line,
+            DiffLine::Added {
+                new: 3,
+                text: "a".into(),
+                changed: vec!["a".into()]
+            }
+        );
+    }
+
+    #[test]
+    fn folds_a_long_unchanged_stretch_keeping_lines_beside_the_change() {
+        let mut lines: Vec<DiffLine> = (1..=10).map(|n| context(n, n)).collect();
+        lines.push(added(11));
+        lines.extend((12..=21).map(|n| context(n - 1, n)));
+        let rows = folded(&lines, 3, &BTreeSet::new(), &BTreeSet::new());
+        // the stretch that opens the file keeps only the side facing the change
+        assert_eq!(rows[0], Row::Fold { at: 0, count: 7 });
+        assert_eq!(rows[1], Row::Line { at: 7 });
+        assert!(rows.contains(&Row::Line { at: 10 }));
+        assert_eq!(rows.last(), Some(&Row::Fold { at: 14, count: 7 }));
+        // opened, a fold shows its lines
+        let opened = BTreeSet::from([0]);
+        let rows = folded(&lines, 3, &opened, &BTreeSet::new());
+        assert_eq!(rows[0], Row::Line { at: 0 });
+    }
+
+    #[test]
+    fn a_fold_of_one_line_shows_it() {
+        let mut lines = vec![added(1)];
+        lines.extend((2..=8).map(|n| context(n, n)));
+        lines.push(added(9));
+        let rows = folded(&lines, 3, &BTreeSet::new(), &BTreeSet::new());
+        assert!(rows.iter().all(|row| matches!(row, Row::Line { .. })));
+    }
+
+    #[test]
+    fn a_hunk_after_skipped_lines_marks_the_gap() {
+        let lines = vec![
+            DiffLine::Hunk {
+                text: "@@ -10,6 +10,8 @@ checkout".into(),
+            },
+            context(10, 10),
+        ];
+        let rows = folded(&lines, 3, &BTreeSet::new(), &BTreeSet::new());
+        assert_eq!(
+            rows[0],
+            Row::Gap {
+                at: 0,
+                place: "checkout".into()
+            }
+        );
+        let lines = vec![
+            DiffLine::Hunk {
+                text: "@@ -1,6 +1,8 @@".into(),
+            },
+            context(1, 1),
+        ];
+        let rows = folded(&lines, 3, &BTreeSet::new(), &BTreeSet::new());
+        assert_eq!(rows, vec![Row::Line { at: 1 }]);
+    }
+
+    #[test]
+    fn places_a_note_under_its_line_or_the_one_before() {
+        let lines = vec![context(1, 1), removed(2), added(2), context(3, 3)];
+        assert_eq!(note_at(&lines, 2, false), 2);
+        assert_eq!(note_at(&lines, 2, true), 1);
+        assert_eq!(note_at(&lines, 9, false), 3);
+        assert_eq!(note_at(&lines, 0, false), 0);
+    }
+
+    #[test]
+    fn splits_the_two_sides() {
+        let lines = vec![context(1, 1), removed(2), added(2)];
+        let sides = sides_of(&lines);
+        assert_eq!(sides.old, "line 1\nremoved 2");
+        assert_eq!(sides.new, "line 1\nadded 2");
+        assert_eq!(sides.old_at, vec![Some(0), Some(1), None]);
+        assert_eq!(sides.new_at, vec![Some(0), None, Some(1)]);
+    }
+
+    #[test]
+    fn marks_every_occurrence_of_a_changed_word() {
+        let painted = paint("a b a", None, &["a".into()]);
+        let marked: Vec<(bool, String)> = painted
+            .iter()
+            .map(|p| {
+                (
+                    p.marked,
+                    p.stretches.iter().map(|s| s.text.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            marked,
+            vec![
+                (true, "a".into()),
+                (false, " b ".into()),
+                (true, "a".into())
+            ]
+        );
+    }
+}

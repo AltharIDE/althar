@@ -6,4 +6,10 @@
 
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub mod diff;
+pub mod table;
+
+pub fn register(registry: &mut Registry) {
+    diff::register(registry);
+    table::register(registry);
+}
