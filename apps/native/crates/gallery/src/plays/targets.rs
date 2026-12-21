@@ -470,10 +470,19 @@ fn texts(page: &Page, within: &Within, text: &Text) -> Vec<Element> {
             // The innermost: of those holding the same lines, the last, which is inside the others.
             .min_by_key(|(at, element)| (element.lines.len(), std::cmp::Reverse(*at)))
             .is_some_and(|(at, element)| {
-                // Its own words, or one of the lines they are set in.
-                let own = super::script::collapse(&element.text);
-                let line = super::script::collapse(&block.text);
-                owned[at] && (line.contains(own.trim()) || own.contains(line.trim()))
+                // Its own words, or one of the lines they are set in, as they are painted: in another case
+                // (`text-transform`), broken over lines wherever they wrap, and cut with "…" where a clamp cuts them.
+                let letters = |words: &str| -> String {
+                    words
+                        .chars()
+                        .filter(|letter| !letter.is_whitespace())
+                        .flat_map(char::to_lowercase)
+                        .collect()
+                };
+                let own = letters(&element.text);
+                let painted = letters(&block.text);
+                let painted = painted.trim_end_matches('…');
+                owned[at] && (painted.contains(&own) || own.contains(painted))
             })
     };
     for block in page

@@ -53,6 +53,9 @@ struct Row {
     laid: Bounds<Pixels>,
 }
 
+/// A thing's background and its words' colour, as `motion.json` writes them.
+type Inks = Option<(String, Option<String>)>;
+
 /// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second),
 /// or, where the kit says what it is from one frame to the next, by that: its name may change as its classes do
 /// (a step's bar, `now i` then `done i`), and the web samples the element.
@@ -86,7 +89,11 @@ struct Recorder {
     /// Where each thing was last laid out against what it is drawn in (its nearest recorded ancestor's laid-out box)
     /// and how large, when that last changed, and whether it ever changed again a frame on: an animation of its
     /// own size or offsets, where a layout done anew changes it once (a popup's first frame, before it is placed).
-    places: HashMap<Key, ([f32; 4], Duration, bool)>,
+    places: HashMap<Key, ([f32; 4], Option<Duration>, bool)>,
+    /// Each thing's colours as last drawn, when they last changed, and whether they ever changed again a frame on:
+    /// a transition eases them through the colours between, where a state that changes at once (a box ticked)
+    /// paints the new ones in one frame.
+    inks: HashMap<Key, (Inks, Option<Duration>, bool)>,
 }
 
 impl Recorder {
@@ -157,22 +164,42 @@ impl Recorder {
                 f32::from(row.laid.size.height),
             ];
             let now = self.now;
-            match self.places.get_mut(key) {
+            let ink: Inks = row
+                .colours
+                .map(|(background, color)| (hex(background), color.map(|color| hex(Some(color)))));
+            match self.inks.get_mut(key) {
                 Some((before, at, ran)) => {
-                    if before
-                        .iter()
-                        .zip(place)
-                        .any(|(one, two)| (one - two).abs() >= 0.05)
-                    {
-                        let since = now.saturating_sub(*at);
-                        if !since.is_zero() && since <= Duration::from_millis(17) {
+                    if *before != ink {
+                        let since = at.map(|at| now.saturating_sub(at));
+                        if since.is_some_and(|since| {
+                            !since.is_zero() && since <= Duration::from_millis(17)
+                        }) {
                             *ran = true;
                         }
-                        (*before, *at) = (place, now);
+                        (*before, *at) = (ink, Some(now));
                     }
                 }
                 None => {
-                    self.places.insert(key.clone(), (place, now, false));
+                    self.inks.insert(key.clone(), (ink, None, false));
+                }
+            }
+            match self.places.get_mut(key) {
+                Some((before, at, ran)) => {
+                    let moved =
+                        (before.iter().zip(place)).any(|(one, two)| (one - two).abs() >= 0.05);
+                    if moved {
+                        // A frame on from its last change: not its first, nor another of the same moment.
+                        let since = at.map(|at| now.saturating_sub(at));
+                        if since.is_some_and(|since| {
+                            !since.is_zero() && since <= Duration::from_millis(17)
+                        }) {
+                            *ran = true;
+                        }
+                        (*before, *at) = (place, Some(now));
+                    }
+                }
+                None => {
+                    self.places.insert(key.clone(), (place, None, false));
                 }
             }
         }
@@ -380,6 +407,7 @@ pub fn capture(
         steps: HashMap::new(),
         runs: HashMap::new(),
         places: HashMap::new(),
+        inks: HashMap::new(),
     };
     // The trigger: the story's first frame.
     let mut tree = Tree::new(cx, window);
@@ -671,11 +699,14 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     if !pairs.windows(2).any(|two| differ(two[0].0, two[1].0)) {
         return false;
     }
-    // Its own colours, which nothing around it changes for it.
+    // Its own colours, which nothing around it changes for it, where they eased: through the colours between,
+    // frame after frame, as a transition takes them. Ones that changed at once (a box ticked, a state forced) were
+    // painted anew, as a box laid out anew is, and the web lists no such thing.
     let colours = |row: &Row| row.colours.map(|(b, c)| (hex(b), c.map(|c| hex(Some(c)))));
     if pairs
         .windows(2)
         .any(|two| colours(two[0].0) != colours(two[1].0))
+        && recorder.inks.get(key).is_none_or(|(_, _, ran)| *ran)
     {
         return true;
     }
@@ -936,6 +967,7 @@ mod tests {
             steps: Default::default(),
             runs: Default::default(),
             places: Default::default(),
+            inks: Default::default(),
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -981,6 +1013,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             places: Default::default(),
+            inks: Default::default(),
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));
