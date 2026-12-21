@@ -860,4 +860,54 @@ mod tests {
             (240., 120.)
         );
     }
+
+    #[test]
+    fn gives_a_tall_picture_the_height_its_caption_leaves() {
+        let (_, small) = frame_size((900., 900.), 40., Some((390., 1200.)), false);
+        let (_, big) = frame_size((900., 900.), 96., Some((390., 1200.)), false);
+        // the window less the caption, its room and the most the window's share of it takes
+        assert!((big - (900. - 96. - 12. - 80.)).abs() < 1e-3, "{big}");
+        assert!((small - big - 56.).abs() < 1e-3, "{small} {big}");
+        // never less than 120 px tall, whatever the caption
+        let (_, least) = frame_size((900., 300.), 400., Some((100., 1200.)), false);
+        assert!(least >= 120. * 100. / 1200. - 1e-3);
+    }
+
+    #[test]
+    fn reads_a_data_address_that_is_not_an_svg_document_as_none() {
+        assert_eq!(svg_of("/a.png"), None);
+        assert_eq!(svg_of("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="), None);
+        // as it is, not percent-encoded
+        assert_eq!(
+            svg_of("data:image/svg+xml,<svg width=\"4\" height=\"2\"></svg>").as_deref(),
+            Some("<svg width=\"4\" height=\"2\"></svg>")
+        );
+        assert_eq!(natural_size("<svg viewBox=\"0 0 4 2\"></svg>"), None);
+        assert_eq!(
+            natural_size("<svg width=\"12px\" height=\"6px\"></svg>"),
+            Some((12., 6.))
+        );
+    }
+
+    #[test]
+    fn offers_a_save_on_a_picture_with_an_address_but_not_one_lost_or_still_coming() {
+        let sent = ImageRef {
+            name: "Screenshot.png".into(),
+            src: Some("/a.png".into()),
+            ..ImageRef::default()
+        };
+        assert!(savable(&sent));
+        let failed = ImageRef {
+            status: Some(ImageStatus::Failed),
+            ..sent.clone()
+        };
+        let coming = ImageRef {
+            status: Some(ImageStatus::Loading),
+            ..sent.clone()
+        };
+        let addressless = ImageRef { src: None, ..sent };
+        assert!(!savable(&failed));
+        assert!(!savable(&coming));
+        assert!(!savable(&addressless));
+    }
 }
