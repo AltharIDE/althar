@@ -55,7 +55,23 @@ struct Held {
     watchers: Arc<Mutex<Vec<Sender<PageEvent>>>>,
     newest: Arc<Mutex<Option<PageEvent>>>,
     logs: Arc<Mutex<Logs>>,
+    /// Whether its conversation is on show, and since when it hasn't been.
+    shown: bool,
+    hidden_since: Instant,
+    /// Calls under way on it: a page an agent is at work on stays awake.
+    calls: usize,
 }
+
+/// Where a page that went to sleep was, to open there again.
+#[derive(Clone, Debug)]
+struct Asleep {
+    url: String,
+    title: String,
+}
+
+/// How many pages whose conversations aren't on show are kept awake; past them, those hidden longest sleep
+/// (pages.ts's `KEPT_HIDDEN`).
+pub const KEPT_HIDDEN: usize = 3;
 
 /// What a window is told as a page opens or goes for an owner.
 pub type Told = Arc<dyn Fn(&str, Option<PageId>) + Send + Sync>;
@@ -67,6 +83,7 @@ pub struct Beside {
     overlay: Arc<String>,
     mac: bool,
     pages: Arc<Mutex<HashMap<String, Held>>>,
+    asleep: Arc<Mutex<HashMap<String, Asleep>>>,
     told: Arc<Mutex<Option<Told>>>,
 }
 
@@ -89,6 +106,7 @@ impl Beside {
             overlay: Arc::new(overlay),
             mac: cfg!(target_os = "macos"),
             pages: Arc::default(),
+            asleep: Arc::default(),
             told: Arc::default(),
         }
     }
@@ -138,6 +156,7 @@ impl Beside {
     /// Closes the pages of owners whose tasks are settled or projects removed (`settled`/`forget` in main).
     pub fn settle(&self, owners: &[String]) {
         for owner in owners {
+            locked(&self.asleep).remove(owner);
             let held = locked(&self.pages).remove(owner);
             if let Some(held) = held {
                 self.web.close(held.page);
@@ -177,6 +196,85 @@ impl Beside {
     }
 
     fn run(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
+        let asleep = locked(&self.asleep).get(&owner.id).cloned();
+        if let (Some(asleep), None) = (&asleep, self.page_of(&owner.id)) {
+            if matches!(call, PageCall::State) {
+                let title = if asleep.title.is_empty() {
+                    String::new()
+                } else {
+                    format!(", “{}”", asleep.title)
+                };
+                return Self::said(format!(
+                    "At {}{title}, asleep; it wakes where it was when a tool needs it.",
+                    asleep.url
+                ));
+            }
+            // Woken where it was, its profile as it was, before the call is carried out.
+            let (page, standing) = self.open(owner, &asleep.url)?;
+            self.loaded(page, &standing, None)?;
+        }
+        if let Some(held) = locked(&self.pages).get_mut(&owner.id) {
+            held.calls += 1;
+        }
+        let done = self.run_awake(owner, call);
+        if let Some(held) = locked(&self.pages).get_mut(&owner.id) {
+            held.calls = held.calls.saturating_sub(1);
+        }
+        self.sleep();
+        done
+    }
+
+    /// Whether an owner's conversation is on show: a page shown is kept awake, and one asleep wakes where it was; a
+    /// page hidden may go to sleep, past the few kept.
+    pub fn shown(&self, owner: &str, shown: bool) {
+        let asleep = locked(&self.asleep).get(owner).cloned();
+        if let (true, Some(asleep), Some(named)) = (shown, asleep, owner_of_str(owner))
+            && self.page_of(owner).is_none()
+        {
+            let _ = self.open(&named, &asleep.url);
+        }
+        if let Some(held) = locked(&self.pages).get_mut(owner) {
+            if held.shown && !shown {
+                held.hidden_since = Instant::now();
+            }
+            held.shown = shown;
+        }
+        self.sleep();
+    }
+
+    /// Whether an owner's page is asleep.
+    pub fn is_asleep(&self, owner: &str) -> bool {
+        locked(&self.asleep).contains_key(owner)
+    }
+
+    /// Closes the pages hidden longest, past the few kept, remembering where each was (pages.ts's `sleep`). Asleep, a
+    /// page isn't closed for the person: it opens again where it was, its profile as it was.
+    fn sleep(&self) {
+        let mut pages = locked(&self.pages);
+        let mut hidden: Vec<(String, Instant)> = pages
+            .iter()
+            .filter(|(_, held)| !held.shown && held.calls == 0)
+            .map(|(owner, held)| (owner.clone(), held.hidden_since))
+            .collect();
+        hidden.sort_by_key(|(_, since)| *since);
+        let sleeping = hidden.len().saturating_sub(KEPT_HIDDEN);
+        for (owner, _) in hidden.into_iter().take(sleeping) {
+            if let Some(held) = pages.remove(&owner) {
+                let standing = locked(&held.standing);
+                locked(&self.asleep).insert(
+                    owner,
+                    Asleep {
+                        url: standing.url.clone(),
+                        title: standing.title.clone(),
+                    },
+                );
+                drop(standing);
+                self.web.close(held.page);
+            }
+        }
+    }
+
+    fn run_awake(&self, owner: &Owner, call: &PageCall) -> Result<Answer, String> {
         let held = locked(&self.pages)
             .get(&owner.id)
             .map(|held| (held.page, held.standing.clone(), held.logs.clone()));
@@ -509,8 +607,12 @@ impl Beside {
                 watchers,
                 newest,
                 logs,
+                shown: false,
+                hidden_since: Instant::now(),
+                calls: 0,
             },
         );
+        locked(&self.asleep).remove(&owner.id);
         self.tell(&owner.id, Some(page));
         Ok((page, standing))
     }
