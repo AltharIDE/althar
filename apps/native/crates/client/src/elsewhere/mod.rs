@@ -11,6 +11,7 @@
 //! - [`controller`]: which workspace each window follows, and how its connection stands.
 //! - [`cancel`]: a cancel the work hears.
 //! - [`glances`]: what Manage workspaces draws each workspace by, kept across launches.
+//! - [`pairing`]: a workspace paired by its code, its key made and sealed before the exchange.
 //! - [`store`]: the workspaces saved on this computer, in homes.json.
 //! - [`ports`]: what it needs from outside the client: the shell's keys, the contract's transports, the system.
 
@@ -20,5 +21,6 @@ pub mod controller;
 pub mod dialing;
 pub mod glances;
 pub mod model;
+pub mod pairing;
 pub mod ports;
 pub mod store;
