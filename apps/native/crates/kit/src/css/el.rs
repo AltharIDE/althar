@@ -476,6 +476,29 @@ pub fn inline_run(pieces: Vec<Piece>, run: Run) -> AnyElement {
     inline.into_any_element()
 }
 
+/// What the web's motion capture calls the element of `node` where it has no role: its class, or its tag under
+/// the class of the nearest element above it that has one (`sign span`).
+fn part_name(tree: &Tree, node: u32) -> &'static str {
+    let first = |node: u32| {
+        tree.node(node)
+            .classes
+            .first()
+            .map(|(_, class)| class.to_string())
+    };
+    let name = first(node).unwrap_or_else(|| {
+        let tag = tree.node(node).tag.to_string();
+        let mut above = tree.node(node).parent;
+        while let Some(at) = above {
+            if let Some(class) = first(at) {
+                return format!("{class} {tag}");
+            }
+            above = tree.node(at).parent;
+        }
+        tag
+    });
+    crate::observe::intern(name)
+}
+
 /// A part's own words: its text children, joined, as Testing Library's `getNodeText` reads an element's.
 fn own_text(kids: &[Kid]) -> SharedString {
     let mut text = String::new();
@@ -1747,14 +1770,23 @@ impl Build {
                 )
             })
         });
-        let element = match (observed || !eases_colours, dom.classes.first()) {
-            (false, Some(class)) => crate::observe::styled_part(
+        // And one its own animation moves, as the web's capture samples any element whose own animation runs.
+        let animations = css.extra.animations.as_deref().unwrap_or_default();
+        let loops = animations.iter().any(|animation| {
+            css.extra
+                .animation_count
+                .unwrap_or(animation.count)
+                .is_infinite()
+        });
+        let element = match observed || (!eases_colours && animations.is_empty()) {
+            false => crate::observe::styled_part(
                 element,
-                crate::observe::intern(class.to_string()),
+                part_name(&self.tree, part.node),
                 look.background,
                 look.colour,
+                loops.then(crate::observe::Looped::default),
             ),
-            _ => element,
+            true => element,
         };
         let element = crate::observe::dom_element(element, dom);
         // `transform`: drawn moved and scaled about its origin, laid out where it is.
@@ -2452,6 +2484,32 @@ mod tests {
         });
         crate::foundations::loops::sample(false);
         assert_eq!(asked, 0);
+    }
+
+    /// An element its own animation moves is sampled as the web's capture names it: with no class, by its tag under
+    /// the class of the nearest element above it that has one.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn an_animated_element_is_named_as_the_web_names_it() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            el(&DOT, "dot")
+                .child(
+                    El::new()
+                        .tag("i")
+                        .style("width", "10px")
+                        .style("height", "10px")
+                        .style("animation", "ping 1s linear"),
+                )
+                .into_any_element()
+        });
+        frame(cx);
+        let parts = cx.update(|window, _| crate::observe::parts(window));
+        assert!(
+            parts.iter().any(|part| part.name == "dot i"),
+            "{:?}",
+            parts.iter().map(|part| part.name).collect::<Vec<_>>()
+        );
     }
 
     /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on
