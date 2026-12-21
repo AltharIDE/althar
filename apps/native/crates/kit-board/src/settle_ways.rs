@@ -211,9 +211,9 @@ impl SettleWays {
             .pointer(pointer)
             .on(root)
             .finish(move |host| {
+                // Said disabled as the web's is: Chromium's tree has no busy for a button, and Button says none.
                 host.aria(Aria {
-                    busy: under_way,
-                    disabled: under_way,
+                    disabled: under_way || disabled,
                     ..Aria::default()
                 })
                 .observe()
@@ -438,10 +438,12 @@ mod tests {
         press("Keep for later", cx);
         assert_eq!(done.get(), 0);
         let nodes = nodes(cx);
-        let done = nodes
-            .iter()
-            .find(|node| node.node.label() == Some("Done"))
-            .unwrap();
-        assert!(done.node.is_busy());
+        for name in ["Done", "Keep for later"] {
+            let part = nodes
+                .iter()
+                .find(|node| node.node.label() == Some(name))
+                .unwrap();
+            assert!(part.node.is_disabled(), "{name} is said disabled");
+        }
     }
 }
