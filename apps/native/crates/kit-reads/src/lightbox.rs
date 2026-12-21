@@ -13,6 +13,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use althar_kit::{
+    aria::{Aria, AriaExt as _, Live},
     css::{El, Module, el},
     foundations::{IconName, picture::Picture},
     observe::{Observe as _, ObservePart as _},
@@ -33,7 +34,7 @@ use gpui_kit::{
     px,
 };
 
-use crate::shell::{ImageRef, ImageStatus};
+use crate::shell::{ImageRef, ImageStatus, PictureSaved, SavePicture};
 
 static STYLES: Module = Module::new("thread/Lightbox/Lightbox.module.css");
 
@@ -144,11 +145,15 @@ impl ImageView {
             false => image.src.clone(),
         };
         if image.status == Some(ImageStatus::Loading) {
+            let id = SharedString::from(format!("waiting-{}", image.name));
             return classed(
                 el(&STYLES, "waiting")
                     .tag("span")
                     .attr("data-state", "loading")
-                    .attr("aria-hidden", "true"),
+                    .attr("aria-hidden", "true")
+                    .id(id.clone())
+                    .on(div().id(id))
+                    .finish(|waiting| waiting.part("waiting").into_any_element()),
             );
         }
         let failed = image.status == Some(ImageStatus::Failed);
@@ -222,6 +227,21 @@ impl RenderOnce for ImageView {
     }
 }
 
+/// Saving the picture showing, as its button shows it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Saving {
+    #[default]
+    Idle,
+    Busy,
+    Saved,
+    Failed(SharedString),
+}
+
+/// A picture there is an original of to save: one with its address, neither still coming nor lost.
+pub fn savable(image: &ImageRef) -> bool {
+    image.src.is_some() && image.status.is_none()
+}
+
 /// What a lightbox keeps across frames.
 #[derive(Default)]
 struct Kept {
@@ -235,6 +255,7 @@ struct Kept {
     playing: Option<SharedString>,
     layer: Option<Layer>,
     focused: bool,
+    saving: Saving,
 }
 
 /// Images at full size, over everything. Mount it to open it.
@@ -247,6 +268,7 @@ pub struct Lightbox {
     on_index_change: Option<Rc<dyn Fn(usize, &mut Window, &mut App)>>,
     on_close: Rc<dyn Fn(&mut Window, &mut App)>,
     on_open: Option<Rc<dyn Fn(&ImageRef, &mut Window, &mut App)>>,
+    on_save: Option<SavePicture>,
     text: LightboxText,
 }
 
@@ -264,6 +286,7 @@ impl Lightbox {
             on_index_change: None,
             on_close: Rc::new(on_close),
             on_open: None,
+            on_save: None,
             text: words().kit.thread.lightbox,
         }
     }
@@ -285,6 +308,12 @@ impl Lightbox {
         on: impl Fn(usize, &mut Window, &mut App) + 'static,
     ) -> Lightbox {
         self.on_index_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Saves the one showing, its full-size original, where the person chooses. Without it, there is no such button.
+    pub fn on_save(mut self, save: SavePicture) -> Lightbox {
+        self.on_save = Some(save);
         self
     }
 
@@ -315,6 +344,25 @@ pub fn frame_size(
     };
     let shown = w.min(width - 80.).min(tall * ratio);
     (shown, shown / ratio)
+}
+
+/// How wide and tall words are in the root's type (13 px Inter, its tracking): a line's box.
+fn words_box(words: &str, window: &mut Window) -> (f32, f32) {
+    let size = px(13.);
+    let font = gpui_kit::font(althar_kit::fonts::Family::Sans.name());
+    let run = gpui_kit::TextRun {
+        len: words.len(),
+        font,
+        color: gpui_kit::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .layout_line(words, size, &[run], None);
+    let tracking = althar_tokens::root::LETTER_SPACING * 13. * words.chars().count() as f32;
+    (f32::from(line.width) + tracking, f32::from(line.ascent + line.descent))
 }
 
 /// The dialog's box, kept as its layer's, where a press is inside it.
@@ -361,6 +409,7 @@ impl RenderOnce for Lightbox {
             on_index_change,
             on_close,
             on_open,
+            on_save,
             text: t,
         } = self;
         let child =
@@ -391,6 +440,7 @@ impl RenderOnce for Lightbox {
                 kept.seen = Some(key.clone());
                 kept.actual = None;
                 kept.playing = None;
+                kept.saving = Saving::Idle;
             });
         }
         let zoomed = known.is_some() && kept.read(cx).actual.as_ref() == Some(&key);
@@ -477,10 +527,12 @@ impl RenderOnce for Lightbox {
             .style("height", format!("{frame_h}px"))
             .when(known.is_some(), |frame| frame.attr("data-sized", ""))
             .when(measured, |frame| {
+                // centred where it fits; one taller than the frame starts at its top, as Chromium's grid puts it
+                let tall = known.is_some_and(|(w, h)| h * 1_f32.min(frame_w / w) > frame_h);
                 frame
                     .attr("data-measured", "")
                     .style("display", "flex")
-                    .style("align-items", "center")
+                    .style("align-items", if tall { "flex-start" } else { "center" })
                     .style("justify-content", "center")
             })
             .when(zoomed, |frame| frame.attr("data-actual", ""));
@@ -552,6 +604,45 @@ impl RenderOnce for Lightbox {
                         .tone(ActionTone::OnDark)
                         .on_click(move |_, window, cx| on((shown + 1) % count, window, cx)),
                 );
+        }
+        if let Some(save) = on_save.filter(|_| savable(&image)) {
+            let saving = kept.read(cx).saving.clone();
+            let said = words().kit.thread.save_picture;
+            let (icon, label): (IconName, SharedString) = match &saving {
+                Saving::Saved => (IconName::Check, said.saved.into()),
+                Saving::Failed(why) => (IconName::Problem, why.clone()),
+                Saving::Busy => (IconName::Download, said.busy.into()),
+                Saving::Idle => (IconName::Download, said.label.into()),
+            };
+            let (kept, image) = (kept.clone(), image.clone());
+            actions = actions.element(
+                ActionButton::new(child("save"), label)
+                    .icon(icon)
+                    .tone(ActionTone::OnDark)
+                    .on_click(move |_, window, cx| {
+                        if kept.read(cx).saving == Saving::Busy {
+                            return;
+                        }
+                        kept.update(cx, |kept, _| kept.saving = Saving::Busy);
+                        let task = save(image.clone(), window, cx);
+                        let kept = kept.clone();
+                        cx.spawn(async move |cx| {
+                            let done = task.await;
+                            let _ = kept.update(cx, |kept, cx| {
+                                kept.saving = match done {
+                                    PictureSaved::Saved => Saving::Saved,
+                                    PictureSaved::Cancelled => Saving::Idle,
+                                    PictureSaved::Failed { why } => Saving::Failed(
+                                        words().kit.thread.save_picture.failed(&why).into(),
+                                    ),
+                                };
+                                cx.notify();
+                            });
+                        })
+                        .detach();
+                        window.refresh();
+                    }),
+            );
         }
         if let Some(open) = on_open {
             let image = image.clone();
@@ -647,21 +738,25 @@ impl RenderOnce for Lightbox {
             .child(figure);
         // another one showing is said, by name and place
         if several {
-            // Hidden but for a screen reader: where the web's visually hidden box is, with no height, its words
-            // painted clear (GPUI paints nothing of what is clipped away whole, and so records no box for it).
+            // Hidden but for a screen reader, where the web's visually hidden box is, with no height. GPUI paints
+            // nothing of what is clipped away whole or clear, and records no box for it, so the status is a box of
+            // its words' size with no words in it: its name is none, as the web's status has none.
+            let said = t.moved(&name, (shown + 1) as f64, count as f64);
+            let (width, height) = words_box(&said, window);
             dialog = dialog.element(
-                div().relative().h(px(0.)).ml(px(-1.)).child(
-                    div()
-                        .id(child("moved"))
-                        .role(Role::Status)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .whitespace_nowrap()
-                        .opacity(0.)
-                        .child(t.moved(&name, (shown + 1) as f64, count as f64))
-                        .observe(),
-                ),
+                div()
+                    .id(child("moved"))
+                    .role(Role::Status)
+                    .w(px(width))
+                    .h(px(height))
+                    // in the flow after the figure, taking no room in it
+                    .ml(px(-1.))
+                    .mb(px(-height))
+                    .aria(Aria {
+                        live: Some(Live::Polite),
+                        ..Aria::default()
+                    })
+                    .observe(),
             );
         }
 

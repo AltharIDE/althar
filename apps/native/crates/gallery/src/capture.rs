@@ -117,6 +117,8 @@ pub fn run(options: Options) -> Result<()> {
                 });
                 match drawn {
                     Ok(()) => {
+                        // what an earlier capture of the case left when it failed is not this one's
+                        let _ = std::fs::remove_file(dir.join("error.txt"));
                         println!("{key}");
                         captured += 1;
                     }

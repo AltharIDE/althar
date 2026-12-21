@@ -1,7 +1,12 @@
 //! `thread/Lightbox`: `<Lightbox images index? defaultIndex? onIndexChange? onClose onOpen? />`.
 
-use althar_kit_reads::{lightbox::Lightbox, shell::ImageRef};
-use gpui_kit::{AnyElement, App, IntoElement, Window};
+use std::rc::Rc;
+
+use althar_kit_reads::{
+    lightbox::Lightbox,
+    shell::{ImageRef, PictureSaved},
+};
+use gpui_kit::{AnyElement, App, IntoElement, Task, Window};
 
 use crate::tree::{Props, Registry};
 
@@ -25,6 +30,12 @@ fn lightbox(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     }
     if let Some(change) = props.handler("onIndexChange") {
         lightbox = lightbox.on_index_change(move |at, _, _| change.call((at,)));
+    }
+    if let Some(save) = props.handler("onSave") {
+        lightbox = lightbox.on_save(Rc::new(move |image, _, _| {
+            save.call((image.name.to_string(),));
+            Task::ready(PictureSaved::Saved)
+        }));
     }
     if let Some(open) = props.handler("onOpen") {
         lightbox = lightbox.on_open(move |image, _, _| open.call((image.name.to_string(),)));
