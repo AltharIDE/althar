@@ -6,10 +6,18 @@
 //! a node's box, and the states GPUI's divs can't set but a part of its own may write (disabled, required, invalid,
 //! busy, modal, live, has-popup, current). Those the gallery takes from this record of the same node, found by its id.
 //!
+//! While the window keeps the lines it paints (`Window::keep_painted_text`), each part also takes the lines painted
+//! inside it, so a play finds a line's part and a part's words ([`painted_text`], `Node::lines`).
+//!
 //! A part with a role calls [`Observe::observe`] last, which also registers it with gpui-base's `.test_support()`, so
 //! gpui-kit's test queries and its driver find it too.
 //!
-//! Everything here records only with the `test-support` feature; without it `.observe()` is the element itself.
+//! A part that moves but has no role (a segmented control's indicator, a card's halo) is named for the gallery's
+//! motion capture with [`ObservePart::part`], as the web names it by its `data-part` or CSS module class: its box and
+//! opacity are recorded each frame ([`parts`]). A part with a role has its opacity recorded too (`Node::opacity`).
+//!
+//! Everything here records only with the `test-support` feature; without it `.observe()` and `.part()` are the
+//! element itself.
 
 #[cfg(feature = "test-support")]
 pub use recording::*;
@@ -35,6 +43,7 @@ pub trait Observe: TestSupportExt {
         {
             recording::Observed {
                 inner: self.test_support(),
+                part: None,
             }
         }
         #[cfg(not(feature = "test-support"))]
@@ -46,17 +55,45 @@ pub trait Observe: TestSupportExt {
 
 impl<E: TestSupportExt> Observe for E {}
 
+/// What `.part()` makes of an element: itself, unless the gallery is reading.
+#[cfg(feature = "test-support")]
+pub type NamedPart<E> = recording::Observed<E>;
+#[cfg(not(feature = "test-support"))]
+pub type NamedPart<E> = E;
+
+/// Names a part that moves but has no role, for the gallery's motion capture: as the web names it, by its `data-part`
+/// or its CSS module class (`indicator` for `Segmented.module.css`'s `.indicator`).
+pub trait ObservePart: gpui_kit::Element + Sized {
+    fn part(self, name: &'static str) -> NamedPart<Self> {
+        #[cfg(feature = "test-support")]
+        {
+            recording::Observed {
+                inner: self,
+                part: Some(name),
+            }
+        }
+        #[cfg(not(feature = "test-support"))]
+        {
+            let _ = name;
+            self
+        }
+    }
+}
+
+impl<E: gpui_kit::Element> ObservePart for E {}
+
 #[cfg(feature = "test-support")]
 mod recording {
     use std::{
         cell::RefCell,
         collections::HashMap,
         hash::{Hash, Hasher},
+        ops::Range,
     };
 
     use gpui_kit::{
-        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
-        Window, accesskit, px,
+        App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+        PaintedText, Pixels, Window, accesskit, px,
     };
 
     /// A part's accessibility node, as GPUI builds it for a screen reader, and where it was painted.
@@ -73,11 +110,30 @@ mod recording {
         pub visible: bool,
         /// The overlay it is in, numbered 1, 2, … in the order they are drawn; 0 for the page.
         pub layer: usize,
+        /// The lines of text painted inside it, as indices into [`painted_text`]: its words. Empty while the window
+        /// doesn't keep what it paints.
+        pub lines: Range<usize>,
+        /// The opacity it was painted at: its own times its ancestors'.
+        pub opacity: f32,
+    }
+
+    /// A part named with [`super::ObservePart::part`], as a frame drew it.
+    #[derive(Clone, Debug)]
+    pub struct Part {
+        pub name: &'static str,
+        /// Its box as drawn, moved and scaled, in the window's logical pixels.
+        pub bounds: Bounds<Pixels>,
+        pub opacity: f32,
+        pub visible: bool,
+        pub layer: usize,
     }
 
     #[derive(Default)]
     struct Frame {
         nodes: Vec<Node>,
+        parts: Vec<Part>,
+        /// The lines of text the frame painted, taken from the window as each part paints.
+        lines: Vec<PaintedText>,
     }
 
     thread_local! {
@@ -107,6 +163,30 @@ mod recording {
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 
+    /// The lines of text the window painted since [`begin_frame`], in the order they were painted, whatever drew them:
+    /// read in place of `Window::take_painted_text`, since each part takes the lines painted inside it as it paints.
+    pub fn painted_text(window: &mut Window) -> Vec<PaintedText> {
+        take_lines(window);
+        FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.lines.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Moves the lines the window painted since the last call into the frame's; how many the frame has then.
+    fn take_lines(window: &mut Window) -> usize {
+        let painted = window.take_painted_text();
+        FRAMES.with(|frames| {
+            let mut frames = frames.borrow_mut();
+            let frame = frames.entry(key(window)).or_default();
+            frame.lines.extend(painted);
+            frame.lines.len()
+        })
+    }
+
     /// The nodes the window painted since [`begin_frame`], in the order they were painted: the tree's order, parents
     /// first.
     pub fn nodes(window: &Window) -> Vec<Node> {
@@ -115,6 +195,17 @@ mod recording {
                 .borrow()
                 .get(&key(window))
                 .map(|frame| frame.nodes.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The named parts the window painted since [`begin_frame`], in the order they were painted.
+    pub fn parts(window: &Window) -> Vec<Part> {
+        FRAMES.with(|frames| {
+            frames
+                .borrow()
+                .get(&key(window))
+                .map(|frame| frame.parts.clone())
                 .unwrap_or_default()
         })
     }
@@ -139,6 +230,19 @@ mod recording {
         taken.0
     }
 
+    /// Changes the frame's node at `index`, as its part paints.
+    fn update(window: &Window, index: usize, change: impl FnOnce(&mut Node)) {
+        FRAMES.with(|frames| {
+            if let Some(node) = frames
+                .borrow_mut()
+                .get_mut(&key(window))
+                .and_then(|frame| frame.nodes.get_mut(index))
+            {
+                change(node);
+            }
+        });
+    }
+
     fn shows(bounds: Bounds<Pixels>, window: &Window) -> bool {
         let clipped = bounds
             .intersect(&window.content_mask().bounds)
@@ -149,12 +253,21 @@ mod recording {
     /// A part as the gallery reads it: everything goes to the part, and its node is recorded as it is laid out.
     pub struct Observed<E> {
         pub(super) inner: E,
+        /// Its name, where it is a part named for the motion capture rather than one with a role.
+        pub(super) part: Option<&'static str>,
+    }
+
+    /// Which of the frame's records is this part's.
+    #[derive(Clone, Copy)]
+    pub enum Recorded {
+        Node(usize),
+        Part(usize),
     }
 
     impl<E: Element> Element for Observed<E> {
         type RequestLayoutState = E::RequestLayoutState;
         /// The inner part's, and which of the frame's nodes is this part's.
-        type PrepaintState = (E::PrepaintState, Option<usize>);
+        type PrepaintState = (E::PrepaintState, Option<Recorded>);
 
         fn id(&self) -> Option<ElementId> {
             self.inner.id()
@@ -184,8 +297,23 @@ mod recording {
             cx: &mut App,
         ) -> Self::PrepaintState {
             // Recorded before the part's children prepaint, so a parent comes before what it holds.
-            let index = match (id, self.inner.a11y_role()) {
-                (Some(id), Some(role)) => {
+            // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping open) has its
+            // box scaled, as a browser's box is under `transform: scale()`.
+            let drawn = window.paint_scale().map_bounds(bounds);
+            let index = match (id, self.inner.a11y_role(), self.part) {
+                (_, _, Some(name)) => FRAMES.with(|frames| {
+                    let mut frames = frames.borrow_mut();
+                    let frame = frames.entry(key(window)).or_default();
+                    frame.parts.push(Part {
+                        name,
+                        bounds: drawn,
+                        opacity: 1.,
+                        visible: false,
+                        layer: LAYER.get().0,
+                    });
+                    Some(Recorded::Part(frame.parts.len() - 1))
+                }),
+                (Some(id), Some(role), None) => {
                     let mut node = accesskit::Node::new(role);
                     self.inner.write_a11y_info(&mut node);
                     let path = id.to_vec();
@@ -196,13 +324,13 @@ mod recording {
                             id: node_id(id),
                             path,
                             node,
-                            // Where it's drawn: a part scaled as it's painted (a button pressed, an overlay popping
-                            // open) has its box scaled, as a browser's box is under `transform: scale()`.
-                            bounds: window.paint_scale().map_bounds(bounds),
+                            bounds: drawn,
                             visible: false,
                             layer: LAYER.get().0,
+                            lines: 0..0,
+                            opacity: 1.,
                         });
-                        Some(frame.nodes.len() - 1)
+                        Some(Recorded::Node(frame.nodes.len() - 1))
                     })
                 }
                 _ => None,
@@ -224,20 +352,43 @@ mod recording {
             window: &mut Window,
             cx: &mut App,
         ) {
-            if let Some(index) = prepaint.1 {
-                let visible = shows(bounds, window);
-                FRAMES.with(|frames| {
-                    if let Some(node) = frames
-                        .borrow_mut()
-                        .get_mut(&key(window))
-                        .and_then(|f| f.nodes.get_mut(index))
-                    {
+            let visible = shows(bounds, window);
+            let inner = &mut self.inner;
+            let mut paint = |window: &mut Window| {
+                window.painted_opacity(|window| {
+                    inner.paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx)
+                })
+            };
+            match prepaint.1 {
+                Some(Recorded::Node(index)) => {
+                    // What was painted before it is around it; what is painted from now, inside it.
+                    let start = take_lines(window);
+                    update(window, index, |node| {
                         node.visible = visible;
-                    }
-                });
+                        node.lines = start..start;
+                    });
+                    let ((), opacity) = paint(window);
+                    let end = take_lines(window);
+                    update(window, index, |node| {
+                        node.lines.end = end;
+                        node.opacity = opacity;
+                    });
+                }
+                Some(Recorded::Part(index)) => {
+                    let ((), opacity) = paint(window);
+                    FRAMES.with(|frames| {
+                        if let Some(part) = frames
+                            .borrow_mut()
+                            .get_mut(&key(window))
+                            .and_then(|frame| frame.parts.get_mut(index))
+                        {
+                            part.visible = visible;
+                            part.opacity = opacity;
+                        }
+                    });
+                }
+                None => paint(window).0,
             }
-            self.inner
-                .paint(id, inspector, bounds, layout, &mut prepaint.0, window, cx);
         }
 
         fn a11y_role(&self) -> Option<gpui_kit::Role> {

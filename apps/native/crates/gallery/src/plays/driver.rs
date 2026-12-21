@@ -1,0 +1,378 @@
+//! A script run as `data/README.md`'s "Running a script" says, as the web runner (`conformance/web/plays.ts`) runs
+//! it: the steps in order, stopping at the first that fails; a frame and a task after each action; a target looked
+//! for, and a check given, up to 1000 ms on the gallery's stepped clock; inside a `waitFor`, each tried once and the
+//! `waitFor` trying again every 50 ms. After the last step, what the preview's `afterEach` does ([`Driver::finish`]).
+
+use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
+
+use anyhow::{Result, anyhow};
+use gpui_kit::{Bounds, Modifiers, Pixels, point, px};
+
+use super::{
+    Failed, Played,
+    host::{Host, Op, Recording},
+    page::Page,
+    script::{Kind, Script, Step, Target},
+    targets::{self, Element, Found, Refs},
+};
+use crate::tree::Drawing;
+
+/// How long a target a step needs is looked for, and a check given to hold.
+pub const PATIENCE: Duration = Duration::from_millis(1000);
+/// How often a `waitFor`, a check or a target is tried again: Testing Library's interval.
+pub const INTERVAL: Duration = Duration::from_millis(50);
+/// A frame of a 60 Hz display, as the capture steps its own.
+pub const FRAME: Duration = Duration::from_millis(16);
+
+/// Why a run stopped: the play failed at a step, or the capture itself broke.
+pub enum Stop {
+    Play(String),
+    Capture(anyhow::Error),
+}
+
+impl From<anyhow::Error> for Stop {
+    fn from(error: anyhow::Error) -> Stop {
+        Stop::Capture(error)
+    }
+}
+
+impl Stop {
+    /// Where nothing is left of the play to fail, a stop is the capture's error.
+    fn error(self) -> anyhow::Error {
+        match self {
+            Stop::Play(why) => anyhow!(why),
+            Stop::Capture(error) => error,
+        }
+    }
+}
+
+pub type Run<T> = std::result::Result<T, Stop>;
+
+/// A play's failure: why.
+pub fn fails<T>(why: impl Into<String>) -> Run<T> {
+    Err(Stop::Play(why.into()))
+}
+
+pub struct Driver<'a, H: Host> {
+    pub(super) window: Recording<H>,
+    page: Option<Page>,
+    pub(super) refs: Refs,
+    pub(super) boxes: HashMap<String, Bounds<Pixels>>,
+    pub(super) numbers: HashMap<String, f64>,
+    pub(super) drawing: &'a Drawing,
+    /// How many calls of each mock were forgotten (`clearCalls`).
+    pub(super) cleared: HashMap<String, usize>,
+    root: Rc<Cell<Option<Bounds<Pixels>>>>,
+    viewport: Bounds<Pixels>,
+    /// How long the play has run, on the clock it steps.
+    pub(super) elapsed: Duration,
+    pub(super) modifiers: Modifiers,
+    /// Keys held down (`{ArrowDown>}`), not modifiers, until let go or the play's end.
+    pub(super) held: Vec<String>,
+    /// Whether the pointer has moved onto the page: it is taken off it at the end.
+    pub(super) moved: bool,
+    /// Whether files are being dragged over the window.
+    pub(super) dragging: bool,
+    /// How far a scroller has been scrolled by the play, by the part scrolled.
+    pub(super) scrolled: HashMap<u64, (f32, f32)>,
+    /// How long a target a step needs is looked for: none inside a `waitFor`, which tries again itself.
+    patience: Duration,
+    pub(super) played: Played,
+}
+
+impl<'a, H: Host> Driver<'a, H> {
+    pub fn new(
+        host: H,
+        drawing: &'a Drawing,
+        root: Rc<Cell<Option<Bounds<Pixels>>>>,
+        viewport: Bounds<Pixels>,
+    ) -> Driver<'a, H> {
+        Driver {
+            window: Recording::new(host),
+            page: None,
+            refs: Refs::default(),
+            boxes: HashMap::new(),
+            numbers: HashMap::new(),
+            drawing,
+            cleared: HashMap::new(),
+            root,
+            viewport,
+            elapsed: Duration::ZERO,
+            modifiers: Modifiers::default(),
+            held: Vec::new(),
+            moved: false,
+            dragging: false,
+            scrolled: HashMap::new(),
+            patience: PATIENCE,
+            played: Played::default(),
+        }
+    }
+
+    /// Runs the script to its end or its first failure, then what `afterEach` does; how it went, and the tape.
+    pub fn play(mut self, script: &Script) -> Result<(Played, Vec<Op>)> {
+        self.played.steps = script.steps.len();
+        self.frame().map_err(Stop::error)?;
+        for (at, step) in script.steps.iter().enumerate() {
+            match self.step(step, true) {
+                Ok(()) => self.played.done += 1,
+                Err(Stop::Play(why)) => {
+                    self.played.failed = Some(Failed { step: at, why });
+                    break;
+                }
+                Err(Stop::Capture(error)) => return Err(error),
+            }
+        }
+        self.finish()
+    }
+
+    /// What the preview's `afterEach` does where the story has no play to run: focus put down.
+    pub fn rest(mut self) -> Result<Vec<Op>> {
+        self.op(Op::Blur).map_err(Stop::error)?;
+        self.op(Op::Park).map_err(Stop::error)?;
+        Ok(self.window.tape)
+    }
+
+    /// After the last step: keys let go; the pointer taken off the page, deaf, where it moved (user-event's leaves no
+    /// `:hover`, while what the page made of its moves stays); animations let finish; focus put down.
+    fn finish(mut self) -> Result<(Played, Vec<Op>)> {
+        let run = (|| -> Run<()> {
+            self.let_go()?;
+            if self.moved {
+                self.op(Op::Deaf(true))?;
+                self.pointer_to(point(px(-1.), px(-1.)))?;
+                self.after_action()?;
+                self.op(Op::Deaf(false))?;
+            }
+            let until = self.elapsed + PATIENCE;
+            while self.elapsed < until && self.frame_after(FRAME)? > 0 {}
+            self.op(Op::Blur)?;
+            self.op(Op::Park)?;
+            Ok(())
+        })();
+        match run {
+            Ok(()) | Err(Stop::Play(_)) => Ok((self.played, self.window.tape)),
+            Err(Stop::Capture(error)) => Err(error),
+        }
+    }
+
+    fn step(&mut self, step: &Step, patient: bool) -> Run<()> {
+        let said_with = |stop: Stop| match stop {
+            Stop::Play(why) => Stop::Play(format!("{}: {why}", said(step))),
+            capture => capture,
+        };
+        match &step.kind {
+            Kind::Find {
+                target,
+                keep,
+                optional,
+            } => {
+                let found = self.find(target, *optional).map_err(said_with)?;
+                if let Some(name) = keep {
+                    self.refs.keep(name, found);
+                }
+            }
+            Kind::Do(action) => {
+                self.act(action).map_err(said_with)?;
+                self.after_action()?;
+            }
+            Kind::Assert(check) => {
+                let why = self.holds(patient, |driver| driver.check(check))?;
+                if let Some(why) = why {
+                    return Err(said_with(Stop::Play(why)));
+                }
+            }
+            Kind::Called(called) => match self.holds(patient, |driver| driver.called(called))? {
+                Some(why) => return Err(said_with(Stop::Play(why))),
+                None if called.local => self.played.unread += 1,
+                None => self.played.calls += 1,
+            },
+            Kind::WaitFor { steps, timeout } => {
+                let until = self.elapsed + *timeout;
+                loop {
+                    let outer = std::mem::replace(&mut self.patience, Duration::ZERO);
+                    let tried = steps.iter().try_for_each(|inner| self.step(inner, false));
+                    self.patience = outer;
+                    match tried {
+                        Ok(()) => break,
+                        Err(Stop::Play(why)) if self.elapsed >= until => return fails(why),
+                        Err(Stop::Play(_)) => self.advance(INTERVAL)?,
+                        Err(capture) => return Err(capture),
+                    }
+                }
+            }
+            Kind::Group(steps) => {
+                for inner in steps {
+                    self.step(inner, true)?;
+                }
+            }
+            Kind::If {
+                check,
+                then,
+                otherwise,
+            } => {
+                let holds = self.check(check)?.is_none();
+                for inner in if holds { then } else { otherwise } {
+                    self.step(inner, true)?;
+                }
+            }
+            Kind::Each {
+                target,
+                keep,
+                steps,
+            } => {
+                let mut all = target.clone();
+                all.all = true;
+                let list = match self.find(&all, false).map_err(said_with)? {
+                    Found::Many(list) => list,
+                    Found::One(one) => one.into_iter().collect(),
+                };
+                for element in list {
+                    self.refs.keep(keep, Found::One(Some(element)));
+                    for inner in steps {
+                        self.step(inner, true)?;
+                    }
+                }
+            }
+            Kind::Measure { measure, keep } => self.keep_measure(measure, keep)?,
+            Kind::Known { said, holds } => {
+                if !holds {
+                    return fails(format!("the play's own check fails: {said}"));
+                }
+            }
+            Kind::Fail(said) => return fails(format!("the play fails: {said}")),
+            Kind::Unported { source, why } => {
+                return fails(format!(
+                    "a step the translator couldn't say ({why}): {source}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A check given up to a second to hold, tried again every 50 ms, where the step is patient; else tried once.
+    /// `None` where it holds, else why not.
+    fn holds(
+        &mut self,
+        patient: bool,
+        mut ask: impl FnMut(&mut Self) -> Run<Option<String>>,
+    ) -> Run<Option<String>> {
+        let until = self.elapsed + PATIENCE;
+        loop {
+            let why = ask(self)?;
+            if why.is_none() || !patient || self.elapsed >= until {
+                return Ok(why);
+            }
+            self.advance(INTERVAL)?;
+        }
+    }
+
+    /// What a target finds, looked for as long as it may take to come (`findBy…`, or any target a step needs), on
+    /// every frame; then as it is, where it still isn't.
+    pub(super) fn find(&mut self, target: &Target, optional: bool) -> Run<Found> {
+        let wait = target.wait.unwrap_or_default().max(if optional {
+            Duration::ZERO
+        } else {
+            self.patience
+        });
+        let until = self.elapsed + wait;
+        loop {
+            let found = self.query(target, false)?;
+            let there = match &found {
+                Ok(Found::One(one)) => one.is_some(),
+                Ok(Found::Many(list)) => !list.is_empty(),
+                Err(_) => false,
+            };
+            if there {
+                return found.map_err(Stop::Play);
+            }
+            if self.elapsed >= until {
+                return self.query(target, optional)?.map_err(Stop::Play);
+            }
+            self.advance(INTERVAL)?;
+        }
+    }
+
+    pub(super) fn one(&mut self, target: &Target) -> Run<Element> {
+        match self.find(target, false)? {
+            Found::One(Some(element)) => Ok(element),
+            Found::One(None) => fails("it isn't there"),
+            Found::Many(_) => fails("a list, not one element"),
+        }
+    }
+
+    pub(super) fn many(&mut self, target: &Target) -> Run<Vec<Element>> {
+        match self.find(target, false)? {
+            Found::Many(list) => Ok(list),
+            Found::One(_) => fails("one element, not a list"),
+        }
+    }
+
+    /// What `target` finds now, once: as `targets::find`.
+    pub(super) fn query(
+        &mut self,
+        target: &Target,
+        optional: bool,
+    ) -> Run<std::result::Result<Found, targets::Why>> {
+        self.page()?;
+        let page = self.page.as_ref().expect("read just now");
+        Ok(targets::find(page, &self.refs, target, optional))
+    }
+
+    /// The page as the last frame drew it.
+    pub(super) fn page(&mut self) -> Run<&Page> {
+        if self.page.is_none() {
+            let root = self.root.get().unwrap_or_default();
+            self.page = Some(Page::read(self.window.published(), root, self.viewport)?);
+        }
+        Ok(self.page.as_ref().expect("read just now"))
+    }
+
+    pub(super) fn op(&mut self, op: Op) -> Run<super::host::Done> {
+        if matches!(op, Op::Frame) {
+            self.page = None;
+        }
+        if let Op::Tick(by) = op {
+            self.elapsed += by;
+        }
+        Ok(self.window.apply(op)?)
+    }
+
+    /// A frame drawn, with what it published read: how many things asked for it.
+    pub(super) fn frame(&mut self) -> Run<usize> {
+        Ok(self.op(Op::Frame)?.asked)
+    }
+
+    /// The clock moved on by `by`, then a frame.
+    fn frame_after(&mut self, by: Duration) -> Run<usize> {
+        self.op(Op::Tick(by))?;
+        self.frame()
+    }
+
+    /// Time passing as a browser passes it: a frame every 16 ms.
+    pub(super) fn advance(&mut self, by: Duration) -> Run<()> {
+        let mut left = by;
+        while !left.is_zero() {
+            let step = left.min(FRAME);
+            self.frame_after(step)?;
+            left -= step;
+        }
+        Ok(())
+    }
+
+    /// What follows an action, as user-event waits after its own: a frame, and what it set going done.
+    pub(super) fn after_action(&mut self) -> Run<()> {
+        self.op(Op::Park)?;
+        self.frame_after(FRAME)?;
+        self.op(Op::Park)?;
+        Ok(())
+    }
+}
+
+/// A step as the web runner says it in a failure: its JSON, cut short.
+fn said(step: &Step) -> String {
+    let said = step.said.to_string();
+    match said.char_indices().nth(200) {
+        Some((cut, _)) => format!("{}…", &said[..cut]),
+        None => said,
+    }
+}

@@ -17,7 +17,7 @@
 | `storybook/States`, `ThreadFrame`, `lane` | the gallery's own (`crates/gallery/src/storybook`) |
 | `<Component>.stories.tsx` | nothing by hand where the data says it: the gallery draws every story from `crates/gallery/data/stories/<area>.json` (below). What a port writes is `crates/gallery/src/stories/<area>/<component>.rs`: how the JSON's props make the component |
 | `src/fixtures/**`, the demo world | `crates/gallery/data/fixtures/**.json`, exported by `bun run stories`: never typed out by hand |
-| `<Component>.module.css` | the component's own `render`, on GPUI's style API, every value from `althar_tokens` |
+| `<Component>.module.css` | itself, compiled: the component's `render` names its module and its classes (`althar_kit::css`, [below](#styles-the-modules-compiled)). Nothing of it is written again in Rust |
 | words from `@althar/words` | `althar_words::words()`, by the same path: never a literal string the person reads |
 | `packages/ui/tests/**` for a component | Rust tests beside the component, the same cases |
 
@@ -29,6 +29,64 @@ or a slot is `impl IntoElement` (or `AnyElement`). Its data props are a struct d
 it; a handler (`onClick`) is a builder method taking a closure, never in that struct. A date is a `jiff::Timestamp`
 (read from the ISO string the gallery gives a `$date`), and the kit's clock (`althar_kit::clock::now()`) is the one
 the gallery fixes at the export's `now`.
+
+## Styles: the modules, compiled
+
+A component's look is its CSS module, the same file the web kit reads. `bun run css` (`apps/native/scripts/css.ts`)
+compiles every `*.module.css` under `packages/ui/src` and `styles/base.css` into `crates/kit/src/css/compiled.txt`,
+never edited by hand; `bun run css:check` fails where it isn't what the modules make, and CI runs it. Run `bun run css`
+after a module changes. The generator stops at CSS it doesn't know (an at-rule, a query's feature, nesting) rather
+than pass it over: teach it, and the engine, the new thing.
+
+What a port writes in Rust is the element tree, the props, the behaviour and the words:
+
+```rust
+static STYLES: Module = Module::new("primitives/Notice/Notice.module.css");
+
+el(&STYLES, "notice")                                   // <div className={s.notice} role="note">
+    .on(div().id(self.id).role(Role::Note))             //   the GPUI element that carries the role and the handlers
+    .observed()
+    .refine(&self.style)                                //   what a consumer sets through `Styled`
+    .child(el(&STYLES, "mark").tag("svg").styling(Icon::new(icon).size(14.)))   // <Icon className={s.mark} />
+    .child(
+        el(&STYLES, "words").tag("span")
+            .child(el(&STYLES, "title").tag("span").element(self.title)),
+    )
+```
+
+- **The tree is the web's.** Each element with its tag (`.tag("button")`; a `div` unless said), its classes
+  (`el(&STYLES, "button small")`, `.class(&OTHER, "action")` for one a consumer's module gives), the attributes its
+  selectors read (`.attr("aria-checked", "true")`, `.attr("data-tone", tone)`) and its inline style
+  (`.style("--key", "90px")`, `.style("width", …)`), in the web's order: `:first-child`, `+`, `>`, `:has()` and
+  `:empty` read the tree. `.child(El)` is an element selectors see; `.text(…)` words; `.element(…)` anything else GPUI
+  draws (another component, a slot); `.inline(…)` the same in a line of text. An `El` made inside a foreign element
+  (a `Button` in a `Dialog`'s footer) still stands under the elements around it: their classes, states and custom
+  properties reach it, and it takes the foreign element's place among its siblings (`+`, `:first-child`, `:has()`).
+- **States.** A component that follows the pointer itself says so: `.pointer(pointer)` (`Pressable`'s `Pointer`,
+  forced states with it), `.disabled(…)`, `.state(State::Checked, on)`. `:hover` and `:active` on an element that
+  doesn't say them (`.row:hover .action`) are followed by the engine, where the element has an `.id(…)` or is under
+  one that has.
+- **Behaviour** stays the component's: the host it gives (`.on(…)`) carries the role, the focus, the keys and the
+  handlers; `.finish(|host| host.aria(…).observe().into_any_element())` is what wraps it once it is dressed.
+- **The engine does the rest**: the cascade (specificity, order, `!important`, a consumer's class over the part's
+  own), `var()` and custom properties, the tokens by theme, `@media` (reduced motion, `hover: none`, the viewport),
+  `@container` (a container is measured as it is drawn; its queries hold from the next frame), `::before` and
+  `::after` with `content`, `display: contents`, flex and grid (`grid-template-columns` with `repeat()`, `minmax()`,
+  `fr`; placement by line), inline content (words, `<b>`-like spans and inline boxes in one run of
+  `althar_kit::text::inline`), `transition` (colours, shadows, opacity, `transform`, `translate`, `scale`) and
+  `animation` with its `@keyframes`, on the kit's clock, stilled by reduced motion as base.css stills them, and the
+  focus ring (`outline`). Styles are kept by what applied, so a frame that changes nothing resolves nothing anew.
+- **What it doesn't draw**, said in `css/el.rs`'s doc: a transition of a size (`width`, `margin`), `@starting-style`,
+  a `transform` that rotates or moves by a share of the element, `z-index`, `pointer-events`, a border of more than
+  one colour. `Css::unread` names every declaration the reader couldn't read: a test of your component's classes
+  should find it empty (`css/resolve.rs`'s tests show how). Where a part needs one of these, write that part in Rust
+  beside its `El` (the knob's slide, a spinner's arc) and say so in its doc.
+- **Held to Chromium.** `crates/kit/tests/css.rs` resolves every element of a few stories and holds what it gets to
+  what Chromium computed for it (`bun run css:golden` writes `tests/css/golden.json` from the built Storybook). Add
+  your component's all-states story to `CASES` in `scripts/cssGolden.ts` when it leans on something new.
+
+`Notice`, `Button`, `Switch` and `KeyValues` are written this way; a component written before on GPUI's style API
+moves over when it is next touched.
 
 ## How the gallery draws a story
 
@@ -84,8 +142,9 @@ is the same code as its hovered one; the module's doc says more.
    focus-visible, pressed, disabled, open, selected, busy), every motion (transitions, keyframes, Web Animations,
    frame loops) and its reduced-motion form, every `data-*` a test or a parent reads, and its accessible role, name,
    description and states.
-2. **Write** it. Lengths, colours, radii, shadows, durations and easings come from `althar_tokens` (a colour through
-   the theme, so it follows the appearance); a `color-mix` is worked out with the theme's helpers, never a literal.
+2. **Write** it: its element tree on its compiled module ([above](#styles-the-modules-compiled)), so its lengths,
+   colours, radii, shadows, durations and easings are the module's own. What Rust still sets by hand (a part the
+   engine doesn't draw) comes from `althar_tokens`, a colour through the theme, never a literal.
    Text goes through the kit's text (`text.rs`: the type scale, the root's tracking, Chromium's line box). Motion goes
    through the kit's motion (`motion.rs`: pop and press scale; enter and exit; springs sampled as their `linear()`
    tokens), with its reduced-motion form. Accessibility through gpui-base's roles and states, so the AccessKit tree

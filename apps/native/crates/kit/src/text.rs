@@ -7,6 +7,8 @@
 //! the kit adds is what CSS says and GPUI's style doesn't: the type scale from the tokens, set as the `font` shorthand
 //! sets it, and `text-transform`, which a part does to the words it draws.
 
+pub mod inline;
+
 use gpui_kit::{
     AbsoluteLength, DefiniteLength, FontWeight, OverflowWrap, SharedString, Styled, px, relative,
 };

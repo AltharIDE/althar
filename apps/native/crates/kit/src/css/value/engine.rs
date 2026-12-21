@@ -1,0 +1,679 @@
+//! What the kit's engine reads of an element's CSS beyond its box and its text: what moves it (`transition`,
+//! `animation`, `transform`), its outline, its cursor, a pseudo-element's `content`, and where it sits in a grid.
+
+use std::time::Duration;
+
+use althar_tokens::{CubicBezier, Easing, LinearPoint, Value as Token};
+use gpui_kit::{CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSize};
+
+use crate::text::inline::{VerticalAlign, WhiteSpace, WordBreak};
+
+use super::{
+    Css, Len, Reading, Term, colour_of, expand,
+    layout::{auto_tracks, grid_tracks},
+    length, number, terms, tracks,
+};
+
+/// One property's `transition`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transition {
+    /// The property, `all` for every one.
+    pub property: SharedString,
+    pub duration: Duration,
+    pub easing: Easing,
+    pub delay: Duration,
+}
+
+/// One `animation`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation {
+    /// Its `@keyframes`.
+    pub name: SharedString,
+    pub duration: Duration,
+    pub easing: Easing,
+    pub delay: Duration,
+    /// How many times it runs; infinite is `f32::INFINITY`.
+    pub count: f32,
+    pub alternate: bool,
+    pub reverse: bool,
+    /// `animation-fill-mode`: whether its first frame holds before it starts, and its last after it ends.
+    pub backwards: bool,
+    pub forwards: bool,
+    pub paused: bool,
+}
+
+/// A `transform`, as far as the kit's motion draws one: moved, and scaled the same both ways about its origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transform {
+    pub x: Len,
+    pub y: Len,
+    pub scale: f32,
+}
+
+impl Transform {
+    pub const NONE: Transform = Transform {
+        x: Len::Px(0.),
+        y: Len::Px(0.),
+        scale: 1.,
+    };
+}
+
+/// `vertical-align`: a keyword, or how far above the baseline (a share is of the line's height).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Vertical {
+    Baseline,
+    Sub,
+    Super,
+    Middle,
+    Top,
+    Bottom,
+    Raised(Len),
+}
+
+impl Vertical {
+    /// As the inline formatting context takes it, `em` being the box's font size and `line` its line height.
+    pub fn of(self, em: f32, line: f32) -> VerticalAlign {
+        match self {
+            Vertical::Baseline => VerticalAlign::Baseline,
+            Vertical::Sub => VerticalAlign::Sub,
+            Vertical::Super => VerticalAlign::Super,
+            Vertical::Middle => VerticalAlign::Middle,
+            Vertical::Top => VerticalAlign::Top,
+            Vertical::Bottom => VerticalAlign::Bottom,
+            Vertical::Raised(Len::Percent(share)) => {
+                VerticalAlign::Raised(gpui_kit::px(share * line))
+            }
+            Vertical::Raised(len) => VerticalAlign::Raised(gpui_kit::px(len.px(em).unwrap_or(0.))),
+        }
+    }
+}
+
+/// `grid-column` or `grid-row`: the line it starts at (from 1; negative from the end), and how many tracks it spans.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Placement {
+    pub start: Option<i16>,
+    pub end: Option<i16>,
+    pub span: Option<u16>,
+}
+
+/// What the engine reads beyond the box and the text; each `None` where the element sets nothing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Extra {
+    pub transitions: Option<Vec<Transition>>,
+    pub animations: Option<Vec<Animation>>,
+    /// `transition-duration` and `animation-duration` set on their own, over every transition's and animation's:
+    /// base.css's reduced-motion rule.
+    pub transition_duration: Option<Duration>,
+    pub animation_duration: Option<Duration>,
+    pub animation_delay: Option<Duration>,
+    pub animation_count: Option<f32>,
+    /// `animation-play-state` set on its own, over every animation's: whether they are paused.
+    pub animation_paused: Option<bool>,
+    pub transform: Option<Transform>,
+    /// `translate`, the property.
+    pub translate: Option<(Len, Len)>,
+    /// `transform-origin`, each a share of the box (0.5 its middle).
+    pub origin: Option<(f32, f32)>,
+    /// `outline`: its width and colour; a width of 0 for `none`.
+    pub outline: Option<(f32, Option<Hsla>)>,
+    pub outline_offset: Option<f32>,
+    pub cursor: Option<CursorStyle>,
+    /// `content`: `Some(None)` for `none` and `normal`.
+    pub content: Option<Option<SharedString>>,
+    pub z_index: Option<i32>,
+    /// `pointer-events`: whether the pointer reaches it.
+    pub pointer_events: Option<bool>,
+    /// `visibility`: whether it is drawn.
+    pub visible: Option<bool>,
+    /// `grid-template-columns` and `grid-template-rows`, as GPUI's grid takes a track list.
+    pub template_columns: Option<Vec<GridTrack>>,
+    pub template_rows: Option<Vec<GridTrack>>,
+    pub auto_row_sizes: Option<Vec<TrackSize>>,
+    pub auto_column_sizes: Option<Vec<TrackSize>>,
+    /// `grid-auto-flow: column`.
+    pub flow_column: Option<bool>,
+    pub column: Option<Placement>,
+    pub row: Option<Placement>,
+    /// `container-type` other than `normal`, and its `container-name`.
+    pub container: Option<bool>,
+    pub container_name: Option<SharedString>,
+    pub aspect_ratio: Option<f32>,
+    pub order: Option<i32>,
+}
+
+const EASE: Easing = Easing::CubicBezier(CubicBezier::new(0.25, 0.1, 0.25, 1.));
+const EASE_IN: Easing = Easing::CubicBezier(CubicBezier::new(0.42, 0., 1., 1.));
+const EASE_OUT: Easing = Easing::CubicBezier(CubicBezier::new(0., 0., 0.58, 1.));
+const EASE_IN_OUT: Easing = Easing::CubicBezier(CubicBezier::new(0.42, 0., 0.58, 1.));
+const LINEAR: Easing = Easing::Linear(&[LinearPoint::new(0., 0.), LinearPoint::new(1., 1.)]);
+/// `steps(1)`, `step-end`: the start held to the end.
+const STEP_END: Easing = Easing::Linear(&[
+    LinearPoint::new(0., 0.),
+    LinearPoint::new(1., 0.),
+    LinearPoint::new(1., 1.),
+]);
+const STEP_START: Easing = Easing::Linear(&[
+    LinearPoint::new(0., 0.),
+    LinearPoint::new(0., 1.),
+    LinearPoint::new(1., 1.),
+]);
+
+fn time(term: &Term) -> Option<Duration> {
+    match term {
+        Term::Dimension(number, unit) if unit == "ms" => {
+            Some(Duration::from_secs_f32(number.max(0.) / 1000.))
+        }
+        Term::Dimension(number, unit) if unit == "s" => {
+            Some(Duration::from_secs_f32(number.max(0.)))
+        }
+        Term::Number(zero) if *zero == 0. => Some(Duration::ZERO),
+        Term::Token(Token::Duration(duration)) => Some(*duration),
+        _ => None,
+    }
+}
+
+fn easing(term: &Term, reading: &Reading) -> Option<Easing> {
+    Some(match term {
+        Term::Token(Token::Easing(easing)) => *easing,
+        Term::Ident(name) => match name.as_str() {
+            "ease" => EASE,
+            "ease-in" => EASE_IN,
+            "ease-out" => EASE_OUT,
+            "ease-in-out" => EASE_IN_OUT,
+            "linear" => LINEAR,
+            "step-end" => STEP_END,
+            "step-start" => STEP_START,
+            _ => return None,
+        },
+        Term::Function(name, inner) if name == "cubic-bezier" => {
+            let numbers: Option<Vec<f32>> = expand(terms(inner), reading, 0)?
+                .iter()
+                .filter(|term| **term != Term::Comma)
+                .map(number)
+                .collect();
+            match numbers?.as_slice() {
+                [x1, y1, x2, y2] => Easing::CubicBezier(CubicBezier::new(*x1, *y1, *x2, *y2)),
+                _ => return None,
+            }
+        }
+        Term::Function(name, inner) if name == "steps" => match inner.trim() {
+            "1" | "1, end" | "1, jump-end" => STEP_END,
+            "1, start" | "1, jump-start" => STEP_START,
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+/// A comma-separated list's items.
+fn items(terms: &[Term]) -> impl Iterator<Item = &[Term]> {
+    terms.split(|term| *term == Term::Comma)
+}
+
+fn transitions(terms: &[Term], reading: &Reading) -> Option<Vec<Transition>> {
+    if matches!(terms, [Term::Ident(none)] if none == "none") {
+        return Some(Vec::new());
+    }
+    items(terms)
+        .map(|item| {
+            let mut found = Transition {
+                property: "all".into(),
+                duration: Duration::ZERO,
+                easing: EASE,
+                delay: Duration::ZERO,
+            };
+            let mut times = 0;
+            for term in item {
+                if let Some(time) = time(term) {
+                    match times {
+                        0 => found.duration = time,
+                        1 => found.delay = time,
+                        _ => return None,
+                    }
+                    times += 1;
+                } else if let Some(easing) = easing(term, reading) {
+                    found.easing = easing;
+                } else if let Term::Ident(property) = term {
+                    found.property = property.clone().into();
+                } else {
+                    return None;
+                }
+            }
+            Some(found)
+        })
+        .collect()
+}
+
+fn animations(terms: &[Term], reading: &Reading) -> Option<Vec<Animation>> {
+    if matches!(terms, [Term::Ident(none)] if none == "none") {
+        return Some(Vec::new());
+    }
+    items(terms)
+        .map(|item| {
+            let mut found = Animation {
+                name: "".into(),
+                duration: Duration::ZERO,
+                easing: EASE,
+                delay: Duration::ZERO,
+                count: 1.,
+                alternate: false,
+                reverse: false,
+                backwards: false,
+                forwards: false,
+                paused: false,
+            };
+            let mut times = 0;
+            for term in item {
+                if let Some(time) = time(term) {
+                    match times {
+                        0 => found.duration = time,
+                        1 => found.delay = time,
+                        _ => return None,
+                    }
+                    times += 1;
+                } else if let Some(easing) = easing(term, reading) {
+                    found.easing = easing;
+                } else if let Some(count) = number(term) {
+                    found.count = count;
+                } else if let Term::Ident(word) = term {
+                    match word.as_str() {
+                        "infinite" => found.count = f32::INFINITY,
+                        "alternate" => found.alternate = true,
+                        "reverse" => found.reverse = true,
+                        "alternate-reverse" => (found.alternate, found.reverse) = (true, true),
+                        "normal" | "running" => {}
+                        "forwards" => found.forwards = true,
+                        "backwards" => found.backwards = true,
+                        "both" => (found.forwards, found.backwards) = (true, true),
+                        "paused" => found.paused = true,
+                        // CSS lowercases nothing of a name, but the kit's keyframes are named in one case.
+                        name => found.name = name.to_owned().into(),
+                    }
+                } else {
+                    return None;
+                }
+            }
+            (!found.name.is_empty()).then_some(found)
+        })
+        .collect()
+}
+
+/// `transform`'s functions, where they come to a move and a scale the same both ways.
+fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
+    let mut found = Transform::NONE;
+    if matches!(terms, [Term::Ident(none)] if none == "none") {
+        return Some(found);
+    }
+    let add = |to: Len, by: Len| match (to, by) {
+        (Len::Px(to), Len::Px(by)) => Some(Len::Px(to + by)),
+        (Len::Px(zero), other) | (other, Len::Px(zero)) if zero == 0. => Some(other),
+        (Len::Percent(to), Len::Percent(by)) => Some(Len::Percent(to + by)),
+        (Len::Em(to), Len::Em(by)) => Some(Len::Em(to + by)),
+        _ => None,
+    };
+    for term in terms {
+        let Term::Function(name, inner) = term else {
+            return None;
+        };
+        let args: Vec<Term> = expand(self::terms(inner), reading, 0)?
+            .into_iter()
+            .filter(|term| *term != Term::Comma)
+            .collect();
+        let len = |at: usize| args.get(at).and_then(|term| length(term, reading));
+        match (name.as_str(), args.len()) {
+            ("scale", 1) => found.scale *= number(&args[0])?,
+            ("scale", 2) if number(&args[0]) == number(&args[1]) => {
+                found.scale *= number(&args[0])?
+            }
+            ("translate" | "translatex", 1) => found.x = add(found.x, len(0)?)?,
+            ("translatey", 1) => found.y = add(found.y, len(0)?)?,
+            ("translate" | "translate3d", 2 | 3) => {
+                found.x = add(found.x, len(0)?)?;
+                found.y = add(found.y, len(1)?)?;
+            }
+            ("translatez", 1) => {}
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+/// `grid-column: 1 / -1`, `span 2`, `2`, `1 / span 2`.
+fn placement(terms: &[Term]) -> Option<Placement> {
+    let mut placed = Placement::default();
+    let mut sides = terms.split(|term| *term == Term::Slash);
+    let side = |terms: &[Term]| match terms {
+        [Term::Ident(auto)] if auto == "auto" => Some((None, None)),
+        [Term::Number(line)] => Some((Some(*line as i16), None)),
+        [Term::Ident(span), Term::Number(count)] if span == "span" => {
+            Some((None, Some(*count as u16)))
+        }
+        _ => None,
+    };
+    let (start, span) = side(sides.next()?)?;
+    placed.start = start;
+    placed.span = span;
+    if let Some(end) = sides.next() {
+        let (end, span) = side(end)?;
+        placed.end = end;
+        if span.is_some() {
+            placed.span = span;
+        }
+    }
+    sides.next().is_none().then_some(placed)
+}
+
+fn cursor(name: &str) -> Option<CursorStyle> {
+    Some(match name {
+        "default" | "auto" | "progress" | "wait" => CursorStyle::Arrow,
+        "pointer" => CursorStyle::PointingHand,
+        "text" => CursorStyle::IBeam,
+        "grab" => CursorStyle::OpenHand,
+        "grabbing" => CursorStyle::ClosedHand,
+        "not-allowed" => CursorStyle::OperationNotAllowed,
+        "col-resize" | "ew-resize" => CursorStyle::ResizeLeftRight,
+        "row-resize" | "ns-resize" => CursorStyle::ResizeUpDown,
+        "crosshair" => CursorStyle::Crosshair,
+        "help" => CursorStyle::Arrow,
+        "zoom-in" | "zoom-out" | "move" | "copy" | "inherit" => CursorStyle::Arrow,
+        "nwse-resize" => CursorStyle::ResizeUpLeftDownRight,
+        "nesw-resize" => CursorStyle::ResizeUpRightDownLeft,
+        _ => return None,
+    })
+}
+
+impl Css {
+    /// Sets one of the engine's properties from its terms: `None` where `name` isn't one of them, else whether it
+    /// read them.
+    pub(super) fn engine(&mut self, name: &str, terms: &[Term], reading: &Reading) -> Option<bool> {
+        // What the inline formatting context reads.
+        match name {
+            "white-space" | "text-wrap-mode" => {
+                self.white_space = match terms {
+                    [Term::Ident(word)] => match word.as_str() {
+                        "normal" | "wrap" => Some(WhiteSpace::Normal),
+                        "nowrap" => Some(WhiteSpace::Nowrap),
+                        "pre" => Some(WhiteSpace::Pre),
+                        "pre-wrap" | "break-spaces" => Some(WhiteSpace::PreWrap),
+                        "pre-line" => Some(WhiteSpace::PreLine),
+                        _ => self.white_space,
+                    },
+                    _ => self.white_space,
+                };
+                // `nowrap`, for GPUI's own text, is read with the rest.
+                return None;
+            }
+            "word-break" => {
+                self.word_break = Some(match terms {
+                    [Term::Ident(word)] if word == "break-all" => WordBreak::BreakAll,
+                    [Term::Ident(word)]
+                        if matches!(word.as_str(), "normal" | "keep-all" | "break-word") =>
+                    {
+                        if word == "break-word" {
+                            self.overflow_wrap = Some(OverflowWrap::Anywhere);
+                        }
+                        WordBreak::Normal
+                    }
+                    _ => return Some(false),
+                });
+                return Some(true);
+            }
+            "overflow-wrap" | "word-wrap" => {
+                self.overflow_wrap = Some(match terms {
+                    [Term::Ident(word)] if matches!(word.as_str(), "anywhere" | "break-word") => {
+                        OverflowWrap::Anywhere
+                    }
+                    [Term::Ident(word)] if word == "normal" => OverflowWrap::Normal,
+                    _ => return Some(false),
+                });
+                return Some(true);
+            }
+            "text-indent" => {
+                let [term] = terms else {
+                    return Some(false);
+                };
+                self.text_indent = length(term, reading);
+                return Some(self.text_indent.is_some());
+            }
+            "vertical-align" => {
+                let [term] = terms else {
+                    return Some(false);
+                };
+                self.vertical_align = match term {
+                    Term::Ident(word) => match word.as_str() {
+                        "baseline" => Some(Vertical::Baseline),
+                        "sub" => Some(Vertical::Sub),
+                        "super" => Some(Vertical::Super),
+                        "middle" => Some(Vertical::Middle),
+                        "top" | "text-top" => Some(Vertical::Top),
+                        "bottom" | "text-bottom" => Some(Vertical::Bottom),
+                        _ => return Some(false),
+                    },
+                    term => Some(Vertical::Raised(length(term, reading)?)),
+                };
+                return Some(true);
+            }
+            _ => {}
+        }
+        let Css { extra, columns, .. } = self;
+        let one = match terms {
+            [one] => Some(one),
+            _ => None,
+        };
+        let ident = match one {
+            Some(Term::Ident(ident)) => Some(ident.as_str()),
+            _ => None,
+        };
+        let one_time = one.and_then(time);
+        fn set<T>(slot: &mut Option<T>, value: Option<T>) -> bool {
+            let read = value.is_some();
+            if read {
+                *slot = value;
+            }
+            read
+        }
+        Some(match name {
+            // A shorthand sets every longhand of its own: those set on their own before it no longer hold.
+            "transition" => {
+                let read = set(&mut extra.transitions, transitions(terms, reading));
+                if read {
+                    extra.transition_duration = None;
+                }
+                read
+            }
+            "transition-duration" => set(&mut extra.transition_duration, one_time),
+            "animation" => {
+                let read = set(&mut extra.animations, animations(terms, reading));
+                if read {
+                    extra.animation_duration = None;
+                    extra.animation_delay = None;
+                    extra.animation_count = None;
+                    extra.animation_paused = None;
+                }
+                read
+            }
+            "animation-play-state" => set(
+                &mut extra.animation_paused,
+                match ident {
+                    Some("paused") => Some(true),
+                    Some("running") => Some(false),
+                    _ => None,
+                },
+            ),
+            "animation-duration" => set(&mut extra.animation_duration, one_time),
+            "animation-delay" => set(&mut extra.animation_delay, one_time),
+            "animation-iteration-count" => set(
+                &mut extra.animation_count,
+                match ident {
+                    Some("infinite") => Some(f32::INFINITY),
+                    _ => one.and_then(number),
+                },
+            ),
+            "transform" => set(&mut extra.transform, transform(terms, reading)),
+            "translate" => {
+                let lens: Option<Vec<Len>> =
+                    terms.iter().map(|term| length(term, reading)).collect();
+                set(
+                    &mut extra.translate,
+                    match (ident, lens.as_deref()) {
+                        (Some("none"), _) => Some((Len::Px(0.), Len::Px(0.))),
+                        (_, Some([x])) => Some((*x, Len::Px(0.))),
+                        (_, Some([x, y])) => Some((*x, *y)),
+                        _ => None,
+                    },
+                )
+            }
+            "transform-origin" => {
+                let share = |term: &Term| match term {
+                    Term::Ident(side) => match side.as_str() {
+                        "left" | "top" => Some(0.),
+                        "center" => Some(0.5),
+                        "right" | "bottom" => Some(1.),
+                        _ => None,
+                    },
+                    Term::Percent(share) => Some(share / 100.),
+                    Term::Number(zero) if *zero == 0. => Some(0.),
+                    _ => None,
+                };
+                let vertical = |term: &Term| matches!(term, Term::Ident(side) if side == "top" || side == "bottom");
+                set(
+                    &mut extra.origin,
+                    match terms {
+                        [one] if vertical(one) => share(one).map(|y| (0.5, y)),
+                        [one] => share(one).map(|x| (x, 0.5)),
+                        [x, y] if vertical(x) => share(y).zip(share(x)),
+                        [x, y] => share(x).zip(share(y)),
+                        _ => None,
+                    },
+                )
+            }
+            "outline" => {
+                let mut width = 3.;
+                let mut colour = None;
+                let mut none = false;
+                for term in terms {
+                    match term {
+                        Term::Ident(word) if word == "none" => none = true,
+                        Term::Ident(style)
+                            if matches!(style.as_str(), "solid" | "auto" | "dashed") => {}
+                        term => match (length(term, reading), colour_of(term, reading)) {
+                            (Some(Len::Px(px)), _) => width = px,
+                            (_, Some(read)) => colour = Some(read),
+                            _ => return Some(false),
+                        },
+                    }
+                }
+                extra.outline = Some((if none { 0. } else { width }, colour));
+                true
+            }
+            "outline-offset" => set(
+                &mut extra.outline_offset,
+                one.and_then(|term| length(term, reading))
+                    .and_then(|len| len.px(0.)),
+            ),
+            "outline-color" => match one.and_then(|term| colour_of(term, reading)) {
+                Some(colour) => {
+                    let width = extra.outline.map_or(3., |(width, _)| width);
+                    extra.outline = Some((width, Some(colour)));
+                    true
+                }
+                None => false,
+            },
+            "cursor" => set(&mut extra.cursor, ident.and_then(cursor)),
+            "content" => set(
+                &mut extra.content,
+                match one {
+                    Some(Term::Quoted(text)) => Some(Some(text.clone().into())),
+                    Some(Term::Ident(none)) if none == "none" || none == "normal" => Some(None),
+                    _ => None,
+                },
+            ),
+            "z-index" => set(
+                &mut extra.z_index,
+                match one {
+                    Some(Term::Number(level)) => Some(*level as i32),
+                    Some(Term::Token(Token::Z(level))) => Some(*level),
+                    Some(Term::Ident(auto)) if auto == "auto" => Some(0),
+                    _ => None,
+                },
+            ),
+            "pointer-events" => set(
+                &mut extra.pointer_events,
+                match ident {
+                    Some("none") => Some(false),
+                    Some("auto" | "all") => Some(true),
+                    _ => None,
+                },
+            ),
+            "visibility" => set(
+                &mut extra.visible,
+                match ident {
+                    Some("hidden" | "collapse") => Some(false),
+                    Some("visible") => Some(true),
+                    _ => None,
+                },
+            ),
+            "grid-template-columns" => {
+                // The gallery's own grid, of rows of cells, still reads the list its way.
+                let read = set(&mut extra.template_columns, grid_tracks(terms, reading));
+                if let Some(read) = tracks(terms, reading) {
+                    *columns = Some(read);
+                }
+                read
+            }
+            "grid-template-rows" => set(&mut extra.template_rows, grid_tracks(terms, reading)),
+            "grid-auto-rows" => set(&mut extra.auto_row_sizes, auto_tracks(terms, reading)),
+            "grid-auto-columns" => set(&mut extra.auto_column_sizes, auto_tracks(terms, reading)),
+            "grid-auto-flow" => set(
+                &mut extra.flow_column,
+                match ident {
+                    Some("column") => Some(true),
+                    Some("row") => Some(false),
+                    _ => None,
+                },
+            ),
+            "grid-column" => set(&mut extra.column, placement(terms)),
+            "grid-row" => set(&mut extra.row, placement(terms)),
+            "container-type" => set(
+                &mut extra.container,
+                match ident {
+                    Some("normal") => Some(false),
+                    Some("inline-size" | "size") => Some(true),
+                    _ => None,
+                },
+            ),
+            "container-name" => set(
+                &mut extra.container_name,
+                ident.map(|name| name.to_owned().into()),
+            ),
+            // `container: name / inline-size`.
+            "container" => match terms {
+                [Term::Ident(name), Term::Slash, Term::Ident(kind)] => {
+                    extra.container_name = Some(name.clone().into());
+                    extra.container = Some(kind != "normal");
+                    true
+                }
+                [Term::Ident(name)] => {
+                    extra.container_name = Some(name.clone().into());
+                    true
+                }
+                _ => false,
+            },
+            "aspect-ratio" => set(
+                &mut extra.aspect_ratio,
+                match terms {
+                    [Term::Number(ratio)] => Some(*ratio),
+                    [Term::Number(width), Term::Slash, Term::Number(height)] if *height != 0. => {
+                        Some(width / height)
+                    }
+                    _ => None,
+                },
+            ),
+            "order" => set(
+                &mut extra.order,
+                one.and_then(number).map(|order| order as i32),
+            ),
+            _ => return None,
+        })
+    }
+}

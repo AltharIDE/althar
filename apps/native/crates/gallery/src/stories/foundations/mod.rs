@@ -169,6 +169,7 @@ fn with_rule(
                 kind: element.kind.clone(),
                 props: Value::object(props),
                 display: element.display.clone(),
+                placing: element.placing.clone(),
             }))
         }
         Value::Array(items) => Value::Array(
@@ -211,6 +212,7 @@ pub fn rest_boxed(value: &Value, class: &str, style: &[(&str, &str)]) -> Value {
                 kind: element.kind.clone(),
                 props: Value::object(props),
                 display: element.display.clone(),
+                placing: element.placing.clone(),
             }))
         }
         Value::Array(items) => Value::Array(
@@ -247,6 +249,7 @@ fn boxed_after_first(children: &Value, style: &[(&str, &str)]) -> Value {
             ),
         ]),
         display: None,
+        placing: None,
     }));
     Value::Array(Rc::from(vec![first.clone(), boxed]))
 }
