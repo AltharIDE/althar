@@ -143,6 +143,8 @@ pub struct Table {
     rows: Vec<Vec<Cell>>,
     props: TableProps,
     text: TableText,
+    /// Its region's name where it has no caption, in place of the kit's: a panel's file name.
+    label: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -154,6 +156,7 @@ impl Table {
             rows,
             props: TableProps::default(),
             text: words().kit.thread.table,
+            label: None,
             style: StyleRefinement::default(),
         }
     }
@@ -190,6 +193,12 @@ impl Table {
 
     pub fn text(mut self, text: TableText) -> Table {
         self.text = text;
+        self
+    }
+
+    /// Its region's name where it has no caption (`text={{ label }}`).
+    pub fn label(mut self, label: impl Into<SharedString>) -> Table {
+        self.label = Some(label.into());
         self
     }
 }
@@ -252,6 +261,7 @@ impl RenderOnce for Table {
             rows,
             props,
             text,
+            label,
             style,
         } = self;
         let count = rows
@@ -436,7 +446,11 @@ impl RenderOnce for Table {
                 })
                 .collect();
 
-        let label: SharedString = props.caption.clone().unwrap_or_else(|| text.label.into());
+        let label: SharedString = props
+            .caption
+            .clone()
+            .or(label)
+            .unwrap_or_else(|| text.label.into());
         let mut table = el(&STYLES, "table")
             .tag("table")
             .when(props.wrap, |table| table.class(&STYLES, "wraps"))

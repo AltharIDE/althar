@@ -8,6 +8,8 @@ use crate::tree::Registry;
 pub mod checkout_ask;
 pub mod doc_panel;
 pub mod document;
+pub mod gallery;
+pub mod table_panel;
 pub mod push_request;
 pub mod review_line;
 pub mod review_offer;
@@ -21,4 +23,10 @@ pub fn register(registry: &mut Registry) {
     review_line::register(registry);
     review_offer::register(registry);
     reviewer::register(registry);
+    gallery::register(registry);
+    table_panel::register(registry);
+    merge_line::register(registry);
+    external::register(registry);
 }
+pub mod merge_line;
+pub mod external;
