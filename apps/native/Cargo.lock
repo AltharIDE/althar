@@ -311,6 +311,7 @@ dependencies = [
  "althar-words",
  "gpui-kit",
  "gpui_platform_apple",
+ "gpui_platform_windows",
  "icu_segmenter",
  "image",
  "irosashi",

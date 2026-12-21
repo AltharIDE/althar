@@ -37,6 +37,10 @@ gpui-kit = { workspace = true, features = ["test-support"] }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui_platform_apple = "=0.3.0"
 
+# And on Windows, DirectWrite's, which the headless platform doesn't make.
+[target.'cfg(windows)'.dev-dependencies]
+gpui_platform_windows = "=0.3.0"
+
 [features]
 # What the conformance gallery reads of a frame: each part's accessibility node, and GPUI's record of the lines of text
 # it painted.

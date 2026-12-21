@@ -1449,6 +1449,13 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     }
 
     /// Set the toggled state for this element.
+    /// Set that this element's value can be read and selected but not changed (`aria-readonly`), as a read-only
+    /// text field is.
+    fn aria_readonly(mut self, read_only: bool) -> Self {
+        self.interactivity().aria.read_only = read_only;
+        self
+    }
+
     fn aria_toggled(mut self, toggled: accesskit::Toggled) -> Self {
         self.interactivity().aria.toggled = Some(toggled);
         self
@@ -2199,6 +2206,7 @@ pub(crate) struct AriaProperties {
     pub(crate) keyshortcuts: Option<SharedString>,
     pub(crate) selected: Option<bool>,
     pub(crate) expanded: Option<bool>,
+    pub(crate) read_only: bool,
     pub(crate) toggled: Option<accesskit::Toggled>,
     pub(crate) numeric_value: Option<f64>,
     pub(crate) min_numeric_value: Option<f64>,
@@ -3669,6 +3677,9 @@ impl Interactivity {
         }
         if let Some(expanded) = self.aria.expanded {
             node.set_expanded(expanded);
+        }
+        if self.aria.read_only {
+            node.set_read_only();
         }
         if let Some(toggled) = self.aria.toggled {
             node.set_toggled(toggled);

@@ -2692,7 +2692,12 @@ mod tests {
         #[cfg(target_os = "macos")]
         let text_system: std::sync::Arc<dyn gpui_kit::PlatformTextSystem> =
             std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
-        #[cfg(not(target_os = "macos"))]
+        // Windows' headless platform shapes nothing (every letter the same): DirectWrite's text system, made alone.
+        #[cfg(windows)]
+        let text_system: std::sync::Arc<dyn gpui_kit::PlatformTextSystem> = std::sync::Arc::new(
+            gpui_platform_windows::DirectWriteTextSystem::new().expect("DirectWrite"),
+        );
+        #[cfg(not(any(target_os = "macos", windows)))]
         let text_system = gpui_kit::platform::current_platform(true).text_system();
         let app = gpui_kit::TestAppContext::build_with_text_system(
             gpui_kit::TestDispatcher::new(0),
