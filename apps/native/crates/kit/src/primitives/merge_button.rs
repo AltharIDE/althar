@@ -18,6 +18,7 @@ use serde::Deserialize;
 
 use crate::{
     ActiveTheme,
+    aria::{Aria, AriaExt as _, Live},
     control::{edge, shadows},
     foundations::{Icon, IconName},
     motion::{self, Transform, moved},
@@ -28,6 +29,14 @@ use crate::{
     },
     theme::{colour, wash},
 };
+
+/// What a status says of itself, as Chromium gives `role="status"`: it is read out politely as it changes.
+fn polite() -> Aria {
+    Aria {
+        live: Some(Live::Polite),
+        ..Aria::default()
+    }
+}
 
 /// A press is answered where it was made, or by the card it went with: not one that comes long after, pressed
 /// elsewhere (feel.ts's `ANSWERS_WITHIN`).
@@ -534,7 +543,7 @@ impl RenderOnce for Said {
         let mut room = div().flex().max_w_full();
         room.style().refine(&self.style);
         moved(
-            room.child(said.flex_grow(1.).observe()),
+            room.child(said.flex_grow(1.).aria(polite()).observe()),
             Transform {
                 scale: 0.96 + 0.04 * progress,
                 opacity: 0.6 + 0.4 * progress,
@@ -686,7 +695,7 @@ impl RenderOnce for Answer {
         let mut room = div().flex().max_w_full();
         room.style().refine(&self.style);
         moved(
-            room.child(pressed.flex_grow(1.).observe()),
+            room.child(pressed.flex_grow(1.).aria(polite()).observe()),
             Transform {
                 scale,
                 ..Transform::NONE
@@ -968,6 +977,14 @@ mod plays {
                     .into_any_element()
             });
             assert!(any(accesskit::Role::Status, cx), "{standing:?}");
+            // Read out politely as it changes, as Chromium reads `role="status"`.
+            assert!(
+                nodes(cx)
+                    .iter()
+                    .any(|node| node.node.role() == accesskit::Role::Status
+                        && node.node.live() == Some(accesskit::Live::Polite)),
+                "{standing:?}"
+            );
             assert!(
                 find(accesskit::Role::Button, "Merge", cx).is_none(),
                 "{standing:?}"
