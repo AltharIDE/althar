@@ -1834,6 +1834,10 @@ pub struct PaintedText {
     pub opacity: f32,
     /// The paint scale it was drawn at.
     pub paint_scale: PaintScale,
+    /// How many quarter turns clockwise it was painted under ([`Window::with_paint_turn`]):
+    /// under one its line box is turned, its top at the box's right, so its baseline, ascent
+    /// and descent are measured from there leftwards.
+    pub turns: u8,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -5293,6 +5297,7 @@ impl Window {
                 line.bounds = turned(line.paint_scale.map_bounds(line.bounds));
                 line.content_mask = turned(line.content_mask);
                 line.paint_scale = PaintScale::default();
+                line.turns = (line.turns + 1) % 4;
             }
         }
         result

@@ -536,6 +536,8 @@ impl Css {
             "animation-iteration-count" => extra.animation_count = None,
             "animation-play-state" => extra.animation_paused = None,
             "transform" => extra.transform = None,
+            "rotate" => extra.rotate = None,
+            "clip-path" => extra.clip = None,
             "translate" => extra.translate = None,
             "transform-origin" => extra.origin = None,
             "outline" => extra.outline = None,
@@ -2566,5 +2568,50 @@ mod tests {
         assert_eq!(css.padding[3], Some(Len::Px(13.)));
         assert_eq!(css.text_indent, Some(Len::Px(-13.)));
         assert!(!css.counts_zeros());
+    }
+
+    /// `transform: rotate()` and `rotate` are read by quarter turns, and `clip-path` as a square `inset()`: any
+    /// other angle or shape is unread, so the element is drawn as it is laid out.
+    #[test]
+    fn reads_quarter_turns_and_square_insets() {
+        let none = |_: &str| None;
+        let reading = Reading {
+            theme: &tokens::Theme::LIGHT,
+            var: &none,
+            viewport: (800., 600.),
+        };
+        let turns = |value: &str| {
+            let mut css = Css::default();
+            css.declare("transform", value, &reading);
+            css.extra.transform.map(|transform| transform.turns)
+        };
+        assert_eq!(turns("rotate(90deg)"), Some(1));
+        assert_eq!(turns("rotate(-90deg) scale(0.4)"), Some(-1));
+        assert_eq!(turns("rotate(180deg)"), Some(2));
+        assert_eq!(turns("translateY(-50%) rotate(0.75turn)"), Some(3));
+        assert_eq!(turns("rotate(-20deg)"), None);
+        assert_eq!(turns("rotate(360deg)"), None);
+        assert_eq!(turns("rotate(90deg) translateX(4px)"), None);
+        let mut css = Css::default();
+        css.declare("rotate", "180deg", &reading);
+        css.declare("clip-path", "inset(50%)", &reading);
+        assert_eq!(css.extra.rotate, Some(2));
+        assert_eq!(css.extra.clip, Some(Some([Len::Percent(0.5); 4])));
+        css.declare("clip-path", "inset(-10px -8px 0 -8px)", &reading);
+        assert_eq!(
+            css.extra.clip,
+            Some(Some([
+                Len::Px(-10.),
+                Len::Px(-8.),
+                Len::Px(0.),
+                Len::Px(-8.)
+            ]))
+        );
+        assert_eq!(css.unread, [""; 0]);
+        css.declare("clip-path", "inset(0 0 100% 0 round 12px)", &reading);
+        css.declare("clip-path", "polygon(50% 0, 100% 100%, 0 100%)", &reading);
+        css.declare("rotate", "45deg", &reading);
+        assert_eq!(css.unread.len(), 3);
+        assert_eq!(css.extra.rotate, Some(2));
     }
 }

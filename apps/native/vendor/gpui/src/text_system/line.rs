@@ -1112,6 +1112,17 @@ fn keep_painted_rows(
             .map_or(at(end).1, |(_, x)| x);
         // As `paint_line` places a row: its first glyph from where alignment puts the row.
         let row_x = if row == 0 { px(0.) } else { start_x };
+        // Its edges in its row as a browser gives a range's box: where its first glyph starts
+        // rounded down to a LayoutUnit and where its last ends rounded up, so words that are
+        // the whole row are as wide as layout has them (`ShapeResult::SnappedWidth`).
+        let scale_factor = window.scale_factor();
+        let from = px(
+            crate::util::to_layout_unit(f32::from(first_x - row_x) * scale_factor) / scale_factor,
+        );
+        let to = px(
+            crate::util::ceil_to_layout_unit(f32::from(end_x - row_x) * scale_factor)
+                / scale_factor,
+        );
         let left = aligned_origin_x(
             origin,
             align_width.unwrap_or(layout.width),
@@ -1119,7 +1130,7 @@ fn keep_painted_rows(
             &align,
             layout,
             wrap_boundaries.get(row).as_ref(),
-        ) + (first_x - row_x);
+        ) + from;
         let mut run_end = 0;
         let color = decoration_runs
             .iter()
@@ -1132,7 +1143,7 @@ fn keep_painted_rows(
             text: printed.to_owned().into(),
             bounds: Bounds::new(
                 point(left, origin.y + line_height * row as f32),
-                size(end_x - first_x, line_height),
+                size(to - from, line_height),
             ),
             baseline,
             ascent: layout.ascent,
@@ -1141,6 +1152,7 @@ fn keep_painted_rows(
             content_mask: window.content_mask().bounds,
             opacity: window.element_opacity(),
             paint_scale: window.paint_scale(),
+            turns: 0,
         };
         window.keep_painted_line(line);
     }

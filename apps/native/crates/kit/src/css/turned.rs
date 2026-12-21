@@ -12,6 +12,9 @@
 //! Every letter is turned, as `text-orientation: sideways` turns them: `mixed`, CSS's initial, stands a CJK
 //! letter upright, which nothing the kit sets needs. What is turned hears no pointer, since GPUI's hitboxes aren't
 //! turned with what is painted (vendor patch 0016), and a part observed inside it says the box it was laid out in.
+//!
+//! And an element turned by quarters about a point of its own box, as `transform: rotate(90deg)` turns a chevron
+//! ([`Rotated`]): its box and all it holds, laid out as if it weren't.
 
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
@@ -31,6 +34,103 @@ impl Turned {
             child: child.into_any_element(),
             inline: inline.map(px),
         }
+    }
+}
+
+/// `child` drawn turned `turns` quarters clockwise about `origin`, a point of its box in shares of its width and
+/// height, as `transform: rotate(90deg)` draws it about its `transform-origin`: laid out where it is, unturned, so
+/// nothing around it moves. Two quarters are `rotate(180deg)`, three `rotate(-90deg)`.
+///
+/// It turns about a point of the box as it is painted, its edges at whole pixels of the screen, so a square turned
+/// about its middle covers the pixels it covered. Its hitboxes stay where it is laid out (vendor patch 0016),
+/// which is where a square turned about its middle is drawn: a chevron hears the pointer over itself.
+pub(super) struct Rotated {
+    child: AnyElement,
+    turns: u8,
+    origin: Point<f32>,
+}
+
+impl Rotated {
+    pub(super) fn new(child: AnyElement, turns: u8, origin: Point<f32>) -> Rotated {
+        Rotated {
+            child,
+            turns,
+            origin,
+        }
+    }
+
+    /// Paints `draw` under `turns` quarter turns about `pivot`.
+    fn turned(
+        turns: u8,
+        pivot: Point<Pixels>,
+        window: &mut Window,
+        draw: &mut dyn FnMut(&mut Window),
+    ) {
+        match turns {
+            0 => draw(window),
+            _ => window.with_paint_turn(pivot, |window| {
+                Rotated::turned(turns - 1, pivot, window, draw)
+            }),
+        }
+    }
+}
+
+impl Element for Rotated {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let scale = window.scale_factor();
+        let whole = |length: Pixels| (f32::from(length) * scale + 0.5).floor() / scale;
+        let (left, top) = (whole(bounds.left()), whole(bounds.top()));
+        let (right, bottom) = (whole(bounds.right()), whole(bounds.bottom()));
+        let pivot = point(
+            px(left + (right - left) * self.origin.x),
+            px(top + (bottom - top) * self.origin.y),
+        );
+        let child = &mut self.child;
+        Rotated::turned(self.turns, pivot, window, &mut |window| {
+            child.paint(window, cx)
+        });
     }
 }
 
