@@ -942,10 +942,10 @@ describe('running what a task built, with no agent', () => {
     act(() => emit(changed('thread_item', setup.id)))
     expect(await screen.findByText('Couldn’t set up kestrel.')).toBeTruthy()
     expect(screen.getByText('Timed out.')).toBeTruthy()
-    // Cut short as Althar quit, it says it runs again.
+    // Cut short, as Althar quit or a stop cut its lead's start short, it says so.
     current = { ...thread, items: [...thread.items, ended({ code: null, stopped: true })] }
     act(() => emit(changed('thread_item', setup.id)))
-    expect(await screen.findByText('Setting up kestrel stopped when Althar quit.')).toBeTruthy()
+    expect(await screen.findByText('Setting up kestrel stopped before it finished.')).toBeTruthy()
   })
 
   it('offers no run where nothing says how it runs', async () => {
