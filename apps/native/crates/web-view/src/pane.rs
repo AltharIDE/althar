@@ -1,0 +1,625 @@
+//! A page beside a conversation, with its bar (`features/browser/PageView.tsx`, ADR-100): the kit's `PagePanel` over
+//! the page [`PageView`] draws, in the kit's `PageFrame`. What the bar shows is what the pages' keeper says of the
+//! owner's page ([`Beside::state`]), and each press goes to it: back, forward, again, stop, an address typed, the
+//! viewport, clearing what the page kept, opening it in the person's browser, closing it.
+//!
+//! The page is laid out where the frame keeps its place: the frame's own size for `fit`, else a device's, scaled down
+//! to fit the frame's well (`devices::placed`), as the main process laid Electron's view.
+//!
+//! Not here yet, as the renderer had them: comments on the page (pointing, pins, the comment box), the run a page
+//! shows (stopped, run again, ask the lead), a tab of its own (`docked`), and a picture of the page while something of
+//! the window's is over it (the page is drawn in the window here, so the window's own menus draw over it).
+
+use std::rc::Rc;
+
+use althar_kit::ActiveTheme as _;
+use althar_kit::foundations::IconName;
+use althar_kit::theme::colour;
+use althar_kit_browser::{
+    PageBox, PageEmpty, PageFrame, PageFrameProps, PageLine, PagePanel, PagePanelProps,
+    PageViewportOption,
+};
+use althar_web::addresses::{Refusal, shown_address};
+use althar_web::beside::{Beside, Line, PageMove, PageState};
+use althar_web::cookies::{CookieKeep, OwnerKind};
+use althar_web::devices::{Rect, VIEWPORTS, Viewport, device_of, placed};
+use althar_words::words;
+use gpui_kit::{
+    App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render,
+    SharedString, Styled, Subscription, Window, canvas, div, px,
+};
+
+use crate::PageView;
+
+/// What the pane asks of the window it is in.
+type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A page beside a conversation, with its bar.
+pub struct PagePane {
+    beside: Beside,
+    owner: String,
+    kind: OwnerKind,
+    /// The page as drawn; none while it opens, and once it closed.
+    page: Option<Entity<PageView>>,
+    _watching: Option<Subscription>,
+    /// How long the owner's pages keep what they keep, as the person set it.
+    keep: CookieKeep,
+    /// How much of the browser engine has come, the first time a page opens.
+    fetching: Option<f32>,
+    /// The frame's size, as last laid out.
+    room: Option<(f32, f32)>,
+    /// The viewport and scale the page was last told.
+    told: Option<(Viewport, f64)>,
+    on_close: Option<Act>,
+    on_change_keep: Option<Act>,
+}
+
+/// Where the page is in its frame at a device's size, and how much smaller it is drawn; `None` for the frame's own.
+pub fn device_box(room: (f32, f32), viewport: Viewport) -> Option<(PageBox, f64)> {
+    device_of(viewport)?;
+    let (rect, scale) = placed(
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width: f64::from(room.0),
+            height: f64::from(room.1),
+        },
+        viewport,
+    );
+    Some((
+        PageBox {
+            x: rect.x as f32,
+            y: rect.y as f32,
+            width: rect.width as f32,
+            height: rect.height as f32,
+        },
+        scale,
+    ))
+}
+
+/// The address a bar shows at rest, and in full to edit.
+pub fn bar_address(state: Option<&PageState>) -> (String, String) {
+    match state {
+        None => (String::new(), String::new()),
+        Some(state) => (shown_address(&state.address), state.address.clone()),
+    }
+}
+
+/// The sizes the Viewport menu offers, in the words the window says them.
+pub fn viewport_options() -> Vec<PageViewportOption> {
+    let said = &words().app.projects.page_view;
+    VIEWPORTS
+        .iter()
+        .map(|viewport| {
+            let label = match viewport {
+                Viewport::Fit => said.viewports.fit,
+                Viewport::Desktop => said.viewports.desktop,
+                Viewport::Laptop => said.viewports.laptop,
+                Viewport::Tablet => said.viewports.tablet,
+                Viewport::Phone => said.viewports.phone,
+            };
+            PageViewportOption {
+                value: viewport.as_str().into(),
+                label: label.into(),
+                hint: device_of(*viewport)
+                    .map(|device| said.sized(device.width, device.height).into()),
+            }
+        })
+        .collect()
+}
+
+/// How long the page's cookies are kept, in the words that follow "Cookies kept".
+pub fn keep_words(keep: CookieKeep, kind: OwnerKind) -> &'static str {
+    let said = &words().app.projects.page_view;
+    match (keep, kind) {
+        (CookieKeep::Task, OwnerKind::Project) => said.keeps_project,
+        (CookieKeep::Page, _) => said.keeps.page,
+        (CookieKeep::Quit, _) => said.keeps.quit,
+        (CookieKeep::Task, _) => said.keeps.task,
+        (CookieKeep::Site, _) => said.keeps.site,
+    }
+}
+
+/// What a permission a page asked for is called, as the main process said it (`words.main.app.pagePermissions`).
+fn permission_words(asked: &str) -> &str {
+    let said = &words().main.app.page_permissions;
+    match asked {
+        "camera" => said.camera,
+        "microphone" => said.microphone,
+        "camera and microphone" => said.camera_and_microphone,
+        "location" => said.location,
+        "notifications" => said.notifications,
+        "clipboard" => said.clipboard,
+        "MIDI devices" => said.midi_devices,
+        "screen" => said.screen,
+        other => other,
+    }
+}
+
+/// The line under the bar, in words: its icon, what it says, and whether the person can take it away.
+pub fn line_words(line: &Line) -> (IconName, String, bool) {
+    let said = &words().app.projects.page_view;
+    match line {
+        Line::Refused(refusal) => (
+            IconName::Stop,
+            match refusal {
+                Refusal::File => said.refused.file,
+                Refusal::Scheme => said.refused.scheme,
+                Refusal::Address => said.refused.address,
+            }
+            .to_owned(),
+            true,
+        ),
+        Line::SignIn(service) => (IconName::External, said.sign_in(service.as_str()), true),
+        Line::Asked { asked, host } => (
+            IconName::Session,
+            said.asked(host, permission_words(asked)),
+            true,
+        ),
+        Line::Download { name, .. } => (IconName::Download, said.download(name), true),
+        Line::Failed { host } => (IconName::Offline, said.failed(host), true),
+        Line::Gone => (IconName::Stop, said.gone.to_owned(), false),
+    }
+}
+
+impl PagePane {
+    /// The pane for `owner`'s page (a task's or a project's), which shows as soon as there is one.
+    pub fn new(beside: Beside, owner: String, kind: OwnerKind, cx: &mut Context<Self>) -> Self {
+        let mut pane = Self {
+            beside,
+            owner,
+            kind,
+            page: None,
+            _watching: None,
+            keep: CookieKeep::Task,
+            fetching: None,
+            room: None,
+            told: None,
+            on_close: None,
+            on_change_keep: None,
+        };
+        pane.watch(cx);
+        pane
+    }
+
+    /// What the window does as the person closes the page (the pane goes from beside the conversation).
+    pub fn on_close(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_close = Some(Rc::new(on));
+        self
+    }
+
+    /// What opens where the person changes how long cookies are kept (Settings, Browser).
+    pub fn on_change_keep(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_change_keep = Some(Rc::new(on));
+        self
+    }
+
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// The page as drawn, once there is one.
+    pub fn page(&self) -> Option<&Entity<PageView>> {
+        self.page.as_ref()
+    }
+
+    /// How the owner's page stands, as the bar shows it.
+    pub fn state(&self) -> Option<PageState> {
+        self.beside.state(&self.owner)
+    }
+
+    pub fn set_keep(&mut self, keep: CookieKeep, cx: &mut Context<Self>) {
+        self.keep = keep;
+        cx.notify();
+    }
+
+    /// How much of the browser engine has come, while it is fetched the first time a page opens; `None` once it is.
+    pub fn set_fetching(&mut self, fraction: Option<f32>, cx: &mut Context<Self>) {
+        self.fetching = fraction;
+        cx.notify();
+    }
+
+    /// Draws the owner's page, where it has one now and the pane doesn't draw it yet: called as a page opens for it.
+    pub fn watch(&mut self, cx: &mut Context<Self>) {
+        let open = self.beside.page_of(&self.owner);
+        let drawn = self.page.as_ref().and_then(|page| page.read(cx).page());
+        if open == drawn && open.is_some() {
+            return;
+        }
+        self.page = None;
+        self._watching = None;
+        self.told = None;
+        if let Some((page, events)) = self.beside.watch(&self.owner) {
+            let web = self.beside.web();
+            let view = cx.new(|cx| PageView::watching(web, page, events, cx));
+            self._watching = Some(cx.observe(&view, |_, _, cx| cx.notify()));
+            self.page = Some(view);
+        }
+        cx.notify();
+    }
+
+    /// The frame was laid out at `bounds`: the page is told its viewport's scale where that changed.
+    fn laid_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let room = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if self.room != Some(room) {
+            self.room = Some(room);
+            cx.notify();
+        }
+        let Some(state) = self.state() else { return };
+        let scale = device_box(room, state.viewport).map_or(1.0, |(_, scale)| scale);
+        self.tell(state.viewport, scale, cx);
+    }
+
+    /// Lays the page out at `viewport`, drawn `scale` smaller, off the window's thread: it asks the page's DevTools.
+    fn tell(&mut self, viewport: Viewport, scale: f64, cx: &mut Context<Self>) {
+        if self.told == Some((viewport, scale)) {
+            return;
+        }
+        self.told = Some((viewport, scale));
+        let (beside, owner) = (self.beside.clone(), self.owner.clone());
+        cx.background_executor()
+            .spawn(async move { beside.set_viewport(&owner, viewport, scale) })
+            .detach();
+    }
+
+    fn go(&self, to: PageMove) {
+        self.beside.person_move(&self.owner, to);
+    }
+
+    /// An address the person typed: the page goes there, or its line says why not; a sign-in opens in their browser.
+    fn navigate(&mut self, typed: &str, cx: &mut Context<Self>) {
+        if let Some(outside) = Beside::sign_in(typed) {
+            cx.open_url(&outside);
+        }
+        let (beside, owner) = (self.beside.clone(), self.owner.clone());
+        let typed = typed.to_owned();
+        // Off the window's thread: a page opened first may start the helper.
+        cx.spawn(async move |this, cx| {
+            let _ = cx
+                .background_executor()
+                .spawn(async move { beside.person_open(&owner, &typed) })
+                .await;
+            let _ = this.update(cx, |this, cx| this.watch(cx));
+        })
+        .detach();
+    }
+
+    fn outside(&self, download: bool, cx: &mut Context<Self>) {
+        if let Some(address) = self.beside.outside(&self.owner, download) {
+            cx.open_url(&address);
+        }
+    }
+
+    fn clear(&self, cx: &mut Context<Self>) {
+        let (beside, owner) = (self.beside.clone(), self.owner.clone());
+        cx.background_executor()
+            .spawn(async move {
+                let _ = beside.clear(&owner);
+            })
+            .detach();
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.beside.close(&self.owner);
+        self.page = None;
+        self._watching = None;
+        cx.notify();
+    }
+
+    /// The line under the bar, as the renderer chose it: what the page says, else who is at work on it.
+    fn line(&self, state: Option<&PageState>, cx: &mut Context<Self>) -> Option<PageLine> {
+        let said = &words().app.projects.page_view;
+        let this = cx.entity().downgrade();
+        let act = move |act: fn(&mut PagePane, &mut Context<PagePane>)| {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, act);
+            }
+        };
+        let dismiss = act(|this, _| this.beside.dismiss(&this.owner));
+        let reload = act(|this, _| this.go(PageMove::Reload));
+        let state = state?;
+        let Some(line) = &state.line else {
+            return state.working.then(|| {
+                PageLine::new(
+                    "page-line",
+                    IconName::Agents,
+                    match self.kind {
+                        OwnerKind::Task => said.at_work_task,
+                        OwnerKind::Project => said.at_work_project,
+                    },
+                )
+            });
+        };
+        let (icon, text, dismissed) = line_words(line);
+        let shown = PageLine::new("page-line", icon, text);
+        let shown = match line {
+            Line::Asked { .. } => {
+                shown.action(said.outside, act(|this, cx| this.outside(false, cx)))
+            }
+            Line::Download { offered: true, .. } => shown.action(
+                said.download_outside,
+                act(|this, cx| this.outside(true, cx)),
+            ),
+            Line::Failed { .. } | Line::Gone => shown.action(said.reload, reload),
+            _ => shown,
+        };
+        Some(if dismissed {
+            shown.on_dismiss(dismiss)
+        } else {
+            shown
+        })
+    }
+}
+
+impl Render for PagePane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let said = &words().app.projects.page_view;
+        let state = self.state();
+        let (address, full) = bar_address(state.as_ref());
+        let viewport = state.as_ref().map_or(Viewport::Fit, |state| state.viewport);
+        let loaded = state
+            .as_ref()
+            .is_some_and(|state| !state.address.is_empty());
+        let empty = !loaded && state.as_ref().is_none_or(|state| state.line.is_none());
+        let this = cx.entity().downgrade();
+        let act = |act: fn(&mut PagePane, &mut Context<PagePane>)| {
+            let this = this.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, act);
+            }
+        };
+        let with = |act: fn(&mut PagePane, &str, &mut Context<PagePane>)| {
+            let this = this.clone();
+            move |value: SharedString, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| act(this, &value, cx));
+            }
+        };
+        let mut panel = PagePanel::new(
+            "page-panel",
+            PagePanelProps {
+                address: address.into(),
+                full: full.into(),
+                loading: state.as_ref().is_some_and(|state| state.loading),
+                can_back: state.as_ref().is_some_and(|state| state.back),
+                can_forward: state.as_ref().is_some_and(|state| state.forward),
+                keep: keep_words(self.keep, self.kind).into(),
+                viewport: viewport.as_str().into(),
+                viewports: viewport_options(),
+                pointing: false,
+                comment_key: None,
+                docked: None,
+            },
+        )
+        .on_back(act(|this, _| this.go(PageMove::Back)))
+        .on_forward(act(|this, _| this.go(PageMove::Forward)))
+        .on_reload(act(|this, _| this.go(PageMove::Reload)))
+        .on_stop(act(|this, _| this.go(PageMove::Stop)))
+        .on_navigate(with(|this, typed, cx| this.navigate(typed, cx)))
+        .on_clear(act(|this, cx| this.clear(cx)))
+        .on_viewport(with(|this, value, cx| {
+            let Some(viewport) = VIEWPORTS
+                .iter()
+                .copied()
+                .find(|viewport| viewport.as_str() == value)
+            else {
+                return;
+            };
+            let scale = this
+                .room
+                .and_then(|room| device_box(room, viewport))
+                .map_or(1.0, |(_, scale)| scale);
+            this.tell(viewport, scale, cx);
+            cx.notify();
+        }))
+        .on_close({
+            let (this, closed) = (this.clone(), self.on_close.clone());
+            move |window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.close(cx));
+                if let Some(closed) = &closed {
+                    closed(window, cx);
+                }
+            }
+        });
+        if let Some(change) = self.on_change_keep.clone() {
+            panel = panel.on_change_keep(move |window, cx| change(window, cx));
+        }
+        if loaded {
+            panel = panel.on_outside(act(|this, cx| this.outside(false, cx)));
+        }
+        if let Some(line) = self.line(state.as_ref(), cx) {
+            panel = panel.line(line);
+        }
+
+        // Where the page goes in the frame: all of it, or a device's box in its well.
+        let device = self.room.and_then(|room| device_box(room, viewport));
+        let mut frame = PageFrame::new(PageFrameProps {
+            page: device.map(|(at, _)| at),
+            still: None,
+        });
+        if empty {
+            frame = frame.empty(PageEmpty::new().child(said.empty));
+        }
+        let measured = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let _ = measured.update(cx, |this, cx| this.laid_out(bounds, cx));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let page = self.page.clone().filter(|_| !empty).map(|page| {
+            let place = div().absolute();
+            match device {
+                Some((at, _)) => place
+                    .left(px(at.x))
+                    .top(px(at.y))
+                    .w(px(at.width))
+                    .h(px(at.height)),
+                None => place.inset_0(),
+            }
+            .child(page)
+        });
+        // The browser engine on its way, the first time a page opens: how much of it has come.
+        let tone = colour(cx.theme().tokens.t_2);
+        let fetching = self.fetching.map(|fraction| {
+            div()
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .h(px(2.))
+                .w(gpui_kit::relative(fraction.clamp(0.0, 1.0)))
+                .bg(tone)
+        });
+        panel.child(
+            frame.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(measure)
+                    .children(page)
+                    .children(fetching),
+            ),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_web::addresses::SignInService;
+
+    use super::*;
+
+    #[test]
+    fn a_device_s_page_sits_in_the_frame_s_well_scaled_down_to_fit_and_the_frame_s_own_fills_it() {
+        assert_eq!(device_box((1000.0, 652.0), Viewport::Fit), None);
+        // A phone is taller than the frame: scaled to the well's height, centred across, a well's margin down.
+        let (at, scale) = device_box((1000.0, 652.0), Viewport::Phone).unwrap();
+        assert!((scale - 620.0 / 844.0).abs() < 1e-9, "{scale}");
+        assert_eq!((at.y, at.height), (16.0, 620.0));
+        assert_eq!(at.width, (390.0 * scale).round() as f32);
+        assert_eq!(at.x, ((1000.0 - f64::from(at.width)) / 2.0).round() as f32);
+        // A frame with room to spare draws the device at its own size, never larger.
+        let (at, scale) = device_box((2000.0, 1400.0), Viewport::Laptop).unwrap();
+        assert_eq!((scale, at.width, at.height), (1.0, 1280.0, 800.0));
+    }
+
+    #[test]
+    fn the_bar_shows_an_address_without_what_goes_without_saying_and_edits_it_whole() {
+        assert_eq!(bar_address(None), (String::new(), String::new()));
+        let state = PageState {
+            address: "https://www.example.com/a?b=1".into(),
+            title: String::new(),
+            loading: false,
+            back: false,
+            forward: false,
+            viewport: Viewport::Fit,
+            line: None,
+            working: false,
+        };
+        let (shown, full) = bar_address(Some(&state));
+        assert_eq!(shown, shown_address("https://www.example.com/a?b=1"));
+        assert_eq!(full, "https://www.example.com/a?b=1");
+    }
+
+    #[test]
+    fn the_viewport_menu_offers_every_size_with_a_device_s_measure() {
+        let offered = viewport_options();
+        let named: Vec<(&str, &str, Option<&str>)> = offered
+            .iter()
+            .map(|option| {
+                (
+                    option.value.as_ref(),
+                    option.label.as_ref(),
+                    option.hint.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("fit", "Fit the panel", None),
+                ("desktop", "Desktop", Some("1440 × 900")),
+                ("laptop", "Laptop", Some("1280 × 800")),
+                ("tablet", "Tablet", Some("820 × 1180")),
+                ("phone", "Phone", Some("390 × 844")),
+            ]
+        );
+    }
+
+    #[test]
+    fn cookies_are_kept_as_the_person_set_and_a_project_s_until_it_is_removed() {
+        assert_eq!(
+            keep_words(CookieKeep::Task, OwnerKind::Task),
+            "until the task is done"
+        );
+        assert_eq!(
+            keep_words(CookieKeep::Task, OwnerKind::Project),
+            "until the project is removed"
+        );
+        assert_eq!(
+            keep_words(CookieKeep::Page, OwnerKind::Project),
+            "until the page closes"
+        );
+        assert_eq!(
+            keep_words(CookieKeep::Quit, OwnerKind::Task),
+            "until Althar quits"
+        );
+        assert_eq!(
+            keep_words(CookieKeep::Site, OwnerKind::Task),
+            "as long as each site asks"
+        );
+    }
+
+    #[test]
+    fn the_line_says_what_went_wrong_in_the_window_s_words() {
+        let said = |line: Line| {
+            let (_, words, dismissed) = line_words(&line);
+            (words, dismissed)
+        };
+        assert_eq!(
+            said(Line::Refused(Refusal::File)),
+            ("Files on this computer don’t open here.".into(), true)
+        );
+        assert_eq!(
+            said(Line::SignIn(SignInService::GitHub)),
+            ("GitHub’s sign-in opened in your browser.".into(), true)
+        );
+        assert_eq!(
+            said(Line::Asked {
+                asked: "camera and microphone".into(),
+                host: "meet.example".into()
+            }),
+            (
+                "meet.example asked for the camera and microphone, which pages here don’t get."
+                    .into(),
+                true
+            )
+        );
+        assert_eq!(
+            said(Line::Asked {
+                asked: "location".into(),
+                host: String::new()
+            }),
+            (
+                "The page asked for the location, which pages here don’t get.".into(),
+                true
+            )
+        );
+        assert_eq!(
+            said(Line::Download {
+                name: "report.pdf".into(),
+                offered: true
+            }),
+            ("report.pdf wasn’t downloaded here.".into(), true)
+        );
+        assert_eq!(
+            said(Line::Failed {
+                host: "localhost:5173".into()
+            }),
+            ("localhost:5173 didn’t answer.".into(), true)
+        );
+        assert_eq!(said(Line::Gone), ("The page stopped.".into(), false));
+    }
+}

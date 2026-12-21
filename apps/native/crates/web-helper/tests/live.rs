@@ -18,11 +18,21 @@ fn cef() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("ALTHAR_CEF_DIR")?);
     dir.join(if cfg!(windows) {
         "libcef.dll"
+    } else if cfg!(target_os = "macos") {
+        "Chromium Embedded Framework.framework/Chromium Embedded Framework"
     } else {
         "libcef.so"
     })
     .exists()
     .then_some(dir)
+}
+
+/// The helper: the one cargo built, or the copy `ALTHAR_WEB_HELPER` names, laid out as a package lays it out (in a
+/// folder that holds no CEF on Windows, in its app bundles on macOS).
+fn helper() -> PathBuf {
+    std::env::var_os("ALTHAR_WEB_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")))
 }
 
 const PAGE: &str = "<html><head><title>Before</title></head><body style='margin:0;background:#e8f0ff'>\
@@ -52,6 +62,47 @@ fn wait_for(
     panic!("no {what} within {WAIT:?}");
 }
 
+/// Waits until the page takes a press: one sent before the page has drawn what it hit-tests against lands nowhere
+/// (sooner on Linux than on macOS and Windows). An empty place is pressed until the page counts it.
+fn until_it_takes_a_press(web: &Web, page: althar_web::protocol::PageId, x: f32, y: f32) {
+    let devtools = web.devtools(page).unwrap();
+    let evaluate = |script: &str| {
+        devtools
+            .call(
+                "Runtime.evaluate",
+                json!({ "expression": script, "returnByValue": true }),
+                WAIT,
+            )
+            .map(|answer| answer["result"]["value"].clone())
+    };
+    let _ = evaluate(
+        "window.__pressed = 0; addEventListener('mousedown', () => window.__pressed++, true)",
+    );
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        if evaluate("window.__pressed")
+            .ok()
+            .and_then(|pressed| pressed.as_u64())
+            .is_some_and(|pressed| pressed > 0)
+        {
+            return;
+        }
+    }
+    panic!("the page took no press within {WAIT:?}");
+}
+
 #[test]
 fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
     let Some(cef) = cef() else {
@@ -60,7 +111,7 @@ fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
     };
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("live-{}", std::process::id()),
     );
@@ -272,7 +323,7 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
     };
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("canvas-{}", std::process::id()),
     );
@@ -365,7 +416,7 @@ fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
     };
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("shot-{}", std::process::id()),
     );
@@ -448,7 +499,7 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
     use althar_web::bridge::{PageCall, call_of};
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("agent-{}", std::process::id()),
     );
@@ -522,20 +573,25 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
     web.stop();
 }
 
-/// A server of the test's own on this computer, answering every request with `body`.
+/// A server of the test's own on this computer, answering every request with `body`. Each connection is answered on a
+/// thread of its own: Chromium opens connections it sends nothing on, and one of those mustn't hold the next up.
 fn serve(body: &'static str) -> String {
     let (server, port) = listener();
     std::thread::spawn(move || {
         for stream in server.incoming() {
-            use std::io::{Read, Write};
             let Ok(mut stream) = stream else { continue };
-            let mut buffer = [0u8; 4096];
-            let _ = stream.read(&mut buffer);
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let mut buffer = [0u8; 4096];
+                if !matches!(stream.read(&mut buffer), Ok(read) if read > 0) {
+                    return;
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
         }
     });
     format!("http://127.0.0.1:{port}/")
@@ -544,7 +600,7 @@ fn serve(body: &'static str) -> String {
 fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
     let cef = cef()?;
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.into(),
         format!("{name}-{}", std::process::id()),
     );
@@ -800,37 +856,51 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    // The newest frame before the list opens: below the select is white.
-    std::thread::sleep(Duration::from_millis(300));
-    let mut before = None;
-    while let Ok(event) = events.try_recv() {
-        if let PageEvent::Frame { pixels, .. } = event {
-            before = Some(pixels);
-        }
-    }
-    let before = before.expect("a frame");
-    let below = |pixels: &[u8]| pixels[(80 * 300 + 60) * 4..(80 * 300 + 60) * 4 + 4].to_vec();
-    assert_eq!(below(&before), [255, 255, 255, 255]);
+    // Below the select, where its list opens, nothing is drawn before it does: how many pixels there aren't the page's
+    // white (a list's own ground is white on macOS and Windows; its words never are). Waited for, since a first frame
+    // can come before the page's own paint (blank, on Windows).
+    let below = |pixels: &[u8]| {
+        (56..120usize)
+            .flat_map(|y| (24..176usize).map(move |x| (y * 300 + x) * 4))
+            .filter(|&at| pixels[at..at + 3] != [255, 255, 255])
+            .count()
+    };
+    wait_for(
+        &events,
+        "the page drawn",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == 0),
+    );
     web.send(ToHelper::Focus {
         page,
         focused: true,
     });
-    for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
-        web.send(ToHelper::Mouse {
-            page,
-            kind,
-            x: 60.0,
-            y: 34.0,
-            button: Some(Button::Left),
-            clicks: 1,
-            modifiers: 0,
-        });
+    // A click before the page has drawn what it hit-tests against lands nowhere: clicked until the select has focus,
+    // which the click that opens its list gives it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 60.0,
+                y: 34.0,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        if evaluate("document.activeElement && document.activeElement.id") == "pick"
+            || Instant::now() >= deadline
+        {
+            break;
+        }
     }
     // Its list is drawn into the page's frame, where white was.
     wait_for(
         &events,
         "the list drawn",
-        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) != [255, 255, 255, 255]),
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) > 0),
     );
     // Chosen from with the keys a person would press.
     for key_code in [0x28, 0x28, 0x0d] {
@@ -861,7 +931,7 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     wait_for(
         &events,
         "the list gone",
-        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == [255, 255, 255, 255]),
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == 0),
     );
     web.stop();
 }
@@ -1342,17 +1412,39 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
     web.stop();
 }
 
-/// The system's clipboard, as X11 has it, where `xclip` and a display are there.
+/// The system's clipboard, read or set as another app would: through `xclip` on X11, where it and a display are
+/// there, `pbcopy` and `pbpaste` on macOS, PowerShell on Windows.
 fn system_clipboard(set: Option<&str>) -> Option<String> {
-    std::env::var_os("DISPLAY")?;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let (mut write, mut read) = if cfg!(target_os = "macos") {
+        (Command::new("pbcopy"), Command::new("pbpaste"))
+    } else if cfg!(windows) {
+        let powershell = |script: &str| {
+            let mut command = Command::new("powershell");
+            command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+            command
+        };
+        (
+            powershell("Set-Clipboard -Value ([Console]::In.ReadToEnd())"),
+            powershell("[Console]::Out.Write((Get-Clipboard -Raw))"),
+        )
+    } else {
+        std::env::var_os("DISPLAY")?;
+        let xclip = |more: &[&str], within: &str| {
+            let mut command = Command::new("timeout");
+            command.args([within, "xclip", "-selection", "clipboard"]);
+            command.args(more);
+            command
+        };
+        (xclip(&[], "5"), xclip(&["-o"], "2"))
+    };
     match set {
         Some(text) => {
-            use std::io::Write;
-            let mut child = std::process::Command::new("timeout")
-                .args(["5", "xclip", "-selection", "clipboard"])
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
+            let mut child = write
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
                 .spawn()
                 .ok()?;
             child.stdin.take()?.write_all(text.as_bytes()).ok()?;
@@ -1360,10 +1452,7 @@ fn system_clipboard(set: Option<&str>) -> Option<String> {
             Some(text.to_owned())
         }
         None => {
-            let out = std::process::Command::new("timeout")
-                .args(["2", "xclip", "-selection", "clipboard", "-o"])
-                .output()
-                .ok()?;
+            let out = read.stdin(Stdio::null()).output().ok()?;
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
         }
     }
@@ -1372,7 +1461,7 @@ fn system_clipboard(set: Option<&str>) -> Option<String> {
 #[test]
 fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into_it() {
     if system_clipboard(None).is_none() {
-        eprintln!("skipped: no display or no xclip");
+        eprintln!("skipped: no clipboard to read (no display, or no xclip)");
         return;
     }
     let cache = tempfile::tempdir().unwrap();
@@ -1416,14 +1505,18 @@ fn what_a_page_copies_is_on_the_system_s_clipboard_and_what_is_there_pastes_into
             .unwrap()["result"]["value"]
             .clone()
     };
-    // Selected and copied with the keys a person presses: Control+C, through the protocol.
+    // Selected and copied with the keys a person presses: Control+C, Command+C on a Mac, through the protocol.
     web.send(ToHelper::Focus {
         page,
         focused: true,
     });
     std::thread::sleep(Duration::from_millis(200));
     evaluate("getSelection().selectAllChildren(document.getElementById('words'))");
-    let control = althar_web::protocol::modifiers::CONTROL;
+    let control = if cfg!(target_os = "macos") {
+        althar_web::protocol::modifiers::COMMAND
+    } else {
+        althar_web::protocol::modifiers::CONTROL
+    };
     for kind in [KeyKind::Down, KeyKind::Up] {
         web.send(ToHelper::Key {
             page,
@@ -1546,6 +1639,291 @@ fn an_owner_s_page_keeps_its_cookies_in_its_own_profile_across_helpers() {
             .path()
             .join("task-0123456789abcdef0123456789abcdef")
             .is_dir()
+    );
+    web.stop();
+}
+
+#[test]
+fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
+    use althar_web::addresses::{Refusal, SignInService};
+    use althar_web::beside::{Beside, Line, PageMove, PageState};
+    use althar_web::devices::Viewport;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("bar", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Shop</title><meta name=viewport content='width=device-width'></head>\
+         <body><h1>Shop</h1><a id=file href='file:///etc/hostname'>a file</a></body></html>",
+    );
+    let beside = Beside::new(web.clone(), overlay);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let keep = told.clone();
+    beside.on_change(Arc::new(move |owner: &str, page| {
+        keep.lock().unwrap().push((owner.to_owned(), page))
+    }));
+    let owner = "task_00000000000000000000000000000ba5";
+    let until = |what: &str, holds: &dyn Fn(&PageState) -> bool| -> PageState {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let state = beside.state(owner).expect("the page is open");
+            if holds(&state) {
+                return state;
+            }
+            assert!(Instant::now() < deadline, "waited for {what}: {state:?}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    let evaluate = |script: &str| -> String {
+        let answer = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "evaluate", "script": script }),
+            )
+            .unwrap();
+        answer["text"].as_str().unwrap_or("").to_owned()
+    };
+
+    assert_eq!(beside.state(owner), None, "nothing is open yet");
+    assert!(!beside.person_open("someone", &url).unwrap(), "no owner");
+
+    // Words that aren't an address: the page opens with nothing in it, and its line says why.
+    assert!(beside.person_open(owner, "not an address").unwrap());
+    let state = until("the refusal", &|state| state.line.is_some());
+    assert_eq!(state.address, "");
+    assert_eq!(state.line, Some(Line::Refused(Refusal::Address)));
+    assert_eq!(
+        told.lock().unwrap().len(),
+        1,
+        "the window is told it opened"
+    );
+
+    // An address typed: the page goes there, and what was said of the last is gone.
+    beside.person_open(owner, &url).unwrap();
+    let state = until("the first page", &|state| {
+        state.address == url && !state.loading && state.title == "Shop"
+    });
+    assert_eq!(
+        (state.line, state.back, state.forward),
+        (None, false, false)
+    );
+    let second = format!("{url}second");
+    beside.person_open(owner, &second).unwrap();
+    until("the second page", &|state| {
+        state.address == second && !state.loading && state.back
+    });
+    beside.person_move(owner, PageMove::Back);
+    until("back", &|state| {
+        state.address == url && !state.loading && state.forward && !state.back
+    });
+    beside.person_move(owner, PageMove::Forward);
+    until("forward", &|state| {
+        state.address == second && !state.loading
+    });
+
+    // A phone's size, drawn at half: the page lays out at the phone's width as a mobile browser's, and at the view's
+    // own again after.
+    beside.set_viewport(owner, Viewport::Phone, 0.5);
+    assert_eq!(beside.state(owner).unwrap().viewport, Viewport::Phone);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + /Mobile/.test(navigator.userAgent)") != "390 true" {
+        assert!(
+            Instant::now() < deadline,
+            "the page never became a phone's: {}",
+            evaluate("innerWidth + ' ' + navigator.userAgent")
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    beside.set_viewport(owner, Viewport::Fit, 1.0);
+    let deadline = Instant::now() + WAIT;
+    while evaluate("innerWidth + ' ' + /Mobile/.test(navigator.userAgent)") != "1280 false" {
+        assert!(
+            Instant::now() < deadline,
+            "the page never fitted the view again"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // While an agent's call acts on the page, the window says who is at work on it.
+    let (acting, owned) = (beside.clone(), owner.to_owned());
+    let slow = std::thread::spawn(move || {
+        acting.call(
+            &json!(owned),
+            &json!({ "op": "evaluate", "script": "new Promise(done => setTimeout(() => done('done'), 800))" }),
+        )
+    });
+    until("the agent at work", &|state| state.working);
+    slow.join().unwrap().unwrap();
+    until("the agent done", &|state| !state.working);
+
+    // A link to a file on this computer, pressed in the page: refused, and said.
+    until("the page settled", &|state| !state.loading);
+    evaluate("document.getElementById('file').click()");
+    let state = until("the file refused", &|state| state.line.is_some());
+    assert_eq!(state.line, Some(Line::Refused(Refusal::File)));
+    assert_eq!(state.address, second, "the page stays where it was");
+    beside.dismiss(owner);
+    assert_eq!(beside.state(owner).unwrap().line, None);
+
+    // A sign-in to one of Althar's services stays in the person's browser; the page stays where it was.
+    beside
+        .person_open(owner, "https://claude.ai/login")
+        .unwrap();
+    assert_eq!(
+        beside.state(owner).unwrap().line,
+        Some(Line::SignIn(SignInService::Claude))
+    );
+    assert_eq!(
+        Beside::sign_in("https://claude.ai/login").as_deref(),
+        Some("https://claude.ai/login")
+    );
+    assert_eq!(
+        beside.outside(owner, false).as_deref(),
+        Some(second.as_str())
+    );
+
+    // An address nothing answers at: said, with its host, until the person takes the line away or loads again.
+    let (_, dead) = listener();
+    let nowhere = format!("http://127.0.0.1:{dead}/");
+    beside.person_open(owner, &nowhere).unwrap();
+    let state = until("the failure", &|state| {
+        matches!(state.line, Some(Line::Failed { .. }))
+    });
+    assert_eq!(
+        state.line,
+        Some(Line::Failed {
+            host: format!("127.0.0.1:{dead}")
+        })
+    );
+
+    // Closed at the person's word: gone, and the window is told.
+    beside.close(owner);
+    assert_eq!(beside.state(owner), None);
+    assert_eq!(told.lock().unwrap().last(), Some(&(owner.to_owned(), None)));
+    web.stop();
+}
+
+#[test]
+fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("files", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Upload</title></head><body style='margin:0'>\
+         <input type=file id=one style='position:absolute;left:20px;top:20px;width:300px;height:30px'>\
+         <input type=file id=many multiple style='position:absolute;left:20px;top:80px;width:300px;height:30px'>\
+         <script>for (const input of document.querySelectorAll('input')) input.addEventListener('change', async () => {\
+           const said = [];\
+           for (const file of input.files) said.push(file.name + '=' + await file.text());\
+           document.title = input.id + ': ' + said.join(', ');\
+         })</script></body></html>",
+    );
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 400,
+                height: 240,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-files".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Upload"),
+    );
+    wait_for(&events, "a frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    // A real press, as the person's: a page opens a picker only from one.
+    let press = |x: f32, y: f32| {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: (kind != MouseKind::Move).then_some(Button::Left),
+                clicks: u32::from(kind != MouseKind::Move),
+                modifiers: 0,
+            });
+        }
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, words: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, words).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+
+    until_it_takes_a_press(&web, page, 380.0, 220.0);
+
+    // One file: the window is asked for one, and the page reads what was chosen.
+    press(60.0, 35.0);
+    let asked = wait_for(&events, "the picker asked for", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "open"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![file("notes.txt", "milk")],
+    });
+    wait_for(
+        &events,
+        "the file read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "one: notes.txt=milk"),
+    );
+
+    // Nothing chosen leaves the input as it was, and the next press asks again; several, where the input takes them.
+    press(60.0, 95.0);
+    let asked = wait_for(&events, "the picker asked for again", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "openMultiple"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![],
+    });
+    press(60.0, 95.0);
+    wait_for(&events, "the picker asked for a third time", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![file("a.txt", "one"), file("b.txt", "two")],
+    });
+    wait_for(
+        &events,
+        "the files read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "many: a.txt=one, b.txt=two"),
     );
     web.stop();
 }

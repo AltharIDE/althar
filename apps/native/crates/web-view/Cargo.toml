@@ -8,6 +8,8 @@ license.workspace = true
 description = "A web page drawn in a GPUI window: the helper's frames painted as an image, and the person's input passed back to it."
 
 [dependencies]
+althar-kit = { path = "../kit" }
+althar-kit-browser = { path = "../kit-browser" }
 althar-tokens = { path = "../tokens" }
 althar-web = { path = "../web" }
 althar-words = { path = "../words" }
@@ -17,4 +19,5 @@ image = { version = "=0.25.10", default-features = false }
 smallvec = "=1.16.7"
 
 [dev-dependencies]
+sha2 = "=0.11.3"
 gpui-kit = { workspace = true, features = ["test-support"] }

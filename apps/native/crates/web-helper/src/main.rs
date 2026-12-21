@@ -2,7 +2,8 @@
 //! starts as a page is about to open and stops a little after the last one closes ([`althar_web::lifetime`]). Its
 //! frames go to the window over shared memory ([`althar_web::frames`]); what the window asks and what the helper
 //! answers are lines on its stdin and stdout ([`althar_web::protocol`]). The same program is each of CEF's
-//! subprocesses (renderer, GPU, utility), as `browser_subprocess_path` names it.
+//! subprocesses (renderer, GPU, utility), as `browser_subprocess_path` names it; on macOS, where the helper is in an
+//! app bundle, Chromium starts each kind from a bundle beside it that holds a copy (`macos/bundles.sh`).
 //!
 //! It is given, in its environment: `ALTHAR_CEF_DIR`, where CEF was unpacked ([`althar_web::install`]), and
 //! `ALTHAR_WEB_CACHE`, the root every page's profile goes under.
@@ -11,6 +12,12 @@
 //! widget of their own (`PET_POPUP`), which this helper doesn't composite; dialogs, file choosers, drag and drop,
 //! context menus and accessibility through the helper; and the Linux sandbox (`no_sandbox`, as the gate ran).
 
+// On Windows the helper has no console, nor have the subprocesses Chromium starts from it: started by a window, a
+// console program would open one of its own. Its lines still go through the pipes it is started with.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(target_os = "macos")]
+mod application;
 mod cef_page;
 mod pages;
 mod schemes;
@@ -29,6 +36,13 @@ pub fn say(message: &FromHelper) {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(protocol::line(message).as_bytes());
     let _ = out.flush();
+}
+
+/// Whether the helper says what Chromium tells it on its error stream, for finding a fault (`ALTHAR_WEB_DEBUG`, which
+/// the live tests read too).
+pub fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ALTHAR_WEB_DEBUG").is_some())
 }
 
 wrap_app! {
@@ -93,9 +107,7 @@ fn main() {
     let args = cef::args::Args::new();
     // On macOS CEF is a framework loaded by path, before any CEF call: the one the download unpacked
     // (`<data>/web/cef-…/Chromium Embedded Framework.framework`), in this process and each subprocess, which inherit
-    // `ALTHAR_CEF_DIR`. Written for macOS, not built here: the subprocesses must also be helper app bundles inside
-    // Althar's own (`Althar Web Helper.app`, `… (Renderer).app`, `… (GPU).app`, `… (Plugin).app`), each this program,
-    // signed with the app, as CEF requires on macOS.
+    // `ALTHAR_CEF_DIR`.
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -124,6 +136,9 @@ fn main() {
         // One of CEF's subprocesses, done.
         std::process::exit(code);
     }
+    // The browser process from here. On macOS CEF asks its application what a plain `NSApplication` can't answer.
+    #[cfg(target_os = "macos")]
+    application::share();
 
     let cef_dir = std::env::var_os("ALTHAR_CEF_DIR")
         .map(PathBuf::from)

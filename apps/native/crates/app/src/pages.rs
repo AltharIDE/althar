@@ -12,12 +12,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use althar_shell::runtime::{Answer, Runtime, ToRuntime};
 use althar_web::beside::Beside;
-use althar_web::install::{CDN, Installer, this_pin, url_of};
+use althar_web::cookies::owner_of_str;
+use althar_web::install::{CDN, Installer, State, this_pin, url_of};
 use althar_web::process::Launch;
 use althar_web::protocol::PageId;
 use althar_web::shots;
 use althar_web::web::Web;
-use althar_web_view::PageView;
+use althar_web_view::PagePane;
 use althar_window::views::{ThreadScreen, WindowView};
 use gpui_kit::{App, AppContext, AsyncApp, Entity, Global};
 
@@ -25,13 +26,11 @@ use crate::control::PagesAsk;
 
 /// The app's web content, as the window reaches it.
 pub struct Pages {
-    pub web: Web,
-    /// Where CEF is fetched to and its profiles kept.
     #[cfg_attr(
         not(feature = "test-hooks"),
-        allow(dead_code, reason = "only the test hooks open a page yet")
+        expect(dead_code, reason = "read by the driver's page commands")
     )]
-    pub data: PathBuf,
+    pub web: Web,
 }
 
 impl Global for Pages {}
@@ -104,7 +103,6 @@ pub fn set_up(profile: &Path, cx: &mut App) {
     });
     cx.set_global(Pages {
         web: core.web.clone(),
-        data: core.data.clone(),
     });
 }
 
@@ -119,17 +117,6 @@ fn installer(data: &Path) -> Option<Installer> {
         cdn,
         agent,
     })
-}
-
-impl Pages {
-    /// What fetches CEF, where this platform has one.
-    #[cfg_attr(
-        not(feature = "test-hooks"),
-        allow(dead_code, reason = "only the test hooks open a page yet")
-    )]
-    pub fn installer(&self) -> Option<Installer> {
-        installer(&self.data)
-    }
 }
 
 fn answer_of(done: Result<serde_json::Value, String>) -> Answer {
@@ -211,10 +198,15 @@ fn ensure_cef(core: &Core) -> Result<(), String> {
     if core.web.has_cef() {
         return Ok(());
     }
+    fetch_cef(core, &mut |_| ())
+}
+
+/// Fetches CEF (blocking), saying how it stands as it comes.
+fn fetch_cef(core: &Core, told: &mut dyn FnMut(State)) -> Result<(), String> {
     let installer =
         installer(&core.data).ok_or("Althar has no browser engine for this computer")?;
     let dir = installer
-        .install(&mut |_| ())
+        .install(told)
         .map_err(|why| format!("Althar couldn't fetch its browser engine: {why:?}"))?;
     core.web.set_cef(dir);
     Ok(())
@@ -285,7 +277,38 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
     .detach();
 }
 
-/// Puts the owner's page beside the conversation on show, where that conversation is the owner's.
+/// The pane beside a conversation, where it is a page's.
+fn pane_of(thread: &Entity<ThreadScreen>, cx: &App) -> Option<Entity<PagePane>> {
+    thread
+        .read(cx)
+        .beside()
+        .and_then(|beside| beside.clone().downcast::<PagePane>().ok())
+}
+
+/// The pane for `owner`'s page beside `thread`: the one there already, else a new one put there.
+fn pane_beside(
+    thread: &Entity<ThreadScreen>,
+    owner: &str,
+    cx: &mut App,
+) -> Option<Entity<PagePane>> {
+    if let Some(pane) = pane_of(thread, cx).filter(|pane| pane.read(cx).owner() == owner) {
+        return Some(pane);
+    }
+    let beside = CORE.get()?.beside.clone()?;
+    let kind = owner_of_str(owner)?.kind;
+    let closed = thread.downgrade();
+    let pane = cx.new(|cx| {
+        PagePane::new(beside, owner.to_owned(), kind, cx).on_close(move |_, cx| {
+            let _ = closed.update(cx, |thread, cx| thread.set_beside(None, cx));
+        })
+    });
+    let shown = pane.clone().into();
+    thread.update(cx, |thread, cx| thread.set_beside(Some(shown), cx));
+    Some(pane)
+}
+
+/// Puts the owner's page beside the conversation on show, where that conversation is the owner's; a page gone takes
+/// its pane with it.
 fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut App) {
     let Some(thread) = view.read(cx).shown_thread() else {
         return;
@@ -297,35 +320,72 @@ fn attach(view: &Entity<WindowView>, owner: &str, page: Option<PageId>, cx: &mut
     if !ours {
         return;
     }
-    let shown = match (page, CORE.get().and_then(|core| core.beside.as_ref())) {
-        (Some(_), Some(beside)) => beside.watch(owner).map(|(page, events)| {
-            let web = cx.global::<Pages>().web.clone();
-            cx.new(|cx| PageView::watching(web, page, events, cx))
-                .into()
-        }),
-        _ => None,
-    };
-    thread.update(cx, |thread, cx| thread.set_beside(shown, cx));
+    match page {
+        Some(_) => {
+            if let Some(pane) = pane_beside(&thread, owner, cx) {
+                pane.update(cx, |pane, cx| pane.watch(cx));
+            }
+        }
+        None => {
+            if pane_of(&thread, cx).is_some_and(|pane| pane.read(cx).owner() == owner) {
+                thread.update(cx, |thread, cx| thread.set_beside(None, cx));
+            }
+        }
+    }
 }
 
-/// Opens a page beside the conversation on show, for its owner's profile.
+/// Opens an address beside the conversation on show at the person's word, on its owner's page (a task's or a
+/// project's id), as a link in the conversation or an address typed opens one: the pane shows at once, the browser
+/// engine is fetched first where it isn't there yet, and the page goes there. `None` where the owner gets no page.
 #[cfg_attr(
     not(feature = "test-hooks"),
-    allow(dead_code, reason = "only the test hooks open a page yet")
+    expect(
+        dead_code,
+        reason = "a link in the conversation opens it once the window hears links (wave 4); the driver opens it now"
+    )
 )]
 pub fn open_beside(
     thread: &Entity<ThreadScreen>,
     url: String,
-    owner: Option<String>,
+    owner: &str,
     cx: &mut App,
-) -> Entity<PageView> {
-    let pages = cx.global::<Pages>();
-    let web = pages.web.clone();
-    let installer = pages.installer();
-    let page = cx.new(|cx| PageView::new(web, url, owner, installer, cx));
-    let shown = page.clone().into();
-    thread.update(cx, |thread, cx| thread.set_beside(Some(shown), cx));
-    page
+) -> Option<Entity<PagePane>> {
+    let core = CORE.get()?;
+    let pane = pane_beside(thread, owner, cx)?;
+    let (shown, owner) = (pane.downgrade(), owner.to_owned());
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        // The engine's download, said as it comes: off the window's thread, its progress heard on it.
+        let (tell, told) = async_channel::unbounded::<f32>();
+        let opening = cx.background_executor().spawn(async move {
+            let cef = if core.web.has_cef() {
+                Ok(())
+            } else {
+                fetch_cef(core, &mut |state| {
+                    if let Some(fraction) = state.fraction() {
+                        let _ = tell.send_blocking(fraction);
+                    }
+                })
+            };
+            cef.and_then(|()| match &core.beside {
+                Some(beside) => beside.person_open(&owner, &url).map(|_| ()),
+                None => Err("Althar's in-page driver is missing from this build".into()),
+            })
+        });
+        let fetching = shown.clone();
+        let progress = cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(fraction) = told.recv().await {
+                let _ = fetching.update(cx, |pane, cx| pane.set_fetching(Some(fraction), cx));
+            }
+        });
+        let _ = opening.await;
+        progress.await;
+        let _ = shown.update(cx, |pane, cx| {
+            pane.set_fetching(None, cx);
+            pane.watch(cx);
+        });
+    })
+    .detach();
+    Some(pane)
 }
 
 /// The agents' pages, for the test hooks.
