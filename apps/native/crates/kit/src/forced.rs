@@ -184,6 +184,21 @@ pub fn within<R>(forcer: Rc<dyn Forcer>, make: impl FnOnce() -> R) -> R {
     make()
 }
 
+/// Makes what `make` makes with nothing forcing states on its parts: what a portal holds, which the web's forcing
+/// doesn't reach, as it forces states only on what is in the story's root.
+pub fn outside<R>(make: impl FnOnce() -> R) -> R {
+    /// Puts the forcers back however `make` ends.
+    struct Back(Vec<Rc<dyn Forcer>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let forcers = std::mem::take(&mut self.0);
+            FORCERS.with(|kept| *kept.borrow_mut() = forcers);
+        }
+    }
+    let _back = Back(FORCERS.with(|forcers| std::mem::take(&mut *forcers.borrow_mut())));
+    make()
+}
+
 /// `child`, with `forcer` forcing states on every part made in it: a part is made as its parent renders, which is
 /// while the parent is laid out (or, in a list, prepainted), so the forcer is put around both.
 pub fn scope(forcer: Rc<dyn Forcer>, child: impl IntoElement) -> Scoped {
@@ -288,6 +303,18 @@ mod tests {
         assert_eq!(taken, [Forced::NONE, Forced::HOVER, Forced::NONE]);
         // Nothing is left forced after it.
         assert_eq!(take(Kind::new("button")), Forced::NONE);
+    }
+
+    /// What a portal holds is outside every forcer, and the forcers are there again after it.
+    #[test]
+    fn nothing_is_forced_outside_the_story() {
+        let taken = within(Rc::new(Forced::HOVER), || {
+            (
+                super::outside(|| take(Kind::new("button"))),
+                take(Kind::new("button")),
+            )
+        });
+        assert_eq!(taken, (Forced::NONE, Forced::HOVER));
     }
 
     #[test]

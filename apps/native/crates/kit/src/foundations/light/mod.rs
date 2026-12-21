@@ -30,6 +30,7 @@ pub use columns::{
 };
 
 use super::{loops, picture::Picture};
+use crate::observe::ObservePart as _;
 use crate::theme::{ActiveTheme, Appearance, colour};
 
 /// How the light moves once it stands. With motion reduced it is still whatever this says.
@@ -522,7 +523,9 @@ impl RenderOnce for Light {
                                     column_svg(column, Some(&live), dark),
                                     picture::WIDTH,
                                     picture::HEIGHT,
-                                )),
+                                ))
+                                // `canvas.column`, which the web's motion capture samples rising and leaning.
+                                .part("column"),
                         )
                 }))
                 // Grain only where the light is.
