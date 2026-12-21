@@ -1,0 +1,17 @@
+[package]
+name = "althar-web-helper"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The web content helper: CEF, windowless, in a process of its own the window starts on demand (docs/plans/native.md, Webviews)."
+
+[[bin]]
+name = "althar-web-helper"
+path = "src/main.rs"
+
+[dependencies]
+althar-web = { path = "../web" }
+cef = { version = "=158.1.1", default-features = false }
+serde_json.workspace = true

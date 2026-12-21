@@ -1,0 +1,27 @@
+[package]
+name = "althar-web"
+version = "0.0.0"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Web content for the native app, without GPUI or CEF: the helper's protocol, its frames over shared memory, CEF's first-use download, the helper's lifetime, and the rules Electron's main process kept for pages and canvases."
+
+[dependencies]
+base64 = "=0.22.1"
+# CEF's archive is a tar compressed with bzip2 (libbz2-rs-sys: Rust, no C library to link).
+bzip2 = "=0.6.1"
+memmap2 = "=0.9.12"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "=0.11.3"
+tar = "=0.4.47"
+# The shell's HTTP client: the app hands in an agent that goes through the system's proxy and trusts its certificates
+# (althar_shell::net::agent_for); a test hands in a plain one.
+ureq = { version = "=3.6.0", default-features = false }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+bzip2 = "=0.6.1"
+sha2 = "=0.11.3"
+tar = "=0.4.47"
