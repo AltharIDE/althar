@@ -1739,3 +1739,119 @@ fn the_person_s_bar_moves_an_owner_s_page_and_says_what_went_wrong() {
     assert_eq!(told.lock().unwrap().last(), Some(&(owner.to_owned(), None)));
     web.stop();
 }
+
+#[test]
+fn a_file_input_pressed_asks_the_window_and_takes_what_the_person_chose() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("files", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve(
+        "<html><head><title>Upload</title></head><body style='margin:0'>\
+         <input type=file id=one style='position:absolute;left:20px;top:20px;width:300px;height:30px'>\
+         <input type=file id=many multiple style='position:absolute;left:20px;top:80px;width:300px;height:30px'>\
+         <script>for (const input of document.querySelectorAll('input')) input.addEventListener('change', async () => {\
+           const said = [];\
+           for (const file of input.files) said.push(file.name + '=' + await file.text());\
+           document.title = input.id + ': ' + said.join(', ');\
+         })</script></body></html>",
+    );
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url,
+                width: 400,
+                height: 240,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: Some("task-files".into()),
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "Upload"),
+    );
+    wait_for(&events, "a frame", |event| {
+        matches!(event, PageEvent::Frame { .. })
+    });
+    web.send(ToHelper::Focus {
+        page,
+        focused: true,
+    });
+    // A real press, as the person's: a page opens a picker only from one.
+    let press = |x: f32, y: f32| {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x,
+                y,
+                button: (kind != MouseKind::Move).then_some(Button::Left),
+                clicks: u32::from(kind != MouseKind::Move),
+                modifiers: 0,
+            });
+        }
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str, words: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, words).unwrap();
+        path.to_string_lossy().into_owned()
+    };
+
+    // One file: the window is asked for one, and the page reads what was chosen.
+    press(60.0, 35.0);
+    let asked = wait_for(&events, "the picker asked for", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "open"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![file("notes.txt", "milk")],
+    });
+    wait_for(
+        &events,
+        "the file read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "one: notes.txt=milk"),
+    );
+
+    // Nothing chosen leaves the input as it was, and the next press asks again; several, where the input takes them.
+    press(60.0, 95.0);
+    let asked = wait_for(&events, "the picker asked for again", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    assert!(
+        matches!(&asked, PageEvent::Said(FromHelper::Choose { mode, .. }) if mode == "openMultiple"),
+        "{asked:?}"
+    );
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![],
+    });
+    press(60.0, 95.0);
+    wait_for(&events, "the picker asked for a third time", |event| {
+        matches!(event, PageEvent::Said(FromHelper::Choose { .. }))
+    });
+    web.send(ToHelper::Chosen {
+        page,
+        paths: vec![file("a.txt", "one"), file("b.txt", "two")],
+    });
+    wait_for(
+        &events,
+        "the files read by the page",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "many: a.txt=one, b.txt=two"),
+    );
+    web.stop();
+}

@@ -21,11 +21,12 @@
 //!   `PagePane`); comments on the page, the run a page shows (stopped, run again, ask the lead), a tab of its own, and
 //!   the setting for how long cookies are kept aren't there yet, and a link in the conversation doesn't open a page
 //!   yet (the window doesn't hear links).
-//! - From the helper: the cursor's custom images, file choosers (the helper's dialog handler and the view's use of
-//!   the system's picker are written, but CEF 158 never calls the handler for a windowless page here: a real press
-//!   on a file input, with the page's activation, asks nothing), drag and drop, accessibility through the helper,
+//! - From the helper: the cursor's custom images, drag and drop, accessibility through the helper,
 //!   and the Linux sandbox (the helper runs CEF with `no_sandbox`). A page has no context menu, as Electron's had
-//!   none. `<select>` lists, input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
+//!   none. File pickers are here, asked over DevTools ([`web::Web::open`]): CEF 158 never calls the helper's own
+//!   dialog handler for a windowless page, since Chromium's `FileSelectHelper` ends a request whose page has no
+//!   window before the dialog CEF would ask it at is made (the handler stays, for a CEF that does). `<select>` lists,
+//!   input methods, JavaScript dialogs, the system's clipboard (on Linux, on the session's
 //!   own platform; headless where there is no display) and the guards on a page's navigations and pop-ups are here.
 //! - Canvases: the window has no canvas viewer yet (it comes with its canvas screens); [`canvases::shown`] draws one
 //!   in the helper, served from the artifact store, steered as `canvasNavigation` steers it.
