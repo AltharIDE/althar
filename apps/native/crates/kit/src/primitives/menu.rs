@@ -18,12 +18,15 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, FocusHandle, Hsla, InteractiveElement, IntoElement,
-    KeyDownEvent, Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window,
-    accesskit, div, point, prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    Modifiers, MouseButton, MouseDownEvent, ParentElement, Refineable, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Task, Window, accesskit,
+    div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
+
+/// The Switch's module, whose classes a switch at a row's end takes.
+static SWITCH: Module = Module::new("primitives/Switch/Switch.module.css");
 
 use crate::primitives::handlers::{Asks, On};
 use crate::primitives::reveal::{Reveal, Revealed};
@@ -31,12 +34,13 @@ use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _, HasPopup},
-    control::{Pointer, eased_number_over, edge, focus_handle, shadows},
+    control::{Pointer, edge, focus_handle, shadows},
+    css::{Module, State, el},
     fonts::Family,
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::Pop,
-    observe::Observe,
+    observe::{Observe, ObservePart as _},
     primitives::{
         Kbd,
         overlay::{
@@ -1558,43 +1562,24 @@ impl RenderOnce for MenuSwitchItem {
         let forced = forced::take(Kind::new("div").role("menuitemcheckbox"));
         let pointer = Pointer::read(&id, &focus, forced, window, cx);
         let highlighted = focus.is_focused(window) || forced.focus;
-        let knob = eased_number_over(
-            (id.clone(), "knob"),
-            if on { 12. } else { 0. },
-            tokens::SLIDE,
-            tokens::EASE_SLIDE,
-            window,
-            cx,
-        );
-        let track = div()
-            .relative()
-            .flex_none()
-            .w(px(30.))
-            .h(px(18.))
-            .rounded(px(99.))
-            .when(tall, |track| track.mt(px(1.)))
-            .bg(colour(if on { theme.ink_fill } else { theme.line_2 }))
-            .when(self.held, |track| track.opacity(0.45))
+        // `<span class="switch held?" aria-hidden aria-checked><span class="knob" /></span>`, the Switch's own
+        // module on spans: its fill eases and its knob slides as a switch's do, each named to motion as the web's.
+        // The pointer never reaches it (`pointer-events: none`): the row is what is pressed.
+        let track = el(&SWITCH, "switch")
+            .tag("span")
+            .attr("aria-hidden", "true")
+            .attr("aria-checked", if on { "true" } else { "false" })
+            .id((id.clone(), "switch"))
+            .state(State::Hover, false)
+            .state(State::Active, false)
+            // `.tall > .switch` and `.held`.
+            .when(tall, |track| track.style("margin-top", "1px"))
+            .when(self.held, |track| track.style("opacity", "0.45"))
             .child(
-                div()
-                    .absolute()
-                    .top(px(2.))
-                    .left(px(2. + knob))
-                    .size(px(14.))
-                    .rounded(px(99.))
-                    .bg(colour(if on { theme.on_ink } else { theme.knob_off }))
-                    .shadow(vec![gpui_kit::BoxShadow {
-                        color: Hsla::from(gpui_kit::Rgba {
-                            r: 20. / 255.,
-                            g: 20. / 255.,
-                            b: 28. / 255.,
-                            a: 0.22,
-                        }),
-                        offset: point(px(0.), px(1.)),
-                        blur_radius: px(1.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }]),
+                el(&SWITCH, "knob")
+                    .tag("span")
+                    .on(div().id((id.clone(), "knob")))
+                    .finish(|knob| knob.part("knob").into_any_element()),
             );
         let text = div()
             .flex_1()
