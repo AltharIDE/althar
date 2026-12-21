@@ -261,6 +261,12 @@ pub fn capture(
     recorder.sample(&mut tree)?;
     let played = plays::has_play(story)?;
     if played {
+        // The web runs a play's steps at the trigger's time, and what they change is styled at its next frame:
+        // what they set going starts a frame on. Natively a change is drawn as it is made, so the play starts a
+        // frame on, at the next sample's time, and what it sets going starts where the web's does.
+        let first_frame = Duration::from_millis(TIMES[1]);
+        tree.apply(&Op::Tick(first_frame))?;
+        recorder.now += first_frame;
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
         let host = Sampled {
