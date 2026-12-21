@@ -59,6 +59,8 @@ oo7 = { version = "=0.7.3", default-features = false, features = ["async-std", "
 zbus = "=6.8.0"
 # What lets a hold of this computer awake go, heard on the thread that waits on the bus for it; in the lock, as zbus's.
 async-channel = "=2.5.0"
+# OpenSSH, held by the thread that drives its connection, and stopped with it.
+async-process = "=2.6.0"
 
 # The Keychain, for sealing the runtime's secrets on a Mac.
 [target.'cfg(target_os = "macos")'.dependencies]

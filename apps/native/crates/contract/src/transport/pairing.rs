@@ -26,3 +26,20 @@ pub struct PairingCode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relays: Option<Vec<String>>,
 }
+
+/// A pairing code's hash, in hex (`sha256` of `["althar.client.pairing", workspaceId, tlsKeyPin, token]`): what the key
+/// made for it is kept by, so a lost answer retries with the same key.
+pub fn pairing_hash(code: &PairingCode) -> String {
+    let message = serde_json::json!([
+        "althar.client.pairing",
+        code.workspace_id,
+        code.tls_key_pin,
+        code.token
+    ])
+    .to_string();
+    ring::digest::digest(&ring::digest::SHA256, message.as_bytes())
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

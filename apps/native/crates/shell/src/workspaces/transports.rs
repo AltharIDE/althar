@@ -5,9 +5,11 @@
 //! - Over SSH: the person's OpenSSH, with only its own environment (`ssh_environment`), runs the workspace's
 //!   `connect-stdio` (a connection) or `status --json` (a check), as the contract's `ssh` says. In a build from source,
 //!   another folder's OpenSSH may stand in (`ALTHAR_SSH_TOOLS`, as the end-to-end specs give a server of their own).
-//! - What isn't here yet, and says so as a refusal the window shows: a workspace paired over HTTPS (its transport,
-//!   pairing and security-key confirmations, the contract's `https`), a distro in WSL (wsl.exe's bridge, which only
-//!   Windows has).
+//! - Paired over HTTPS (the contract's `https`): a code exchanged for this device's place on its workspace, and a
+//!   connection signed as that device, at the workspace's own address or through Althar's relay; its WebSocket pumped
+//!   on a thread of its own, its calls driven on another.
+//! - What isn't here yet, and says so as a refusal the window shows: security-key confirmations, and a distro in WSL
+//!   (wsl.exe's bridge, which only Windows has).
 //! - Over SSH as the workspace's owner, where the workspace took this window's key: the window signs in through the
 //!   bridge itself, and where the workspace doesn't take the key any more, goes on as the SSH account's socket.
 
@@ -18,7 +20,7 @@ use std::time::Duration;
 use althar_client::elsewhere::model::{HostStatus, SetupTarget};
 use althar_client::elsewhere::ports::{ApprovalPage, Dial, Link, OwnerKey, Signer, Transports};
 use althar_contract::transport::device::Sign;
-use althar_contract::transport::https::HttpsTarget;
+use althar_contract::transport::https::{self, HttpsTarget};
 use althar_contract::transport::pairing::PairingCode;
 use althar_contract::transport::ssh::{
     self, SshTarget, process_environment, ssh_arguments, ssh_environment, ssh_program,
@@ -86,29 +88,38 @@ impl ShellTransports {
                     .map(|owner| (owner.device_id.as_str(), &*owner.signer as &dyn Sign)),
             )
             .await?;
-            let (end, ended) = async_channel::bounded::<()>(1);
-            std::thread::Builder::new()
-                .name("althar-workspace-connection".into())
-                .spawn(move || {
-                    async_io::block_on(driver);
-                    // OpenSSH goes with the connection.
-                    drop(child);
-                    let _ = end.try_send(());
-                })
-                .map_err(|error| {
-                    ApiError::new("HostUnavailable", "The connection couldn't be run.")
-                        .with_detail(error.to_string())
-                })?;
+            // OpenSSH goes with the connection.
+            let ended = drive(driver, Some(child))?;
             let client = Client::new(connection, Some(&identity)).await?;
             Ok(Link {
                 client,
                 identity,
-                ended: Box::pin(async move {
-                    let _ = ended.recv().await;
-                }),
+                ended,
             })
         })
     }
+}
+
+/// Drives a connection on a thread of its own, and what it holds goes with it: what says it ended.
+fn drive(
+    driver: althar_contract::transport::Driver,
+    holding: Option<async_process::Child>,
+) -> Result<BoxedLocal<()>, Box<ApiError>> {
+    let (end, ended) = async_channel::bounded::<()>(1);
+    std::thread::Builder::new()
+        .name("althar-workspace-connection".into())
+        .spawn(move || {
+            async_io::block_on(driver);
+            drop(holding);
+            let _ = end.try_send(());
+        })
+        .map_err(|error| {
+            ApiError::new("HostUnavailable", "The connection couldn't be run.")
+                .with_detail(error.to_string())
+        })?;
+    Ok(Box::pin(async move {
+        let _ = ended.recv().await;
+    }))
 }
 
 /// What a check printed: its last line of JSON.
@@ -156,12 +167,18 @@ impl Transports for ShellTransports {
 
     fn pair(
         &self,
-        _code: &PairingCode,
-        _public_key: &str,
-        _signer: Signer,
-        _name: &str,
+        code: &PairingCode,
+        public_key: &str,
+        signer: Signer,
+        name: &str,
     ) -> BoxedLocal<Result<HttpsTarget, Box<ApiError>>> {
-        Box::pin(async { Err(not_yet("pairing over HTTPS")) })
+        let (code, public_key, name) = (code.clone(), public_key.to_owned(), name.to_owned());
+        Box::pin(async move {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as i64);
+            https::pair(&code, &public_key, &*signer, &name, now).await
+        })
     }
 
     fn open(&self, dial: Dial) -> BoxedLocal<Result<Link, Box<ApiError>>> {
@@ -172,11 +189,15 @@ impl Transports for ShellTransports {
                 owner,
             } => self.over_ssh(target, workspace_id, owner),
             Dial::Wsl { .. } => Box::pin(async { Err(not_yet("a distro in WSL")) }),
-            Dial::Https { target, .. } => Box::pin(async move {
-                match althar_contract::transport::https::open(&target).await {
-                    Err(error) => Err(error),
-                    Ok(_) => Err(not_yet("a workspace paired over HTTPS")),
-                }
+            Dial::Https { target, signer } => Box::pin(async move {
+                let (connection, driver, identity) = https::open(&target, &*signer).await?;
+                let ended = drive(driver, None)?;
+                let client = Client::new(connection, Some(&identity)).await?;
+                Ok(Link {
+                    client,
+                    identity,
+                    ended,
+                })
             }),
         }
     }
