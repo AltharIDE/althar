@@ -141,12 +141,20 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    weight-stretch-style model made each a family of its own (`Inter Variable 450`), so a lookup of `Inter Variable`
    fell back to Segoe UI, 7% narrower than Chromium's. The app's collection is now of the typographic model
    (`IDWriteFactory6`, Windows 10 1903 and later), as CoreText and fontconfig group them.
+23. **DirectWrite matches the app's own fonts by their families itself** (`gpui_platform_windows`). Patch 22 wasn't
+   enough: a font is found with `IDWriteFontSet::GetMatchingFonts`, which knows a family by its weight-stretch-style
+   name whichever model its collection was made with, so `Inter Variable` still matched nothing and Segoe UI was
+   drawn (its ascent, 2210/2048, where Inter's is 1984/2048; a line 105.8 px wide where Chromium's is 113.78). The
+   app's fonts are now matched in the text system, by every family name their name tables give them (typographic,
+   weight-stretch-style and Win32), the nearest in style and then in weight as CSS orders them. Each is laid out
+   from a collection of its own (`AddFontFaceReference`, `CreateFontCollectionFromFontSet`), under the name, weight,
+   style and stretch it has there, so a layout is handed that face and simulates nothing; and a face the renderer
+   is handed as another object is known for the font it equals (`IDWriteFontFace5::Equals`).
 
 ### What the patches don't do yet
 
 - **DirectWrite draws variable weights at named instances**: patch 18 sets letter-spacing, but exact `wght` needs
-  axis values on the text format and its layout's runs. DirectWrite also measures the kit's test lines narrower than
-  Chromium (105.8 against 113.78 px), and the cause isn't found yet.
+  axis values on the text format and its layout's runs.
 - **CoreText is checked by CI alone**: patch 17 is built and tested on macOS runners, not by eye on a Mac.
 - **Letting the pointer through a window on Windows** waits for a layered window's drawing through DirectComposition
   to be confirmed, and Windows draws no window shadow switch yet (patch 21).
