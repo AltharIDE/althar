@@ -15,7 +15,9 @@
 //! - **The tree.** [`El::child`] takes another [`El`], which selectors see (`.words > .title`, `:has()`,
 //!   `:first-child`); [`El::text`] words; [`El::element`] anything else GPUI draws, which selectors see as an
 //!   element they know nothing of. An `El` made inside such an element (a component a slot was given) is a tree of
-//!   its own, under the elements it is drawn in: their classes, attributes, states and custom properties reach it.
+//!   its own whose first element stands in that element's place ([`Tree::within`]): among its siblings, under the
+//!   elements it is drawn in, whose classes, attributes, states and custom properties reach it. Each `El` drawn
+//!   inside one foreign element stands there.
 //! - **States.** A component that follows the pointer and the keyboard itself says so ([`El::pointer`],
 //!   [`El::state`], [`El::disabled`]), forced states with them. A state a selector asks of an element that doesn't
 //!   say it (`.row:hover .action`) is followed here, where the element has an id or is under one that has.
@@ -27,8 +29,10 @@
 //! - **Motion.** A `transition` eases a property that changes from where it was (colours, shadows, opacity,
 //!   `transform`), and an `animation` plays its `@keyframes`, on the kit's clock ([`crate::motion::now`]); both
 //!   need the element to have an id or be under one. With less motion base.css stills them, as on the web.
-//! - **Containers.** A `container-type` element is measured as it is drawn, and its queries hold from the next
-//!   frame.
+//! - **Containers.** A `container-type` element's content box is measured as it is drawn, and its queries hold from
+//!   the next frame. A padding of a share of its parent's width isn't taken off. A container needs an id, or to be
+//!   under one, to keep its size from one frame to the next: one that has none is measured as the viewport, and says
+//!   so in its [`Css::unread`].
 //!
 //! What isn't drawn yet, or GPUI can't draw: a transition of a size (`width`, `margin`), `@starting-style`, a
 //! `transform` that rotates or moves by a share of the element, `z-index` (elements paint in tree order),
@@ -317,27 +321,15 @@ pub fn media(window: &Window, cx: &App) -> Media {
 
 // What an `El` is drawn in: the elements above it, as far as selectors and custom properties read them.
 
-/// The elements a foreign element is drawn in, outermost first, and the custom properties in reach there.
+/// Where a foreign element is drawn: the tree of the part it is in, and its place there, which the first element of
+/// any `El` made inside it stands in, among the part's own and under the elements above it.
 struct Above {
-    nodes: Vec<Node>,
-    vars: Vars,
-    colour: Option<Hsla>,
+    tree: Rc<Tree>,
+    slot: u32,
 }
 
 thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
-}
-
-/// A node as an element drawn under it sees it: what it is, without its place.
-fn ghost(node: &Node) -> Node {
-    Node {
-        tag: node.tag.clone(),
-        classes: node.classes.clone(),
-        attrs: node.attrs.clone(),
-        states: node.states,
-        container: node.container.clone(),
-        ..Node::default()
-    }
 }
 
 /// A foreign element, drawn with the elements above it in reach of any `El` made inside it.
@@ -697,6 +689,8 @@ fn sample(
 struct Running {
     name: SharedString,
     started: Instant,
+    /// When it was paused (`animation-play-state: paused`), while it is: it holds where it was then.
+    paused: Option<Instant>,
 }
 
 /// The pointer over an element whose `:hover` or `:active` a selector asks and its component doesn't say.
@@ -765,7 +759,21 @@ impl Type {
 enum Kid {
     Part(usize),
     Text(SharedString),
-    Any { element: AnyElement, inline: bool },
+    /// A foreign element, and its place in the tree.
+    Any {
+        element: AnyElement,
+        inline: bool,
+        slot: u32,
+    },
+}
+
+/// Where a part's first element goes in its tree.
+#[derive(Clone, Copy)]
+enum Spot {
+    /// The last child of an element of the tree.
+    Under(u32),
+    /// In the place of the foreign element it is drawn inside ([`Tree::within`]).
+    In,
 }
 
 /// An element of the tree being drawn: its node, and what the node doesn't keep.
@@ -798,7 +806,8 @@ impl Part {
 }
 
 struct Build {
-    tree: Tree,
+    /// Shared with what is drawn inside its foreign elements once it is resolved.
+    tree: Rc<Tree>,
     parts: Vec<Part>,
     styles: Vec<Rc<Css>>,
     /// Each part's `::before` and `::after`, where they have `content`.
@@ -809,26 +818,25 @@ struct Build {
 impl Build {
     fn draw(el: El, window: &mut Window, cx: &mut App) -> AnyElement {
         let media = media(window, cx);
-        let mut tree = Tree::default();
-        let mut parent = tree.add(None, resolve::root());
-        let (css, vars) = resolve::resolve(&tree, parent, None, &Vars::default(), &media, false);
-        tree.settle(parent, &css, vars);
-        if let Some(above) = ABOVE.with_borrow(|above| above.last().cloned()) {
-            for node in &above.nodes {
-                parent = tree.add(Some(parent), ghost(node));
+        let (tree, spot) = match ABOVE.with_borrow(|above| above.last().cloned()) {
+            Some(above) => (Tree::within(above.tree.clone(), above.slot), Spot::In),
+            None => {
+                let mut tree = Tree::default();
+                let root = tree.add(None, resolve::root());
+                let (css, vars) =
+                    resolve::resolve(&tree, root, None, &Vars::default(), &media, false);
+                tree.settle(root, &css, vars);
+                (tree, Spot::Under(root))
             }
-            let last = &mut tree.nodes[parent as usize];
-            last.vars = above.vars.clone();
-            last.colour = above.colour;
-        }
+        };
         let mut build = Build {
-            tree,
+            tree: Rc::new(tree),
             parts: Vec::new(),
             styles: Vec::new(),
             pseudos: Vec::new(),
             media,
         };
-        let root = build.plant(el, parent, None);
+        let root = build.plant(el, spot, None);
         build.resolve_all(window, cx);
         if build.follow(window, cx) {
             build.resolve_all(window, cx);
@@ -845,9 +853,17 @@ impl Build {
             .unwrap_or_else(|| div().into_any_element())
     }
 
+    /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
+    fn tree(&mut self) -> &mut Tree {
+        Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn")
+    }
+
     /// Moves `el` and everything under it into the tree, parents before children.
-    fn plant(&mut self, el: El, parent: u32, under: Option<(ElementId, u64)>) -> usize {
-        let node = self.tree.add(Some(parent), el.node);
+    fn plant(&mut self, el: El, spot: Spot, under: Option<(ElementId, u64)>) -> usize {
+        let node = match spot {
+            Spot::Under(parent) => self.tree().add(Some(parent), el.node),
+            Spot::In => self.tree().stand(el.node),
+        };
         let at = self.parts.len();
         let below = match &el.id {
             Some(id) => Some((id.clone(), 0)),
@@ -875,13 +891,18 @@ impl Build {
                         (path, index).hash(&mut hasher);
                         (id.clone(), hasher.finish())
                     });
-                    Kid::Part(self.plant(*child, node, below))
+                    Kid::Part(self.plant(*child, Spot::Under(node), below))
                 }
                 Child::Text(text) => Kid::Text(text),
                 Child::Any { element, inline } => {
-                    // To a selector, an element it knows nothing of: it counts among its siblings.
-                    self.tree.add(Some(node), Node::new(""));
-                    Kid::Any { element, inline }
+                    // To a selector, an element it knows nothing of: it counts among its siblings, and the first
+                    // element of an `El` drawn inside it stands in its place.
+                    let slot = self.tree().add(Some(node), Node::new(""));
+                    Kid::Any {
+                        element,
+                        inline,
+                        slot,
+                    }
                 }
             });
         }
@@ -902,7 +923,8 @@ impl Build {
                 .parent
                 .map(|parent| self.tree.node(parent).vars.clone())
                 .unwrap_or_default();
-            let (css, vars) = resolve::resolve(&self.tree, node, None, &above, &self.media, false);
+            let (mut css, vars) =
+                resolve::resolve(&self.tree, node, None, &above, &self.media, false);
             if css.extra.container == Some(true) {
                 let size = match self.parts[at].key() {
                     Some(key) => {
@@ -916,12 +938,19 @@ impl Build {
                         self.parts[at].measured = Some(measured);
                         size
                     }
-                    None => self.media.viewport,
+                    // Nothing to keep its size by from one frame to the next: said, as what can't be read is.
+                    None => {
+                        Rc::make_mut(&mut css).unread.push(
+                            "container-type (a container with no id, nor under one: its queries measure the viewport)"
+                                .to_owned(),
+                        );
+                        self.media.viewport
+                    }
                 };
-                self.tree.nodes[node as usize].container =
+                self.tree().node_mut(node).container =
                     Some((css.extra.container_name.clone(), size));
             }
-            self.tree.settle(node, &css, vars.clone());
+            self.tree().settle(node, &css, vars.clone());
             let pseudo = |name: &str| {
                 let (css, _) =
                     resolve::resolve(&self.tree, node, Some(name), &vars, &self.media, false);
@@ -938,8 +967,10 @@ impl Build {
     fn follow(&mut self, window: &mut Window, cx: &mut App) -> bool {
         let mut changed = false;
         let followable = State::Hover as u16 | State::Active as u16;
+        let tree =
+            Rc::get_mut(&mut self.tree).expect("a part's tree changes only before it is drawn");
         for part in &mut self.parts {
-            let node = &mut self.tree.nodes[part.node as usize];
+            let node = tree.node_mut(part.node);
             if node.asked.get() & followable & !part.supplied == 0 {
                 continue;
             }
@@ -1053,6 +1084,7 @@ impl Build {
             &self.media,
         )?;
         let now = motion::now(cx);
+        let paused = extra.animation_paused.unwrap_or(animation.paused);
         let name = animation.name.clone();
         let running = window.use_keyed_state(
             ElementId::from((
@@ -1060,24 +1092,43 @@ impl Build {
                 SharedString::from(format!("css-animation-{index}")),
             )),
             cx,
-            |_, _| Running { name, started: now },
+            |_, _| Running {
+                name,
+                started: now,
+                paused: paused.then_some(now),
+            },
         );
-        if running.read(cx).name != animation.name {
+        let Running {
+            name: was,
+            started,
+            paused: since,
+        } = running.read(cx);
+        // Started anew where its name changes; held where it is paused, and gone on from there once it runs again.
+        let restarted = (*was != animation.name).then_some((now, paused.then_some(now)));
+        let (started, since) = restarted.unwrap_or(match (*since, paused) {
+            (None, true) => (*started, Some(now)),
+            (Some(since), false) => (*started + now.saturating_duration_since(since), None),
+            same => (*started, same.0),
+        });
+        if restarted.is_some() || since != running.read(cx).paused {
             running.update(cx, |running, _| {
                 *running = Running {
                     name: animation.name.clone(),
-                    started: now,
+                    started,
+                    paused: since,
                 }
             });
         }
         let duration = extra.animation_duration.unwrap_or(animation.duration);
         let delay = extra.animation_delay.unwrap_or(animation.delay);
         let count = extra.animation_count.unwrap_or(animation.count);
-        let elapsed = now.saturating_duration_since(running.read(cx).started);
+        let elapsed = since.unwrap_or(now).saturating_duration_since(started);
         // How many runs it is through, and whether it is still to end.
         let (runs, live) = if elapsed < delay {
             if !animation.backwards {
-                window.request_animation_frame();
+                if !paused {
+                    window.request_animation_frame();
+                }
                 return None;
             }
             (0., true)
@@ -1087,7 +1138,7 @@ impl Build {
             let runs = (elapsed - delay).as_secs_f32() / duration.as_secs_f32();
             (runs.min(count), runs < count)
         };
-        if live && !animation.paused {
+        if live && !paused {
             window.request_animation_frame();
         } else if !live && !animation.forwards {
             return None;
@@ -1235,13 +1286,10 @@ impl Build {
             );
         };
         pseudo(before, &mut run, &mut held);
-        // What a foreign element is drawn in: the part it is under and those above that, kept by the part.
-        let mut aboves: Vec<(usize, Rc<Above>)> = Vec::new();
-        // Its children, each with the part it is under and what it inherits there: this part, or a child of it
-        // that is `display: contents`, whose own children stand in its place.
-        let mut queue: VecDeque<(Kid, usize, Type)> =
-            kids.into_iter().map(|kid| (kid, at, own)).collect();
-        while let Some((kid, under, own)) = queue.pop_front() {
+        // Its children, each with what it inherits where it is: from this part, or from a child of it that is
+        // `display: contents`, whose own children stand in its place.
+        let mut queue: VecDeque<(Kid, Type)> = kids.into_iter().map(|kid| (kid, own)).collect();
+        while let Some((kid, own)) = queue.pop_front() {
             match kid {
                 Kid::Text(text) => {
                     let text = own.words(&text);
@@ -1260,7 +1308,7 @@ impl Build {
                     if style.display == Some(Display::Contents) {
                         let own = own.under(&style);
                         for inner in std::mem::take(&mut self.parts[kid].kids).into_iter().rev() {
-                            queue.push_front((inner, kid, own));
+                            queue.push_front((inner, own));
                         }
                         continue;
                     }
@@ -1277,31 +1325,15 @@ impl Build {
                         place(element, inline.then_some(&*style), &mut run, &mut held);
                     }
                 }
-                Kid::Any { element, inline } => {
-                    let above = match aboves.iter().find(|(part, _)| *part == under) {
-                        Some((_, above)) => above.clone(),
-                        None => {
-                            let mut nodes = Vec::new();
-                            let mut up = Some(self.parts[under].node);
-                            while let Some(node) = up {
-                                let node = self.tree.node(node);
-                                // The root is every tree's own.
-                                if node.parent.is_some() {
-                                    nodes.push(ghost(node));
-                                }
-                                up = node.parent;
-                            }
-                            nodes.reverse();
-                            let node = self.tree.node(self.parts[under].node);
-                            let above = Rc::new(Above {
-                                nodes,
-                                vars: node.vars.clone(),
-                                colour: node.colour,
-                            });
-                            aboves.push((under, above.clone()));
-                            above
-                        }
-                    };
+                Kid::Any {
+                    element,
+                    inline,
+                    slot,
+                } => {
+                    let above = Rc::new(Above {
+                        tree: self.tree.clone(),
+                        slot,
+                    });
                     let scoped = Scoped {
                         above,
                         child: element,
@@ -1340,12 +1372,19 @@ impl Build {
         }
 
         let part = &mut self.parts[at];
-        // A container says its size as it is drawn, for its queries at the next frame.
+        // A container says its size as it is drawn, for its queries at the next frame: its content box, as CSS
+        // measures it, which is its padding box (where what is placed absolutely is laid out) less its padding.
         if let Some(measured) = part.measured.take() {
+            let padding =
+                |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
+            let (across, down) = (padding(1) + padding(3), padding(0) + padding(2));
             held.push(
                 canvas(
                     move |bounds, window, cx| {
-                        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        let size = content_box(
+                            (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                            (across, down),
+                        );
                         if *measured.read(cx) != size {
                             measured.update(cx, |measured, _| *measured = size);
                             window.refresh();
@@ -1413,6 +1452,11 @@ impl Build {
                 .into_any_element(),
         )
     }
+}
+
+/// The content box of a box whose padding box is `size`, with `padding` across and down.
+fn content_box(size: (f32, f32), padding: (f32, f32)) -> (f32, f32) {
+    ((size.0 - padding.0).max(0.), (size.1 - padding.1).max(0.))
 }
 
 /// A border's or an outline's width as Chromium draws it: a whole number of the screen's pixels, the nearest below
@@ -1551,6 +1595,28 @@ mod tests {
 
     static BUTTON: Module = Module::new("primitives/Button/Button.module.css");
     static NOTICE: Module = Module::new("primitives/Notice/Notice.module.css");
+    static COMPOSER: Module = Module::new("composer/Composer/Composer.module.css");
+    static TABS: Module = Module::new("setup/AgentTabs/AgentTabs.module.css");
+    static DOT: Module = Module::new("primitives/LiveDot/LiveDot.module.css");
+
+    /// A part observed by its role, `height` tall.
+    #[cfg(feature = "test-support")]
+    fn seen(id: &'static str, role: Role, height: &'static str) -> El {
+        El::new()
+            .id(id)
+            .on(div().id(id).role(role))
+            .observed()
+            .style("height", height)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn bounds_of(cx: &mut gpui_kit::VisualTestContext, role: Role) -> Bounds<Pixels> {
+        nodes(cx)
+            .into_iter()
+            .find(|node| node.node.role() == role)
+            .unwrap_or_else(|| panic!("no {role:?}"))
+            .bounds
+    }
 
     #[test]
     fn interpolates_shadows_as_css_does() {
@@ -1687,5 +1753,109 @@ mod tests {
         frame(cx);
         after(tokens::PRESS * 2 + Duration::from_millis(40), cx);
         assert_eq!(width(cx), rest);
+    }
+
+    /// A component drawn inside another's element through `.element()` stands where it is among that element's
+    /// children: Composer's `.notice > * + * { margin-top: 4px }` reaches a second child that is a kit component.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_nested_part_stands_among_its_siblings() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(300.))
+                .child(
+                    el(&COMPOSER, "notice")
+                        .child(seen("first", Role::Heading, "10px"))
+                        .element(seen("second", Role::Image, "10px"))
+                        .element(seen("third", Role::Note, "10px")),
+                )
+                .into_any_element()
+        });
+        let first = bounds_of(cx, Role::Heading);
+        let second = bounds_of(cx, Role::Image);
+        let third = bounds_of(cx, Role::Note);
+        assert_eq!(f32::from(second.origin.y - first.origin.y), 14.);
+        assert_eq!(f32::from(third.origin.y - second.origin.y), 14.);
+    }
+
+    /// A container's queries compare its content box: AgentTabs' `.panel` is 540px with 20px of padding at each
+    /// side, 500px of content, so its `@container (max-width: 520px)` holds and the body is one column.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_container_is_its_content_box() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(540.))
+                .child(
+                    el(&TABS, "panel")
+                        .id("panel")
+                        .on(div().id("panel").role(Role::Group))
+                        .observed()
+                        .child(
+                            el(&TABS, "body")
+                                .child(el(&TABS, "main").child(seen("main", Role::Heading, "10px")))
+                                .child(el(&TABS, "aside").child(seen(
+                                    "aside",
+                                    Role::Image,
+                                    "10px",
+                                ))),
+                        ),
+                )
+                .into_any_element()
+        });
+        // Measured as it is drawn: its queries hold from the next frame.
+        frame(cx);
+        assert_eq!(f32::from(bounds_of(cx, Role::Group).size.width), 540.);
+        assert_eq!(f32::from(bounds_of(cx, Role::Image).size.width), 500.);
+        assert_eq!(f32::from(bounds_of(cx, Role::Heading).size.width), 500.);
+        assert_eq!(content_box((540., 80.), (40., 38.)), (500., 42.));
+    }
+
+    /// `animation-play-state: paused` holds an animation where it was when it paused, and running again it goes on
+    /// from there.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_paused_animation_holds_where_it_paused() {
+        let paused = Rc::new(std::cell::Cell::new(false));
+        let mut app = app();
+        let cx = open(&mut app, {
+            let paused = paused.clone();
+            move |_, _| {
+                // LiveDot's `ping`: from scale(0.6) to scale(1.7) at 70%, here over a second, linear.
+                el(&DOT, "dot")
+                    .id("dot")
+                    .on(div().id("dot").role(Role::Image))
+                    .observed()
+                    .style("width", "100px")
+                    .style("height", "100px")
+                    .style("animation", "ping 1s linear infinite")
+                    .style(
+                        "animation-play-state",
+                        if paused.get() { "paused" } else { "running" },
+                    )
+                    .into_any_element()
+            }
+        });
+        let width =
+            |cx: &mut gpui_kit::VisualTestContext| f32::from(bounds_of(cx, Role::Image).size.width);
+        let at = |run: f32| 100. * (0.6 + 1.1 * run / 0.7);
+        after(Duration::from_millis(210), cx);
+        let held = width(cx);
+        assert!((held - at(0.21)).abs() < 0.5, "{held}");
+        paused.set(true);
+        frame(cx);
+        after(Duration::from_millis(300), cx);
+        assert!(
+            (width(cx) - held).abs() < 0.01,
+            "{} after {held}",
+            width(cx)
+        );
+        paused.set(false);
+        frame(cx);
+        after(Duration::from_millis(100), cx);
+        let went_on = width(cx);
+        assert!((went_on - at(0.31)).abs() < 0.5, "{went_on}");
     }
 }

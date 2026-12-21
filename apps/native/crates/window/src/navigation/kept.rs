@@ -15,12 +15,15 @@ pub struct Keep {
     pub home: usize,
     pub project: usize,
     pub thread: usize,
+    /// Althar's settings, on the section they were last on.
+    pub settings: usize,
 }
 
 pub const KEEP: Keep = Keep {
     home: 1,
     project: 4,
     thread: 3,
+    settings: 1,
 };
 
 /// The kind of screen a place has, where the window keeps it.
@@ -29,6 +32,7 @@ pub enum Kind {
     Home,
     Project,
     Thread,
+    Settings,
 }
 
 impl Kind {
@@ -37,6 +41,7 @@ impl Kind {
             At::Home { .. } => Some(Kind::Home),
             At::Project { .. } => Some(Kind::Project),
             At::Thread { .. } => Some(Kind::Thread),
+            At::Settings { .. } => Some(Kind::Settings),
             _ => None,
         }
     }
@@ -46,6 +51,7 @@ impl Kind {
             Kind::Home => KEEP.home,
             Kind::Project => KEEP.project,
             Kind::Thread => KEEP.thread,
+            Kind::Settings => KEEP.settings,
         }
     }
 }
@@ -58,6 +64,7 @@ pub fn key_of(place: &Place) -> Option<String> {
         At::Home { .. } => format!("{workspace}/home"),
         At::Project { project_id, .. } => format!("{workspace}/project:{project_id}"),
         At::Thread { thread_id } => format!("{workspace}/thread:{thread_id}"),
+        At::Settings { section } => format!("{workspace}/settings:{section}"),
         _ => return None,
     })
 }

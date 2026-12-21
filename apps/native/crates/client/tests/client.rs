@@ -226,6 +226,8 @@ fn a_press_that_never_left_is_taken_back() {
             clock: runtime.runtime().clock,
             retry: true,
         },
+        althar_client::testing::FakeCalls::new().calls(),
+        runtime.runtime(),
     );
     runtime.start(
         workspace
