@@ -7,3 +7,19 @@
 pub mod repository_files;
 pub mod repository_map;
 pub mod upstream_offer;
+mod said;
+mod setting_parts;
+mod settings_layout;
+mod settings_nav;
+
+pub use said::Said;
+pub use setting_parts::{
+    CutNote, InSettingsPage, PARTS, SettingDrill, SettingFigure, SettingFigures,
+    SettingFiguresProps, SettingInfo, SettingItem, SettingItemProps, SettingItems, SettingMore,
+    SettingNote, SettingNoteTone, cut_note, in_settings_page,
+};
+pub use settings_layout::SettingsLayout;
+pub use settings_nav::{
+    SettingsGroup, SettingsNav, SettingsNavAction, SettingsNavProps, SettingsNavText,
+    SettingsSection,
+};
