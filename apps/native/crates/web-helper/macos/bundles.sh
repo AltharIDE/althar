@@ -4,11 +4,12 @@
 # program. Chromium finds them by the first one's name: `<folder>/Althar Web Helper.app` starts
 # `<folder>/Althar Web Helper (Renderer).app` and the rest. In Althar's own bundle the folder is `Contents/Frameworks`.
 #
-#   bundles.sh <the built althar-web-helper> <folder> [hardened]
+#   bundles.sh <the built althar-web-helper> <folder> [hardened|strict]
 #
 # Each bundle is signed ad hoc, which is what CI can do; `hardened` signs with the hardened runtime and the
-# entitlements beside this script, as a notarized app's helpers are signed (with Althar's identity in place of `-`).
-# It prints the program to start.
+# entitlements beside this script, as a notarized app's helpers are signed (with Althar's identity in place of `-`),
+# and `strict` with the hardened runtime and no entitlement, which shows what they are for. It prints the program to
+# start.
 set -euo pipefail
 
 program="$1"
@@ -44,6 +45,8 @@ for kind in "" " (Renderer)" " (GPU)" " (Plugin)" " (Alerts)"; do
 PLIST
   if [ "$hardened" = "hardened" ]; then
     codesign --force --sign - --options runtime --entitlements "$here/helper.entitlements" "$bundle" >&2
+  elif [ "$hardened" = "strict" ]; then
+    codesign --force --sign - --options runtime "$bundle" >&2
   else
     codesign --force --sign - "$bundle" >&2
   fi

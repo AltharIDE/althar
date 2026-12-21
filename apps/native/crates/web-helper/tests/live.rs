@@ -815,13 +815,19 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Below the select is white before the list opens: waited for, since a first frame can come before the page's own
-    // paint (blank, on Windows).
-    let below = |pixels: &[u8]| pixels[(80 * 300 + 60) * 4..(80 * 300 + 60) * 4 + 4].to_vec();
+    // Below the select, where its list opens, nothing is drawn before it does: how many pixels there aren't the page's
+    // white (a list's own ground is white on macOS and Windows; its words never are). Waited for, since a first frame
+    // can come before the page's own paint (blank, on Windows).
+    let below = |pixels: &[u8]| {
+        (56..120usize)
+            .flat_map(|y| (24..176usize).map(move |x| (y * 300 + x) * 4))
+            .filter(|&at| pixels[at..at + 3] != [255, 255, 255])
+            .count()
+    };
     wait_for(
         &events,
         "the page drawn",
-        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == [255, 255, 255, 255]),
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == 0),
     );
     web.send(ToHelper::Focus {
         page,
@@ -853,7 +859,7 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     wait_for(
         &events,
         "the list drawn",
-        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) != [255, 255, 255, 255]),
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) > 0),
     );
     // Chosen from with the keys a person would press.
     for key_code in [0x28, 0x28, 0x0d] {
@@ -884,7 +890,7 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     wait_for(
         &events,
         "the list gone",
-        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == [255, 255, 255, 255]),
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == 0),
     );
     web.stop();
 }
