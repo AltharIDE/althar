@@ -31,7 +31,7 @@ use althar_kit::{
     motion::{now, reduced_motion},
     observe::ObservePart as _,
     primitives::{
-        AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, Code, CopyButton,
+        AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, CopyButton,
         Disclosure, DisclosureTrigger, Field, FieldProps, Fold, Form, Model, ModelInfo, OpenWith,
         Provide, Select, SelectOption, SelectVariant, VisuallyHidden,
     },
@@ -46,6 +46,10 @@ use gpui_kit::{
 use serde::{Deserialize, Serialize};
 
 static STYLES: Module = Module::new("thread/Permission/Permission.module.css");
+/// `primitives/Ask`'s module, which an answered line's note is drawn on where it holds more than words.
+static ASK: Module = Module::new("primitives/Ask/Ask.module.css");
+/// `primitives/Code`'s module, which a prefix among words is drawn on.
+static CODE: Module = Module::new("primitives/Code/Code.module.css");
 
 /// Where a call that can't be undone goes: one of the person's MCP servers, by name and mark, and its tool; or a
 /// command.
@@ -216,7 +220,8 @@ fn scope_said(scope: PermissionScope, request: &PermissionRequest, t: &Permissio
                 .into_iter()
                 .fold(said, |said, part| match part {
                     Part::Words(words) => said.text(words.into_owned()),
-                    Part::Item(prefix) => said.inline(Code::new().child(prefix)),
+                    // `<Code>`, on its own module, a span of the line
+                    Part::Item(prefix) => said.child(el(&CODE, "code").tag("code").text(prefix)),
                 }),
             None => said.text(t.exact),
         },
@@ -839,15 +844,23 @@ fn through(id: &ElementId, through: &IrreversibleThrough) -> El {
     }
 }
 
+/// An answered line's note with more than words in it (`<AskNote>` around a `<Code>` or a `<Model>`): the `<span>`
+/// AskNote draws, on Ask's own module, since the native AskNote holds words alone.
+fn note() -> El {
+    el(&ASK, "note").tag("span")
+}
+
 /// What follows an answer once given: the command, its scope, or its note.
 fn said(
     answer: &PermissionAnswer,
     request: &PermissionRequest,
     project: &str,
     t: &PermissionText,
-) -> AskNote {
+) -> AnyElement {
     match answer.decision {
-        Decision::AllowOnce => AskNote::new(answer.cmd.clone()).code(true),
+        Decision::AllowOnce => AskNote::new(answer.cmd.clone())
+            .code(true)
+            .into_any_element(),
         Decision::Deny => AskNote::new(
             answer
                 .note
@@ -855,46 +868,36 @@ fn said(
                 .filter(|n| !n.is_empty())
                 .unwrap_or(answer.cmd.clone()),
         )
-        .code(true),
-        Decision::AllowAlways | Decision::DenyAlways => {
-            let scope = match answer.scope.unwrap_or(PermissionScope::Exact) {
-                PermissionScope::Prefix => match &request.prefix {
-                    Some(prefix) => t
-                        .prefix_said(prefix.to_string())
-                        .into_iter()
-                        .map(|part| match part {
-                            Part::Words(words) => words.into_owned(),
-                            Part::Item(prefix) => prefix,
-                        })
-                        .collect(),
-                    None => t.exact.to_owned(),
-                },
-                PermissionScope::Exact => t.exact.to_owned(),
-                PermissionScope::Kind => request
-                    .kind
-                    .clone()
-                    .map(|k| k.to_string())
-                    .unwrap_or(t.exact.to_owned()),
-            };
-            AskNote::new(format!("· {scope} · {}", t.saved_to(project)))
-        }
+        .code(true)
+        .into_any_element(),
+        Decision::AllowAlways | Decision::DenyAlways => note()
+            .text("· ")
+            .child(scope_said(
+                answer.scope.unwrap_or(PermissionScope::Exact),
+                request,
+                t,
+            ))
+            .text(format!(" · {}", t.saved_to(project)))
+            .into_any_element(),
     }
 }
 
 /// Who answered before the person did.
-fn by(who: &AnsweredBy, t: &PermissionText) -> AskNote {
+fn by(id: &ElementId, who: &AnsweredBy, t: &PermissionText) -> AnyElement {
     match who {
-        AnsweredBy::Rule { rule } => AskNote::new(format!("· {}", t.answered_by_rule(rule))),
-        AnsweredBy::Lead { lead } => AskNote::new(format!(
-            "· {}",
-            t.answered_by_lead(lead.short.to_string())
-                .into_iter()
-                .map(|part| match part {
-                    Part::Words(words) => words.into_owned(),
-                    Part::Item(name) => name,
-                })
-                .collect::<String>()
-        )),
+        AnsweredBy::Rule { rule } => {
+            AskNote::new(format!("· {}", t.answered_by_rule(rule))).into_any_element()
+        }
+        AnsweredBy::Lead { lead } => t
+            .answered_by_lead(())
+            .into_iter()
+            .fold(note().text("· "), |note, part| match part {
+                Part::Words(words) => note.text(words.into_owned()),
+                Part::Item(()) => {
+                    note.inline(Model::new(named(id, "lead"), lead.clone()).short(true))
+                }
+            })
+            .into_any_element(),
     }
 }
 
@@ -1073,7 +1076,7 @@ impl RenderOnce for Permission {
                 line = line.child(said(&answer, request, &props.project, &t));
             }
             if let Some(who) = &props.answered_by {
-                line = line.child(by(who, &t));
+                line = line.child(by(&id, who, &t));
             }
             return El::new().element(line).into_any_element();
         }
