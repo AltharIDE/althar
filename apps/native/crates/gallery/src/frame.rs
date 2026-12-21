@@ -5,7 +5,11 @@
 
 use std::{cell::Cell, rc::Rc};
 
-use althar_kit::{ActiveTheme, forced, text::Typed, theme::colour};
+use althar_kit::{
+    ActiveTheme, forced,
+    text::{Typed, inline::Inline},
+    theme::colour,
+};
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Element, ElementId, GlobalElementId, InspectorElementId,
     IntoElement, LayoutId, ParentElement, Pixels, Render, Styled, Window, div,
@@ -72,12 +76,12 @@ impl Render for StoryView {
             union: self.root.clone(),
         });
         // The decorator: `<div className="ch-root"><Story /></div>`.
-        let ch_root = div()
-            .root_type(&theme)
-            .when(inline, |root| {
-                root.flex().flex_row().flex_wrap().items_center()
-            })
-            .children(story);
+        // Inline-level, they are atoms of a line on the root's strut, on its baseline as Chromium sets them.
+        let ch_root = div().root_type(&theme);
+        let ch_root = match inline {
+            true => ch_root.child(story.fold(Inline::new(), |line, node| line.atom(node))),
+            false => ch_root.children(story),
+        };
         let rules = self.drawing.pseudo.for_cell(None);
         let ch_root: AnyElement = match rules.is_empty() {
             true => ch_root.into_any_element(),
