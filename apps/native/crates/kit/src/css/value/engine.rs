@@ -107,6 +107,8 @@ pub struct Extra {
     pub animation_duration: Option<Duration>,
     pub animation_delay: Option<Duration>,
     pub animation_count: Option<f32>,
+    /// `animation-play-state` set on its own, over every animation's: whether they are paused.
+    pub animation_paused: Option<bool>,
     pub transform: Option<Transform>,
     /// `translate`, the property.
     pub translate: Option<(Len, Len)>,
@@ -471,9 +473,33 @@ impl Css {
             read
         }
         Some(match name {
-            "transition" => set(&mut extra.transitions, transitions(terms, reading)),
+            // A shorthand sets every longhand of its own: those set on their own before it no longer hold.
+            "transition" => {
+                let read = set(&mut extra.transitions, transitions(terms, reading));
+                if read {
+                    extra.transition_duration = None;
+                }
+                read
+            }
             "transition-duration" => set(&mut extra.transition_duration, one_time),
-            "animation" => set(&mut extra.animations, animations(terms, reading)),
+            "animation" => {
+                let read = set(&mut extra.animations, animations(terms, reading));
+                if read {
+                    extra.animation_duration = None;
+                    extra.animation_delay = None;
+                    extra.animation_count = None;
+                    extra.animation_paused = None;
+                }
+                read
+            }
+            "animation-play-state" => set(
+                &mut extra.animation_paused,
+                match ident {
+                    Some("paused") => Some(true),
+                    Some("running") => Some(false),
+                    _ => None,
+                },
+            ),
             "animation-duration" => set(&mut extra.animation_duration, one_time),
             "animation-delay" => set(&mut extra.animation_delay, one_time),
             "animation-iteration-count" => set(

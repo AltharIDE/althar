@@ -442,6 +442,8 @@ impl State {
                     thread_id: one.thread_id.clone(),
                     objects: sent.remove(&one.cursor),
                     command: one.command.clone(),
+                    renamed_to: None,
+                    renamed_by_agent: None,
                 })
             })
             .collect()

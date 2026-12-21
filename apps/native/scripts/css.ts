@@ -12,7 +12,9 @@
  *
  * A file is lines, each a record by its first letter:
  *
- *   S <path>                   a sheet, by its path under packages/ui/src; everything to the next S is its
+ *   S <path> [<rank>]          a sheet, by its path under packages/ui/src, and where it stands in the cascade: the
+ *                              order the bundle loads it in (base.css 0; a story's own module has none, and stands
+ *                              after the kit's). Everything to the next S is its
  *   Q <n> media <terms>        a condition rules below name by its number: a media query as its terms, all of which
  *   Q <n> container <name|-> <terms>   must hold (`width<=640`, `reduced-motion=reduce`, `hover=none`), a container
  *   Q <n> starting             query, or @starting-style
@@ -288,10 +290,96 @@ function modules(folder: string, found: string[] = []): string[] {
   return found
 }
 
+/** Every file under `folder` whose name `keep` takes, by its path under packages/ui/src. */
+function files(folder: string, keep: (name: string) => boolean, found: string[] = []): string[] {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name)
+    if (entry.isDirectory()) files(path, keep, found)
+    else if (keep(entry.name)) found.push(relative(kit, path).split(sep).join('/'))
+  }
+  return found
+}
+
+/** The file an import of `specifier` from `from` loads, under packages/ui/src; none where it is a package's. */
+function imported(from: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('.')) return undefined
+  const base = relative(kit, resolve(dirname(join(kit, from)), specifier))
+    .split(sep)
+    .join('/')
+  const tries = /\.(css|tsx?)$/.test(base) ? [base] : [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]
+  return tries.find((path) => existsSync(join(kit, path)))
+}
+
+/**
+ * Where each CSS module stands in the cascade: the order the bundle loads the kit's CSS in, as ES modules are
+ * evaluated. From each of the kit's entries in the order package.json names them, a file's imports are followed in
+ * the order it writes them, each file once, and a CSS module stands where it is first imported, after the modules
+ * whose classes it `composes` (css-loader imports them first). What is imported with `import()` loads after
+ * everything imported outright, and a file no entry reaches after that. base.css is 0.
+ */
+function ranks(): Map<string, number> {
+  const order = new Map<string, number>([['styles/base.css', 0]])
+  const seen = new Set<string>()
+  const later: string[] = []
+  const place = (css: string) => {
+    if (order.has(css)) return
+    // A module whose classes this one composes loads first.
+    const text = uncommented(readFileSync(join(kit, css), 'utf8'))
+    for (const composed of text.matchAll(/composes\s*:[^;}]*?\sfrom\s+['"]([^'"]+)['"]/g)) {
+      const path = imported(css, composed[1]!)
+      if (path && path !== css) place(path)
+    }
+    if (!order.has(css)) order.set(css, order.size)
+  }
+  const visit = (file: string) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    if (file.endsWith('.module.css')) return place(file)
+    if (!/\.tsx?$/.test(file)) return
+    const code = readFileSync(join(kit, file), 'utf8')
+    const statement = /^\s*(?:import|export)\s+(type\s+)?(?:([^;'"()=]*?)\s+from\s+)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/gm
+    for (const [, type, names, specifier, dynamic] of code.matchAll(statement)) {
+      if (dynamic) {
+        const path = imported(file, dynamic)
+        if (path) later.push(path)
+        continue
+      }
+      // What only names types is gone once compiled.
+      if (type) continue
+      const bindings = /^\{([^}]*)\}$/.exec(names?.trim() ?? '')?.[1]
+      const listed = bindings
+        ?.split(',')
+        .map((one) => one.trim())
+        .filter(Boolean)
+      if (listed?.length && listed.every((one) => one.startsWith('type '))) continue
+      const path = imported(file, specifier!)
+      if (path) visit(path)
+    }
+  }
+  const manifest = JSON.parse(readFileSync(join(kit, '../package.json'), 'utf8')) as { exports: Record<string, string> }
+  for (const entry of Object.values(manifest.exports)) {
+    const path = relative(kit, resolve(kit, '..', entry))
+      .split(sep)
+      .join('/')
+    if (/\.tsx?$/.test(path)) visit(path)
+  }
+  while (later.length) visit(later.shift()!)
+  const kept = (name: string) => /\.tsx?$/.test(name) && !/\.(stories|test|bench)\./.test(name)
+  for (const file of files(kit, kept).sort()) visit(file)
+  for (const css of modules(kit).sort()) if (!css.includes('.stories.')) place(css)
+  return order
+}
+
 const all = modules(kit).sort()
+const rank = ranks()
+const ranked = (path: string) => {
+  const lines = sheet(path)
+  if (rank.has(path)) lines[0] = `S ${path} ${rank.get(path)}`
+  return lines
+}
 const head = '# Written by apps/native/scripts/css.ts from packages/ui/src: never edited by hand.'
 const written = {
-  kit: [head, ...['styles/base.css', ...all.filter((path) => !path.includes('.stories.'))].flatMap(sheet)],
+  kit: [head, ...['styles/base.css', ...all.filter((path) => !path.includes('.stories.'))].flatMap(ranked)],
   stories: [head, ...all.filter((path) => path.includes('.stories.')).flatMap(sheet)],
 }
 
