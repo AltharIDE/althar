@@ -1,0 +1,704 @@
+//! `setup/SetupTimeline`: a repository's setup (ADR-080), opened: a task's folder through its life, top to bottom on
+//! one wire. What is copied in from the person's checkout, then the commands run in order, then the lead starts and
+//! the task works; and what runs as its folder goes, its teardown. Each line is changed where it is: pressed, it is a
+//! field (Enter or leaving it keeps it, Escape leaves it as it was, emptied it goes); on hover a command moves up or
+//! goes; each step adds one at its foot, in a field that stays open for the next. Under the wire, whose it is (an
+//! agent asks before changing the person's), why the last change didn't hold, and a way to hand it back for an agent
+//! to record again. It stands on the page's canvas, each step's lines on a panel of their own: never a card in a card.
+
+use std::{cell::Cell, rc::Rc};
+
+use althar_kit::{
+    control::focus_handle,
+    css::{El, Module, el},
+    forced::{self, Kind},
+    foundations::{Icon, IconName},
+    primitives::{
+        Button, ButtonSize, ButtonVariant, Field, Form, IconButton, IconButtonSize, Pressable,
+        Problem, ProblemSize, Provide,
+    },
+};
+use althar_words::{types::SetupTimelineText, words};
+use gpui_kit::{
+    App, ElementId, Entity, InteractiveElement as _, IntoElement, KeyDownEvent, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement as _, Subscription, Window, div,
+    prelude::FluentBuilder as _,
+};
+use serde::Deserialize;
+
+static STYLES: Module = Module::new("setup/SetupTimeline/SetupTimeline.module.css");
+
+/// Who has a setup as it is: an agent that recorded it, or the person who changed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SetupBy {
+    Agent,
+    Person,
+}
+
+/// A repository's setup: what is copied in, what runs, and what undoes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FolderSetup {
+    pub copy: Vec<SharedString>,
+    pub commands: Vec<SharedString>,
+    /// What undoes what the commands started outside the folder, run in it just before it goes; absent from an older
+    /// workspace.
+    pub teardown: Option<Vec<SharedString>>,
+    pub by: Option<SetupBy>,
+}
+
+/// The setup as the person changed it: the whole of it, its empty lines gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SetupLines {
+    pub copy: Vec<SharedString>,
+    pub commands: Vec<SharedString>,
+    pub teardown: Vec<SharedString>,
+}
+
+/// A step of a folder's life that has lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SetupPart {
+    Copy,
+    Commands,
+    Teardown,
+}
+
+impl SetupPart {
+    /// As data names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SetupPart::Copy => "copy",
+            SetupPart::Commands => "commands",
+            SetupPart::Teardown => "teardown",
+        }
+    }
+
+    /// Its mark on the wire.
+    fn icon(self) -> IconName {
+        match self {
+            SetupPart::Copy => IconName::Copy,
+            SetupPart::Commands => IconName::Terminal,
+            SetupPart::Teardown => IconName::Remove,
+        }
+    }
+
+    fn of(self, each: &althar_words::types::KitSetupSetupTimelineSteps) -> &'static str {
+        match self {
+            SetupPart::Copy => each.copy,
+            SetupPart::Commands => each.commands,
+            SetupPart::Teardown => each.teardown,
+        }
+    }
+}
+
+impl SetupLines {
+    fn of(&self, part: SetupPart) -> &Vec<SharedString> {
+        match part {
+            SetupPart::Copy => &self.copy,
+            SetupPart::Commands => &self.commands,
+            SetupPart::Teardown => &self.teardown,
+        }
+    }
+
+    /// With `part`'s lines `lines`, the empty ones gone.
+    pub fn with(&self, part: SetupPart, lines: Vec<SharedString>) -> SetupLines {
+        let lines = lines.into_iter().filter(|one| !one.is_empty()).collect();
+        let mut next = self.clone();
+        match part {
+            SetupPart::Copy => next.copy = lines,
+            SetupPart::Commands => next.commands = lines,
+            SetupPart::Teardown => next.teardown = lines,
+        }
+        next
+    }
+}
+
+/// What a story's JSON gives it beside its handlers.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SetupTimelineProps {
+    /// `None` until an agent records it.
+    pub setup: Option<FolderSetup>,
+    /// Why the last change didn't hold.
+    pub error: Option<SharedString>,
+}
+
+type Changed = Rc<dyn Fn(&SetupLines, &mut Window, &mut App)>;
+type Then = Rc<dyn Fn(&mut Window, &mut App)>;
+type Said = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
+/// A repository's setup, as a task's folder lives it: each line changed where it is.
+#[derive(IntoElement)]
+pub struct SetupTimeline {
+    id: ElementId,
+    props: SetupTimelineProps,
+    on_change: Option<Changed>,
+    on_clear: Option<Then>,
+}
+
+impl SetupTimeline {
+    pub fn new(id: impl Into<ElementId>, setup: Option<FolderSetup>) -> SetupTimeline {
+        SetupTimeline {
+            id: id.into(),
+            props: SetupTimelineProps { setup, error: None },
+            on_change: None,
+            on_clear: None,
+        }
+    }
+
+    pub fn props(mut self, props: SetupTimelineProps) -> SetupTimeline {
+        self.props = props;
+        self
+    }
+
+    pub fn error(mut self, error: impl Into<SharedString>) -> SetupTimeline {
+        self.props.error = Some(error.into());
+        self
+    }
+
+    /// The setup as the person changed it.
+    pub fn on_change(
+        mut self,
+        on: impl Fn(&SetupLines, &mut Window, &mut App) + 'static,
+    ) -> SetupTimeline {
+        self.on_change = Some(Rc::new(on));
+        self
+    }
+
+    /// Hands it back, kept no more, for an agent to record again.
+    pub fn on_clear(mut self, on: impl Fn(&mut Window, &mut App) + 'static) -> SetupTimeline {
+        self.on_clear = Some(Rc::new(on));
+        self
+    }
+}
+
+/// An id under `id`.
+fn sub(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
+    ElementId::from((id.clone(), part.into()))
+}
+
+/// Whether `event` is Escape going down.
+fn escape(event: &KeyDownEvent) -> bool {
+    event.keystroke.key == "escape"
+}
+
+/// What a line's field keeps while it is open.
+#[derive(Default)]
+struct Open {
+    /// What is typed; `None` while it is shut.
+    typed: Option<SharedString>,
+    /// Set once it is kept or left, so the blur as the field goes neither keeps it again nor keeps what Escape left.
+    settled: bool,
+    /// The field has been drawn, and asked for the focus.
+    started: bool,
+    heard: Option<Subscription>,
+    /// How many times the foot's field was emptied for the next line: each is a field of its own.
+    round: usize,
+}
+
+/// The field a line or a step's foot opens: its words, with the focus as it opens, what is typed kept, and its
+/// leaving heard (the focus going out of it).
+///
+/// The field's own line isn't reached from here, so what it holds isn't selected as it opens, as the web's is.
+#[allow(clippy::too_many_arguments)]
+fn field(
+    id: ElementId,
+    open: &Entity<Open>,
+    first: &SharedString,
+    label: &'static str,
+    on_blur: Then,
+    window: &mut Window,
+    cx: &mut App,
+) -> Field {
+    let focus = Rc::new(Cell::new(false));
+    // The field took the focus as it was last drawn: what has it now is its line, whose leaving is heard.
+    if open.read(cx).started
+        && open.read(cx).heard.is_none()
+        && let Some(line) = window.focused(cx)
+    {
+        let heard = window.on_focus_out(&line, cx, move |_, window, cx| on_blur(window, cx));
+        open.update(cx, |open, _| open.heard = Some(heard));
+    }
+    if !open.read(cx).started {
+        open.update(cx, |open, _| open.started = true);
+        focus.set(true);
+        window.refresh();
+    }
+    let typed = open.downgrade();
+    Field::new(id)
+        .default_value(first.to_string())
+        .focus_when(focus)
+        .aria_label(label)
+        .on_change(move |value, _, cx| {
+            if let Some(open) = typed.upgrade() {
+                let value = value.clone();
+                open.update(cx, |open, _| {
+                    if open.typed.is_some() {
+                        open.typed = Some(value);
+                    }
+                });
+            }
+        })
+}
+
+/// A line of a step: its words, pressed to change them; on hover, up and out.
+#[derive(IntoElement)]
+struct Line {
+    id: ElementId,
+    value: SharedString,
+    n: usize,
+    file: bool,
+    label: &'static str,
+    t: SetupTimelineText,
+    on_change: Said,
+    /// Moves it up one; `None` for the first, and for a file, whose order doesn't matter.
+    on_up: Option<Then>,
+    on_remove: Then,
+}
+
+impl RenderOnce for Line {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let open = window.use_keyed_state((id.clone(), "open"), cx, |_, _| Open::default());
+        let mark = el(&STYLES, "mark").tag("span").map(|mark| match self.file {
+            true => mark.element(Icon::new(IconName::File).size(12.)),
+            false => mark.text(self.n.to_string()),
+        });
+        if open.read(cx).typed.is_some() {
+            let finish: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+                let (open, value, on_change) =
+                    (open.downgrade(), self.value.clone(), self.on_change.clone());
+                Rc::new(move |keep, window, cx| {
+                    let Some(open) = open.upgrade() else { return };
+                    let typed = match &*open.read(cx) {
+                        Open { settled: true, .. } | Open { typed: None, .. } => return,
+                        Open {
+                            typed: Some(typed), ..
+                        } => SharedString::from(typed.trim().to_owned()),
+                    };
+                    open.update(cx, |open, _| {
+                        *open = Open {
+                            settled: true,
+                            ..Open::default()
+                        }
+                    });
+                    if keep && typed != value {
+                        on_change(typed, window, cx);
+                    }
+                    window.refresh();
+                })
+            };
+            let (keep, leave, blur) = (finish.clone(), finish.clone(), finish);
+            let field = field(
+                sub(&id, "field"),
+                &open,
+                &self.value,
+                self.label,
+                Rc::new(move |window, cx| blur(true, window, cx)),
+                window,
+                cx,
+            );
+            let form = el(&STYLES, "line")
+                .tag("form")
+                .attr("data-editing", "")
+                .on_div(div().on_key_down(move |event, window, cx| {
+                    if escape(event) {
+                        // Leaving the line, not what it is on.
+                        cx.stop_propagation();
+                        leave(false, window, cx);
+                    }
+                }))
+                .child(mark)
+                .child(el(&STYLES, "edit").tag("input").styling(field));
+            return Provide::new(
+                Rc::new(Form::new(Rc::new(move |window, cx| keep(true, window, cx)))),
+                form,
+            )
+            .into_any_element();
+        }
+        let words_id = sub(&id, "words");
+        let (opening, value) = (open.clone(), self.value.clone());
+        let (root, pointer) = Pressable {
+            on_click: Some(Rc::new(move |_, window, cx| {
+                opening.update(cx, |open, _| {
+                    *open = Open {
+                        typed: Some(value.clone()),
+                        ..Open::default()
+                    }
+                });
+                window.refresh();
+            })),
+            description: Some(self.t.change.into()),
+            ..Pressable::new(
+                words_id.clone(),
+                self.value.clone(),
+                forced::take(Kind::new("button")),
+            )
+        }
+        .build(window, cx);
+        let (on_remove, value) = (self.on_remove, self.value.clone());
+        el(&STYLES, "line")
+            .id(id.clone())
+            .child(mark)
+            .child(
+                el(&STYLES, "words")
+                    .tag("button")
+                    .attr("data-line", "")
+                    .id(words_id)
+                    .pointer(pointer)
+                    .on(root)
+                    .observed()
+                    .child(El::new().tag("code").text(value.clone())),
+            )
+            .child(
+                el(&STYLES, "actions")
+                    .tag("span")
+                    .when_some(self.on_up, |actions, on_up| {
+                        actions.element(
+                            IconButton::new(sub(&id, "up"), IconName::Up, self.t.earlier(&value))
+                                .size(IconButtonSize::Small)
+                                .on_click(move |_, window, cx| on_up(window, cx)),
+                        )
+                    })
+                    .element(
+                        IconButton::new(
+                            sub(&id, "remove"),
+                            IconName::Close,
+                            match self.file {
+                                true => self.t.drop.copy(&value),
+                                false => self.t.drop.run(&value),
+                            },
+                        )
+                        .size(IconButtonSize::Small)
+                        .on_click(move |_, window, cx| on_remove(window, cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// A step's foot: a line to add one, open until it is left, so several go in one after another.
+#[derive(IntoElement)]
+struct Adding {
+    id: ElementId,
+    part: SetupPart,
+    t: SetupTimelineText,
+    on_add: Said,
+}
+
+impl RenderOnce for Adding {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.id;
+        let open = window.use_keyed_state((id.clone(), "open"), cx, |_, _| Open::default());
+        let mark = el(&STYLES, "mark")
+            .tag("span")
+            .element(Icon::new(IconName::Plus).size(12.));
+        let add = self.part.of(&self.t.add);
+        if open.read(cx).typed.is_none() {
+            let button_id = sub(&id, "add");
+            let opening = open.clone();
+            let (root, pointer) = Pressable {
+                on_click: Some(Rc::new(move |_, window, cx| {
+                    opening.update(cx, |open, _| {
+                        *open = Open {
+                            typed: Some("".into()),
+                            ..Open::default()
+                        }
+                    });
+                    window.refresh();
+                })),
+                ..Pressable::new(
+                    button_id.clone(),
+                    add.into(),
+                    forced::take(Kind::new("button")),
+                )
+            }
+            .build(window, cx);
+            return el(&STYLES, "adding")
+                .tag("button")
+                .id(button_id)
+                .pointer(pointer)
+                .on(root)
+                .observed()
+                .child(mark)
+                .text(add)
+                .into_any_element();
+        }
+        // What is typed, cut of the room round it; nothing where it is shut or left already.
+        let typed = |open: &Open| match open {
+            Open { settled: true, .. } | Open { typed: None, .. } => None,
+            Open {
+                typed: Some(typed), ..
+            } => Some(SharedString::from(typed.trim().to_owned())),
+        };
+        let leave: Rc<dyn Fn(bool, &mut Window, &mut App)> = {
+            let (open, on_add) = (open.downgrade(), self.on_add.clone());
+            Rc::new(move |keep, window, cx| {
+                let Some(open) = open.upgrade() else { return };
+                let Some(said) = typed(open.read(cx)) else {
+                    return;
+                };
+                open.update(cx, |open, _| {
+                    *open = Open {
+                        settled: true,
+                        ..Open::default()
+                    }
+                });
+                if keep && !said.is_empty() {
+                    on_add(said, window, cx);
+                }
+                window.refresh();
+            })
+        };
+        let (blur, out) = (leave.clone(), leave);
+        let round = open.read(cx).round;
+        let field = field(
+            sub(&id, format!("field-{round}")),
+            &open,
+            &"".into(),
+            add,
+            Rc::new(move |window, cx| blur(true, window, cx)),
+            window,
+            cx,
+        )
+        .placeholder(self.part.of(&self.t.placeholder));
+        // Enter adds what is typed and leaves the field open, empty, for the next.
+        let submit = {
+            let (open, on_add) = (open.downgrade(), self.on_add);
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                let Some(open) = open.upgrade() else { return };
+                let Some(said) = typed(open.read(cx)) else {
+                    return;
+                };
+                if !said.is_empty() {
+                    on_add(said, window, cx);
+                }
+                // An empty field of its own for the next, with the focus.
+                open.update(cx, |open, _| {
+                    *open = Open {
+                        typed: Some("".into()),
+                        round: open.round + 1,
+                        ..Open::default()
+                    }
+                });
+                window.refresh();
+            })
+        };
+        let form = el(&STYLES, "line")
+            .tag("form")
+            .attr("data-editing", "")
+            .on_div(div().on_key_down(move |event, window, cx| {
+                if escape(event) {
+                    cx.stop_propagation();
+                    out(false, window, cx);
+                }
+            }))
+            .child(mark)
+            .child(el(&STYLES, "edit").tag("input").styling(field));
+        Provide::new(Rc::new(Form::new(submit)), form).into_any_element()
+    }
+}
+
+impl RenderOnce for SetupTimeline {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = words().kit.setup.setup_timeline;
+        let id = self.id;
+        // Handing it back takes every line with it, so it asks first, where the button was.
+        let asking = window.use_keyed_state((id.clone(), "asking"), cx, |_, _| false);
+        let asked = window.use_keyed_state((id.clone(), "asked"), cx, |_, _| false);
+        let setup = self.props.setup;
+        let parts = SetupLines {
+            copy: setup
+                .as_ref()
+                .map(|one| one.copy.clone())
+                .unwrap_or_default(),
+            commands: setup
+                .as_ref()
+                .map(|one| one.commands.clone())
+                .unwrap_or_default(),
+            teardown: setup
+                .as_ref()
+                .and_then(|one| one.teardown.clone())
+                .unwrap_or_default(),
+        };
+        let on_change = self.on_change;
+        let step = |part: SetupPart, window: &mut Window, cx: &mut App| {
+            let _ = (&window, &cx);
+            let lines = parts.of(part).clone();
+            let file = part == SetupPart::Copy;
+            let step_id = sub(&id, format!("step-{}", part.as_str()));
+            let set = {
+                let (parts, on_change) = (parts.clone(), on_change.clone());
+                move |lines: Vec<SharedString>, window: &mut Window, cx: &mut App| {
+                    if let Some(on_change) = &on_change {
+                        on_change(&parts.with(part, lines), window, cx);
+                    }
+                }
+            };
+            let set = Rc::new(set);
+            let rows = lines.iter().enumerate().map(|(index, one)| {
+                let (changed, up, out) = (set.clone(), set.clone(), set.clone());
+                let (all, all_up, all_out) = (lines.clone(), lines.clone(), lines.clone());
+                Line {
+                    id: sub(&step_id, format!("line-{index}:{one}")),
+                    value: one.clone(),
+                    n: index + 1,
+                    file,
+                    label: part.of(&t.field),
+                    t,
+                    on_change: Rc::new(move |value, window, cx| {
+                        let mut next = all.clone();
+                        next[index] = value;
+                        changed(next, window, cx);
+                    }),
+                    on_up: (!file && index > 0).then(|| -> Then {
+                        Rc::new(move |window, cx| {
+                            let mut next = all_up.clone();
+                            next.swap(index - 1, index);
+                            up(next, window, cx);
+                        })
+                    }),
+                    on_remove: Rc::new(move |window, cx| {
+                        let mut next = all_out.clone();
+                        next.remove(index);
+                        out(next, window, cx);
+                    }),
+                }
+            });
+            let (added, all) = (set.clone(), lines.clone());
+            el(&STYLES, "step")
+                .tag("section")
+                .attr("data-part", part.as_str())
+                .on(div()
+                    .id(step_id.clone())
+                    .role(Role::Region)
+                    .aria_label(part.of(&t.steps)))
+                .observed()
+                .child(
+                    el(&STYLES, "node")
+                        .tag("span")
+                        .element(Icon::new(part.icon()).size(13.)),
+                )
+                .child(
+                    el(&STYLES, "stepHead")
+                        .child(el(&STYLES, "stepName").tag("span").text(part.of(&t.steps)))
+                        .child(
+                            el(&STYLES, "stepCount")
+                                .tag("span")
+                                .text(match lines.len() {
+                                    0 => part.of(&t.none).to_owned(),
+                                    n => t.count(part.as_str(), n as f64),
+                                }),
+                        ),
+                )
+                .child(
+                    rows.fold(el(&STYLES, "lines"), |lines, row| lines.element(row))
+                        .element(Adding {
+                            id: sub(&step_id, "adding"),
+                            part,
+                            t,
+                            on_add: Rc::new(move |value, window, cx| {
+                                let mut next = all.clone();
+                                next.push(value);
+                                added(next, window, cx);
+                            }),
+                        }),
+                )
+        };
+        let (copy, commands, teardown) = (
+            step(SetupPart::Copy, window, cx),
+            step(SetupPart::Commands, window, cx),
+            step(SetupPart::Teardown, window, cx),
+        );
+
+        let is_asking = *asking.read(cx);
+        let clearing = focus_handle(&sub(&id, "clear"), window, cx);
+        if is_asking != *asked.read(cx) {
+            asked.update(cx, |asked, _| *asked = is_asking);
+            if is_asking {
+                clearing.focus(window, cx);
+            }
+        }
+        let by = match &setup {
+            None => t.unrecorded,
+            Some(setup) if setup.by == Some(SetupBy::Agent) => t.by_agent,
+            Some(_) => t.by_person,
+        };
+        let foot = el(&STYLES, "foot")
+            .child(el(&STYLES, "by").tag("span").text(by))
+            .when_some(self.props.error, |foot, error| {
+                foot.element(Problem::new(sub(&id, "error"), error).size(ProblemSize::Small))
+            })
+            .when(setup.is_some(), |foot| match is_asking {
+                true => {
+                    let (cleared, kept, stay) = (asking.clone(), asking.clone(), asking.clone());
+                    let on_clear = self.on_clear.clone();
+                    foot.child(
+                        el(&STYLES, "sure")
+                            .tag("span")
+                            // Escape, from either of its buttons, keeps it.
+                            .on_div(div().on_key_down(move |event, window, cx| {
+                                if escape(event) {
+                                    cx.stop_propagation();
+                                    stay.update(cx, |asking, _| *asking = false);
+                                    window.refresh();
+                                }
+                            }))
+                            .child(el(&STYLES, "sureWords").tag("span").text(t.sure))
+                            .element(
+                                Button::new(sub(&id, "clear"), t.clear)
+                                    .variant(ButtonVariant::Danger)
+                                    .size(ButtonSize::Small)
+                                    .track_focus(&clearing)
+                                    .on_click(move |_, window, cx| {
+                                        cleared.update(cx, |asking, _| *asking = false);
+                                        if let Some(on_clear) = &on_clear {
+                                            on_clear(window, cx);
+                                        }
+                                        window.refresh();
+                                    }),
+                            )
+                            .element(
+                                Button::new(sub(&id, "keep"), t.keep)
+                                    .variant(ButtonVariant::Quiet)
+                                    .size(ButtonSize::Small)
+                                    .on_click(move |_, window, cx| {
+                                        kept.update(cx, |asking, _| *asking = false);
+                                        window.refresh();
+                                    }),
+                            ),
+                    )
+                }
+                false => {
+                    let ask = asking.clone();
+                    foot.element(
+                        Button::new(sub(&id, "again"), t.again)
+                            .variant(ButtonVariant::Quiet)
+                            .size(ButtonSize::Small)
+                            .icon(IconName::Reload)
+                            .on_click(move |_, window, cx| {
+                                ask.update(cx, |asking, _| *asking = true);
+                                window.refresh();
+                            }),
+                    )
+                }
+            });
+
+        el(&STYLES, "setup")
+            .child(copy)
+            .child(commands)
+            .child(
+                el(&STYLES, "lead")
+                    .child(
+                        el(&STYLES, "node")
+                            .tag("span")
+                            .attr("data-lead", "")
+                            .element(Icon::new(IconName::Agents).size(13.)),
+                    )
+                    .child(el(&STYLES, "leadWords").tag("span").text(t.lead)),
+            )
+            .child(teardown)
+            .child(foot)
+    }
+}
