@@ -9,8 +9,11 @@ license.workspace = true
 [dependencies]
 althar-client = { path = "../client" }
 althar-contract = { path = "../contract" }
-# The theme the driver shows the window in (`appearance light`), as the kit's parts read it.
-althar-kit = { path = "../kit", optional = true }
+# The theme the driver shows the window in (`appearance light`), as the kit's parts read it, and the kit's root type,
+# which the island is drawn in (island.rs).
+althar-kit = { path = "../kit" }
+# The island round a Mac's notch (island.rs) draws the kit's `Island`.
+althar-kit-home = { path = "../kit-home" }
 althar-shell = { path = "../shell" }
 althar-store = { path = "../store" }
 althar-window = { path = "../window" }
@@ -63,7 +66,7 @@ tray-icon = { version = "=0.28.0", default-features = false }
 [features]
 # What the specs and the memory budget drive the app through (docs/plans/native.md, "C4. Budgets"): a driver on a socket
 # or stdin, speaking gpui-kit's protocol with the app's own commands besides. A release never has it.
-test-hooks = ["gpui-kit/driver", "althar-window/test-hooks", "dep:althar-kit"]
+test-hooks = ["gpui-kit/driver", "althar-window/test-hooks"]
 
 # The app's own tests: the window's drafts on the store's test runtime.
 [dev-dependencies]

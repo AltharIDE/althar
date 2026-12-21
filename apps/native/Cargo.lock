@@ -497,6 +497,7 @@ dependencies = [
  "althar-client",
  "althar-contract",
  "althar-kit",
+ "althar-kit-home",
  "althar-shell",
  "althar-store",
  "althar-window",

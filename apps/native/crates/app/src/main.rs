@@ -20,6 +20,7 @@ mod here;
 mod hooks;
 mod hotkey;
 mod instance;
+mod island;
 mod link_drafts;
 mod menus;
 mod places;
