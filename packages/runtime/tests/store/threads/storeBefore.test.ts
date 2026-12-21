@@ -31,6 +31,14 @@ import { repository, runtime, tick } from '../../support/support'
  */
 const BEFORE_0110 = [
   'DROP TABLE task_diff_seen',
+  'DELETE FROM schema_migrations WHERE migration_id = 130',
+  'DROP INDEX record_events_no_report',
+  'DROP INDEX thread_items_pictures',
+  'DROP INDEX observations_bots',
+  'DROP TRIGGER tool_call_stop_gone',
+  'DROP TRIGGER tool_call_stopped_later',
+  'DROP TRIGGER tool_call_stopped',
+  'DROP TABLE tool_call_stops',
   'DELETE FROM schema_migrations WHERE migration_id = 129',
   'DROP TABLE approvers',
   'DELETE FROM schema_migrations WHERE migration_id = 128',
@@ -129,6 +137,8 @@ const BEFORE_0110 = [
   'ALTER TABLE attention_requests DROP COLUMN thread_id',
   'ALTER TABLE attention_requests DROP COLUMN provider_session_id',
   'DELETE FROM schema_migrations WHERE migration_id = 110',
+  // The earlier release kept no record of a successful foreign key check.
+  'PRAGMA user_version = 0',
 ]
 
 describe('a store the release before made', () => {
