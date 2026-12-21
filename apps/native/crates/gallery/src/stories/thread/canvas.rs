@@ -31,6 +31,12 @@ pub fn register(registry: &mut Registry) {
         "BoardsControls",
         boards_controls,
     );
+    #[cfg(feature = "chrome")]
+    registry.local(
+        "src/thread/Canvas/Canvas.stories.tsx",
+        "InteractiveBoardsRoom",
+        room::boards_room,
+    );
     // where a page canvas is drawn, by a view the window lays over it
     registry.class(
         "src/thread/Canvas/Canvas.module.css#page",
@@ -141,4 +147,96 @@ pub fn controls_of(props: &Props) -> BoardsControls {
 
 fn boards_controls(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
     controls_of(props).into_any_element()
+}
+
+/// `InteractiveBoardsRoom`, the story's own: a canvas of boards in an artifact's room. The room's one row is the
+/// artifact's head, and the panel's versions and actions go at its end: the web portals them into the head's `end`
+/// once it is laid out, which the export's first render is before. Here the panel gives them apart
+/// ([`CanvasPanel::in_room`]) and the head takes them as its `end`. Its head is drawn where the chrome area is built.
+#[cfg(feature = "chrome")]
+mod room {
+    use std::rc::Rc;
+
+    use althar_kit::theme::colour;
+    use gpui_kit::{
+        AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window, div, px,
+    };
+
+    use crate::{
+        data::{Data, ElementKind, Resolver, Value},
+        tree::Props,
+    };
+
+    const STORY: &str = "thread-canvas--boards-in-room";
+
+    thread_local! {
+        /// What the story's component first renders, as the export followed it, resolved.
+        static RENDERS: Option<Rc<Value>> = renders();
+    }
+
+    fn renders() -> Option<Rc<Value>> {
+        let data = Data::new();
+        let area = data.area("thread").ok()?;
+        let story = area.stories.iter().find(|story| story.id == STORY)?;
+        let render = Resolver::story(&data, &story.args)
+            .value(&story.render)
+            .ok()?;
+        match &render.element()?.kind {
+            ElementKind::Local(Some(renders)) => Some(Rc::new(renders.clone())),
+            _ => None,
+        }
+    }
+
+    /// An element's children, one by one.
+    fn children(value: &Value) -> Vec<&Value> {
+        match value
+            .element()
+            .and_then(|element| element.props.get("children"))
+        {
+            Some(Value::Array(children)) => children.iter().collect(),
+            Some(child) => vec![child],
+            None => Vec::new(),
+        }
+    }
+
+    pub fn boards_room(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Some(renders) = RENDERS.with(Clone::clone) else {
+            return div().into_any_element();
+        };
+        // <div column, 100vh, paper><ArtifactHead … /><div flex: 1><CanvasPanel actionsIn … /></div></div>
+        let parts = children(&renders);
+        let (Some(head), Some(panel)) = (
+            parts.first().and_then(|head| head.element()),
+            parts
+                .get(1)
+                .and_then(|body| children(body).into_iter().next())
+                .and_then(Value::element),
+        ) else {
+            return div().into_any_element();
+        };
+        let at = props.scope();
+        let room =
+            super::panel_of(&Props::new(&panel.props, at.child("panel"))).in_room(window, cx);
+        // the head's `end`: <span style={{ display: 'inline-flex', alignItems: 'center' }} />
+        let end = div().flex().items_center().child(room.actions);
+        let head = super::super::artifact_head::head_of(
+            &Props::new(&head.props, at.child("head")),
+            Some(end.into_any_element()),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .h(props.frame().viewport.height)
+            .bg(colour(props.theme().paper))
+            .child(head)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .flex()
+                    .flex_col()
+                    .child(room.panel),
+            )
+            .into_any_element()
+    }
 }

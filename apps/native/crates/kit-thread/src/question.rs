@@ -7,7 +7,7 @@
 //!
 //! Keys 1 to 9 pick within the question that has focus. Not yet as the web's: an option's focus ring is drawn on the
 //! option as its input takes focus (`.option:has(.input:focus-visible)`), as an inline outline; where the answer was
-//! given is cut short without its whole on hover (`title`).
+//! given, and a question cut short, say their whole as their `title` to a play's query, with no tooltip on hover.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -327,14 +327,25 @@ impl RenderOnce for Question {
                 props
                     .answered_from
                     .as_ref()
-                    .map(|from| el(&STYLES, "from").tag("span").text(t.answered_from(from)))
+                    .map(|from| t.answered_from(from))
+                    .map(|from| {
+                        el(&STYLES, "from")
+                            .tag("span")
+                            .attr("title", from.clone())
+                            .text(from)
+                    })
             };
             let mut lines = el(&STYLES, "lines");
             for (i, part) in parts.iter().enumerate() {
                 let said = said_of(part, answer.get(&part.id), &t);
                 let mut block = el(&STYLES, "block")
                     .tag("span")
-                    .child(el(&STYLES, "asked").tag("span").text(part.question.clone()))
+                    .child(
+                        el(&STYLES, "asked")
+                            .tag("span")
+                            .attr("title", part.question.clone())
+                            .text(part.question.clone()),
+                    )
                     .child(match said.is_empty() {
                         true => el(&STYLES, "quiet").tag("span").text(t.not_answered),
                         false => el(&STYLES, "saidLine").tag("span").text(said.clone()),
@@ -377,7 +388,12 @@ impl RenderOnce for Question {
                 }
                 let block = el(&STYLES, "block")
                     .tag("span")
-                    .child(el(&STYLES, "asked").tag("span").text(part.question.clone()))
+                    .child(
+                        el(&STYLES, "asked")
+                            .tag("span")
+                            .attr("title", part.question.clone())
+                            .text(part.question.clone()),
+                    )
                     .child(quiet);
                 lines = lines.element(
                     AskAnswered::new(named(&id, format!("said-{i}")), block)

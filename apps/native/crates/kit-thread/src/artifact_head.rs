@@ -9,10 +9,9 @@
 //!
 //! Not as the web's: the web's head renders the window's title bar and its way back itself (`chrome/TitleBar`,
 //! `chrome/BackCrumb`), which an area may not import (`packages/ui/layers.js`: "the head belongs in chrome, or takes
-//! them as slots"). Here it takes them as slots: the way back is the host's element ([`ArtifactHead::new`]'s `back`,
+//! them as slots"). Here it takes them as slots ([`ArtifactHead::new`]): the way back is the host's element (`back`,
 //! a `BackCrumb` to [`ArtifactHeadText::back`] with the host's `onBack` and `kbd`), and the bar is what the host
-//! makes of the row's parts ([`ArtifactHead::bar`], a `TitleBar` with no lights, the host's `end` and `className` on
-//! it). Without a bar its parts stand in a row of their own.
+//! makes of the row's parts (`bar`, a `TitleBar` with no lights, the host's `end` and `className` on it).
 
 use std::rc::Rc;
 
@@ -27,7 +26,7 @@ use althar_kit::{
 use althar_words::{types::ArtifactHeadText, words};
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, RenderOnce, SharedString,
-    Styled as _, Window, div,
+    Window,
 };
 use serde::Deserialize;
 
@@ -71,38 +70,31 @@ pub struct ArtifactHead {
     id: ElementId,
     props: ArtifactHeadProps,
     back: AnyElement,
-    bar: Option<Bar>,
+    bar: Bar,
     on_pick: Option<OnPick>,
     forced: Forced,
     text: ArtifactHeadText,
 }
 
 impl ArtifactHead {
-    /// `back` is the way back to every artifact, the window's own: its crumb to [`ArtifactHeadText::back`].
+    /// `back` is the way back to every artifact, the window's own: its crumb to [`ArtifactHeadText::back`]. `bar`
+    /// makes the window's title bar of what the row holds from its start: the host's bar with no lights, and at
+    /// its end what is for the whole artifact.
     pub fn new(
         id: impl Into<ElementId>,
         props: ArtifactHeadProps,
         back: impl IntoElement,
+        bar: impl FnOnce(Vec<AnyElement>) -> AnyElement + 'static,
     ) -> ArtifactHead {
         ArtifactHead {
             id: id.into(),
             props,
             back: back.into_any_element(),
-            bar: None,
+            bar: Box::new(bar),
             on_pick: None,
             forced: forced::take(Kind::new("button")),
             text: words().kit.thread.artifact_head,
         }
-    }
-
-    /// The window's title bar, made of what the row holds from its start: the host's bar with no lights, and at its
-    /// end what is for the whole artifact.
-    pub fn bar(
-        mut self,
-        bar: impl FnOnce(Vec<AnyElement>) -> AnyElement + 'static,
-    ) -> ArtifactHead {
-        self.bar = Some(Box::new(bar));
-        self
     }
 
     /// Another artifact picked from the menu, by its id.
@@ -188,14 +180,7 @@ impl RenderOnce for ArtifactHead {
         if let Some(by) = props.by.filter(|by| !by.is_empty()) {
             parts.push(el(&STYLES, "by").tag("span").text(by).into_any_element());
         }
-        match bar {
-            Some(bar) => bar(parts),
-            None => div()
-                .flex()
-                .items_center()
-                .children(parts)
-                .into_any_element(),
-        }
+        bar(parts)
     }
 }
 

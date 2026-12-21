@@ -37,8 +37,8 @@ use althar_kit::{
 use althar_words::{types::SaveToRepoText, words};
 use gpui_kit::{
     App, ClickEvent, ElementId, Entity, Focusable as _, Hsla, InteractiveElement as _, IntoElement,
-    KeyDownEvent, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Subscription,
-    Window,
+    KeyDownEvent, MouseButton, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Subscription, Window,
     base::input::{Input, InputEditorStyle, InputEvent, InputState},
     div,
     prelude::FluentBuilder as _,
@@ -601,7 +601,12 @@ fn name_field(
                     .id(field_id)
                     .role(Role::TextInput)
                     .aria_label(t.name)
-                    .when(!value.is_empty(), |host| host.aria_value(value.clone())))
+                    .when(!value.is_empty(), |host| host.aria_value(value.clone()))
+                    // a press on its padding is a press on the field, as on an `<input>`
+                    .on_mouse_down(MouseButton::Left, {
+                        let field = field.clone();
+                        move |_, window, cx| field.update(cx, |input, cx| input.focus(window, cx))
+                    }))
                 .finish(move |host| {
                     host.aria(Aria {
                         invalid: wrong,
@@ -774,6 +779,11 @@ impl RenderOnce for SaveToRepo {
                 el(&STYLES, "find")
                     .tag("label")
                     .state(State::FocusWithin, find_focus.contains_focused(window, cx))
+                    // a press on a label is a press on its field
+                    .on_div(div().on_mouse_down(MouseButton::Left, {
+                        let find = find.clone();
+                        move |_, window, cx| find.update(cx, |input, cx| input.focus(window, cx))
+                    }))
                     .child(glyph(IconName::Search, 13.))
                     .child(
                         El::new()
@@ -1404,7 +1414,7 @@ mod tests {
             VisualTestContext, accesskit, point, px,
         };
 
-        use super::{super::*, props, saved};
+        use super::{super::*, props, saved, t};
 
         type Draw = Box<dyn Fn(&mut Window, &mut App) -> AnyElement>;
         type Log = Rc<RefCell<Vec<String>>>;
@@ -1481,6 +1491,13 @@ mod tests {
             });
         }
 
+        /// Steps the test's clock, and draws the frame there.
+        fn after(by: std::time::Duration, cx: &mut VisualTestContext) {
+            cx.executor().advance_clock(by);
+            cx.run_until_parked();
+            frame(cx);
+        }
+
         /// A press at `at`, down and up, and the frame after it.
         fn click(at: Point<Pixels>, cx: &mut VisualTestContext) {
             cx.simulate_click(at, Modifiers::none());
@@ -1509,7 +1526,7 @@ mod tests {
         /// Words typed after what the field named `name` holds: a press at its end, then a character at a time.
         fn typed(name: &str, words: &str, cx: &mut VisualTestContext) {
             let field = node(Role::TextInput, name, cx).bounds;
-            click(point(field.right() - px(3.), field.center().y), cx);
+            click(point(field.right() - px(6.), field.center().y), cx);
             for letter in words.chars() {
                 let key = match letter {
                     ' ' => "space".to_string(),
@@ -1635,6 +1652,15 @@ mod tests {
             press(Role::Button, "Somewhere else", cx);
             assert!(says("Reading its folders…", cx));
             assert!(node(Role::Tree, "Folders in kiln", cx).node.is_busy());
+            // Another repository picked: the tree is to show its folders, from its root.
+            press(Role::ComboBox, "Repository", cx);
+            after(althar_tokens::ENTER, cx);
+            press(Role::ListBoxOption, "kiln-design", cx);
+            after(althar_tokens::EXIT, cx);
+            assert_eq!(last(&log), "repository repo_design");
+            assert!(find(Role::Tree, "Folders in kiln-design", cx).is_some());
+            press(Role::Button, "Save to kiln-design", cx);
+            assert_eq!(last(&log), "save repo_design gift-a-class/ false");
         }
 
         #[test]

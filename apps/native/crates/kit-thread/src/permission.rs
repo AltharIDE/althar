@@ -29,6 +29,7 @@ use althar_kit::{
         vocabulary::{AllowedBy, Decision, PermissionScope},
     },
     motion::{now, reduced_motion},
+    observe::ObservePart as _,
     primitives::{
         AskAnswered, AskCard, AskFoot, AskNote, Button, ButtonVariant, Caret, Code, CopyButton,
         Disclosure, DisclosureTrigger, Field, FieldProps, Fold, Form, Model, ModelInfo, OpenWith,
@@ -290,7 +291,7 @@ struct Card<'a> {
 }
 
 impl Card<'_> {
-    fn render(self, window: &mut Window, cx: &mut App) -> El {
+    fn render(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let Card {
             id,
             request,
@@ -773,15 +774,18 @@ impl Card<'_> {
     }
 }
 
-/// The card in the frame its motion is drawn on.
-fn framed(id: &ElementId, phase: Option<Phase>, card: AskCard) -> El {
+/// The card in the frame its motion is drawn on: the part "card", as the web's motion capture names it.
+fn framed(id: &ElementId, phase: Option<Phase>, card: AskCard) -> AnyElement {
     let mut frame = el(&STYLES, "card")
         .id(named(id, "frame"))
         .style("border-radius", "var(--r-lg)");
     if let Some(phase) = phase {
         frame = frame.class(&STYLES, phase.class());
     }
-    frame.element(card)
+    // named inside the frame, so what the frame's keyframes do to it (its beat, its way out) is what is sampled
+    frame
+        .element(card.into_any_element().part("card"))
+        .into_any_element()
 }
 
 fn scope_value(scope: PermissionScope) -> &'static str {
@@ -1071,7 +1075,7 @@ impl RenderOnce for Permission {
             if let Some(who) = &props.answered_by {
                 line = line.child(by(who, &t));
             }
-            return El::new().element(line);
+            return El::new().element(line).into_any_element();
         }
         let answered: OnAnswer = {
             let kept = kept.clone();
@@ -1232,7 +1236,7 @@ impl RenderOnce for Permissions {
             if let Some(undo) = undo_all {
                 line = line.on_undo(undo);
             }
-            return El::new().element(line);
+            return El::new().element(line).into_any_element();
         };
 
         let pos = items.len() - waiting.len() + 1;
@@ -1312,7 +1316,7 @@ impl RenderOnce for Permissions {
         let mut stack = el(&STYLES, "stack")
             .id(named(&id, "stack-box"))
             .style("padding-bottom", format!("{}px", peeks * 7))
-            .child(card);
+            .element(card);
         for k in 0..2 {
             let mut peek = el(&STYLES, "peek")
                 .tag("i")
@@ -1324,9 +1328,9 @@ impl RenderOnce for Permissions {
             if k >= peeks {
                 peek = peek.class(&STYLES, "gone");
             }
-            stack = stack.child(peek);
+            stack = stack.element(peek.into_any_element().part("peek"));
         }
-        stack
+        stack.into_any_element().part("stack").into_any_element()
     }
 }
 
