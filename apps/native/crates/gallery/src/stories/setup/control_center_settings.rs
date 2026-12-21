@@ -9,17 +9,17 @@ use althar_kit::{
     primitives::{ChoiceOption, Choices, ChoicesLayout, IconButton, LinkButton, Switch},
 };
 use althar_kit_setup::{
-    AgentTab, AgentTabs, AppVersion, AppVersionProps, CoAuthor, CoAuthorCommit, Connections, EdgePlaceOption, EdgePlaces,
-    ServiceConnection, ServiceOption,
+    AgentTab, AgentTabs, AppVersion, AppVersionProps, CoAuthor, CoAuthorCommit, Connections,
+    EdgePlaceOption, EdgePlaces, ServiceConnection, ServiceOption,
     control_center::{
-        AgentGlance, ControlCenter, ControlDetail, ControlGrid, ControlLine, ControlLink, ControlMarks,
-        ControlModule,
-        ControlPart, ControlPicture, ControlPlace, ControlToggle, ControlTone, MarkGlance,
+        AgentGlance, ControlCenter, ControlDetail, ControlGrid, ControlLine, ControlLink,
+        ControlMarks, ControlModule, ControlPart, ControlPicture, ControlPlace, ControlToggle,
+        ControlTone, MarkGlance,
     },
 };
 use gpui_kit::{
-    AnyElement, App, Entity, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, px,
+    AnyElement, App, Entity, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, px,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value as Json, json};
