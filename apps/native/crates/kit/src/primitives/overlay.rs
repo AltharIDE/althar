@@ -1085,6 +1085,11 @@ impl Changer {
 
     pub fn change(&self, next: bool, window: &mut Window, cx: &mut App) {
         if next == self.shown(cx) {
+            // Held from outside, its own state still follows: let go, it is what was asked for last, not what was
+            // asked for before it was held.
+            if self.open.is_some() {
+                self.kept.update(cx, |kept, _| kept.own = next);
+            }
             return;
         }
         self.kept.update(cx, |kept, _| {
