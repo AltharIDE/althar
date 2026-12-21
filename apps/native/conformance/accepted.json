@@ -1,19 +1,5 @@
 [
   {
-    "case": "thread-diff--*/*@*",
-    "component": "Diff",
-    "rules": ["motion"],
-    "reason": "Its only motion is its inks' fade-in from the line's own colour; the native motion capture writes no colours yet (conformance/README.md: 'It doesn't write color'), so it records nothing to sample",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-checked--all-states/*@*",
-    "component": "Checked",
-    "rules": ["motion"],
-    "reason": "Its only motion is the forced-hover row's colour transition; the native motion capture writes no colours yet",
-    "by": "native-kit-reads"
-  },
-  {
     "case": "thread-diff--changes/*@*",
     "component": "Diff",
     "rules": ["texts"],
@@ -49,83 +35,6 @@
     "by": "native-kit-reads"
   },
   {
-    "case": "thread-table--columns/*@*",
-    "component": "Table",
-    "rules": ["play"],
-    "reason": "The play's step is a toHaveStyle the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-markdown--a-table/*@*",
-    "component": "Markdown",
-    "rules": ["play"],
-    "reason": "The play's step is a toHaveStyle the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-table--fit/*@*",
-    "component": "Table",
-    "rules": ["boxes"],
-    "reason": "A right-aligned value cut with \u2026 : Chromium starts an overflowing line at its start, GPUI's truncation aligns the cut words right (a change to GPUI's text layout, apps/native/vendor, which this port may not make)",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--actual-size/*@*",
-    "component": "Lightbox",
-    "rules": ["play"],
-    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--unsized/*@*",
-    "component": "Lightbox",
-    "rules": ["play"],
-    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--unsized-small/*@*",
-    "component": "Lightbox",
-    "rules": ["play"],
-    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--width-only/*@*",
-    "component": "Lightbox",
-    "rules": ["play"],
-    "reason": "The play reads an element's parentElement, which the play translator can't say (scripts/plays.ts), so the native play stops at it; every other rule passes",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--actual-size-resets/*@*",
-    "component": "Lightbox",
-    "rules": ["play", "boxes", "motion"],
-    "reason": "The play's second step reads an element's parentElement, which the play translator can't say, so the native play stops there, at actual size, where the web's goes on to move away and back (fitted): the boxes and motion that follow differ for that alone",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--loading/*@*",
-    "component": "Lightbox",
-    "rules": ["motion"],
-    "reason": "Its only motion is the waiting box's infinite breathe; the native motion capture samples it to its 5 s cap, where the web's stops once only infinite animations run",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-diff--long/*@*",
-    "component": "Diff",
-    "rules": ["texts"],
-    "reason": "A coloured line wider than the diff: the web's capture leaves out the spans clipped away whole past the diff's edge, native records the line as one run, painted and clipped",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--all-states/*@*",
-    "component": "Lightbox",
-    "rules": ["texts"],
-    "reason": "The story forces hover on the dialog's last button; storybook-addon-pseudo-states rewrites only the story root's styles, and the web's dialog is in a portal outside it, so it isn't hovered there, while the gallery's forcer reaches the overlay",
-    "by": "native-kit-reads"
-  },
-  {
     "case": "thread-code--peek/*@*",
     "component": "Code",
     "rules": ["texts"],
@@ -140,38 +49,10 @@
     "by": "native-kit-reads"
   },
   {
-    "case": "thread-code--peek-as-it-was/*@*",
-    "component": "Code",
-    "rules": ["play"],
-    "reason": "The play finds 'as it was when said, yesterday' by its DOM text, which leaves out the '\u00b7' its ::before paints; the native play runner reads the line as painted, the '\u00b7' in it",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-findingnote--fixed/*@*",
-    "component": "FindingNote",
-    "rules": ["play"],
-    "reason": "The play finds the commit by its <code>'s own words; the native play runner finds words by the blocks painted, and an inline <code> is words in its paragraph's line, not a block of its own",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-findingnote--open/*@*",
-    "component": "FindingNote",
-    "rules": ["motion"],
-    "reason": "The play's press opens the claim, which grows the note at once; the native motion capture counts any box that changes size, the web's only what an animation or a transition moves, and nothing here eases",
-    "by": "native-kit-reads"
-  },
-  {
     "case": "thread-lightbox--cut-caption/*@*",
     "component": "Lightbox",
     "rules": ["texts"],
     "reason": "The caption's second line is 560.02 px in its 560 px box: Chromium keeps it on the line (its layout units round the overflow away), GPUI's line breaking wraps its last word",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-lightbox--gallery/*@*",
-    "component": "Lightbox",
-    "rules": ["motion"],
-    "reason": "As the play moves from picture to picture, the hidden status's words change and its box with them: the native motion capture counts a box that changes size, the web's doesn't see the status at all (clipped away whole), and the web's first picture, decoded already, is drawn without its fade",
     "by": "native-kit-reads"
   },
   {
