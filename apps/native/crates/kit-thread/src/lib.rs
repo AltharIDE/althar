@@ -5,6 +5,7 @@
 //! says how one is ported and shown to match.
 
 pub mod artifact_drawing;
+pub mod artifact_head;
 pub mod artifact_picture;
 pub mod board_download;
 pub mod boards_controls;
@@ -19,11 +20,14 @@ pub mod file_artifact;
 pub mod gallery;
 pub mod merge_line;
 pub mod permission;
+pub mod permission_answers;
 pub mod push_request;
 pub mod question;
+pub mod review;
 pub mod review_line;
 pub mod review_offer;
 pub mod reviewer;
 pub mod run_card;
+pub mod save_to_repo;
 pub mod small_change;
 pub mod table_panel;

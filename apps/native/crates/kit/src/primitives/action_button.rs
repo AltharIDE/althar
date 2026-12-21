@@ -228,7 +228,7 @@ impl ActionButton {
     }
 
     /// A class of a module that a part made of it gives it, as `className` does.
-    pub(crate) fn class(mut self, module: &'static Module, class: &'static str) -> ActionButton {
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> ActionButton {
         self.classes.push((module, class));
         self
     }
