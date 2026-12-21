@@ -14,7 +14,7 @@ pub fn register(registry: &mut Registry) {
 
 /// What opens an overlay, from the node `key` holds: the kit's Button and IconButton made here, so they take what the
 /// overlay gives what opens it (`aria-expanded`, `aria-haspopup`, its focus); anything else drawn as it is.
-pub(super) fn opener(props: &Props, key: &str) -> OpenWith {
+pub(crate) fn opener(props: &Props, key: &str) -> OpenWith {
     let Some(node) = props.nodes(key).into_iter().next() else {
         return OpenWith(Box::new(|_| (div().into_any_element(), false)));
     };
