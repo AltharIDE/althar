@@ -97,6 +97,7 @@ pub use instructions::{Instructions, InstructionsShown};
 pub use model_switches::{ModelSwitches, SwitchedModel};
 pub use other_tools::{OtherToolGroup, OtherToolItem, OtherToolTile, OtherTools};
 pub use own_setup::{OwnSetup, OwnSetupPart};
+pub use plans_and_reviews::plans_and_reviews_text;
 pub use plans_and_reviews::{
     PlansAndReviews, PlansAndReviewsChange, PlansAndReviewsValue, RoundsOut,
 };

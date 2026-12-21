@@ -63,6 +63,30 @@ pub fn seal_glyph(facts: &SealFacts, size: f32, cx: &App) -> El {
     }
 }
 
+/// A screenshot the lead posted, in small: a page's head, two lines and a button. The web paints them as layers of
+/// `.shot`'s background, each placed and sized, which the engine doesn't draw: the ground is its last layer, and each
+/// of the others a bar of its colour placed over it.
+fn shot() -> El {
+    let bar = |ink: &str, left: &str, top: &str, width: &str, height: &str| {
+        El::new()
+            .tag("i")
+            .style("position", "absolute")
+            .style("left", left)
+            .style("top", top)
+            .style("width", width)
+            .style("height", height)
+            .style("background", ink)
+    };
+    el(&STYLES, "shot")
+        .tag("span")
+        .style("position", "relative")
+        .style("background", "var(--n-1)")
+        .child(bar("var(--n-4)", "8px", "8px", "38px", "5px"))
+        .child(bar("var(--n-3)", "8px", "18px", "80px", "4px"))
+        .child(bar("var(--n-3)", "8px", "26px", "64px", "4px"))
+        .child(bar("var(--signal-dim)", "8px", "40px", "40px", "14px"))
+}
+
 /* ---- DiffersLine ---- */
 
 /// A project that sets something otherwise, and what it sets.
@@ -750,8 +774,8 @@ impl RenderOnce for PullRequestPreview {
                             .role(Role::Image)
                             .aria_label(t.screenshots))
                         .observed()
-                        .child(el(&STYLES, "shot").tag("span"))
-                        .child(el(&STYLES, "shot").tag("span")),
+                        .child(shot())
+                        .child(shot()),
                 )
             })
             .when_some(sample.issue, |body, issue| {
@@ -801,9 +825,22 @@ impl ParentElement for SettingPreviews {
 
 impl RenderOnce for SettingPreviews {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let mut previews = el(&STYLES, "previews");
+        // `grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr))`, which the engine's grid doesn't
+        // lay out: as many columns of 300px or more as fit, each as wide as the others. Said as a row that wraps,
+        // each preview 300px at least and growing alike, which is the same for the two previews a page shows side by
+        // side (a last row with fewer than the others would grow wider than the grid's columns).
+        let mut previews = el(&STYLES, "previews")
+            .style("display", "flex")
+            .style("flex-wrap", "wrap");
         for child in self.children {
-            previews = previews.element(child);
+            previews = previews.element(
+                div()
+                    .flex_grow(1.)
+                    .flex_shrink(1.)
+                    .flex_basis(gpui_kit::px(300.))
+                    .min_w_0()
+                    .child(child),
+            );
         }
         previews
     }
