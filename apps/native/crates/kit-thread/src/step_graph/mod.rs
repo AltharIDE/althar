@@ -1097,7 +1097,9 @@ impl Marker {
                 true,
             )
         }));
-        el(&STYLES, "").element(
+        // The marker is its stop's own child, as on the web, so it is no wider than it (`max-width: 100%`): what
+        // holds its card here has no box.
+        el(&STYLES, "").style("display", "contents").element(
             HoverCard::new((self.id, "hover"), trigger, said, round.said.clone())
                 .placement(Placement::Below)
                 .align(Align::Start)
