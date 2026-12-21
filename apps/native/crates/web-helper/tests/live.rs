@@ -1156,6 +1156,15 @@ fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
         "the sign-in sent outside",
         |event| matches!(event, PageEvent::Said(FromHelper::Outside { url, .. }) if url == "https://claude.ai/login"),
     );
+    // A download is never kept here: refused, and offered to the person's browser.
+    run(
+        "const a = document.createElement('a'); a.href = '/report.pdf'; a.download = 'report.pdf'; document.body.append(a); a.click()",
+    );
+    wait_for(
+        &events,
+        "the download refused",
+        |event| matches!(event, PageEvent::Said(FromHelper::Download { name, offered: Some(offered), .. }) if name == "report.pdf" && offered.ends_with("/report.pdf")),
+    );
     // A pop-up opens in the same view.
     run(&format!("window.open({})", json!(format!("{url}next"))));
     wait_for(

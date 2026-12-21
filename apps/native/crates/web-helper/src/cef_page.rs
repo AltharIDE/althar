@@ -420,6 +420,39 @@ wrap_jsdialog_handler! {
     }
 }
 
+wrap_download_handler! {
+    struct PageDownloads {
+        shared: Arc<Shared>,
+    }
+
+    impl DownloadHandler {
+        fn can_download(&self, _browser: Option<&mut Browser>, url: Option<&CefString>, _request_method: Option<&CefString>) -> ::std::os::raw::c_int {
+            // Never kept here: refused, and one from a web address offered to the person's browser (`guards.ts`).
+            let url = string(url);
+            let name = url
+                .split(['?', '#'])
+                .next()
+                .and_then(|path| path.rsplit('/').find(|part| !part.is_empty()))
+                .unwrap_or("download")
+                .to_owned();
+            let offered = if self.shared.purpose == Purpose::Beside { althar_web::guards::download_offered(&url) } else { None };
+            say(&FromHelper::Download { page: self.shared.page, name, offered });
+            0
+        }
+
+        fn on_before_download(
+            &self,
+            _browser: Option<&mut Browser>,
+            _download_item: Option<&mut DownloadItem>,
+            _suggested_name: Option<&CefString>,
+            _callback: Option<&mut BeforeDownloadCallback>,
+        ) -> ::std::os::raw::c_int {
+            // Not handled: the download is cancelled.
+            0
+        }
+    }
+}
+
 wrap_client! {
     struct PageClient {
         shared: Arc<Shared>,
@@ -440,6 +473,10 @@ wrap_client! {
 
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(PageLife::new(self.shared.clone()))
+        }
+
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(PageDownloads::new(self.shared.clone()))
         }
 
         fn jsdialog_handler(&self) -> Option<JsdialogHandler> {

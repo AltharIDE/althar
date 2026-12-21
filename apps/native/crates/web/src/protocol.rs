@@ -252,6 +252,14 @@ pub enum FromHelper {
         page: PageId,
         url: String,
     },
+    /// A download the page started, refused: never kept here (Electron's `will-download`). One from a web address
+    /// is `offered` to the person's own browser, which keeps it where they keep downloads.
+    Download {
+        page: PageId,
+        name: String,
+        #[serde(default)]
+        offered: Option<String>,
+    },
     /// A request for `althar-canvas://`, which the window answers with [`ToHelper::Respond`].
     Request {
         page: PageId,

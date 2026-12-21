@@ -424,6 +424,18 @@ impl Beside {
                             locked(&keep).failed = Some(format!("{url} didn’t load: {words}"));
                             locked(logs).add(LogKind::Network, "error", &format!("{url}: {words}"));
                         }
+                        PageEvent::Said(FromHelper::Download { name, offered, .. }) => {
+                            let to = if offered.is_some() {
+                                ", offered to the person's browser"
+                            } else {
+                                ""
+                            };
+                            locked(logs).add(
+                                LogKind::Network,
+                                "warning",
+                                &format!("a download of {name} was refused{to}"),
+                            );
+                        }
                         PageEvent::Said(FromHelper::Refused { url, why, .. }) => {
                             locked(logs).add(
                                 LogKind::Network,
