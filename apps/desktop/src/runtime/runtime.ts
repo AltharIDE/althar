@@ -358,6 +358,8 @@ const program = Effect.gen(function* () {
               ...signIns,
               secrets,
               fetch: appFetch,
+              // Phones' approval keys (ADR-119): a development build's only where this app is one too, and Google's revocation list read as the rest of the network is.
+              approvals: { development: process.env.ALTHAR_DEVELOPMENT === '1', fetch: appFetch },
               // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
               modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
               // Althar Cloud, where this computer signs in to the person's account: althar.ai, or another a developer names.

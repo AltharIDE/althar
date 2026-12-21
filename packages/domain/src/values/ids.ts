@@ -15,6 +15,7 @@ const kind = <const B extends string>(prefix: string, brand: Parameters<typeof S
 export const Ids = {
   workspace: kind('home', 'WorkspaceId'),
   device: kind('dev', 'DeviceId'),
+  approver: kind('apr', 'ApproverId'),
   actor: kind('act', 'ActorId'),
   project: kind('proj', 'ProjectId'),
   policy: kind('pol', 'PolicyId'),

@@ -23,8 +23,16 @@ mod unix {
     pub fn stopping() -> std::io::Result<async_channel::Receiver<()>> {
         let mut fds = [0; 2];
         // SAFETY: `fds` has room for both ends.
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } < 0 {
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } < 0 {
             return Err(std::io::Error::last_os_error());
+        }
+        // Neither end goes to a child: set on each, as macOS has no `pipe2`. A child another thread spawns between the
+        // two calls would hold a pipe it never reads or writes, and nothing worse.
+        for fd in fds {
+            // SAFETY: `fd` is an end the call above opened.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
         }
         let [read, write] = fds;
         WRITE.store(write, Ordering::Relaxed);

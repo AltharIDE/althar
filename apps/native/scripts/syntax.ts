@@ -19,7 +19,6 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { plugin } from 'bun'
 
 /** A line of what it did, on standard output. */
 const say = (line: string) => process.stdout.write(`${line}\n`)
@@ -54,7 +53,7 @@ if (languages.length !== table.split('\n').filter((line) => line.trim() !== '').
 
 const corePath = Bun.resolveSync('shiki/core', lib)
 let made: { getTheme: (name: string) => ResolvedTheme } | undefined
-plugin({
+Bun.plugin({
   name: 'the kit’s highlighter',
   setup(build) {
     build.module('shiki/core', async () => {

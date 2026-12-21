@@ -6,7 +6,7 @@ use std::time::Duration;
 use althar_tokens::{CubicBezier, Easing, LinearPoint, Value as Token};
 use gpui_kit::{CursorStyle, GridTrack, Hsla, OverflowWrap, SharedString, TrackSize};
 
-use crate::text::inline::{VerticalAlign, WhiteSpace, WordBreak};
+use crate::text::inline::{TextWrap, VerticalAlign, WhiteSpace, WordBreak};
 
 use super::{
     Css, Len, Reading, Term, colour_of, expand,
@@ -309,6 +309,9 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
         (Len::Px(zero), other) | (other, Len::Px(zero)) if zero == 0. => Some(other),
         (Len::Percent(to), Len::Percent(by)) => Some(Len::Percent(to + by)),
         (Len::Em(to), Len::Em(by)) => Some(Len::Em(to + by)),
+        (Len::Px(px), Len::Percent(share)) | (Len::Percent(share), Len::Px(px)) => {
+            Some(Len::Calc { px, share })
+        }
         _ => None,
     };
     for term in terms {
@@ -440,6 +443,27 @@ impl Css {
                 };
                 // `nowrap`, for GPUI's own text, is read with the rest.
                 return None;
+            }
+            "text-wrap" | "text-wrap-style" => {
+                let mut style = TextWrap::Auto;
+                for term in terms {
+                    let Term::Ident(word) = term else {
+                        return Some(false);
+                    };
+                    style = match word.as_str() {
+                        "auto" | "stable" => TextWrap::Auto,
+                        "balance" => TextWrap::Balance,
+                        "pretty" => TextWrap::Pretty,
+                        "wrap" | "nowrap" if name == "text-wrap" => style,
+                        _ => return Some(false),
+                    };
+                }
+                self.text_wrap = Some(style);
+                // The shorthand's `nowrap`, for GPUI's own text, is read with the rest.
+                return match name {
+                    "text-wrap" => None,
+                    _ => Some(true),
+                };
             }
             "word-break" => {
                 self.word_break = Some(match terms {
