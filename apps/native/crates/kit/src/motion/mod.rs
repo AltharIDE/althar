@@ -212,15 +212,18 @@ impl Pop {
     }
 
     /// As [`Pop::sample`], for an overlay placed against what opens it (Radix's Popper: a popover, a menu, a tooltip,
-    /// a select): opened after it was first drawn, it is drawn unseen for a frame while it is placed, and its entry
-    /// starts at the frame after, as the web's does once floating-ui has measured it.
+    /// a select): opened by a timer (`timed`) after it was first drawn, it is drawn unseen for a frame while it is
+    /// placed, and its entry starts at the frame after, as the web's does once floating-ui has measured it. Opened in
+    /// answer to something done, it enters from the frame it is drawn in, as the web's does from the frame after the
+    /// event, which is the frame a play's step is drawn in.
     pub fn sample_placed(
         id: impl Into<ElementId>,
         open: bool,
+        timed: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> Pop {
-        Pop::sampled(id.into(), open, true, window, cx)
+        Pop::sampled(id.into(), open, timed, window, cx)
     }
 
     fn sampled(id: ElementId, open: bool, placed: bool, window: &mut Window, cx: &mut App) -> Pop {
@@ -388,6 +391,46 @@ mod tests {
         frame(cx);
         after(tokens::PRESS / 4, cx);
         assert_eq!(scale.get(), 1.);
+    }
+
+    /// A placed overlay, opened after it was first drawn, by a timer or not as `timed` says.
+    struct Placed {
+        open: Rc<Cell<bool>>,
+        timed: bool,
+        pop: Rc<Cell<Option<Pop>>>,
+    }
+
+    impl Render for Placed {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.pop.set(Some(Pop::sample_placed(
+                "menu",
+                self.open.get(),
+                self.timed,
+                window,
+                cx,
+            )));
+            div()
+        }
+    }
+
+    /// Opened by a timer, a placed overlay enters from the frame after; opened in answer to something done, at once.
+    #[test]
+    fn a_placed_overlay_a_timer_opens_enters_a_frame_later() {
+        for timed in [false, true] {
+            let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+            let (open, pop) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(None)));
+            let (_, cx) = app.add_window_view(|_, _| Placed {
+                open: open.clone(),
+                timed,
+                pop: pop.clone(),
+            });
+            frame(cx);
+            open.set(true);
+            frame(cx);
+            after(super::PLACING / 2, cx);
+            let opacity = pop.get().expect("drawn").opacity;
+            assert_eq!(opacity == 0., timed, "timed {timed}: {opacity}");
+        }
     }
 
     /// An overlay, open as `open` says, as it was last drawn.

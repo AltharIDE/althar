@@ -15,7 +15,7 @@ use anyhow::Result;
 use gpui_kit::{AppContext as _, Bounds, Hsla, Pixels, PlatformInput, Size, TestAppContext};
 use serde_json::{Value, json};
 
-use althar_kit::observe::Looped;
+use althar_kit::observe::{self, Looped};
 
 use crate::{
     capture::open_in_tree,
@@ -67,7 +67,7 @@ struct Recorder {
     /// Whether the last frame drawn asked for another.
     asked: usize,
     /// Each node's nearest recorded ancestor, as last drawn.
-    parents: HashMap<u64, u64>,
+    parents: HashMap<Key, Key>,
 }
 
 impl Recorder {
@@ -96,18 +96,20 @@ impl Recorder {
             }
         }
         let read: HashMap<Key, Row> = drawn.into_iter().collect();
-        // A node's ancestors are the nodes whose paths its own path starts with.
-        let ids: HashMap<_, u64> = published
-            .nodes
-            .iter()
-            .map(|node| (&node.path[..], node.id))
-            .collect();
+        // What each thing was drawn in: the nearest node or named part around it.
+        let part_keys = part_keys(published);
+        let key_of = |above: observe::Above| match above {
+            observe::Above::Node(at) => published.nodes.get(at).map(|node| Key::Node(node.id)),
+            observe::Above::Part(at) => part_keys.get(at).cloned(),
+        };
         for node in &published.nodes {
-            if let Some(&parent) = (1..node.path.len())
-                .rev()
-                .find_map(|end| ids.get(&node.path[..end]))
-            {
-                self.parents.insert(node.id, parent);
+            if let Some(parent) = node.above.and_then(key_of) {
+                self.parents.insert(Key::Node(node.id), parent);
+            }
+        }
+        for (part, key) in published.parts.iter().zip(&part_keys) {
+            if let Some(parent) = part.above.and_then(key_of) {
+                self.parents.insert(key.clone(), parent);
             }
         }
         self.samples.push((at, read));
@@ -149,6 +151,23 @@ impl Recorder {
     }
 }
 
+/// Each named part's key: its name, numbered among those of the same name drawn before it (`indicator#2`).
+fn part_keys(published: &Published) -> Vec<Key> {
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    published
+        .parts
+        .iter()
+        .map(|part| {
+            let count = named.entry(part.name).or_default();
+            *count += 1;
+            Key::Part(match *count {
+                1 => part.name.to_owned(),
+                nth => format!("{}#{nth}", part.name),
+            })
+        })
+        .collect()
+}
+
 /// What a frame drew of what can move: each node and named part drawn, with its box and opacity, in the window or
 /// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
@@ -166,21 +185,14 @@ fn read(published: &Published) -> Vec<(Key, Row)> {
             },
         ));
     }
-    let mut named: HashMap<&str, usize> = HashMap::new();
-    for part in &published.parts {
-        let count = named.entry(part.name).or_default();
-        *count += 1;
-        let name = match *count {
-            1 => part.name.to_owned(),
-            nth => format!("{}#{nth}", part.name),
-        };
+    for (part, key) in published.parts.iter().zip(part_keys(published)) {
         read.push((
-            Key::Part(name),
+            key,
             Row {
                 bounds: part.bounds,
                 opacity: part.opacity,
                 looped: part.looped,
-                colours: None,
+                colours: part.colours,
                 alias: None,
                 laid: part.laid,
             },
@@ -346,6 +358,24 @@ fn file(
             .iter()
             .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
     };
+    // The web numbers parts of one name among those that move (`handle::after`, `handle::after#2`), in the order
+    // they were first drawn: a part that stays still takes no number.
+    let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut counted: HashMap<String, usize> = HashMap::new();
+    for key in &recorder.seen {
+        if let Key::Part(name) = key
+            && moves_itself(recorder, key)
+        {
+            let base = name.split('#').next().unwrap_or(name).to_owned();
+            let count = counted.entry(base.clone()).or_default();
+            *count += 1;
+            let numbered = match *count {
+                1 => base,
+                nth => format!("{base}#{nth}"),
+            };
+            renamed.insert(name.clone(), numbered);
+        }
+    }
     let mut items = Vec::new();
     let mut moving = Vec::new();
     for key in &recorder.seen {
@@ -372,6 +402,7 @@ fn file(
                 (None, None) => continue,
             },
             Key::Part(name) => {
+                let name = &renamed[name];
                 let mut item = json!({ "part": name, "what": name });
                 if !stays {
                     item["gone"] = json!(true);
@@ -396,7 +427,7 @@ fn file(
             Some(at) => json!({ "index": at }),
             None => json!({ "part": alias(key) }),
         },
-        Key::Part(name) => json!({ "part": name }),
+        Key::Part(name) => json!({ "part": renamed[name] }),
     };
     let samples: Vec<Value> = recorder
         .samples
@@ -483,16 +514,17 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         .iter()
         .filter_map(|(_, read)| {
             let row = read.get(key)?;
-            let parent = match key {
-                Key::Node(id) => recorder
-                    .parents
-                    .get(id)
-                    .and_then(|parent| read.get(&Key::Node(*parent))),
-                Key::Part(_) => None,
-            };
+            let parent = recorder
+                .parents
+                .get(key)
+                .and_then(|parent| read.get(parent));
             Some((row, parent))
         })
         .collect();
+    // What loops for ever moves of itself, whatever holds it.
+    if pairs.iter().any(|(row, _)| row.looped.is_some()) {
+        return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
+    }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
     let own: Vec<f32> = pairs
         .iter()
@@ -515,6 +547,15 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         .any(|two| colours(two[0].0) != colours(two[1].0))
     {
         return true;
+    }
+    // A box that jumps where the layout changes (a press opens what's under it) and stays: no transition or animation
+    // of its own moves it, as one would through boxes between where it was and where it goes.
+    let boxes: Vec<_> = pairs.iter().map(|(row, _)| row.bounds).collect();
+    let between = boxes
+        .windows(3)
+        .any(|three| three[1] != three[0] && three[1] != three[2]);
+    if !between {
+        return false;
     }
     // Where its parent's transform puts it: its box where both settle, scaled and moved as its parent's was.
     let Some(&(rest, Some(parent_rest))) = pairs.last() else {
@@ -614,6 +655,41 @@ mod tests {
     use crate::{
         capture::open_in_tree, case, data::Data, frame::frame_width, plays, stories, tree::Frame,
     };
+
+    /// A box the layout moves at once (a press opens what's above it) isn't moving of itself, as no transition of its
+    /// own moves it; one that passes through boxes between is.
+    #[test]
+    fn a_box_that_jumps_moves_not_of_itself() {
+        use std::collections::HashMap;
+
+        use gpui_kit::point;
+
+        use super::{Key, Recorder, Row, moves_itself};
+
+        let row = |height: f32| Row {
+            bounds: Bounds::new(point(px(0.), px(0.)), size(px(100.), px(height))),
+            opacity: 1.,
+            looped: None,
+            colours: None,
+            alias: None,
+            laid: Bounds::default(),
+        };
+        let key = Key::Node(1);
+        let recorded = |heights: &[f32]| Recorder {
+            now: std::time::Duration::ZERO,
+            samples: heights
+                .iter()
+                .enumerate()
+                .map(|(at, height)| (at as u64 * 16, HashMap::from([(key.clone(), row(*height))])))
+                .collect(),
+            seen: vec![key.clone()],
+            interactions: Vec::new(),
+            asked: 0,
+            parents: HashMap::new(),
+        };
+        assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
+        assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
+    }
 
     /// A story whose play runs past the last of the first samples (1 s) and leaves it still has its nodes in
     /// `motion.json`: the samples after the play read the tree as the play left it, not one that has published

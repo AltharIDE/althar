@@ -15,8 +15,8 @@ use althar_tokens as tokens;
 use gpui_kit::{
     AnyElement, App, Bounds, DispatchPhase, ElementId, FocusHandle, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement, Pixels,
-    Point, Refineable, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Task, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Point, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    Task, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -26,7 +26,8 @@ use crate::primitives::tabbing::Tabbing as _;
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{FOCUS_OFFSET, Pointer, eased_over, focus_handle, focus_ring, shadows},
+    control::{Pointer, focus_handle, shadows},
+    css::{El, Module, el},
     forced::{self, Kind},
     foundations::{Icon, IconName},
     motion::Pop,
@@ -42,6 +43,8 @@ use crate::{
     text::Typed,
     theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/Select/Select.module.css");
 
 /// How long letters typed are added up.
 const TYPEAHEAD: Duration = Duration::from_secs(1);
@@ -450,7 +453,8 @@ impl RenderOnce for Select {
                     })
             });
 
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        let timed = kept.read(cx).timed;
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
         let content = pop.shown.then(|| {
             let anchored = anchor.get();
             let available = placed.get().map(|placed| placed.available);
@@ -544,7 +548,14 @@ impl RenderOnce for Select {
             Anchored::new(
                 anchor,
                 Placing::new(Placement::Below, Align::Start).offset(4.),
-                content.observe(),
+                {
+                    // `.content`, as the web's motion capture names it once it has gone.
+                    crate::observe::say(crate::observe::Said {
+                        part: Some("content"),
+                        ..Default::default()
+                    });
+                    content.observe()
+                },
             )
             .scale(pop.scale)
             .placed(placed)
@@ -814,32 +825,12 @@ struct SearchTrigger {
 
 impl RenderOnce for SearchTrigger {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
         let open = self.opening.expanded == Some(true);
         let focus = self.opening.focus.clone();
         let forced = forced::take(Kind::new("button"));
         let pointer = Pointer::read(&self.id, &focus, forced, window, cx);
-        let (background, edge_ink, ink) =
-            look(&self.props, pointer.hovered, pointer.held, open, cx);
-        let background = eased_over(
-            (self.id.clone(), "background"),
-            colour(background),
-            tokens::FAST,
-            tokens::EASE,
-            window,
-            cx,
-        );
-        let edge_ink = eased_over(
-            (self.id.clone(), "edge"),
-            colour(edge_ink),
-            tokens::FAST,
-            tokens::EASE,
-            window,
-            cx,
-        );
         let disabled = self.props.disabled;
-        let quiet = self.props.variant == SelectVariant::Quiet;
-        let mut button = div()
+        let host = div()
             .id(self.id.clone())
             .role(Role::Button)
             .when_some(self.name, |button, name| button.aria_label(name))
@@ -849,65 +840,61 @@ impl RenderOnce for SearchTrigger {
             .aria_expanded(open)
             .when(!disabled, |button| {
                 button.track_focus(&focus).cursor_pointer()
-            })
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap(px(6.))
-            .min_w(px(0.))
-            .h(px(24.))
-            .pl(px(7.))
-            .pr(px(6.))
-            .rounded(px(tokens::R))
-            .text_size(px(12.5))
-            .whitespace_nowrap()
-            .text_color(colour(ink))
-            .bg(background)
-            .shadow(vec![crate::control::edge(1., edge_ink)])
-            .when(quiet, |button| button.ml(px(-7.)))
-            .when(!quiet, |button| {
-                button.font_weight(gpui_kit::FontWeight::MEDIUM)
-            })
-            .when_some(self.props.width, |button, width| button.w(px(width)))
-            .children(self.shown.map(|(shown, placeholder)| {
-                div()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .when(placeholder, |shown| shown.text_color(colour(theme.t_3)))
-                    .child(shown)
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .text_color(colour(theme.t_3))
-                    .child(Icon::new(IconName::ChevronD).size(9.)),
-            )
-            .when(pointer.focus_visible, |button| {
-                button.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
             });
-        button.style().refine(&self.style);
-        Pointer::track(&self.id, button, window, cx)
-            .aria(Aria {
-                disabled,
-                has_popup: self.opening.popup,
-                ..Aria::default()
+        let host = Pointer::track(&self.id, host, window, cx);
+        let (shown, placeholder) = match self.shown {
+            Some((shown, placeholder)) => (Some(shown), placeholder),
+            None => (None, true),
+        };
+        let has_popup = self.opening.popup;
+        trigger_el(&self.props, open)
+            .id(self.id.clone())
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(host)
+            .finish(move |button| {
+                button
+                    .aria(Aria {
+                        disabled,
+                        has_popup,
+                        ..Aria::default()
+                    })
+                    .observe()
+                    .into_any_element()
             })
-            .observe()
+            .refine(&self.style)
+            .child(
+                El::new()
+                    .tag("span")
+                    .when(placeholder, |span| span.class(&STYLES, "placeholder"))
+                    .when_some(shown, |span, shown| span.text(shown)),
+            )
+            .child(chev())
     }
 }
 
-/// A field's background, edge and words, as the pointer and its list have it.
-fn look(
-    props: &SelectProps,
-    hovered: bool,
-    held: bool,
-    open: bool,
-    cx: &App,
-) -> (tokens::Rgba, tokens::Rgba, tokens::Rgba) {
-    field_look(props.variant, props.disabled, hovered, held, open, cx)
+/// `.trigger` with its variant: what both fields are, before what they hold.
+fn trigger_el(props: &SelectProps, open: bool) -> El {
+    el(&STYLES, "trigger")
+        .tag("button")
+        .class(
+            &STYLES,
+            match props.variant {
+                SelectVariant::Quiet => "quiet",
+                SelectVariant::Filled => "filled",
+            },
+        )
+        .attr("data-state", if open { "open" } else { "closed" })
+        .when_some(props.width, |el, width| {
+            el.style("width", format!("{width}px"))
+        })
+}
+
+/// `.chev`: the chevron after the value.
+fn chev() -> El {
+    el(&STYLES, "chev")
+        .tag("span")
+        .element(Icon::new(IconName::ChevronD).size(9.))
 }
 
 /// What Select's `.trigger` and its `.quiet` or `.filled` look are, for a field of that `variant` (BranchSelect's
@@ -951,30 +938,11 @@ fn field(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = cx.theme().tokens;
     let (name, description) = control_name(props.label.clone());
     let field_id: ElementId = (id.clone(), "trigger").into();
     let forced = forced::take(Kind::new("button").role("combobox"));
     let pointer = Pointer::read(&field_id, focus, forced, window, cx);
     let disabled = props.disabled;
-    let quiet = props.variant == SelectVariant::Quiet;
-    let (background, edge_ink, ink) = look(props, pointer.hovered, pointer.held, open, cx);
-    let background = eased_over(
-        (field_id.clone(), "background"),
-        colour(background),
-        tokens::FAST,
-        tokens::EASE,
-        window,
-        cx,
-    );
-    let edge_ink = eased_over(
-        (field_id.clone(), "edge"),
-        colour(edge_ink),
-        tokens::FAST,
-        tokens::EASE,
-        window,
-        cx,
-    );
     let chosen = props
         .value
         .as_ref()
@@ -982,7 +950,7 @@ fn field(
     let shown: Option<SharedString> = chosen
         .map(|option| option.label.clone())
         .or(props.placeholder.clone());
-    let mut field = div()
+    let host = div()
         .id(field_id.clone())
         // Open, its list is modal: the field is hidden from assistive technology, as the rest of the page is.
         .when(!open, |field| {
@@ -997,46 +965,32 @@ fn field(
                     field.aria_value(value)
                 })
         })
-        .when(!disabled, |field| field.track_focus(focus).cursor_pointer())
-        .relative()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(px(6.))
-        .min_w(px(0.))
-        .h(px(24.))
-        .pl(px(7.))
-        .pr(px(6.))
-        .rounded(px(tokens::R))
-        .text_size(px(12.5))
-        .whitespace_nowrap()
-        .text_color(colour(ink))
-        .bg(background)
-        .shadow(vec![crate::control::edge(1., edge_ink)])
-        .when(quiet, |field| field.ml(px(-7.)))
-        .when(!quiet, |field| {
-            field.font_weight(gpui_kit::FontWeight::MEDIUM)
+        .when(!disabled, |field| field.track_focus(focus).cursor_pointer());
+    let host = Pointer::track(&field_id, host, window, cx);
+    trigger_el(props, open)
+        .id(field_id.clone())
+        .pointer(pointer)
+        .disabled(disabled)
+        // Radix's `data-disabled`, which the module's `:not([data-disabled])` reads.
+        .when(disabled, |el| el.attr("data-disabled", ""))
+        .on(host)
+        .finish(move |field| {
+            field
+                .aria(Aria {
+                    disabled,
+                    has_popup: (!open).then_some(crate::aria::HasPopup::Listbox),
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
         })
-        .when_some(props.width, |field, width| field.w(px(width)))
-        .child(div().overflow_hidden().text_ellipsis().children(shown))
+        .refine(style)
         .child(
-            div()
-                .flex()
-                .flex_none()
-                .text_color(colour(theme.t_3))
-                .child(Icon::new(IconName::ChevronD).size(9.)),
+            El::new()
+                .tag("span")
+                .when_some(shown, |span, shown| span.text(shown)),
         )
-        .when(pointer.focus_visible, |field| {
-            field.child(focus_ring(tokens::R, FOCUS_OFFSET, cx))
-        });
-    field.style().refine(style);
-    Pointer::track(&field_id, field, window, cx)
-        .aria(Aria {
-            disabled,
-            has_popup: (!open).then_some(crate::aria::HasPopup::Listbox),
-            ..Aria::default()
-        })
-        .observe()
+        .child(chev())
         .into_any_element()
 }
 
