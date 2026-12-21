@@ -76,7 +76,8 @@ pub fn pill(props: &Props, window: &mut Window, cx: &mut App) -> El {
     }
     if let Some(on) = props.handler("onClearOlder") {
         pill = pill.on_clear_older(move |ids, _, _| {
-            on.call(ids.iter().map(ToString::to_string).collect::<Vec<_>>())
+            // One argument, the ids: a list alone would be read as an argument each.
+            on.call((ids.iter().map(ToString::to_string).collect::<Vec<_>>(),))
         });
     }
     if let Some(keys) = props.str("newKbd") {

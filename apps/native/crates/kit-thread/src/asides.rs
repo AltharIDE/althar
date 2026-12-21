@@ -424,12 +424,19 @@ impl IntoEl for AsidePill {
         let own = kept.read(cx).own;
         let shown = self.searching.unwrap_or(own);
         let controlled = self.searching.is_some();
+        // The search's field, which the search keeps by the same key: closed, what was typed is gone, as the web's
+        // list is unmounted with its field.
+        let search_id: ElementId = (id.clone(), "search").into();
+        let field = window.use_keyed_state((search_id, "field"), cx, |window, cx| {
+            InputState::new(window, cx).placeholder(t.search)
+        });
         let set_shown: OnShown = {
             let (kept, on_search, on_change) = (
                 kept.downgrade(),
                 self.on_search.clone(),
                 self.on_searching_change.clone(),
             );
+            let field = field.downgrade();
             Rc::new(move |next, window, cx| {
                 if let Some(kept) = kept.upgrade() {
                     kept.update(cx, |kept, _| {
@@ -437,6 +444,9 @@ impl IntoEl for AsidePill {
                             kept.own = next;
                         }
                     });
+                }
+                if !next && let Some(field) = field.upgrade() {
+                    field.update(cx, |input, cx| input.set_value("", window, cx));
                 }
                 if !next && let Some(on) = &on_search {
                     on(SharedString::default(), window, cx);
