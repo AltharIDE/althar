@@ -6,8 +6,13 @@
 use althar_kit::css::Module;
 
 mod rows;
+mod settings;
 
-pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};
+pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
+pub use settings::{
+    CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
+    NotificationSound, NotifyChoices, NotifyPermission, Toggle, UsageData,
+};
 
 /// `Preferences.module.css`.
 pub(crate) static STYLES: Module = Module::new("setup/Preferences/Preferences.module.css");

@@ -8,6 +8,14 @@ use gpui_kit::{AnyElement, IntoElement, SharedString};
 pub enum Said {
     Words(SharedString),
     Element(AnyElement),
+    /// Words with things among them in the same lines, as a link at a sentence's end.
+    Line(Vec<Bit>),
+}
+
+/// One run of a [`Said::Line`]: words, or something that sits in the line as an inline box does.
+pub enum Bit {
+    Words(SharedString),
+    Inline(AnyElement),
 }
 
 impl Said {
@@ -20,7 +28,7 @@ impl Said {
     pub fn words(&self) -> Option<&SharedString> {
         match self {
             Said::Words(words) => Some(words),
-            Said::Element(_) => None,
+            Said::Element(_) | Said::Line(_) => None,
         }
     }
 
@@ -29,6 +37,10 @@ impl Said {
         match self {
             Said::Words(words) => el.text(words),
             Said::Element(element) => el.element(element),
+            Said::Line(bits) => bits.into_iter().fold(el, |el, bit| match bit {
+                Bit::Words(words) => el.text(words),
+                Bit::Inline(element) => el.inline(element),
+            }),
         }
     }
 }

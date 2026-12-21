@@ -149,6 +149,25 @@ impl Recorder {
     }
 }
 
+/// The names of the parts that move, in order, numbered among themselves: each is its name as a frame numbered it
+/// among all the parts drawn (`knob`, `knob#2`), and goes by its name alone where it is the first of that name to
+/// move, `#2` where the second, as the web's capture counts only what moved.
+fn numbered_among_moved(moved: &[&str]) -> Vec<String> {
+    let mut counted: HashMap<&str, usize> = HashMap::new();
+    moved
+        .iter()
+        .map(|name| {
+            let base = name.split('#').next().unwrap_or(name);
+            let count = counted.entry(base).or_default();
+            *count += 1;
+            match *count {
+                1 => base.to_owned(),
+                nth => format!("{base}#{nth}"),
+            }
+        })
+        .collect()
+}
+
 /// What a frame drew of what can move: each node and named part drawn, with its box and opacity, in the window or
 /// out of it, as the web's capture reads every element not `display: none`.
 fn read(published: &Published) -> Vec<(Key, Row)> {
@@ -346,6 +365,27 @@ fn file(
             .iter()
             .find_map(|(_, read)| read.get(key).and_then(|row| row.alias))
     };
+    // The parts that move, named as the web names them: a second of one name is `#2` among those that move, where a
+    // frame numbers it among all it drew (the second switch's knob, alone in moving, is `knob`).
+    let moved_parts: Vec<&str> = recorder
+        .seen
+        .iter()
+        .filter_map(|key| match key {
+            Key::Part(name) if moves_itself(recorder, key) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let renamed: HashMap<&str, String> = moved_parts
+        .iter()
+        .copied()
+        .zip(numbered_among_moved(&moved_parts))
+        .collect();
+    let part = |name: &String| {
+        renamed
+            .get(name.as_str())
+            .cloned()
+            .unwrap_or_else(|| name.clone())
+    };
     let mut items = Vec::new();
     let mut moving = Vec::new();
     for key in &recorder.seen {
@@ -372,6 +412,7 @@ fn file(
                 (None, None) => continue,
             },
             Key::Part(name) => {
+                let name = part(name);
                 let mut item = json!({ "part": name, "what": name });
                 if !stays {
                     item["gone"] = json!(true);
@@ -396,7 +437,7 @@ fn file(
             Some(at) => json!({ "index": at }),
             None => json!({ "part": alias(key) }),
         },
-        Key::Part(name) => json!({ "part": name }),
+        Key::Part(name) => json!({ "part": part(name) }),
     };
     let samples: Vec<Value> = recorder
         .samples
@@ -606,6 +647,17 @@ fn round(value: f32, by: f32) -> f64 {
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;
+
+    /// The second switch's knob, alone in moving, is `knob` as the web names it; two that move are `knob` and
+    /// `knob#2`, whatever a frame numbered them among all it drew.
+    #[test]
+    fn parts_are_numbered_among_those_that_move() {
+        assert_eq!(super::numbered_among_moved(&["knob#2"]), ["knob"]);
+        assert_eq!(
+            super::numbered_among_moved(&["knob", "indicator", "knob#3"]),
+            ["knob", "indicator", "knob#2"]
+        );
+    }
 
     use althar_kit::{Appearance, observe};
     use gpui_kit::{AppContext as _, Bounds, TestAppContext, TestDispatcher, px, size};
