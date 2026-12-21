@@ -14,8 +14,11 @@ pub fn register(registry: &mut Registry) {
     );
 }
 
-fn room_switch(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let value = props.get("value").unwrap_or(Room::Both);
+/// As the stories' meta renders it: the room held in its own state, from the story's `value`, which a press changes.
+fn room_switch(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
+    let first = props.get("value").unwrap_or(Room::Both);
+    let room = window.use_keyed_state((props.id(), "room"), cx, |_, _| first);
+    let value = *room.read(cx);
     let of = RoomOptionsOf {
         news: props.bool("news"),
         needs_you: props.bool("needsYou"),
@@ -23,7 +26,13 @@ fn room_switch(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         artifacts: props.get("artifacts"),
         no_shortcuts: false,
     };
-    let mut switch = RoomSwitch::new(props.id(), value).of(value, of);
+    let mut switch =
+        RoomSwitch::new(props.id(), value)
+            .of(value, of)
+            .on_change(move |next, window, cx| {
+                room.update(cx, |room, _| *room = next);
+                window.refresh();
+            });
     // `text: { key: () => '' }`: a handler of the story's, which gives no shortcut.
     if props
         .at("text")
