@@ -553,11 +553,14 @@ impl RenderOnce for Menu {
                     )
                 });
             content_div.style().refine(&self.style);
-            Anchored::new(
-                anchor,
-                Placing::new(props.placement, props.align),
-                Provide::new(menu.clone(), content_div.observe()),
-            )
+            Anchored::new(anchor, Placing::new(props.placement, props.align), {
+                // `.menu`, as the web's motion capture names it once it has gone.
+                crate::observe::say(crate::observe::Said {
+                    part: Some("menu"),
+                    ..Default::default()
+                });
+                Provide::new(menu.clone(), content_div.observe())
+            })
             .scale(pop.scale)
             .placed(placed)
             .layer(layer)
