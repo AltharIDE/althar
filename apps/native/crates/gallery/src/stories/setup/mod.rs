@@ -3,14 +3,34 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+use althar_kit_setup::Said;
+
+use crate::tree::{Props, Registry};
+
+mod setting_parts;
+mod settings_nav;
+
 pub mod repository_files;
 pub mod repository_map;
 pub mod upstream_offer;
 
-use crate::tree::Registry;
-
 pub fn register(registry: &mut Registry) {
+    settings_nav::register(registry);
+    setting_parts::register(registry);
     upstream_offer::register(registry);
     repository_files::register(registry);
     repository_map::register(registry);
+}
+
+/// A `ReactNode` prop as a part takes one that is most often words: its words where it is only words (a string, a
+/// number, or several joined), else what it draws; `None` where it draws nothing.
+pub(super) fn said(props: &Props, key: &str) -> Option<Said> {
+    let nodes = props.nodes(key);
+    if nodes.is_empty() {
+        return None;
+    }
+    if nodes.iter().all(|node| node.text().is_some()) {
+        return Some(Said::Words(props.text(key)));
+    }
+    props.node(key).map(Said::Element)
 }
