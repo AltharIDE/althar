@@ -949,12 +949,13 @@ fn flow(mut inline: Inline, nodes: Vec<Node>, size: f32) -> Inline {
         let Some(element) = node.element().filter(|element| element.is_html()) else {
             // A kit component is a box in the line. Its root's `vertical-align` is the component's own on the
             // web, which a native component can't say to the line it stands in: the one that sets it is said here.
-            let middle = (node.element()).is_some_and(|element| &*element.name == "ProjectMark");
-            inline = inline.atom_with(Atom::new(node).vertical_align(if middle {
-                VerticalAlign::Middle
-            } else {
-                VerticalAlign::Baseline
-            }));
+            let align = match node.element().map(|element| &*element.name) {
+                Some("ProjectMark") => VerticalAlign::Middle,
+                // `.cite`: `vertical-align: 4px`.
+                Some("Cite") => VerticalAlign::Raised(px(4.)),
+                _ => VerticalAlign::Baseline,
+            };
+            inline = inline.atom_with(Atom::new(node).vertical_align(align));
             continue;
         };
         if &*element.name == "br" {
