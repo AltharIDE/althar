@@ -148,6 +148,8 @@ pub struct IconButton {
     slot: Slotted,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
+    /// What is drawn for its icon, where its consumer's CSS moves the glyph itself (`.close svg`).
+    glyph: Option<AnyElement>,
 }
 
 impl IconButton {
@@ -172,7 +174,20 @@ impl IconButton {
             tooltip: None,
             slot: Slotted::default(),
             style: StyleRefinement::default(),
+            glyph: None,
         }
+    }
+
+    /// Its icon as its consumer draws it: the same glyph, where a rule of the consumer's turns or scales the
+    /// `<svg>` itself, which the button's own module can't say. Busy, the spinner still takes its place.
+    pub fn glyph(mut self, glyph: impl IntoElement) -> IconButton {
+        self.glyph = Some(glyph.into_any_element());
+        self
+    }
+
+    /// What the gallery forces on it: a consumer's rule may hang on it (`.tab:has(.close:focus-visible)`).
+    pub fn forced(&self) -> Forced {
+        self.forced
     }
 
     /// From everything a story's JSON gives it.
@@ -361,6 +376,8 @@ impl RenderOnce for IconButton {
                     _ => SpinnerTone::Live,
                 })
                 .into_any_element()
+        } else if let Some(glyph) = self.glyph.take() {
+            glyph
         } else {
             Icon::new(props.icon)
                 .size(if small { 11. } else { 14. })
