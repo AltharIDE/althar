@@ -8,7 +8,7 @@ use std::{cell::Cell, time::Duration};
 use althar_kit::observe;
 use anyhow::{Result, bail};
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, DispatchPhase,
+    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, DispatchPhase, ElementId,
     HeadlessAppContext, IntoElement, Keystroke, MouseMoveEvent, PaintedText, Pixels, PlatformInput,
     Styled, TestAppContext, Window, canvas,
 };
@@ -37,7 +37,8 @@ pub enum Op {
     Park,
     /// A part the next press is aimed at, and where the tree's window drew it: the pixels' window must agree.
     Aim {
-        node: u64,
+        /// Its path of element ids, by which the other app's window finds it.
+        path: Vec<ElementId>,
         bounds: Bounds<Pixels>,
     },
 }
@@ -58,6 +59,8 @@ pub struct Published {
     pub tree: Option<String>,
     pub nodes: Vec<observe::Node>,
     pub lines: Vec<PaintedText>,
+    /// The parts named for the motion capture (`observe::ObservePart`).
+    pub parts: Vec<observe::Part>,
 }
 
 /// A window in one of the capture's apps, as the driver acts on it.
@@ -114,6 +117,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     tree: window.debug_a11y_tree_json(),
                     nodes: observe::nodes(window),
                     lines: observe::painted_text(window),
+                    parts: observe::parts(window),
                 };
                 window.keep_painted_text(false);
             }
@@ -248,14 +252,14 @@ impl<H: Host> Recording<H> {
 pub fn replay(tape: &[Op], host: &mut impl Host) -> Result<Option<String>> {
     let mut diverged = None;
     for op in tape {
-        if let Op::Aim { node, bounds } = op
+        if let Op::Aim { path, bounds } = op
             && diverged.is_none()
         {
             let drawn = host
                 .published()
                 .nodes
                 .iter()
-                .find(|drawn| drawn.id == *node)
+                .find(|drawn| same_part(&drawn.path, path))
                 .map(|drawn| drawn.bounds);
             diverged = match drawn {
                 None => Some(format!(
@@ -272,34 +276,24 @@ pub fn replay(tape: &[Op], host: &mut impl Host) -> Result<Option<String>> {
     Ok(diverged)
 }
 
+/// Whether two paths name the same part in the two apps' windows: the same but for their views, which each app
+/// numbers as it makes them.
+fn same_part(one: &[ElementId], two: &[ElementId]) -> bool {
+    let named = |path: &[ElementId]| {
+        path.iter()
+            .filter(|id| !matches!(id, ElementId::View(_)))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    !two.is_empty() && named(one) == named(two)
+}
+
 fn near(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
     let close = |x: Pixels, y: Pixels| (f32::from(x) - f32::from(y)).abs() < 0.5;
     close(a.left(), b.left())
         && close(a.top(), b.top())
         && close(a.right(), b.right())
         && close(a.bottom(), b.bottom())
-}
-
-/// A host for the driver's own tests: a window that publishes what it is given, and keeps what was done to it.
-#[cfg(test)]
-pub struct Fake {
-    pub published: Published,
-    pub done: Vec<Op>,
-}
-
-#[cfg(test)]
-impl Host for Fake {
-    fn apply(&mut self, op: &Op) -> Result<Done> {
-        self.done.push(op.clone());
-        Ok(Done {
-            propagated: true,
-            asked: 0,
-        })
-    }
-
-    fn published(&self) -> &Published {
-        &self.published
-    }
 }
 
 /// Fails where the tree's window has no accessibility tree to read: the screen reader didn't connect.

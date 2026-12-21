@@ -64,7 +64,8 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    of text it paints (`Window::keep_painted_text`, `take_painted_text`): its text, its line box from its first
    printed glyph (a space before it, after another element on its line, isn't its, as a browser measures a range of
    words), baseline, ascent and descent, colour, clip, opacity and paint scale. The gallery's capture reads every line
-   a frame drew this way, whichever element drew it.
+   a frame drew this way, whichever element drew it. And an element's paint can be read for the opacity it was
+   painted at, its own times its ancestors' (`Window::painted_opacity`), as the gallery samples how a part fades.
 
 ### What the patches don't do yet
 

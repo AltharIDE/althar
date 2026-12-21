@@ -74,6 +74,9 @@ impl Rect {
 
 #[derive(Serialize)]
 pub struct Node {
+    /// Its node's id in the window's AccessKit tree, by which the motion capture finds it in each frame.
+    #[serde(skip)]
+    pub id: u64,
     pub role: &'static str,
     pub name: String,
     pub description: String,
@@ -246,6 +249,7 @@ fn node_of(
                 .map(|number| number.to_string())
         });
     Node {
+        id: recorded.id,
         role: aria_role,
         name,
         description: collapse(aria["description"].as_str().unwrap_or_default()),

@@ -49,7 +49,6 @@ pub struct Node {
     pub shortcut: Option<String>,
     pub orientation: Option<String>,
     pub numbers: [Option<f64>; 3],
-    pub focusable: bool,
     pub bounds: Bounds<Pixels>,
     pub layer: usize,
     /// The lines painted inside it, as indices into [`Page::lines`].
@@ -163,11 +162,6 @@ impl Page {
 
     pub fn node(&self, id: u64) -> Option<&Node> {
         self.by_id.get(&id).map(|&at| &self.nodes[at])
-    }
-
-    /// Where a node is in the document's order.
-    pub fn order(&self, id: u64) -> Option<usize> {
-        self.by_id.get(&id).copied()
     }
 
     /// Whether `inner` is `outer` or inside it, in the same layer: a part of an overlay opened from inside another
@@ -328,7 +322,6 @@ fn node_of(aria: &Value, record: &observe::Node, parent: Option<u64>) -> Node {
             aria["min_numeric_value"].as_f64(),
             aria["max_numeric_value"].as_f64(),
         ],
-        focusable: node.supports_action(accesskit::Action::Focus),
         bounds: record.bounds,
         layer: record.layer,
         lines: record.lines.clone(),

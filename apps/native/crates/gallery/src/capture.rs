@@ -24,6 +24,7 @@ use crate::{
     case::{self, Case, Rect, Size},
     data::{Data, Story},
     frame::{StoryView, frame_width},
+    motion,
     plays::{self, Played},
     stories,
     tree::{Drawing, Frame},
@@ -79,8 +80,16 @@ pub fn run(options: Options) -> Result<()> {
             continue;
         }
         for &theme in &options.themes {
-            for &scale in &options.scales {
-                let key = format!("{}/{}@{}", story.id, theme.name(), scale);
+            for (&scale, &reduced) in options
+                .scales
+                .iter()
+                .flat_map(|scale| options.reduced.iter().map(move |reduced| (scale, reduced)))
+            {
+                let variant = if reduced { "+reduced" } else { "" };
+                let key = format!("{}/{}@{}{variant}", story.id, theme.name(), scale);
+                // As the web's page is with `prefers-reduced-motion: reduce`: the kit reads it as it draws.
+                pixels.update(|cx| cx.set_reduce_motion(reduced));
+                tree.update(|cx| cx.set_reduce_motion(reduced));
                 let dir = options.out.join(&key);
                 // A story that fails to draw (a builder that can't read its props) is a case of its own that failed,
                 // as the web side writes one, and the rest go on.
@@ -200,7 +209,28 @@ fn capture(
         texts: case::texts(&lines, root),
         play: played.map(|played| Played { diverged, ..played }),
     };
-    write(dir, &case, shot)
+    write(dir, &case, shot)?;
+    // What moves, from the story's first frame through its play, on the clock the capture steps.
+    let moved = motion::capture(
+        tree,
+        drawing()?,
+        story,
+        shown,
+        viewport,
+        scale,
+        &case.nodes,
+        root,
+    )?;
+    let file = dir.join("motion.json");
+    match moved {
+        Some(moved) => {
+            std::fs::write(file, format!("{}\n", serde_json::to_string_pretty(&moved)?))?
+        }
+        None => {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+    Ok(())
 }
 
 /// What the test app reads of a story: the accessibility tree, the parts the kit recorded, the lines of text painted,
@@ -225,21 +255,7 @@ fn read_tree(
     viewport: gpui_kit::Size<Pixels>,
     scale: f32,
 ) -> Result<Read> {
-    tree.update(|cx| Theme::set(shown, cx));
-    let root = Rc::new(Cell::new(None));
-    let window: AnyWindowHandle = tree
-        .clone()
-        .open_window(viewport, {
-            let (drawing, root, layout) = (drawing.clone(), root.clone(), story.layout);
-            move |_, _| StoryView::new(drawing, layout, root)
-        })
-        .into();
-    let mut screen_reader = VisualTestContext::from_window(window, tree);
-    screen_reader.simulate_scale_factor_change(scale);
-    screen_reader.simulate_accessibility_activation();
-    // The window has the system's focus, as the browser's page has: what moving focus sets going is heard.
-    tree.clone()
-        .update_window(window, |_, window, _| window.activate_window())?;
+    let (window, root) = open_in_tree(tree, drawing.clone(), story, shown, viewport, scale)?;
     settle(&mut InTree { cx: tree, window })?;
     let (played, tape) = plays::play(story, &drawing, root.clone(), tree, window, viewport)?;
     let settled = settle(&mut InTree { cx: tree, window })?;
@@ -269,6 +285,36 @@ fn read_tree(
         played,
         tape,
     })
+}
+
+/// Where a story's root is drawn, once it is.
+pub type Root = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// The story's window in the test app, with a screen reader, not yet drawn; and where its root will be.
+pub fn open_in_tree(
+    tree: &TestAppContext,
+    drawing: Rc<Drawing>,
+    story: &Story,
+    shown: Appearance,
+    viewport: gpui_kit::Size<Pixels>,
+    scale: f32,
+) -> Result<(AnyWindowHandle, Root)> {
+    tree.update(|cx| Theme::set(shown, cx));
+    let root = Rc::new(Cell::new(None));
+    let window: AnyWindowHandle = tree
+        .clone()
+        .open_window(viewport, {
+            let (root, layout) = (root.clone(), story.layout);
+            move |_, _| StoryView::new(drawing, layout, root)
+        })
+        .into();
+    let mut screen_reader = VisualTestContext::from_window(window, tree);
+    screen_reader.simulate_scale_factor_change(scale);
+    screen_reader.simulate_accessibility_activation();
+    // The window has the system's focus, as the browser's page has: what moving focus sets going is heard.
+    tree.clone()
+        .update_window(window, |_, window, _| window.activate_window())?;
+    Ok((window, root))
 }
 
 /// A window in one of the two apps, for [`settle`].
