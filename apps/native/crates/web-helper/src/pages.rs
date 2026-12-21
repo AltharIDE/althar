@@ -108,7 +108,9 @@ fn context_for(purpose: Purpose, profile: Option<&str>) -> Option<RequestContext
         persist_session_cookies: 1,
         ..Default::default()
     };
-    request_context_create_context(Some(&settings), None)
+    let context = request_context_create_context(Some(&settings), None)?;
+    crate::schemes::serve_in(&context);
+    Some(context)
 }
 
 fn handle(message: ToHelper) {
