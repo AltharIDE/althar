@@ -71,7 +71,7 @@ start from `ALTHAR_WEB_HELPER` where it is set, which is how the workflow starts
   ad hoc; with `hardened`, signed with the hardened runtime and `helper.entitlements`, as a notarized app's are.
   Althar's package puts them in `Althar.app/Contents/Frameworks` and signs them with its own identity. Without
   `ALTHAR_WEB_HELPER` the tests run the plain program cargo built, which starts itself for every subprocess. With
-  `strict`, the hardened runtime and no entitlement, no page draws: V8 needs the JIT's.
+  `strict`, the hardened runtime and no entitlement, no page draws on Apple silicon: V8 needs the JIT's.
 
 With `ALTHAR_WEB_DEBUG` set, the live tests say each line a page's helper said and the helper says what Chromium told
 it of a popup, which is how a failure on a platform nobody has at hand is read from its run.

@@ -41,7 +41,9 @@
 //! Built, linted and run live on both by CI (`.github/workflows/native-web.yml`, on macOS 15 on Apple silicon and
 //! Windows Server 2025), with CEF fetched as the app fetches it: every live test passes on both, the agents' and the
 //! system clipboard's among them. Nobody has looked at a page on either, and the GPUI view (`althar-web-view`) isn't
-//! built there: what the live tests assert of the helper is what is known.
+//! built there: what the live tests assert of the helper is what is known. The three other platforms a CEF is pinned
+//! for (Linux and Windows on ARM, macOS on Intel) passed the same job in one run, and aren't run on each push; on
+//! Windows on ARM the in-page driver didn't build, so the agents' tests were skipped there.
 //!
 //! - Windows: the helper finds `libcef.dll` through `PATH` ([`process`]), started from a folder that holds no CEF,
 //!   as a package has it. It carries the manifest that says which Windows it was written for (`althar-web-helper`'s
@@ -57,12 +59,12 @@
 //!   by its linker, with no team. CI ran the live tests three ways: the plain program, the bundles signed ad hoc, and
 //!   the bundles signed ad hoc with the hardened runtime and two entitlements (`macos/helper.entitlements`: JIT, and
 //!   library validation off, since Althar didn't sign the framework). With the hardened runtime and no entitlement
-//!   no page drew: V8 couldn't reserve the memory its code goes in. The framework loaded all the same, both
-//!   signatures being ad hoc, so whether a helper signed with Althar's Developer ID loads it without the other
-//!   entitlement CI can't show; nor notarization, what Gatekeeper makes of a framework the app downloaded, or the
-//!   helper started from Althar's real bundle (the packaging isn't written). On macOS CEF makes a key from the Mac's
-//!   own key code and AppKit's characters, which the helper fills in, and leaves Command+C and its kin to the app,
-//!   which the helper carries out on the frame with the focus ([`mac_keys`]).
+//!   no page drew on Apple silicon: V8 couldn't reserve the memory its code goes in (on Intel one did). The
+//!   framework loaded all the same, both signatures being ad hoc, so whether a helper signed with Althar's Developer
+//!   ID loads it without the other entitlement CI can't show; nor notarization, what Gatekeeper makes of a framework
+//!   the app downloaded, or the helper started from Althar's real bundle (the packaging isn't written). On macOS CEF
+//!   makes a key from the Mac's own key code and AppKit's characters, which the helper fills in, and leaves
+//!   Command+C and its kin to the app, which the helper carries out on the frame with the focus ([`mac_keys`]).
 
 pub mod addresses;
 pub mod agent;
