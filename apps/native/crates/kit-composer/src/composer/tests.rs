@@ -831,7 +831,6 @@ mod history_in_the_composer {
 
     /// The web's composer takes the focus itself as an image goes (its form), so ⌘Z works with no click into the field.
     #[test]
-    #[ignore = "not yet: the web composer takes the focus itself as an image is taken off (its form), so ⌘Z puts it back with no press into the field; natively the press on Remove leaves the focus nowhere in the composer."]
     fn takes_the_focus_as_an_image_is_taken_off_and_command_z_puts_it_back_where_it_was() {
         let (log, mut app) = with_images("Look");
         let cx = open(&mut app, host(&log, |_, _| {}, |c, _| c));
