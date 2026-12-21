@@ -1,7 +1,7 @@
 //! `setup/Accounts/AccountSignIn`: signing an account in, in its line of the list: the ways there are, then the one
 //! taken as it goes (the browser, a terminal, a code, a key, a folder found), then its name.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use althar_kit::{
     css::{El, Module, el},
@@ -167,6 +167,8 @@ struct Kept {
     code: SharedString,
     key: SharedString,
     empty: bool,
+    /// The form just opened asks for the focus: its field takes it as it is first drawn, as the web's does.
+    asked: Rc<Cell<bool>>,
 }
 
 /// Signing an account in, in its line of the list.
@@ -480,6 +482,7 @@ impl RenderOnce for AccountSignIn {
             /// What is typed is hidden (`type="password"`).
             masked: bool,
         }
+        let asked = now.asked.clone();
         let field = |one: OneField, change: fn(&mut Kept, SharedString)| {
             let typing = kept.clone();
             // The kit's field under the sheet's class, which sets its width alone: its own box stays its own.
@@ -490,6 +493,7 @@ impl RenderOnce for AccountSignIn {
                     .default_value(one.value.to_string())
                     .invalid(one.invalid)
                     .masked(one.masked)
+                    .when(one.key != "key", |field| field.focus_when(asked.clone()))
                     .when_some(one.error, |field, error| field.description(error))
                     .on_change(move |value, _, cx| {
                         let value = value.clone();
@@ -548,7 +552,10 @@ impl RenderOnce for AccountSignIn {
                                 .element(link(
                                     (id.clone(), "enterprise"),
                                     git_hub.use_enterprise,
-                                    Some(update(|kept| kept.enterprise = Some(true))),
+                                    Some(update(|kept| {
+                                        kept.enterprise = Some(true);
+                                        kept.asked.set(true);
+                                    })),
                                 )),
                         )
                         .child(hint(
@@ -725,7 +732,10 @@ impl RenderOnce for AccountSignIn {
                             row.element(link(
                                 (id.clone(), "paste"),
                                 said.paste_code,
-                                Some(update(|kept| kept.pasting = true)),
+                                Some(update(|kept| {
+                                    kept.pasting = true;
+                                    kept.asked.set(true);
+                                })),
                             ))
                         })
                         .when_some(another("another"), |row, another| row.element(another)),
@@ -970,7 +980,20 @@ impl RenderOnce for AccountSignIn {
         let sheet = el(&STYLES, "signIn")
             .attr("role", "group")
             .id(id.clone())
-            .on(div().id(id.clone()).role(Role::Group).aria_label(label))
+            // Escape, from anywhere in it, cancels the sign-in (the web's `onKeyDown` on the group).
+            .on(div()
+                .id(id.clone())
+                .role(Role::Group)
+                .aria_label(label)
+                .when_some(on_cancel.clone(), |sheet, on_cancel| {
+                    sheet.on_key_down(move |event, window, cx| {
+                        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
+                        {
+                            cx.stop_propagation();
+                            on_cancel(window, cx);
+                        }
+                    })
+                }))
             .observed()
             .child(line)
             .when_some(under, |sheet, under| sheet.child(under));
