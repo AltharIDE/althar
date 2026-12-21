@@ -127,11 +127,14 @@ pub fn build(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
             let stage = match rules.is_empty() {
                 true => stage.into_any_element(),
                 false => forced::scope(
-                    Rc::new(CellForcer::new(
-                        cell.scope().path().as_ref().into(),
-                        rules,
-                        drawing.counts.clone(),
-                    )),
+                    Rc::new(
+                        CellForcer::new(
+                            cell.scope().path().as_ref().into(),
+                            rules,
+                            drawing.counts.clone(),
+                        )
+                        .held(drawing.pseudo.held.get()),
+                    ),
                     stage,
                 )
                 .into_any_element(),
