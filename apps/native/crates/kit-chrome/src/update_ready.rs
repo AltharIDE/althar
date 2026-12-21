@@ -6,20 +6,20 @@
 use std::rc::Rc;
 
 use althar_kit::{
-    ActiveTheme,
     aria::{Aria, AriaExt as _, Live},
+    css::{El, Module, el},
     observe::Observe as _,
     primitives::{LinkButton, Problem, ProblemSize},
-    theme::colour,
 };
 use althar_words::{types::UpdateReadyText, words};
 use gpui_kit::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div, px,
+    App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
-use crate::offline::{SIZE, arrival, arrive};
+static STYLES: Module = Module::new("chrome/UpdateReady/UpdateReady.module.css");
 
 /// The words UpdateReady says, each in place of the kit's where given (`text`). The sentences that take the version
 /// or the reason are the kit's.
@@ -129,57 +129,45 @@ fn restart(id: ElementId, words: SharedString, on: Restart) -> LinkButton {
 }
 
 impl RenderOnce for UpdateReady {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let props = self.props;
         let said = props.text.over(
             &words().kit.chrome.update_ready,
             &props.version,
             props.error.as_deref(),
         );
-        let at = arrival(self.id.clone(), window, cx);
         let button = (self.id.clone(), "restart");
-        let what = match (props.restarting, said.failed, self.on_restart) {
-            (true, _, _) => div().child(said.restarting).into_any_element(),
-            (false, Some(failed), on) => {
-                let mut problem =
-                    Problem::new((self.id.clone(), "failed"), failed).size(ProblemSize::Small);
-                if let Some(on) = on {
-                    problem = problem.action(restart(button.into(), said.restart, on));
-                }
-                problem.into_any_element()
-            }
-            (false, None, None) => div().child(said.on_quit).into_any_element(),
-            (false, None, Some(on)) => restart(button.into(), said.restart, on).into_any_element(),
-        };
-        let mut line = div()
-            .id(self.id)
-            .role(Role::Status)
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(px(10.))
-            .gap_y(px(4.))
-            .text_size(px(SIZE))
-            .text_color(colour(theme.t_3));
-        line.style().refine(&self.style);
-        arrive(
-            line.child(
-                div()
-                    .text_color(colour(theme.t_2))
-                    .whitespace_nowrap()
-                    .child(said.ready),
-            )
-            .child(what)
-            .opacity(at.opacity)
-            // An output is a live status: the line is read out as it appears.
-            .aria(Aria {
-                live: Some(Live::Polite),
-                ..Aria::default()
+        let failed = (self.id.clone(), "failed");
+        // `<output className={s.line}>`: a live status, read out as it appears, which arrives from the bar's end.
+        el(&STYLES, "line")
+            .tag("output")
+            .on(div().id(self.id).role(Role::Status))
+            .finish(|line| {
+                line.aria(Aria {
+                    live: Some(Live::Polite),
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
             })
-            .observe(),
-            at,
-        )
+            .refine(&self.style)
+            .child(el(&STYLES, "ready").tag("span").text(said.ready))
+            .map(
+                |line| match (props.restarting, said.failed, self.on_restart) {
+                    (true, _, _) => line.child(El::new().tag("span").text(said.restarting)),
+                    (false, Some(words), on) => {
+                        let mut problem = Problem::new(failed, words).size(ProblemSize::Small);
+                        if let Some(on) = on {
+                            problem = problem.action(restart(button.into(), said.restart, on));
+                        }
+                        line.element(problem)
+                    }
+                    (false, None, None) => line.child(El::new().tag("span").text(said.on_quit)),
+                    (false, None, Some(on)) => {
+                        line.element(restart(button.into(), said.restart, on))
+                    }
+                },
+            )
     }
 }
 
