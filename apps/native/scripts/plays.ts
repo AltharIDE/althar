@@ -257,6 +257,12 @@ type V =
    * and then by the prop the story hands it to a component as, where it hands it to one alone (`prop`).
    */
   | { readonly k: 'spy'; readonly name: string; readonly local?: boolean; readonly prop?: string }
+  /** An element's text with the space at an end of it taken off: `text.trimStart()`, `.trim()`. */
+  | { readonly k: 'trimmed'; readonly t: Target; readonly ends: 'start' | 'end' | 'both' }
+  /** Whether an element's text says something: `text.includes('·')`, `text.trimStart().startsWith('·')`. */
+  | { readonly k: 'says'; readonly t: Target; readonly text: Text }
+  /** What of an element's text a pattern finds: `text.match(/done/g)`. */
+  | { readonly k: 'found'; readonly t: Target; readonly text: Text }
   /** How many elements a query finds, as a number: `items.length`. */
   | { readonly k: 'count'; readonly t: Target }
   /** An object the play makes, its members worked out when read: a story a function makes, a context passed on. */
@@ -767,6 +773,15 @@ const roleOfSelector = (selector: string): string | undefined => {
   return explicit ? explicit[1] : byTag[selector.trim()]
 }
 
+/** `Node`'s answers to compareDocumentPosition. */
+const DOCUMENT_POSITION: Record<string, number> = {
+  DOCUMENT_POSITION_DISCONNECTED: 1,
+  DOCUMENT_POSITION_PRECEDING: 2,
+  DOCUMENT_POSITION_FOLLOWING: 4,
+  DOCUMENT_POSITION_CONTAINS: 8,
+  DOCUMENT_POSITION_CONTAINED_BY: 16,
+}
+
 /** expect's matchers on a measure, as the comparison a `measure` check makes. */
 const MEASURE_CHECKS: Record<string, string> = {
   toBe: '==',
@@ -1140,6 +1155,29 @@ const assertion = (
       default:
         return unported(`a mock's ${matcher}`)
     }
+  }
+  // What an element's text says, or how often.
+  if (subject.k === 'says') {
+    const want =
+      matcher === 'toBeTruthy' ? true : matcher === 'toBeFalsy' ? false : matcher === 'toBe' || matcher === 'toEqual' ? arg(0) : undefined
+    if (typeof want !== 'boolean') return unported(`whether its text says something ${matcher}`)
+    out.push({ assert: 'text', target: subject.t as Json, text: subject.text as Json, ...(want === negated ? { not: true } : {}) })
+    return
+  }
+  if (subject.k === 'found') {
+    const target = subject.t as Json
+    if (matcher === 'toHaveLength') {
+      const times = arg(0)
+      if (typeof times !== 'number') return unported('a count worked out from the page')
+      out.push({ assert: 'text', target, text: subject.text as Json, times, ...not })
+      return
+    }
+    if (matcher === 'toBeNull' || matcher === 'toBeTruthy' || matcher === 'toBeFalsy') {
+      const holds = (matcher === 'toBeTruthy') !== negated
+      out.push({ assert: 'text', target, text: subject.text as Json, ...(holds ? {} : { not: true }) })
+      return
+    }
+    return unported(`what a pattern finds in its text ${matcher}`)
   }
   // What an element has.
   if (subject.k === 'prop') {
@@ -1588,6 +1626,7 @@ const member = (value: V, name: string, run: Run): V => {
       if (name === 'nextElementSibling') return { k: 'el', t: { walk: 'next', of: value.t }, maybe: true }
       if (name === 'children') return { k: 'els', t: { walk: 'children', of: value.t, all: true } }
       if (name === 'childElementCount') return { k: 'count', t: { walk: 'children', of: value.t, all: true } }
+      if (name === 'title') return { k: 'prop', t: value.t, prop: 'attribute', attribute: 'title' }
       if (name === 'style') return { k: 'style', t: value.t }
       if (ELEMENT_MEASURES[name]) return { k: 'measure', m: { ...(ELEMENT_MEASURES[name] as Record<string, Json>), of: value.t as Json } }
       return unported(`an element's ${name}`)
@@ -1679,6 +1718,10 @@ const evaluate = (node: TS.Expression, env: Env, run: Run, out: Step[]): V => {
   }
   if (ts.isIdentifier(at)) return resolveName(at.text, env, run)
   if (ts.isPropertyAccessExpression(at)) {
+    // The page's Node, for where one element is from another: `Node.DOCUMENT_POSITION_FOLLOWING`.
+    const named = unwrap(at.expression)
+    if (ts.isIdentifier(named) && named.text === 'Node' && !env.has('Node') && at.name.text in DOCUMENT_POSITION)
+      return { k: 'static', v: DOCUMENT_POSITION[at.name.text] }
     const owner = evaluate(at.expression, env, run, out)
     return member(owner, at.name.text, run)
   }
@@ -1878,6 +1921,26 @@ const callMethod = (owner: V, method: string, args: readonly TS.Expression[], en
       return { k: 'static', v: undefined }
     }
     return unported(`a mock's ${method}`)
+  }
+  // What a play asks of an element's text: said as a check of the text, which both runners read with its whitespace
+  // collapsed and its ends trimmed, so only what is the same either way.
+  if ((owner.k === 'prop' && owner.prop === 'text') || owner.k === 'trimmed') {
+    const ends = owner.k === 'trimmed' ? owner.ends : undefined
+    if (method === 'trimStart' || method === 'trimEnd' || method === 'trim') {
+      const now = method === 'trim' ? 'both' : method === 'trimStart' ? 'start' : 'end'
+      return { k: 'trimmed', t: owner.t, ends: ends === undefined || ends === now ? now : 'both' }
+    }
+    const given = args[0] ? evaluate(args[0], env, run, out) : undefined
+    if (method === 'match' && ends === undefined && given?.k === 'static' && given.v instanceof RegExp && given.v.global)
+      return { k: 'found', t: owner.t, text: textOf(given.v) }
+    if (given?.k === 'static' && typeof given.v === 'string' && given.v !== '' && !/\s/.test(given.v)) {
+      const literal = given.v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      if (method === 'includes') return { k: 'says', t: owner.t, text: { regexp: literal } }
+      if (method === 'startsWith' && (ends === 'start' || ends === 'both'))
+        return { k: 'says', t: owner.t, text: { regexp: `^${literal}` } }
+      if (method === 'endsWith' && (ends === 'end' || ends === 'both')) return { k: 'says', t: owner.t, text: { regexp: `${literal}$` } }
+    }
+    return unported(`a prop's ${method}`)
   }
   if (owner.k === 'el') {
     if (ELEMENT_ACTIONS.has(method)) {

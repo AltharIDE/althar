@@ -446,6 +446,16 @@ const install = (story: string) => {
           matchers(await one(target)).toContainElement!(await one(step.other as Target))
           return null
         case 'text':
+          if (typeof step.times === 'number') {
+            // How many times its text has the pattern: `text.match(/…/g)` has that length.
+            const said = step.text as string | { regexp: string; flags?: string }
+            const pattern =
+              typeof said === 'string'
+                ? new RegExp(said.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')
+                : new RegExp(said.regexp, `${(said.flags ?? '').replace('g', '')}g`)
+            const found = ((await one(target)).textContent ?? '').match(pattern)?.length ?? 0
+            return (found === step.times) !== not ? null : `it is found ${found} times`
+          }
           if (step.equals !== undefined) matchers((await one(target)).textContent).toBe!(step.equals)
           else matchers(await one(target)).toHaveTextContent!(matcherOf(step.text))
           return null
