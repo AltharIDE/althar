@@ -48,6 +48,10 @@ impl Sum {
             (_, false, false, false) => Some(Len::Px(self.px)),
             (false, true, false, false) => Some(Len::Em(self.em)),
             (false, false, false, true) => Some(Len::Percent(self.share)),
+            (true, false, false, true) => Some(Len::Calc {
+                px: self.px,
+                share: self.share,
+            }),
             (_, false, true, false) => Some(Len::Lh {
                 px: self.px,
                 lh: self.lh,

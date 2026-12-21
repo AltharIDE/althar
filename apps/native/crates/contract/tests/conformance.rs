@@ -270,7 +270,7 @@ fn knows_each_call_by_its_rules() {
     let watch = rpc::rules("WatchFrom").unwrap();
     assert_eq!(watch.kind, CallKind::Stream);
     assert!(rpc::rules("Teleport").is_none());
-    assert_eq!(generated::calls::CALLS.len(), 352);
+    assert_eq!(generated::calls::CALLS.len(), 361);
     let background = generated::calls::CALLS
         .iter()
         .filter(|rules| rules.lane == Lane::Background)

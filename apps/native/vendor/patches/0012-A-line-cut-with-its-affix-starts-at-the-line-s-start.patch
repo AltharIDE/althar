@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: vendor <vendor@localhost>
+Date: Mon, 21 Dec 2026 14:12:21 +0000
+Subject: [PATCH 12/12] A line cut with its affix starts at the line's start
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A line too long for its box, cut short with "…", was set by its text-align: a right-aligned
+table cell's cut words stood off its left edge by what the cut left over. CSS sets a line that
+overflows at its start whatever its alignment, and so does Chromium's: such a line now starts
+where the line does. A clamped paragraph's last line keeps its alignment, as Chromium's does.
+---
+ gpui/src/elements/text.rs | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/gpui/src/elements/text.rs b/gpui/src/elements/text.rs
+index f8d5747..a5b9176 100644
+--- a/gpui/src/elements/text.rs
++++ b/gpui/src/elements/text.rs
+@@ -590,6 +590,8 @@ enum TextPaintPass {
+ 
+ struct TextLayoutInner {
+     len: usize,
++    /// Whether its one line was cut short with the affix, and so starts at the line's start.
++    cut_alone: bool,
+     lines: SmallVec<[WrappedLine; 1]>,
+     line_height: Pixels,
+     wrap_width: Option<Pixels>,
+@@ -801,6 +803,9 @@ impl TextMeasure {
+         } else {
+             (text.clone(), Cow::Borrowed(runs.as_slice()))
+         };
++        // A line too long for its box and cut short with the affix starts where the line does,
++        // as CSS sets a line that overflows, whatever its alignment.
++        let cut_alone = text_style.line_clamp.is_none() && matches!(runs, Cow::Owned(_));
+         let len = text.len();
+ 
+         // Text that fails to shape is measured as empty.
+@@ -874,6 +879,7 @@ impl TextMeasure {
+             element_state.0.borrow_mut().replace(TextLayoutInner {
+                 lines,
+                 len,
++                cut_alone,
+                 line_height,
+                 wrap_width,
+                 truncate_width,
+@@ -889,6 +895,7 @@ impl TextLayoutInner {
+     fn clone_measurement(&self) -> Self {
+         Self {
+             len: self.len,
++            cut_alone: self.cut_alone,
+             lines: self
+                 .lines
+                 .iter()
+@@ -995,7 +1002,10 @@ impl TextLayout {
+ 
+         let line_height = element_state.line_height;
+         let mut line_origin = bounds.origin;
+-        let text_style = window.text_style();
++        let mut text_style = window.text_style();
++        if element_state.cut_alone {
++            text_style.text_align = crate::TextAlign::Left;
++        }
+         for line in &element_state.lines {
+             if matches!(pass, TextPaintPass::All | TextPaintPass::Background) {
+                 line.paint_background(
