@@ -220,9 +220,58 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
         .shown
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = Some(tell);
+    let shown = view.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok((owner, page)) = told.recv().await {
             cx.update(|cx| attach(&view, &owner, page, cx));
+        }
+    })
+    .detach();
+    // Which conversation is on show, as the pages beside them need it: one on show stays awake (and one asleep
+    // wakes), one hidden may sleep past the few kept, and a page comes back beside its conversation as it shows again.
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut was: Option<String> = None;
+        loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            let now = cx.update(|cx| {
+                let thread = shown.read(cx).shown_thread()?;
+                let thread = thread.read(cx);
+                Some(thread.task().unwrap_or(thread.thread_id()).to_owned())
+            });
+            if now == was {
+                continue;
+            }
+            let Some(beside) = CORE.get().and_then(|core| core.beside.clone()) else {
+                return;
+            };
+            let (before, after) = (was.take(), now.clone());
+            was = now;
+            // Off the window's thread: waking a page may start the helper.
+            let woke = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some(before) = before {
+                        beside.shown(&before, false);
+                    }
+                    after.and_then(|after| {
+                        beside.shown(&after, true);
+                        beside.page_of(&after).map(|page| (after, page))
+                    })
+                })
+                .await;
+            if let Some((owner, page)) = woke {
+                cx.update(|cx| {
+                    let bare = shown
+                        .read(cx)
+                        .shown_thread()
+                        .is_some_and(|thread| thread.read(cx).beside().is_none());
+                    if bare {
+                        attach(&shown, &owner, Some(page), cx);
+                    }
+                });
+            }
         }
     })
     .detach();

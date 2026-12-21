@@ -1266,3 +1266,73 @@ fn a_dialog_holds_the_page_until_the_agent_answers_it() {
     );
     web.stop();
 }
+
+#[test]
+fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
+    use althar_web::beside::{Beside, KEPT_HIDDEN};
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("sleep", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let overlay_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../desktop/dist/overlay/overlay.js");
+    let Ok(overlay) = std::fs::read_to_string(&overlay_path) else {
+        eprintln!("skipped: no overlay at {}", overlay_path.display());
+        return;
+    };
+    let url = serve("<html><head><title>Kept</title></head><body><h1>Kept</h1></body></html>");
+    let beside = Beside::new(web.clone(), overlay);
+    let owners: Vec<String> = (0..5).map(|n| format!("task_{n:032x}")).collect();
+    for owner in &owners {
+        let opened = beside
+            .call(
+                &json!(owner),
+                &json!({ "op": "open", "url": format!("{url}{owner}") }),
+            )
+            .unwrap();
+        assert!(
+            opened["text"].as_str().unwrap().starts_with("Opened"),
+            "{opened}"
+        );
+    }
+    // None is on show: past the few kept, those hidden longest sleep.
+    let awake = owners
+        .iter()
+        .filter(|owner| beside.page_of(owner).is_some())
+        .count();
+    assert_eq!(awake, KEPT_HIDDEN);
+    assert!(beside.is_asleep(&owners[0]) && beside.is_asleep(&owners[1]));
+    let deadline = Instant::now() + WAIT;
+    while web.pages() > KEPT_HIDDEN && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(web.pages(), KEPT_HIDDEN, "their pages closed in the helper");
+    let state = beside
+        .call(&json!(owners[0]), &json!({ "op": "state" }))
+        .unwrap();
+    assert_eq!(
+        state["text"],
+        format!(
+            "At {url}{}, “Kept”, asleep; it wakes where it was when a tool needs it.",
+            owners[0]
+        )
+    );
+    // A tool wakes it where it was.
+    let woke = beside
+        .call(
+            &json!(owners[0]),
+            &json!({ "op": "evaluate", "script": "location.pathname" }),
+        )
+        .unwrap();
+    assert_eq!(woke["text"], format!("/{}", owners[0]));
+    assert!(!beside.is_asleep(&owners[0]));
+    // Its conversation on show keeps it awake, and shows one asleep awake again.
+    beside.shown(&owners[0], true);
+    beside.shown(&owners[1], true);
+    assert!(
+        beside.page_of(&owners[1]).is_some(),
+        "woken as its conversation shows"
+    );
+    web.stop();
+}
