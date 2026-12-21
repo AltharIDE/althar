@@ -6,17 +6,22 @@
 
 #[cfg(feature = "wip-a")]
 pub mod charter;
-pub mod repository_files;
-pub mod repository_map;
-pub mod repository_pick;
 #[cfg(test)]
 mod harness;
 mod preferences;
+pub mod relay;
+pub mod repository_files;
+pub mod repository_map;
+pub mod repository_pick;
 mod said;
 mod setting_parts;
 mod settings_layout;
 mod settings_nav;
 pub mod setup_timeline;
+#[cfg(feature = "wip-a")]
+pub mod task_folder_place;
+#[cfg(feature = "wip-b")]
+pub mod task_folders;
 pub mod upstream_offer;
 
 pub use preferences::{RowIds, SettingGroup, SettingList, SettingRow, SettingSwitch};

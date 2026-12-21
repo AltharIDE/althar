@@ -14,10 +14,15 @@ mod settings_nav;
 
 #[cfg(feature = "wip-a")]
 pub mod charter;
+pub mod relay;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
 pub mod setup_timeline;
+#[cfg(feature = "wip-a")]
+pub mod task_folder_place;
+#[cfg(feature = "wip-b")]
+pub mod task_folders;
 pub mod upstream_offer;
 
 pub fn register(registry: &mut Registry) {
@@ -26,12 +31,17 @@ pub fn register(registry: &mut Registry) {
     upstream_offer::register(registry);
     repository_files::register(registry);
     repository_map::register(registry);
+    relay::register(registry);
     #[cfg(feature = "wip-a")]
     charter::register(registry);
     setup_timeline::register(registry);
     repository_pick::register(registry);
     settings_layout::register(registry);
+    #[cfg(feature = "wip-a")]
+    task_folder_place::register(registry);
     preferences::register(registry);
+    #[cfg(feature = "wip-b")]
+    task_folders::register(registry);
 }
 
 /// A `ReactNode` prop as a part takes one that is most often words: its words where it is only words (a string, a
