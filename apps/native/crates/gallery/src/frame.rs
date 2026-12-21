@@ -108,7 +108,7 @@ impl Render for StoryView {
                 margin.bottom = Some(gpui_kit::Length::Auto);
                 margin.left = Some(gpui_kit::Length::Auto);
                 margin.right = Some(gpui_kit::Length::Auto);
-                page.flex().items_center().child(root)
+                page.flex().flex_col().child(root)
             }
             Layout::Fullscreen => page.child(ch_root),
         }
