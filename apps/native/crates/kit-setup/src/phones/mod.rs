@@ -7,7 +7,10 @@ mod phone_list;
 mod print;
 mod qr;
 
-pub use pair_phone::minutes_left;
+pub use pair_phone::{
+    PairLayout, PairPhone, PairPhoneProps, PairPhoneState, minutes_left, qr, seed_of_code,
+    workspace_print,
+};
 pub use phone_approval::{PhoneApproval, PhoneApprovalActions, StopApprovals, phone_approval_part};
 pub use phone_list::{PairPhoneTile, PairedPhone, PhoneList, PhoneListProps, RemovePhone};
 pub use print::{Dot, print_dots, print_seed, words_of};

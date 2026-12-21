@@ -207,7 +207,10 @@ fn to_oklch([r, g, b]: [f32; 3]) -> [f32; 3] {
 }
 
 fn from_oklch([lightness, chroma, hue]: [f32; 3]) -> [f32; 3] {
-    let (a, b) = (chroma * hue.to_radians().cos(), chroma * hue.to_radians().sin());
+    let (a, b) = (
+        chroma * hue.to_radians().cos(),
+        chroma * hue.to_radians().sin(),
+    );
     let l = (lightness + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
     let m = (lightness - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
     let s = (lightness - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
@@ -224,9 +227,9 @@ pub fn mix_oklch(first: [f32; 3], share: f32, second: [f32; 3]) -> [f32; 3] {
     let to = 1. - share;
     let (mut from_hue, mut to_hue) = (one[2], two[2]);
     // Where one has no hue of its own (it is grey), it takes the other's.
-    if one[1] < 4e-6 {
+    if one[1] < 0.01 {
         from_hue = to_hue;
-    } else if two[1] < 4e-6 {
+    } else if two[1] < 0.01 {
         to_hue = from_hue;
     }
     let shorter = to_hue - from_hue;
@@ -278,7 +281,10 @@ mod tests {
         // A Thursday: three days into its week, so 25 whole weeks and four days.
         let grid = pulse_grid(Some(&days()), date(2026, 12, 10));
         assert_eq!(grid.cells.len(), 179);
-        assert_eq!(grid.cells.last().map(|one| one.at), Some(date(2026, 12, 10)));
+        assert_eq!(
+            grid.cells.last().map(|one| one.at),
+            Some(date(2026, 12, 10))
+        );
         assert_eq!(grid.cells[0].at, date(2026, 6, 15));
         assert_eq!(grid.weeks.len(), PULSE_WEEKS);
         assert_eq!(grid.weeks[0].monday, "2026-06-15");
@@ -308,15 +314,25 @@ mod tests {
         let grid = pulse_grid(None, date(2026, 12, 10));
         assert_eq!(grid.total, None);
         assert_eq!(grid.busiest, None);
-        assert!(grid.cells.iter().all(|one| one.merged.is_none() && one.level == 0));
+        assert!(
+            grid.cells
+                .iter()
+                .all(|one| one.merged.is_none() && one.level == 0)
+        );
     }
 
     #[test]
     fn the_count_starts_when_the_project_was_made_within_the_grid() {
         let grid = pulse_grid(Some(&days()), date(2026, 12, 10));
         let today = date(2026, 12, 10);
-        assert_eq!(counted_from(&grid, Some(date(2026, 11, 18)), today), date(2026, 11, 18));
-        assert_eq!(counted_from(&grid, Some(date(2025, 3, 4)), today), date(2026, 6, 15));
+        assert_eq!(
+            counted_from(&grid, Some(date(2026, 11, 18)), today),
+            date(2026, 11, 18)
+        );
+        assert_eq!(
+            counted_from(&grid, Some(date(2025, 3, 4)), today),
+            date(2026, 6, 15)
+        );
         assert_eq!(counted_from(&grid, None, today), date(2026, 6, 15));
     }
 
@@ -325,7 +341,10 @@ mod tests {
         assert_eq!(day_name(date(2026, 10, 30)), "Fri 30 Oct");
         assert_eq!(day_name(date(2026, 12, 7)), "Mon 7 Dec");
         assert_eq!(since_name(date(2026, 6, 15), date(2026, 12, 10)), "Jun");
-        assert_eq!(since_name(date(2025, 9, 1), date(2026, 12, 10)), "Sept 2025");
+        assert_eq!(
+            since_name(date(2025, 9, 1), date(2026, 12, 10)),
+            "Sept 2025"
+        );
     }
 
     #[test]

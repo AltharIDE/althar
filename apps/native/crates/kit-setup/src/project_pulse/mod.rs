@@ -16,15 +16,15 @@ pub mod pulse;
 use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use althar_kit::{
-    ActiveTheme,
-    clock,
+    ActiveTheme, clock,
     css::{El, Module, el},
     foundations::{ProjectInk, ProjectMark, picture::Picture},
+    observe::ObservePart as _,
     primitives::{Field, FieldError, Form, Problem, ProblemSize, Provide},
 };
 use althar_words::words;
 use gpui_kit::{
-    App, Entity, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
+    App, ElementId, Entity, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window, div,
 };
 use jiff::{Timestamp, civil::Date};
@@ -244,10 +244,9 @@ impl RenderOnce for ProjectPulse {
             heard: None,
             refocus: Rc::new(Cell::new(false)),
         });
-        let (draft, problem, reset, pointed, held, landed, day, refocus) = {
+        let (problem, reset, pointed, held, landed, day, refocus) = {
             let pulse = pulse.read(cx);
             (
-                pulse.draft.clone(),
                 pulse.problem,
                 pulse.reset,
                 pulse.pointed,
@@ -262,10 +261,9 @@ impl RenderOnce for ProjectPulse {
 
         // What is under the grid: the day pointed at, or the busiest.
         let says = match day.and_then(|day| grid.cells.get(day)) {
-            Some(cell) if cell.merged.is_some() => Some(said.day(
-                &day_name(cell.at),
-                f64::from(cell.merged.unwrap_or(0)),
-            )),
+            Some(cell) if cell.merged.is_some() => {
+                Some(said.day(&day_name(cell.at), f64::from(cell.merged.unwrap_or(0))))
+            }
             _ => grid.busiest.and_then(|at| {
                 let cell = &grid.cells[at];
                 cell.merged
@@ -333,6 +331,9 @@ impl RenderOnce for ProjectPulse {
                 .attr("data-day", index.to_string())
                 .attr("data-level", cell.level.to_string())
                 .style("--week", (index / 7).to_string())
+                // `calc(var(--week) * 8ms)`, which the engine doesn't multiply.
+                .style("animation-delay", format!("{}ms", index / 7 * 8))
+                .id(sub(&id, format!("day-{index}")))
                 .on(div().id(sub(&id, format!("day-{index}"))).on_hover(
                     move |inside, window, cx| {
                         let target = if *inside { &over } else { &off };
@@ -349,7 +350,8 @@ impl RenderOnce for ProjectPulse {
             if let Some(colour) = level_colour(cell.level) {
                 square = square.style("background", colour);
             }
-            square
+            // Named as the web's motion names it: its rise.
+            square.finish(|square| square.part("grid i").into_any_element())
         });
         let months = grid.weeks.iter().map(|week| {
             let month = el(&STYLES, "").tag("span");
@@ -368,7 +370,13 @@ impl RenderOnce for ProjectPulse {
                 }
             }
         })
-        .taken(props.taken.iter().map(|(ink, whose)| (*ink, whose.clone())).collect())
+        .taken(
+            props
+                .taken
+                .iter()
+                .map(|(ink, whose)| (*ink, whose.clone()))
+                .collect(),
+        )
         .on_point({
             let pulse = pulse.clone();
             move |ink, window, cx| {
@@ -394,7 +402,8 @@ impl RenderOnce for ProjectPulse {
             }
         });
 
-        let mut mark = el(&STYLES, "mark").styling(ProjectMark::new(props.seed.clone(), shown).size(72.));
+        let mut mark =
+            el(&STYLES, "mark").styling(ProjectMark::new(props.seed.clone(), shown).size(72.));
         if landed > 0 {
             mark = mark.attr("data-landed", if landed % 2 == 1 { "odd" } else { "even" });
         }
@@ -415,14 +424,30 @@ impl RenderOnce for ProjectPulse {
             )
             .child(
                 el(&STYLES, "grid")
+                    .id(sub(&id, "grid"))
                     .on(div()
                         .id(sub(&id, "grid"))
                         .role(Role::Image)
+                        .on_hover({
+                            let pulse = pulse.clone();
+                            move |inside, window, cx| {
+                                if !*inside {
+                                    pulse.update(cx, |pulse, _| pulse.day = None);
+                                    window.refresh();
+                                }
+                            }
+                        })
                         .aria_label(said.chart(grid.total.map(f64::from), PULSE_WEEKS as f64)))
                     .observed()
                     .children(cells),
             )
-            .child(el(&STYLES, "says").tag("span").map_some(says, |says, words| says.text(words)));
+            .child(
+                el(&STYLES, "says")
+                    .tag("span")
+                    // `min-height: 1lh` of an empty line is read at the page's size, not its own 12px.
+                    .style("min-height", "17.4px")
+                    .map_some(says, |says, words| says.text(words)),
+            );
         let stage = el(&STYLES, "stage")
             // The page's shade, under the light the stage's `radial-gradient` would put on it.
             .style("background", "var(--n-2)")
@@ -456,19 +481,26 @@ impl RenderOnce for ProjectPulse {
                 }
             }
         };
-        let root = el(&STYLES, "pulse")
-            .on(div().id(id.clone()).on_key_down(key))
-            .refine(&self.style)
-            .style("--pulse-stage", format!("var(--project-{})", shown.as_str()))
-            .style("--pulse-mark", format!("var(--mark-{})", shown.as_str()))
-            .child(stage)
-            .element(strip)
-            .map_some(props.error.filter(|error| !error.is_empty()), |root, error| {
-                root.child(
-                    el(&STYLES, "problem")
-                        .styling(Problem::new(sub(&id, "error"), error).size(ProblemSize::Small)),
+        let root =
+            el(&STYLES, "pulse")
+                .id(id.clone())
+                .on(div().id(id.clone()).on_key_down(key))
+                .refine(&self.style)
+                .style(
+                    "--pulse-stage",
+                    format!("var(--project-{})", shown.as_str()),
                 )
-            });
+                .style("--pulse-mark", format!("var(--mark-{})", shown.as_str()))
+                .child(stage)
+                .element(strip)
+                .map_some(
+                    props.error.filter(|error| !error.is_empty()),
+                    |root, error| {
+                        root.child(el(&STYLES, "problem").styling(
+                            Problem::new(sub(&id, "error"), error).size(ProblemSize::Small),
+                        ))
+                    },
+                );
         // Enter, in the field, keeps what was typed.
         let submit = {
             let (pulse, name, on_rename) = (pulse.clone(), name, self.on_rename);

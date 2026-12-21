@@ -10,7 +10,7 @@ mod tests {
     #[test]
     fn a_code_is_square_and_has_its_finders() {
         let matrix = qr_of("https://althar.ai/pair#x").expect("fits");
-        assert!(matrix.size >= 21 && (matrix.size - 21) % 4 == 0);
+        assert!(matrix.size >= 21 && (matrix.size - 21).is_multiple_of(4));
         assert!(
             matrix.dark(0, 0) && matrix.dark(matrix.size - 1, 0) && matrix.dark(0, matrix.size - 1)
         );

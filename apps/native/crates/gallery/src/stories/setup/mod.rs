@@ -15,11 +15,11 @@ mod settings_nav;
 pub mod charter;
 pub mod control_center;
 pub mod new_project_defaults;
+pub mod phones;
 #[cfg(feature = "wip-a")]
 pub mod project_pulse;
-#[cfg(feature = "wip-b")]
-pub mod phones;
 pub mod relay;
+pub mod repository_clone;
 pub mod repository_files;
 pub mod repository_map;
 pub mod repository_pick;
@@ -35,6 +35,7 @@ pub fn register(registry: &mut Registry) {
     upstream_offer::register(registry);
     repository_files::register(registry);
     repository_map::register(registry);
+    repository_clone::register(registry);
     relay::register(registry);
     control_center::register(registry);
     charter::register(registry);
@@ -48,7 +49,6 @@ pub fn register(registry: &mut Registry) {
     task_folders::register(registry);
     #[cfg(feature = "wip-a")]
     project_pulse::register(registry);
-    #[cfg(feature = "wip-b")]
     phones::register(registry);
 }
 

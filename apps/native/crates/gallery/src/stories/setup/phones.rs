@@ -3,15 +3,19 @@
 
 use std::rc::Rc;
 
-use althar_kit_setup::phones::{PhoneApprovalActions, PhoneList, PhoneListProps};
+use althar_kit_setup::phones::{
+    PairPhone, PairPhoneProps, PhoneApprovalActions, PhoneList, PhoneListProps,
+};
 use gpui_kit::{AnyElement, App, IntoElement, Window};
 
 use crate::tree::{Props, Registry};
 
 const LIST: &str = "src/setup/Phones/PhoneList.tsx";
+const PAIR: &str = "src/setup/Phones/PairPhone.tsx";
 
 pub fn register(registry: &mut Registry) {
     registry.component(LIST, "PhoneList", phone_list);
+    registry.component(PAIR, "PairPhone", pair_phone);
 }
 
 fn phone_list(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
@@ -35,4 +39,30 @@ fn phone_list(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         });
     }
     list.into_any_element()
+}
+
+fn pair_phone(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
+    let mut pair = PairPhone::new(props.id(), props.de::<PairPhoneProps>());
+    let heard = |key: &str| {
+        props.handler(key).map(|handler| {
+            Rc::new(move |_: &mut Window, _: &mut App| handler.call(()))
+                as Rc<dyn Fn(&mut Window, &mut App)>
+        })
+    };
+    if let Some(on) = heard("onLetIn") {
+        pair = pair.on_let_in(move |w, cx| on(w, cx));
+    }
+    if let Some(on) = heard("onShutOut") {
+        pair = pair.on_shut_out(move |w, cx| on(w, cx));
+    }
+    if let Some(on) = heard("onNewCode") {
+        pair = pair.on_new_code(move |w, cx| on(w, cx));
+    }
+    if let Some(on) = heard("onDone") {
+        pair = pair.on_done(move |w, cx| on(w, cx));
+    }
+    if let Some(on) = heard("onPairAnother") {
+        pair = pair.on_pair_another(move |w, cx| on(w, cx));
+    }
+    pair.into_any_element()
 }
