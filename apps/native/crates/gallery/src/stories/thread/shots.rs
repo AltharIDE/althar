@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use althar_kit::css::El;
-use althar_kit_reads::shell::{ImageRef, ImageView, ThreadShell, ThreadShellProvider};
+use althar_kit_reads::shell::{ImageRef, ImageView};
 use althar_kit_thread::{
     part::IntoEl as _,
     shots::{Shot, Shots},
@@ -19,7 +19,6 @@ pub fn register(registry: &mut Registry) {
     registry.component(SHOTS, "Shots", |props, window, cx| {
         part(props, window, cx).into_any_element()
     });
-    registry.component("src/thread/Shell/Shell.tsx", "ThreadShellProvider", shell);
 }
 
 /// A story's pictures, each with the stand-in its `view` is, made as the story is drawn.
@@ -51,13 +50,4 @@ pub fn part(props: &Props, window: &mut Window, cx: &mut App) -> El {
         shots = shots.shown(shown);
     }
     shots.into_el(window, cx)
-}
-
-/// What the host gives the thread, as a story says it: an empty shell offers nothing.
-fn shell(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
-    let mut holder = div();
-    for child in props.children() {
-        holder = holder.child(child);
-    }
-    ThreadShellProvider::new(ThreadShell::default(), holder).into_any_element()
 }
