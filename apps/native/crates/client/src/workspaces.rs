@@ -14,6 +14,7 @@ use althar_store::sync::{Driver, Options, Runtime, workspace_of};
 use crate::api::Calls;
 use crate::calls::{Commands, ContractCalls};
 use crate::connected::Connected;
+use crate::reads::FeedLink;
 use crate::workspace::Workspace;
 
 /// This computer's workspace, by the id the app keeps it by until it knows the workspace's own.
@@ -181,8 +182,10 @@ impl Workspaces {
             entry.opening = true;
             Some((entry.connected.clone(), entry.here))
         })??;
+        let link = FeedLink::new();
         let calls = ContractCalls {
             connected: connected.clone(),
+            feed: link.clone(),
         };
         let clock = runtime.clock.clone();
         let driver = Driver::open(workspace_of(calls), runtime.clone(), options).await;
@@ -198,6 +201,7 @@ impl Workspaces {
             Calls::connected(connected),
             runtime,
         ));
+        link.set(workspace.feed().clone());
         self.with_mut(id, |entry| {
             entry.opening = false;
             entry.workspace = Some(workspace.clone());
