@@ -1722,7 +1722,7 @@ mod plays {
         div, px,
     };
 
-    use super::{Menu, MenuItem, MenuProps};
+    use super::{Menu, MenuItem, MenuProps, MenuRadioGroup, MenuRadioItem};
     use crate::primitives::{
         Button,
         harness::{after, app, click, keys, nodes, open},
@@ -1791,6 +1791,53 @@ mod plays {
         after(Duration::from_millis(100), cx);
         let first = named(accesskit::Role::MenuItem, "Page 0", cx).bounds;
         assert!(menu.contains(&first.center()), "{first:?} in {menu:?}");
+    }
+
+    /// A menu opened by an icon button with a tooltip of its own (a board lane's sort) gives focus back to it too.
+    #[test]
+    fn focus_goes_back_to_an_icon_button_with_a_tooltip() {
+        use crate::{
+            foundations::IconName,
+            primitives::{IconButton, IconButtonSize, Placement},
+        };
+        let app = Box::leak(Box::new(app()));
+        let cx = open(app, |_, _| {
+            div()
+                .child(
+                    Menu::new(
+                        "sort",
+                        IconButton::new("sort-button", IconName::Sort, "Sort Running")
+                            .size(IconButtonSize::Small)
+                            .tooltip(Some(Placement::Below)),
+                        "Order",
+                    )
+                    .child(
+                        MenuRadioGroup::new("Order", "started")
+                            .on_change(|_, _, _| {})
+                            .child(MenuRadioItem::new("started", "Oldest first"))
+                            .child(MenuRadioItem::new("status", "Status")),
+                    ),
+                )
+                .into_any_element()
+        });
+        click(
+            named(accesskit::Role::Button, "Sort Running", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        click(
+            named(accesskit::Role::MenuItemRadio, "Status", cx)
+                .bounds
+                .center(),
+            cx,
+        );
+        after(Duration::from_secs(1), cx);
+        assert!(!has(accesskit::Role::Menu, cx));
+        keys("enter", cx);
+        after(Duration::from_secs(1), cx);
+        named(accesskit::Role::Menu, "Order", cx);
     }
 
     /// `MenuFocus.test.tsx`: a menu that goes gives focus back to its button.

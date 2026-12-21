@@ -402,6 +402,8 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -426,6 +428,7 @@ dependencies = [
  "althar-tokens",
  "althar-words",
  "gpui-kit",
+ "serde",
 ]
 
 [[package]]
