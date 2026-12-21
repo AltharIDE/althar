@@ -16,6 +16,9 @@ use super::manage::where_of;
 
 static STYLES: Module = Module::new("renderer/features/workspaces/Workspaces.module.css");
 
+/// What closes a dialog of the workspaces'.
+pub type Close = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What the person asks of a workspace that didn't open.
 pub type Asked = Box<dyn Fn(&mut Window, &mut App)>;
 
