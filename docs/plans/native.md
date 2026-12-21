@@ -507,3 +507,17 @@ Proposed on 20 December 2026. Wave 0 has started: the native workspace
 window ships on the Node runtime as it is; its branches (`claude/runtime-r0-*`)
 are kept. The kit's styles are being compiled from its CSS modules, so each
 area's components are ported onto one engine, not hand-written boxes.
+
+21 December, the shell's windows: the app opens its window as Electron's does
+(1280×840, centred, never under 880×600), decides itself what closing the last
+one does (GPUI's own quitting off a Mac is off), keeps one app per profile on
+Windows too, holds `althar://` links until a window is open, puts its mark in
+the tray (ksni on Linux, since `tray-icon` needs GTK there; `tray-icon` on a
+Mac and Windows) with its sheet and menu, sets the app menu and its shortcuts,
+holds Cmd/Ctrl+Shift+Esc, and opens a notification's thread when it is
+clicked. Not yet: the edge's screen in the sheet, the island round a Mac's
+notch (a GPUI patch: a non-activating panel above the menu bar that lets the
+pointer through), Linux's window chrome per desktop and the panel's shade
+(`desktopChrome.ts`, `colorScheme.ts`), a draft link put in its composer, the
+in-tray notice and Quit's question, text zoom, and what Cmd/Ctrl+Shift+Esc
+stops (computer use, still a Node helper main starts).
