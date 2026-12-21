@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { channelsOver } from '../../../src/runtime/parent/channels'
 import type { Hearing, ParentClient } from '../../../src/runtime/parent/parent'
-import { pipeHere, pipeParent } from '../../../src/runtime/parent/pipeParent'
+import { pipeHere, pipeOn, pipeParent } from '../../../src/runtime/parent/pipeParent'
 
 /*
  * The native app as the runtime's parent: one pipe between them, carrying the control channel and every window's
@@ -272,18 +272,24 @@ describe('what says the native app started the runtime', () => {
     expect(() => pipeHere({ ALTHAR_PARENT: 'electron' }, fd)).toThrow()
   })
 
-  it('takes a pipe on Windows, where the app hands one, and a socket elsewhere, and not the other', async () => {
-    const fd = await socketFd()
-    const other = process.platform === 'win32' ? 'linux' : 'win32'
-    expect(pipeHere({ ALTHAR_PARENT: 'pipe' }, fd, process.platform)).toBe(fd)
-    expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, fd, other)).toThrow(/isn't on fd/)
-  })
-
-  it('refuses a descriptor that isn’t a socket, as a file left open on fd 3 would be', () => {
+  it('refuses a descriptor that isn’t a socket, as a file left open on fd 3 would be, where it can tell', () => {
     const dir = mkdtempSync(join(tmpdir(), 'althar-pipe-'))
     const file = openSync(join(dir, 'not-a-pipe'), 'w')
     try {
-      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file)).toThrow(/isn't on fd/)
+      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file, 'linux')).toThrow(/isn't on fd/)
+      expect(() => pipeHere({ ALTHAR_PARENT: 'pipe' }, file, 'darwin')).toThrow(/isn't on fd/)
+    } finally {
+      closeSync(file)
+      rmSync(dir, { recursive: true })
+    }
+  })
+
+  it('leaves a descriptor’s kind on Windows to the socket opened on it, which refuses a file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-pipe-'))
+    const file = openSync(join(dir, 'not-a-pipe'), 'w')
+    try {
+      expect(pipeHere({ ALTHAR_PARENT: 'pipe' }, file, 'win32')).toBe(file)
+      expect(() => pipeOn(file)).toThrow()
     } finally {
       closeSync(file)
       rmSync(dir, { recursive: true })
