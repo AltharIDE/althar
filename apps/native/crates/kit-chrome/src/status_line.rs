@@ -1095,13 +1095,15 @@ mod tests {
                 .flex()
                 .flex_col()
                 .justify_end()
+                // The status line's bar, which the drawer rises from (`bottom: calc(100% + 6px)`).
                 .child(
-                    StatusDrawer::new("drawer", "Drawer", "Storybook", height, max)
-                        .on_height(move |to, _, _| heights.borrow_mut().push(to))
-                        .on_lower(move |_, _| lowered.set(lowered.get() + 1))
-                        .child(div().child("output")),
+                    div().relative().h(gpui_kit::px(28.)).child(
+                        StatusDrawer::new("drawer", "Drawer", "Storybook", height, max)
+                            .on_height(move |to, _, _| heights.borrow_mut().push(to))
+                            .on_lower(move |_, _| lowered.set(lowered.get() + 1))
+                            .child(div().child("output")),
+                    ),
                 )
-                .child(div().h(gpui_kit::px(28.)))
                 .into_any_element()
         }
     }
