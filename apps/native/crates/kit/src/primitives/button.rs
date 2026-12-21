@@ -406,7 +406,7 @@ impl RenderOnce for Button {
                 )
             })
             .when_some(icon.filter(|_| !busy), |button, icon| {
-                button.element(Icon::new(icon).size(12.))
+                button.child(El::new().tag("svg").styling(Icon::new(icon).size(12.)))
             })
             .map(|button| match self.content {
                 Some(content) => button.element(content),
@@ -417,7 +417,12 @@ impl RenderOnce for Button {
                 }
             })
             .when_some(trailing_icon, |button, icon| {
-                button.element(Icon::new(icon).size(if small { 11. } else { 12. }))
+                // An `<svg>` of the button's, as a play's `querySelector('svg')` finds the web's.
+                button.child(El::new().tag("svg").styling(Icon::new(icon).size(if small {
+                    11.
+                } else {
+                    12.
+                })))
             })
             .when_some(kbd.clone(), |button, kbd| {
                 button.element(Kbd::new(kbd).on_fill(on_fill))
