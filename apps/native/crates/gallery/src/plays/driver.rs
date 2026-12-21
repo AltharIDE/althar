@@ -23,6 +23,9 @@ pub const PATIENCE: Duration = Duration::from_millis(1000);
 pub const INTERVAL: Duration = Duration::from_millis(50);
 /// A frame of a 60 Hz display, as the capture steps its own.
 pub const FRAME: Duration = Duration::from_millis(16);
+/// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
+/// run, and then, with none running, calls `afterEach` and says the story is rendered (`waitForAnimations`).
+pub const COMPLETING: Duration = Duration::from_millis(100);
 
 /// Why a run stopped: the play failed at a step, or the capture itself broke.
 pub enum Stop {
@@ -133,7 +136,8 @@ impl<'a, H: Host> Driver<'a, H> {
     }
 
     /// After the last step: keys let go; the pointer taken off the page, deaf, where it moved (user-event's leaves no
-    /// `:hover`, while what the page made of its moves stays); animations let finish; focus put down.
+    /// `:hover`, while what the page made of its moves stays); the story let complete, as Storybook lets it before
+    /// its `afterEach` (100 ms, then animations let finish); focus put down.
     fn finish(mut self) -> Result<(Played, Vec<Op>)> {
         let run = (|| -> Run<()> {
             self.let_go()?;
@@ -143,8 +147,13 @@ impl<'a, H: Host> Driver<'a, H> {
                 self.after_action()?;
                 self.op(Op::Deaf(false))?;
             }
+            // Storybook lets a story complete before `afterEach` (its `completing` phase): 100 ms pass, then every
+            // finite animation still running finishes.
+            self.advance(COMPLETING)?;
             let until = self.elapsed + PATIENCE;
-            while self.elapsed < until && self.frame_after(FRAME)? > 0 {}
+            while self.frame()? > 0 && self.elapsed < until {
+                self.op(Op::Tick(FRAME))?;
+            }
             self.op(Op::Blur)?;
             self.op(Op::Park)?;
             Ok(())

@@ -221,16 +221,20 @@ impl Page {
                     && block.layer == node.layer
             })
             .fold(
-                (String::new(), None::<Bounds<Pixels>>),
+                (String::new(), None::<&Block>),
                 |(mut words, before), block| {
                     // Words set apart on one line (a name in another face between two words) were the web's words
-                    // with a space between: a gap where nothing was painted, as wide as a space or more.
+                    // with a space between: a gap where nothing was painted, as wide as a space or more. Not
+                    // between two elements of the CSS engine's, which holds the document's own words and spaces:
+                    // a gap there is the layout's (a flex row's `gap`), and the web's text content has none.
                     if let Some(before) = before {
-                        let on_one_line = (block.bounds.center().y - before.center().y).abs()
-                            < before.size.height.min(block.bounds.size.height) / 2.;
-                        let gap = block.bounds.left() - before.right();
+                        let on_one_line = (block.bounds.center().y - before.bounds.center().y)
+                            .abs()
+                            < before.bounds.size.height.min(block.bounds.size.height) / 2.;
+                        let gap = block.bounds.left() - before.bounds.right();
                         if on_one_line
                             && gap >= px(2.)
+                            && !(self.in_engine(before) && self.in_engine(block))
                             && !words.ends_with(char::is_whitespace)
                             && !block.text.starts_with(char::is_whitespace)
                         {
@@ -238,10 +242,20 @@ impl Page {
                         }
                     }
                     words.push_str(&block.text);
-                    (words, Some(block.bounds))
+                    (words, Some(block))
                 },
             )
             .0
+    }
+
+    /// Whether a block of text was painted by an element of the kit's CSS engine.
+    fn in_engine(&self, block: &Block) -> bool {
+        self.dom.iter().any(|element| {
+            element.layer == block.layer
+                && element.lines.start <= block.lines.start
+                && block.lines.end <= element.lines.end
+                && !element.lines.is_empty()
+        })
     }
 
     /// The words an element of the CSS engine's holds, as [`Page::text_of`] reads a node's.

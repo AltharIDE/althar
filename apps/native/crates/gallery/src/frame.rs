@@ -24,8 +24,25 @@ use crate::{
     tree::{CellForcer, Drawing, Node, Scope, html},
 };
 
-/// How long after the story's first frame the forced states apply: the seventh frame, at 1/60 s each.
+/// How long after the story's first frame the forced states apply at the soonest: the seventh frame, at 1/60 s
+/// each. storybook-addon-pseudo-states rewrites the stylesheets when Storybook says the story is rendered, which it
+/// says 100 ms after the story is drawn, or, where a finite animation still runs then (an open popover's entrance),
+/// once every such animation has finished; what is forced is styled at the frame after.
 const PSEUDO_AFTER: Duration = Duration::from_micros(116_666);
+/// Storybook waits for animations no longer than this.
+const PSEUDO_AT_LAST: Duration = Duration::from_secs(5);
+
+thread_local! {
+    /// How many frames the story's view itself asked for as it drew its last frame, its forced states still held.
+    static HELD_ASKS: Cell<usize> = const { Cell::new(0) };
+    /// Whether anything but the view asked for the frame being drawn: an animation that still runs.
+    static ANIMATING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Told by whoever draws the story's frames, before each: how many things asked for it (`simulate_next_frame`).
+pub fn frame_asked(asked: usize) {
+    ANIMATING.set(asked > HELD_ASKS.replace(0));
+}
 
 /// `.sb-main-padded` and `#storybook-root`'s padding when centred: `1rem`.
 pub const PADDING: f32 = 16.;
@@ -46,6 +63,8 @@ pub struct StoryView {
     root: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When its first frame was drawn, on the app's clock.
     opened: Option<Instant>,
+    /// Whether its forced states apply by now.
+    forced: bool,
 }
 
 impl StoryView {
@@ -59,6 +78,7 @@ impl StoryView {
             layout,
             root,
             opened: None,
+            forced: false,
         }
     }
 }
@@ -66,15 +86,18 @@ impl StoryView {
 impl Render for StoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *cx.theme();
-        // storybook-addon-pseudo-states forces its states from a timer the story's first effects set, after the
-        // story is drawn: on the conformance's clock they are styled at the frame after 100 ms, and what they force
-        // eases in from there, as on the web.
+        // storybook-addon-pseudo-states forces its states once Storybook says the story is rendered
+        // (`PSEUDO_AFTER`): on the conformance's clock they are styled at the frame after 100 ms, or after the
+        // animations running then have finished, and what they force eases in from there, as on the web.
         let now = cx.background_executor().now();
         let opened = *self.opened.get_or_insert(now);
-        let held = now.duration_since(opened) < PSEUDO_AFTER;
+        let open = now.duration_since(opened);
+        self.forced |= open >= PSEUDO_AFTER && (!ANIMATING.get() || open >= PSEUDO_AT_LAST);
+        let held = !self.forced;
         self.drawing.pseudo.held.set(held);
         if held && !self.drawing.pseudo.rules.is_empty() {
             window.request_animation_frame();
+            HELD_ASKS.set(1);
         }
         let padding = match self.layout {
             Layout::Padded | Layout::Centered => px(PADDING),

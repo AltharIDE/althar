@@ -80,6 +80,9 @@ struct Recorder {
     names: HashMap<Key, &'static str>,
     /// Each thing's box in the last frame drawn, and in how many frames it changed from the frame before.
     steps: HashMap<Key, (Bounds<Pixels>, usize)>,
+    /// When each thing's box last changed, and whether it ever changed again a frame on: something moves it
+    /// through the boxes between, where the layout puts a thing elsewhere at once.
+    runs: HashMap<Key, (Duration, bool)>,
 }
 
 impl Recorder {
@@ -140,6 +143,15 @@ impl Recorder {
                 Some((before, changed)) => {
                     if boxes_differ(*before, row.bounds) {
                         (*before, *changed) = (row.bounds, *changed + 1);
+                        let now = self.now;
+                        let run = self.runs.entry(key).or_insert((now, false));
+                        // A frame on from its last change, not another change of the same moment (two steps of
+                        // a play at one time).
+                        let since = now.saturating_sub(run.0);
+                        if !since.is_zero() && since <= Duration::from_millis(17) {
+                            run.1 = true;
+                        }
+                        run.0 = now;
                     }
                 }
                 None => {
@@ -328,6 +340,7 @@ pub fn capture(
         parents: HashMap::new(),
         names: HashMap::new(),
         steps: HashMap::new(),
+        runs: HashMap::new(),
     };
     // The trigger: the story's first frame.
     let mut tree = Tree::new(cx, window);
@@ -623,7 +636,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
         return true;
     }
     // What layout alone took along didn't move of itself.
-    if carried(recorder, key) {
+    if carried(recorder, key) || put_elsewhere(recorder, key, &pairs) {
         return false;
     }
     // A node whose box jumps where the layout changes (a press opens what's under it) and stays: no transition or
@@ -678,6 +691,25 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             || (w - predicted.2).abs() > 0.05
             || (h - predicted.3).abs() > 0.05
     })
+}
+
+/// Whether a thing was only put elsewhere by the layout: it kept its size, it is painted where it is laid out as
+/// far from it as ever (no move of its own), and its box never changed a frame after it had, as an animation's
+/// does: it went at once where what opened or shut beside it left it (a composer under a panel that opens above
+/// it). The web reads a thing's own style, which such a shift never changes, so it lists no such thing.
+fn put_elsewhere(recorder: &Recorder, key: &Key, pairs: &[(&Row, Option<&Row>)]) -> bool {
+    let near = |one: Pixels, two: Pixels| (f32::from(one) - f32::from(two)).abs() < 0.05;
+    let Some((first, _)) = pairs.first() else {
+        return false;
+    };
+    let own = |row: &Row| row.bounds.origin - row.laid.origin;
+    let kept = pairs.iter().all(|(row, _)| {
+        near(row.bounds.size.width, first.bounds.size.width)
+            && near(row.bounds.size.height, first.bounds.size.height)
+            && near(own(row).x, own(first).x)
+            && near(own(row).y, own(first).y)
+    });
+    kept && !recorder.runs.get(key).is_some_and(|(_, ran)| *ran)
 }
 
 /// Whether a thing only went where layout took it: it kept its size, and each time it moved, something drawn wholly
@@ -828,6 +860,7 @@ mod tests {
             parents: HashMap::new(),
             names: Default::default(),
             steps: Default::default(),
+            runs: Default::default(),
         };
         assert!(!moves_itself(&recorded(&[100., 300., 300., 300.]), &key));
         assert!(moves_itself(&recorded(&[100., 200., 300., 300.]), &key));
@@ -868,6 +901,7 @@ mod tests {
             parents: Default::default(),
             names: Default::default(),
             steps: Default::default(),
+            runs: Default::default(),
         };
         assert!(moves_itself(&recorder, &fold));
         assert!(!moves_itself(&recorder, &under));
