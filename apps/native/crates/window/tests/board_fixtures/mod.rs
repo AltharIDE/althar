@@ -95,12 +95,16 @@ pub fn permission() -> BoardCall {
 /// pull request, and work settled.
 pub fn tasks_json() -> Vec<Value> {
     vec![
-        task_json(json!({ "taskId": "t1", "threadId": "th1", "title": "Add a retry", "slug": "add-a-retry", "phase": "planned" })),
+        task_json(
+            json!({ "taskId": "t1", "threadId": "th1", "title": "Add a retry", "slug": "add-a-retry", "phase": "planned" }),
+        ),
         task_json(json!({
             "taskId": "t2", "threadId": "th2", "title": "Fix the limit", "slug": "fix-the-limit", "phase": "running",
             "step": "review", "startedAt": "2026-10-01T09:00:00.000Z",
         })),
-        task_json(json!({ "taskId": "t3", "threadId": "th3", "title": "Ship it", "slug": "ship-it", "phase": "waiting" })),
+        task_json(
+            json!({ "taskId": "t3", "threadId": "th3", "title": "Ship it", "slug": "ship-it", "phase": "waiting" }),
+        ),
         task_json(json!({
             "taskId": "t4", "threadId": "th4", "title": "Rate-limit refunds", "slug": "rate-limit-refunds",
             "phase": "ready",

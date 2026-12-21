@@ -74,7 +74,11 @@ fn keeps_a_task_only_drafted_off_the_board_until_its_plan_comes() {
     let shown: Vec<&str> = [
         ids(&lanes.next),
         ids(&lanes.running),
-        lanes.waiting.iter().map(|one| one.task.task_id.as_str()).collect(),
+        lanes
+            .waiting
+            .iter()
+            .map(|one| one.task.task_id.as_str())
+            .collect(),
         ids(&lanes.stopped),
         ids(&lanes.ready),
         ids(&lanes.kept),
@@ -94,7 +98,10 @@ fn keeps_a_task_under_way_out_of_needs_you_until_the_call_it_waits_on_is_read_de
         .iter()
         .map(|work| (work.task_id.as_str(), work.phase))
         .collect();
-    assert_eq!(running, [("t2", TaskPhase::Running), ("t3", TaskPhase::Running)]);
+    assert_eq!(
+        running,
+        [("t2", TaskPhase::Running), ("t3", TaskPhase::Running)]
+    );
     assert_eq!(yours_of(&lanes), 2);
 }
 
@@ -104,7 +111,10 @@ fn moved(waiting: &[&str], plans: &[&str], id: &str, to: f64) -> Vec<(String, us
 }
 
 fn moves(expected: &[(&str, usize)]) -> Vec<(String, usize)> {
-    expected.iter().map(|(id, at)| ((*id).to_owned(), *at)).collect()
+    expected
+        .iter()
+        .map(|(id, at)| ((*id).to_owned(), *at))
+        .collect()
 }
 
 #[test]
@@ -117,11 +127,15 @@ fn moves_what_waits_among_what_waits_and_starts_a_plan_put_there_or_at_the_head_
 }
 
 #[test]
-fn starts_the_plans_a_row_is_put_below_top_down_each_ahead_of_it_after_it_goes_to_the_back_of_what_waits() {
+fn starts_the_plans_a_row_is_put_below_top_down_each_ahead_of_it_after_it_goes_to_the_back_of_what_waits()
+ {
     // What continues, below a plan that hasn't started: the plan starts ahead of it.
     assert_eq!(moved(&["a"], &["p"], "a", 1.), moves(&[("a", 0), ("p", 0)]));
     // Between two plans: the first starts, the second stays a plan.
-    assert_eq!(moved(&["a", "b"], &["p", "q"], "a", 2.), moves(&[("a", 1), ("p", 1)]));
+    assert_eq!(
+        moved(&["a", "b"], &["p", "q"], "a", 2.),
+        moves(&[("a", 1), ("p", 1)])
+    );
     assert_eq!(
         moved(&["a", "b"], &["p", "q"], "a", 3.),
         moves(&[("a", 1), ("p", 1), ("q", 2)])
@@ -129,7 +143,8 @@ fn starts_the_plans_a_row_is_put_below_top_down_each_ahead_of_it_after_it_goes_t
 }
 
 #[test]
-fn remembers_what_moved_in_across_a_reload_or_restart_and_every_task_it_has_drawn_however_many_there_are() {
+fn remembers_what_moved_in_across_a_reload_or_restart_and_every_task_it_has_drawn_however_many_there_are()
+ {
     let arrived = Arrived::new(Saved::in_memory());
     // Drawn outside Settled, then in it: this window watched it settle, so it moves in, once.
     arrived.watch(&["t6".to_owned()]);

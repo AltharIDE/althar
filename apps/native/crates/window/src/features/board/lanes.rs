@@ -265,7 +265,10 @@ pub fn lanes_over(
         Arc::new(task)
     });
     let arranged = laid(
-        of(&[TaskPhase::Running]).into_iter().chain(unread).collect(),
+        of(&[TaskPhase::Running])
+            .into_iter()
+            .chain(unread)
+            .collect(),
         plans,
     );
     // By their latest exchange, the latest first; one with nothing said yet, by when it began.
@@ -358,11 +361,7 @@ pub fn yours_by_project<T: InProject>(
             .push(task.clone());
     }
     for (project_id, call) in calls {
-        projects
-            .entry(project_id)
-            .or_default()
-            .1
-            .push(call.clone());
+        projects.entry(project_id).or_default().1.push(call.clone());
     }
     projects
         .into_iter()
@@ -427,7 +426,10 @@ pub fn moves_in_line(
     let mut lined = waits.clone();
     let mut moves = vec![(
         id.to_owned(),
-        order[..at].iter().filter(|one| waits.contains(*one)).count(),
+        order[..at]
+            .iter()
+            .filter(|one| waits.contains(*one))
+            .count(),
     )];
     lined.insert(id);
     for plan in starting {
