@@ -532,20 +532,25 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
     web.stop();
 }
 
-/// A server of the test's own on this computer, answering every request with `body`.
+/// A server of the test's own on this computer, answering every request with `body`. Each connection is answered on a
+/// thread of its own: Chromium opens connections it sends nothing on, and one of those mustn't hold the next up.
 fn serve(body: &'static str) -> String {
     let (server, port) = listener();
     std::thread::spawn(move || {
         for stream in server.incoming() {
-            use std::io::{Read, Write};
             let Ok(mut stream) = stream else { continue };
-            let mut buffer = [0u8; 4096];
-            let _ = stream.read(&mut buffer);
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let mut buffer = [0u8; 4096];
+                if !matches!(stream.read(&mut buffer), Ok(read) if read > 0) {
+                    return;
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
         }
     });
     format!("http://127.0.0.1:{port}/")
@@ -810,31 +815,39 @@ fn a_select_s_list_is_drawn_over_the_page_and_chosen_from() {
     while evaluate("document.readyState") != "complete" && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
-    // The newest frame before the list opens: below the select is white.
-    std::thread::sleep(Duration::from_millis(300));
-    let mut before = None;
-    while let Ok(event) = events.try_recv() {
-        if let PageEvent::Frame { pixels, .. } = event {
-            before = Some(pixels);
-        }
-    }
-    let before = before.expect("a frame");
+    // Below the select is white before the list opens: waited for, since a first frame can come before the page's own
+    // paint (blank, on Windows).
     let below = |pixels: &[u8]| pixels[(80 * 300 + 60) * 4..(80 * 300 + 60) * 4 + 4].to_vec();
-    assert_eq!(below(&before), [255, 255, 255, 255]);
+    wait_for(
+        &events,
+        "the page drawn",
+        |event| matches!(event, PageEvent::Frame { pixels, .. } if below(pixels) == [255, 255, 255, 255]),
+    );
     web.send(ToHelper::Focus {
         page,
         focused: true,
     });
-    for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
-        web.send(ToHelper::Mouse {
-            page,
-            kind,
-            x: 60.0,
-            y: 34.0,
-            button: Some(Button::Left),
-            clicks: 1,
-            modifiers: 0,
-        });
+    // A click before the page has drawn what it hit-tests against lands nowhere: clicked until the select has focus,
+    // which the click that opens its list gives it.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 60.0,
+                y: 34.0,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        if evaluate("document.activeElement && document.activeElement.id") == "pick"
+            || Instant::now() >= deadline
+        {
+            break;
+        }
     }
     // Its list is drawn into the page's frame, where white was.
     wait_for(

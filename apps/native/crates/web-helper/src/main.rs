@@ -33,6 +33,13 @@ pub fn say(message: &FromHelper) {
     let _ = out.flush();
 }
 
+/// Whether the helper says what Chromium tells it on its error stream, for finding a fault (`ALTHAR_WEB_DEBUG`, which
+/// the live tests read too).
+pub fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ALTHAR_WEB_DEBUG").is_some())
+}
+
 wrap_app! {
     struct HelperApp;
 

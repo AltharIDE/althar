@@ -45,8 +45,10 @@ jobs:
     env:
       CARGO_INCREMENTAL: '0'
       RUST_BACKTRACE: '1'
-      # The live tests, said as they go: a skipped one says so, and the helper's own errors land beside it.
+      # The live tests, said as they go: a skipped one says so, and the helper's own errors land beside it, with what
+      # each page said and what Chromium told the helper of its popups.
       LIVE: cargo test --locked --release -p althar-web-helper --test live -- --nocapture --test-threads=2
+      ALTHAR_WEB_DEBUG: '1'
     steps:
       - uses: actions/checkout@v5
       # CEF's wrapper is built with CMake and Ninja (cef-dll-sys); CEF itself needs what Chromium links on Linux, a
@@ -119,6 +121,26 @@ jobs:
             !apps/native/target/release/libcef.so
             !apps/native/target/release/libcef.dll
           key: native-web-built-${{ matrix.os }}-${{ hashFiles('apps/native/Cargo.lock', 'rust-toolchain.toml') }}
+
+      # The in-page driver the agents' tests run in a page, as Electron's build makes it; a test that needs it is
+      # skipped, saying so, where it didn't build.
+      - if: ${{ !cancelled() }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - if: ${{ !cancelled() }}
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      - if: ${{ !cancelled() }}
+        continue-on-error: true
+        working-directory: apps/desktop
+        run: npx vp build --config vite.overlay.config.ts && ls -l dist/overlay
 
       # Linux: on X11, the session's own platform, under Xvfb.
       - name: Live on Linux
