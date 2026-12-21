@@ -10,9 +10,11 @@
 //! Each frame is a new image in GPUI's atlas, the previous one dropped as the next is drawn: GPUI has no image it
 //! updates in place (the gate's note, docs/research/native-gates.md), the one patch to GPUI worth making early.
 
+mod canvas;
 mod keys;
 mod pane;
 
+pub use canvas::{CanvasPane, OpenCanvas, version_words};
 pub use pane::{PagePane, bar_address, device_box, keep_words, line_words, viewport_options};
 
 use std::sync::Arc;

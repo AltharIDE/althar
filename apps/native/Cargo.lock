@@ -607,6 +607,7 @@ dependencies = [
  "async-channel",
  "gpui-kit",
  "image",
+ "sha2",
  "smallvec",
 ]
 
