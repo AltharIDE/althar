@@ -1,0 +1,98 @@
+//! What the shell's services need of Althar's windows, as Electron's main reads its `BrowserWindow`s for them
+//! (`AttentionHooks`): which workspace the window in front is on, so a notification isn't shown for what shows
+//! already; a notification clicked, which opens its thread in the window; and how many things wait, which the edge's
+//! mark shows. The services ask from their own threads; what changes the window goes to the window's thread as a
+//! [`Told`], and what they read is kept here as the window's thread last said it.
+
+use std::sync::Mutex;
+
+use althar_shell::attention::AttentionHooks;
+use althar_shell::attention::notify::NotificationsState;
+
+/// What the services tell the window's thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// A notification was clicked: the workspace's window comes forward on the thread.
+    OpenThread {
+        workspace: String,
+        thread_id: String,
+    },
+    /// How many things wait on the person.
+    Waiting(u64),
+}
+
+/// The window's side of attention.
+pub struct WindowHooks {
+    /// The workspace the window in front is on; none while no window of Althar's is in front.
+    focused: Mutex<Option<String>>,
+    told: async_channel::Sender<Told>,
+}
+
+impl WindowHooks {
+    pub fn new(told: async_channel::Sender<Told>) -> WindowHooks {
+        WindowHooks {
+            focused: Mutex::new(None),
+            told,
+        }
+    }
+
+    /// The window in front is now on `workspace`, or none of Althar's is in front.
+    pub fn focused(&self, workspace: Option<String>) {
+        *self
+            .focused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = workspace;
+    }
+}
+
+impl AttentionHooks for WindowHooks {
+    fn focused_workspace(&self) -> Option<String> {
+        self.focused
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+    fn open_thread(&self, workspace: &str, thread_id: &str) {
+        let _ = self.told.try_send(Told::OpenThread {
+            workspace: workspace.to_owned(),
+            thread_id: thread_id.to_owned(),
+        });
+    }
+    /// Only this computer's workspace has a window yet (workspaces elsewhere come with wave 6), and its notifications
+    /// carry no name.
+    fn workspace_name(&self, _workspace_id: &str) -> Option<String> {
+        None
+    }
+    /// Updates hear it from the services themselves; the window shows nothing of it yet.
+    fn working(&self, _now: bool) {}
+    fn waiting(&self, count: u64) {
+        let _ = self.told.try_send(Told::Waiting(count));
+    }
+    /// Settings' Notifications section isn't drawn yet.
+    fn notifications(&self, _state: &NotificationsState) {}
+    fn awake_refused(&self, _refused: bool) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tells_the_windows_thread_of_a_click_and_of_what_waits_and_reads_what_is_in_front() {
+        let (told, hearing) = async_channel::unbounded();
+        let hooks = WindowHooks::new(told);
+        assert_eq!(hooks.focused_workspace(), None);
+        hooks.focused(Some("local".into()));
+        assert_eq!(hooks.focused_workspace().as_deref(), Some("local"));
+        hooks.open_thread("local", "thr_1");
+        hooks.waiting(3);
+        assert_eq!(
+            hearing.try_recv(),
+            Ok(Told::OpenThread {
+                workspace: "local".into(),
+                thread_id: "thr_1".into()
+            })
+        );
+        assert_eq!(hearing.try_recv(), Ok(Told::Waiting(3)));
+    }
+}

@@ -1,0 +1,316 @@
+//! Where Althar shows while the person works in another app (apps/desktop/src/main/edge/edgeWindows.ts): its mark in
+//! the tray, where the system shows one ([`tray`](crate::tray)), and the sheet a click on it opens beside it, 360 points
+//! wide, kept on its screen's work area (`althar_shell::edge::sheet_bounds`). The mark shows a dot while something waits,
+//! and its menu says how many; Open brings Althar's window forward, opened where none is, and Quit quits.
+//!
+//! Not as Electron's, said rather than approximated:
+//! - **The sheet is made anew for each click and closed as it loses the focus.** Electron hides it and keeps it three
+//!   minutes so it shows again at once, and makes it ready as the pointer comes over the mark; GPUI can't hide or show
+//!   an OS window once open (crates/window/PORTING.md), so there is nothing to keep.
+//! - **What the sheet draws stands in for the edge's screen** (renderer/features/edge, `EdgeView`: what waits listed as
+//!   the home lists it, answered there, the work in progress at its foot), which the window crate hasn't ported: it says
+//!   how many things wait and offers Open and Quit, as the mark's menu does.
+//! - **The island round a Mac's notch isn't drawn.** It needs a non-activating panel above the menu bar that lets the
+//!   pointer through where it draws nothing (Electron's `panel` type, `screen-saver` level, `setIgnoreMouseEvents`
+//!   with the pointer watched every 80 ms); GPUI's Mac windows have no such level or pass-through, which takes a patch
+//!   of its platform layer. Until then a Mac shows the mark in its menu bar, as one without a notch does.
+//! - **The panel's shade is the system's appearance** (GPUI's), where Electron reads the desktop's own panel scheme on
+//!   Linux (colorScheme.ts, not ported): on a desktop whose panel is dark under a light theme, the mark is drawn dark.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use althar_shell::edge::{Rect, SheetInput, Size, find_tray, gdbus, sheet_bounds, tray_items};
+use althar_window::views::style::{self, EDGE, GAP};
+use althar_words::words;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Context, InteractiveElement, IntoElement,
+    ParentElement, Render, StatefulInteractiveElement, Styled, Window, WindowAppearance,
+    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+};
+
+use crate::tray::{self, Heard, Mark, Shown};
+
+/// The sheet's width, its height before it has measured what it draws, and its gap from the screen's edge.
+const SHEET: (f64, f64, f64) = (360.0, 420.0, 6.0);
+
+/// What the edge asks of the app.
+pub trait EdgeDoes: 'static {
+    /// Brings Althar's window forward, opened where none is.
+    fn bring_forward(&self, cx: &mut App);
+    fn quit(&self, cx: &mut App);
+}
+
+/// The edge, on the window's thread.
+pub struct Edge {
+    mark: RefCell<Option<Box<dyn Mark>>>,
+    waiting: Cell<u64>,
+    sheet: RefCell<Option<AnyWindowHandle>>,
+    /// The sheet asked for and not yet open: a second click meanwhile does nothing.
+    opening: Cell<bool>,
+    heard: async_channel::Sender<Heard>,
+    does: Rc<dyn EdgeDoes>,
+}
+
+/// Whether the system shows a tray: as a build with the tests' hooks is told (`ALTHAR_FAKE_TRAY`, `1` or `0`), else
+/// as the system says (`althar_shell::edge::find_tray`).
+fn shows_tray() -> bool {
+    if cfg!(feature = "test-hooks") {
+        match std::env::var("ALTHAR_FAKE_TRAY").as_deref() {
+            Ok("1") => return true,
+            Ok("0") => return false,
+            _ => {}
+        }
+    }
+    find_tray(althar_shell::attention::notify::platform(), gdbus)
+}
+
+impl Edge {
+    /// Starts the edge: whether there is a tray is asked off the window's thread (the bus can take two seconds), and
+    /// the mark put there once it says.
+    pub fn start(does: Rc<dyn EdgeDoes>, cx: &mut App) -> Rc<Edge> {
+        let (heard, hearing) = async_channel::unbounded();
+        let edge = Rc::new(Edge {
+            mark: RefCell::new(None),
+            waiting: Cell::new(0),
+            sheet: RefCell::new(None),
+            opening: Cell::new(false),
+            heard,
+            does,
+        });
+        let (found, finding) = async_channel::bounded(1);
+        let asked = std::thread::Builder::new()
+            .name("althar-tray".into())
+            .spawn(move || {
+                let _ = found.send_blocking(shows_tray());
+            });
+        if asked.is_ok() {
+            let shown = edge.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                if finding.recv().await == Ok(true) {
+                    cx.update(|cx| shown.show_mark(cx));
+                }
+            })
+            .detach();
+        }
+        let hears = edge.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            while let Ok(heard) = hearing.recv().await {
+                cx.update(|cx| hears.hear(heard, cx));
+            }
+        })
+        .detach();
+        edge
+    }
+
+    /// Whether Althar's mark is in the tray: where it is, closing the last window leaves Althar there.
+    pub fn in_tray(&self) -> bool {
+        self.mark.borrow().is_some()
+    }
+
+    /// How many things wait on the person changed: the mark's dot and its menu say so.
+    pub fn waiting(self: &Rc<Edge>, count: u64, cx: &mut App) {
+        if self.waiting.replace(count) == count {
+            return;
+        }
+        let shown = self.shown(cx);
+        if let Some(mark) = self.mark.borrow_mut().as_mut() {
+            mark.show(shown);
+        }
+        if let Some(sheet) = *self.sheet.borrow() {
+            let _ = sheet.update(cx, |root, _, cx| {
+                if let Ok(sheet) = root.downcast::<Sheet>() {
+                    sheet.update(cx, |sheet, cx| {
+                        sheet.waiting = count;
+                        cx.notify();
+                    });
+                }
+            });
+        }
+    }
+
+    /// A click on the mark, as the tests' driver makes one where no tray can be pressed.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn clicked(self: &Rc<Edge>, cx: &mut App) {
+        self.hear(Heard::Clicked, cx);
+    }
+
+    /// Whether the sheet is open.
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn sheet_open(&self) -> bool {
+        self.sheet.borrow().is_some()
+    }
+
+    fn shown(&self, cx: &App) -> Shown {
+        let platform = althar_shell::attention::notify::platform();
+        let dark = matches!(
+            cx.window_appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let waiting = self.waiting.get();
+        Shown {
+            picture: tray::picture(platform, dark, waiting > 0).1,
+            menu: tray_items(waiting),
+        }
+    }
+
+    fn show_mark(self: &Rc<Edge>, cx: &mut App) {
+        if self.in_tray() {
+            return;
+        }
+        *self.mark.borrow_mut() = tray::put(self.shown(cx), self.heard.clone());
+    }
+
+    fn hear(self: &Rc<Edge>, heard: Heard, cx: &mut App) {
+        match heard {
+            Heard::Clicked => self.toggle_sheet(cx),
+            Heard::Open => self.does.bring_forward(cx),
+            Heard::Quit => self.does.quit(cx),
+        }
+    }
+
+    /// Opens the sheet beside the mark, or closes it where it is open.
+    fn toggle_sheet(self: &Rc<Edge>, cx: &mut App) {
+        if self.opening.get() {
+            return;
+        }
+        let open = self.sheet.borrow_mut().take();
+        if let Some(sheet) = open {
+            let _ = sheet.update(cx, |_, window, _| window.remove_window());
+            return;
+        }
+        let Some(display) = cx.primary_display() else {
+            return;
+        };
+        let area = display.visible_bounds();
+        let place = sheet_bounds(&SheetInput {
+            // Neither ksni nor tray-icon off Windows says where the mark is: the sheet goes to the top right, as
+            // Electron's does where the tray gives no bounds (Linux).
+            mark: None,
+            work_area: Rect {
+                x: f64::from(f32::from(area.origin.x)),
+                y: f64::from(f32::from(area.origin.y)),
+                width: f64::from(f32::from(area.size.width)),
+                height: f64::from(f32::from(area.size.height)),
+            },
+            size: Size {
+                width: SHEET.0,
+                height: SHEET.1,
+            },
+            gap: SHEET.2,
+            mac: cfg!(target_os = "macos"),
+        });
+        let bounds = Bounds {
+            origin: point(px(place.x as f32), px(place.y as f32)),
+            size: size(px(place.width as f32), px(place.height as f32)),
+        };
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: None,
+            focus: true,
+            show: true,
+            kind: WindowKind::PopUp,
+            is_movable: false,
+            is_resizable: false,
+            display_id: Some(display.id()),
+            app_id: Some("althar".into()),
+            ..Default::default()
+        };
+        let edge = self.clone();
+        let waiting = self.waiting.get();
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| {
+                // Gone from the front, it closes, as Electron's hides on blur.
+                cx.observe_window_activation(window, |_: &mut Sheet, window, _| {
+                    if !window.is_window_active() {
+                        window.remove_window();
+                    }
+                })
+                .detach();
+                Sheet {
+                    waiting,
+                    edge: edge.clone(),
+                }
+            })
+        });
+        self.opening.set(true);
+        let edge = self.clone();
+        cx.spawn(async move |_: &mut AsyncApp| {
+            match opened.await {
+                Ok((sheet, _)) => *edge.sheet.borrow_mut() = Some(sheet),
+                Err(error) => eprintln!("The tray's sheet didn't open: {error}"),
+            }
+            edge.opening.set(false);
+        })
+        .detach();
+    }
+
+    /// The sheet closed, however it did.
+    fn sheet_closed(&self) {
+        self.sheet.borrow_mut().take();
+    }
+}
+
+/// The tray's sheet: how many things wait, Open and Quit, standing in for the edge's screen (see the module's doc).
+pub struct Sheet {
+    waiting: u64,
+    edge: Rc<Edge>,
+}
+
+impl Drop for Sheet {
+    fn drop(&mut self) {
+        self.edge.sheet_closed();
+    }
+}
+
+impl Render for Sheet {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Sheet>) -> impl IntoElement {
+        let theme = style::theme();
+        let said = &words().main.app.edge;
+        let row = |id: &'static str, label: String| {
+            div()
+                .id(id)
+                .px(px(EDGE))
+                .py(px(GAP))
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(style::colour(theme.n_3)))
+                .child(label)
+        };
+        let open = self.edge.clone();
+        let quit = self.edge.clone();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(GAP / 2.0))
+            .p(px(GAP))
+            .bg(style::colour(theme.n_1))
+            .text_color(style::colour(theme.t_1))
+            .text_size(style::text())
+            .line_height(style::line())
+            .child(row("open", said.open.to_owned()).on_click(cx.listener(
+                move |_, _, window, cx| {
+                    window.remove_window();
+                    open.does.bring_forward(cx);
+                },
+            )))
+            .when_some(
+                (self.waiting > 0).then(|| said.waiting(self.waiting as f64)),
+                |sheet, waits| {
+                    sheet.child(
+                        div()
+                            .px(px(EDGE))
+                            .text_color(style::colour(theme.t_2))
+                            .child(waits),
+                    )
+                },
+            )
+            .child(div().h(px(1.0)).mx(px(EDGE)).bg(style::colour(theme.line)))
+            .child(
+                row("quit", said.quit.to_owned())
+                    .on_click(cx.listener(move |_, _, _, cx| quit.does.quit(cx))),
+            )
+    }
+}

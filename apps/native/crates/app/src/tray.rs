@@ -1,0 +1,316 @@
+//! Althar's mark in the system tray, as Electron's main puts it there (apps/desktop/src/main/edge/edgeWindows.ts): its
+//! picture, light on a dark panel and dark on a light one, with a dot while something waits; "Althar" as its tooltip; a
+//! click that opens or closes the edge's sheet; and off a Mac a menu (Open Althar, what waits, Quit), since a click on
+//! the mark itself may not reach the app there.
+//!
+//! - **Linux**: the mark goes to the session bus's StatusNotifierWatcher, as Electron hands it there, through `ksni`
+//!   (the StatusNotifierItem and its dbusmenu, on zbus, with no GTK). The plan named `tray-icon`, but on Linux it needs
+//!   GTK and libappindicator and a GTK loop of their own, which GPUI doesn't run. Whether a tray shows what it holds is
+//!   asked first ([`althar_shell::edge::find_tray`]), so a desktop with none (stock GNOME) gets no mark.
+//! - **macOS and Windows** (unverified, no runner): `tray-icon`, built without its Linux default, made on the window's
+//!   thread, whose run loop (AppKit's, Win32's) GPUI pumps. A Mac's mark is a template the menu bar tints; it has no
+//!   menu, as Electron's has none there.
+//!
+//! Whatever the platform, what the mark is told comes from the window's thread, and what it hears goes back there as a
+//! [`Heard`] on a channel.
+
+use althar_shell::edge::{TrayItem, mark_file};
+
+/// What the person did with the mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// A click on the mark: the sheet opens or closes.
+    Clicked,
+    /// Open Althar, from its menu.
+    Open,
+    /// Quit, from its menu.
+    Quit,
+}
+
+/// The mark's picture: which of resources/tray, and its pixels at twice the size, as a PNG.
+pub fn picture(platform: &str, dark_panel: bool, yours: bool) -> (&'static str, &'static [u8]) {
+    macro_rules! tray {
+        ($name:literal) => {
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../desktop/resources/tray/",
+                $name
+            ))
+            .as_slice()
+        };
+    }
+    let name = mark_file(platform, dark_panel, yours);
+    let bytes = match name.as_str() {
+        "markDark.png" => tray!("markDark@2x.png"),
+        "markLight.png" => tray!("markLight@2x.png"),
+        "markYoursDark.png" => tray!("markYoursDark@2x.png"),
+        "markYoursLight.png" => tray!("markYoursLight@2x.png"),
+        "markYoursTemplate.png" => tray!("markYoursTemplate@2x.png"),
+        _ => tray!("markTemplate@2x.png"),
+    };
+    (if yours { "markYours" } else { "mark" }, bytes)
+}
+
+/// A PNG's pixels, straight RGBA, with its size.
+pub fn rgba(png_bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buffer = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buffer).ok()?;
+    let pixels = &buffer[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => pixels.to_vec(),
+        png::ColorType::Rgb => pixels
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::GrayscaleAlpha => pixels
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::Indexed => return None,
+    };
+    Some((info.width, info.height, rgba))
+}
+
+/// What the mark shows: its picture and, off a Mac, its menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub picture: &'static [u8],
+    pub menu: Vec<TrayItem>,
+}
+
+/// The mark in the system's tray, while it is there; dropped, it goes.
+pub trait Mark {
+    /// Shows `shown` in place of what it showed.
+    fn show(&mut self, shown: Shown);
+}
+
+/// Puts the mark in the tray, its clicks and menu heard on `heard`; none where the platform's tray can't take it.
+pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
+    platform::put(shown, heard)
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    use ksni::blocking::TrayMethods as _;
+    use ksni::menu::{MenuItem, StandardItem};
+
+    use super::{Heard, Mark, Shown, rgba};
+    use althar_shell::edge::TrayItem;
+
+    /// The StatusNotifierItem: what it shows, and where what it hears goes.
+    struct Item {
+        shown: Shown,
+        heard: async_channel::Sender<Heard>,
+    }
+
+    impl ksni::Tray for Item {
+        fn id(&self) -> String {
+            "althar".into()
+        }
+        fn title(&self) -> String {
+            "Althar".into()
+        }
+        fn tool_tip(&self) -> ksni::ToolTip {
+            ksni::ToolTip {
+                title: "Althar".into(),
+                ..Default::default()
+            }
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let Some((width, height, pixels)) = rgba(self.shown.picture) else {
+                return Vec::new();
+            };
+            // ARGB32 in network order, as the specification has it.
+            let data = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[3], p[0], p[1], p[2]])
+                .collect();
+            vec![ksni::Icon {
+                width: width as i32,
+                height: height as i32,
+                data,
+            }]
+        }
+        fn activate(&mut self, _x: i32, _y: i32) {
+            let _ = self.heard.try_send(Heard::Clicked);
+        }
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            self.shown
+                .menu
+                .iter()
+                .map(|item| match item {
+                    TrayItem::Separator => MenuItem::Separator,
+                    TrayItem::Item { label, action } => {
+                        let heard = match action {
+                            althar_shell::edge::TrayAction::Open => Heard::Open,
+                            althar_shell::edge::TrayAction::Quit => Heard::Quit,
+                        };
+                        StandardItem {
+                            label: label.replace('_', "__"),
+                            activate: Box::new(move |item: &mut Item| {
+                                let _ = item.heard.try_send(heard);
+                            }),
+                            ..Default::default()
+                        }
+                        .into()
+                    }
+                })
+                .collect()
+        }
+    }
+
+    struct Sni(ksni::blocking::Handle<Item>);
+
+    impl Mark for Sni {
+        fn show(&mut self, shown: Shown) {
+            self.0.update(|item| item.shown = shown);
+        }
+    }
+
+    impl Drop for Sni {
+        fn drop(&mut self) {
+            let _ = self.0.shutdown();
+        }
+    }
+
+    pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
+        // Inside Flatpak's sandbox a well-known name can't be owned (ksni's note, as Chromium found).
+        let sandboxed = std::path::Path::new("/.flatpak-info").exists();
+        match (Item { shown, heard }).disable_dbus_name(sandboxed).spawn() {
+            Ok(handle) => Some(Box::new(Sni(handle))),
+            Err(error) => {
+                eprintln!("Althar's mark couldn't go in the tray: {error}");
+                None
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod platform {
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use tray_icon::{
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    };
+
+    use super::{Heard, Mark, Shown, rgba};
+    use althar_shell::edge::{TrayAction, TrayItem};
+
+    struct Native {
+        icon: TrayIcon,
+    }
+
+    fn icon(shown: &Shown) -> Option<Icon> {
+        let (width, height, pixels) = rgba(shown.picture)?;
+        Icon::from_rgba(pixels, width, height).ok()
+    }
+
+    /// Off a Mac, its menu; each item's id is what it does.
+    fn menu(shown: &Shown) -> Option<Menu> {
+        if cfg!(target_os = "macos") {
+            return None;
+        }
+        let menu = Menu::new();
+        for item in &shown.menu {
+            let _ = match item {
+                TrayItem::Separator => menu.append(&PredefinedMenuItem::separator()),
+                TrayItem::Item { label, action } => {
+                    let id = match action {
+                        TrayAction::Open => "open",
+                        TrayAction::Quit => "quit",
+                    };
+                    menu.append(&MenuItem::with_id(id, label, true, None))
+                }
+            };
+        }
+        Some(menu)
+    }
+
+    impl Mark for Native {
+        fn show(&mut self, shown: Shown) {
+            let _ = self.icon.set_icon(icon(&shown));
+            if let Some(menu) = menu(&shown) {
+                self.icon.set_menu(Some(Box::new(menu)));
+            }
+        }
+    }
+
+    pub fn put(shown: Shown, heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
+        let clicks = heard.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                let _ = clicks.try_send(Heard::Clicked);
+            }
+        }));
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            let _ = heard.try_send(match event.id.0.as_str() {
+                "quit" => Heard::Quit,
+                _ => Heard::Open,
+            });
+        }));
+        let mut builder = TrayIconBuilder::new()
+            .with_tooltip("Althar")
+            // A Mac's mark is a template the menu bar tints; a click opens the sheet, never a menu.
+            .with_icon_as_template(cfg!(target_os = "macos"))
+            .with_menu_on_left_click(false);
+        if let Some(icon) = icon(&shown) {
+            builder = builder.with_icon(icon);
+        }
+        if let Some(menu) = menu(&shown) {
+            builder = builder.with_menu(Box::new(menu));
+        }
+        match builder.build() {
+            Ok(icon) => Some(Box::new(Native { icon })),
+            Err(error) => {
+                eprintln!("Althar's mark couldn't go in the tray: {error}");
+                None
+            }
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+mod platform {
+    use super::{Heard, Mark, Shown};
+
+    pub fn put(_shown: Shown, _heard: async_channel::Sender<Heard>) -> Option<Box<dyn Mark>> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draws_the_mark_light_on_a_dark_panel_and_its_dot_while_something_waits() {
+        let (name, bytes) = picture("linux", true, true);
+        assert_eq!(name, "markYours");
+        let (width, height, pixels) = rgba(bytes).expect("a picture");
+        assert!(width > 0 && height > 0);
+        assert_eq!(pixels.len(), (width * height * 4) as usize);
+        assert_ne!(
+            picture("linux", true, false).1,
+            picture("linux", false, false).1
+        );
+        assert_ne!(
+            picture("darwin", false, false).1,
+            picture("linux", false, false).1
+        );
+    }
+}
