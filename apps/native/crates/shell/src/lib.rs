@@ -17,3 +17,4 @@ pub mod runtime_process;
 pub mod services;
 pub mod system;
 pub mod updates;
+pub mod workspaces;
