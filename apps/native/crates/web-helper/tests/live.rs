@@ -135,7 +135,14 @@ fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
         page,
         focused: true,
     });
-    click(100.0, 35.0);
+    // A click before the page has drawn what it hit-tests against lands nowhere: clicked until the field has focus.
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.activeElement && document.activeElement.id").unwrap() != "field"
+        && Instant::now() < deadline
+    {
+        click(100.0, 35.0);
+        std::thread::sleep(Duration::from_millis(100));
+    }
     for character in "hi".chars() {
         let key_code = character.to_ascii_uppercase() as i32;
         web.send(ToHelper::Key {
@@ -883,7 +890,7 @@ fn a_canvas_version_is_drawn_from_the_artifact_store_and_exported_as_a_pdf() {
                 json!({ "expression": format!("location.href = {}", json!(to)) }),
                 WAIT,
             )
-            .unwrap();
+            .ok();
     };
     go("althar-canvas://cnv_0123456789abcdef0123456789abcdef/v2/");
     wait_for(
@@ -969,16 +976,22 @@ fn an_input_method_s_composition_shows_in_the_page_and_its_commit_is_typed() {
         page,
         focused: true,
     });
-    for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
-        web.send(ToHelper::Mouse {
-            page,
-            kind,
-            x: 60.0,
-            y: 25.0,
-            button: Some(Button::Left),
-            clicks: 1,
-            modifiers: 0,
-        });
+    let deadline = Instant::now() + WAIT;
+    while evaluate("document.activeElement && document.activeElement.id") != "field"
+        && Instant::now() < deadline
+    {
+        for kind in [MouseKind::Move, MouseKind::Down, MouseKind::Up] {
+            web.send(ToHelper::Mouse {
+                page,
+                kind,
+                x: 60.0,
+                y: 25.0,
+                button: Some(Button::Left),
+                clicks: 1,
+                modifiers: 0,
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
     evaluate(
         "window.composing = []; field.addEventListener('compositionupdate', e => composing.push(e.data))",
@@ -1036,6 +1049,71 @@ fn an_input_method_s_composition_shows_in_the_page_and_its_commit_is_typed() {
         evaluate("composing[0]"),
         "にほ",
         "the page heard the composition as one"
+    );
+    web.stop();
+}
+
+#[test]
+fn a_page_beside_the_conversation_goes_only_where_the_guards_let_it() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("guards", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let url = serve("<html><head><title>Start</title></head><body>start</body></html>");
+    let (tell, events) = mpsc::channel();
+    let page = web
+        .open(
+            Opening {
+                url: url.clone(),
+                width: 400,
+                height: 300,
+                scale: 1.0,
+                purpose: Purpose::Beside,
+                profile: None,
+                listening: vec![],
+                allowed: vec![],
+            },
+            move |event| {
+                let _ = tell.send(event);
+            },
+        )
+        .unwrap();
+    wait_for(
+        &events,
+        "the first load",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { loading: false, url, .. }) if !url.is_empty()),
+    );
+    let devtools = web.devtools(page).unwrap();
+    let run = |script: &str| {
+        // A script that sends the page elsewhere may lose its context before it answers: what it did is what counts.
+        let _ = devtools.call(
+            "Runtime.evaluate",
+            json!({ "expression": script, "returnByValue": true, "userGesture": true }),
+            WAIT,
+        );
+    };
+    // A page sending itself to anything but a web page is refused where it is. (A `file:` address Chromium refuses
+    // itself, before the guards are asked.)
+    run("location.href = 'althar-canvas://c1/v1/'");
+    wait_for(
+        &events,
+        "the scheme refused",
+        |event| matches!(event, PageEvent::Said(FromHelper::Refused { url, why, .. }) if url.starts_with("althar-canvas:") && why == "scheme"),
+    );
+    // A sign-in of Althar's own service goes to the person's browser.
+    run("location.href = 'https://claude.ai/login'");
+    wait_for(
+        &events,
+        "the sign-in sent outside",
+        |event| matches!(event, PageEvent::Said(FromHelper::Outside { url, .. }) if url == "https://claude.ai/login"),
+    );
+    // A pop-up opens in the same view.
+    run(&format!("window.open({})", json!(format!("{url}next"))));
+    wait_for(
+        &events,
+        "the pop-up in the same view",
+        |event| matches!(event, PageEvent::Said(FromHelper::Address { url: at, loading: false, .. }) if at.ends_with("/next")),
     );
     web.stop();
 }

@@ -23,6 +23,8 @@ struct Page {
 thread_local! {
     static PAGES: RefCell<HashMap<PageId, Page>> = RefCell::new(HashMap::new());
     static QUITTING: Cell<bool> = const { Cell::new(false) };
+    /// Pages whose context is being made, and what they were told meanwhile.
+    static PENDING: RefCell<HashMap<PageId, Vec<ToHelper>>> = RefCell::new(HashMap::new());
 }
 
 static CACHE: OnceLock<PathBuf> = OnceLock::new();
@@ -97,9 +99,34 @@ fn text(value: &str) -> CefString {
     CefString::from(value)
 }
 
+/// What a page waits on while its request context is made: CEF makes a context apart from the global one
+/// asynchronously; the page is made once CEF says its context is ready, with the canvas scheme served in it. (A
+/// canvas's requests are answered per request too, `schemes.rs`, as a factory isn't always in place for a first load.)
+struct Making {
+    page: PageId,
+    url: String,
+    shared: Arc<Shared>,
+}
+
+wrap_request_context_handler! {
+    struct PageContext {
+        making: Arc<Mutex<Option<Making>>>,
+    }
+
+    impl RequestContextHandler {
+        fn on_request_context_initialized(&self, request_context: Option<&mut RequestContext>) {
+            let (Some(context), Some(making)) = (request_context, self.making.lock().ok().and_then(|mut making| making.take())) else {
+                return;
+            };
+            crate::schemes::serve_in(context);
+            make(making, context);
+        }
+    }
+}
+
 /// Where a page's cookies and storage go: a profile folder under the cache root, or nowhere (kept in memory) for one
-/// that keeps nothing.
-fn context_for(purpose: Purpose, profile: Option<&str>) -> Option<RequestContext> {
+/// that keeps nothing. The page is made as the context is ready.
+fn context_for(purpose: Purpose, profile: Option<&str>, making: Making) {
     let cache_path = match (purpose, profile, CACHE.get()) {
         (Purpose::Beside, Some(profile), Some(root)) => {
             let path = Path::new(profile);
@@ -114,12 +141,104 @@ fn context_for(purpose: Purpose, profile: Option<&str>) -> Option<RequestContext
         persist_session_cookies: 1,
         ..Default::default()
     };
-    let context = request_context_create_context(Some(&settings), None)?;
-    crate::schemes::serve_in(&context);
-    Some(context)
+    let page = making.page;
+    let mut handler = PageContext::new(Arc::new(Mutex::new(Some(making))));
+    PENDING.with(|pending| pending.borrow_mut().insert(page, Vec::new()));
+    if request_context_create_context(Some(&settings), Some(&mut handler)).is_none() {
+        PENDING.with(|pending| pending.borrow_mut().remove(&page));
+        say(&FromHelper::Crashed {
+            page,
+            why: "CEF didn't make the page's context".into(),
+        });
+    }
+}
+
+/// Makes a page's browser in its ready context, then does what the window asked of it meanwhile.
+fn make(making: Making, context: &mut RequestContext) {
+    let Making { page, url, shared } = making;
+    let mut client = cef_page::client(shared.clone());
+    let window = WindowInfo {
+        windowless_rendering_enabled: 1,
+        runtime_style: RuntimeStyle::ALLOY,
+        ..Default::default()
+    };
+    let settings = BrowserSettings {
+        windowless_frame_rate: 60,
+        ..Default::default()
+    };
+    let waited = PENDING
+        .with(|pending| pending.borrow_mut().remove(&page))
+        .unwrap_or_default();
+    if QUITTING.with(Cell::get) {
+        return;
+    }
+    let Some(browser) = browser_host_create_browser_sync(
+        Some(&window),
+        Some(&mut client),
+        Some(&text(&url)),
+        Some(&settings),
+        None,
+        Some(context),
+    ) else {
+        say(&FromHelper::Crashed {
+            page,
+            why: "CEF didn't make the page".into(),
+        });
+        return;
+    };
+    let devtools = browser.host().and_then(|host| {
+        let mut observer = cef_page::devtools_observer(page);
+        host.add_dev_tools_message_observer(Some(&mut observer))
+    });
+    crate::schemes::page_is(browser.identifier(), Some(page));
+    PAGES.with(|pages| {
+        pages.borrow_mut().insert(
+            page,
+            Page {
+                browser,
+                shared,
+                _devtools: devtools,
+            },
+        );
+    });
+    for message in waited {
+        handle(message);
+    }
+}
+
+/// The page a line is about, where it is about one.
+fn page_in(message: &ToHelper) -> Option<PageId> {
+    match message {
+        ToHelper::Open { .. } | ToHelper::Respond { .. } | ToHelper::Quit => None,
+        ToHelper::Resize { page, .. }
+        | ToHelper::Navigate { page, .. }
+        | ToHelper::Move { page, .. }
+        | ToHelper::Mouse { page, .. }
+        | ToHelper::Wheel { page, .. }
+        | ToHelper::Key { page, .. }
+        | ToHelper::Compose { page, .. }
+        | ToHelper::Text { page, .. }
+        | ToHelper::Focus { page, .. }
+        | ToHelper::Shown { page, .. }
+        | ToHelper::Devtools { page, .. }
+        | ToHelper::Close { page } => Some(*page),
+    }
 }
 
 fn handle(message: ToHelper) {
+    // A page still waiting on its context hears what it was told once it is made.
+    if let Some(page) = page_in(&message) {
+        let queued = PENDING.with(|pending| match pending.borrow_mut().get_mut(&page) {
+            Some(waiting) => {
+                waiting.push(message.clone());
+                true
+            }
+            None => false,
+        });
+        if queued {
+            return;
+        }
+    }
     match message {
         ToHelper::Open {
             page,
@@ -161,46 +280,7 @@ fn handle(message: ToHelper) {
                     popup: None,
                 }),
             });
-            let mut client = cef_page::client(shared.clone());
-            let window = WindowInfo {
-                windowless_rendering_enabled: 1,
-                runtime_style: RuntimeStyle::ALLOY,
-                ..Default::default()
-            };
-            let settings = BrowserSettings {
-                windowless_frame_rate: 60,
-                ..Default::default()
-            };
-            let mut context = context_for(purpose, profile.as_deref());
-            let Some(browser) = browser_host_create_browser_sync(
-                Some(&window),
-                Some(&mut client),
-                Some(&text(&url)),
-                Some(&settings),
-                None,
-                context.as_mut(),
-            ) else {
-                say(&FromHelper::Crashed {
-                    page,
-                    why: "CEF didn't make the page".into(),
-                });
-                return;
-            };
-            let devtools = browser.host().and_then(|host| {
-                let mut observer = cef_page::devtools_observer(page);
-                host.add_dev_tools_message_observer(Some(&mut observer))
-            });
-            crate::schemes::page_is(browser.identifier(), Some(page));
-            PAGES.with(|pages| {
-                pages.borrow_mut().insert(
-                    page,
-                    Page {
-                        browser,
-                        shared,
-                        _devtools: devtools,
-                    },
-                );
-            });
+            context_for(purpose, profile.as_deref(), Making { page, url, shared });
         }
         ToHelper::Resize {
             page,

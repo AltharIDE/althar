@@ -302,7 +302,7 @@ wrap_life_span_handler! {
         #[allow(clippy::too_many_arguments)]
         fn on_before_popup(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _frame: Option<&mut Frame>,
             _popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
@@ -316,10 +316,24 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            // No page opens a window of its own: the window decides what an address it asked for becomes, as
-            // Electron's `setWindowOpenHandler` denied every one.
-            if self.shared.purpose == Purpose::Beside {
-                say(&FromHelper::Popup { page: self.shared.page, url: string(target_url) });
+            // No page opens a window of its own (Electron's `setWindowOpenHandler` denied every one): beside a
+            // conversation, a web page opens in the same view, a sign-in in the person's browser, and anything else
+            // is refused (`guards.ts`'s `popUp`); a canvas's goes to the window, which sends an HTTP page outside.
+            let url = string(target_url);
+            match self.shared.purpose {
+                Purpose::Beside => match althar_web::guards::pop_up(&url) {
+                    althar_web::guards::Verdict::Go => {
+                        if let Some(frame) = browser.and_then(|browser| browser.main_frame()) {
+                            frame.load_url(Some(&CefString::from(url.as_str())));
+                        }
+                    }
+                    althar_web::guards::Verdict::SignIn(_) => say(&FromHelper::Outside { page: self.shared.page, url }),
+                    althar_web::guards::Verdict::Refuse(refusal) => {
+                        say(&FromHelper::Refused { page: self.shared.page, url, why: refusal.as_str().into() })
+                    }
+                },
+                Purpose::Canvas => say(&FromHelper::Popup { page: self.shared.page, url }),
+                Purpose::Shot => {}
             }
             1
         }
