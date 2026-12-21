@@ -1551,26 +1551,6 @@ fn percent_decoded(text: &str) -> Vec<u8> {
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_data_url_is_read_back_to_its_bytes() {
-        assert_eq!(percent_decoded("%3Csvg%20x%3D%221%22%3E"), b"<svg x=\"1\">");
-        assert_eq!(percent_decoded("100%"), b"100%");
-        assert!(svg_data("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E").is_some());
-        assert!(svg_data("data:image/png;base64,AAAA").is_none());
-    }
-
-    #[test]
-    fn the_keys_are_the_systems() {
-        let t = text();
-        assert!(!t.stop_key.is_empty());
-        assert!(!t.send_now_key.is_empty());
-    }
-}
-
 /// Undo or Redo, as the composer's history has them: the words put back in the field, the caret where it was, and the
 /// consumer told; an attachment's step is the consumer's own to put back.
 fn step_history(
@@ -1608,4 +1588,24 @@ fn step_history(
         }
     }
     window.refresh();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_data_url_is_read_back_to_its_bytes() {
+        assert_eq!(percent_decoded("%3Csvg%20x%3D%221%22%3E"), b"<svg x=\"1\">");
+        assert_eq!(percent_decoded("100%"), b"100%");
+        assert!(svg_data("data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E").is_some());
+        assert!(svg_data("data:image/png;base64,AAAA").is_none());
+    }
+
+    #[test]
+    fn the_keys_are_the_systems() {
+        let t = text();
+        assert!(!t.stop_key.is_empty());
+        assert!(!t.send_now_key.is_empty());
+    }
 }

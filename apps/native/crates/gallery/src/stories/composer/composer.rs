@@ -85,7 +85,7 @@ fn take_off<T: Clone + 'static>(
     host: &Entity<Host>,
     list: fn(&mut Host) -> &mut Vec<T>,
     id: fn(&T) -> &SharedString,
-) -> Rc<dyn Fn(SharedString, &mut Window, &mut App)> {
+) -> WithId {
     let host = host.clone();
     Rc::new(
         move |key: SharedString, window: &mut Window, cx: &mut App| {
