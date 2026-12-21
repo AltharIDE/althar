@@ -321,23 +321,36 @@ const samples: Array<{ type: string; json: unknown; crossing?: boolean }> = []
 const unsampled: Array<string> = []
 for (const [type, schema] of types()) {
   const encode = Schema.encodeUnknownSync(Schema.toCodecJson(schema))
-  let made: ReadonlyArray<unknown> = []
-  try {
-    made = Effect.runSync(Arbitrary.sampleEffect(Arbitrary.schema(schema), { count: 12, size: 6, seed: `${type}` }))
-  } catch (error) {
-    unsampled.push(`${type}: ${String(error).split('\n')[0]}`)
-    continue
-  }
   let kept = 0
-  for (const [at, value] of made.entries()) {
-    if (kept === SAMPLES) break
+  let failed: string | undefined
+  // Twelve tries, and where every one was a value no workspace sends (below), forty-eight more from another seed, so a
+  // type whose open unions' fallbacks came up each time still gets its sample; a type sampled at first keeps its samples.
+  for (const [count, seed] of [
+    [12, type],
+    [48, `${type}:again`],
+  ] as const) {
+    if (kept > 0) break
+    let made: ReadonlyArray<unknown> = []
     try {
-      const patch = PATCHED[type]
-      samples.push({ type, json: encode(patch === undefined ? value : patch(value as Record<string, unknown>, `${type}:${at}`)) })
-      kept += 1
-    } catch {
-      // A value a client makes of what it doesn't know, which is never sent: an open union's fallback.
+      made = Effect.runSync(Arbitrary.sampleEffect(Arbitrary.schema(schema), { count, size: 6, seed }))
+    } catch (error) {
+      failed = String(error).split('\n')[0]
+      break
     }
+    for (const [at, value] of made.entries()) {
+      if (kept === SAMPLES) break
+      try {
+        const patch = PATCHED[type]
+        samples.push({ type, json: encode(patch === undefined ? value : patch(value as Record<string, unknown>, `${seed}:${at}`)) })
+        kept += 1
+      } catch {
+        // A value a client makes of what it doesn't know, which is never sent: an open union's fallback.
+      }
+    }
+  }
+  if (failed !== undefined) {
+    unsampled.push(`${type}: ${failed}`)
+    continue
   }
   if (kept === 0) unsampled.push(`${type}: no sample of its type encodes`)
   // And one of what crosses, made from the JSON form's own side: it has what a newer workspace may send (an open union's

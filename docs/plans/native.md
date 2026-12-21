@@ -527,3 +527,15 @@ sheet beside the mark, the island round a Mac's notch (the GPUI patch it needs
 is in [gpui.md](native/gpui.md), 5.1), the link dialog for a project Althar
 hasn't, the window's light and dark following Appearance, and what
 Cmd/Ctrl+Shift+Esc stops (computer use, still a Node helper main starts).
+
+**Stretch, kept by the owner on 21 December:** resolve the kit's styles when
+the app is built rather than while it runs. The generator would write Rust in
+place of `compiled.txt`: a constant per class of each module, so a misspelt
+class fails to compile; each declaration parsed once; the tokens worked out
+per theme; selectors compiled into checks filed by class. Only what changes
+on screen stays at runtime: states such as hover, focus and pressed, `:has()`
+and `:first-child`, `@container` and `@media`, the custom properties a
+component sets, and inheritance. Components keep calling `el(&STYLES,
+"class")`, and the runtime engine stays as the reference: a test holds the
+generated styles to it on every story. Measure the engine's cost first, to
+know what it buys.

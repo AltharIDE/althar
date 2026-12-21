@@ -16,16 +16,28 @@
 //! - `tray state`: whether the mark is in the tray and its sheet is open;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
-//!   didn't go.
+//!   didn't go;
+//! - `tree`: what the end-to-end specs' driver finds parts by (apps/desktop/e2e/driver/native.ts), from a frame drawn
+//!   for it: each observed part (its role, label, value, description, states, box and whether it shows), each line of
+//!   text painted (its words, box and whether it shows), and the window as `window` says it;
+//! - `window`: the window's inner size, its scale, the theme it shows and whether motion is reduced;
+//! - `appearance light|dark`: shows the kit's theme, as a page's `prefers-color-scheme` does Electron's;
+//! - `motion reduce|full`: reduces motion or lets it play, as a page's `prefers-reduced-motion` does;
+//! - `choose folder ["<path>", …]`: what the folder picker answers from now on, as the specs answer Electron's
+//!   (`dialog.showOpenDialog` replaced), taken by [`chosen_folders`].
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::time::Duration;
 
+use althar_kit::theme::{ActiveTheme, Appearance, Theme};
 use althar_window::navigation::{At, Place};
 use althar_window::views::{Screen, ThreadScreen, WindowView};
 use gpui_kit::driver::Session;
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, px};
+use gpui_kit::test::{ElementSnapshot, TestQueryExt, TestWindowExt};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, Bounds, Entity, PaintedText, Pixels, Window, px};
 use serde_json::{Value, json};
 
 use crate::edge::Edge;
@@ -40,6 +52,22 @@ const LOOK: Duration = Duration::from_millis(25);
 const STILL_LOOKS: u32 = 4;
 
 type Line = (String, async_channel::Sender<String>);
+
+/// The folders the folder picker answers with, once a spec has said (`choose folder`).
+static CHOSEN: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+/// What the folder picker answers in a test build, where a spec has said (`choose folder`): the shell's picker asks it
+/// before the system's, as Electron's main has its dialog replaced.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the shell's folder picker asks it once the welcome is ported"
+    )
+)]
+pub fn chosen_folders() -> Option<Vec<PathBuf>> {
+    CHOSEN.lock().ok()?.clone()
+}
 
 /// Starts the driver where `ALTHAR_DRIVER` asks for one.
 pub fn start(
@@ -129,6 +157,17 @@ async fn run(
     cx: &mut AsyncApp,
 ) -> String {
     let words: Vec<&str> = line.split_whitespace().collect();
+    // Paths can hold spaces: the rest of the line is a JSON list of them, or one path.
+    if let Some(rest) = line.trim().strip_prefix("choose folder") {
+        let answer = chosen(rest).map(|folders| {
+            let said = json!({ "folders": folders });
+            if let Ok(mut held) = CHOSEN.lock() {
+                *held = Some(folders);
+            }
+            said
+        });
+        return said(answer);
+    }
     let answer = match words.as_slice() {
         ["ready"] => ready(view, window, cx).await,
         ["open", "home"] => open(Place::home(), view, cx).await,
@@ -166,12 +205,43 @@ async fn run(
             "inTray": edge.is_some_and(|edge| edge.in_tray()),
             "sheetOpen": edge.is_some_and(|edge| edge.sheet_open()),
         })),
+        ["tree"] => tree(window, cx),
+        ["window"] => cx
+            .update(|cx| window.update(cx, |_, window, cx| window_facts(window, cx)))
+            .map_err(|_| "the window has closed".to_owned()),
+        ["appearance", scheme] => match *scheme {
+            "light" | "dark" => {
+                let appearance = if *scheme == "dark" {
+                    Appearance::Dark
+                } else {
+                    Appearance::Light
+                };
+                cx.update(|cx| Theme::set(appearance, cx));
+                Ok(json!({ "appearance": scheme }))
+            }
+            _ => Err(format!("appearance is light or dark, not {scheme}")),
+        },
+        ["motion", motion] => match *motion {
+            "reduce" | "full" => {
+                cx.update(|cx| {
+                    cx.set_reduce_motion(*motion == "reduce");
+                    cx.refresh_windows();
+                });
+                Ok(json!({ "motion": motion }))
+            }
+            _ => Err(format!("motion is reduce or full, not {motion}")),
+        },
         _ => {
             return cx
                 .update(|cx| session.execute(line, cx))
                 .unwrap_or_else(|| json!({ "ok": true }).to_string());
         }
     };
+    said(answer)
+}
+
+/// A command's answer as its line: its fields, and whether it could.
+fn said(answer: Result<Value, String>) -> String {
     match answer {
         Ok(Value::Object(mut fields)) => {
             fields.insert("ok".into(), Value::Bool(true));
@@ -180,6 +250,119 @@ async fn run(
         Ok(_) => json!({ "ok": true }).to_string(),
         Err(error) => json!({ "ok": false, "error": error }).to_string(),
     }
+}
+
+/// The folders `choose folder` names: a JSON list of paths, or one path, the rest of the line.
+fn chosen(rest: &str) -> Result<Vec<PathBuf>, String> {
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err("choose folder names a path, or a JSON list of them".into());
+    }
+    if rest.starts_with('[') {
+        let folders: Vec<PathBuf> = serde_json::from_str(rest)
+            .map_err(|error| format!("choose folder's list isn't JSON: {error}"))?;
+        if folders.is_empty() {
+            return Err("choose folder names at least one path".into());
+        }
+        return Ok(folders);
+    }
+    Ok(vec![PathBuf::from(rest)])
+}
+
+/// What a frame drawn now shows: each observed part and each line of text, as the specs' driver finds them.
+fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
+    cx.update(|cx| {
+        window.update(cx, |_, window, cx| {
+            // Lines a cached view replays aren't painted again: `render_frame` refreshes the window first.
+            window.keep_painted_text(true);
+            window.render_frame(cx);
+            let lines = window.take_painted_text();
+            window.keep_painted_text(false);
+            let viewport = window.viewport_size();
+            let mut facts = window_facts(window, cx);
+            facts["elements"] = window.elements().iter().map(element).collect();
+            facts["texts"] = lines
+                .iter()
+                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
+                .collect();
+            facts
+        })
+    })
+    .map_err(|_| "the window has closed".to_owned())
+}
+
+/// The window's inner size in logical pixels, its scale, its theme and whether motion is reduced.
+fn window_facts(window: &Window, cx: &App) -> Value {
+    let size = window.viewport_size();
+    json!({
+        "width": f32::from(size.width),
+        "height": f32::from(size.height),
+        "scale": window.scale_factor(),
+        "appearance": cx.theme().appearance.name(),
+        "reducedMotion": cx.reduce_motion(),
+    })
+}
+
+/// An observed part, as the driver reads it.
+fn element(element: &ElementSnapshot) -> Value {
+    let mut said = json!({
+        "path": element.path().iter().map(ToString::to_string).collect::<Vec<_>>(),
+        "role": element.role().map(role_name),
+        "label": element.label(),
+        "value": element.value(),
+        "description": element.description(),
+        "placeholder": element.placeholder(),
+        "bounds": bounds(element.bounds()),
+        "visible": element.visible(),
+    });
+    for (name, state) in [
+        ("checked", element.checked()),
+        ("selected", element.selected()),
+        ("expanded", element.expanded()),
+        ("disabled", element.disabled()),
+        // A part that says it takes focus without a binding the window tracks reads as unknown.
+        ("focused", element.try_focused().ok().flatten()),
+    ] {
+        if let Some(state) = state {
+            said[name] = state.into();
+        }
+    }
+    said
+}
+
+/// A role as the driver names it: AccessKit's, in lower case without separators (`checkbox`, `textinput`), as
+/// gpui-kit's own `find role:` takes it.
+fn role_name(role: gpui_kit::Role) -> String {
+    format!("{role:?}")
+        .chars()
+        .filter(|c| !matches!(c, '-' | '_' | ' '))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
+fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
+    let drawn = line.paint_scale.map_bounds(line.bounds);
+    json!({
+        "text": line.text.as_ref(),
+        "bounds": bounds(drawn),
+        "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
+    })
+}
+
+/// Whether any of `drawn` shows inside the clip it was painted in and the window.
+fn shows(drawn: Bounds<Pixels>, clip: Bounds<Pixels>, viewport: Bounds<Pixels>) -> bool {
+    let clipped = drawn.intersect(&clip).intersect(&viewport);
+    clipped.size.width > px(0.) && clipped.size.height > px(0.)
+}
+
+fn bounds(bounds: Bounds<Pixels>) -> Value {
+    json!({
+        "x": f32::from(bounds.origin.x),
+        "y": f32::from(bounds.origin.y),
+        "width": f32::from(bounds.size.width),
+        "height": f32::from(bounds.size.height),
+    })
 }
 
 /// Answered once the first screen shows as itself, connected, and a frame has drawn it.
@@ -418,4 +601,50 @@ fn state(view: &Entity<WindowView>, cx: &App) -> Value {
         "opening": navigator.opening(),
         "thread": thread,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{point, size};
+
+    #[test]
+    fn a_folder_is_one_path_or_a_json_list_of_them() {
+        assert_eq!(
+            chosen(" /tmp/althar e2e /kestrel"),
+            Ok(vec![PathBuf::from("/tmp/althar e2e /kestrel")])
+        );
+        assert_eq!(
+            chosen(r#" ["/a b", "/c"]"#),
+            Ok(vec![PathBuf::from("/a b"), PathBuf::from("/c")])
+        );
+        assert!(chosen("").is_err());
+        assert!(chosen(" []").is_err());
+        assert!(chosen(" [\"/a").is_err());
+    }
+
+    #[test]
+    fn the_folder_chosen_is_kept_for_the_picker() {
+        *CHOSEN.lock().unwrap() = Some(vec![PathBuf::from("/kestrel")]);
+        assert_eq!(chosen_folders(), Some(vec![PathBuf::from("/kestrel")]));
+    }
+
+    #[test]
+    fn a_role_is_named_as_gpui_kit_names_it() {
+        assert_eq!(role_name(gpui_kit::Role::CheckBox), "checkbox");
+        assert_eq!(role_name(gpui_kit::Role::TextInput), "textinput");
+        assert_eq!(role_name(gpui_kit::Role::Heading), "heading");
+    }
+
+    #[test]
+    fn a_line_shows_where_any_of_it_is_inside_its_clip_and_the_window() {
+        let window = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(600.)));
+        let line = |x: f32, y: f32| Bounds::new(point(px(x), px(y)), size(px(100.), px(20.)));
+        assert!(shows(line(10., 10.), window, window));
+        // Scrolled out of its list's clip, or past the window's edge.
+        let list = Bounds::new(point(px(0.), px(100.)), size(px(800.), px(200.)));
+        assert!(!shows(line(10., 10.), list, window));
+        assert!(!shows(line(10., 620.), window, window));
+        assert!(shows(line(750., 10.), window, window));
+    }
 }
