@@ -351,7 +351,9 @@ pub fn frame_size(
         Some((w, h)) if h > 0. => (w, w / h),
         _ => (1280., 16. / 9.),
     };
-    let shown = w.min(width - 80.).min(tall * ratio);
+    // A length is a whole number of Chromium's layout units, 64ths of a pixel, cut down to one: the height the
+    // ratio makes of the width is of the width so cut.
+    let shown = (w.min(width - 80.).min(tall * ratio) * 64.).floor() / 64.;
     (shown, shown / ratio)
 }
 
@@ -411,6 +413,14 @@ impl RenderOnce for Measure {
 
 impl RenderOnce for Lightbox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // All of it is over the page, as the web's is in a portal: no state forced on a story reaches its parts,
+        // which are made here, before the layer that holds them is laid out.
+        althar_kit::forced::outside(|| self.draw(window, cx))
+    }
+}
+
+impl Lightbox {
+    fn draw(self, window: &mut Window, cx: &mut App) -> WithOverlay {
         let Lightbox {
             id,
             images,
