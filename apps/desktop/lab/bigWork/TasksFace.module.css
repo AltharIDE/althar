@@ -167,7 +167,7 @@
     var(--lift);
 }
 
-@container (max-width: 860px) {
+@container (max-width: 960px) {
   .row {
     grid-template-columns: 14px minmax(140px, 1.3fr) 150px minmax(0, 1.6fr) 28px;
   }

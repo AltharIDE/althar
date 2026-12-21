@@ -29,6 +29,19 @@ export const WORD: Record<Standing, string> = {
   landed: 'Landed',
 }
 
+/** How the run's strip counts them: 2 ready to land, 5 waiting. */
+const COUNTED: Record<Standing, string> = {
+  asks: 'asks you',
+  failed: 'stopped',
+  conflict: 'in conflict',
+  held: 'held',
+  working: 'working',
+  waiting: 'waiting',
+  ready: 'ready to land',
+  landing: 'landing',
+  landed: 'landed',
+}
+
 /** The order the person reads them in: what needs them, then what to land, then what runs, then the rest. */
 export const ORDER: ReadonlyArray<Standing> = ['asks', 'failed', 'conflict', 'ready', 'landing', 'working', 'held', 'waiting', 'landed']
 
@@ -391,7 +404,7 @@ export function LandingLine({
   const order = LANDING_ORDER[moment].map((slug) => run.find((one) => one.slug === slug)!).filter(Boolean)
   const { landing } = useActs()
   const trunk = TRUNK[moment]
-  const ready = order.filter((one) => one.standing === 'ready' || one.standing === 'landing')
+  const ready = order.filter((one) => one.standing === 'ready')
   return (
     <section className={cx(s.landing, className)} aria-label="Landing on rust-rewrite">
       <div className={s.landingHead}>
@@ -430,7 +443,9 @@ export function LandingLine({
             </span>
           ) : (
             <Button size="small" variant="signal" icon="after" onClick={act.land}>
-              Land {ready.length === 1 ? 'it' : `these ${ready.length}`} in order
+              {order.some((one) => one.standing === 'landing')
+                ? `Land the next ${ready.length === 1 ? 'one' : ready.length} after it`
+                : `Land ${ready.length === 1 ? 'it' : `these ${ready.length}`} in order`}
             </Button>
           )}
         </div>
@@ -446,11 +461,7 @@ export function RunStrip({ run, className }: { run: ReadonlyArray<Child>; classN
   )
   return (
     <div className={cx(s.strip, className)}>
-      <span
-        className={s.stripBar}
-        role="img"
-        aria-label={counts.map((one) => `${one.count} ${WORD[one.standing].toLowerCase()}`).join(', ')}
-      >
+      <span className={s.stripBar} role="img" aria-label={counts.map((one) => `${one.count} ${COUNTED[one.standing]}`).join(', ')}>
         {counts.map((one) => (
           <span key={one.standing} className={cx(s.stripPart, s[FILL[one.standing]])} style={{ flexGrow: one.count }} />
         ))}
@@ -459,7 +470,7 @@ export function RunStrip({ run, className }: { run: ReadonlyArray<Child>; classN
         {counts.map((one) => (
           <span key={one.standing} className={s.stripWord}>
             <Mark standing={one.standing} />
-            {one.count} {WORD[one.standing].toLowerCase()}
+            {one.count} {COUNTED[one.standing]}
           </span>
         ))}
       </span>

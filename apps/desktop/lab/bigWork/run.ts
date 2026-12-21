@@ -480,9 +480,20 @@ const held = (was: Now, text: string): Now => ({
   ],
 })
 
+/** The same, some minutes on: what it said is that much older. */
+const later = (was: Now, minutes: number): Now => ({
+  ...was,
+  report: { ...was.report, ago: was.report.ago + minutes },
+  said: was.said.map((line) => ({ ...line, ago: line.ago + minutes })),
+  started: was.started === null ? null : was.started + minutes,
+})
+
 const under = AT.under
 AT.out = {
   ...under,
+  'kit-primitives': later(under['kit-primitives']!, 240),
+  'kit-chrome': later(under['kit-chrome']!, 240),
+  'runtime-store': later(under['runtime-store']!, 240),
   'engine-layout': held({ ...under['engine-layout']!, week: 3.4, add: 3200 }, 'Text wrapping half done; carries on Thursday.'),
   'engine-text': held({ ...under['engine-text']!, week: 2.9 }, 'Linux emoji fallback next; carries on Thursday.'),
   'engine-events': held({ ...under['engine-events']!, week: 2.0 }, 'Scrolling physics next; carries on Thursday.'),
@@ -589,27 +600,27 @@ AT.landing = {
   'engine-layout': landed('Layout engine in the lead’s branch.', 4.9, 150, 0, 4100, 0, 900, 4300),
   'engine-text': landed('Text shaping in the lead’s branch.', 4.0, 120, 0, 2900, 0, 900, 4300),
   'engine-events': landed('Event loop in the lead’s branch.', 3.1, 90, 0, 1800, 0, 900, 4300),
-  'kit-primitives': out['kit-primitives']!,
-  'kit-chrome': out['kit-chrome']!,
-  'runtime-store': out['runtime-store']!,
-  'kit-thread': out['kit-thread']!,
-  'kit-outputs': out['kit-outputs']!,
+  'kit-primitives': later(out['kit-primitives']!, 4300),
+  'kit-chrome': later(out['kit-chrome']!, 4300),
+  'runtime-store': later(out['runtime-store']!, 4300),
+  'kit-thread': later(out['kit-thread']!, 4300),
+  'kit-outputs': later(out['kit-outputs']!, 4300),
   'kit-board': landed('Board ported with its list motion.', 3.6, 120, 11, 4800, 0, 3000, 4300),
   'window-channels': landed('All 58 channels typed and generated.', 5.1, 150, 13, 3900, 0, 2900, 4300),
-  'runtime-records': out['runtime-records']!,
+  'runtime-records': later(out['runtime-records']!, 4300),
   'workers-grpc': landed('Handshake and streaming over gRPC.', 6.2, 160, 12, 3400, 0, 2500, 4300),
   'window-shell': landed('Shell, own title bar everywhere, tabs.', 8.3, 260, 19, 6900, 0, 240, 4300),
   a11y: landed('Accessibility tree; VoiceOver and Orca read every screen.', 5.4, 170, 12, 3100, 0, 200, 4300),
   'runtime-agents': landed('Agents over ACP, on GPT-6.2 Sol then Opus.', 7.9, 230, 15, 5600, 0, 120, 4300),
   'kit-composer': {
-    ...out['kit-composer']!,
+    ...later(out['kit-composer']!, 4300),
     standing: 'conflict',
     report: { kind: 'failed', text: 'Conflicts with Kit: thread in kit/src/thread/composer.rs, which both changed.', ago: 20 },
     week: 6.8,
     commits: 18,
     checks: 'passed',
     said: [
-      ...out['kit-composer']!.said,
+      ...later(out['kit-composer']!, 4300).said,
       { from: 'task', text: 'Composer done: dictation, IME, history, quotes. Checks pass.', ago: 45 },
       { from: 'althar', text: 'Doesn’t merge into rust-rewrite: kit/src/thread/composer.rs changed in Kit: thread too.', ago: 20 },
     ],

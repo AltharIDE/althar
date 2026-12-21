@@ -69,9 +69,7 @@ function Row({ one, open, onToggle }: { one: Child; open: boolean; onToggle: () 
           className={cx(s.line, (one.standing === 'asks' || one.standing === 'failed' || one.standing === 'conflict') && s.lineYou)}
           title={lineOf(one)}
         >
-          {one.standing === 'held' || one.standing === 'waiting' || one.standing === 'working'
-            ? lineOf(one)
-            : `${WORD[one.standing]}: ${lineOf(one)}`}
+          {one.standing === 'asks' || one.standing === 'failed' ? `${WORD[one.standing]}: ${lineOf(one)}` : lineOf(one)}
         </span>
         <span className={s.share}>{shareText(one)}</span>
         <span className={s.ago}>{one.started === null ? '' : agoText(one.report.ago)}</span>
