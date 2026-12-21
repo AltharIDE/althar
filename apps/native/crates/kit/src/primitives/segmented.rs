@@ -12,10 +12,9 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, KeyUpEvent, ParentElement, Pixels, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, accesskit, canvas,
-    div, fill, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, KeyUpEvent, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -23,13 +22,12 @@ use crate::primitives::handlers::{Make, On};
 use crate::{
     ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{
-        FOCUS_OFFSET, Pointer, eased_number_over, eased_over, focus_handle, focus_ring, shadows,
-    },
-    forced::{self, Kind},
+    control::{Pointer, eased_number_over, focus_handle},
+    css::{El, Module, el},
+    forced::{self, Forced, Kind},
     foundations::{Icon, IconName},
-    motion::scaled,
-    observe::Observe,
+    motion,
+    observe::{Observe, ObservePart as _},
     primitives::{
         Kbd, Tooltip, control_name,
         overlay::{OpenWith, Opening},
@@ -37,6 +35,8 @@ use crate::{
     },
     theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/Segmented/Segmented.module.css");
 
 /// A dot after an option's label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -115,7 +115,7 @@ pub struct Segmented {
     props: SegmentedProps,
     on_change: Option<OnChange>,
     /// An option's padding on either side, where a consumer's module sets its own (`.efforts [role='radio']`).
-    inline_padding: f32,
+    inline_padding: Option<f32>,
     style: StyleRefinement,
 }
 
@@ -133,14 +133,14 @@ impl Segmented {
                 value,
             },
             on_change: None,
-            inline_padding: 9.,
+            inline_padding: None,
             style: StyleRefinement::default(),
         }
     }
 
     /// An option's padding on either side in place of its own 9 px, as a consumer's module sets it on the options.
     pub fn option_padding(mut self, inline: f32) -> Segmented {
-        self.inline_padding = inline;
+        self.inline_padding = Some(inline);
         self
     }
 
@@ -182,15 +182,22 @@ struct SegmentedKept {
     /// Where the selection was drawn last.
     at: Option<(f32, f32)>,
     moving: Option<Sliding>,
+    /// Where each option was laid out, and the group, as the last frame left them: the selection is placed by them.
+    options: Vec<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    group: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl SegmentedKept {
     /// Where the selection is drawn now, going to `to`, which it slides to if the person chose.
     fn draw(&mut self, to: (f32, f32), now: Instant, reduced: bool) -> ((f32, f32), bool) {
-        let chose = std::mem::take(&mut self.chose);
         let going = self.moving.map_or(self.at, |(_, to, _)| Some(to));
         if going != Some(to) {
-            match (self.at, chose && !reduced) {
+            // The choice is spent when the selection goes to where it was chosen, which may be a frame after the
+            // press: the value comes back through the consumer. A selection already sliding goes on, to wherever
+            // its option now is, as the web's `.sliding` stays until it lands.
+            let chose = std::mem::take(&mut self.chose);
+            let sliding = self.moving.is_some();
+            match (self.at, (chose || sliding) && !reduced) {
                 (Some(from), true) => {
                     self.moving = Some((from, to, now));
                     self.sliding = true;
@@ -224,7 +231,6 @@ impl SegmentedKept {
 impl RenderOnce for Segmented {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id.clone();
-        let theme = cx.theme().tokens;
         let kept = window.use_keyed_state((id.clone(), "segmented"), cx, |_, _| {
             SegmentedKept::default()
         });
@@ -250,9 +256,28 @@ impl RenderOnce for Segmented {
         let stop = checked
             .filter(|index| !options[*index].disabled)
             .or(enabled.first().copied());
+        let (measured, group_box) = kept.update(cx, |kept, _| {
+            kept.options.resize_with(options.len(), Default::default);
+            (kept.options.clone(), kept.group.clone())
+        });
+
+        // The selection: where the chosen option was laid out (as the last frame left it), and, sliding, how far it
+        // has come.
+        let spot = checked.and_then(|checked| {
+            let (group, option) = (group_box.get()?, measured[checked].get()?);
+            // As the web reads them, `offsetLeft` and `offsetWidth`: whole pixels.
+            let to = (
+                f32::from(option.origin.x - group.origin.x).round(),
+                f32::from(option.size.width).round(),
+            );
+            let (now, reduced) = (motion::now(cx), cx.reduce_motion());
+            let (at, moving) = kept.update(cx, |kept, _| kept.draw(to, now, reduced));
+            if moving {
+                window.request_animation_frame();
+            }
+            Some(at)
+        });
         let sliding = kept.read(cx).sliding;
-        let measured: Vec<Rc<Cell<Option<Bounds<Pixels>>>>> =
-            options.iter().map(|_| Rc::new(Cell::new(None))).collect();
 
         let choose: On<usize> = {
             let (kept, on_change) = (kept.clone(), self.on_change.clone());
@@ -277,45 +302,22 @@ impl RenderOnce for Segmented {
             orientation: Orientation::Horizontal,
         };
 
-        let mut children: Vec<AnyElement> = Vec::new();
-        // The selection, behind the options: drawn, as it is painted, where the chosen one was laid out this frame.
-        if let Some(checked) = checked {
-            let (kept, target) = (kept.clone(), measured[checked].clone());
-            let (on, lift) = (colour(theme.segment_on), shadows(theme.lift));
-            children.push(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, cx| {
-                        let Some(spot) = target.get() else {
-                            window.request_animation_frame();
-                            return;
-                        };
-                        let to = (
-                            f32::from(spot.origin.x - bounds.origin.x),
-                            f32::from(spot.size.width),
-                        );
-                        let (now, reduced) = (cx.background_executor().now(), cx.reduce_motion());
-                        let ((left, width), moving) =
-                            kept.update(cx, |kept, _| kept.draw(to, now, reduced));
-                        if moving {
-                            window.request_animation_frame();
-                        }
-                        let spot = Bounds::new(
-                            point(bounds.origin.x + px(left), bounds.origin.y + px(2.)),
-                            size(px(width), px(26.)),
-                        );
-                        window.paint_drop_shadows(spot, px(6.).into(), &lift);
-                        window.paint_quad(fill(spot, on).corner_radii(px(6.)));
-                    },
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .into_any_element(),
+        let mut selection = None;
+        // The selection, behind the options. `.indicator`'s `transform` and `width` slide over `--slide`; the engine
+        // draws neither a size nor a move by `left` slowly, so the slide is worked out here (`SegmentedKept::draw`,
+        // on `--ease-slide`) and the box placed where it is each frame.
+        if let Some((left, width)) = spot {
+            selection = Some(
+                el(&STYLES, "indicator")
+                    .id((id.clone(), "indicator"))
+                    .style("left", format!("{left}px"))
+                    .style("width", format!("{width}px"))
+                    .into_any_element()
+                    .part("indicator"),
             );
         }
 
+        let mut rows: Vec<AnyElement> = Vec::new();
         for (index, option) in options.into_iter().enumerate() {
             let tip = option.tooltip.clone();
             let part = Part {
@@ -324,14 +326,14 @@ impl RenderOnce for Segmented {
                 option,
                 focus: focuses[index].clone(),
                 checked: checked == Some(index),
+                after_selection: selection.is_some(),
                 tab_stop: stop == Some(index),
-                sliding,
                 group: group.clone(),
                 measure: measured[index].clone(),
                 inline_padding: self.inline_padding,
             };
             match tip {
-                None => children.push(part.make(None, window, cx)),
+                None => rows.push(part.make(None, window, cx)),
                 Some(tip) => {
                     let tip_id: ElementId = (id.clone(), format!("tip-{index}")).into();
                     let opener = OpenWith(Box::new(move |opening: Opening| {
@@ -348,27 +350,34 @@ impl RenderOnce for Segmented {
                     if let Some(kbd) = tip.kbd {
                         tooltip = tooltip.kbd(kbd);
                     }
-                    children.push(tooltip.into_any_element());
+                    rows.push(tooltip.into_any_element());
                 }
             }
         }
 
         let (name, description) = control_name(self.props.label.clone());
-        let mut group = div()
+        el(&STYLES, "group")
+            .when(sliding, |group| group.class(&STYLES, "sliding"))
             .id(id.clone())
-            .role(Role::RadioGroup)
-            // Its own label, or the row's round it, as `useControlName` names it.
-            .when_some(name, |group, label| group.aria_label(label))
-            .when_some(description, |group, note| group.aria_description(note))
-            .relative()
-            .flex()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(8.))
-            .bg(colour(theme.segment_track))
-            .children(children);
-        group.style().refine(&self.style);
-        group.observe()
+            .on(div()
+                .id(id.clone())
+                .role(Role::RadioGroup)
+                // Its own label, or the row's round it, as `useControlName` names it.
+                .when_some(name, |group, label| group.aria_label(label))
+                .when_some(description, |group, note| group.aria_description(note)))
+            .finish(move |group| {
+                Measure {
+                    child: group.observe().into_any_element(),
+                    into: group_box,
+                }
+                .into_any_element()
+            })
+            .refine(&self.style)
+            .when_some(selection, |group, selection| group.element(selection))
+            .map(|group| {
+                rows.into_iter()
+                    .fold(group, |group, option| group.element(option))
+            })
     }
 }
 
@@ -380,10 +389,12 @@ struct Part {
     focus: FocusHandle,
     checked: bool,
     tab_stop: bool,
-    sliding: bool,
+    /// The selection is drawn before it: on the web it is the group's first child, so no option is the
+    /// `:first-child` a story forces a state on.
+    after_selection: bool,
     group: Roving,
     measure: Rc<Cell<Option<Bounds<Pixels>>>>,
-    inline_padding: f32,
+    inline_padding: Option<f32>,
 }
 
 impl Part {
@@ -399,40 +410,18 @@ impl Part {
                 false => "false",
             },
         ));
-        let pointer = Pointer::read(&id, &self.focus, forced, window, cx);
-        let ink = match (disabled, checked, pointer.hovered) {
-            (true, _, _) => theme.t_4,
-            (false, true, _) | (false, false, true) => theme.t_1,
-            (false, false, false) => theme.t_3,
-        };
-        // Moving, the words change colour in time with the slide.
-        let (duration, easing) = match self.sliding {
-            true => (tokens::SLIDE, tokens::EASE_OUT),
-            false => (tokens::FAST, tokens::EASE),
-        };
-        let ink = eased_over(
-            (id.clone(), "ink"),
-            colour(ink),
-            duration,
-            easing,
-            window,
-            cx,
-        );
-        let pressed = pointer.held && !disabled;
-        let background = eased_over(
-            (id.clone(), "background"),
-            match pressed {
-                true => colour(theme.pressed_paper),
-                false => Hsla::transparent_black(),
+        let forced = match self.after_selection {
+            true => Forced {
+                hover: false,
+                pressed: false,
+                ..forced
             },
-            duration,
-            easing,
-            window,
-            cx,
-        );
+            false => forced,
+        };
+        let pointer = Pointer::read(&id, &self.focus, forced, window, cx);
         let name = named(&option);
         let handle = self.focus.clone().tab_stop(self.tab_stop && !disabled);
-        let part = div()
+        let host = div()
             .id(id.clone())
             .role(Role::RadioButton)
             .aria_label(name)
@@ -444,49 +433,13 @@ impl Part {
                 opening.and_then(|opening| opening.description),
                 |part, description| part.aria_description(description),
             )
-            .track_focus(&handle)
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(7.))
-            .min_w(px(0.))
-            .h(px(26.))
-            .rounded(px(6.))
-            .text_size(px(11.5))
-            .text_color(ink)
-            .bg(background)
-            .whitespace_nowrap()
-            .when(checked, |part| part.font_weight(gpui_kit::FontWeight(550.)))
-            .map(|part| match option.icon {
-                Some(icon) => part.flex_none().w(px(30.)).child(Icon::new(icon).size(14.)),
-                // `flex: 1 1 auto`: each as wide as its words, and the room left shared out evenly.
-                None => part
-                    .flex_auto()
-                    .px(px(self.inline_padding))
-                    .child(option.label.clone()),
-            })
-            .child(DotSlot {
-                id: (id.clone(), "dot").into(),
-                dot: option.dot,
-            })
-            .when_some(option.kbd.clone(), |part, kbd| {
-                // The chosen one's key: on dark a step brighter, to read on the lighter choice.
-                let ink = match checked {
-                    true => theme.kbd_ink_chosen(),
-                    false => theme.kbd_ink(),
-                };
-                part.child(Kbd::new(kbd).mr(px(-3.)).text_color(colour(ink)))
-            })
-            .when(pointer.focus_visible, |part| {
-                part.child(focus_ring(6., FOCUS_OFFSET, cx))
-            });
-        let part = match disabled {
-            true => part,
+            .track_focus(&handle);
+        let host = match disabled {
+            true => host,
             false => {
                 let (group_click, group_key, group_space) =
                     (self.group.clone(), self.group.clone(), self.group);
-                Pointer::track(&id, part, window, cx)
+                Pointer::track(&id, host, window, cx)
                     .on_click(move |event: &ClickEvent, window, cx| {
                         if !matches!(event, ClickEvent::Keyboard(_)) {
                             (group_click.choose)(index, window, cx);
@@ -504,17 +457,49 @@ impl Part {
                     })
             }
         };
-        Measure {
-            child: part
-                .aria(Aria {
-                    disabled,
-                    ..Aria::default()
-                })
-                .observe()
-                .into_any_element(),
-            into: self.measure,
-        }
-        .into_any_element()
+        let dot = dot_slot((id.clone(), "dot").into(), option.dot, window, cx);
+        let into = self.measure;
+        let part = el(&STYLES, "option")
+            .tag("button")
+            .when(option.icon.is_some(), |part| {
+                part.class(&STYLES, "iconOption")
+            })
+            .attr("aria-checked", if checked { "true" } else { "false" })
+            .id(id.clone())
+            .pointer(pointer)
+            .disabled(disabled)
+            .on(host)
+            .finish(move |part| {
+                Measure {
+                    child: part
+                        .aria(Aria {
+                            disabled,
+                            ..Aria::default()
+                        })
+                        .observe()
+                        .into_any_element(),
+                    into,
+                }
+                .into_any_element()
+            })
+            .map(|part| match option.icon {
+                Some(icon) => part.element(Icon::new(icon).size(14.)),
+                None => part
+                    .when_some(self.inline_padding, |part, inline| {
+                        part.style("padding-inline", format!("{inline}px"))
+                    })
+                    .text(option.label.clone()),
+            })
+            .when_some(dot, |part, dot| part.child(dot))
+            .when_some(option.kbd.clone(), |part, kbd| {
+                // The chosen one's key: on dark a step brighter, to read on the lighter choice.
+                let ink = match checked {
+                    true => theme.kbd_ink_chosen(),
+                    false => theme.kbd_ink(),
+                };
+                part.element(Kbd::new(kbd).mr(px(-3.)).text_color(colour(ink)))
+            });
+        part.into_any_element()
     }
 }
 
@@ -541,7 +526,8 @@ impl RenderOnce for Made {
     }
 }
 
-/// An option, its box kept as it is laid out, for the selection behind it.
+/// An element, its box kept as it is laid out, for the selection that lies behind the options. A box that changes
+/// asks for another frame, which places the selection where it now is.
 struct Measure {
     child: AnyElement,
     into: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -578,7 +564,9 @@ impl gpui_kit::Element for Measure {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.into.set(Some(bounds));
+        if self.into.replace(Some(bounds)) != Some(bounds) {
+            window.refresh();
+        }
         self.child.prepaint(window, cx);
     }
 
@@ -596,74 +584,77 @@ impl gpui_kit::Element for Measure {
     }
 }
 
-/// An option's dot, its room opening as it comes and closing as it goes.
-#[derive(IntoElement)]
-struct DotSlot {
-    id: ElementId,
-    dot: Option<Dot>,
+/// What an option's dot keeps across frames.
+#[derive(Default)]
+struct DotKept {
+    /// The kind it shows, which a dot that goes keeps while it leaves.
+    kind: Option<Dot>,
+    /// It has been drawn: one there as the switch is first drawn is simply there.
+    drawn: bool,
+    /// It came just now: drawn as if it were leaving for a frame, so the module's transitions grow it in as
+    /// `@starting-style` does on the web.
+    entering: bool,
 }
 
-impl RenderOnce for DotSlot {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
-        // A dot of a kind shows as that kind; one gone keeps the last kind while it leaves.
-        let last = window.use_keyed_state((self.id.clone(), "kind"), cx, |_, _| self.dot);
-        if let Some(dot) = self.dot
-            && *last.read(cx) != Some(dot)
-        {
-            last.update(cx, |last, _| *last = Some(dot));
+/// An option's dot, if it shows one, its room opening as it comes and closing as it goes. The module draws the dot
+/// (its colour, `transform` and `opacity`, which it eases); the engine draws neither a size's transition nor
+/// `@starting-style`, so here the slot's `width` and `margin-left` are worked out each frame, and a dot that comes is
+/// first drawn as one leaving.
+fn dot_slot(id: ElementId, dot: Option<Dot>, window: &mut Window, cx: &mut App) -> Option<El> {
+    let kept = window.use_keyed_state((id.clone(), "kind"), cx, |_, _| DotKept::default());
+    let (shown, entering) = kept.update(cx, |kept, _| {
+        let mut entering = false;
+        match dot {
+            Some(dot) => {
+                if kept.kind != Some(dot) {
+                    if kept.kind.is_none() && kept.drawn {
+                        kept.entering = true;
+                    }
+                    kept.kind = Some(dot);
+                    entering = kept.entering;
+                } else {
+                    kept.entering = false;
+                }
+            }
+            None => kept.entering = false,
         }
-        let shown = *last.read(cx);
-        let target = if self.dot.is_some() { 1. } else { 0. };
-        // Drawn with the switch, a dot is simply there: the first value is the target at once.
-        let openness = eased_number_over(
-            (self.id.clone(), "open"),
-            target,
-            tokens::SLIDE,
-            tokens::EASE_OUT,
-            window,
-            cx,
-        );
-        let Some(kind) = shown.filter(|_| openness > 0. || self.dot.is_some()) else {
-            // No dot is nothing in the option's row, as the web renders none: out of flow, so it takes no gap.
-            return div().absolute().into_any_element();
-        };
-        let ink = match kind {
-            Dot::New => theme.t_3,
-            Dot::Yours => theme.signal,
-            Dot::Live => theme.live,
-        };
-        let ink = eased_over(
-            (self.id.clone(), "ink"),
-            colour(ink),
-            tokens::ENTER,
-            tokens::EASE_OUT,
-            window,
-            cx,
-        );
-        // With less motion its room doesn't open or close, and it doesn't grow: it only fades.
-        let reduced = cx.reduce_motion();
-        let room = if reduced { target } else { openness };
-        let scale = if reduced { 1. } else { 0.5 + 0.5 * openness };
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(px(5. * room))
-            .h(px(5.))
-            .ml(px(-7. * (1. - room)))
-            .child(scaled(
-                div()
-                    .size(px(5.))
-                    .flex_none()
-                    .rounded(px(99.))
-                    .bg(ink)
-                    .opacity(openness),
-                scale,
-            ))
-            .into_any_element()
+        kept.drawn = true;
+        (kept.kind, entering)
+    });
+    let target = if dot.is_some() { 1. } else { 0. };
+    // Drawn with the switch, a dot is simply there: the first value is the target at once.
+    let openness = eased_number_over(
+        (id.clone(), "open"),
+        target,
+        tokens::SLIDE,
+        tokens::EASE_OUT,
+        window,
+        cx,
+    );
+    if entering {
+        window.request_animation_frame();
     }
+    let kind = shown.filter(|_| openness > 0. || dot.is_some());
+    if kind.is_none() && shown.is_some() {
+        kept.update(cx, |kept, _| kept.kind = None);
+    }
+    let kind = kind?;
+    // With less motion its room doesn't open or close: it only fades.
+    let room = if cx.reduce_motion() { target } else { openness };
+    let coming = dot.is_none() || entering;
+    Some(
+        el(&STYLES, "dotSlot")
+            .tag("span")
+            .when(coming, |slot| slot.class(&STYLES, "dotLeaving"))
+            .style("width", format!("{}px", 5. * room))
+            .style("margin-left", format!("{}px", -7. * (1. - room)))
+            .child(
+                el(&STYLES, "dot")
+                    .tag("span")
+                    .when(kind == Dot::Yours, |dot| dot.class(&STYLES, "yours"))
+                    .when(kind == Dot::Live, |dot| dot.class(&STYLES, "live")),
+            ),
+    )
 }
 
 #[cfg(test)]

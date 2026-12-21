@@ -47,20 +47,50 @@ struct Skipping {
     timer: Option<Task<()>>,
 }
 
-/// The card that shows now: one opening shuts it, as Radix's tooltips tell each other (`tooltip.open`).
+/// The card that shows now: one opening shuts it, as Radix's tooltips tell each other (`tooltip.open`). It holds the
+/// card's state weakly: a card gone while it showed is nothing to shut, and its owner isn't told.
 #[derive(Default)]
-struct Showing(Option<(ElementId, Changer)>);
+struct Showing(Option<(ElementId, Shutter)>);
 
 impl gpui_kit::Global for Showing {}
 
+/// What shuts a card that shows: its [`Changer`], with its state held weakly.
+struct Shutter {
+    kept: gpui_kit::WeakEntity<Kept>,
+    open: Option<bool>,
+    on_open_change: Option<OnOpenChange>,
+}
+
+impl Shutter {
+    fn of(changer: &Changer) -> Shutter {
+        Shutter {
+            kept: changer.kept.downgrade(),
+            open: changer.open,
+            on_open_change: changer.on_open_change.clone(),
+        }
+    }
+
+    /// The card's changer, while the card is still there.
+    fn changer(self) -> Option<Changer> {
+        Some(Changer::new(
+            &self.kept.upgrade()?,
+            self.open,
+            self.on_open_change,
+        ))
+    }
+}
+
 impl Showing {
-    /// `id` opened: the one that showed before it shuts.
+    /// `id` opened: the one that showed before it shuts, if it is still there.
     fn open(id: &ElementId, changer: &Changer, window: &mut Window, cx: &mut App) {
         let before = cx
             .default_global::<Showing>()
             .0
-            .replace((id.clone(), changer.clone()));
-        if let Some((_, changer)) = before.filter(|(before, _)| before != id) {
+            .replace((id.clone(), Shutter::of(changer)));
+        if let Some(changer) = before
+            .filter(|(before, _)| before != id)
+            .and_then(|(_, shutter)| shutter.changer())
+        {
             window.defer(cx, move |window, cx| changer.change(false, window, cx));
         }
     }
@@ -418,7 +448,7 @@ impl RenderOnce for HoverCard {
             }
         }
 
-        let pop = Pop::sample((id.clone(), "pop"), shown, window, cx);
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
         let instant = !card_kept.read(cx).delayed && shown;
         let (scale, opacity) = match instant {
             true => (1., 1.),
@@ -886,6 +916,58 @@ mod tests {
     use gpui_kit::{Bounds, point, px, size};
 
     use super::within_hull;
+
+    /// A card gone while it showed isn't told to shut when another opens: its owner's handler belongs to nothing.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_card_gone_while_it_showed_is_not_shut() {
+        use std::rc::Rc;
+
+        use gpui_kit::{AppContext as _, IntoElement as _, div};
+
+        use super::{Changer, Kept, Showing};
+        use crate::primitives::harness::{Count, app, frame, open};
+
+        let mut app = app();
+        let cx = open(&mut app, |_, _| div().into_any_element());
+        let (gone_told, other_told) = (Count::default(), Count::default());
+        let changer = |told: &Count, cx: &mut gpui_kit::App| {
+            let told = told.clone();
+            Changer::new(
+                &cx.new(|_| Kept::new(true)),
+                None,
+                Some(Rc::new(
+                    move |open: bool, _: &mut gpui_kit::Window, _: &mut gpui_kit::App| {
+                        if !open {
+                            told.bump();
+                        }
+                    },
+                )),
+            )
+        };
+        // A card opens, then is gone: nothing holds its state but what shows.
+        cx.update(|window, cx| {
+            let gone = changer(&gone_told, cx);
+            Showing::open(&"gone".into(), &gone, window, cx);
+        });
+        frame(cx);
+        // Another opens, and stays: the one gone isn't told to shut.
+        let other = cx.update(|window, cx| {
+            let other = changer(&other_told, cx);
+            Showing::open(&"other".into(), &other, window, cx);
+            other
+        });
+        frame(cx);
+        assert_eq!(gone_told.get(), 0);
+        // A third opens: the one still there is told.
+        cx.update(|window, cx| {
+            let third = changer(&Count::default(), cx);
+            Showing::open(&"third".into(), &third, window, cx);
+        });
+        frame(cx);
+        assert_eq!(other_told.get(), 1);
+        drop(other);
+    }
 
     #[test]
     fn the_grace_area_spans_the_gap_between_trigger_and_card() {

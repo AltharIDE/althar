@@ -3,6 +3,79 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+pub mod abandon_task;
+pub mod attach_pull_request;
+pub mod back_crumb;
+pub mod chrome_button;
+#[cfg(feature = "chrome-wip-finder")]
+pub mod finder;
+pub mod link_refused;
+pub mod load_meter;
+pub mod offline;
+pub mod pane_layout;
+pub mod plan_gauge;
+pub mod project_header;
+pub mod project_switcher;
+pub mod project_tabs;
+pub mod quit_work;
+pub mod reach_line;
+pub mod remove_project;
+pub mod report_problem;
+pub mod room_switch;
+pub mod run_button;
+pub mod run_place;
+pub mod sign_in_ends;
+#[cfg(feature = "chrome-wip-finder")]
+pub mod status_line;
+pub mod task_header;
+pub mod task_menu;
+pub mod task_parts;
+pub mod task_waits;
+#[cfg(feature = "chrome-wip-finder")]
+pub mod terminal_view;
+pub mod title_bar;
+pub mod update_ready;
+pub mod updates;
+pub mod window_buttons;
+pub mod work_status;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    chrome_button::register(registry);
+    window_buttons::register(registry);
+    back_crumb::register(registry);
+    room_switch::register(registry);
+    work_status::register(registry);
+    project_switcher::register(registry);
+    title_bar::register(registry);
+    run_button::register(registry);
+    task_menu::register(registry);
+    task_waits::register(registry);
+    task_header::register(registry);
+    task_parts::register(registry);
+    load_meter::register(registry);
+    plan_gauge::register(registry);
+    run_place::register(registry);
+    pane_layout::register(registry);
+    project_tabs::register(registry);
+    project_header::register(registry);
+    abandon_task::register(registry);
+    attach_pull_request::register(registry);
+    link_refused::register(registry);
+    quit_work::register(registry);
+    remove_project::register(registry);
+    report_problem::register(registry);
+    updates::register(registry);
+    #[cfg(feature = "chrome-wip-finder")]
+    finder::register(registry);
+    #[cfg(feature = "chrome-wip-finder")]
+    terminal_view::register(registry);
+    #[cfg(feature = "chrome-wip-finder")]
+    status_line::register(registry);
+    reach_line::register(registry);
+    offline::register(registry);
+    sign_in_ends::register(registry);
+    update_ready::register(registry);
+    let _ = registry;
+}
