@@ -31,6 +31,7 @@ use crate::{
 };
 
 type Do = Rc<dyn Fn(&mut Window, &mut App)>;
+type Turn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// Who gets a tool and where, in a line: off, or its roles and, where there are several projects and it isn't a
 /// repository's own, the projects it is off in or on in.
@@ -94,7 +95,7 @@ pub struct ToolTile {
     /// The name its words open the sheet by: its name and its line's words.
     opens_name: Option<SharedString>,
     on: bool,
-    on_change: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
+    on_change: Option<Turn>,
     on_open: Option<Do>,
 }
 

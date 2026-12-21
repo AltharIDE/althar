@@ -28,6 +28,7 @@ mod instructions;
 mod model_switches;
 mod plans_and_reviews;
 mod preferences;
+mod review_seal;
 mod runtimes;
 mod server_sheet;
 mod server_tiles;
@@ -86,6 +87,7 @@ pub fn register(registry: &mut Registry) {
     task_folder_place::register(registry);
     new_project_defaults::register(registry);
     preferences::register(registry);
+    review_seal::register(registry);
     runtimes::register(registry);
     agent_install::register(registry);
     agents_away::register(registry);
