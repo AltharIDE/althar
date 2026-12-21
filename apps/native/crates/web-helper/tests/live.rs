@@ -18,11 +18,21 @@ fn cef() -> Option<PathBuf> {
     let dir = PathBuf::from(std::env::var_os("ALTHAR_CEF_DIR")?);
     dir.join(if cfg!(windows) {
         "libcef.dll"
+    } else if cfg!(target_os = "macos") {
+        "Chromium Embedded Framework.framework/Chromium Embedded Framework"
     } else {
         "libcef.so"
     })
     .exists()
     .then_some(dir)
+}
+
+/// The helper: the one cargo built, or the copy `ALTHAR_WEB_HELPER` names, laid out as a package lays it out (in a
+/// folder that holds no CEF on Windows, in its app bundles on macOS).
+fn helper() -> PathBuf {
+    std::env::var_os("ALTHAR_WEB_HELPER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")))
 }
 
 const PAGE: &str = "<html><head><title>Before</title></head><body style='margin:0;background:#e8f0ff'>\
@@ -60,7 +70,7 @@ fn a_page_takes_the_mouse_and_keys_and_is_driven_shot_and_printed() {
     };
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("live-{}", std::process::id()),
     );
@@ -272,7 +282,7 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
     };
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("canvas-{}", std::process::id()),
     );
@@ -365,7 +375,7 @@ fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
     };
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("shot-{}", std::process::id()),
     );
@@ -448,7 +458,7 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
     use althar_web::bridge::{PageCall, call_of};
     let cache = tempfile::tempdir().unwrap();
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.path().into(),
         format!("agent-{}", std::process::id()),
     );
@@ -544,7 +554,7 @@ fn serve(body: &'static str) -> String {
 fn web_for(name: &str, cache: &std::path::Path) -> Option<Web> {
     let cef = cef()?;
     let web = Web::new(
-        PathBuf::from(env!("CARGO_BIN_EXE_althar-web-helper")),
+        helper(),
         cache.into(),
         format!("{name}-{}", std::process::id()),
     );
