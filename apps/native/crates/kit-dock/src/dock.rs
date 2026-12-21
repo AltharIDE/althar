@@ -52,7 +52,7 @@ impl Dock {
     }
 
     /// A line after the name: where it came from, and when.
-    pub fn sub(mut self, sub: impl Into<SharedString>) -> Dock {
+    pub fn sub_line(mut self, sub: impl Into<SharedString>) -> Dock {
         self.sub = Some(sub.into());
         self
     }
