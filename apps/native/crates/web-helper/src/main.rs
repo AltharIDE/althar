@@ -11,6 +11,8 @@
 //! widget of their own (`PET_POPUP`), which this helper doesn't composite; dialogs, file choosers, drag and drop,
 //! context menus and accessibility through the helper; and the Linux sandbox (`no_sandbox`, as the gate ran).
 
+#[cfg(target_os = "macos")]
+mod application;
 mod cef_page;
 mod pages;
 mod schemes;
@@ -93,9 +95,7 @@ fn main() {
     let args = cef::args::Args::new();
     // On macOS CEF is a framework loaded by path, before any CEF call: the one the download unpacked
     // (`<data>/web/cef-…/Chromium Embedded Framework.framework`), in this process and each subprocess, which inherit
-    // `ALTHAR_CEF_DIR`. Written for macOS, not built here: the subprocesses must also be helper app bundles inside
-    // Althar's own (`Althar Web Helper.app`, `… (Renderer).app`, `… (GPU).app`, `… (Plugin).app`), each this program,
-    // signed with the app, as CEF requires on macOS.
+    // `ALTHAR_CEF_DIR`.
     #[cfg(target_os = "macos")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -124,6 +124,9 @@ fn main() {
         // One of CEF's subprocesses, done.
         std::process::exit(code);
     }
+    // The browser process from here. On macOS CEF asks its application what a plain `NSApplication` can't answer.
+    #[cfg(target_os = "macos")]
+    application::share();
 
     let cef_dir = std::env::var_os("ALTHAR_CEF_DIR")
         .map(PathBuf::from)
