@@ -1855,8 +1855,6 @@ mod tests {
         assert_eq!((at(1.).opacity, at(1.).dy), (1., 0.));
     }
 
-    /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
-    #[cfg(feature = "test-support")]
     /// A `::before` with words, in a line of text, is set in the line, as a span is: `.from > * + *::before`'s "·"
     /// starts the line of the span it is before.
     #[cfg(feature = "test-support")]
@@ -1888,6 +1886,8 @@ mod tests {
         assert!(lines.iter().any(|line| line == "·now"), "{lines:?}");
     }
 
+    /// A notice drawn from its module is laid out as the module says: its padding, its gap, its mark's place.
+    #[cfg(feature = "test-support")]
     #[test]
     fn draws_a_tree_from_its_module() {
         let mut app = app();
