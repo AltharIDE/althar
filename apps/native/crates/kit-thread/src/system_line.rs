@@ -415,6 +415,7 @@ mod window_tests {
                 "rows",
                 [
                     SystemLineRow::new("queued", "Queued #1")
+                        .when("20:48", "2026-12-16T20:48:00Z")
                         .children(|body| body.text("It merges once its checks pass.")),
                     SystemLineRow::new("reconnected", "Reconnected"),
                 ],
@@ -429,7 +430,7 @@ mod window_tests {
         press(Role::Button, "Queued #1, reconnected", cx);
         assert_eq!(names(Role::ListItem, cx).len(), 2);
         assert!(!says("It merges once its checks pass.", cx));
-        press(Role::Button, "Queued #1", cx);
+        press(Role::Button, "Queued #1 20:48", cx);
         assert!(says("It merges once its checks pass.", cx));
         // A row that says all there is isn't a button.
         assert!(named(Role::Button, "Reconnected", cx).is_none());
