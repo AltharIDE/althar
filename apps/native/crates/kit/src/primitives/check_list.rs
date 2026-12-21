@@ -3,22 +3,22 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, ElementId, InteractiveElement, IntoElement, ParentElement, Refineable, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, ElementId, InteractiveElement, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
 use crate::{
-    ActiveTheme,
     aria::{Aria, AriaExt as _},
-    control::{FOCUS_OFFSET, eased, edge, focus_ring},
-    forced::{self, Forced, Kind},
+    control::{Pointer, focus_handle},
+    css::{El, Module, State, el},
+    forced::{self, Kind},
     foundations::{Icon, IconName},
     observe::Observe as _,
     primitives::{form_row::control_name, pressable::Pressable},
-    theme::colour,
 };
+
+static STYLES: Module = Module::new("primitives/CheckList/CheckList.module.css");
 
 /// One switch in the list.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -43,9 +43,6 @@ pub struct CheckList {
     on_change: Option<ChangeHandler>,
     disabled: bool,
     keep_one: bool,
-    /// The first row's forced states (`label:first-of-type`, and its box's focus).
-    forced_row: Forced,
-    forced_box: Forced,
     /// What the consumer sets on the root, as a `className` does.
     style: StyleRefinement,
 }
@@ -64,8 +61,6 @@ impl CheckList {
             on_change: None,
             disabled: false,
             keep_one: false,
-            forced_row: forced::take(Kind::new("label")),
-            forced_box: forced::take(Kind::new("button").role("checkbox")),
             style: StyleRefinement::default(),
         }
     }
@@ -123,38 +118,30 @@ pub fn toggled(
 
 impl RenderOnce for CheckList {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme().tokens;
         let (name, description) = control_name(self.label.clone());
         let disabled = self.disabled;
         let items = Rc::new(self.items);
         let value = Rc::new(self.value);
 
-        // Which row the pointer is over, so the hairlines either side of it go.
-        let hovered =
-            window.use_keyed_state((self.id.clone(), "hovered"), cx, |_, _| None::<usize>);
-        let over = match (*hovered.read(cx), self.forced_row.hover) {
-            (Some(at), _) => Some(at),
-            (None, true) => Some(0),
-            (None, false) => None,
-        }
-        .filter(|_| !disabled);
-
-        let mut list = div()
+        // `<fieldset className={cx(s.list, disabled && s.off)}>`, a group named by its own label or a FormRow's.
+        let host = div()
             .id(self.id.clone())
             .role(Role::Group)
             .when_some(name, |list, name| list.aria_label(name))
             .when_some(description, |list, description| {
                 list.aria_description(description)
-            })
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .min_w(px(0.))
-            .when(disabled, |list| list.opacity(0.5));
-        list.style().refine(&self.style);
+            });
+        // A disabled `<fieldset>` disables its checkboxes; Chromium doesn't say it of the group itself.
+        let mut list = el(&STYLES, if disabled { "list off" } else { "list" })
+            .tag("fieldset")
+            .disabled(disabled)
+            .on(host)
+            .finish(|list| list.observe().into_any_element())
+            .refine(&self.style);
 
-        let rows = items.iter().enumerate().map(|(i, item)| {
+        for item in items.iter() {
             let row_id = ElementId::from((self.id.clone(), item.id.clone()));
+            let box_id: ElementId = (row_id.clone(), "box").into();
             let on = value.contains(&item.id);
             let locked = disabled || (self.keep_one && on && value.len() == 1);
             let switch = {
@@ -166,7 +153,9 @@ impl RenderOnce for CheckList {
                     }
                 })
             };
-            let first = i == 0;
+            // What is forced on this row and its box, each asked as it is made, in the web's order.
+            let forced_row = forced::take(Kind::new("label"));
+            let forced_box = forced::take(Kind::new("button").role("checkbox"));
             let (checkbox, pointer) = Pressable {
                 pressed: Some(on),
                 disabled: locked,
@@ -178,103 +167,57 @@ impl RenderOnce for CheckList {
                         switch(window, cx);
                     })
                 }),
-                ..Pressable::new(
-                    (row_id.clone(), "box").into(),
-                    item.label.clone(),
-                    if first { self.forced_box } else { Forced::NONE },
-                )
+                ..Pressable::new(box_id.clone(), item.label.clone(), forced_box)
             }
             .build(window, cx);
-            let checkbox = checkbox
-                .role(Role::CheckBox)
-                .relative()
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .mt(px(2.))
-                .size(px(14.))
-                .rounded(px(4.))
-                .map(|checkbox| match on {
-                    true => checkbox
-                        .bg(colour(theme.ink_fill))
-                        .text_color(colour(theme.on_ink)),
-                    false => checkbox
-                        .bg(colour(theme.paper))
-                        .shadow(vec![edge(1.5, colour(theme.t_3))]),
-                })
-                .when(on, |checkbox| {
-                    checkbox.child(Icon::new(IconName::Check).size(10.))
-                })
-                .when(pointer.focus_visible, |checkbox| {
-                    checkbox.child(focus_ring(4., FOCUS_OFFSET, cx))
-                })
-                .aria(Aria {
-                    disabled: locked,
-                    ..Aria::default()
-                })
-                .observe();
+            // `<Checkbox.Root className={s.box}>` and its indicator, which is there while it is checked.
+            let mut checkbox = el(&STYLES, "box")
+                .tag("button")
+                .attr("role", "checkbox")
+                .attr("aria-checked", if on { "true" } else { "false" })
+                .attr("data-state", if on { "checked" } else { "unchecked" })
+                .pointer(pointer)
+                .disabled(locked)
+                .on(checkbox.role(Role::CheckBox))
+                .finish(move |checkbox| {
+                    checkbox
+                        .aria(Aria {
+                            disabled: locked,
+                            ..Aria::default()
+                        })
+                        .observe()
+                        .into_any_element()
+                });
+            if on {
+                checkbox = checkbox.child(
+                    el(&STYLES, "tick")
+                        .tag("span")
+                        .element(Icon::new(IconName::Check).size(10.)),
+                );
+            }
 
-            let row_hovered = over == Some(i);
-            let wash = eased(
-                (row_id.clone(), "wash"),
-                match row_hovered {
-                    true => colour(theme.hover_paper),
-                    false => colour(theme.hover_paper).opacity(0.),
-                },
-                window,
-                cx,
-            );
-            let hovered = hovered.clone();
-            div()
+            let focus = focus_handle(&box_id, window, cx);
+            // A click anywhere on the row is a click on its box, as a `<label>`'s is, and it takes the focus.
+            // The pointer over the row, or the hover forced on it: said to the engine every frame, as a control's is.
+            let hovered = Pointer::read(&row_id, &focus, forced_row, window, cx).hovered;
+            let row = div().id(row_id.clone()).when(!locked, |row| {
+                row.on_click(move |_, window, cx| {
+                    window.focus(&focus, cx);
+                    switch(window, cx)
+                })
+            });
+            let row = Pointer::track(&row_id, row, window, cx);
+            let row = el(&STYLES, "row")
+                .tag("label")
                 .id(row_id.clone())
-                .relative()
-                .flex()
-                .flex_none()
-                .items_start()
-                .gap(px(10.))
-                .min_h(px(30.))
-                .px(px(10.))
-                .py(px(6.))
-                .line_height(px(18.))
-                .rounded(px(7.))
-                .text_size(px(13.))
-                .text_color(colour(theme.t_1))
-                .bg(wash)
-                .when(!disabled, |row| row.cursor_pointer())
-                .on_hover(move |over, window, cx| {
-                    let now = *hovered.read(cx);
-                    let next = match (*over, now) {
-                        (true, _) => Some(i),
-                        (false, Some(at)) if at == i => None,
-                        (false, now) => now,
-                    };
-                    if next != now {
-                        hovered.update(cx, |hovered, _| *hovered = next);
-                        window.refresh();
-                    }
-                })
-                // A click anywhere on the row is a click on its box, as a `<label>`'s is.
-                .when(!locked, |row| {
-                    row.on_click(move |_, window, cx| switch(window, cx))
-                })
-                // A hairline between rules, inset to the text, that a hovered row covers.
-                .when(i > 0 && over != Some(i) && over != Some(i - 1), |row| {
-                    row.child(
-                        div()
-                            .absolute()
-                            .top(px(-1.5))
-                            .left(px(10.))
-                            .right(px(10.))
-                            .h(px(1.))
-                            .bg(colour(theme.line)),
-                    )
-                })
+                .state(State::Hover, hovered)
+                .on(row);
+            let row = row
                 .child(checkbox)
-                .child(div().min_w(px(0.)).child(item.label.clone()))
-        });
-        // A disabled `<fieldset>` disables its checkboxes; Chromium doesn't say it of the group itself.
-        list.children(rows.collect::<Vec<_>>()).observe()
+                .child(El::new().tag("span").text(item.label.clone()));
+            list = list.child(row);
+        }
+        list
     }
 }
 

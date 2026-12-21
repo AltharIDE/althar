@@ -415,7 +415,8 @@ impl RenderOnce for Menu {
             Change::Same => {}
         }
 
-        let pop = Pop::sample_placed((id.clone(), "pop"), shown, window, cx);
+        let timed = kept.read(cx).timed;
+        let pop = Pop::sample_placed((id.clone(), "pop"), shown, timed, window, cx);
         if !pop.shown
             && let Some(was) = menu_kept.update(cx, |kept, _| kept.restore.take())
         {
@@ -553,11 +554,14 @@ impl RenderOnce for Menu {
                     )
                 });
             content_div.style().refine(&self.style);
-            Anchored::new(
-                anchor,
-                Placing::new(props.placement, props.align),
-                Provide::new(menu.clone(), content_div.observe()),
-            )
+            Anchored::new(anchor, Placing::new(props.placement, props.align), {
+                // `.menu`, as the web's motion capture names it once it has gone.
+                crate::observe::say(crate::observe::Said {
+                    part: Some("menu"),
+                    ..Default::default()
+                });
+                Provide::new(menu.clone(), content_div.observe())
+            })
             .scale(pop.scale)
             .placed(placed)
             .layer(layer)

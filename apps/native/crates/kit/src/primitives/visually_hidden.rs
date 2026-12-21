@@ -36,12 +36,11 @@ impl RenderOnce for VisuallyHidden {
             .m(px(-1.))
             .overflow_hidden()
             .whitespace_nowrap()
-            .child(
-                div()
-                    .size(px(0.))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .child(self.text),
-            )
+            .child(div().size(px(0.)).overflow_hidden().flex().child(
+                // Its words are whole, whatever cuts the words around it: `text-overflow` isn't inherited on
+                // the web, and GPUI's is, from a name cut with "…" these are hidden in. Set in an item as wide
+                // as they are, they overflow nothing.
+                div().flex_none().whitespace_nowrap().child(self.text),
+            ))
     }
 }

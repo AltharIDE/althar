@@ -244,7 +244,15 @@ sample, and each sample reads what the kit records of the frame
 painted at, and the same of each part that moves without a role, which the
 kit names as the web does with `.part("indicator")` (`ObservePart`). A node
 is listed where it moves by itself, not only as its parent's move and scale
-carry it, and where it settles is where it was last drawn. It doesn't write
+carry it or as something that grew before it pushed it along (the rows under a
+fold that opens), and where it settles is where it was last drawn. A node whose
+box changed in one frame alone, or jumped with no box between, was laid out anew,
+not moved (the list a play's press makes narrower), as the web lists a size only
+where something eased it. An element the kit's CSS engine draws is sampled as the
+element it is, whatever its name becomes as its classes change (a step's bar,
+`now i` then `done i`), its pseudo-element with it; and a loop that moves says its
+own move from where its round starts (`Looped::shift`), where the web has it
+settle. It doesn't write
 `color`, `background` or `rotate` yet, and a node gone by the end, which the
 web names by its part, is left out unless the kit names it.
 
