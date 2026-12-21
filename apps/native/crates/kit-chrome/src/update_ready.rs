@@ -141,6 +141,7 @@ impl RenderOnce for UpdateReady {
         // `<output className={s.line}>`: a live status, read out as it appears, which arrives from the bar's end.
         el(&STYLES, "line")
             .tag("output")
+            .id(self.id.clone())
             .on(div().id(self.id).role(Role::Status))
             .finish(|line| {
                 line.aria(Aria {
