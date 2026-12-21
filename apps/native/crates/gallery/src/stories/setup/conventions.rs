@@ -30,7 +30,8 @@ fn typing(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let on = props.handler("onChange");
     rule = rule.on_change(move |pattern, _, cx| {
         if let Some(on) = &on {
-            on.call(pattern.as_ref().map(|p| p.to_string()));
+            // One argument, a pattern or null: `onChange(null)` follows the repository again.
+            on.call((pattern.as_ref().map(|p| p.to_string()),));
         }
         value.update(cx, |value, cx| {
             *value = pattern;
@@ -67,7 +68,7 @@ fn naming_rule(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
         rule = rule.error(error);
     }
     if let Some(on) = props.handler("onChange") {
-        rule = rule.on_change(move |pattern, _, _| on.call(pattern.map(|p| p.to_string())));
+        rule = rule.on_change(move |pattern, _, _| on.call((pattern.map(|p| p.to_string()),)));
     }
     if let Some(field) = props
         .at("text")

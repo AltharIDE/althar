@@ -3,8 +3,8 @@
 //! can set a pattern of their own over them. Both say where what Althar follows comes from, so a repository whose
 //! docs say nothing reads as that, not as Althar guessing.
 //!
-//! The pattern's field keeps what is typed itself (`Field::state`); what shows in it is set from elsewhere when
-//! `value` changes, as the web's `shownValue` does. Enter and leaving the field give the pattern; Escape puts back
+//! The pattern's field keeps what is typed itself; what shows in it is set from elsewhere (through `Field::state`,
+//! so it stays the field it was) when `value` changes, as the web's `shownValue` does. Enter and leaving the field give the pattern; Escape puts back
 //! the value. The field has no read-only form in the kit yet: where `on_change` is not given the field can be typed
 //! in but nothing is given.
 
@@ -112,16 +112,47 @@ impl Styled for NamingRule {
     }
 }
 
-/// What the field holds as it is written, and how many times it was drawn afresh.
+/// What the field holds as it is written, and what is to be put in it.
 struct Written {
     /// What was last set from `value`.
     shown: Option<Option<SharedString>>,
     draft: SharedString,
-    /// How many times the field was drawn afresh: it keeps what is typed itself, so a value set from elsewhere or
-    /// put back by Escape is a field drawn anew with it.
-    generation: usize,
+    /// What the field is given as it is next drawn: it keeps what is typed itself, so a value set from elsewhere or
+    /// put back by Escape is put into it, and it stays the field it was, as the web's input does.
+    put: Option<SharedString>,
     /// Focus goes into the field as it is next drawn.
     refocus: Rc<Cell<bool>>,
+}
+
+/// The pattern's field, given what is to be put in it: drawn where the field is, in its place and with its style,
+/// since the line a field keeps is kept by its place in the tree.
+#[derive(IntoElement)]
+struct Pattern {
+    id: ElementId,
+    put: Option<SharedString>,
+    field: Field,
+}
+
+impl Styled for Pattern {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.field.style()
+    }
+}
+
+impl RenderOnce for Pattern {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Only once the field has been drawn: a line made here first would be without what the field first gives
+        // it. GPUI keeps what a component keeps under its type's name, so the field's line is asked for there.
+        if let Some(put) = self.put {
+            let (id, cx) = (self.id, &mut *cx);
+            window
+                .with_id(ElementId::from(std::any::type_name::<Field>()), |window| {
+                    Field::state(id, window, cx)
+                })
+                .update(cx, |line, cx| line.set_value(put, window, cx));
+        }
+        self.field
+    }
 }
 
 impl RenderOnce for NamingRule {
@@ -132,7 +163,7 @@ impl RenderOnce for NamingRule {
         let written = window.use_keyed_state((id.clone(), "written"), cx, |_, _| Written {
             shown: None,
             draft: SharedString::default(),
-            generation: 0,
+            put: None,
             refocus: Rc::new(Cell::new(false)),
         });
         // What the person set from elsewhere, or took back, shows in the field: drawn afresh with it.
@@ -143,20 +174,18 @@ impl RenderOnce for NamingRule {
                 written.shown = Some(value);
                 // What the person just gave is in the field already.
                 if !first && written.draft.trim() != text.as_ref() {
-                    written.draft = text;
-                    written.generation += 1;
+                    written.draft = text.clone();
+                    written.put = Some(text);
                 } else if first {
                     written.draft = text;
                 }
             });
         }
-        let (draft, generation, refocus) = {
+        let field_id = ElementId::from((id.clone(), SharedString::from("pattern")));
+        let put = written.update(cx, |written, _| written.put.take());
+        let (draft, refocus) = {
             let written = written.read(cx);
-            (
-                written.draft.clone(),
-                written.generation,
-                written.refocus.clone(),
-            )
+            (written.draft.clone(), written.refocus.clone())
         };
         let followed: SharedString = self
             .repositories
@@ -212,39 +241,36 @@ impl RenderOnce for NamingRule {
             })
         };
 
-        let field = Field::new((
-            id.clone(),
-            SharedString::from(format!("pattern-{generation}")),
-        ))
-        .default_value(value_text.to_string())
-        .focus_when(refocus)
-        .aria_label(
-            self.text
-                .field
-                .clone()
-                .unwrap_or_else(|| t.field.into())
-                .to_string(),
-        )
-        .description(description.join(" "))
-        .placeholder(followed.to_string())
-        .invalid(self.error.is_some())
-        .read_only(self.on_change.is_none())
-        .on_change({
-            let written = written.clone();
-            move |value, _, cx| {
-                written.update(cx, |written, cx| {
-                    written.draft = value.clone();
-                    cx.notify();
-                })
-            }
-        });
+        let field = Field::new(field_id.clone())
+            .default_value(value_text.to_string())
+            .focus_when(refocus)
+            .aria_label(
+                self.text
+                    .field
+                    .clone()
+                    .unwrap_or_else(|| t.field.into())
+                    .to_string(),
+            )
+            .description(description.join(" "))
+            .placeholder(followed.to_string())
+            .invalid(self.error.is_some())
+            .read_only(self.on_change.is_none())
+            .on_change({
+                let written = written.clone();
+                move |value, _, cx| {
+                    written.update(cx, |written, cx| {
+                        written.draft = value.clone();
+                        cx.notify();
+                    })
+                }
+            });
         let escape = {
             let (written, value) = (written.clone(), value_text.clone());
             move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                 if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
                     written.update(cx, |written, cx| {
                         written.draft = value.clone();
-                        written.generation += 1;
+                        written.put = Some(value.clone());
                         written.refocus.set(true);
                         cx.notify();
                     });
@@ -272,10 +298,18 @@ impl RenderOnce for NamingRule {
                     .tag("span")
                     .on(div().id((id.clone(), "line")).capture_key_down(escape))
                     // The field is the line's own flex item, as `.pattern`'s `flex: 1 1 220px` has it: what gives it its
-                    // form is laid out as the field is, with nothing between it and the line.
+                    // form is laid out as the field is, with nothing between it and the line. `.pattern` says no
+                    // display, which dressed on the field would make a block of the flex box that grows its input
+                    // to its width: the input would stay twenty letters wide, and a press past them miss it.
                     .element(Provide::new(
                         Rc::new(Form::new(commit.clone())),
-                        el(&STYLES, "pattern").styling(field),
+                        el(&STYLES, "pattern")
+                            .style("display", "flex")
+                            .styling(Pattern {
+                                id: field_id,
+                                put,
+                                field,
+                            }),
                     ))
                     .when_some(clear, |line, clear| line.element(clear)),
             )
@@ -442,5 +476,27 @@ mod tests {
         frame(cx);
         assert_eq!(field(cx).node.value(), None);
         assert!(heard.borrow().is_empty());
+    }
+
+    // As wide as its line, the field takes a press anywhere along it, as the web's input does.
+    #[test]
+    fn takes_what_is_typed_after_a_press_in_the_middle_of_a_wide_field() {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let rule = rule(None, heard.clone());
+        let cx = open(&mut app, move |window, cx| {
+            gpui_kit::div()
+                .w(gpui_kit::px(440.))
+                .child(rule(window, cx))
+                .into_any_element()
+        });
+        let bounds = field(cx).bounds;
+        assert_eq!(bounds.size.width, gpui_kit::px(440.));
+        click(bounds.center(), cx);
+        cx.simulate_input("mer/");
+        frame(cx);
+        assert_eq!(field(cx).node.value(), Some("mer/"));
     }
 }

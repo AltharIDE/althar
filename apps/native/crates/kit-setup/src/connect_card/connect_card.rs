@@ -7,8 +7,10 @@
 //! On its own, as a sign-in is, its head is centred under a large mark. Set in something that has a left edge
 //! already, it starts there (`align: Start`): a small mark beside a heading.
 //!
-//! Stood in for: the step's fade in (a Web Animation on the card) and the heading taking the focus that went with the
-//! step it replaced (the kit's `Heading` has no focus handle).
+//! A step that replaces the one that had focus gives it to its heading, which says where the walk is: as the card is
+//! first drawn or its step changes, where focus is on nothing or on what that frame took away.
+//!
+//! Stood in for: the step's fade in (a Web Animation on the card).
 
 use std::rc::Rc;
 
@@ -22,8 +24,8 @@ use althar_kit::{
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Subscription, Window,
+    div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -140,9 +142,52 @@ impl Styled for ConnectCard {
     }
 }
 
+/// Where the card's walk is, kept across frames: its step as last drawn, and whether a step drawn this frame still
+/// waits to hear that focus went with what it replaced.
+#[derive(Default)]
+struct Walk {
+    step: Option<(SharedString, Option<usize>)>,
+    moved: bool,
+    lost: Option<Subscription>,
+}
+
 impl RenderOnce for ConnectCard {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = &words().kit.setup.connect_card;
+        // A step replaced the one that had focus: the heading takes it, and says where the walk is. The web asks, as
+        // the title or the pager's place changes, whether focus is on nothing. Here what was pressed and taken away
+        // holds focus until the frame without it is drawn, so a step that finds focus held waits for that frame to
+        // say it is lost, and for no longer.
+        let title_focus = althar_kit::control::focus_handle(
+            &ElementId::from((self.id.clone(), SharedString::from("title-focus"))),
+            window,
+            cx,
+        );
+        let walk = window.use_keyed_state((self.id.clone(), "walk"), cx, |_, _| Walk::default());
+        let step = Some((self.title.clone(), self.pager.map(|pager| pager.at)));
+        if walk.read(cx).step != step {
+            let lost = window.focused(cx).is_none();
+            let heading = title_focus.clone();
+            walk.update(cx, |walk, cx| {
+                walk.step = step;
+                walk.moved = !lost;
+                if walk.lost.is_none() {
+                    walk.lost = Some(cx.on_focus_lost(window, move |walk, window, cx| {
+                        if std::mem::take(&mut walk.moved) {
+                            heading.focus(window, cx);
+                        }
+                    }));
+                }
+            });
+            if lost {
+                title_focus.focus(window, cx);
+            } else {
+                let walk = walk.clone();
+                window.defer(cx, move |_, cx| {
+                    walk.update(cx, |walk, _| walk.moved = false);
+                });
+            }
+        }
         let start = self.align == ConnectCardAlign::Start;
         let size = if start {
             32.
@@ -199,11 +244,12 @@ impl RenderOnce for ConnectCard {
                 }
                 top.child(pages)
             })
-            .child(el(&STYLES, "title").tag("h3").styling(Heading::new(
-                (self.id.clone(), "title"),
-                self.heading_level,
-                self.title,
-            )))
+            .child(
+                el(&STYLES, "title").tag("h3").styling(
+                    Heading::new((self.id.clone(), "title"), self.heading_level, self.title)
+                        .focus(&title_focus),
+                ),
+            )
             .when_some(self.line, |top, line| {
                 top.child(line.into(el(&STYLES, "line").tag("p")))
             });
