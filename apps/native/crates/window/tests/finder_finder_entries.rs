@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-finder")]
 //! What the finder lists (`tests/renderer/features/finder/finderEntries.test.ts`).
 
 use althar_contract::{ChangeSummary, ProjectSummary, SearchDocument, ThreadSnapshot};

@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-finder")]
 //! How the finder ranks what it finds (`tests/renderer/features/finder/searchRanking.test.ts`).
 
 use althar_contract::SearchDocument;
