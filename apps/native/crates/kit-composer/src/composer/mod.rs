@@ -33,7 +33,7 @@ use althar_kit::{
         Icon, IconName,
         keys::{self, keys, mod_key},
     },
-    observe::Observe as _,
+    observe::{Observe as _, ObservePart as _},
     primitives::provide::Provide,
     primitives::{
         Align, IconButton, IconButtonSize, IconButtonTone, Kbd, LinkButton, Menu, MenuRadioGroup,
@@ -988,10 +988,18 @@ impl RenderOnce for Composer {
                     el(&STYLES, "wave")
                         .tag("span")
                         .attr("aria-hidden", "true")
-                        .children(levels.into_iter().map(|level| {
+                        // Each bar grows and brightens with its level: named for the motion capture as the web
+                        // names an element with no class of its own, its tag under its parent's class.
+                        // Its opacity is set here: the engine reads no `calc()` of plain numbers, so the module's
+                        // `opacity: calc(0.35 + var(--l, 0) * 0.65)` would stand at its first term.
+                        .children(levels.into_iter().enumerate().map(|(at, level)| {
+                            let level = level.clamp(0., 1.);
                             El::new()
                                 .tag("i")
-                                .style("--l", format!("{}", level.clamp(0., 1.)))
+                                .style("--l", format!("{level}"))
+                                .style("opacity", format!("{}", 0.35 + level * 0.65))
+                                .on(div().id(("level", at)))
+                                .finish(|bar| bar.part("wave i").into_any_element())
                         })),
                 )
                 .text(elapsed)
