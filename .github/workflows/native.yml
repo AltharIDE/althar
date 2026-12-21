@@ -151,3 +151,7 @@ jobs:
       # point), drawn all the same (the screen's pixel), and its shadow off and on. Real windows, so by name and last.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support --test panel -- --ignored --nocapture
+      # DirectWrite's own tests again, saying what they measured: which of Windows' variable fonts widened with each
+      # weight, and by how much (a passing test's words are kept back where the kit's whole suite runs).
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --release -p althar-kit --features test-support --test directwrite -- --nocapture
