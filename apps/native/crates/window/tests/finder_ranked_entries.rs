@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-finder")]
 //! What changed in the entries, as the ranking worker is sent them (`tests/renderer/features/finder/rankedEntries.test.tsx`):
 //! the cases of `what changed in the entries`, which call only `held`'s functions. The cases of `ranking as the catalog
 //! is read again` run the ranking hook (`useRanked`) against a stand-in worker, which is not ported: each is here as its

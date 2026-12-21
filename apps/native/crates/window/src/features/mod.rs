@@ -4,7 +4,6 @@
 //! tests.
 
 pub mod board;
-#[cfg(feature = "wip-finder")]
 pub mod finder;
 pub mod home;
 pub mod project;

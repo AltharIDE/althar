@@ -64,7 +64,6 @@ test-hooks = ["views", "gpui-kit/driver"]
 # A module still being written, behind its porter's own switch, so the window everyone else builds keeps compiling:
 # `#[cfg(feature = "wip-thread")] pub mod thread;`, built with `--features wip-thread`, and the switch taken off the
 # module once it compiles, passes clippy and its tests. Nothing is ever left behind one (PORTING.md).
-wip-finder = []
 
 [dev-dependencies]
 # A workspace's calls answered as the test says.

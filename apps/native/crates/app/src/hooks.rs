@@ -7,6 +7,7 @@
 //! - `ready`: answered once the first screen shows as itself and is drawn, as Electron's launch veil goes;
 //! - `open home`, `open project <id>`, `open thread <id>`, `open settings <section>`: goes there as the window does, once it is connected, and is
 //!   answered once it shows;
+//! - `finder`: opens the finder over the window, or closes it where it is open, as ⌘K does;
 //! - `thread first`: scrolls the conversation on show back to its first item, each earlier page read on the way, or
 //!   fails after two minutes;
 //! - `thread through [px]`: and from there down to its end, `px` (40) a frame, as the budget scrolls Electron's;
@@ -167,6 +168,10 @@ async fn run(
                 section: (*section).to_owned(),
             };
             open(Place::on(althar_client::HERE, settings), view, cx).await
+        }
+        ["finder"] => {
+            view.update(cx, |window, cx| window.toggle_finder(cx));
+            Ok(cx.update(|cx| state(view, cx)))
         }
         ["thread", "first"] => first(view, cx).await,
         ["thread", "through"] => through(view, window, 40.0, cx).await,

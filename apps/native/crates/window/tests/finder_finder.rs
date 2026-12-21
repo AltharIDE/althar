@@ -1,4 +1,3 @@
-#![cfg(feature = "wip-finder")]
 #![recursion_limit = "512"]
 //! The search palette's model (`tests/renderer/features/finder/finder.test.tsx`, the cases that ask what is listed, which
 //! row is picked and what Enter opens; the cases of `finderMotion.test.tsx` are the box's motion, which is the view's and

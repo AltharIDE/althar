@@ -12,4 +12,6 @@ pub mod model;
 pub mod ranked;
 pub mod reveal_search;
 #[cfg(feature = "views")]
+pub mod screen;
+#[cfg(feature = "views")]
 pub mod view;
