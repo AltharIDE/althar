@@ -347,6 +347,17 @@ impl Text {
         }
     }
 
+    /// Whether an accessible name is it, as Testing Library computes names from the DOM: where `text-transform`
+    /// drew it in capitals, Chromium's name (the tree's) is in capitals too, and the DOM's words are what the play
+    /// asked for.
+    pub fn names(&self, name: &str) -> bool {
+        self.matches(name)
+            || matches!(self, Text::Exact(want)
+                if name.chars().any(char::is_alphabetic)
+                    && name == name.to_uppercase()
+                    && collapse(name) == want.to_uppercase())
+    }
+
     /// Whether any part of `text` is it: jest-dom's `toHaveTextContent`, which a string matches anywhere in.
     pub fn found_in(&self, text: &str) -> bool {
         let text = collapse(text);
@@ -819,5 +830,9 @@ mod tests {
             Text::Pattern(super::pattern_of("^Connect ", "i").unwrap()).matches("connect GitHub")
         );
         assert!(Text::Exact("done".into()).found_in("Implement done"));
+        // A name drawn in capitals by `text-transform` is the words the DOM has.
+        assert!(Text::Exact("Running".into()).names("RUNNING"));
+        assert!(!Text::Exact("Running".into()).names("Running now"));
+        assert!(!Text::Exact("Running".into()).names("running"));
     }
 }

@@ -168,7 +168,7 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
             .clone()
             .filter(|node| {
                 node.role == Some(role.as_str())
-                    && name.as_ref().is_none_or(|name| name.matches(&node.name))
+                    && name.as_ref().is_none_or(|name| name.names(&node.name))
                     && description
                         .as_ref()
                         .is_none_or(|description| description.matches(&node.description))
