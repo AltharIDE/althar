@@ -32,8 +32,8 @@ use gpui_kit::{AnyWindowHandle, Bounds, HeadlessAppContext, Pixels, Size, TestAp
 use serde::Serialize;
 use serde_json::Value;
 
-use host::{Headless, Tree};
-pub use host::{Op, deafness};
+use host::Headless;
+pub use host::{Done, Host, Op, Published, Tree, deafness};
 
 use crate::{data::Story, tree::Drawing};
 use driver::Driver;
@@ -137,6 +137,31 @@ pub fn play(
         }
         None => Ok((None, driver.rest()?)),
     }
+}
+
+/// As [`play`], in a host of the caller's: the motion capture's, which samples the window as the play goes. How it
+/// went, where the story has one.
+pub fn play_in<H: Host>(
+    story: &Story,
+    drawing: &Drawing,
+    root: Rc<Cell<Option<Bounds<Pixels>>>>,
+    host: H,
+    viewport: Size<Pixels>,
+) -> Result<Option<Played>> {
+    let viewport = Bounds::new(Default::default(), viewport);
+    let driver = Driver::new(host, drawing, root, viewport);
+    Ok(match script_of(story)? {
+        Some(script) => Some(driver.play(&script)?.0),
+        None => {
+            driver.rest()?;
+            None
+        }
+    })
+}
+
+/// Whether the story has a play: its motion is then the play's, from the story's first frame.
+pub fn has_play(story: &Story) -> Result<bool> {
+    Ok(script_of(story)?.is_some())
 }
 
 /// The tape the play left taken in the pixels' window; where it went another way, where.

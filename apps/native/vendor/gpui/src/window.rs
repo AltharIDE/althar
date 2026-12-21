@@ -1558,6 +1558,10 @@ pub struct Window {
     /// Each line of text painted, kept while a test asks for them ([`Window::keep_painted_text`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) painted_text: Option<Vec<PaintedText>>,
+    /// While an element's paint is read for its opacity ([`Window::painted_opacity`]): the
+    /// first opacity it set, once it has set one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) opacity_probe: Option<Option<f32>>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -1845,6 +1849,16 @@ impl Window {
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
+    }
+
+    /// Runs `f`, an element's paint, and gives back the opacity it was painted at: the first
+    /// one it set, its own times its ancestors', or, where it set none, the one it was painted
+    /// in. For a test that reads how a part fades.
+    pub fn painted_opacity<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> (R, f32) {
+        let outer = self.opacity_probe.replace(None);
+        let result = f(self);
+        let probed = std::mem::replace(&mut self.opacity_probe, outer).flatten();
+        (result, probed.unwrap_or(self.element_opacity))
     }
 
     pub(crate) fn keeps_painted_text(&self) -> bool {
@@ -2888,6 +2902,8 @@ impl Window {
             paint_scale: PaintScale::default(),
             #[cfg(any(test, feature = "test-support"))]
             painted_text: None,
+            #[cfg(any(test, feature = "test-support"))]
+            opacity_probe: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -5299,6 +5315,11 @@ impl Window {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint_or_prepaint();
+
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(probe @ None) = self.opacity_probe.as_mut() {
+            *probe = Some(self.element_opacity * opacity.unwrap_or(1.));
+        }
 
         let Some(opacity) = opacity else {
             return f(self);

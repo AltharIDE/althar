@@ -1,0 +1,458 @@
+//! What a story does over time, written as `motion.json` (`conformance/README.md`, "`motion.json`"): the story drawn
+//! again in the test app on a clock the capture steps, from its first frame through its play to where it settles,
+//! and sampled at the web's times. Each sample reads what the kit recorded of the frame (`althar_kit::observe`): the
+//! box each part with a role was drawn in, moved and scaled, and the opacity it was painted at, and the same of each
+//! part named for it (`ObservePart::part`). What moved is what changed between samples: a node of the case by its
+//! index, a named part by its name.
+//!
+//! A play runs on the same clock through its driver, in a host that splits the driver's ticks at each sample, so the
+//! frames sampled are drawn at the sample's time whatever the play does between them.
+
+use std::{collections::HashMap, rc::Rc, time::Duration};
+
+use althar_kit::Appearance;
+use anyhow::Result;
+use gpui_kit::{AppContext as _, Bounds, Pixels, PlatformInput, Size, TestAppContext};
+use serde_json::{Value, json};
+
+use crate::{
+    capture::open_in_tree,
+    case,
+    data::Story,
+    plays::{self, Host, Op, Published, Tree},
+    tree::Drawing,
+};
+
+/// When to sample, in ms after the trigger (`conformance/web/motion.ts`'s plan): these, then every half second until
+/// nothing moves, for five seconds at most; and a frame every 1/60 s between.
+const TIMES: [u64; 13] = [0, 16, 33, 50, 75, 100, 150, 200, 300, 400, 500, 700, 1000];
+const EVERY: u64 = 500;
+const CAP: u64 = 5000;
+const FRAME_NS: u64 = 1_000_000_000 / 60;
+
+/// What a sample reads of one thing: where it was drawn and how opaque.
+#[derive(Clone, Copy, PartialEq)]
+struct Row {
+    bounds: Bounds<Pixels>,
+    opacity: f32,
+}
+
+/// A thing sampled: a node of the case, by its id in the tree, or a part, by its name (`indicator#2` for the second).
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Key {
+    Node(u64),
+    Part(String),
+}
+
+struct Recorder {
+    /// The clock, from the trigger.
+    now: Duration,
+    /// Each sample's time, in ms, and what it read.
+    samples: Vec<(u64, HashMap<Key, Row>)>,
+    /// The order things were first drawn in.
+    seen: Vec<Key>,
+    /// The play's presses, releases and keys, and when.
+    interactions: Vec<Value>,
+    /// Whether the last frame drawn asked for another.
+    asked: usize,
+    /// Each node's nearest recorded ancestor, as last drawn.
+    parents: HashMap<u64, u64>,
+}
+
+impl Recorder {
+    fn next_sample(&self) -> u64 {
+        let taken = self.samples.len();
+        match TIMES.get(taken) {
+            Some(&t) => t,
+            None => TIMES[TIMES.len() - 1] + EVERY * (taken + 1 - TIMES.len()) as u64,
+        }
+    }
+
+    fn until_sample(&self) -> Duration {
+        Duration::from_millis(self.next_sample()).saturating_sub(self.now)
+    }
+
+    /// Draws a frame and reads it as the next sample.
+    fn sample(&mut self, tree: &mut Tree) -> Result<()> {
+        let at = self.next_sample();
+        self.asked = tree.apply(&Op::Frame)?.asked;
+        let published = tree.published();
+        let drawn = read(published);
+        // In the order they were drawn, so the items are listed in it.
+        for (key, _) in &drawn {
+            if !self.seen.contains(key) {
+                self.seen.push(key.clone());
+            }
+        }
+        let read: HashMap<Key, Row> = drawn.into_iter().collect();
+        // A node's ancestors are the nodes whose paths its own path starts with.
+        let ids: HashMap<_, u64> = published
+            .nodes
+            .iter()
+            .map(|node| (&node.path[..], node.id))
+            .collect();
+        for node in &published.nodes {
+            if let Some(&parent) = (1..node.path.len())
+                .rev()
+                .find_map(|end| ids.get(&node.path[..end]))
+            {
+                self.parents.insert(node.id, parent);
+            }
+        }
+        self.samples.push((at, read));
+        Ok(())
+    }
+
+    /// The clock moved on by `by`, with each sample due on the way taken at its time.
+    fn advance(&mut self, by: Duration, tree: &mut Tree) -> Result<()> {
+        let mut left = by;
+        loop {
+            let until = self.until_sample();
+            if until > left {
+                tree.apply(&Op::Tick(left))?;
+                self.now += left;
+                return Ok(());
+            }
+            tree.apply(&Op::Tick(until))?;
+            self.now += until;
+            left -= until;
+            self.sample(tree)?;
+        }
+    }
+
+    /// Whether the last two samples read the same, with nothing asking for a frame.
+    fn still(&self) -> bool {
+        match self.samples.as_slice() {
+            [.., one, two] => self.asked == 0 && one.1 == two.1,
+            _ => false,
+        }
+    }
+}
+
+/// What a frame drew of what can move: each node and named part drawn, with its box and opacity.
+fn read(published: &Published) -> Vec<(Key, Row)> {
+    let mut read = Vec::new();
+    for node in published.nodes.iter().filter(|node| node.visible) {
+        read.push((
+            Key::Node(node.id),
+            Row {
+                bounds: node.bounds,
+                opacity: node.opacity,
+            },
+        ));
+    }
+    let mut named: HashMap<&str, usize> = HashMap::new();
+    for part in &published.parts {
+        let count = named.entry(part.name).or_default();
+        *count += 1;
+        if !part.visible {
+            continue;
+        }
+        let name = match *count {
+            1 => part.name.to_owned(),
+            nth => format!("{}#{nth}", part.name),
+        };
+        read.push((
+            Key::Part(name),
+            Row {
+                bounds: part.bounds,
+                opacity: part.opacity,
+            },
+        ));
+    }
+    read
+}
+
+/// The motion capture's host: the test app's window, with the clock's ticks split at each sample.
+struct Sampled<'a, 'b> {
+    tree: Tree<'a>,
+    recorder: &'b mut Recorder,
+}
+
+impl Host for Sampled<'_, '_> {
+    fn apply(&mut self, op: &Op) -> Result<plays::Done> {
+        let t = (self.recorder.now.as_secs_f64() * 1000.).round();
+        match op {
+            Op::Tick(by) => {
+                self.recorder.advance(*by, &mut self.tree)?;
+                return Ok(plays::Done::default());
+            }
+            Op::Input(PlatformInput::MouseDown(_)) => self
+                .recorder
+                .interactions
+                .push(json!({ "t": t, "kind": "press" })),
+            Op::Input(PlatformInput::MouseUp(_)) => self
+                .recorder
+                .interactions
+                .push(json!({ "t": t, "kind": "release" })),
+            Op::Keystroke(keystroke) => self
+                .recorder
+                .interactions
+                .push(json!({ "t": t, "kind": "key", "key": keystroke.key })),
+            _ => {}
+        }
+        self.tree.apply(op)
+    }
+
+    fn published(&self) -> &Published {
+        self.tree.published()
+    }
+}
+
+/// The story's motion, as `motion.json` has it, where anything moved: from its first frame, through its play.
+#[allow(clippy::too_many_arguments)]
+pub fn capture(
+    cx: &TestAppContext,
+    drawing: Rc<Drawing>,
+    story: &Story,
+    shown: Appearance,
+    viewport: Size<Pixels>,
+    scale: f32,
+    nodes: &[case::Node],
+    root: Bounds<Pixels>,
+) -> Result<Option<Value>> {
+    let (window, story_root) = open_in_tree(cx, drawing.clone(), story, shown, viewport, scale)?;
+    let mut recorder = Recorder {
+        now: Duration::ZERO,
+        samples: Vec::new(),
+        seen: Vec::new(),
+        interactions: Vec::new(),
+        asked: 0,
+        parents: HashMap::new(),
+    };
+    // The trigger: the story's first frame.
+    let mut tree = Tree::new(cx, window);
+    recorder.sample(&mut tree)?;
+    let played = plays::has_play(story)?;
+    if played {
+        let host = Sampled {
+            tree,
+            recorder: &mut recorder,
+        };
+        plays::play_in(story, &drawing, story_root, host, viewport)?;
+        tree = Tree::new(cx, window);
+    }
+    // Then a frame every 1/60 s, and the samples due, until nothing moves.
+    let mut frames = recorder.now.as_nanos() as u64 / FRAME_NS;
+    let settled = loop {
+        if recorder.samples.len() >= TIMES.len() && recorder.still() {
+            break true;
+        }
+        if recorder.next_sample() > CAP {
+            break false;
+        }
+        frames += 1;
+        let frame = Duration::from_nanos(frames * FRAME_NS).saturating_sub(recorder.now);
+        if recorder.until_sample() <= frame {
+            let until = recorder.until_sample();
+            recorder.advance(until, &mut tree)?;
+        } else {
+            recorder.advance(frame, &mut tree)?;
+            tree.apply(&Op::Frame)?;
+        }
+    };
+    // The ids of the nodes in this window: the tree where the story settled, read as the case's was, node for node.
+    let last = tree.published();
+    let here = match &last.tree {
+        Some(a11y) => case::nodes(a11y, &last.nodes, root)?,
+        None => Vec::new(),
+    };
+    let same = here.len() == nodes.len()
+        && here
+            .iter()
+            .zip(nodes)
+            .all(|(one, two)| one.role == two.role && one.name == two.name);
+    cx.clone()
+        .update_window(window, |_, window, _| window.remove_window())?;
+    cx.run_until_parked();
+    Ok(file(&recorder, played, settled, &here, !same, root))
+}
+
+/// The samples as `motion.json`: each thing that moved, and its values at each sample where it was drawn, against
+/// where it settles (where it was last drawn).
+fn file(
+    recorder: &Recorder,
+    played: bool,
+    settled: bool,
+    nodes: &[case::Node],
+    tree_differs: bool,
+    root: Bounds<Pixels>,
+) -> Option<Value> {
+    let index: HashMap<u64, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(at, node)| (node.id, at))
+        .collect();
+    let mut items = Vec::new();
+    let mut moving = Vec::new();
+    for key in &recorder.seen {
+        let drawn: Vec<&Row> = recorder
+            .samples
+            .iter()
+            .filter_map(|(_, read)| read.get(key))
+            .collect();
+        if !moves_itself(recorder, key) {
+            continue;
+        }
+        let stays = recorder
+            .samples
+            .last()
+            .is_some_and(|(_, read)| read.contains_key(key));
+        let item = match key {
+            Key::Node(id) => match index.get(id) {
+                // A node gone by the end isn't one of the case's: the web names it as a part, by what the kit
+                // doesn't have here.
+                Some(&at) => json!({ "index": at, "role": nodes[at].role, "name": nodes[at].name }),
+                None => continue,
+            },
+            Key::Part(name) => {
+                let mut item = json!({ "part": name, "what": name });
+                if !stays {
+                    item["gone"] = json!(true);
+                }
+                item
+            }
+        };
+        items.push(item);
+        moving.push((key, **drawn.last()?));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let keyed = |key: &Key| match key {
+        Key::Node(id) => json!({ "index": index[id] }),
+        Key::Part(name) => json!({ "part": name }),
+    };
+    let samples: Vec<Value> = recorder
+        .samples
+        .iter()
+        .map(|(t, read)| {
+            let drawn: Vec<Value> = moving
+                .iter()
+                .filter_map(|(key, rest)| {
+                    let row = read.get(key)?;
+                    let mut entry = keyed(key);
+                    let (here, there) = (centre(row.bounds), centre(rest.bounds));
+                    let scale = if f32::from(rest.bounds.size.width) > 0. {
+                        row.bounds.size.width / rest.bounds.size.width
+                    } else if f32::from(rest.bounds.size.height) > 0. {
+                        row.bounds.size.height / rest.bounds.size.height
+                    } else {
+                        1.
+                    };
+                    entry["opacity"] = json!(round(row.opacity, 1000.));
+                    entry["dx"] = json!(round(here.0 - there.0, 100.));
+                    entry["dy"] = json!(round(here.1 - there.1, 100.));
+                    entry["scale"] = json!(round(scale, 10000.));
+                    entry["box"] = json!({
+                        "x": round(f32::from(row.bounds.origin.x - root.origin.x), 100.),
+                        "y": round(f32::from(row.bounds.origin.y - root.origin.y), 100.),
+                        "width": round(f32::from(row.bounds.size.width), 100.),
+                        "height": round(f32::from(row.bounds.size.height), 100.),
+                    });
+                    Some(entry)
+                })
+                .collect();
+            json!({ "t": t, "nodes": drawn })
+        })
+        .collect();
+    let mut motion = json!({
+        "trigger": if played { "play" } else { "mount" },
+        "frame": 16.667,
+        "settled": settled,
+        "items": items,
+        "samples": samples,
+    });
+    if !recorder.interactions.is_empty() {
+        motion["interactions"] = json!(recorder.interactions);
+    }
+    // Where the tree the motion ended on isn't the case's, an index may name another node, as on the web.
+    if tree_differs {
+        motion["treeDiffers"] = json!(true);
+    }
+    Some(motion)
+}
+
+/// Whether a thing moved by its own opacity or transform, not only with a node around it, as the web lists what moves:
+/// its opacity against its parent's changed, or its box did, other than where its parent's move and scale took it.
+fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
+    let pairs: Vec<(&Row, Option<&Row>)> = recorder
+        .samples
+        .iter()
+        .filter_map(|(_, read)| {
+            let row = read.get(key)?;
+            let parent = match key {
+                Key::Node(id) => recorder
+                    .parents
+                    .get(id)
+                    .and_then(|parent| read.get(&Key::Node(*parent))),
+                Key::Part(_) => None,
+            };
+            Some((row, parent))
+        })
+        .collect();
+    // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
+    let own: Vec<f32> = pairs
+        .iter()
+        .filter_map(|(row, parent)| match parent {
+            Some(parent) if parent.opacity > 0.001 => Some(row.opacity / parent.opacity),
+            Some(_) => None,
+            None => Some(row.opacity),
+        })
+        .collect();
+    if own.windows(2).any(|two| (two[0] - two[1]).abs() >= 0.002) {
+        return true;
+    }
+    if !pairs.windows(2).any(|two| differ(two[0].0, two[1].0)) {
+        return false;
+    }
+    // Where its parent's transform puts it: its box where both settle, scaled and moved as its parent's was.
+    let Some(&(rest, Some(parent_rest))) = pairs.last() else {
+        return true;
+    };
+    let at = |row: &Row| {
+        (
+            f32::from(row.bounds.origin.x),
+            f32::from(row.bounds.origin.y),
+            f32::from(row.bounds.size.width),
+            f32::from(row.bounds.size.height),
+        )
+    };
+    let (rx, ry, rw, rh) = at(rest);
+    let (px, py, pw, _) = at(parent_rest);
+    pairs.iter().any(|(row, parent)| {
+        let Some(parent) = parent else { return true };
+        let (x, y, w, h) = at(row);
+        let (qx, qy, qw, _) = at(parent);
+        let scale = if pw > 0. { qw / pw } else { 1. };
+        let predicted = (
+            qx + (rx - px) * scale,
+            qy + (ry - py) * scale,
+            rw * scale,
+            rh * scale,
+        );
+        (x - predicted.0).abs() > 0.05
+            || (y - predicted.1).abs() > 0.05
+            || (w - predicted.2).abs() > 0.05
+            || (h - predicted.3).abs() > 0.05
+    })
+}
+
+/// Whether two samples of a thing differ by more than their rounding.
+fn differ(one: &Row, two: &Row) -> bool {
+    let near = |a: Pixels, b: Pixels| (f32::from(a) - f32::from(b)).abs() < 0.005;
+    (one.opacity - two.opacity).abs() >= 0.0005
+        || !near(one.bounds.origin.x, two.bounds.origin.x)
+        || !near(one.bounds.origin.y, two.bounds.origin.y)
+        || !near(one.bounds.size.width, two.bounds.size.width)
+        || !near(one.bounds.size.height, two.bounds.size.height)
+}
+
+fn centre(bounds: Bounds<Pixels>) -> (f32, f32) {
+    let centre = bounds.center();
+    (f32::from(centre.x), f32::from(centre.y))
+}
+
+fn round(value: f32, by: f32) -> f64 {
+    ((value as f64) * by as f64).round() / by as f64
+}

@@ -187,7 +187,7 @@ fn query(page: &Page, refs: &Refs, target: &Target) -> Result<Vec<Element>, Why>
         By::AltText(text) => matching(text, &|node| {
             (node.role == Some("img")).then(|| node.name.clone())
         }),
-        By::TestId(_) => {
+        By::TestId => {
             return Err(
                 "a test id isn't published natively: the gallery's tree records no data-testid"
                     .into(),
@@ -370,9 +370,8 @@ pub fn connected(page: &Page, element: &Element) -> bool {
 pub fn text_of(page: &Page, element: &Element) -> String {
     match element {
         Element::Node(id) => page.text_of(*id),
-        Element::Text(at) => connected(page, element)
-            .then(|| at.text.clone())
-            .unwrap_or_default(),
+        Element::Text(at) if connected(page, element) => at.text.clone(),
+        Element::Text(_) => String::new(),
         Element::Root => page
             .blocks
             .iter()

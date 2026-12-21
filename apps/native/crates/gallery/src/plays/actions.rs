@@ -55,7 +55,7 @@ impl<H: Host> Driver<'_, H> {
                 match selection {
                     Some((start, end)) => self.select(Caret::At(*start), Caret::At(*end))?,
                     // user-event types at the end of what the field holds, wherever the press put the caret.
-                    None if self.in_words()? => self.to_end(false)?,
+                    None if self.in_words()? => self.caret_to_end(false)?,
                     None => {}
                 }
                 self.keys(text)
@@ -72,7 +72,7 @@ impl<H: Host> Driver<'_, H> {
                 false => self.press_with("tab", Modifiers::none()),
             },
             Action::Paste(text) => self.paste(text),
-            Action::Select { options, .. } => {
+            Action::Select { options } => {
                 for option in options {
                     match option {
                         Choice::Target(target) => {
@@ -89,7 +89,7 @@ impl<H: Host> Driver<'_, H> {
                 }
                 Ok(())
             }
-            Action::Upload(_) => fails(
+            Action::Upload => fails(
                 "native can't give a file input its files: a person picks them in the system's dialog",
             ),
             Action::Focus(target) => {
@@ -169,7 +169,16 @@ impl<H: Host> Driver<'_, H> {
             self.played.synthetic += 1;
         }
         if let Some((node, bounds)) = aim {
-            self.op(Op::Aim { node, bounds })?;
+            // Found in the other window by its path, whose views are that app's own.
+            let path = self
+                .window
+                .published()
+                .nodes
+                .iter()
+                .find(|drawn| drawn.id == node)
+                .map(|drawn| drawn.path.clone())
+                .unwrap_or_default();
+            self.op(Op::Aim { path, bounds })?;
         }
         Ok(centre)
     }
@@ -273,7 +282,7 @@ impl<H: Host> Driver<'_, H> {
     }
 
     /// The caret to the start of a field's words, or its end, by keys; selecting on the way where `selecting`.
-    fn to_start(&mut self, selecting: bool) -> Run<()> {
+    fn caret_to_start(&mut self, selecting: bool) -> Run<()> {
         let (key, modifiers) = match cfg!(target_os = "macos") {
             true => ("up", Modifiers::command()),
             false => ("home", Modifiers::control()),
@@ -281,7 +290,7 @@ impl<H: Host> Driver<'_, H> {
         self.press_with(key, with_shift(modifiers, selecting))
     }
 
-    fn to_end(&mut self, selecting: bool) -> Run<()> {
+    fn caret_to_end(&mut self, selecting: bool) -> Run<()> {
         let (key, modifiers) = match cfg!(target_os = "macos") {
             true => ("down", Modifiers::command()),
             false => ("end", Modifiers::control()),
@@ -292,14 +301,14 @@ impl<H: Host> Driver<'_, H> {
     /// `setSelectionRange(start, end)`, by keys: to the start, along to `start`, then selecting along to `end`.
     fn select(&mut self, start: Caret, end: Caret) -> Run<()> {
         let Caret::At(start) = start else {
-            return self.to_end(false);
+            return self.caret_to_end(false);
         };
-        self.to_start(false)?;
+        self.caret_to_start(false)?;
         for _ in 0..start {
             self.press_with("right", Modifiers::none())?;
         }
         match end {
-            Caret::End => self.to_end(true),
+            Caret::End => self.caret_to_end(true),
             Caret::At(end) => {
                 for _ in start..end {
                     self.press_with("right", Modifiers::shift())?;

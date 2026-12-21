@@ -23,6 +23,7 @@
     "plays:check": "bun scripts/plays.ts --check",
     "capture": "bun conformance/web/capture.ts",
     "compare": "bun conformance/compare/compare.ts",
+    "ledger": "bun conformance/ledger/ledger.ts",
     "store-vectors": "bun scripts/storeVectors.ts"
   },
   "devDependencies": {

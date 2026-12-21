@@ -111,10 +111,9 @@ pub enum Action {
     Paste(String),
     /// Options of a select, by their values or as targets to press.
     Select {
-        target: Target,
         options: Vec<Choice>,
     },
-    Upload(Target),
+    Upload,
     Focus(Target),
     Blur(Target),
     Fire {
@@ -144,7 +143,7 @@ pub enum Action {
 #[derive(Clone, Debug)]
 pub enum Choice {
     Value(String),
-    Target(Target),
+    Target(Box<Target>),
 }
 
 /// Where a caret goes: a place in a field's value, or its end.
@@ -201,7 +200,7 @@ pub enum Assert {
     Measure {
         left: Measure,
         is: String,
-        right: Measure,
+        right: Box<Measure>,
         digits: i32,
     },
 }
@@ -231,7 +230,7 @@ pub enum Measure {
     Element {
         kind: String,
         side: String,
-        of: Target,
+        of: Box<Target>,
     },
     Kept(String),
     Op {
@@ -242,7 +241,7 @@ pub enum Measure {
 
 #[derive(Clone, Debug)]
 pub enum BoxOf {
-    Target(Target),
+    Target(Box<Target>),
     Kept(String),
 }
 
@@ -257,7 +256,6 @@ pub struct Target {
     pub index: Option<i64>,
     /// How long it may take to come (`findBy…`).
     pub wait: Option<Duration>,
-    pub said: Value,
 }
 
 #[derive(Clone, Debug)]
@@ -274,7 +272,7 @@ pub enum By {
     Title(Text),
     DisplayValue(Text),
     AltText(Text),
-    TestId(Text),
+    TestId,
     Ref(String),
     Focused,
     Root,
@@ -295,7 +293,6 @@ pub struct RoleStates {
     pub expanded: Option<bool>,
     pub busy: Option<bool>,
     pub current: Option<Value>,
-    pub hidden: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -532,7 +529,6 @@ fn action(value: &Value) -> Result<Action> {
         },
         "paste" => Action::Paste(text_at(value, "text")?),
         "select" | "deselect" => Action::Select {
-            target: target()?,
             options: value
                 .get("options")
                 .and_then(Value::as_array)
@@ -540,11 +536,11 @@ fn action(value: &Value) -> Result<Action> {
                 .iter()
                 .map(|option| match option {
                     Value::String(value) => Ok(Choice::Value(value.clone())),
-                    target => Ok(Choice::Target(Target::read(target)?)),
+                    target => Ok(Choice::Target(Box::new(Target::read(target)?))),
                 })
                 .collect::<Result<_>>()?,
         },
-        "upload" => Action::Upload(target()?),
+        "upload" => Action::Upload,
         "focus" => Action::Focus(target()?),
         "blur" => Action::Blur(target()?),
         "fire" => Action::Fire {
@@ -638,7 +634,9 @@ fn check(value: &Value) -> Result<Check> {
         "measure" => Assert::Measure {
             left: measure(value.get("left").context("a measure has its left")?)?,
             is: text_at(value, "is")?,
-            right: measure(value.get("right").context("a measure has its right")?)?,
+            right: Box::new(measure(
+                value.get("right").context("a measure has its right")?,
+            )?),
             digits: value.get("digits").and_then(Value::as_i64).unwrap_or(2) as i32,
         },
         other => bail!("a check the driver doesn't know: {other}"),
@@ -672,7 +670,7 @@ fn measure(value: &Value) -> Result<Measure> {
             side: side.to_owned(),
             of: match text("measured") {
                 Some(kept) => BoxOf::Kept(kept.to_owned()),
-                None => BoxOf::Target(target_at(value, "of")?),
+                None => BoxOf::Target(Box::new(target_at(value, "of")?)),
             },
         });
     }
@@ -681,7 +679,7 @@ fn measure(value: &Value) -> Result<Measure> {
             return Ok(Measure::Element {
                 kind: kind.to_owned(),
                 side: side.to_owned(),
-                of: target_at(value, "of")?,
+                of: Box::new(target_at(value, "of")?),
             });
         }
     }
@@ -715,7 +713,6 @@ impl Target {
                     expanded: flag("expanded"),
                     busy: flag("busy"),
                     current: value.get("current").cloned(),
-                    hidden: flag("hidden") == Some(true),
                 },
             }
         } else if let Some(found) = text("text")? {
@@ -730,8 +727,8 @@ impl Target {
             By::DisplayValue(found)
         } else if let Some(found) = text("altText")? {
             By::AltText(found)
-        } else if let Some(found) = text("testId")? {
-            By::TestId(found)
+        } else if text("testId")?.is_some() {
+            By::TestId
         } else if let Some(name) = value.get("ref").and_then(Value::as_str) {
             By::Ref(name.to_owned())
         } else if flag("focused") == Some(true) {
@@ -764,7 +761,6 @@ impl Target {
             all: flag("all") == Some(true),
             index: value.get("index").and_then(Value::as_i64),
             wait,
-            said: value.clone(),
         })
     }
 }
