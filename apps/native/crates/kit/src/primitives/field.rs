@@ -91,6 +91,8 @@ pub struct Field {
     masked: bool,
     /// It can be read and copied, not changed (`readOnly`).
     read_only: bool,
+    /// The most it holds, in UTF-16 units, as `maxLength` counts them.
+    longest: Option<usize>,
     /// It finds in what is under it (`type="search"`).
     search: bool,
     description: Option<SharedString>,
@@ -125,6 +127,7 @@ impl Field {
             combobox: false,
             masked: false,
             read_only: false,
+            longest: None,
             search: false,
             description: None,
             on_change: None,
@@ -157,6 +160,12 @@ impl Field {
     /// reader too.
     pub fn masked(mut self, masked: bool) -> Field {
         self.masked = masked;
+        self
+    }
+
+    /// `maxLength`: a letter typed past it is refused, and what is pasted past it is cut.
+    pub fn max_length(mut self, longest: usize) -> Field {
+        self.longest = Some(longest);
         self
     }
 
@@ -264,6 +273,41 @@ impl Styled for Field {
     }
 }
 
+/// What a field should hold where `value` is over `longest`: what it held before, where that was already full, else
+/// `value` cut short. `None` where `value` will do.
+fn within_length(longest: usize, before: &str, value: &str) -> Option<SharedString> {
+    let units = |text: &str| text.encode_utf16().count();
+    if units(value) <= longest {
+        return None;
+    }
+    if units(before) >= longest {
+        return Some(SharedString::from(before.to_owned()));
+    }
+    let mut taken = 0;
+    Some(
+        value
+            .chars()
+            .take_while(|letter| {
+                taken += letter.len_utf16();
+                taken <= longest
+            })
+            .collect::<String>()
+            .into(),
+    )
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::within_length;
+
+    #[test]
+    fn holds_to_the_longest() {
+        assert_eq!(within_length(4, "abc", "abcd"), None);
+        assert_eq!(within_length(4, "abcd", "abXcd"), Some("abcd".into()));
+        assert_eq!(within_length(4, "", "abcdefg"), Some("abcd".into()));
+    }
+}
+
 /// The input a field keeps, one line or several.
 #[derive(Clone)]
 enum Kept {
@@ -314,6 +358,9 @@ struct Listening {
     /// What Cmd/Ctrl+Enter in an area does.
     secondary: Option<Then>,
     subscription: Option<Subscription>,
+    /// `maxLength`, and what it held when it last did: a change past it is undone or cut.
+    longest: Option<usize>,
+    last: SharedString,
 }
 
 impl RenderOnce for Field {
@@ -393,7 +440,14 @@ impl RenderOnce for Field {
             Listening::default()
         });
         let submit = submit_form();
+        let held = match &kept {
+            Kept::Line(state) => state.read(cx).value(),
+            Kept::Lines(state) => state.read(cx).value(),
+        };
+        let longest = self.longest;
         listening.update(cx, |listening, _| {
+            listening.longest = longest;
+            listening.last = held;
             listening.on_change = self.on_change.clone();
             listening.submit = submit;
             listening.secondary = self.on_secondary_enter.clone();
@@ -413,7 +467,18 @@ impl RenderOnce for Field {
                 // Enter in a line submits the form it is in, as an `<input>`'s does.
                 Kept::Line(state) => {
                     window.subscribe(state, cx, move |state, event, window, cx| match event {
-                        InputEvent::Change => on_change(state.read(cx).value(), window, cx),
+                        InputEvent::Change => {
+                            let mut value = state.read(cx).value();
+                            let over = handler.upgrade().and_then(|listening| {
+                                let listening = listening.read(cx);
+                                within_length(listening.longest?, &listening.last, &value)
+                            });
+                            if let Some(held) = over {
+                                value = held.clone();
+                                state.update(cx, |input, cx| input.set_value(held, window, cx));
+                            }
+                            on_change(value, window, cx)
+                        }
                         InputEvent::PressEnter { .. } => {
                             let submit = handler
                                 .upgrade()

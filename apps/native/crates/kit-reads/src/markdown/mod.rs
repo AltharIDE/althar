@@ -142,6 +142,13 @@ impl Markdown {
         }
     }
 
+    /// A class of the consumer's module on its root, as its `className`: what it sets of the type is what the words
+    /// inherit.
+    pub fn class(mut self, module: &'static Module, class: &'static str) -> Markdown {
+        self.class = Some((module, class));
+        self
+    }
+
     /// Only the top-level blocks from `from` up to `to`.
     pub fn range(mut self, from: Option<usize>, to: Option<usize>) -> Markdown {
         self.props.from = from;
@@ -240,6 +247,9 @@ impl RenderOnce for Markdown {
                 root.class(module, class)
             })
             .refine(&self.style);
+        if let Some((module, class)) = self.class {
+            root = root.class(module, class);
+        }
         match &self.marks {
             None => {
                 for block in &blocks[from..to] {
