@@ -1,6 +1,4 @@
-//! `screens/Automations`: a project's Automations tab ([`Automations`]) and an automation's own page
-//! ([`AutomationPage`]), with the small pieces they share (`marks`): an automation's mark in a round chip, and its runs
-//! as marks, each in the colour of what came of it.
+//! `screens/Automations`: a project's automations, as their tab shows them, and one, as its own page.
 
 mod marks;
 mod page;
@@ -8,6 +6,6 @@ mod tab;
 
 pub use marks::{AutomationRunMark, AutomationTone, AutomationTrigger};
 pub use page::{
-    AutomationLimit, AutomationPage, AutomationPageProps, AutomationRunRow, LimitKind, StatusTone,
+    AutomationLimit, AutomationPage, AutomationPageProps, LimitKind, RunRow, StatusTone,
 };
 pub use tab::{AutomationStarter, AutomationTile, Automations, AutomationsProps};
