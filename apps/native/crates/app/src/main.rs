@@ -78,6 +78,7 @@ use althar_shell::preferences::read_app_preferences;
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
+use althar_shell::windows::scheme::{Scheme, kept_scheme_in};
 use althar_window::features::report::words::About;
 use althar_window::features::tabs::link_drafts::{Drafted, Unread};
 use althar_window::features::workspaces::connect::Connect;
@@ -299,6 +300,14 @@ fn main() {
             Appearance::System => "system",
         };
         window_host::show_appearance(chosen, cx);
+        // On Linux the desktop says it a moment later: as it last said meanwhile, so the window never opens light on a
+        // dark desktop.
+        if cfg!(target_os = "linux")
+            && chosen == "system"
+            && let Some(scheme) = kept_scheme_in(&profile).read()
+        {
+            window_host::show_scheme(scheme, cx);
+        }
         let kept = Places::here();
         let data = window_host::DataPlaces {
             profile: kept.profile,
@@ -328,6 +337,7 @@ fn main() {
         );
         let (update_asks, update_asked) = async_channel::unbounded();
         let told_edge = window_host::ToldEdge::default();
+        let relays = elsewhere.clone();
         let host: Hosted = Rc::new(window_host::AppHost::new(
             services.clone(),
             data,
@@ -338,6 +348,7 @@ fn main() {
                 runtime: runtime.clone(),
                 updates: update_asks,
                 update_changes,
+                relays_off: Rc::new(move || relays.connections.relays_off()),
             },
             task_root,
             told_edge.clone(),
@@ -594,10 +605,10 @@ impl MenuDoes for Act {
         self.0.check_for_updates(None, cx);
     }
     fn report(&self, cx: &mut App) {
-        self.0.forward(cx);
-        if let Some((_, view)) = self.0.shown(cx) {
-            view.read(cx).report(About::Asked, cx);
-        }
+        // Only this computer's window reports a problem, opened where it is closed.
+        self.0.forward_here(cx);
+        self.0
+            .on_here(|view, cx| view.read(cx).report(About::Asked, cx), cx);
     }
     fn workspaces(&self, cx: &mut App) {
         self.0.show_workspaces(cx);
@@ -637,6 +648,9 @@ impl EdgeDoes for Act {
     }
     fn quit(&self, cx: &mut App) {
         self.0.ask_quit(cx);
+    }
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App) {
+        self.0.scheme_said(scheme, cx);
     }
 }
 
@@ -1069,6 +1083,9 @@ impl Shell {
                     view.update(cx, |view, cx| view.go(thread, cx));
                 }
             }
+            Told::Forward => self.forward(cx),
+            // Settings reads both as it draws.
+            Told::SystemSaid => cx.refresh_windows(),
             Told::Waiting(count) => {
                 // The Dock's badge, while the count is on (a Mac's; Linux's launcher count is attention's own).
                 dock::badge(althar_shell::attention::notify::dock_count(
@@ -1080,6 +1097,25 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// The desktop said its colour scheme (Linux's portal): the windows follow it where the person has them do so, and
+    /// it is kept, so the next launch opens in it at once.
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App) {
+        let Some(scheme) = scheme else { return };
+        if self.services.preferences().now().appearance == Appearance::System {
+            window_host::show_scheme(scheme, cx);
+        }
+        let kept = kept_scheme_in(Places::here().profile);
+        cx.background_executor()
+            .spawn(async move {
+                if kept.read() != Some(scheme)
+                    && let Err(error) = kept.write(scheme)
+                {
+                    eprintln!("the desktop's colour scheme wasn't kept: {error}");
+                }
+            })
+            .detach();
     }
 
     /// Shows the icon the person chose on the Dock (a Mac's), and Cobalt once a season's icon is over (dock.rs).

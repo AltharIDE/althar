@@ -29,6 +29,8 @@ use althar_shell::system::clipboard::token_in;
 use althar_shell::system::icons;
 use althar_shell::system::open::open_external;
 use althar_shell::system::sounds::{SOUNDS, alert_sounds, play_sound};
+use althar_shell::windows::external::outside_address;
+use althar_shell::windows::scheme::Scheme;
 use althar_window::host::{
     AddedFrom, AppIconChoice, ClonePlace, EdgePlace, EdgeRoom, Feature, FoundRepositories,
     FoundRepository, Host, ImageRefused, NotificationsShown, OpenedReport, PickFor, PictureKept,
@@ -80,6 +82,15 @@ pub fn show_appearance(chosen: &str, cx: &mut App) {
     Theme::set(shows, cx);
 }
 
+/// Shows the windows as the desktop's colour scheme says (Linux's portal): dark only where it prefers dark.
+pub fn show_scheme(scheme: Scheme, cx: &mut App) {
+    let shows = match scheme {
+        Scheme::Dark => Appearance::Dark,
+        Scheme::Light | Scheme::NoPreference => Appearance::Light,
+    };
+    Theme::set(shows, cx);
+}
+
 /// Who hears something move, while they stand.
 type Hearers = Rc<RefCell<Vec<Weak<dyn Fn()>>>>;
 /// What of the app the window's asks reach, beside its services.
@@ -91,6 +102,8 @@ pub struct Reaches {
     pub updates: async_channel::Sender<UpdateAsk>,
     /// Each time what a window shows of Althar's update changed.
     pub update_changes: async_channel::Receiver<()>,
+    /// Accounts went off: workspaces reached through Althar's relay are dialed again at their own address alone.
+    pub relays_off: Rc<dyn Fn()>,
 }
 
 /// The window a report is open for: Althar has one.
@@ -525,11 +538,12 @@ impl Host for AppHost {
     }
 
     fn open_page(&self, url: &str) {
-        // The window opens web pages alone, in the person's browser.
-        if !url.starts_with("https://") && !url.starts_with("http://") {
+        // Web pages alone, and plain http on this computer only: a thread's own link, which may be any page's, is sent
+        // out by `pages`.
+        let Some(url) = outside_address(url) else {
             return;
-        }
-        if let Err(error) = open_external(url) {
+        };
+        if let Err(error) = open_external(&url) {
             eprintln!("the browser didn't open: {error}");
         }
     }
@@ -728,7 +742,7 @@ impl Host for AppHost {
 
     fn set_feature(&self, feature: Feature, on: bool) -> BoxedLocal<bool> {
         let (flags, runtime) = (self.reaches.flags.clone(), self.reaches.runtime.clone());
-        self.behind(move || match flags.set(feature.as_str(), &on.into()) {
+        let keeping = self.behind(move || match flags.set(feature.as_str(), &on.into()) {
             Ok(now) => {
                 // Acted on at once, in the runtime.
                 runtime.post(ToRuntime::Accounts { on: now.accounts });
@@ -738,7 +752,16 @@ impl Host for AppHost {
                 eprintln!("a feature flag wasn't kept: {error:?}");
                 false
             }
-        })
+        });
+        let relays_off = self.reaches.relays_off.clone();
+        async move {
+            let kept = keeping.await;
+            if kept && !on {
+                relays_off();
+            }
+            kept
+        }
+        .boxed_local()
     }
 
     fn open_report(&self, context: Value) -> BoxedLocal<Option<OpenedReport>> {

@@ -15,6 +15,7 @@ use std::rc::Rc;
 use althar_client::HERE;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::elsewhere::model::WindowWorkspace;
+use althar_shell::preferences::Appearance;
 use althar_shell::windows::external::outside_address;
 use althar_shell::windows::places::WindowPlaces;
 use althar_shell::windows::{BESIDE, OPENS_AT, SMALLEST};
@@ -37,7 +38,7 @@ use crate::hooks;
 use crate::places::Places;
 use crate::{
     ATTENTION_HERE, Act, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere,
-    elsewhere, pages, window_icon, window_size, workspace_updates, zoom,
+    elsewhere, pages, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_window::host::Hosted;
@@ -221,6 +222,17 @@ impl Shell {
                     let (shell, id) = (activated.clone(), window.window_handle().window_id());
                     // Once the window's own update is over: the edge steps aside while it is in front.
                     cx.defer(move |cx| shell.activated(id, active, cx));
+                })
+                .detach();
+                // The system switched to dark or light: the windows follow it where the person has them do so. On Linux
+                // the desktop's portal says it (`scheme_said`).
+                let preferences = shell.services.preferences().clone();
+                cx.observe_window_appearance(window, move |_, _, cx| {
+                    if !cfg!(target_os = "linux")
+                        && preferences.now().appearance == Appearance::System
+                    {
+                        window_host::show_appearance("system", cx);
+                    }
                 })
                 .detach();
                 Frame::new(shows.0, shows.1)
@@ -544,6 +556,10 @@ impl Shell {
         let id = elsewhere::id_of(&opening);
         let asking = (self.elsewhere.window_of(opening.from))
             .filter(|asking| self.holding(asking, cx).is_some());
+        // Manage workspaces, or the dialog it was connected in, asked for it: over once its window shows.
+        if let Some(asking) = &asking {
+            self.manage(asking, false, cx);
+        }
         let apart = opening.apart || asking.is_none();
         let beside = asking
             .as_deref()

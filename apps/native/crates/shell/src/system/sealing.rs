@@ -395,7 +395,12 @@ mod local_state {
             let mut kept = DPAPI.to_vec();
             kept.extend(sealed);
             state["os_crypt"]["encrypted_key"] = serde_json::Value::from(STANDARD.encode(kept));
-            std::fs::write(&self.file, state.to_string())
+            // Whole or not at all: half of it would lose the key, and every secret sealed with it.
+            let whole = self
+                .file
+                .with_extension(format!("{}.tmp", std::process::id()));
+            std::fs::write(&whole, state.to_string())
+                .and_then(|()| std::fs::rename(&whole, &self.file))
                 .map_err(|error| Failure::NoKeyring(error.to_string()))?;
             self.key = Some(key);
             Ok(self.key)

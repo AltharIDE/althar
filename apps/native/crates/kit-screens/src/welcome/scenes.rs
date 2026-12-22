@@ -288,13 +288,18 @@ pub fn coordinator(id: &ElementId, instant: bool, window: &mut Window, cx: &mut 
                 .tag("span")
                 .id((id.clone(), format!("word-{i}")))
                 .style("animation-delay", format!("{}ms", i * 28));
+            // The space stands between the words, in the line: a word that moves is a box of its own, whose last space
+            // is dropped as a line's is.
+            if i > 0 {
+                reply = reply.text(" ");
+            }
             reply = reply.child(
                 if instant {
                     said
                 } else {
                     said.class(&STYLES, "word")
                 }
-                .text(format!("{word} ")),
+                .text(word),
             );
         }
     }
@@ -408,4 +413,63 @@ pub fn review(id: &ElementId, instant: bool, window: &mut Window, cx: &mut App) 
             .child(span("sealedWords").text(t.sealed))
             .child(review_seal_glyph(&demo::seal(), 44., cx)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use althar_kit::{Appearance, Theme, observe};
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, ParentElement as _, Render, TestAppContext,
+        TestDispatcher, Window, div, px,
+    };
+
+    use super::*;
+
+    struct Scene;
+
+    impl Render for Scene {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Scene>) -> impl IntoElement {
+            div()
+                .w(px(700.))
+                .child(coordinator(&"scene".into(), true, window, cx))
+        }
+    }
+
+    #[test]
+    fn sets_the_coordinators_reply_with_a_space_between_its_words() {
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(|cx| {
+            gpui_kit::base::init(cx);
+            althar_kit::fonts::load(cx);
+            Theme::set(Appearance::Light, cx);
+        });
+        let (_, cx) = app.add_window_view(|window, cx| {
+            let view = cx.new(|_| Scene);
+            gpui_kit::base::Root::new(view, window, cx)
+        });
+        let painted = cx.update(|window, cx| {
+            window.keep_painted_text(true);
+            observe::begin_frame(window);
+            window.simulate_next_frame(cx);
+            window.refresh();
+            window.draw(cx).clear(cx);
+            observe::painted_text(window)
+        });
+        let words: Vec<&str> = words().kit.screens.welcome_demo.reply.split(' ').collect();
+        let first = (painted.windows(2))
+            .position(|two| two[0].text == words[0] && two[1].text == words[1])
+            .expect("the reply, a word at a time");
+        for two in painted[first..first + words.len()].windows(2) {
+            // Those of one line: the next begins on the left again.
+            if two[0].bounds.origin.y == two[1].bounds.origin.y {
+                let gap = two[1].bounds.left() - two[0].bounds.right();
+                assert!(
+                    gap > px(1.),
+                    "{:?} runs into {:?}",
+                    two[0].text,
+                    two[1].text
+                );
+            }
+        }
+    }
 }
