@@ -1028,7 +1028,9 @@ impl WindowView {
             _ => {
                 let (saved, coordinators) =
                     (self.saved.clone(), self.coordinators_of(place, &live, cx));
-                Screen::Home(cx.new(|cx| HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)))
+                Screen::Home(cx.new(|cx| {
+                    HomeScreen::new(live, goes, saved, &self.preferences, coordinators, cx)
+                }))
             }
         };
         let observing = match &screen {
