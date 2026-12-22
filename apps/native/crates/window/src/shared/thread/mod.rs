@@ -8,6 +8,8 @@ pub mod cards;
 pub mod cards_view;
 pub mod evidence;
 #[cfg(feature = "views")]
+pub mod host_view;
+#[cfg(feature = "views")]
 pub mod kit;
 pub mod lines;
 pub mod model;

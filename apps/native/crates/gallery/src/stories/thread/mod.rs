@@ -21,6 +21,7 @@ mod mcp_act;
 mod model_move;
 mod not_brought_in;
 mod plan;
+mod played_turn;
 mod rate_limit;
 mod reasoning;
 mod relayed;

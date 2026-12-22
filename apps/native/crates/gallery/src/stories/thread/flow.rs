@@ -248,6 +248,14 @@ pub fn held(nodes: Vec<Node>, window: &mut Window, cx: &mut App) -> Vec<Held> {
         {
             let inside = Node::flatten(renders, &node.scope().child(&*element.name));
             // One that reads what only the place it is drawn in gives (the thread's shell) is made here, as a part.
+            // One that is several parts of the flow, and goes on by itself.
+            if *element.name == *"PlayedTurn"
+                && *node.scope().drawing().file == *super::played_turn::STORIES
+                && let Some(props) = node.props()
+            {
+                all.extend(super::played_turn::played_turn(&props, window, cx));
+                continue;
+            }
             if let Some((_, _, make)) = LOCAL_PARTS.iter().find(|(file, name, _)| {
                 *file == &*node.scope().drawing().file && *name == &*element.name
             }) && let Some(props) = node.props()

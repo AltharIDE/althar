@@ -18,6 +18,8 @@ use crate::picked::{BoxRect, CROP_MARGIN, CROP_TALLEST, Picked, crop_of, picked_
 
 /// How long the person may take to press something: past it, pointing lets go.
 const POINTS_FOR: Duration = Duration::from_secs(60 * 60);
+/// How long the page may take over anything else it is asked.
+const ANSWERS: Duration = Duration::from_secs(5);
 /// How long a picture may take to come.
 const PICTURED: Duration = Duration::from_secs(10);
 
@@ -79,7 +81,7 @@ impl Beside {
         self.touches(owner, false);
         let picked = self.web().devtools(page).and_then(|devtools| {
             let agent = Agent::new(&devtools, self.overlay(), self.mac());
-            let said = agent.ask_for("point", &[], POINTS_FOR).ok()?;
+            let said = agent.ask_overlay("point", &[], POINTS_FOR).ok()?;
             picked_of(&said)
         });
         let pointed = picked.and_then(|picked| self.pictured(owner, picked));
@@ -101,8 +103,8 @@ impl Beside {
 
     fn asks(&self, page: crate::protocol::PageId, method: &str, args: &[Value]) -> Option<Value> {
         let devtools = self.web().devtools(page)?;
-        let said = Agent::new(&devtools, self.overlay(), self.mac()).ask(method, args);
-        said.ok()
+        let agent = Agent::new(&devtools, self.overlay(), self.mac());
+        agent.ask_overlay(method, args, ANSWERS).ok()
     }
 
     /// An element found again, brought into view: going back to its page first where it is elsewhere. None where it is no

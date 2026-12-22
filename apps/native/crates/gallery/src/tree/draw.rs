@@ -106,7 +106,7 @@ fn local(element: &Element, at: &Scope, window: &mut Window, cx: &mut App) -> An
     };
     match (registry().local_of(&file, &element.name), renders) {
         (Some(build), _) => build(
-            &Props::new(&element.props, at.with_placed(false)),
+            &Props::new(&element.props, at.with_placed(false)).rendering(renders.as_ref()),
             window,
             cx,
         ),

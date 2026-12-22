@@ -3,18 +3,22 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+mod account_door;
 mod artifacts;
 mod automations;
 mod coming_next;
 mod not_open;
 mod whats_new;
+mod your_account;
 
 use crate::tree::Registry;
 
 pub fn register(registry: &mut Registry) {
+    account_door::register(registry);
     artifacts::register(registry);
     automations::register(registry);
     coming_next::register(registry);
     not_open::register(registry);
     whats_new::register(registry);
+    your_account::register(registry);
 }

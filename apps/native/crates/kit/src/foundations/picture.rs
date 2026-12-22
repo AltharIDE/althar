@@ -27,6 +27,97 @@ pub fn addressed(src: &str) -> Option<gpui_kit::Img> {
         .then(|| gpui_kit::img(gpui_kit::SharedUri::from(src.to_owned())))
 }
 
+/// The SVG document a `data:image/svg+xml` address holds, percent-encoded as the web writes one; none for any other
+/// source.
+pub fn data_svg(src: &str) -> Option<String> {
+    let (head, body) = src.strip_prefix("data:image/svg+xml")?.split_once(',')?;
+    if head.contains(";base64") {
+        return None;
+    }
+    let raw = body.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        if raw[at] == b'%' && at + 3 <= raw.len() {
+            let hex = std::str::from_utf8(&raw[at + 1..at + 3]).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            bytes.push(raw[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// What of a picture that covers its box is kept, as `object-position` says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kept {
+    Center,
+    /// `top` and `top center`.
+    Top,
+    /// `top left`.
+    TopLeft,
+}
+
+/// `svg` laid to cover a box `width` by `height`, its shape kept and what `kept` says in view (`object-fit: cover`).
+fn covering(svg: &str, width: i32, height: i32, kept: Kept) -> Option<String> {
+    let (natural_width, natural_height) = natural(svg)?;
+    let start = svg.find("<svg")?;
+    let end = start + svg[start..].find('>')?;
+    let root = &svg[start + 4..end];
+    let root = root.strip_suffix('/').unwrap_or(root);
+    let mut view_box = None;
+    let mut rest = String::new();
+    // The root's own attributes, less those that say how it is laid.
+    let mut left = root;
+    while let Some(equals) = left.find("=\"") {
+        let name = left[..equals].trim();
+        let value_end = equals + 2 + left[equals + 2..].find('"')?;
+        let value = &left[equals + 2..value_end];
+        match name {
+            "viewBox" => view_box = Some(value.to_owned()),
+            "width" | "height" | "preserveAspectRatio" => {}
+            _ => rest.push_str(&format!(" {name}=\"{value}\"")),
+        }
+        left = &left[value_end + 1..];
+    }
+    let view_box = view_box.unwrap_or_else(|| format!("0 0 {natural_width} {natural_height}"));
+    let align = match kept {
+        Kept::Center => "xMidYMid",
+        Kept::Top => "xMidYMin",
+        Kept::TopLeft => "xMinYMin",
+    };
+    Some(format!(
+        "{}<svg{rest} width=\"{width}\" height=\"{height}\" viewBox=\"{view_box}\" preserveAspectRatio=\"{align} slice\"{}",
+        &svg[..start],
+        &svg[end..]
+    ))
+}
+
+#[cfg(test)]
+mod covering_tests {
+    use super::{Kept, covering, data_svg};
+
+    #[test]
+    fn reads_a_document_from_its_address() {
+        assert_eq!(
+            data_svg("data:image/svg+xml,%3Csvg%2F%3E").as_deref(),
+            Some("<svg/>")
+        );
+        assert_eq!(data_svg("data:image/png;base64,AA"), None);
+    }
+
+    #[test]
+    fn a_cover_takes_the_boxs_shape_and_keeps_the_top() {
+        let laid = covering(r#"<svg width="20" height="10"><g/></svg>"#, 4, 3, Kept::Top).unwrap();
+        assert_eq!(
+            laid,
+            r#"<svg width="4" height="3" viewBox="0 0 20 10" preserveAspectRatio="xMidYMin slice"><g/></svg>"#
+        );
+    }
+}
+
 /// An SVG document filling its box: `Picture::new(svg)`, where `svg` is a whole document whose root says its
 /// `width` and `height` in CSS px (its `viewBox` is laid into them as a browser lays it, `xMidYMid meet`).
 pub struct Picture {
@@ -36,6 +127,10 @@ pub struct Picture {
     pixels: Option<(i32, i32)>,
     /// Its own size in CSS px, where that is what lays it out ([`Picture::contained`]).
     natural: Option<(f32, f32)>,
+    /// Laid to cover its box, rather than fit inside it.
+    cover: Option<Kept>,
+    /// How round its corners are drawn.
+    corners: Corners<Pixels>,
 }
 
 /// A document's own size: its root's `width` and `height`, or its `viewBox`'s.
@@ -67,6 +162,8 @@ impl Picture {
             kept: true,
             pixels: None,
             natural: None,
+            cover: None,
+            corners: Corners::default(),
         }
     }
 
@@ -78,13 +175,27 @@ impl Picture {
             kept: false,
             pixels: None,
             natural: None,
+            cover: None,
+            corners: Corners::default(),
         }
+    }
+
+    /// As an `<img>` with `object-fit: cover`, at the `object-position` `kept` says.
+    pub fn covering(mut self, kept: Kept) -> Picture {
+        self.cover = Some(kept);
+        self
     }
 
     /// As an `<img>` with `max-width: 100%; max-height: 100%`: the document's own size, or as much of it as its room
     /// takes, its shape kept.
     pub fn contained(mut self) -> Picture {
         self.natural = natural(&self.svg);
+        self
+    }
+
+    /// Its corners rounded, as those of a rounded box that clips it are.
+    pub fn corners(mut self, corners: Corners<Pixels>) -> Picture {
+        self.corners = corners;
         self
     }
 
@@ -96,6 +207,8 @@ impl Picture {
             kept: true,
             pixels: Some((width, height)),
             natural: None,
+            cover: None,
+            corners: Corners::default(),
         }
     }
 }
@@ -211,8 +324,13 @@ impl Picture {
             return;
         }
         let current = window.text_style().color;
+        let cover = self.cover;
         let draw = |cx: &App| {
             let svg = with_current_colour(&self.svg, current);
+            let svg = match cover.and_then(|kept| covering(&svg, width, height, kept)) {
+                Some(laid) => laid,
+                None => svg,
+            };
             let renderer = cx.svg_renderer();
             // The kit's own documents, made by its code: one that doesn't parse leaves its box empty, as a browser
             // leaves a broken `<svg>`.
@@ -229,6 +347,7 @@ impl Picture {
         let picture = if self.kept {
             let mut hasher = DefaultHasher::new();
             self.svg.hash(&mut hasher);
+            cover.hash(&mut hasher);
             let key = (hasher.finish(), packed(current), width, height);
             match cx.default_global::<Drawn>().pictures.get(&key) {
                 Some(picture) => picture.clone(),
@@ -247,7 +366,7 @@ impl Picture {
             let Some(picture) = draw(cx) else { return };
             picture
         };
-        let _ = window.paint_image(bounds, bounds, Corners::default(), picture, 0, false);
+        let _ = window.paint_image(bounds, bounds, self.corners, picture, 0, false);
     }
 }
 

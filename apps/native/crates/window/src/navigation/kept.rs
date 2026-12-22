@@ -77,7 +77,7 @@ pub fn key_of(place: &Place) -> Option<String> {
         At::Home { .. } => format!("{workspace}/home"),
         At::Project { project_id, .. } => format!("{workspace}/project:{project_id}"),
         At::Thread { thread_id } => format!("{workspace}/thread:{thread_id}"),
-        At::Settings { section } => format!("{workspace}/settings:{section}"),
+        At::Settings { section, .. } => format!("{workspace}/settings:{section}"),
         At::New => format!("{workspace}/new"),
         At::Page { owner } => format!("{workspace}/page:{owner}"),
         At::Althar => format!("{workspace}/althar"),

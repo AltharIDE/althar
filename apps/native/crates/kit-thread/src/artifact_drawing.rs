@@ -576,7 +576,11 @@ impl RenderOnce for ArtifactDrawing {
                     .when(plan.small, |words| words.attr("data-small", "true"))
                     .style("top", format!("{}px", plan.words_top))
                     .style("width", format!("{}px", words_width(plan.width)))
-                    .child(el(&STYLES, "kicker").tag("span").text(props.kicker.clone().unwrap_or(text.kicker.into())))
+                    .child(
+                        el(&STYLES, "kicker")
+                            .tag("span")
+                            .text(props.kicker.clone().unwrap_or(text.kicker.into())),
+                    )
                     .when_some(props.title.clone(), |words: El, title| {
                         words.child(el(&STYLES, "title").tag("span").text(title))
                     }),

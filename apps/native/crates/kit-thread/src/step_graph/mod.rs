@@ -40,9 +40,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, Bounds, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, px,
+    Styled as _, Window, canvas, div, fill, point, px, size,
 };
 use serde::Deserialize;
 
@@ -217,6 +217,41 @@ struct Drag {
     moved: bool,
 }
 
+/// The dot grid: `radial-gradient(circle, var(--line-2) 1px, transparent 1.3px)` in tiles `every` px wide, the first at
+/// `from`; a dot in the middle of each.
+fn dots(every: f64, from: (f64, f64), cx: &App) -> impl IntoElement {
+    let ink = colour(cx.theme().tokens.line_2);
+    // Half way from where it is whole to where it is gone.
+    const RADIUS: f32 = 1.15;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if every < 1. {
+                return;
+            }
+            let along = |from: f64, side: f32| {
+                let first = (from + every / 2.).rem_euclid(every) as f32;
+                let every = every as f32;
+                let count = ((side + RADIUS - first) / every).floor().max(-1.) as i32 + 1;
+                // One before the edge may still show past it.
+                (-1..count).map(move |at| first + at as f32 * every)
+            };
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            for y in along(from.1, height) {
+                for x in along(from.0, width) {
+                    let middle = bounds.origin + point(px(x), px(y));
+                    let dot = Bounds::centered_at(middle, size(px(RADIUS * 2.), px(RADIUS * 2.)));
+                    window.paint_quad(fill(dot, ink).corner_radii(px(RADIUS)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
+    .top_0()
+    .left_0()
+}
+
 /// What the canvas keeps: its room, its view, which card is open, whether the person has moved it.
 #[derive(Default)]
 struct Kept {
@@ -349,6 +384,11 @@ impl IntoEl for StepGraph {
                 .style("--dots-x", px_of(view.x))
                 .style("--dots-y", px_of(view.y));
         }
+        // `background-image`, a radial gradient in tiles, which the engine doesn't draw.
+        section = section.element(match view {
+            Some(view) => dots(DOTS * view.k, (view.x, view.y), cx),
+            None => dots(DOTS, (0., 0.), cx),
+        });
         // The canvas's size, as drawn.
         section = section.element(room_canvas(kept.clone()));
 
@@ -399,11 +439,16 @@ impl IntoEl for StepGraph {
                     place: place.clone(),
                     room,
                 };
+                let mut own = div()
+                    .id((id.clone(), SharedString::from(format!("place-{}", step.id))))
+                    .role(Role::ListItem);
+                if self.detail.is_some() {
+                    // A press on a card is no drag of the canvas: stopped around the card, once its popover has heard it.
+                    own = own.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+                }
                 let mut item = el(&STYLES, "place")
                     .tag("li")
-                    .on(div()
-                        .id((id.clone(), SharedString::from(format!("place-{}", step.id))))
-                        .role(Role::ListItem))
+                    .on(own)
                     .style("left", px_of(place.x))
                     .style("top", px_of(place.y))
                     .style("width", px_of(CARD_W))
@@ -983,8 +1028,6 @@ impl Card {
             pressable.description = opening.description;
         }
         let (root, pointer) = pressable.build(window, cx);
-        // A press on a card is no drag of the canvas.
-        let root = root.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         body(
             el(&STYLES, classes)
                 .tag("button")
@@ -1450,6 +1493,16 @@ mod window_tests {
         }
         assert_eq!(svg.matches("<marker ").count(), 5);
         assert!(svg.matches("<marker ").count() == svg.matches("fill=\"").count() - 2);
+    }
+
+    #[test]
+    fn a_card_pressed_opens_it() {
+        let mut app = app();
+        let changed = Count::default();
+        let cx = graph(&mut app, &Rc::new(RefCell::new(steps())), None, &changed);
+        let (left, top) = card("Review 1", cx);
+        crate::flow_test::click(point(px(left + 20.), px(top + 20.)), cx);
+        assert_eq!(changed.get(), 1);
     }
 
     #[test]

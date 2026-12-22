@@ -497,6 +497,8 @@ mod recording {
         pub visible: bool,
         /// The overlay it is in, numbered 1, 2, … in the order they are drawn; 0 for the page.
         pub layer: usize,
+        /// What it is painted through: the window, or the list that scrolls it.
+        pub clip: Bounds<Pixels>,
         /// The lines of text painted inside it, as indices into [`painted_text`]: its words. Empty while the window
         /// doesn't keep what it paints.
         pub lines: Range<usize>,
@@ -659,6 +661,8 @@ mod recording {
     thread_local! {
         /// Whether what is drawn is recorded: always, but in an app read only when asked ([`record`]).
         static RECORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+        /// The lines cut short with an ellipsis, and all they say ([`whole_of`]).
+        static CUT: RefCell<Vec<(PaintedText, String)>> = const { RefCell::new(Vec::new()) };
         /// The lines with a box set among their words, and those words run by run ([`runs_of`]).
         static AMONG: RefCell<Vec<(PaintedText, Vec<PaintedText>)>> = const { RefCell::new(Vec::new()) };
     }
@@ -681,6 +685,23 @@ mod recording {
         })
     }
 
+    /// Keeps all the words of a line cut short with an ellipsis.
+    pub(crate) fn set_whole(line: &PaintedText, whole: String) {
+        if RECORDS.get() {
+            CUT.with(|cut| cut.borrow_mut().push((line.clone(), whole)));
+        }
+    }
+
+    /// All a line painted since [`begin_frame`] says, as the DOM's text has it, where it is drawn cut short: none for a
+    /// line drawn whole.
+    pub fn whole_of(line: &PaintedText) -> Option<String> {
+        CUT.with(|cut| {
+            (cut.borrow().iter())
+                .find(|(short, _)| short.bounds == line.bounds && short.text == line.text)
+                .map(|(_, whole)| whole.clone())
+        })
+    }
+
     /// Records what is drawn from now on, or none of it: an app that is read now and then
     /// (`apps/native/crates/app/src/hooks.rs`) records only the frame it is read from, so what it drew before isn't kept.
     pub fn record(on: bool) {
@@ -693,6 +714,7 @@ mod recording {
         DOM_STACK.with(|stack| stack.borrow_mut().clear());
         ABOVE.with(|stack| stack.borrow_mut().clear());
         AMONG.with(|among| among.borrow_mut().clear());
+        CUT.with(|cut| cut.borrow_mut().clear());
         FRAMES.with(|frames| frames.borrow_mut().remove(&key(window)));
     }
 
@@ -1071,6 +1093,7 @@ mod recording {
                             laid: bounds,
                             visible: false,
                             layer: LAYER.get().0,
+                            clip: window.content_mask().bounds,
                             lines: 0..0,
                             opacity: 1.,
                             said: self.said.clone(),

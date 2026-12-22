@@ -4,3 +4,5 @@
 pub mod address;
 pub mod own_app;
 pub mod shown;
+#[cfg(feature = "views")]
+pub mod viewing;

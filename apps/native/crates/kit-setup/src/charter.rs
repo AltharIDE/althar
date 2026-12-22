@@ -986,4 +986,48 @@ mod tests {
             "How the command starts, * for anything"
         );
     }
+
+    use gpui_kit::{IntoElement as _, ParentElement as _, Role, Styled as _, div, px};
+
+    use crate::harness::{after, app, named, of_role, open, painted};
+
+    #[test]
+    fn a_command_its_box_cuts_short_can_be_read_whole() {
+        const PATTERN: &str = "pnpm replay --env staging --from 2026-09-25 refunds";
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(600.))
+                .child(super::CommandToken::new("command", PATTERN))
+                .into_any_element()
+        });
+        assert!(of_role(cx, Role::Tooltip).is_empty());
+        let token = cx
+            .update(|window, _| althar_kit::observe::dom(window))
+            .into_iter()
+            .find(|element| element.tag == "code")
+            .expect("the command");
+        cx.simulate_mouse_move(token.bounds.center(), None, gpui_kit::Modifiers::none());
+        after(std::time::Duration::from_secs(1), cx);
+        after(std::time::Duration::from_secs(1), cx);
+        assert!(named(cx, Role::Tooltip, PATTERN).is_some());
+    }
+
+    #[test]
+    fn says_why_a_command_wasnt_added() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let props = super::NewCommandHintProps {
+                pattern: "rm".into(),
+                matches: Some(CommandMatch::Prefix),
+                error: Some("Never already has it.".into()),
+                ..super::NewCommandHintProps::default()
+            };
+            div()
+                .w(px(520.))
+                .child(super::NewCommandHint::new("hint", props).on_match_change(|_, _, _| {}))
+                .into_any_element()
+        });
+        assert!(painted(cx).contains("Never already has it."));
+    }
 }

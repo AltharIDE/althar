@@ -898,11 +898,13 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         team: shown.team.clone(),
     });
     let nothing = lanes.next.is_empty() && lanes.stopped.is_empty();
-    let mut column = BoardColumn::new("lane-next", BoardLane::Next, lanes.up_next as u32)
-        .filled(!nothing)
-        // Chats on Scratch, off the lanes: one chip, opened in place, by their latest exchange; Clear settles one. It
-        // heads Up next whether anything waits there or not.
-        .lead(scratch(shown, draw));
+    let mut column =
+        BoardColumn::new("lane-next", BoardLane::Next, lanes.up_next as u32).filled(!nothing);
+    // Chats on Scratch, off the lanes: one chip, opened in place, by their latest exchange; Clear settles one. It heads Up
+    // next whether anything waits there or not; with none, nothing does, nor takes its gap.
+    if !lanes.scratch.is_empty() {
+        column = column.lead(scratch(shown, draw));
+    }
     if nothing {
         let empty = t.up_next_empty;
         column = column.empty_parts(board_empty(
