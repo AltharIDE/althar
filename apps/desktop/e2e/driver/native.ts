@@ -166,9 +166,9 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
   /** Starts the app on the home, until its first screen shows. */
-  const start = async () => {
+  const start = async (link?: string) => {
     rmSync(socket, { force: true })
-    const child = spawn(program(), [], {
+    const child = spawn(program(), link === undefined ? [] : [link], {
       env: { ...appEnv(home, env), ALTHAR_DRIVER: `socket:${socket}` },
       stdio: ['ignore', 'pipe', 'pipe'],
       // A group of its own, so what it starts (its runtime) ends with it.
@@ -189,7 +189,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (options.scheme !== 'system') await hooks.ask('appearance light')
     return { child, hooks, ended }
   }
-  let { child, hooks, ended } = await start()
+  let { child, hooks, ended } = await start(options.link)
   const stop = async () => {
     hooks.close()
     if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
@@ -476,6 +476,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     const made: Loc = {
       ...scope(steps),
       first: () => loc([...steps, { by: 'first' }]),
+      inked: () => loc([...steps, { by: 'inked' }]),
       last: () => loc([...steps, { by: 'last' }]),
       nth: (index) => loc([...steps, { by: 'nth', index }]),
       filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
@@ -502,6 +503,10 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       pressSequentially: async (words) => {
         await focus()
         await hooks.ask(`type ${JSON.stringify(words)}`)
+      },
+      dropFiles: async (paths) => {
+        const { x, y } = await middle()
+        await hooks.ask(`drop ${x} ${y} ${JSON.stringify(paths)}`)
       },
       waitFor: async (options) => void (await one(steps, true, options?.timeout)),
       scrollIntoViewIfNeeded: () => toView(steps),
@@ -596,6 +601,17 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   return {
     kind: 'native',
     window,
+    saveInto: async (into) => void (await hooks.ask(`save into ${into}`)),
+    savesOffered: async () => ((await hooks.ask('saves')) as { readonly offered: ReadonlyArray<string> }).offered,
+    // A second launch, on it: it hands the link to the one running, and ends.
+    openLink: (link) =>
+      new Promise<void>((done, fail) => {
+        const second = spawn(program(), [link], { env: appEnv(home, env), stdio: 'ignore', timeout: budget.medium })
+        second.once('error', fail)
+        second.once('exit', (code) =>
+          code === 0 ? done() : fail(new Error(`The second launch ended with ${code}, not handing its link over`)),
+        )
+      }),
     crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {

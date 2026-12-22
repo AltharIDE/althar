@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 00:44:50 +0000
-Subject: [PATCH 37/49] An observed element says it is transparent
+Subject: [PATCH 37/56] An observed element says it is transparent
 
 A test's element with an opacity of 0 read as hidden, as one with `visibility: hidden` does. A browser's driver
 (Playwright) counts it as visible: it is there and takes a press, as a close button that appears once pointed at.

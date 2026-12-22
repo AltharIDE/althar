@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 11:08:27 +0000
-Subject: [PATCH 48/49] A line cut short is kept for tests with all it says
+Subject: [PATCH 56/56] A line cut short is kept for tests with all it says
 
 ---
  gpui/src/elements/text.rs    | 68 ++++++++++++++++++++++++++++++++++++
@@ -99,10 +99,10 @@ index a5b9176..c265348 100644
      fn painted_lines_are_kept_where_layout_puts_them(cx: &mut crate::TestAppContext) {
          use crate::{OverflowWrap, ParentElement as _, Styled as _, div, point, px, size};
 diff --git a/gpui/src/text_system/line.rs b/gpui/src/text_system/line.rs
-index 12fa213..309229f 100644
+index 044ab8d..32c076d 100644
 --- a/gpui/src/text_system/line.rs
 +++ b/gpui/src/text_system/line.rs
-@@ -1141,6 +1141,7 @@ fn keep_painted_rows(
+@@ -1142,6 +1142,7 @@ fn keep_painted_rows(
              .map_or(black(), |run| run.color);
          let line = crate::PaintedText {
              text: printed.to_owned().into(),
@@ -111,7 +111,7 @@ index 12fa213..309229f 100644
                  point(left, origin.y + line_height * row as f32),
                  size(to - from, line_height),
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 3b81f75..48a6d97 100644
+index a4d7f8d..94cc4c5 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -1854,6 +1854,8 @@ pub struct KeptInteractive {

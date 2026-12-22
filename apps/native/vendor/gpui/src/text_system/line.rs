@@ -753,6 +753,7 @@ fn paint_line(
                                     color: Some(run_underline.color.unwrap_or(style_run.color)),
                                     thickness: run_underline.thickness,
                                     wavy: run_underline.wavy,
+                                    line: run_underline.line,
                                     offset: run_underline.offset,
                                 },
                                 style_run_start..style_run_start + style_run.len as usize,
@@ -1247,6 +1248,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(hsla(0., 1., 0.5, 1.)),
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             };
             let last_style = UnderlineStyle {
@@ -1396,6 +1398,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(black()),
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             };
             let last_style = UnderlineStyle {
@@ -1476,6 +1479,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(black()),
                 wavy: true,
+                line: Default::default(),
                 offset: None,
             };
             for zero_advance in [false, true] {
@@ -1869,6 +1873,7 @@ mod tests {
                 thickness: px(1.),
                 color: Some(black()),
                 wavy: false,
+                line: Default::default(),
                 offset: None,
             };
             let plain = DecorationRun {
