@@ -114,6 +114,9 @@ pub struct AutomationPageProps {
     pub busy: bool,
 }
 
+/// Whether the rest of a new automation is ready to be made ([`AutomationPage::check`]).
+type Check = Rc<dyn Fn(&mut App) -> bool>;
+
 #[derive(Clone, Default)]
 struct Handlers {
     name: Option<Says>,
@@ -126,7 +129,7 @@ struct Handlers {
     delete: Option<Then>,
     back: Option<Then>,
     run: Option<Says>,
-    check: Option<Rc<dyn Fn(&mut App) -> bool>>,
+    check: Option<Check>,
 }
 
 /// An automation's own page.
