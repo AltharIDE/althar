@@ -123,7 +123,7 @@ pub enum Bar {
     /// Its tab closes: nothing is made.
     CloseNew,
     /// It was made, by its id: its tab becomes the project's.
-    Made(String),
+    Made(Place),
 }
 
 /// The window's way, as its screens have it: asked from inside a screen's own update, it moves once that is over.
