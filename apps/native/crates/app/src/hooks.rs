@@ -35,6 +35,9 @@
 //!   show, or takes it away;
 //! - `reconnect`: connects the workspace on show again, as Reconnect does;
 //! - `tray click`: a click on Althar's mark in the tray, which a spec can't press, as Electron's specs emit it;
+//! - `tray tree`, `tray press <x> <y>`: what its sheet shows, as `tree` says a window, and a click in it;
+//! - `tray said`: the notifications that said Althar is in the tray;
+//! - `computer states`: how many turns ask for this computer or use it;
 //! - `tray state`: whether the mark is in the tray and its sheet is open;
 //! - `state`: where the window is (the workspace of the place asked for, and how it stands), and what the conversation
 //!   on show holds: its rows, how many times its view was made, its composer's words, and why its last message
@@ -136,6 +139,16 @@ pub fn saved_into(offered: &std::path::Path) -> Option<PathBuf> {
 /// before the system's, as Electron's main has its dialog replaced.
 pub fn chosen_folders() -> Option<Vec<PathBuf>> {
     CHOSEN.lock().ok()?.clone()
+}
+
+/// What Althar said, the window gone, of where it is: title and words.
+static SAID_IN_TRAY: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Althar says, as a notification, that it is in the tray.
+pub fn said_in_tray(title: &str, body: &str) {
+    if let Ok(mut said) = SAID_IN_TRAY.lock() {
+        said.push((title.to_owned(), body.to_owned()));
+    }
 }
 
 /// How many times Althar has brought its window forward.
@@ -264,6 +277,10 @@ fn serve(reader: impl BufRead, mut writer: impl Write, lines: &async_channel::Se
 fn app_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let window = shell.window.borrow().as_ref().map(|(window, _)| *window);
+    let sheet = || {
+        let edge = shell.edge.borrow().clone();
+        edge.and_then(|edge| edge.shown_window())
+    };
     // Done once this line is answered: the app may be gone before another is read.
     let after = |cx: &mut AsyncApp, does: Box<dyn FnOnce(&mut App)>| {
         cx.spawn(async move |cx: &mut AsyncApp| cx.update(does))
@@ -284,6 +301,30 @@ fn app_command(line: &str, shell: &Rc<Shell>, cx: &mut AsyncApp) -> Option<Strin
             }))
         }
         ["quit"] => after(cx, Box::new(|cx| cx.dispatch_action(&crate::menus::Quit))),
+        ["tray", "click"] => match shell.edge.borrow().clone() {
+            Some(edge) => {
+                cx.update(|cx| edge.clicked(cx));
+                Ok(json!({}))
+            }
+            None => Err("the app has no edge".to_owned()),
+        },
+        // What the edge shows: the sheet, or the island round the notch.
+        ["tray", "tree"] => match sheet() {
+            Some(window) => tree(window, cx),
+            None => Err("the edge shows nothing".to_owned()),
+        },
+        ["tray", "press", x, y] => match sheet() {
+            Some(window) => {
+                let mut session = Session::new();
+                session.add_window(window);
+                return cx.update(|cx| session.execute(&format!("click {x} {y}"), cx));
+            }
+            None => Err("the edge shows nothing".to_owned()),
+        },
+        ["tray", "said"] => {
+            Ok(json!({ "said": SAID_IN_TRAY.lock().map(|said| said.clone()).unwrap_or_default() }))
+        }
+        ["computer", "states"] => Ok(json!({ "states": crate::computer::under_way() })),
         ["reopen"] => {
             let shell = shell.clone();
             after(cx, Box::new(move |cx| shell.forward(cx)))
@@ -480,18 +521,6 @@ async fn run(
             Err(_) => Err(format!("still waits a number of ms, not {ms}")),
         },
         ["state"] => Ok(cx.update(|cx| state(view, cx))),
-        ["tray", "click"] => match edge {
-            Some(edge) => {
-                cx.update(|cx| edge.clicked(cx));
-                Ok(json!({}))
-            }
-            None => Err("the app has no edge".into()),
-        },
-        // What the edge shows: the sheet, or the island round the notch.
-        ["tray", "tree"] => match edge.and_then(|edge| edge.shown_window()) {
-            Some(window) => tree(window, cx),
-            None => Err("the edge shows nothing".into()),
-        },
         // The pointer onto the island, or off it, as the watch on it says where there is one to move.
         ["tray", "point", on] => match edge {
             Some(edge) => {

@@ -161,6 +161,25 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     }
     return electronApp.evaluate(() => (globalThis as unknown as { shown: Array<string> }).shown)
   }
+  /** The tray's sheet's page, if it is made. */
+  const sheet = () => electronApp.windows().find((one) => one.url().includes('place=menu'))
+  /** Whether main's notifications are kept rather than shown, as not every desktop shows them: once a spec asks. */
+  let noting = false
+  const saidInTray = async () => {
+    if (!noting) {
+      noting = true
+      await electronApp.evaluate(({ Notification }) => {
+        const said: Array<{ title: string; body: string }> = []
+        Object.assign(globalThis, { said })
+        Notification.isSupported = () => true
+        Notification.prototype.show = function (this: Electron.Notification) {
+          // It makes no sound: only what is said quietly is this.
+          if (this.silent) said.push({ title: this.title, body: this.body })
+        }
+      })
+    }
+    return electronApp.evaluate(() => (globalThis as unknown as { said: Array<{ title: string; body: string }> }).said)
+  }
   const running = () => child.exitCode === null && child.signalCode === null
   const exited = new Promise<void>((done) => child.once('exit', () => done()))
   const closeReopening = async (phase: 'closing' | 'destroyed') => {
@@ -193,6 +212,21 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     ended: () => exited,
     closeWindow: ({ reopening } = {}) => (reopening === undefined ? closeWindow(electronApp, page) : closeReopening(reopening)),
     windowOpen: async () => !page.isClosed(),
+    openFromTray: async () => {
+      await electronApp.evaluate(() => (globalThis as { altharClickMark?: () => void }).altharClickMark?.())
+      // Shown once drawn, as a click shows it.
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows().some((window) => window.webContents.getURL().includes('place=menu') && window.isVisible()),
+          ),
+        )
+        .toBe(true)
+      await sheet()!.getByRole('button', { name: 'Open Althar' }).click()
+    },
+    sheetMade: () => Promise.resolve(sheet() !== undefined),
+    saidInTray,
+    usingComputer: () => page.evaluate(async () => (await window.althar.computer!.states()).length),
     reopen: () => electronApp.evaluate(({ app }) => app.emit('activate')).then(() => {}),
     windowAgain: async () => {
       page = await mainWindow(electronApp)
@@ -221,7 +255,18 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
       }),
     shownFiles,
     leaveError: (message) => page.evaluate((said) => queueMicrotask(() => void Promise.reject(new Error(said))), message),
-    pressMenu: (id) => electronApp.evaluate(({ Menu }, item) => Menu.getApplicationMenu()?.getMenuItemById(item)?.click(), id),
+    pressMenu: (id) =>
+      electronApp
+        .evaluate(({ Menu }, id) => {
+          const menu = Menu.getApplicationMenu()
+          const item =
+            id === 'quit'
+              ? menu?.items.flatMap((one) => one.submenu?.items ?? []).find((one) => one.role === 'quit')
+              : menu?.getMenuItemById(id)
+          if (!item) throw new Error(`The app menu has no ${id}.`)
+          item.click()
+        }, id)
+        .then(() => {}),
     chooseFolder: (path) => chooseFolder(electronApp, path),
     saveInto: (into) =>
       electronApp.evaluate(({ dialog }, folder) => {
