@@ -934,9 +934,9 @@ impl RenderOnce for NewCommandHint {
                 el(&STYLES, "keys")
                     .tag("span")
                     .element(Kbd::new(t.enter))
-                    .text(t.adds)
+                    .text(format!(" {} ", t.adds))
                     .element(Kbd::new(t.esc))
-                    .text(t.leaves),
+                    .text(format!(" {}", t.leaves)),
             )
             .when_some(props.error, |hint, error| {
                 hint.child(

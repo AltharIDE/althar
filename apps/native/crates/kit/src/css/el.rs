@@ -562,6 +562,35 @@ fn own_text(kids: &[Kid]) -> SharedString {
     text.into()
 }
 
+/// What a pseudo-element says where it is words in a line of text, with nothing of its own that moves: set in the
+/// line, as a span is, not as a box of its own (`.from > * + *::before { content: '·' }`).
+fn words_of(css: &Css) -> Option<&SharedString> {
+    let still = css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
+        && css.extra.animations.as_ref().is_none_or(Vec::is_empty);
+    let inline = css.display.is_none_or(|display| display == Display::Inline)
+        && css.position != Some(gpui_kit::Position::Absolute);
+    let words = css.extra.content.as_ref()?.as_ref()?;
+    (still && inline && !words.is_empty()).then_some(words)
+}
+
+/// A pseudo-element that is words ([`words_of`]), as pieces of the line of the element it is in.
+fn pseudo_span(css: &Css, own: Type, pieces: &mut Vec<Piece>) {
+    let Some(content) = words_of(css) else {
+        return;
+    };
+    let under = own.under(css);
+    let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
+    if let Some(align) = css.vertical_align {
+        span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
+    }
+    if let Some(white_space) = css.white_space {
+        span = span.white_space(white_space);
+    }
+    pieces.push(Piece::Open(Box::new(span)));
+    pieces.push(Piece::Text(under.words(content)));
+    pieces.push(Piece::Close);
+}
+
 /// Words alone in a block as `white-space: normal` or `nowrap` sets them: each run of white space one space, and none
 /// at either end.
 fn collapsed(text: &SharedString) -> SharedString {
@@ -1676,7 +1705,7 @@ impl Build {
             && css.position != Some(gpui_kit::Position::Absolute)
             && (hosted
                 || matches!(part.host, Host::Plain) && part.id.is_none() && part.followed.is_none())
-            && self.pseudos[at].iter().all(Option::is_none)
+            && (self.pseudos[at].iter().flatten()).all(|css| words_of(css).is_some())
             && (hosted || css.extra.transitions.as_ref().is_none_or(Vec::is_empty))
             && css.extra.animations.as_ref().is_none_or(Vec::is_empty)
             && part.kids.iter().all(|kid| match kid {
@@ -1804,6 +1833,10 @@ impl Build {
             });
         }
         pieces.push(Piece::Open(Box::new(span)));
+        let [before, after] = self.pseudos[at].clone();
+        if let Some(css) = before {
+            pseudo_span(&css, own, pieces);
+        }
         for kid in kids {
             match kid {
                 Kid::Text(text) => pieces.push(Piece::Text(own.words(&text))),
@@ -1843,6 +1876,9 @@ impl Build {
                     pieces.push(Piece::Atom(Atom::new(scoped.into_any_element())));
                 }
             }
+        }
+        if let Some(css) = after {
+            pseudo_span(&css, own, pieces);
         }
         pieces.push(Piece::Close);
     }
@@ -2045,32 +2081,8 @@ impl Build {
             };
             let inline = css.display.is_none_or(Display::inline)
                 && css.position != Some(gpui_kit::Position::Absolute);
-            // Words in a line of text, with nothing of their own that moves: set in the line, as a span is, not as
-            // a box of their own (`.from > * + *::before { content: '·' }`).
-            let still = css.extra.transitions.as_ref().is_none_or(Vec::is_empty)
-                && css.extra.animations.as_ref().is_none_or(Vec::is_empty);
-            if let (true, false, true, Some(content)) = (
-                inline,
-                flow,
-                still,
-                css.extra
-                    .content
-                    .clone()
-                    .flatten()
-                    .filter(|text| !text.is_empty()),
-            ) {
-                let under = own.under(&css);
-                let mut span = css.apply_text(css.apply_box(Span::new(), under.font), under.font);
-                if let Some(align) = css.vertical_align {
-                    span = span.vertical_align(align.of(under.font, under.line.px(under.font)));
-                }
-                if let Some(white_space) = css.white_space {
-                    span = span.white_space(white_space);
-                }
-                run.push(Piece::Open(Box::new(span)));
-                run.push(Piece::Text(under.words(&content)));
-                run.push(Piece::Close);
-                return;
+            if !flow && words_of(&css).is_some() {
+                return pseudo_span(&css, own, run);
             }
             let (part, held_in) = Dress {
                 css: &css,
