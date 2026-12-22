@@ -50,6 +50,13 @@ pub mod setup;
 #[cfg(feature = "thread")]
 pub mod thread;
 
+/// What an app the stories are drawn in is given before the first of them: what the kit asks of its host.
+#[cfg_attr(not(feature = "reads"), allow(unused_variables))]
+pub fn prepare(cx: &mut gpui_kit::App) {
+    #[cfg(feature = "reads")]
+    reads::markdown::draw_diagrams(cx);
+}
+
 /// Every area's components, classes, local components and stories drawn by hand.
 pub fn register(registry: &mut crate::tree::Registry) {
     primitives::register(registry);

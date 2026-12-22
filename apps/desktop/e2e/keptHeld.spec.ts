@@ -3,10 +3,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, showPanes, toConversation } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, showPanes, toConversation } from './driver/flows'
 
 /*
  * Keep for later on a task whose work waits to be accepted, in a real window with the fake agent and the fake GitHub: a
@@ -22,11 +23,12 @@ test('a task whose commits wait for Ship keeps for later, and Ship is there when
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
   const title = 'Prototype the lane heights'
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
     await showPanes(page, { conversation: true, board: true })
@@ -55,15 +57,15 @@ test('a task whose commits wait for Ship keeps for later, and Ship is there when
     await expect(settled.getByText('kept just now')).toBeVisible()
     await expect(settled.getByRole('alert')).toHaveCount(0)
     await expect(settled.getByText(/opened meanwhile|stays as it was/)).toHaveCount(0)
-    await settled.screenshot({ path: 'test-results/kept-held-kept.png', animations: 'disabled', scale: 'css' })
+    await settled.screenshot({ path: 'test-results/kept-held-kept.png', animations: 'disabled' })
 
     // Opened from Kept, it reads kept, with no Keep for later to press, and its held commit waits as it did: Ship is in its header.
     await settled.getByRole('button', { name: title }).click()
     await expect(header.getByText('Kept for later', { exact: true })).toBeVisible()
     await expect(header.getByRole('button', { name: 'Keep for later' })).toHaveCount(0)
     await expect(header.getByRole('button', { name: /^Ship/ })).toBeVisible()
-    await header.screenshot({ path: 'test-results/kept-held-header.png', animations: 'disabled', scale: 'css' })
+    await header.screenshot({ path: 'test-results/kept-held-header.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

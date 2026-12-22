@@ -716,6 +716,9 @@ struct Look {
     /// Its `width` and `height`, where they are lengths: what a transition of a size eases (Switch's knob).
     width: Option<f32>,
     height: Option<f32>,
+    /// Where the round of an animation that moves it for ever starts, in shares of its own size: where the web has it
+    /// settle.
+    round: Option<(f32, f32)>,
     /// Whether an animation or a transition of its own runs, or has just ended.
     ran: bool,
 }
@@ -775,6 +778,7 @@ impl Look {
             ),
             width: css.width.and_then(|width| width.px(em)),
             height: css.height.and_then(|height| height.px(em)),
+            round: None,
             ran: false,
         }
     }
@@ -788,6 +792,14 @@ impl Look {
             turns: self.turns,
             ran: self.ran,
         }
+    }
+
+    /// What the web's motion capture reads of an animation that `loops` for ever: how far through its round it moved.
+    fn looped(&self, loops: bool) -> Option<crate::observe::Looped> {
+        loops.then(|| crate::observe::Looped {
+            shift: self.round.map(|(x, y)| (self.sx - x, self.sy - y)),
+            ..Default::default()
+        })
     }
 
     /// Whether it is drawn elsewhere than where it is laid out, or faded.
@@ -832,6 +844,7 @@ impl Look {
             },
             width: to.width,
             height: to.height,
+            round: self.round,
         }
     }
 }
@@ -1137,7 +1150,8 @@ impl Build {
         };
         build
             .emit(root, inherited, window, cx)
-            .unwrap_or_else(|| div().into_any_element())
+            // `display: none`: nothing, not even a gap in the row it is an item of.
+            .unwrap_or_else(|| div().hidden().into_any_element())
     }
 
     /// The tree, while it is still the part's alone: before what is inside its foreign elements is drawn.
@@ -1261,6 +1275,16 @@ impl Build {
             let pseudo = |name: &str| {
                 let (css, _) =
                     resolve::resolve(&self.tree, node, Some(name), &vars, &self.media, false);
+                // `content: attr()`: the element's own attribute, which the style, kept by its rules, doesn't know.
+                let css = match css.extra.content_attr.clone() {
+                    Some(name) => {
+                        let mut said = (*css).clone();
+                        let value = self.tree.node(node).attr(&name).cloned();
+                        said.extra.content = Some(Some(value.unwrap_or_default()));
+                        Rc::new(said)
+                    }
+                    None => css,
+                };
                 // `display: none` draws none, whatever `content` an earlier rule gave it.
                 (matches!(css.extra.content, Some(Some(_))) && css.display != Some(Display::None))
                     .then_some(css)
@@ -1596,9 +1620,21 @@ impl Build {
             .iter()
             .map(|(offset, css)| (*offset, Look::of(css, em)))
             .collect();
-        Some(sample(look, &looks, &declared, progress, |progress| {
-            animation.easing.sample(progress)
-        }))
+        let at = |progress| {
+            sample(look, &looks, &declared, progress, |progress| {
+                animation.easing.sample(progress)
+            })
+        };
+        let mut now = at(progress);
+        // Moved by shares of its size alone, which is what the capture reads a loop's own move by.
+        if looping
+            && looks.iter().any(|(_, look)| look.sx != 0. || look.sy != 0.)
+            && looks.iter().all(|(_, look)| look.dx == 0. && look.dy == 0.)
+        {
+            let start = at(if animation.reverse { 1. } else { 0. });
+            now.round = Some((start.sx, start.sy));
+        }
+        Some(now)
     }
 
     /// Whether the part `at` is an inline element whose words are set in its block's own lines: nothing but words
@@ -2294,7 +2330,7 @@ impl Build {
                     focus: None,
                     part: None,
                     // An animation that runs for ever loops, as the web's motion capture doesn't wait for it.
-                    looped: css.extra.loops().then(crate::observe::Looped::default),
+                    looped: look.looped(css.extra.loops()),
                     modal: false,
                     moves: Some(look.moves()),
                 };
@@ -2355,7 +2391,7 @@ impl Build {
                     kept,
                     look.background,
                     look.colour,
-                    css.extra.loops().then(crate::observe::Looped::default),
+                    look.looped(css.extra.loops()),
                     look.moves(),
                 )
             }
@@ -2854,6 +2890,7 @@ mod tests {
             turns: 0.,
             width: None,
             height: None,
+            round: None,
             ran: false,
         };
         let frame = |opacity: f32, dy: f32| Look {

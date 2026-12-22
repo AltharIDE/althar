@@ -13,7 +13,7 @@ use althar_kit::{
     css::{El, Module, el},
     dom::Rhythm,
     forced::{self, Kind},
-    foundations::{Icon, IconName},
+    foundations::{Icon, IconName, Turning},
     observe::{Observe as _, ObservePart as _},
     primitives::{Disclosure, DisclosureTrigger, Fold, OpenWith, Pressable, Unfold},
 };
@@ -169,6 +169,7 @@ impl IntoEl for WorkedFor {
             Some(most) => format!("{took} · {most}").into(),
             None => took.clone(),
         };
+        let turn = ElementId::from((id.clone(), "turn"));
         let head = move |head: El| {
             let mut head = head.child(el(&STYLES, "took").tag("span").text(took));
             if let Some(most) = most {
@@ -176,14 +177,9 @@ impl IntoEl for WorkedFor {
             }
             if opens {
                 head = head.child(
-                    el(&STYLES, "chevron").tag("svg").styling(
-                        Icon::new(if opened {
-                            IconName::ChevronD
-                        } else {
-                            IconName::Chevron
-                        })
-                        .size(10.),
-                    ),
+                    el(&STYLES, "chevron")
+                        .tag("svg")
+                        .styling(Turning::on(turn.clone(), 10.).turned(opened)),
                 );
             }
             head

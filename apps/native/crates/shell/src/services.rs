@@ -99,16 +99,9 @@ impl ServicesOptions {
     }
 }
 
-/// Whether this is a packaged app: its runtime kept beside its binary, where a package keeps it
-/// ([`find_bundle`](crate::runtime::find_bundle)).
+/// Whether this is a packaged app: what a package carries is beside its program ([`resources`](crate::resources)).
 pub fn packaged() -> bool {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_owned))
-        .is_some_and(|folder| {
-            folder.join("resources/runtime/runtime.js").is_file()
-                || folder.join("../Resources/runtime/runtime.js").is_file()
-        })
+    crate::resources::folder().is_some()
 }
 
 /// Attention's hooks with no window to ask: nothing is in front, no name is known, and a notification clicked brings
@@ -544,6 +537,21 @@ impl Services {
             .and_then(|value| work_in(&value))
     }
 
+    /// Tells the runtime a folder the person chose, and gives the grant the window opens it by (Electron's
+    /// `runtime.allowFolder`), waiting at most `wait`; none where the runtime isn't there or refused it. Blocking.
+    pub fn allow_folder(&self, path: &Path, wait: Duration) -> Option<String> {
+        let runtime = self.runtime()?;
+        let path = path.to_str()?.to_owned();
+        self.asks
+            .ask_value(
+                |request_id| ToRuntime::AllowFolder { request_id, path },
+                |message| runtime.post(message),
+                wait,
+            )?
+            .as_str()
+            .map(str::to_owned)
+    }
+
     /// The person changed a preference (Settings' `set`): the system, attention and the runtime follow, as main's
     /// `changed` has them.
     pub fn preference_changed(&self, key: &str, now: &AppPreferences, packaged: bool) {
@@ -593,7 +601,10 @@ impl Services {
         if stopping.is_ok() {
             let _ = waited.recv_timeout(SENDERS_WAIT);
         }
-        self.updates.quitting();
+        if let Err(why) = self.updates.quitting() {
+            self.log
+                .error("Update not installed", &[("error", why.into())]);
+        }
         self.log.info("Althar quit", &[]);
         self.log.file.flush(Duration::from_secs(1));
     }

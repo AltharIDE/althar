@@ -2,18 +2,20 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say } from './driver/flows'
 
 test('a full coordinator answers a follow-up and compacts on its own while idle', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_COMPACTION_IDLE_MS: '4000' })
+  const app = await launch(home, { ALTHAR_FAKE_COMPACTION_IDLE_MS: '4000' })
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     const conversation = page.getByRole('region', { name: 'Conversation' })
     const answer = conversation.getByText('Looked into it: the payment call has no retry', { exact: false })
     await say(page, 'What is the project about? [answers-after:1s]')
@@ -28,9 +30,9 @@ test('a full coordinator answers a follow-up and compacts on its own while idle'
     await expect(page.getByRole('button', { name: 'Context 10% used' })).toBeVisible()
     await expect(conversation.getByText(/Started .*afresh|Started a fresh session/)).toHaveCount(0)
     await compacted.scrollIntoViewIfNeeded()
-    await still(page)
-    await page.screenshot({ path: 'test-results/coordinator-compaction.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/coordinator-compaction.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

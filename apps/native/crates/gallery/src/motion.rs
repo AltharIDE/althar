@@ -612,10 +612,13 @@ fn file(
                     // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
                     // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
                     // the part it is in (a panel's entrance) isn't its move.
+                    // One that loops is drawn at its scale, and settles at the size its round starts at.
                     let (scale, opacity) = (
-                        looped
-                            .scale
-                            .unwrap_or(if looped.pseudo { 1. } else { scale }),
+                        match (looped.scale, looped.pseudo || looped.settles) {
+                            (Some(own), true) => own,
+                            (None, _) if looped.pseudo => 1.,
+                            _ => scale * rest.looped.and_then(|looped| looped.scale).unwrap_or(1.),
+                        },
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
                     // A pseudo-element has no box on the web, which reads only its own transform: how far its
@@ -632,6 +635,19 @@ fn file(
                                     + (now.shift[at + 2] - then.shift[at + 2]) * f32::from(of)
                             };
                             (by(0, size.width), by(1, size.height))
+                        }
+                        // A loop that says where its round starts says its own move from there: what a change of its
+                        // size moves it by too.
+                        true if looped.from != (0., 0.)
+                            && let Some((across, down)) = looped.shift =>
+                        {
+                            let (now, then) = (row.laid.size, rest.laid.size);
+                            (
+                                across * f32::from(now.width)
+                                    + looped.from.0 * f32::from(now.width - then.width),
+                                down * f32::from(now.height)
+                                    + looped.from.1 * f32::from(now.height - then.height),
+                            )
                         }
                         true => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
@@ -660,15 +676,18 @@ fn file(
                                 .unwrap_or(now);
                             (now.0 - first.0, now.1 - first.1)
                         }
-                        // A loop's own move is its keyframes' too, from where its round starts: where the web has it
-                        // settle, paused at its start.
-                        false => match looped.shift {
-                            Some((across, down)) => (
-                                across * f32::from(row.bounds.size.width),
-                                down * f32::from(row.bounds.size.height),
-                            ),
-                            None => (here.0 - there.0, here.1 - there.1),
-                        },
+                        // A loop settles where its round starts, paused there: where it was last drawn, less how far
+                        // its keyframes had moved it since.
+                        false => {
+                            let (across, down) = rest
+                                .looped
+                                .and_then(|looped| looped.shift)
+                                .unwrap_or_default();
+                            (
+                                here.0 - there.0 + across * f32::from(rest.bounds.size.width),
+                                here.1 - there.1 + down * f32::from(rest.bounds.size.height),
+                            )
+                        }
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
                     entry["dx"] = json!(round(dx, 100.));
@@ -684,10 +703,11 @@ fn file(
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
-                    // round its turned corners, and one scaled, scaled.
+                    // round its turned corners, and one a transition scales, scaled: one that loops says the box
+                    // it is drawn in.
                     if !looped.pseudo {
                         let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
-                        let drawn = match looped.scale {
+                        let drawn = match looped.scale.filter(|_| looped.settles) {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
                                 gpui_kit::size(drawn.size.width * scale, drawn.size.height * scale),
@@ -774,12 +794,16 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
             .windows(2)
             .any(|two| two[0].0.looped != two[1].0.looped);
     }
-    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it.
+    // What loops for ever moves of itself, whatever holds it, where its round turns, scales, fades or moves it: one
+    // that moves back as far as what holds it moves on stands where it stood (the words under a sheen).
     if pairs
         .iter()
         .any(|(row, _)| row.looped.is_some_and(|looped| looped != Looped::default()))
     {
-        return pairs.windows(2).any(|two| differ(two[0].0, two[1].0));
+        return pairs.windows(2).any(|two| {
+            differ(two[0].0, two[1].0)
+                || matches!((&two[0].0.moves, &two[1].0.moves), (Some(a), Some(b)) if a.shift != b.shift)
+        });
     }
     // Its own opacity, where its parent's shows it: unknown where the parent is transparent.
     let own: Vec<f32> = held

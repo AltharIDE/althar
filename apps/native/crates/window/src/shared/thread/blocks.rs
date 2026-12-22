@@ -375,8 +375,8 @@ pub struct ThreadSource<'a> {
 }
 
 /// An item's fields every kind shares: when it was written, whose it was, and the model its turn ran on.
-pub(super) struct Common<'a> {
-    pub(super) created_at: &'a str,
+pub(crate) struct Common<'a> {
+    pub(crate) created_at: &'a str,
     agent_id: Option<&'a str>,
     model: Option<&'a str>,
     turn: Option<&'a str>,
@@ -396,7 +396,7 @@ macro_rules! common_of {
     };
 }
 
-pub(super) fn common(item: &ThreadItem) -> Option<Common<'_>> {
+pub(crate) fn common(item: &ThreadItem) -> Option<Common<'_>> {
     common_of!(
         item,
         SettingItem,

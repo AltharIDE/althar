@@ -21,7 +21,8 @@ pub fn aria(role: &str) -> Option<&'static str> {
         "Figure" => "figure",
         "Form" => "form",
         "Grid" | "ListGrid" => "grid",
-        "GridCell" | "Cell" => "gridcell",
+        // A table's own cells (`cell`) are left out, as the web's capture leaves them out.
+        "GridCell" => "gridcell",
         "Group" => "group",
         "Heading" => "heading",
         "Image" => "img",

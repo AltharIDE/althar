@@ -12,10 +12,14 @@
 //! own notification centre and Dock, which the window's platform layer is to bind.
 
 pub mod awake;
+#[cfg(target_os = "macos")]
+mod banners;
 #[cfg(target_os = "linux")]
 pub mod bus;
 pub mod notify;
 pub mod nudge;
+#[cfg(windows)]
+mod toasts;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -430,32 +434,20 @@ impl Attention {
     }
 }
 
-/// This system's desktop: the session bus on Linux; elsewhere, none yet.
+/// This system's desktop: the session bus on Linux, the notification centre on a Mac, toasts on Windows.
 fn system_desktop(heard: Arc<dyn Fn(NoticeEvent) + Send + Sync>) -> Box<dyn Desktop> {
     #[cfg(target_os = "linux")]
     {
         Box::new(bus::BusDesktop::start(heard))
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
     {
-        let _ = heard;
-        Box::new(NoDesktop)
+        Box::new(banners::Banners::start(heard))
     }
-}
-
-/// A system whose notifications and count aren't bound yet (macOS: UNUserNotificationCenter and the Dock tile;
-/// Windows: toasts and the taskbar's overlay): it shows nothing, so Althar sends nothing.
-#[cfg(not(target_os = "linux"))]
-struct NoDesktop;
-
-#[cfg(not(target_os = "linux"))]
-impl Desktop for NoDesktop {
-    fn supported(&self) -> bool {
-        false
+    #[cfg(windows)]
+    {
+        Box::new(toasts::Toasts::start(heard))
     }
-    fn show(&self, _id: u64, _notice: Notice) {}
-    fn close(&self, _id: u64) {}
-    fn count(&self, _count: u64) {}
 }
 
 /// What the desktop says a hold of this computer awake is for.

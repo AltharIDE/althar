@@ -2,10 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, startTask } from './driver/flows'
 
 /*
  * A lead switched to another agent, and its effort picked while the new one starts, in a real window with the fake agents:
@@ -17,10 +18,11 @@ import { launch, openFirstProject, say, startTask, still } from './support'
 
 test('a lead switched, with its effort picked while the new one starts, shows and runs on the pick', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1200, 800)
+    await openFirstProject(app, repository(home))
     // A lead that never ends its turn, as one at work when the person switches it.
     await startTask(page, 'Add a retry to checkout', '[lead:wait]')
     await page.getByRole('button', { name: /Open task/ }).click()
@@ -51,9 +53,9 @@ test('a lead switched, with its effort picked while the new one starts, shows an
     await expect(page.getByRole('radio', { name: 'High', exact: true })).toHaveAttribute('aria-checked', 'true')
     await page.keyboard.press('Escape')
     await page.mouse.move(1180, 780)
-    await still(page)
-    await page.screenshot({ path: 'test-results/lead-switch.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/lead-switch.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
