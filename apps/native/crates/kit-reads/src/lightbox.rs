@@ -277,6 +277,8 @@ struct Kept {
     playing: Option<SharedString>,
     layer: Option<Layer>,
     focused: bool,
+    /// It moved to another while something in it had the focus, which may have gone with the one before.
+    moved: bool,
 }
 
 /// Something done, told nothing more.
@@ -505,8 +507,10 @@ impl Lightbox {
             let (kept, saved) = (kept.clone(), saved.clone());
             let on_index_change = on_index_change.clone();
             Rc::new(move |to, window, cx| {
+                let focused = window.focused(cx).is_some();
                 // another one showing starts fitted, still and unsaved, however soon it is moved from again
                 kept.update(cx, |kept, _| {
+                    kept.moved = focused;
                     kept.at = Some(to);
                     kept.actual = None;
                     kept.playing = None;
@@ -705,9 +709,9 @@ impl Lightbox {
             kept.update(cx, |kept, _| kept.focused = true);
             let focus = close_focus.clone();
             after_frame(window, cx, move |window, cx| focus.focus(window, cx));
-        } else {
-            // The button pressed may go with the picture it was for (Play): its focus is the dialog's then, as Radix's
-            // gives it, or no key would be heard.
+        } else if kept.update(cx, |kept, _| std::mem::take(&mut kept.moved)) {
+            // The button pressed may have gone with the picture it was for (Play): its focus is the dialog's then, as
+            // Radix's gives it, or no key would be heard.
             let content = althar_kit::control::focus_handle(&child("content"), window, cx);
             after_frame(window, cx, move |window, cx| {
                 if (window.focused(cx)).is_none_or(|on| !on.is_rendered(window)) {
@@ -1189,6 +1193,19 @@ mod tests {
         assert_eq!(showing(cx), "Before");
         keys("right", cx);
         assert_eq!(showing(cx), "After");
+    }
+
+    /// Focus let go of (the window's own blur) is left so: only a control that went gives the dialog its focus.
+    #[test]
+    fn it_takes_no_focus_back_that_nothing_has() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Lightbox::new("shots", vec![shot("Before")], |_, _| {}).into_any_element()
+        });
+        settle(cx);
+        cx.update(|window, cx| window.blur(cx));
+        settle(cx);
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
     }
 
     #[test]

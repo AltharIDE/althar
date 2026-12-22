@@ -120,6 +120,9 @@ pub struct Placement {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extra {
     pub transitions: Option<Vec<Transition>>,
+    /// What rules of its classes that don't apply to it now would ease (`.settled .title { transition: color }`, before
+    /// the line has settled): one that comes with a new value eases from what this is.
+    pub awaited: Vec<Transition>,
     pub animations: Option<Vec<Animation>>,
     /// `transition-duration` and `animation-duration` set on their own, over every transition's and animation's:
     /// base.css's reduced-motion rule.
