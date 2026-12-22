@@ -11,6 +11,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 use sha2::{Digest, Sha256};
 
@@ -147,6 +148,9 @@ pub struct Installer {
     pub agent: ureq::Agent,
 }
 
+/// Held while CEF is fetched and unpacked.
+static ALONE: Mutex<()> = Mutex::new(());
+
 /// The file in an unpacked CEF that says it was unpacked whole, holding the archive's checksum.
 const MARK: &str = ".althar-installed";
 
@@ -175,6 +179,13 @@ impl Installer {
 
     /// Fetches, checks and unpacks CEF where it isn't there yet, telling `told` how it stands as it goes.
     pub fn install(&self, told: &mut dyn FnMut(State)) -> Result<PathBuf, Why> {
+        if let Some(dir) = self.installed() {
+            told(State::Ready { dir: dir.clone() });
+            return Ok(dir);
+        }
+        // One at a time, as each page and file opened asks for it: two would write the one part file over each other. Who
+        // waited finds it there.
+        let _alone = ALONE.lock().unwrap_or_else(|poison| poison.into_inner());
         if let Some(dir) = self.installed() {
             told(State::Ready { dir: dir.clone() });
             return Ok(dir);
