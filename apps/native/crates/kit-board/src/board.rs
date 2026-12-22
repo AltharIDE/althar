@@ -7,8 +7,9 @@
 //!
 //! The board measures its width as it is drawn and makes its rails from the next frame. Its cards' moves between
 //! places and lanes (ListMotion) aren't drawn; its columns ease to their new widths. A rail's name runs down it
-//! on the web (`writing-mode: vertical-rl`), which the engine doesn't draw. Focus moving to the fold that took a
-//! lane's place is owed.
+//! on the web (`writing-mode: vertical-rl`), which the engine doesn't draw. The fold in a lane's head and the one on its
+//! rail have one focus, so it goes with the lane as it folds or opens; where the board does either by itself from under
+//! the focus, the fold takes it.
 
 use std::{
     rc::Rc,
@@ -16,6 +17,7 @@ use std::{
 };
 
 use althar_kit::{
+    control::focus_handle,
     css::{El, el},
     forced::{self, Kind},
     foundations::{Icon, IconName, vocabulary::BoardLane},
@@ -537,6 +539,16 @@ impl RenderOnce for BoardColumn {
             BoardLane::Settled => names.settled,
         }
         .into();
+        // Collapsed or opened by the board from under what had the focus in it, the fold takes its place.
+        let folds = focus_handle(&(id.clone(), "fold").into(), window, cx);
+        let within = focus_handle(&(id.clone(), "within").into(), window, cx);
+        let was = window.use_keyed_state((id.clone(), "rail"), cx, move |_, _| rail);
+        if *was.read(cx) != rail {
+            was.update(cx, |was, _| *was = rail);
+            if within.contains_focused(window, cx) {
+                folds.focus(window, cx);
+            }
+        }
         let fold = {
             let folding = folding.clone();
             move |collapse: bool, window: &mut Window, cx: &mut App| {
@@ -566,7 +578,8 @@ impl RenderOnce for BoardColumn {
                 .on(div()
                     .id(id.clone())
                     .role(Role::Region)
-                    .aria_label(name.clone()))
+                    .aria_label(name.clone())
+                    .track_focus(&within))
                 .observed()
         };
         let count_class = if count == 0 { "count none" } else { "count" };
@@ -579,6 +592,7 @@ impl RenderOnce for BoardColumn {
                     }) as ClickHandler,
                 ),
                 expanded: Some(false),
+                focus: Some(folds.clone()),
                 ..Pressable::new(
                     (id.clone(), "expand").into(),
                     expand_name.into(),
@@ -737,6 +751,7 @@ impl RenderOnce for BoardColumn {
                             .tooltip(Some(Placement::Below))
                             .tooltip_align(Align::End)
                             .expanded(true)
+                            .track_focus(&folds)
                             .disabled(held)
                             .on_click(move |_, window, cx| fold(true, window, cx)),
                     ),

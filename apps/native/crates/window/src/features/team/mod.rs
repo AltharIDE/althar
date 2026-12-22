@@ -3,7 +3,7 @@
 //! next turn and its reviewer until its review round starts, from the next round during one, and once a review of it ran
 //! to its end or it merged, for what ships next. A review that was skipped, or never planned, can be added at any time.
 //!
-//! kit: coordinator/TeamDialog, drawn by `view`. Not here yet: a row's menu up next (`TeamMenu`), which is the board's.
+//! kit: coordinator/TeamDialog, drawn by `view`; a row's menu up next (`TeamMenu`) is drawn with its row, on the board.
 
 #[cfg(feature = "views")]
 pub mod view;
@@ -23,6 +23,7 @@ use crate::features::project::card::step_label;
 use crate::model::{Scope, State, Task};
 use crate::shared::conversation::model::command;
 use crate::shared::models::Choice;
+use crate::shared::models::model_names::ModelNames;
 
 /// What changing its team does where a task stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,32 @@ pub fn team_change_of(task: &BoardTask) -> Option<How> {
 /// free agent or, Local, its checkout, nothing of it begun.
 pub fn can_hold(task: &BoardTask) -> bool {
     task.plan.is_some() && (task.phase == TaskPhase::Planned || task.holdable == Some(true))
+}
+
+/// Its team in a line: who leads, how hard, and who reviews (`useTeamLine`).
+pub fn team_line(plan: &BoardTaskPlan, names: &ModelNames) -> Option<String> {
+    let text = &words().app.task.team;
+    let step = |key| plan.steps.iter().find(|step| step.key == key);
+    let lead = step(PlanStepKey::Implement)?;
+    let named = |step: &PlanStep| {
+        names
+            .model(Some(&step.agent_id), step.model.as_deref(), None)
+            .name
+    };
+    let effort = names.effort(
+        Some(&lead.agent_id),
+        lead.model.as_deref(),
+        lead.effort.as_ref().and_then(Option::as_deref),
+    );
+    let leads = match effort {
+        None => named(lead),
+        Some(effort) => format!("{} · {effort}", named(lead)),
+    };
+    let reviews = step(PlanStepKey::Review).map(|review| match review.skipped {
+        true => text.no_review.to_owned(),
+        false => text.reviews(&named(review)),
+    });
+    Some(text.team(&leads, reviews.as_deref()))
 }
 
 fn small(plan: &BoardTaskPlan) -> bool {

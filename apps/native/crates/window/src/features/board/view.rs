@@ -3,30 +3,30 @@
 //! ([`cards`](super::cards)). One drawing function and its helpers, no model: the screen that owns the board calls
 //! [`board`] from its `render`, and hears what the person asks of it as a [`BoardIntent`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use althar_contract::{BoardCall, BoardTask};
+use althar_contract::{BoardCall, BoardTask, BoardTaskPlan, CanvasSummary};
 use althar_kit::css::El;
 use althar_kit::foundations::vocabulary::{
     BoardLane, Outcome, TaskKind, TaskStatus as KitStatus, TrackStep, Wait,
 };
 use althar_kit::foundations::{Brand as KitBrand, CodeHost, IconName};
 use althar_kit::primitives::{
-    AgentsWhy, Button, ButtonSize, ButtonVariant, LinkButton, MenuItem, MergeButton,
-    MergeFeelStage, NextStep, NextSteps, Problem, ProblemSize, TrackItem as KitTrackItem,
-    held_back_words,
+    AgentsWhy, Align, Button, ButtonSize, ButtonVariant, IconButton, IconButtonSize, LinkButton,
+    Menu, MenuItem, MenuSeparator, MenuTone, MergeButton, MergeFeelStage, NextStep, NextSteps,
+    Problem, ProblemSize, Tooltip, TrackItem as KitTrackItem, held_back_words,
 };
 use althar_kit_board::{
-    Board, BoardCard, BoardCardProps, BoardChangeMark, BoardColumn, BoardFolds as KitFolds,
-    BoardRunsOn, BranchChip, BranchChipProps, CallCard as KitCallCard, CallCardProps,
-    CallCardWords, ChangeMarkTone, Fact as KitFact, FactLine, FactTone, FileChips, FindingsProps,
-    FoldedRow, FoldedRowProps, HandedFile, KeptRow, KeptRowProps, LaneChoice, LaneCount, LaneOrder,
-    LaneShelf, MoveAnswer, NextLine, NextLineProps, NextLineRow, NextLineSplit, NextRow,
-    NextRowProps, Place, PullChip, PullChipProps, SaidBy, ScratchChat, ScratchShelf,
-    ScratchShelfProps, SettleWays, SettleWaysProps, SettledAction, SettledRow, SettledRowProps,
-    Thumb as KitThumb, Thumbs, ThumbsProps, Way, board_divider, board_empty, board_list,
-    started_by,
+    ArtifactTile, Board, BoardCard, BoardCardProps, BoardChangeMark, BoardColumn,
+    BoardFolds as KitFolds, BoardRunsOn, BranchChip, BranchChipProps, CallCard as KitCallCard,
+    CallCardProps, CallCardWords, ChangeMarkTone, Choice as KitChoice, Fact as KitFact, FactLine,
+    FactTone, FileChips, FindingsProps, FoldedRow, FoldedRowProps, HandedFile, KeptRow,
+    KeptRowProps, LaneChoice, LaneCount, LaneOrder, LaneShelf, MoveAnswer, NextLine, NextLineProps,
+    NextLineRow, NextLineSplit, NextRow, NextRowProps, Place, PullChip, PullChipProps,
+    Question as KitQuestion, SaidBy, ScratchChat, ScratchShelf, ScratchShelfProps, SettleWays,
+    SettleWaysProps, SettledAction, SettledRow, SettledRowProps, Thumb as KitThumb, Thumbs,
+    ThumbsProps, Way, board_divider, board_empty, board_list, started_by,
 };
 use althar_words::words;
 use gpui_kit::{
@@ -35,6 +35,8 @@ use gpui_kit::{
 };
 
 use super::arrived::Arrived;
+use super::artifacts::{Question as ArtifactQuestion, canvas_of, tile_of};
+use super::cards::RunsOn;
 use super::cards::calls::{CallCard, call_card_of};
 use super::cards::running::step_word_of;
 use super::cards::{
@@ -44,9 +46,12 @@ use super::cards::{
 };
 use super::folds::BoardFolds;
 use super::lanes::{Lanes, RunningOrder, Task, Waiting, yours_of};
+use super::model::AnswersArtifact;
+use crate::features::team::{How, can_hold, team_change_of};
 use crate::shared::calls::takes_done;
 use crate::shared::models::agents::{
-    at_once_words, busy_words, in_line_words, reconnects_words, waits_words, worker_wait_words,
+    at_once_words, busy_words, held_why_words, in_line_words, reconnects_words, waits_words,
+    worker_wait_words,
 };
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::standing::Tone;
@@ -95,6 +100,26 @@ pub struct BoardShown<'a> {
     pub can_talk: bool,
     /// Opens this computer's load and agents, from Up next's line over what is held back (`onPlaces`).
     pub can_see_places: bool,
+    /// The agents the person turned off: a step stuck on one's sign-in offers none (`useAgentsOff`).
+    pub agents_off: &'a BTreeSet<String>,
+    /// The plans starting or held from their rows, by id, until the runtime has answered.
+    pub starting: &'a HashSet<String>,
+    /// A plan's team in a line, at the head of its row's menu.
+    pub team_line: &'a dyn Fn(&BoardTaskPlan) -> Option<String>,
+    /// The worker a task runs on, by the worker's id; none until the workspace's workers are read.
+    pub worker: &'a dyn Fn(&str) -> Option<RunsOn>,
+    /// This computer, or the workspace's, as what holds work back at its start (`useWorkspaceName`'s title).
+    pub place: &'a str,
+    /// The project's canvases, which its artifacts' tiles are drawn of; none until they are read.
+    pub canvases: &'a [CanvasSummary],
+    /// Why the last answer to an artifact's call couldn't go, by the call's id.
+    pub unanswered: &'a dyn Fn(&str) -> Option<String>,
+    /// Answers an artifact's question with a choice, from its tile.
+    pub answer: AnswersArtifact,
+    /// Every task of the board, an artifact's chat set aside or left in another lane among them.
+    pub tasks: &'a [BoardTask],
+    /// Why the last task the person abandoned from its row wasn't.
+    pub abandon_failed: Option<&'a str>,
 }
 
 /// What a press on the board asks of its screen.
@@ -119,11 +144,6 @@ pub enum BoardIntent {
     /// Settled's tab (`useState`'s `setShelf`).
     Shelf(Shelf),
     ShowOlder,
-    /// Puts a row of the line at a place (`line.move`).
-    MoveInLine {
-        task_id: String,
-        to: usize,
-    },
     OldestFirst,
     CancelTurn {
         thread_id: String,
@@ -132,8 +152,25 @@ pub enum BoardIntent {
     StartAnyway {
         task_id: String,
     },
+    /// Starts a plan from its row now (`team.start`).
+    StartPlan {
+        plan_id: String,
+    },
+    /// Holds a plan, or what of it waits, from its row (`team.hold`).
+    HoldPlan {
+        plan_id: String,
+    },
+    /// Opens a task's team (`team.change`).
+    ChangeTeam {
+        task_id: String,
+    },
+    /// Asks whether to abandon a task (`setAsking`).
     Abandon {
         task_id: String,
+    },
+    /// Opens an artifact in its room (`askToOpen`), by its canvas, or, before its first version, its chat's task.
+    OpenArtifact {
+        id: String,
     },
     /// Resumes a task folded into another, telling its lead `note` (`sendBack(work, note, true)`).
     Resume {
@@ -154,11 +191,19 @@ pub enum BoardIntent {
 /// What a press asks of the screen.
 pub type On = Rc<dyn Fn(BoardIntent, &mut Window, &mut App)>;
 
+/// Puts tasks of the line at their places, one after the other (`onMove`), and answers for the row the person moved: the
+/// line keeps the order it shows once all are taken, and goes back at the first that isn't. It is given the app alone, as
+/// the kit's line hears a move inside the window's own update.
+pub type OnMove = Rc<dyn Fn(Vec<(String, usize)>, &mut App) -> MoveAnswer>;
+
 /// What the drawing carries to each card, row and handler.
 #[derive(Clone)]
 struct Draw {
     on: On,
+    on_move: OnMove,
     current: Option<String>,
+    /// The worker each task runs on, by the task's id, where it isn't the workspace.
+    runs_on: Rc<HashMap<String, RunsOn>>,
 }
 
 impl Draw {
@@ -182,13 +227,6 @@ impl Draw {
 /// An element's id, stable by what it draws.
 fn id_of(kind: &str, key: &str) -> ElementId {
     ElementId::from(SharedString::from(format!("{kind}-{key}")))
-}
-
-/// Runs a handler in the window that is active: what the kit's move hands over has only the app.
-fn in_window(cx: &mut App, run: impl FnOnce(&mut Window, &mut App)) {
-    if let Some(handle) = cx.active_window() {
-        handle.update(cx, |_, window, cx| run(window, cx)).ok();
-    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -447,6 +485,10 @@ fn corner(draw: &Draw, base: &str, task_id: &str, one: &Corner) -> AnyElement {
 
 /// A task's card on the kit's `BoardCard`.
 fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> AnyElement {
+    card_kit(draw, key, task_id, thread_id, card).into_any_element()
+}
+
+fn card_kit(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> BoardCard {
     let base = format!("card-{key}");
     let props = BoardCardProps {
         status: card.status.map(status_of),
@@ -481,10 +523,12 @@ fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> 
                 tone: mark_tone(mark.tone),
             })
             .collect(),
-        runs_on: card.runs_on.as_ref().map(|runs_on| BoardRunsOn {
-            name: runs_on.name.clone().into(),
-            offline: runs_on.offline,
-        }),
+        runs_on: (card.runs_on.as_ref())
+            .or_else(|| draw.runs_on.get(task_id))
+            .map(|runs_on| BoardRunsOn {
+                name: runs_on.name.clone().into(),
+                offline: runs_on.offline,
+            }),
         merge: card.merge.map(|merge| match merge {
             MergeFeel::Ready => MergeFeelStage::Ready,
             MergeFeel::Merging => MergeFeelStage::Merging,
@@ -514,7 +558,7 @@ fn card(draw: &Draw, key: &str, task_id: &str, thread_id: &str, card: &Card) -> 
     if let Some(one) = &card.corner {
         kit = kit.corner(corner(draw, &base, task_id, one));
     }
-    kit.into_any_element()
+    kit
 }
 
 /// A call no task on the board waits on, on the kit's `CallCard`.
@@ -569,6 +613,10 @@ struct Rows {
     /// Agents by id, as the board names them.
     names: HashMap<String, String>,
     now: String,
+    /// The plans starting or held from their rows, by id.
+    starting: HashSet<String>,
+    /// Each task's team in a line, by the task's id.
+    lines: HashMap<String, String>,
 }
 
 /// How many whole seconds until a time, never less than none.
@@ -689,11 +737,92 @@ impl Rows {
         // Held back, it starts now as the person's own start, whatever is free: in its line's place, as Start is for a
         // plan.
         if held {
-            row = row.on_start(self.draw.tell(BoardIntent::StartAnyway {
-                task_id: work.task_id.clone(),
-            }));
+            row = self
+                .team(row, work)
+                .start_words(t.start_anyway)
+                .on_start(self.draw.tell(BoardIntent::StartAnyway {
+                    task_id: work.task_id.clone(),
+                }));
+        } else {
+            row = self.team(row, work);
         }
         row.into_any_element()
+    }
+
+    /// A plan that hasn't begun starts, is held, or changes who does it, from its row; one starting or holding offers
+    /// neither until it has.
+    fn team(&self, row: NextRow, work: &BoardTask) -> NextRow {
+        let (Some(plan), Some(how)) = (&work.plan, team_change_of(work)) else {
+            return row;
+        };
+        let free = !self.starting.contains(&plan.id);
+        let start = (how == How::Starts && free).then(|| BoardIntent::StartPlan {
+            plan_id: plan.id.clone(),
+        });
+        let hold = (can_hold(work) && free).then(|| BoardIntent::HoldPlan {
+            plan_id: plan.id.clone(),
+        });
+        let mut row = row;
+        if let Some(hold) = &hold {
+            row = row.on_hold(self.draw.tell(hold.clone()));
+        }
+        // A task that has begun changes its team from its own menu, not from its row; a Local task that waits for its
+        // checkout only holds.
+        if how == How::Begun {
+            return row;
+        }
+        if let Some(start) = &start {
+            row = row.on_start(self.draw.tell(start.clone()));
+        }
+        row.menu(self.team_menu(work, start, hold))
+    }
+
+    /// A row's menu, up next: who's on it, then Start where it starts now, Hold where it can be held, Change the team…,
+    /// and Abandon, asked first (`TeamMenu`).
+    fn team_menu(
+        &self,
+        work: &BoardTask,
+        start: Option<BoardIntent>,
+        hold: Option<BoardIntent>,
+    ) -> Menu {
+        let t = &words().app.task.team;
+        let id = id_of("team", &work.task_id);
+        let mut menu = Menu::new(
+            id.clone(),
+            IconButton::new((id, "more"), IconName::More, t.more).size(IconButtonSize::Small),
+            t.menu,
+        )
+        .align(Align::End)
+        .width(320.);
+        if let Some(line) = self.lines.get(&work.task_id) {
+            menu = menu.note(line.clone());
+        }
+        let item = |words: &'static str, icon: IconName, intent: BoardIntent| {
+            let tell = self.draw.tell(intent);
+            MenuItem::new(words)
+                .icon(icon)
+                .on_select(move |_, window, cx| tell(window, cx))
+        };
+        if let Some(start) = start {
+            menu = menu.child(item(t.start, IconName::Play, start));
+        }
+        if let Some(hold) = hold {
+            menu = menu.child(item(t.hold, IconName::Hold, hold));
+        }
+        let task_id = work.task_id.clone();
+        menu.child(item(
+            t.change,
+            IconName::Agents,
+            BoardIntent::ChangeTeam {
+                task_id: task_id.clone(),
+            },
+        ))
+        .child(MenuSeparator::new())
+        .child(
+            item(t.abandon, IconName::Close, BoardIntent::Abandon { task_id })
+                .tone(MenuTone::Danger)
+                .quiet(true),
+        )
     }
 }
 
@@ -784,6 +913,15 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         held: ids(&held_rows),
         names,
         now: shown.now.to_owned(),
+        starting: shown.starting.clone(),
+        lines: lanes
+            .next
+            .iter()
+            .filter_map(|work| {
+                let line = (shown.team_line)(work.plan.as_ref()?)?;
+                Some((work.task_id.clone(), line))
+            })
+            .collect(),
     });
     let nothing = lanes.next.is_empty() && lanes.stopped.is_empty();
     let mut column = BoardColumn::new("lane-next", BoardLane::Next, lanes.up_next as u32)
@@ -807,6 +945,9 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     let mut children: Vec<AnyElement> = Vec::new();
     if let Some(failed) = shown.line_failed {
         children.push(problem("line", failed));
+    }
+    if let Some(failed) = shown.abandon_failed {
+        children.push(problem("abandon", failed));
     }
     if lanes.reordered && waiting_rows.len() > 1 {
         let tell = draw.tell(BoardIntent::OldestFirst);
@@ -836,8 +977,17 @@ fn up_next(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
         } else {
             div().child(at_once).into_any_element()
         };
-        // The words of why, over a hover, have no counterpart in GPUI (`heldWhyWords`).
-        children.push(divider(held_back_words(why), Some(end), true));
+        // Why, at length, as the person points at it (`title`).
+        let said = held_back_words(why);
+        let label = match held_why_words(held_by, Some(shown.place)) {
+            None => El::new().text(said),
+            Some(whole) => El::new().element(Tooltip::new(
+                "board-held-why",
+                div().child(said).into_any_element(),
+                whole,
+            )),
+        };
+        children.push(board_divider(label, Some(end), true).into_any_element());
     }
     if waiting_rows.len() + plan_rows.len() > 0 {
         children.push(next_line(
@@ -966,25 +1116,11 @@ fn next_line(
         divider(text().waits_anyway, None, false)
     });
     // A row put below plans starts them, each at its place, so the order shown is the one places are given in.
-    let on = draw.on.clone();
+    let on_move = draw.on_move.clone();
     let (waiting_for_move, plans_for_move) = (waiting_ids.clone(), plan_list);
     line = line.on_move(move |id, to, cx| {
-        for (moved, at) in
-            super::lanes::moves_in_line(&waiting_for_move, &plans_for_move, id, to as f64)
-        {
-            let on = on.clone();
-            in_window(cx, move |window, cx| {
-                on(
-                    BoardIntent::MoveInLine {
-                        task_id: moved,
-                        to: at,
-                    },
-                    window,
-                    cx,
-                )
-            });
-        }
-        Some(MoveAnswer::new())
+        let moves = super::lanes::moves_in_line(&waiting_for_move, &plans_for_move, id, to as f64);
+        Some(on_move(moves, cx))
     });
     // A plan moves only where it starts: among what waits, or at the head of the plans.
     line = line.place(move |id, to, others| {
@@ -1173,8 +1309,10 @@ fn running_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             }),
         })
         .children(running_in(&lanes.running, shown.order).iter().map(|work| {
-            // An artifact's own chat at work is the artifact, still (ADR-104):
-            // kit: canvases/ArtifactOnBoard once ported, drawn as any task's card meanwhile.
+            // An artifact's own chat at work: the artifact, still (ADR-104).
+            if work.artifact.is_some() {
+                return artifact(shown, draw, work, None);
+            }
             card(
                 draw,
                 &work.task_id,
@@ -1183,6 +1321,118 @@ fn running_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
                 &running_card_of(work, shown.now, shown.agent_name, Some(shown.acting)),
             )
         }))
+}
+
+/// The artifact's chat a call is from, where it is one's.
+fn chat_of<'a>(shown: &BoardShown<'a>, call: &BoardCall) -> Option<&'a BoardTask> {
+    let id = call.task_id.as_deref()?;
+    (shown.tasks.iter()).find(|task| task.task_id == id && task.artifact.is_some())
+}
+
+/// Opens an artifact in its room.
+fn opens_artifact(
+    shown: &BoardShown<'_>,
+    draw: &Draw,
+    task_id: &str,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let chat = shown.tasks.iter().find(|task| task.task_id == task_id);
+    let canvas = canvas_of(shown.canvases, task_id, chat);
+    draw.tell(BoardIntent::OpenArtifact {
+        id: canvas.map_or_else(|| task_id.to_owned(), |canvas| canvas.id.clone()),
+    })
+}
+
+/// An artifact's chat asking to be allowed something: the same compact card as a task's, its title, what it asks in a
+/// line, and a press to open the artifact in its room, where it is decided (`ArtifactAsk`).
+fn artifact_ask(
+    shown: &BoardShown<'_>,
+    draw: &Draw,
+    task_id: &str,
+    call: &BoardCall,
+) -> AnyElement {
+    let one = permission_card_of(call, true, shown.now);
+    card_kit(
+        draw,
+        &format!("ask-{}", call.id),
+        task_id,
+        &call.thread_id,
+        &one,
+    )
+    .on_open(opens_artifact(shown, draw, task_id))
+    .into_any_element()
+}
+
+/// An artifact's own chat on the board: its tile, or, before anything is drawn, the board's own card for it
+/// (`ArtifactOnBoard`).
+fn artifact(
+    shown: &BoardShown<'_>,
+    draw: &Draw,
+    work: &BoardTask,
+    call: Option<&BoardCall>,
+) -> AnyElement {
+    let open = opens_artifact(shown, draw, &work.task_id);
+    let canvas = canvas_of(shown.canvases, &work.task_id, Some(work));
+    let failed = call.and_then(|call| (shown.unanswered)(&call.id));
+    let Some(tile) = tile_of(work, canvas, call, failed.as_deref()) else {
+        // Nothing drawn yet: nothing on it moves.
+        let props = BoardCardProps {
+            status: Some(KitStatus::Running),
+            word: words().app.projects.artifact_on_board.drawing.into(),
+            artifact: true,
+            title: work.title.clone().into(),
+            ..BoardCardProps::default()
+        };
+        return BoardCard::new(id_of("artifact", &work.task_id), props)
+            .on_open(open)
+            .into_any_element();
+    };
+    let mut kit = ArtifactTile::new(
+        id_of("artifact", &work.task_id),
+        tile.title,
+        tile.asks,
+        tile.word,
+    )
+    .on_open(open);
+    match (tile.question, call) {
+        (Some(ArtifactQuestion::Words(words)), _) => {
+            kit = kit.question(KitQuestion::Words(words.into()))
+        }
+        (Some(ArtifactQuestion::Choices(choices)), Some(call)) => {
+            let (answer, task_id) = (shown.answer.clone(), work.task_id.clone());
+            let (call_id, field) = (call.id.clone(), choices.field);
+            kit = kit.question(KitQuestion::Choices {
+                text: choices.text.into(),
+                options: (choices.options.into_iter())
+                    .map(|(value, label)| KitChoice {
+                        value: value.into(),
+                        label: label.into(),
+                    })
+                    .collect(),
+                on_answer: Rc::new(move |value| answer(&task_id, &call_id, &field, value)),
+            });
+        }
+        _ => {}
+    }
+    kit.into_any_element()
+}
+
+/// Every task the lanes draw a card of.
+fn tasks_of(lanes: &Lanes) -> impl Iterator<Item = &Task> {
+    (lanes.running.iter())
+        .chain(lanes.waiting.iter().map(|waiting| &waiting.task))
+        .chain(&lanes.issues)
+        .chain(&lanes.abandoned)
+        .chain(&lanes.ready)
+        .chain(&lanes.stopped)
+}
+
+/// Whether a call's card offers to sign its agent in: not one the person turned off.
+fn signs_in(shown: &BoardShown<'_>, call: &BoardCall) -> bool {
+    let agent = call
+        .stuck
+        .as_ref()
+        .and_then(|stuck| stuck.agent_id.as_ref());
+    shown.can_sign_in && !agent.is_some_and(|agent| shown.agents_off.contains(agent))
 }
 
 /// Whether a call asks for an answer of yes or no: a permission, or a checkout; not a question or a stuck step.
@@ -1212,12 +1462,31 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
     let mut children: Vec<AnyElement> = Vec::new();
     for (_, ask) in asks {
         children.push(match ask {
+            // An artifact's own chat asking: the artifact, its question answered on it (ADR-104).
+            Ask::Task(waiting) if waiting.task.artifact.is_some() => {
+                if is_ask(&waiting.call) {
+                    artifact_ask(shown, draw, &waiting.task.task_id, &waiting.call)
+                } else {
+                    artifact(shown, draw, &waiting.task, Some(&waiting.call))
+                }
+            }
+            Ask::Call(call) if is_ask(call) && chat_of(shown, call).is_some() => artifact_ask(
+                shown,
+                draw,
+                call.task_id.as_deref().unwrap_or_default(),
+                call,
+            ),
             Ask::Task(waiting) => card(
                 draw,
                 &waiting.task.task_id,
                 &waiting.task.task_id,
                 &waiting.task.thread_id,
-                &waiting_card_of(waiting, shown.agent_name, shown.can_sign_in, shown.now),
+                &waiting_card_of(
+                    waiting,
+                    shown.agent_name,
+                    signs_in(shown, &waiting.call),
+                    shown.now,
+                ),
             ),
             Ask::Call(call) if is_ask(call) => card(
                 draw,
@@ -1229,7 +1498,7 @@ fn yours_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
             Ask::Call(call) => call_card(
                 draw,
                 call,
-                &call_card_of(call, shown.agent_name, shown.can_sign_in, shown.now),
+                &call_card_of(call, shown.agent_name, signs_in(shown, call), shown.now),
             ),
         });
     }
@@ -1471,13 +1740,21 @@ fn settled_lane(shown: &BoardShown<'_>, draw: &Draw) -> BoardColumn {
 
 /// The board: its four lanes, each collapsed to a rail where the person collapsed it or there is no room for it.
 ///
-/// Gaps, each of a part the renderer has that isn't ported: a plan's Start, Hold and team menu (`features/team`), the
-/// abandon question (`AbandonTask`), an artifact's own card (`canvases/ArtifactOnBoard`), the worker a card runs on
-/// (`shared/computers`), a title an agent renamed (`useTaskTitle`), and a settled row's move-in (`data-move-seen`).
-pub fn board(shown: &BoardShown<'_>, on: On) -> AnyElement {
+/// Gaps, each of a part the renderer has that isn't ported: an artifact's picture (`ArtifactPicture`), a title an agent
+/// renamed (`useTaskTitle`), and a settled row's move-in (`data-move-seen`).
+pub fn board(shown: &BoardShown<'_>, on: On, on_move: OnMove) -> AnyElement {
     let draw = Draw {
         on,
+        on_move,
         current: shown.current.map(str::to_owned),
+        runs_on: Rc::new(
+            tasks_of(shown.lanes)
+                .filter_map(|work| {
+                    let worker = (shown.worker)(work.worker_id.as_deref()?)?;
+                    Some((work.task_id.clone(), worker))
+                })
+                .collect(),
+        ),
     };
     let lanes = shown.lanes;
     // What Settled draws has moved into it: once drawn, it arrives there no more, whatever the board does next. What is
