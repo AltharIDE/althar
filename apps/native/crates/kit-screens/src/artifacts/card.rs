@@ -74,7 +74,7 @@ pub(super) fn card(
         let _ = waits;
     }
 
-    let picture = row.picture.as_ref().and_then(|src| addressed(src));
+    let picture = (row.picture.as_ref()).and_then(|src| Some((src.clone(), addressed(src)?)));
     let mut top = el(
         &STYLES,
         if row.drawing && !row.stalled {
@@ -86,9 +86,10 @@ pub(super) fn card(
     .tag("span")
     .attr("aria-hidden", "true");
     top = match picture {
-        Some(picture) => top.child(
+        Some((src, picture)) => top.child(
             El::new()
                 .tag("img")
+                .attr("src", src)
                 .element(picture.size_full().object_fit(ObjectFit::Cover)),
         ),
         None => top.child(

@@ -660,8 +660,17 @@ wrap_permission_handler! {
                     say(&FromHelper::Asked { page: self.shared.page, what: asked.as_str().into() });
                 }
             }
+            // A canvas and its frames may be drawn from a page this computer serves: Chromium asks before it reaches the
+            // computer itself or its network, where Electron doesn't. Althar's own listeners are kept from it all the
+            // same: a request is refused by the handler of them (schemes.rs), and a WebSocket, which that never sees, by
+            // the listener, which takes none without its own Origin and a paired device's proof (networkApi.ts).
+            let near = bit(PermissionRequestTypes::LOCAL_NETWORK.get_raw())
+                | bit(PermissionRequestTypes::LOOPBACK_NETWORK.get_raw());
+            let near = self.shared.purpose == Purpose::Canvas
+                && requested_permissions != 0
+                && requested_permissions & !near == 0;
             if let Some(callback) = callback {
-                callback.cont(PermissionRequestResult::DENY);
+                callback.cont(if near { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY });
             }
             1
         }

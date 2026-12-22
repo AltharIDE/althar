@@ -755,6 +755,59 @@ fn a_canvas_is_served_through_the_window_kept_from_althar_s_listeners_and_printe
     web.stop();
 }
 
+/// A board, or a frame of a canvas, may be a page of the web, one this computer serves among them, as a design's own
+/// preview is; and nothing else but the canvas's own version.
+#[test]
+fn a_frame_of_a_canvas_goes_to_the_web_and_nowhere_else() {
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("canvas-frame", cache.path()) else {
+        eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
+        return;
+    };
+    let elsewhere = serve("<body>Elsewhere<script>parent.postMessage('loaded', '*')</script>");
+    let html = format!(
+        "<title>Loading</title><body><script>\
+         addEventListener('message',e=>document.title=e.data);\
+         const at=src=>{{const f=document.createElement('iframe');f.src=src;document.body.append(f)}};\
+         at('althar-canvas://c2/v1/');at('{elsewhere}')</script>"
+    );
+    let (tell, events) = mpsc::channel();
+    let answering = web.clone();
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hearing = asked.clone();
+    let opening = Opening {
+        url: "althar-canvas://c1/v1/".into(),
+        width: 600,
+        height: 400,
+        scale: 1.0,
+        purpose: Purpose::Canvas,
+        profile: None,
+        listening: vec![],
+        allowed: vec!["althar-canvas://c1/v1/".into()],
+    };
+    let page = web
+        .open(opening, move |event| {
+            if let PageEvent::Said(FromHelper::Request { request, url, .. }) = &event {
+                hearing.lock().unwrap().push(url.clone());
+                answering.send(ToHelper::Respond {
+                    request: *request,
+                    status: 200,
+                    headers: vec![("content-type".into(), "text/html; charset=utf-8".into())],
+                    body: base64::engine::general_purpose::STANDARD.encode(&html),
+                });
+            }
+            let _ = tell.send(event);
+        })
+        .unwrap();
+    wait_for(
+        &events,
+        "the frame of the web",
+        |event| matches!(event, PageEvent::Said(FromHelper::Title { title, .. }) if title == "loaded"),
+    );
+    assert_eq!(*asked.lock().unwrap(), ["althar-canvas://c1/v1/"]);
+    web.close(page);
+}
+
 #[test]
 fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
     let Some(cef) = cef() else {

@@ -98,10 +98,15 @@ impl HttpClient for Served {
         &self,
         request: Request<AsyncBody>,
     ) -> futures_lite::future::Boxed<anyhow::Result<Response<AsyncBody>>> {
-        let asked = Asked::of(&request.uri().to_string());
+        let address = request.uri().to_string();
+        let asked = Asked::of(&address);
         let (sent, store, wanted) = (self.sent.clone(), self.store.clone(), self.wanted.clone());
         let of = self.of.clone();
         async move {
+            // One the app keeps of an artifact as it drew it: this computer's, which alone are drawn here.
+            if let (None, Some(still)) = (&of, crate::stills::at(&address)) {
+                return answered(still);
+            }
             let Some(asked) = asked else {
                 return answered(None);
             };
