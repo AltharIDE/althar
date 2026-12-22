@@ -5030,7 +5030,7 @@ mod tests {
                 .child(
                     El::new()
                         .id("words")
-                        .style("text-decoration", "underline dotted red")
+                        .style("text-decoration", "underline dotted #ff0000")
                         .text("words"),
                 )
                 .into_any_element()
@@ -5056,10 +5056,7 @@ mod tests {
                     && quad.border_widths.top.as_f32() > 0.
                     && quad.border_widths.bottom.as_f32() == 0.
             }),
-            "the underline is among {:?}",
-            (quads.iter())
-                .map(|quad| (quad.bounds, quad.border_style, quad.border_widths.top))
-                .collect::<Vec<_>>()
+            "the underline"
         );
     }
 
