@@ -16,9 +16,12 @@
 //! And an element turned by quarters about a point of its own box, as `transform: rotate(90deg)` turns a chevron
 //! ([`Rotated`]): its box and all it holds, laid out as if it weren't.
 
+use std::f32::consts::FRAC_PI_2;
+
 use gpui_kit::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Size, Style, Window, point, px, size,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Point, Size, Style, Window, point, px,
+    radians, size,
 };
 
 /// `child` turned a quarter clockwise; `inline` is how long its lines are, down the page, where its element's
@@ -39,19 +42,21 @@ impl Turned {
 
 /// `child` drawn turned `turns` quarters clockwise about `origin`, a point of its box in shares of its width and
 /// height, as `transform: rotate(90deg)` draws it about its `transform-origin`: laid out where it is, unturned, so
-/// nothing around it moves. Two quarters are `rotate(180deg)`, three `rotate(-90deg)`.
+/// nothing around it moves. Two quarters are `rotate(180deg)`, three `rotate(-90deg)`. Between quarters, as a chevron
+/// turns, its icons and letters are drawn at the angle itself, and its boxes at the nearest quarter: GPUI draws no
+/// box at another.
 ///
 /// It turns about a point of the box as it is painted, its edges at whole pixels of the screen, so a square turned
 /// about its middle covers the pixels it covered. Its hitboxes stay where it is laid out (vendor patch 0016),
 /// which is where a square turned about its middle is drawn: a chevron hears the pointer over itself.
 pub(super) struct Rotated {
     child: AnyElement,
-    turns: u8,
+    turns: f32,
     origin: Point<f32>,
 }
 
 impl Rotated {
-    pub(super) fn new(child: AnyElement, turns: u8, origin: Point<f32>) -> Rotated {
+    pub(super) fn new(child: AnyElement, turns: f32, origin: Point<f32>) -> Rotated {
         Rotated {
             child,
             turns,
@@ -128,9 +133,20 @@ impl Element for Rotated {
             px(top + (bottom - top) * self.origin.y),
         );
         let child = &mut self.child;
-        Rotated::turned(self.turns, pivot, window, &mut |window| {
-            child.paint(window, cx)
-        });
+        let quarters = self.turns.round_ties_even();
+        let rest = radians((self.turns - quarters) * FRAC_PI_2);
+        let mut draw = |window: &mut Window| {
+            Rotated::turned(
+                quarters.rem_euclid(4.) as u8,
+                pivot,
+                window,
+                &mut |window| child.paint(window, cx),
+            );
+        };
+        match rest.0 == 0. {
+            true => draw(window),
+            false => window.with_paint_rotation(rest, pivot, draw),
+        }
     }
 }
 

@@ -9,7 +9,7 @@
 //! frames sampled are drawn at the sample's time whatever the play does between them.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     time::{Duration, Instant},
@@ -106,6 +106,9 @@ struct Recorder {
     began: Instant,
     /// Each sample's time, in ms, and what it read.
     samples: Vec<(u64, HashMap<Key, Row>)>,
+    /// What a frame drew once everything had settled, each loop held where its round starts, as the web has them: what a
+    /// thing's moves are against.
+    rest: HashMap<Key, Row>,
     /// The order things were first drawn in.
     seen: Vec<Key>,
     /// The play's presses, releases and keys, and when.
@@ -397,6 +400,8 @@ struct Sampled<'a, 'b> {
     recorder: &'b mut Recorder,
     /// Whether nothing was done to the window since the clock last moved.
     ticked: bool,
+    /// Whether the play is over ([`Host::over`]).
+    over: bool,
 }
 
 impl Host for Sampled<'_, '_> {
@@ -413,13 +418,19 @@ impl Host for Sampled<'_, '_> {
         let due = matches!(op, Op::Frame) && self.ticked && frame_from(now, false) == now;
         self.ticked &= matches!(op, Op::Frame);
         let tree = &mut *self.tree;
-        let done = (self.recorder).showing((!due).then_some(true), || tree.apply(op))?;
+        // A step of the play is taken once its time's frame has been drawn; what follows the play, before it.
+        let after = (!due).then_some(!self.over);
+        let done = self.recorder.showing(after, || tree.apply(op))?;
         self.note(op);
         Ok(done)
     }
 
     fn published(&self) -> &Published {
         self.tree.published()
+    }
+
+    fn over(&mut self) {
+        self.over = true;
     }
 
     fn next_frame(&self) -> Duration {
@@ -473,6 +484,7 @@ pub fn capture(
         now: Duration::ZERO,
         began: cx.executor().now(),
         samples: Vec::new(),
+        rest: HashMap::new(),
         seen: Vec::new(),
         interactions: Vec::new(),
         asked: 0,
@@ -487,13 +499,14 @@ pub fn capture(
     let mut tree = Tree::new(cx, window);
     recorder.sample(&mut tree)?;
     let played = plays::has_play(story)?;
-    if played {
+    {
         // The tree stays the play's, with what it last published: a new one has published nothing, and a story
         // that settles during its play, with all the samples taken, would then have no nodes to write.
         let host = Sampled {
             tree: &mut tree,
             recorder: &mut recorder,
             ticked: false,
+            over: false,
         };
         plays::play_in(story, &drawing, story_root, host, viewport)?;
     }
@@ -526,6 +539,9 @@ pub fn capture(
             frames += 1;
         }
     };
+    althar_kit::foundations::loops::hold(true);
+    tree.apply(&Op::Frame)?;
+    recorder.rest = read(tree.published()).into_iter().collect();
     // The ids of the nodes in this window: the tree where the story settled, read as the case's was, node for node.
     let last = tree.published();
     let here = match &last.tree {
@@ -625,9 +641,9 @@ fn file(
             }
         };
         items.push(item);
-        // Where it rests: as last drawn, or, gone by the end, its box as laid out, which the web reads a gone
-        // element's own transform against.
-        let mut rest = **drawn.last()?;
+        // Where it rests: once everything has settled, each loop held at its start; or, gone by the end, as last drawn,
+        // its box as laid out, which the web reads a gone element's own transform against.
+        let mut rest = (recorder.rest.get(key).copied()).unwrap_or(**drawn.last()?);
         if !stays {
             rest.bounds = rest.laid;
         }
@@ -643,6 +659,19 @@ fn file(
         },
         Key::Part(_) | Key::Kept(_) => json!({ "part": renamed[key] }),
     };
+    // What turns, as its own style has it: the web gives the angle of those alone, and their scale by their own transform.
+    let turns: HashSet<&Key> = moving
+        .iter()
+        .map(|(key, _)| *key)
+        .filter(|key| {
+            let mut all = recorder
+                .samples
+                .iter()
+                .filter_map(|(_, read)| Some(read.get(*key)?.moves?.turns));
+            all.next()
+                .is_some_and(|first| all.any(|turned| (turned - first).abs() > 0.0001))
+        })
+        .collect();
     let samples: Vec<Value> = recorder
         .samples
         .iter()
@@ -661,6 +690,7 @@ fn file(
                         1.
                     };
                     let looped = row.looped.unwrap_or_default();
+                    let turned_by = row.moves.map_or(0., |moves| moves.turns);
                     // A loop's own scale and opacity are its keyframes', as the web reads a transform's own.
                     // A pseudo-element's are its own transform's alone, as the web reads them: what scales or moves
                     // the part it is in (a panel's entrance) isn't its move.
@@ -670,29 +700,26 @@ fn file(
                             .unwrap_or(if looped.pseudo { 1. } else { scale }),
                         row.opacity * looped.opacity.unwrap_or(1.),
                     );
-                    // A pseudo-element has no box on the web, which reads only its own transform: how far its
-                    // keyframes have moved it since its round began. Here, where it is in what holds it, against
-                    // where it first was there, whatever moves and scales what holds it meanwhile.
-                    let (dx, dy) = match looped.pseudo {
-                        // Where a transition moves it: from where it rests.
-                        true if looped.settles
-                            && let (Some(now), Some(then)) = (row.moves, rest.moves) =>
-                        {
-                            let size = row.laid.size;
-                            let by = |at: usize, of: Pixels| {
-                                now.shift[at] - then.shift[at]
-                                    + (now.shift[at + 2] - then.shift[at + 2]) * f32::from(of)
-                            };
-                            (by(0, size.width), by(1, size.height))
+                    // What an own transform moves by, across and down.
+                    let by = |moves: Moves, size: Size<Pixels>| {
+                        let along = |at: usize, side: Pixels| {
+                            moves.shift[at] + moves.shift[at + 2] * f32::from(side)
+                        };
+                        (along(0, size.width), along(1, size.height))
+                    };
+                    let (dx, dy) = match (looped.pseudo, row.moves, rest.moves) {
+                        // A pseudo-element has no box on the web, which reads only its own transform.
+                        (true, Some(now), Some(then)) => {
+                            let (to, from) = (by(now, row.laid.size), by(then, rest.laid.size));
+                            (to.0 - from.0, to.1 - from.1)
                         }
-                        true => {
+                        // One a component draws: where it is in what holds it, against where it rests there, whatever
+                        // moves and scales what holds it meanwhile.
+                        (true, ..) => {
                             let within = |row: &Row, read: &HashMap<Key, Row>| {
                                 let at = centre(row.bounds);
-                                match recorder
-                                    .parents
-                                    .get(key)
-                                    .and_then(|parent| read.get(parent))
-                                {
+                                let parent = recorder.parents.get(key);
+                                match parent.and_then(|parent| read.get(parent)) {
                                     Some(parent) if f32::from(parent.laid.size.width) > 0. => {
                                         let scale =
                                             parent.bounds.size.width / parent.laid.size.width;
@@ -704,23 +731,24 @@ fn file(
                                     _ => at,
                                 }
                             };
-                            let now = within(row, read);
-                            let first = recorder
-                                .samples
-                                .iter()
-                                .find_map(|(_, read)| read.get(key).map(|row| within(row, read)))
-                                .unwrap_or(now);
-                            (now.0 - first.0, now.1 - first.1)
+                            let (now, then) = (within(row, read), within(rest, &recorder.rest));
+                            (now.0 - then.0, now.1 - then.1)
                         }
-                        // A loop's own move is its keyframes' too, from where its round starts: where the web has it
-                        // settle, paused at its start.
-                        false => match looped.shift {
+                        // A loop's own move is its keyframes' too, from where its round starts.
+                        _ => match looped.shift {
                             Some((across, down)) => (
                                 across * f32::from(row.bounds.size.width),
                                 down * f32::from(row.bounds.size.height),
                             ),
                             None => (here.0 - there.0, here.1 - there.1),
                         },
+                    };
+                    // What turns, and a pseudo-element, are scaled as their own transforms say.
+                    let scale = match (row.moves, rest.moves) {
+                        (Some(now), Some(then)) if turns.contains(key) || looped.pseudo => {
+                            now.scale / then.scale.max(f32::EPSILON)
+                        }
+                        _ => scale,
                     };
                     entry["opacity"] = json!(round(opacity, 1000.));
                     entry["dx"] = json!(round(dx, 100.));
@@ -732,13 +760,21 @@ fn file(
                             entry["color"] = json!(hex(Some(color)));
                         }
                     }
-                    if let Some(degrees) = looped.rotate {
+                    // As the web reads a turn from its matrix: within half a turn either way.
+                    let degrees = looped
+                        .rotate
+                        .or_else(|| turns.contains(key).then_some(turned_by * 90.));
+                    if let Some(degrees) = degrees {
+                        let degrees = match looped.rotate {
+                            Some(degrees) => degrees,
+                            None => 180. - (180. - degrees).rem_euclid(360.),
+                        };
                         entry["rotate"] = json!(round(degrees, 100.));
                     }
                     // A pseudo-element has no box the web can read; a part turned is boxed as a browser boxes it,
                     // round its turned corners, and one scaled, scaled.
                     if !looped.pseudo {
-                        let drawn = turned(row.bounds, looped.rotate.unwrap_or(0.));
+                        let drawn = turned(row.bounds, degrees.unwrap_or(turned_by * 90.));
                         let drawn = match looped.scale {
                             Some(scale) => Bounds::centered_at(
                                 drawn.center(),
@@ -879,7 +915,7 @@ fn moves_itself(recorder: &Recorder, key: &Key) -> bool {
     // named for what its own CSS moves, which the web lists however it moves (a fold that opens at once).
     let laid_anew = match key {
         Key::Node(_) => !between || once,
-        Key::Kept(_) => once,
+        Key::Kept(_) => once && pairs.iter().all(|(row, _)| row.styled),
         Key::Part(_) => false,
     };
     if laid_anew {
@@ -1175,6 +1211,7 @@ mod tests {
                 .enumerate()
                 .map(|(at, height)| (at as u64 * 16, HashMap::from([(key.clone(), row(*height))])))
                 .collect(),
+            rest: Default::default(),
             seen: vec![key.clone()],
             interactions: Vec::new(),
             asked: 0,
@@ -1221,6 +1258,7 @@ mod tests {
                 sample(16, 112.25, 20.),
                 sample(33, 112.25, 40.),
             ],
+            rest: Default::default(),
             seen: vec![fold.clone(), under.clone(), slid.clone()],
             interactions: Vec::new(),
             asked: 0,

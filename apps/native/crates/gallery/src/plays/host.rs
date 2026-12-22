@@ -120,6 +120,8 @@ pub trait Host {
     fn next_frame(&self) -> Duration {
         FRAME
     }
+    /// The play is over: what is done from now on is what Storybook does after it, as its animations end.
+    fn over(&mut self) {}
 }
 
 /// A frame of a 60 Hz display, as the capture steps its own.
@@ -183,7 +185,7 @@ fn apply(op: &Op, window: &mut Window, cx: &mut App, keep: Option<&mut Published
                     dom: observe::dom(window),
                     slots: observe::slots(window),
                     focused: window.focused(cx),
-                    keyboard: window.last_input_was_keyboard(),
+                    keyboard: althar_kit::control::focus_shows(window),
                 };
             }
             window.keep_painted_text(false);

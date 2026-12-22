@@ -42,15 +42,14 @@ pub struct Animation {
     pub paused: bool,
 }
 
-/// A `transform`, as far as the kit's motion draws one: moved, scaled the same both ways and turned by quarters
-/// about its origin.
+/// A `transform`, as far as the kit's motion draws one: moved, scaled the same both ways and turned about its origin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transform {
     pub x: Len,
     pub y: Len,
     pub scale: f32,
-    /// `rotate()`, in quarter turns clockwise: -1 for `-90deg`.
-    pub turns: i8,
+    /// `rotate()`, in quarter turns clockwise: -1 for `-90deg`, 4 all the way round.
+    pub turns: f32,
 }
 
 impl Transform {
@@ -58,20 +57,18 @@ impl Transform {
         x: Len::Px(0.),
         y: Len::Px(0.),
         scale: 1.,
-        turns: 0,
+        turns: 0.,
     };
 }
 
-/// An angle that is a whole number of quarter turns short of a full one (`90deg`, `-90deg`, `180deg`, `270deg`,
-/// `0.5turn`), as quarters clockwise: what a turn at paint time draws. Any other angle isn't read.
-fn quarters(term: &Term) -> Option<i8> {
-    let quarters = match term {
-        Term::Number(zero) if *zero == 0. => 0.,
-        Term::Dimension(degrees, unit) if unit == "deg" => degrees / 90.,
-        Term::Dimension(turns, unit) if unit == "turn" => turns * 4.,
-        _ => return None,
-    };
-    (quarters.fract() == 0. && quarters.abs() < 4.).then_some(quarters as i8)
+/// An angle (`90deg`, `-20deg`, `0.5turn`), in quarter turns clockwise.
+fn quarters(term: &Term) -> Option<f32> {
+    match term {
+        Term::Number(zero) if *zero == 0. => Some(0.),
+        Term::Dimension(degrees, unit) if unit == "deg" => Some(degrees / 90.),
+        Term::Dimension(turns, unit) if unit == "turn" => Some(turns * 4.),
+        _ => None,
+    }
 }
 
 /// `vertical-align`: a keyword, or how far above the baseline (a share is of the line's height).
@@ -120,6 +117,8 @@ pub struct Extra {
     /// `transition-duration` and `animation-duration` set on their own, over every transition's and animation's:
     /// base.css's reduced-motion rule.
     pub transition_duration: Option<Duration>,
+    /// `transition-delay` set on its own, over every transition's.
+    pub transition_delay: Option<Duration>,
     pub animation_duration: Option<Duration>,
     pub animation_delay: Option<Duration>,
     pub animation_count: Option<f32>,
@@ -127,7 +126,7 @@ pub struct Extra {
     pub animation_paused: Option<bool>,
     pub transform: Option<Transform>,
     /// `rotate`, the property, in quarter turns clockwise.
-    pub rotate: Option<i8>,
+    pub rotate: Option<f32>,
     /// `clip-path: inset()`: how far in from its top, right, bottom and left what it paints is cut, a share being
     /// of its box; `Some(None)` for `none`.
     pub clip: Option<Option<[Len; 4]>>,
@@ -206,13 +205,11 @@ const STEP_START: Easing = Easing::Linear(&[
 ]);
 
 fn time(term: &Term) -> Option<Duration> {
+    // To the microsecond: a time a float can't hold (120 ms) is itself, not a nanosecond short of it.
+    let millis = |number: f32| Duration::from_micros((number.max(0.) * 1000.).round() as u64);
     match term {
-        Term::Dimension(number, unit) if unit == "ms" => {
-            Some(Duration::from_secs_f32(number.max(0.) / 1000.))
-        }
-        Term::Dimension(number, unit) if unit == "s" => {
-            Some(Duration::from_secs_f32(number.max(0.)))
-        }
+        Term::Dimension(number, unit) if unit == "ms" => Some(millis(*number)),
+        Term::Dimension(number, unit) if unit == "s" => Some(millis(number * 1000.)),
         Term::Number(zero) if *zero == 0. => Some(Duration::ZERO),
         Term::Token(Token::Duration(duration)) => Some(*duration),
         _ => None,
@@ -376,7 +373,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.scale *= number(&args[0])?
             }
             // A move written after a turn is along the turned axes, which isn't read.
-            ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0 => {
+            ("translate" | "translatex" | "translatey" | "translate3d", _) if found.turns != 0. => {
                 return None;
             }
             ("translate" | "translatex", 1) => found.x = add(found.x, len(0)?)?,
@@ -386,7 +383,7 @@ fn transform(terms: &[Term], reading: &Reading) -> Option<Transform> {
                 found.y = add(found.y, len(1)?)?;
             }
             ("translatez", 1) => {}
-            ("rotate" | "rotatez", 1) => found.turns = (found.turns + quarters(&args[0])?) % 4,
+            ("rotate" | "rotatez", 1) => found.turns += quarters(&args[0])?,
             _ => return None,
         }
     }
@@ -602,10 +599,12 @@ impl Css {
                 let read = set(&mut extra.transitions, transitions(terms, reading));
                 if read {
                     extra.transition_duration = None;
+                    extra.transition_delay = None;
                 }
                 read
             }
             "transition-duration" => set(&mut extra.transition_duration, one_time),
+            "transition-delay" => set(&mut extra.transition_delay, one_time),
             "animation" => {
                 let read = set(&mut extra.animations, animations(terms, reading));
                 if read {
@@ -637,7 +636,7 @@ impl Css {
             "rotate" => set(
                 &mut extra.rotate,
                 match ident {
-                    Some("none") => Some(0),
+                    Some("none") => Some(0.),
                     _ => one.and_then(quarters),
                 },
             ),

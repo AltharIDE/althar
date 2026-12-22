@@ -155,8 +155,9 @@ pub fn play_in<H: Host>(
     let driver = Driver::new(host, drawing, root, viewport);
     Ok(match script_of(story)? {
         Some(script) => Some(driver.play(&script)?.0),
+        // With none, Storybook lets it complete all the same, and puts focus down.
         None => {
-            driver.rest()?;
+            driver.finish()?;
             None
         }
     })

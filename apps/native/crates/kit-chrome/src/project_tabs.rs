@@ -501,7 +501,7 @@ fn close_button(
     // The focus its tooltip gives it, by the same name: `.close:focus-visible` shows the × the keyboard reached,
     // and `.tab:has(.close:focus-visible)` turns the tab's dot into it.
     let focus = althar_kit::control::focus_handle(&(tip.clone(), "button").into(), window, cx);
-    let reached = focus.is_focused(window) && window.last_input_was_keyboard();
+    let reached = focus.is_focused(window) && althar_kit::control::focus_shows(window);
     if let Some(pointed) = turns {
         button = button.glyph(Cross::new(
             (id.clone(), "glyph"),
