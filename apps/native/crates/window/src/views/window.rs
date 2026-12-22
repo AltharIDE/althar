@@ -787,7 +787,8 @@ impl WindowView {
         }
         let elsewhere = self.name_of(workspace);
         let (host, preferences) = (self.host.clone(), self.preferences.clone());
-        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, elsewhere, cx));
+        let saved = self.saved.clone();
+        let state = cx.new(|cx| SettingsState::new(live, host, &preferences, saved, elsewhere, cx));
         self.settings.insert(workspace.to_owned(), state.clone());
         state
     }

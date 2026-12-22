@@ -21,6 +21,8 @@ use super::agent_tools::Tool;
 use super::agents_view::Agents;
 use super::choices::Choices;
 use super::code_hosts_view::{OnWalk, code_hosts, walking};
+use super::presets::PresetsModel;
+use super::presets_view::PresetsShown;
 use super::quick_view::quick_cards;
 use super::sections::{groups_for, section_title};
 use super::sections_view as draws;
@@ -38,8 +40,10 @@ use crate::model::{Scope, State};
 use crate::navigation::tabs::{FIRST_SECTION, settings_section_of};
 use crate::shared::code::open_in::{EditorChoice, EditorList};
 use crate::shared::instructions::view::InstructionsSection;
+use crate::shared::models::agents::can_pick;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::words::workspace_name;
+use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
 
@@ -56,6 +60,8 @@ pub struct SettingsState {
     models: Models,
     _models: Watching,
     editors: Rc<EditorList>,
+    presets: Rc<PresetsModel>,
+    saved: Saved,
     instructions: Entity<InstructionsSection>,
     /// The workspace, by name, where the window is on another computer's.
     elsewhere: Option<String>,
@@ -91,6 +97,7 @@ impl SettingsState {
         live: &Entity<Live>,
         host: Hosted,
         store: &Rc<PreferenceStore>,
+        saved: Saved,
         elsewhere: Option<String>,
         cx: &mut Context<SettingsState>,
     ) -> SettingsState {
@@ -106,6 +113,8 @@ impl SettingsState {
             models,
             accounts: AccountSignIn::new(start.clone(), host.clone(), &scope),
             choices: Rc::new(Choices::new(workspace.clone(), &scope)),
+            presets: PresetsModel::new(workspace.clone(), &scope),
+            saved,
             connections: ConnectionsModel::new(workspace.clone(), &scope, true),
             start,
             editors: Rc::new(EditorList::new(
@@ -312,6 +321,9 @@ impl SettingsScreen {
             let instructions = self.state.read(cx).instructions.clone();
             instructions.read(cx).set_shown(shown);
         }
+        if self.section == "tasks" {
+            self.state.read(cx).presets.set_shown(shown);
+        }
     }
 
     pub fn ready(&self) -> bool {
@@ -441,7 +453,21 @@ impl SettingsScreen {
                     None => code_hosts(&state.connections, &self.on_walk(cx)),
                 }
             }
-            "tasks" => draws::tasks(&state.choices, state.remote(), &mod_key("Enter")),
+            "tasks" => {
+                let mut parts = draws::tasks(&state.choices, state.remote(), &mod_key("Enter"));
+                let agents: Vec<_> = (state.start.agents().into_iter().flatten())
+                    .filter(can_pick)
+                    .collect();
+                let models = state.models.known();
+                let presets = PresetsShown {
+                    model: &state.presets,
+                    agents: &agents,
+                    models: models.as_deref().map_or(&[], Vec::as_slice),
+                    saved: &state.saved,
+                };
+                parts.extend(presets.draw());
+                parts
+            }
             "pull-requests" => draws::pull_requests(&state.choices, state.author()),
             "this-mac" => draws::this_mac(
                 model,
