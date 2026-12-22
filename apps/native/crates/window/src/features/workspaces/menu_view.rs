@@ -2,19 +2,21 @@
 //! workspace first, then every other with how it stands, Reconnect where the window's connection dropped, and Connect a
 //! workspace and Manage workspaces under them.
 //!
-//! The chip that opens it is the renderer's own leading chip, by its `Workspaces.module.css`: the workspace's glyph,
-//! name and how its connection stands. Stood in for until they're ported: the chip's spinner while a workspace opens in
-//! its place and its dot where another needs the person, the violet dot before what waits on the person (the number
-//! alone), opening one apart, and the workers' and phones' items.
+//! What opens it is a plug at the bar's end while there is no other workspace to go to, else the renderer's own chip
+//! leading the bar, by its `Workspaces.module.css`: the workspace's glyph, name and how its connection stands, with a dot
+//! where another needs the person. Stood in for until they're ported: the chip's spinner while a workspace opens in its
+//! place, a workspace being set up beside it, the violet dot before what waits on the person in the menu (the number
+//! alone), opening one apart, and the workers' items.
 
 use std::rc::Rc;
 
 use althar_client::elsewhere::model::{Reach, RemoteWorkspace, WorkspacesOverview};
 use althar_kit::css::{El, Module, el};
-use althar_kit::foundations::{Icon, IconName};
+use althar_kit::foundations::{Icon, IconName, chord, keys};
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, SpinnerSize,
 };
+use althar_kit_chrome::chrome_button::ChromeButton;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -48,6 +50,17 @@ pub struct WorkspacesMenu {
     pub reconnect: Then,
     pub connect: Then,
     pub manage: Then,
+    /// Pairs a phone with the window's workspace, where the window may.
+    pub pair: Option<Then>,
+}
+
+/// Hears the menu opened or shut.
+pub type Opens = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// The menu with what opens it, and whether that leads the bar, before the tabs, or stands at its end.
+pub struct Placed {
+    pub leads: bool,
+    pub drawn: El,
 }
 
 fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
@@ -57,8 +70,8 @@ fn glyph_of(workspace: &RemoteWorkspace) -> IconName {
     }
 }
 
-/// The menu, from its stand-in chip.
-pub fn workspaces_menu(given: WorkspacesMenu) -> El {
+/// The menu, from its chip or its plug; `open`, as the window holds it, since ⌘⇧H opens it too.
+pub fn workspaces_menu(given: WorkspacesMenu, open: bool, opens: Opens) -> Placed {
     let text = words().app.connections.workspace_menu;
     let this = words().app.connections.manage_workspaces.this_computer;
     let own = given
@@ -66,6 +79,9 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
         .as_ref()
         .map_or_else(|| "local".to_owned(), |remote| remote.workspace_id.clone());
     let overview = given.overview.as_ref();
+    let leads = goes_elsewhere(&own, overview);
+    let others = others_of(&own, overview);
+    let elsewhere = others.iter().any(|one| one.yours > 0);
     let name = given
         .remote
         .as_ref()
@@ -89,7 +105,8 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
         .on(div()
             .id("workspaces-chip")
             .role(Role::Button)
-            .aria_label(text.chip(name, state, text.label)))
+            .aria_label(text.chip(name, state, text.label))
+            .when(elsewhere, |chip| chip.aria_description(text.elsewhere)))
         .id("workspaces-chip")
         .observed()
         .when(down, |chip| chip.attr("data-down", "true"))
@@ -113,7 +130,9 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
                 .tag("svg")
                 .styling(Icon::new(IconName::ChevronD).size(12.)),
         )
-        .into_any_element();
+        .when(elsewhere, |chip| {
+            chip.child(el(&STYLES, "elsewhere").tag("span"))
+        });
     let saved = overview
         .map(|overview| overview.workspaces.clone())
         .unwrap_or_default();
@@ -150,16 +169,24 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
         here = here.description(where_of(remote));
     }
     let mut group = MenuGroup::new(text.workspaces).child(here);
-    for one in others_of(&own, overview) {
+    for one in others {
         group = group.child(item(one));
     }
-    let mut menu = Menu::new("workspaces-menu", chip, text.label)
-        .width(300.)
-        .align(if goes_elsewhere(&own, overview) {
-            Align::Start
-        } else {
-            Align::End
-        });
+    let menu = match leads {
+        true => {
+            Menu::new("workspaces-menu", chip.into_any_element(), text.label).align(Align::Start)
+        }
+        false => Menu::new(
+            "workspaces-menu",
+            ChromeButton::new("workspaces-plug", IconName::Plug, text.label)
+                .kbd(chord(&[keys().r#mod, keys().shift, "H"]))
+                .compact(true),
+            text.label,
+        )
+        .align(Align::End),
+    };
+    let mut menu = (menu.width(300.).open(open))
+        .on_open_change(move |open, window, cx| opens(open, window, cx));
     if let (Some(_), Some(problem)) = (&given.remote, &given.dropped) {
         let reconnect = given.reconnect.clone();
         let mut again = MenuItem::new(text.reconnect)
@@ -184,6 +211,13 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
                 .on_select(move |_, window, cx| manage(window, cx)),
         );
     }
+    if let Some(pair) = given.pair.clone() {
+        menu = menu.child(MenuSeparator::new()).child(
+            MenuItem::new(text.pair_phone)
+                .icon(IconName::Phone)
+                .on_select(move |_, window, cx| pair(window, cx)),
+        );
+    }
     // Where the window's connection dropped, Reconnect beside the chip.
     let again = given
         .remote
@@ -197,8 +231,9 @@ pub fn workspaces_menu(given: WorkspacesMenu) -> El {
                 .on_click(move |_, window, cx| reconnect(window, cx))
                 .into_any_element()
         });
-    el(&STYLES, "chipRow")
+    let drawn = el(&STYLES, "chipRow")
         .tag("span")
         .element(menu.into_any_element())
-        .when_some(again, |row, again| row.element(again))
+        .when_some(again, |row, again| row.element(again));
+    Placed { leads, drawn }
 }

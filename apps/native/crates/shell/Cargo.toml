@@ -8,6 +8,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# What the end-to-end tests stand in for: a computer that no driver drives (`computer::fake`). Never in a release.
+test-hooks = []
+
 [dependencies]
 # The wire's own reading of a frame (`wire::decode_json`): what the runtime's control messages are read with, as every
 # other client of the API reads its frames.
@@ -30,6 +34,7 @@ image = { version = "=0.25.10", default-features = false, features = ["gif", "jp
 jiff.workspace = true
 # Random ids, as Electron's main makes them with randomUUID: an install's, a request's, a keyring's new password; v7, as
 # PostHog's client makes an event's.
+indexmap.workspace = true
 uuid = { version = "=1.29.3", features = ["v4", "v7"] }
 # The app's own HTTPS, as Chromium's network was Electron's: updates, crash reports and usage data, and a report's
 # delivery. A small blocking client, on threads of the shell's own, with rustls on ring (in the lock) for TLS rather than
@@ -114,6 +119,7 @@ windows-sys = { version = "=0.61.2", features = [
   "Win32_System_Kernel",
   "Win32_System_Pipes",
   "Win32_System_Power",
+  "Win32_System_RemoteDesktop",
   "Win32_System_Threading",
 ] }
 

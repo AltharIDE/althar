@@ -12,7 +12,7 @@ use althar_kit::css::{Module, el};
 use althar_kit::foundations::{ProjectInk, Room as KitRoom};
 use althar_kit::primitives::{LinkButton, Problem};
 use althar_kit_chrome::pane_layout::{
-    Pane as KitPane, PaneLayoutGroup, PaneLayoutProps, Shown as KitShown,
+    Foot, Pane as KitPane, PaneLayoutGroup, PaneLayoutProps, Shown as KitShown,
 };
 use althar_kit_chrome::project_header::{ProjectHeader, ProjectHeaderProps};
 use althar_kit_chrome::work_status::WorkNeed as KitNeed;
@@ -44,6 +44,8 @@ pub struct ProjectShown<'a> {
     /// What waits on the person, for the count's preview.
     pub needs: &'a [WorkNeed],
     pub room: Room,
+    /// One of its automations paused itself: a violet dot by their room.
+    pub automations_need_you: bool,
     /// Which of the conversation and the board show on the home (`shown_of(room)`).
     pub panes: Shown,
     /// The conversation is on the right of the board.
@@ -57,12 +59,19 @@ pub struct ProjectShown<'a> {
     pub divider: Option<AnyElement>,
     /// Drawn by the screen; this places it.
     pub conversation: AnyElement,
+    /// Where Run runs and the Run button, in the header; none until what it runs is read.
+    pub runs: Vec<AnyElement>,
+    /// The dialog open over the screen, from Run's list.
+    pub over: Option<AnyElement>,
     /// The conversation's composer, under the board while the conversation is hidden.
     pub docked: Option<AnyElement>,
     /// [`board`](crate::features::board::view::board), drawn by the screen; this places it.
     pub board: AnyElement,
     /// A view that stands in place of the panes (settings), drawn by the screen; this places it.
     pub instead: Option<AnyElement>,
+    /// The terminal bar along the foot, and whether it shows.
+    pub foot_shown: bool,
+    pub foot: AnyElement,
 }
 
 /// What a press on the project screen asks of its screen.
@@ -74,6 +83,8 @@ pub enum ProjectIntent {
     TogglePane(Pane),
     /// Which side the conversation is on (`swap`).
     SwapPanes,
+    /// Shows the terminal bar along the foot, or hides it (`setFootShown`).
+    ToggleFoot,
     /// Opens a task, from the count's preview, or the first of them (`openYours`, a need's `onOpen`).
     OpenNeed { thread_id: String },
     /// Puts the person in the coordinator's composer; the frame itself doesn't ask it, the board's empty Up next does.
@@ -119,7 +130,7 @@ fn id_of(key: &str) -> ElementId {
 }
 
 /// The project's header: the bar a task has, with the project's mark and name for its crumb, as the screen's heading.
-fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
+fn header(shown: &mut ProjectShown<'_>, on: &On) -> ProjectHeader {
     let count = |count: Option<usize>| count.map(|count| count as u32);
     let mut header = ProjectHeader::new(
         id_of("header"),
@@ -131,6 +142,7 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
             yours: count(shown.yours),
             in_progress: count(shown.running),
             room: room_of(shown.room),
+            automations_need_you: Some(shown.automations_need_you),
             ..ProjectHeaderProps::default()
         },
     )
@@ -176,8 +188,8 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
     header = header
         .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
-    let (toggle, swap) = (on.clone(), on.clone());
-    // Away from it, a pane picked goes back to it, showing.
+    let (toggle, swap, foot) = (on.clone(), on.clone(), on.clone());
+    // Away from the home neither pane is checked, and checking one goes back home with it.
     let layout = PaneLayoutGroup::new(PaneLayoutProps {
         shown: KitShown {
             talk: shown.panes.talk,
@@ -188,8 +200,10 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
             talk: shown.keys.then(|| "c".into()),
             board: shown.keys.then(|| "b".into()),
         },
-        // The terminal bar along the window's foot is the screen's own (`features/runs`), not ported.
-        foot: None,
+        foot: Some(Foot {
+            shown: shown.foot_shown,
+            key: shown.keys.then(|| "t".into()),
+        }),
     })
     .on_toggle(move |pane, window, cx| {
         toggle(
@@ -201,8 +215,13 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
             cx,
         )
     })
-    .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx));
-    header.panes(layout)
+    .on_swap(move |window, cx| swap(ProjectIntent::SwapPanes, window, cx))
+    .on_foot_toggle(move |window, cx| foot(ProjectIntent::ToggleFoot, window, cx));
+    let mut header = header.panes(layout);
+    for run in std::mem::take(&mut shown.runs) {
+        header = header.run(run);
+    }
+    header
 }
 
 /// What went wrong, over the panes, with a way to let go of it.
@@ -229,8 +248,8 @@ fn failure(error: &str, on: &On) -> AnyElement {
 ///
 /// Away from the home (automations, artifacts, settings) no pane shows: those views are drawn by the screen in their
 /// place, under the same header.
-pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
-    let bar = header(&shown, &on);
+pub fn project(mut shown: ProjectShown<'_>, on: On) -> AnyElement {
+    let bar = header(&mut shown, &on);
     let both = shown.panes.talk && shown.panes.board;
     let classes = match (both, shown.swapped) {
         (true, true) => "rooms both swapped",
@@ -264,8 +283,13 @@ pub fn project(shown: ProjectShown<'_>, on: On) -> AnyElement {
     if let Some(error) = shown.error {
         window = window.element(failure(error, &on));
     }
-    match shown.instead {
-        Some(instead) => window.element(instead).into_any_element(),
-        None => window.child(rooms).into_any_element(),
+    window = match shown.instead {
+        Some(instead) => window.element(instead),
+        None => window.child(rooms),
+    };
+    window = window.element(shown.foot);
+    if let Some(over) = shown.over {
+        window = window.element(over);
     }
+    window.into_any_element()
 }

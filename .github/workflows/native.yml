@@ -114,8 +114,43 @@ jobs:
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
-      - if: ${{ !cancelled() }}
+      # On Windows in a job of their own (`windows-window`): each file of the window's tests is a program, and linking them
+      # there takes longer than all that is above.
+      - if: ${{ !cancelled() && runner.os != 'Windows' }}
         run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
+      # The terminal's and the kit's screens by area, each a crate of its own: drawn the same on every system, so on Linux
+      # alone.
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        uses: ./.github/actions/electron
+        with:
+          binary: 'false'
+      # What the stories give their components, which some of these tests draw with: written, not kept in the repository.
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: bun run stories
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: >-
+          cargo test --locked --release --no-fail-fast -p althar-terminal -p althar-kit-board -p althar-kit-browser
+          -p althar-kit-chrome -p althar-kit-composer -p althar-kit-coordinator -p althar-kit-dock -p althar-kit-files
+          -p althar-kit-home -p althar-kit-outputs -p althar-kit-reads -p althar-kit-screens -p althar-kit-setup
+          -p althar-kit-thread
+
+  windows-window:
+    name: Native window's tests on Windows
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/native
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: cargo test --locked --release -p althar-window -p althar-client -p althar-store
 
   # The app and a real window on Windows, beside the suites above rather than after them: each builds what it needs,
   # and a person waiting on Windows' answer waits for the longer of the two, not their sum.

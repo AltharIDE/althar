@@ -9,6 +9,7 @@ use althar_contract::{
 };
 use althar_kit::foundations as kit;
 use althar_kit::primitives::LinkButton;
+use althar_kit::primitives::ModelInfo;
 use althar_kit_thread::checkout_ask::{
     CheckoutAsk, CheckoutAskProps, CheckoutHoldup, CheckoutUntracked,
 };
@@ -24,11 +25,29 @@ use serde_json::Value;
 
 use super::stuck_view::{StuckBy, held_card, stuck_card};
 use crate::shared::calls::{
-    Decision, Glance, IrreversibleThrough as Through, PermissionAnswer, PermissionScope,
+    Asks, Decision, Glance, IrreversibleThrough as Through, PermissionAnswer, PermissionScope,
     permission_of, waited_words,
 };
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::id_of;
+
+pub type HandTo = Rc<dyn Fn(ModelInfo, &mut Window, &mut App)>;
+
+/// Hands a step on to a model picked.
+#[derive(Clone)]
+pub struct Take(pub HandTo);
+
+impl std::fmt::Debug for Take {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Take")
+    }
+}
+
+impl PartialEq for Take {
+    fn eq(&self, other: &Take) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 /// What the person answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +72,19 @@ pub enum CallAct {
     SkipReview,
     /// Opens Settings where what stops a step is put right.
     Settings(&'static str),
+    /// An agent's sign-in, started, in Settings.
+    SignIn(String),
+    /// An agent's page in Settings, where it is installed.
+    Install(String),
+    /// The computers in Settings: the worker a step ran on is put right there.
+    Computer(String),
+    /// Reports a problem with a step, by its name on the card.
+    Report(String),
+    /// Every model a step can be handed to, over the window: `take` hands it to the one picked.
+    Browse {
+        without: Option<String>,
+        take: Take,
+    },
     AllowEverything,
     Rules,
 }
@@ -77,7 +109,7 @@ fn kit_scope(scope: PermissionScope) -> kit::PermissionScope {
 }
 
 /// What the kit's card answered, as the window sends it. An always with no scope holds for exactly what was asked.
-fn answer_of(answer: &KitAnswer) -> PermissionAnswer {
+pub fn answer_of(answer: &KitAnswer) -> PermissionAnswer {
     let scope = match answer.scope {
         Some(kit::PermissionScope::Prefix) => PermissionScope::Prefix,
         Some(kit::PermissionScope::Kind) => PermissionScope::Kind,
@@ -107,7 +139,7 @@ fn glance(command: &str) -> Glance {
 }
 
 /// A permission call as the kit's card takes it.
-pub fn request_of(call: &AttentionRequest) -> KitRequest {
+pub fn request_of<'a>(call: impl Into<Asks<'a>>) -> KitRequest {
     let request = permission_of(call, &glance);
     KitRequest {
         id: request.id.into(),
@@ -176,6 +208,16 @@ fn held(call: &AttentionRequest, head: &ThreadSnapshot, on: &OnCall) -> AnyEleme
     }
     row.child(way("call-rules", text.rules, CallAct::Rules))
         .into_any_element()
+}
+
+/// How long a call has waited, and where else it reached the person.
+fn waited(call: &AttentionRequest, now: Timestamp) -> Option<SharedString> {
+    waited_words(
+        &call.created_at,
+        call.reached.as_ref(),
+        now.as_millisecond(),
+    )
+    .map(Into::into)
 }
 
 /// The calls waiting, in order: the first permission takes focus where the person was brought here to answer it
@@ -266,14 +308,29 @@ pub fn calls(
             .iter()
             .filter_map(|call| rounds.get(&call.id))
             .sum();
+        let waits: HashMap<String, SharedString> = permissions
+            .iter()
+            .filter_map(|call| Some((call.id.clone(), waited(call, now)?)))
+            .collect();
+        let holding: Vec<AttentionRequest> = permissions
+            .iter()
+            .filter(|call| call.held == Some(true))
+            .map(|call| (*call).clone())
+            .collect();
+        let (ways, of) = (on.clone(), head.clone());
         let on = on.clone();
         drawn.push(Held::any(
             Permissions::new(
                 id_of("permissions", &round.to_string()),
-                permissions.iter().map(|call| request_of(call)).collect(),
+                permissions.iter().map(|call| request_of(*call)).collect(),
                 head.project.name.clone(),
             )
             .focus_on_mount(focus(round))
+            .waited(move |request| waits.get(request.id.as_ref()).cloned())
+            .held(move |request| {
+                let call = holding.iter().find(|call| request.id == call.id)?;
+                Some(held(call, &of, &ways))
+            })
             .on_answer(move |request, answer, window, cx| {
                 on(
                     CallAct::Permission {
@@ -293,12 +350,7 @@ pub fn calls(
             request: request_of(call),
             project: head.project.name.clone().into(),
             focus_on_mount: Some(focus(round)),
-            waited: waited_words(
-                &call.created_at,
-                call.reached.as_ref(),
-                now.as_millisecond(),
-            )
-            .map(Into::into),
+            waited: waited(call, now),
             ..PermissionProps::default()
         };
         let (on_answer, id) = (on.clone(), call.id.clone());

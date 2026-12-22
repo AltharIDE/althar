@@ -4,15 +4,22 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Context, Entity, IntoElement, Render, Subscription, Task, Window};
+use althar_client::HERE;
+use althar_kit::foundations::mod_key;
+use gpui_kit::{
+    App, ClipboardItem, Context, Entity, IntoElement, Render, Subscription, Task, Window,
+};
 use jiff::Timestamp;
 
-use super::entries::Borrowed;
+use super::entries::{Borrowed, settings_sections};
 use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
 use super::view::{FinderIntent, FinderShown, On, finder};
+use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
 use crate::navigation::{At, Place};
-use crate::shared::composer::drafts::Drafts;
+use crate::shared::composer::drafts::{Drafts, draft_key};
+use crate::shared::dictation::view::shortcut;
+use crate::shared::dictation::{Dictations, dictation};
 use crate::state::Saved;
 use crate::views::live::{Live, scope};
 use crate::views::{Bar, Goes, Going};
@@ -21,36 +28,49 @@ pub struct FinderOverlay {
     workspace: String,
     model: FinderModel,
     goes: Goes,
+    host: Hosted,
+    dictations: Dictations,
     _telling: Task<()>,
     _observing: Subscription,
 }
 
 impl FinderOverlay {
-    /// The box, open over the window where the person is (`at`).
+    /// The box, open over the window where the person is (`at`); `placing`, to choose where dictation said from anywhere
+    /// goes.
     pub fn new(
         live: Entity<Live>,
         goes: Goes,
+        host: Hosted,
         saved: Saved,
         at: &Place,
+        placing: bool,
         cx: &mut Context<FinderOverlay>,
     ) -> FinderOverlay {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let open = FinderOpen {
             from: from(at, &live, cx),
-            placing: false,
-            remote: false,
+            placing,
+            remote: workspace.id != HERE,
             https_answers: false,
-            dictation: false,
-            // The settings' sections and the window's keys, once Settings and the window's shortcuts are ported.
-            borrowed: Borrowed::default(),
+            dictation: dictation(cx).is_some(),
+            borrowed: Borrowed {
+                sections: settings_sections(),
+                home_key: mod_key("1"),
+                new_project_key: mod_key("N"),
+                usage_key: mod_key("U"),
+                dictate_key: shortcut(),
+            },
             now: Rc::new(|| Timestamp::now().as_millisecond() as f64),
             drafts: Drafts::of(&saved, &scope),
         };
+        let dictations = Dictations::of(&saved, &scope);
         FinderOverlay {
             workspace: workspace.id.clone(),
             model: FinderModel::new(workspace, &saved, open, &scope),
             goes,
+            host,
+            dictations,
             _telling: telling,
             _observing: cx.observe(&live, |this: &mut FinderOverlay, _, cx| {
                 if !this.model.closed() {
@@ -80,25 +100,46 @@ impl FinderOverlay {
         for opens in self.model.take_opens() {
             let place = match opens {
                 Opens::Home => Place::home(),
-                Opens::Task { thread_id, .. } | Opens::PlaceTask { thread_id } => {
+                Opens::Task { thread_id, .. } => Place::thread(thread_id),
+                Opens::Project { project_id, .. } => Place::project(project_id),
+                Opens::PlaceTask { thread_id } => {
+                    self.model.close();
+                    self.dictations.place_loose(&draft_key::task(&thread_id));
                     Place::thread(thread_id)
                 }
-                Opens::Project { project_id, .. } | Opens::PlaceCoordinator { project_id } => {
+                Opens::PlaceCoordinator { project_id } => {
+                    self.model.close();
+                    self.dictations
+                        .place_loose(&draft_key::coordinator(&project_id));
                     Place::project(project_id)
                 }
-                Opens::Settings { section } => Place::on(String::new(), At::Settings { section }),
-                // On this computer, wherever the finder is open.
-                Opens::NewProject { .. } => {
-                    self.goes.tell(Going::Bar(Bar::NewProject), cx);
+                Opens::Settings { section } => {
+                    self.goes.tell(Going::OpenSettings(Some(section)), cx);
                     continue;
                 }
-                // A link, what is copied, a file in the editor, usage and dictation are the shell's and
-                // the window's chrome's to do, once they are ported.
-                Opens::External { .. }
-                | Opens::Copy { .. }
-                | Opens::File { .. }
-                | Opens::Usage
-                | Opens::Dictate => continue,
+                // On this computer, wherever the finder is open.
+                Opens::NewProject { .. } => {
+                    self.goes.tell(Going::Bar(Bar::NewProject(Vec::new())), cx);
+                    continue;
+                }
+                Opens::Usage => {
+                    self.goes.tell(Going::Usage, cx);
+                    continue;
+                }
+                Opens::Dictate => {
+                    self.goes.tell(Going::Dictate, cx);
+                    continue;
+                }
+                Opens::External { url } => {
+                    self.host.open_page(&url);
+                    continue;
+                }
+                Opens::Copy { text } => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    continue;
+                }
+                // A file in the editor, once the window opens one from anywhere.
+                Opens::File { .. } => continue,
             };
             self.goes.go(place.in_workspace(self.workspace.clone()), cx);
         }

@@ -27,6 +27,7 @@ import type {
 import {
   attributeOf,
   boundsOf,
+  contentOf,
   type Element,
   type Found,
   keystroke,
@@ -55,6 +56,10 @@ const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
+
+/** How long a part keeps its place to be still, about two frames, and how often it is looked at for that before it is pressed anyway. */
+const STILL = 32
+const STILL_LOOKS = 60
 
 /** How many Tab stops `focus` walks before it gives up on reaching a part. */
 const STOPS = 80
@@ -156,25 +161,48 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const folder = mkdtempSync(join(tmpdir(), 'althar-native-'))
   const socket = join(folder, 'driver.sock')
   const log = join(home, 'native.log')
-  const child = spawn(program(), [], {
-    env: { ...appEnv(home, env), ALTHAR_DRIVER: `socket:${socket}` },
-    stdio: ['ignore', 'pipe', 'pipe'],
-    // A group of its own, so what it starts (its runtime) ends with it.
-    detached: true,
-  })
-  const output = createWriteStream(log)
-  child.stdout.pipe(output)
-  child.stderr.pipe(output)
-  await new Promise<void>((done, fail) => {
-    child.once('spawn', done)
-    child.once('error', (error) => fail(new Error(`The native app didn’t start (${program()}): ${error.message}`)))
-  })
-  const ended = new Promise<void>((done) => child.once('exit', () => done()))
-  const hooks = await hooksOn(socket, child, log)
-  // Its first screen as itself, as Electron's launch veil goes.
-  await hooks.ask('ready')
-  // Playwright has Electron's page say light unless the spec leaves it to the profile.
-  if (options.scheme !== 'system') await hooks.ask('appearance light')
+  /** Starts the app on the home, until its first screen shows. */
+  const start = async () => {
+    rmSync(socket, { force: true })
+    const child = spawn(program(), [], {
+      env: { ...appEnv(home, env), ALTHAR_DRIVER: `socket:${socket}` },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // A group of its own, so what it starts (its runtime) ends with it.
+      detached: true,
+    })
+    const output = createWriteStream(log, { flags: 'a' })
+    child.stdout.pipe(output)
+    child.stderr.pipe(output)
+    await new Promise<void>((done, fail) => {
+      child.once('spawn', done)
+      child.once('error', (error) => fail(new Error(`The native app didn’t start (${program()}): ${error.message}`)))
+    })
+    const ended = new Promise<void>((done) => child.once('exit', () => done()))
+    const hooks = await hooksOn(socket, child, log)
+    // Its first screen as itself, as Electron's launch veil goes.
+    await hooks.ask('ready')
+    // Playwright has Electron's page say light unless the spec leaves it to the profile.
+    if (options.scheme !== 'system') await hooks.ask('appearance light')
+    return { child, hooks, ended }
+  }
+  let { child, hooks, ended } = await start()
+  const stop = async () => {
+    hooks.close()
+    if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return
+    const group = -child.pid
+    const running = child
+    try {
+      process.kill(group, 'SIGTERM')
+    } catch {
+      // Gone already.
+    }
+    // Its runtime stopped as Quit stops it, or, where it doesn't end in time, the whole group at once.
+    await expect
+      .poll(() => running.exitCode !== null || running.signalCode !== null, { timeout: budget.small })
+      .toBe(true)
+      .catch(() => process.kill(group, 'SIGKILL'))
+    await ended
+  }
 
   const tree = async () => (await hooks.ask('tree')) as unknown as Tree
 
@@ -261,11 +289,21 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     if (theirs === undefined) throw new Error('A locator takes another of the same app')
     return theirs
   }
+  /** Puts words in the field that has the keys, a new line as one, not as the Enter that sends. */
+  const typing = async (words: string) => {
+    for (const [index, line] of words.split('\n').entries()) {
+      if (index > 0) await hooks.ask('key shift-enter')
+      if (line !== '') await hooks.ask(`type ${JSON.stringify(line)}`)
+    }
+  }
   /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
   let pointer = { x: 0, y: 0 }
   const point = async (x: number, y: number) => {
-    pointer = { x, y }
-    await hooks.ask(`move ${x} ${y}`)
+    // Past the window's edge, as a page's pointer may be put too, it is at the edge: gpui-kit's driver takes no place outside.
+    const { width, height } = await hooks.ask('window')
+    const within = (at: number, size: unknown) => Math.min(Math.max(at, 0), Number(size) - 1)
+    pointer = { x: within(x, width), y: within(y, height) }
+    await hooks.ask(`move ${pointer.x} ${pointer.y}`)
   }
 
   const loc = (steps: ReadonlyArray<Step>): Loc => {
@@ -283,10 +321,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const [only] = found
       return found.length === 1 && only !== undefined ? read(seen, only) : `(${found.length} parts)`
     }
-    const textNow = async () => normal(String(await now(textOf)))
+    const textNow = async () => normal(String(await now(contentOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
+    /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {
-      const box = boundsOf((await one(steps, true, timeout)).found)
+      const seen = async () => boundsOf((await one(steps, true, timeout)).found)
+      let box = await seen()
+      for (let looks = 0; looks < STILL_LOOKS; looks++) {
+        await sleep(STILL)
+        const next = await seen()
+        const still = next.x === box.x && next.y === box.y && next.width === box.width && next.height === box.height
+        box = next
+        if (still) break
+      }
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
     const click = async (options?: { readonly timeout?: number }) => {
@@ -402,7 +449,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       fill: async (words) => {
         await focus()
         await hooks.ask(`key ${keystroke('ControlOrMeta+a')}`)
-        await hooks.ask(words === '' ? 'key backspace' : `type ${JSON.stringify(words)}`)
+        await (words === '' ? hooks.ask('key backspace') : typing(words))
       },
       press: async (chord) => {
         await focus()
@@ -471,7 +518,17 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     appearance: async () => ((await hooks.ask('window')).appearance === 'dark' ? 'dark' : 'light'),
     still: async () => void (await hooks.ask('still')),
     screenshot: ({ path, clip }) => shoot(path, clip),
-    reload: () => Promise.reject(new Error('The native window has no reload: relaunch the app on its home instead')),
+    // The window keeps nothing a page would read again but in the app itself: Althar quits and starts again on its home,
+    // back where it was, at its size, so what shows is what was kept.
+    reload: async () => {
+      const [{ asked }, { width, height }] = [await hooks.ask('state'), await hooks.ask('window')]
+      await stop()
+      ;({ child, hooks, ended } = await start())
+      await hooks.ask(`resize ${String(width)} ${String(height)}`)
+      const [, kind, id] = /^#?\/(projects|threads|settings)\/([^/?]+)/.exec(String(asked)) ?? []
+      if (kind !== undefined && id !== undefined) await hooks.ask(`open ${kind === 'settings' ? kind : kind.slice(0, -1)} ${id}`)
+      await hooks.ask('still')
+    },
   }
 
   return {
@@ -479,21 +536,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     window,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
-      hooks.close()
-      if (child.exitCode === null && child.signalCode === null && child.pid !== undefined) {
-        const group = -child.pid
-        try {
-          process.kill(group, 'SIGTERM')
-        } catch {
-          // Gone already.
-        }
-        // Its runtime stopped as Quit stops it, or, where it doesn't end in time, the whole group at once.
-        await expect
-          .poll(() => child.exitCode !== null || child.signalCode !== null, { timeout: budget.small })
-          .toBe(true)
-          .catch(() => process.kill(group, 'SIGKILL'))
-        await ended
-      }
+      await stop()
       rmSync(folder, { recursive: true, force: true })
       failRefused(refusedLog(home))
     },

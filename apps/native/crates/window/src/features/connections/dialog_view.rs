@@ -152,6 +152,10 @@ impl ConnectDialog {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open.read(Option::is_some)
+    }
+
     /// The window came back to the front: a walk in looks at what was brought.
     pub fn came_forward(&self) {
         let walk = self

@@ -4,13 +4,14 @@
 //! to its lead with a note.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use althar_client::{Failed, Press, Workspace, command_id};
 use althar_contract::{
-    ApiError, BoardSnapshot, InterruptPayload, LineOldestFirstPayload, MoveInLinePayload,
-    StartAnywayPayload, calls,
+    AnswerQuestionPayload, ApiError, BoardSnapshot, ClosePullRequestPayload, FieldAnswer,
+    InterruptPayload, LineOldestFirstPayload, MoveInLinePayload, StartAnywayPayload, calls,
 };
 use althar_store::screens::Board;
 use althar_store::store::{Edit, Press as StorePress, Shown};
@@ -20,6 +21,7 @@ use futures_lite::future::{BoxedLocal, FutureExt};
 use serde_json::Value;
 
 use super::arrived::Arrived;
+use super::artifacts::answered_of;
 use super::work_actions::WorkActions;
 use crate::data::Holds;
 use crate::data::boards::{Of, board_snapshot_of, held_error};
@@ -32,6 +34,14 @@ use crate::model::{Scope, State};
 struct Said {
     older_error: Option<String>,
     line_failed: Option<String>,
+}
+
+/// Closing settled tasks' pull requests from their rows: the task whose one closes now, and the last whose close failed,
+/// with why.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClosingPullRequests {
+    pub busy: Option<String>,
+    pub failed: Option<(String, String)>,
 }
 
 /// A task started anyway, as shown from the press until the workspace says so: at work, out of Up next.
@@ -50,6 +60,9 @@ fn started_of(card: &Shown) -> Option<Shown> {
     .map(Arc::new)
 }
 
+/// Answers an artifact's question: its chat's task, the call, the field answered, and the choice's value.
+pub type AnswersArtifact = Rc<dyn Fn(&str, &str, &str, &str)>;
+
 /// What the board was last made of, the same while the store's board is.
 type Made = (Arc<Board>, Option<Rc<BoardSnapshot>>);
 
@@ -61,6 +74,9 @@ pub struct BoardModel {
     actions: WorkActions,
     arrived: Rc<Arrived>,
     said: State<Said>,
+    closing: State<ClosingPullRequests>,
+    /// Why the last answer to an artifact's question couldn't go, by its call.
+    unanswered: State<HashMap<String, String>>,
     /// A page of older settled tasks is being read.
     loading: Rc<Cell<bool>>,
     shown: bool,
@@ -85,6 +101,8 @@ impl BoardModel {
             project_id: project_id.to_owned(),
             arrived,
             said: State::new(Said::default(), scope),
+            closing: State::new(ClosingPullRequests::default(), scope),
+            unanswered: State::new(HashMap::new(), scope),
             loading: Rc::default(),
             shown: false,
             made: RefCell::new(None),
@@ -246,18 +264,29 @@ impl BoardModel {
         .boxed_local()
     }
 
-    /// Puts a task at a place in the line, from 0: it fails where the runtime refused it.
-    pub fn move_in_line(&self, task_id: &str, to: usize) -> BoxedLocal<bool> {
-        let task_id = task_id.to_owned();
-        self.lined(self.workspace.press(Press::<calls::MoveInLine>::new(
-            |command_id| MoveInLinePayload {
-                command_id: command_id.to_owned(),
-                task_id,
-                to: to as i64,
-                extra: Default::default(),
-            },
-            |_| Vec::new(),
-        )))
+    /// Puts tasks at their places in the line, from 0, each once the one before it is there: what the runtime refuses is
+    /// said on the line, and none after it is sent.
+    pub fn move_in_line(&self, moves: Vec<(String, usize)>) -> BoxedLocal<bool> {
+        let workspace = self.workspace.clone();
+        self.lined(
+            async move {
+                for (task_id, to) in moves {
+                    workspace
+                        .press(Press::<calls::MoveInLine>::new(
+                            |command_id| MoveInLinePayload {
+                                command_id: command_id.to_owned(),
+                                task_id,
+                                to: to as i64,
+                                extra: Default::default(),
+                            },
+                            |_| Vec::new(),
+                        ))
+                        .await?;
+                }
+                Ok(())
+            }
+            .boxed_local(),
+        )
     }
 
     pub fn oldest_first(&self) -> BoxedLocal<bool> {
@@ -333,6 +362,91 @@ impl BoardModel {
             }
             .boxed_local(),
         )
+    }
+
+    /// Answers an artifact's question from its tile: its call goes and its chat is at work on it at once, held over its
+    /// card in the store until the workspace says so; back, saying why, where it didn't go through.
+    pub fn answers_artifact(&self) -> AnswersArtifact {
+        let (workspace, unanswered, scope) = (
+            self.workspace.clone(),
+            self.unanswered.clone(),
+            self.scope.clone(),
+        );
+        Rc::new(move |task_id, call_id, field, value| {
+            unanswered.update(|said| said.remove(call_id));
+            let (attention_id, answered) = (call_id.to_owned(), call_id.to_owned());
+            let answer = FieldAnswer {
+                values: vec![value.to_owned()],
+                words: None,
+                extra: Default::default(),
+            };
+            let answers = BTreeMap::from([(field.to_owned(), answer)]);
+            let sent = workspace.press(Press::<calls::AnswerQuestion>::new(
+                |command_id| AnswerQuestionPayload {
+                    command_id: command_id.to_owned(),
+                    attention_id,
+                    answers,
+                    extra: Default::default(),
+                },
+                |_| {
+                    vec![Edit::new(ObjectKind::Card, task_id, move |card| {
+                        card.and_then(|card| answered_of(card, &answered))
+                    })]
+                },
+            ));
+            let (unanswered, call_id) = (unanswered.clone(), call_id.to_owned());
+            scope.detach(async move {
+                if let Err(failed) = sent.await {
+                    let text = &words().app.projects.artifact_on_board;
+                    let why = text.failed(&failed.words());
+                    unanswered.update(|said| said.insert(call_id, why));
+                }
+            });
+        })
+    }
+
+    /// Why the last answer to a call couldn't go.
+    pub fn unanswered(&self, call_id: &str) -> Option<String> {
+        self.unanswered.read(|said| said.get(call_id).cloned())
+    }
+
+    pub fn closing(&self) -> ClosingPullRequests {
+        self.closing.read(Clone::clone)
+    }
+
+    /// Closes a settled task's pull request still open on its host, as an abandoned task's left open is: only the pull
+    /// request goes, its branch on the host stays. What the host refused is said on the row, which still says it is
+    /// open, as it is.
+    pub fn close_pull_request(&self, task_id: &str, url: &str) -> BoxedLocal<bool> {
+        self.closing.update(|closing| {
+            *closing = ClosingPullRequests {
+                busy: Some(task_id.to_owned()),
+                failed: None,
+            }
+        });
+        let closed =
+            self.workspace
+                .calls()
+                .call::<calls::ClosePullRequest>(ClosePullRequestPayload {
+                    command_id: command_id(),
+                    task_id: task_id.to_owned(),
+                    url: url.to_owned(),
+                    delete_branch: false,
+                    extra: Default::default(),
+                });
+        let (closing, task_id) = (self.closing.clone(), task_id.to_owned());
+        async move {
+            let went = closed.await;
+            let done = went.is_ok();
+            closing.update(|closing| {
+                closing.busy = None;
+                if let Err(failure) = went {
+                    closing.failed = Some((task_id, failure.words()));
+                }
+            });
+            done
+        }
+        .boxed_local()
     }
 
     /// What went wrong: an action's, else why the board's cards couldn't be read.

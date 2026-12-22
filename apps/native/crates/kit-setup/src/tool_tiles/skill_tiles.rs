@@ -7,15 +7,14 @@
 //! Same skills everywhere sits beside it: it only links each skill into the agents' folders, so it turns on at once,
 //! and asks on the way off whether its links stay.
 //!
-//! Not done here yet: the list moving as a whole when the tiles change order (`ListMotion`), and focus going back to
-//! the tile an opened one came from.
+//! Not done here yet: the list moving as a whole when the tiles change order (`ListMotion`).
 
 use std::rc::Rc;
 
 use althar_kit::{
     css::el,
     foundations::{Icon, IconName},
-    primitives::{Button, ButtonVariant, Dialog, HeadingLevel, Problem},
+    primitives::{Button, ButtonVariant, Dialog, HeadingLevel, Problem, Provide},
 };
 use althar_words::words;
 use gpui_kit::{
@@ -35,6 +34,7 @@ use super::{
 };
 use crate::{
     control_center::ControlToggle,
+    control_center::opening,
     said::{Bit, Said},
 };
 
@@ -190,6 +190,14 @@ impl SkillTiles {
 
 impl RenderOnce for SkillTiles {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The tile opened in place has the focus again as the tiles come back.
+        let opened = opening(&self.id, window, cx);
+        Provide::new(opened, self.drawn(window, cx))
+    }
+}
+
+impl SkillTiles {
+    fn drawn(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (t, tw) = (
             &words().kit.setup.skill_tiles,
             &words().kit.setup.tool_words,

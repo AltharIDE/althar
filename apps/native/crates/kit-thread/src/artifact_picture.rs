@@ -31,8 +31,8 @@ use althar_kit_reads::{
 };
 use althar_words::words;
 use gpui_kit::{
-    App, ElementId, IntoElement, RenderOnce, SharedString, Styled as _, Window, canvas,
-    prelude::FluentBuilder as _,
+    App, ElementId, InteractiveElement as _, IntoElement, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
 };
 use serde::Deserialize;
 
@@ -394,6 +394,8 @@ impl RenderOnce for ArtifactPicture {
 
         el(&STYLES, "picture")
             .tag("figure")
+            .on(div().id(child("figure")).role(Role::Figure))
+            .observed()
             .when_some(props.arrived, |picture, arrived| {
                 picture.child(
                     el(&STYLES, "arrived")

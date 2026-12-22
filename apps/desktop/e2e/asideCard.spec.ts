@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, startTask } from './driver/flows'
 
 /*
  * An aside the coordinator starts, in its thread, in a real window with the
@@ -19,9 +20,10 @@ test('an aside the coordinator starts has its own card in its thread, beside a t
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, repository(projects))
+    await openFirstProject(app, repository(projects))
     const thread = page.getByRole('region', { name: 'Conversation', exact: true }).filter({ visible: true })
 
     // A task, with its steps, and then an aside.
@@ -38,28 +40,18 @@ test('an aside the coordinator starts has its own card in its thread, beside a t
     await expect(aside).toContainText('Did the task.')
     await expect(aside).not.toContainText('Althar has your summary')
 
-    // The task's card at the top of the view, so both are in the picture.
-    await page.setViewportSize({ width: 1100, height: 900 })
-    await task.evaluate((card) => card.scrollIntoView({ block: 'start' }))
-    await still(page)
-    const top = await task.boundingBox()
-    const bottom = await aside.boundingBox()
-    if (top !== null && bottom !== null)
-      await page.screenshot({
-        path: 'test-results/aside-card-in-thread.png',
-        clip: { x: top.x - 16, y: top.y - 16, width: top.width + 32, height: bottom.y + bottom.height - top.y + 32 },
-        scale: 'css',
-        animations: 'disabled',
-      })
+    await page.setSize(1100, 900)
+    await page.still()
+    await page.screenshot({ path: 'test-results/aside-card-in-thread.png', animations: 'disabled' })
 
     // Its way in opens it where its pill does, over the coordinator's conversation, not as a task's screen.
     await aside.getByRole('button', { name: /Open aside|Answer/ }).click()
     const pills = page.getByRole('tablist', { name: 'Conversations' }).filter({ visible: true })
     await expect(pills.getByRole('tab', { name: /What does the release script do with tags/ })).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('heading', { name: /What does the release script do with tags/, level: 1 })).toHaveCount(0)
-    await still(page)
-    await page.screenshot({ path: 'test-results/aside-card-opened.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/aside-card-opened.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

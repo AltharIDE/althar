@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use althar_contract::{Draft, DraftStep, TaskCard, ThreadItem};
 use althar_window::features::project::drafting_card::{
-    LaunchPhase, being_drafted, draft_of_card, phase_of, place, stand_in_id,
+    Ended, LaunchPhase, being_drafted, draft_of_card, ended_of, phase_of, place, stand_in_id,
 };
 use althar_window::shared::items::model::id_of;
 use board_fixtures::{decoded, over, task_json};
@@ -256,4 +256,26 @@ fn a_card_read_before_its_draft_is_heard_to_be_its_task_is_filled_by_the_draft_o
     // With nothing live to fill it, it says it is being drafted all the same.
     let placed = place(&thread, &[], &mut HashMap::new());
     assert_eq!(placed.in_place(&read).unwrap().key, "task:t1");
+}
+
+#[test]
+fn a_draft_is_over_only_where_it_says_so_not_where_it_says_it_isnt() {
+    let said = |discarded, unplanned| {
+        draft(|d| {
+            d.discarded = discarded;
+            d.unplanned = unplanned;
+        })
+    };
+    // As the runtime sends one being written.
+    assert_eq!(ended_of(&said(Some(false), Some(false)), false), None);
+    assert_eq!(ended_of(&said(None, None), false), None);
+    assert_eq!(
+        ended_of(&said(Some(false), Some(true)), false),
+        Some(Ended::Unplanned)
+    );
+    assert_eq!(
+        ended_of(&said(Some(true), Some(true)), false),
+        Some(Ended::Discarded)
+    );
+    assert_eq!(ended_of(&said(None, None), true), Some(Ended::Discarded));
 }

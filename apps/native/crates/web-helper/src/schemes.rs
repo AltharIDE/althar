@@ -110,12 +110,13 @@ wrap_resource_handler! {
                 return 0;
             };
             let url = CefString::from(&request.url()).to_string();
+            let range = CefString::from(&request.header_by_name(Some(&CefString::from("Range")))).to_string();
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             // Held while the request is asked and the wait set up: an answer that comes at once waits for this, and
             // is then read here, at once, rather than continuing a wait CEF hasn't started.
             let mut answer = self.answer.lock().unwrap_or_else(|poison| poison.into_inner());
             waiting().get_or_insert_with(HashMap::new).insert(id, self.answer.clone());
-            say(&FromHelper::Request { page, request: id, url });
+            say(&FromHelper::Request { page, request: id, url, range: Some(range).filter(|range| !range.is_empty()) });
             if answer.answered {
                 *handle_request = 1;
             } else {
@@ -261,17 +262,22 @@ wrap_resource_request_handler! {
             _received_content_length: i64,
         ) {
             let Some(request) = request else { return };
-            // A load called off isn't a failure.
-            if self.shared.purpose != Purpose::Beside || status == UrlrequestStatus::CANCELED {
+            if self.shared.purpose != Purpose::Beside {
                 return;
             }
-            if response.as_ref().is_some_and(|response| response.error() == Errorcode::ABORTED) {
+            let (answered, error) = response.as_ref().map_or((0, Errorcode::NONE), |response| {
+                (response.status(), response.error())
+            });
+            // A load called off isn't a failure, unless it was for its answer: Chromium may let go of the rest of a
+            // script's 404 as soon as it has read that it is one.
+            let off = status == UrlrequestStatus::CANCELED || error == Errorcode::ABORTED;
+            if off && answered < 400 {
                 return;
             }
             let kind = request.resource_type();
             let failed = failure_of(status, response);
             // A page that didn't load at all is said as itself (`FromHelper::Failed`).
-            if kind == ResourceType::MAIN_FRAME && status != UrlrequestStatus::SUCCESS {
+            if kind == ResourceType::MAIN_FRAME && status != UrlrequestStatus::SUCCESS && answered < 400 {
                 return;
             }
             let url = CefString::from(&request.url()).to_string();
@@ -311,7 +317,7 @@ fn failure_of(status: UrlrequestStatus, response: Option<&mut Response>) -> Opti
             response.error(),
         )
     });
-    if status != UrlrequestStatus::SUCCESS {
+    if status != UrlrequestStatus::SUCCESS && code < 400 {
         return Some(format!("failed: {}", error_name(error)));
     }
     let said = if text.trim().is_empty() {

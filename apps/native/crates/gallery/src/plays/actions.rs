@@ -62,6 +62,13 @@ fn has_function(value: &Data, name: &str) -> bool {
 /// How many Tab stops `focus()` walks before it gives up on reaching an element.
 const STOPS: usize = 200;
 
+/// A scroller moved to show what is pressed in it: how far it was scrolled, and how far it was set to.
+struct Scrolled {
+    scroller: usize,
+    was: Point<Pixels>,
+    set: Point<Pixels>,
+}
+
 impl<H: Host> Driver<'_, H> {
     pub(super) fn act(&mut self, action: &Action) -> Run<()> {
         match action {
@@ -263,6 +270,8 @@ impl<H: Host> Driver<'_, H> {
     /// A press as a person makes it: the pointer moved to the middle of the element, then pressed and let go, `count`
     /// times over (a double press, a triple).
     fn press(&mut self, element: &Element, count: usize) -> Run<()> {
+        let shown = self.show(element)?;
+        let raised = self.raise(element)?;
         let at = self.spot(element)?;
         self.pointer_to(at)?;
         self.op(Op::PressX(Some(0.)))?;
@@ -271,7 +280,68 @@ impl<H: Host> Driver<'_, H> {
             self.button(at, click, false)
         });
         self.op(Op::PressX(None))?;
-        pressed
+        pressed?;
+        if raised {
+            self.op(Op::Raise(px(0.)))?;
+            self.settle_input()?;
+        }
+        // Scrolled back where it was, unless the press itself scrolled it.
+        for Scrolled { scroller, was, set } in shown {
+            let page = self.page()?;
+            let now = targets::scroll_of(page, scroller).map(|(far, _)| far);
+            if now == Some(set) {
+                self.op(Op::ScrollTo(Held::Dom(scroller), was))?;
+                self.settle_input()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves the page up where the element's middle is past the window's foot, with nothing left to scroll: whether it
+    /// did.
+    fn raise(&mut self, element: &Element) -> Run<bool> {
+        let page = self.page()?;
+        let foot = page.viewport.bottom();
+        let Some(centre) = targets::bounds(page, element).map(|bounds| bounds.center()) else {
+            return Ok(false);
+        };
+        // What floats over the page is placed in the window, and doesn't move with it.
+        let floats = match element {
+            Element::Node(id) => page.node(*id).is_some_and(|node| node.layer != 0),
+            _ => false,
+        };
+        if centre.y < foot || floats {
+            return Ok(false);
+        }
+        let by = centre.y - page.viewport.center().y;
+        self.op(Op::Raise(by))?;
+        self.settle_input()?;
+        Ok(true)
+    }
+
+    /// Scrolls into view an element whose middle is scrolled out of what holds it: user-event sends a press to the
+    /// element wherever it is, and here it goes where the pointer is. The scrollers moved for it.
+    fn show(&mut self, element: &Element) -> Run<Vec<Scrolled>> {
+        let page = self.page()?;
+        let Some(centre) = targets::bounds(page, element).map(|bounds| bounds.center()) else {
+            return Ok(Vec::new());
+        };
+        let scrollers = targets::scrollers(page, element);
+        if (scrollers.iter()).all(|(at, ..)| page.dom[*at].bounds.contains(&centre)) {
+            return Ok(Vec::new());
+        }
+        let before: Vec<(usize, Point<Pixels>)> = (scrollers.iter())
+            .filter_map(|(at, ..)| Some((*at, targets::scroll_of(page, *at)?.0)))
+            .collect();
+        self.scroll_into_view(element, true)?;
+        let page = self.page()?;
+        Ok((before.into_iter())
+            .filter_map(|(scroller, was)| {
+                let set = targets::scroll_of(page, scroller)?.0;
+                Some(Scrolled { scroller, was, set })
+            })
+            .filter(|scrolled| scrolled.was != scrolled.set)
+            .collect())
     }
 
     /// The pointer's button pressed, or let go, where it is; then a frame.

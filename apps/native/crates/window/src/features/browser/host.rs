@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui_kit::{AnyView, App, Global, Task};
 
 use super::opener::{ConversationRuns, Goes, Links, PageRun, link_goes, run_goes};
+use crate::features::canvases::actions::DownloadFormat;
 use crate::features::canvases::model::{BoardPart, Pin};
 use crate::shared::cards::run_of::RunOpen;
 use crate::shared::composer::picked::{Picked, Rect};
@@ -18,16 +19,68 @@ pub trait PageHost {
     /// Shows the owner's page beside its conversation at `address`, with the run it is of, where it is one's. Whether it
     /// does: not where this computer can draw no page, or the owner gets none.
     fn beside(&self, owner: &str, address: &str, run: Option<&RunOpen>, cx: &mut App) -> bool;
+    /// Runs a run of the conversation's again, which the page beside it shows starting at once, and goes on to where it
+    /// was at `address` once it answers. Whether it does: not where nothing shows its page.
+    fn again(&self, _: &str, _: &PageRun, _: &str, _: &mut App) -> bool {
+        false
+    }
+    /// The owner's page as its own tab draws it; none where the app has none.
+    fn tab(&self, _: &str, _: &mut App) -> Option<AnyView> {
+        None
+    }
+    /// What the owner's page is called: its title, or its address where it has none.
+    fn title(&self, _: &str) -> Option<String> {
+        None
+    }
+    /// Closes the owner's page.
+    fn close(&self, _: &str, _: &mut App) {}
     /// Opens a conversation's link in the person's browser: plain http to the web too, as a thread's link may.
     fn outside(&self, address: &str, cx: &mut App);
     /// Draws a version of a canvas, a page or boards; none where this computer can draw no page.
     fn canvas(&self, _: CanvasAt, _: HearsCanvas, _: &mut App) -> Option<CanvasPlace> {
         None
     }
+    /// Shows a file in the viewer, `drawn` told once it is there to be looked at; none where this computer can draw no
+    /// page.
+    fn viewer(&self, _: FileAt, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<AnyView> {
+        None
+    }
+    /// Whether a version of a canvas can be downloaded here.
+    fn downloads(&self) -> bool {
+        false
+    }
+    /// Downloads a version of a canvas: asks where, at once, and makes it there; why it failed, where it did. Calling it
+    /// off isn't failing.
+    fn download(&self, _: CanvasDownload, _: &mut App) -> Task<Result<(), String>> {
+        Task::ready(Ok(()))
+    }
     /// A file of a version of a canvas, read from the artifact store where it is on this computer.
     fn canvas_file(&self, _: &str, _: &str, _: &mut App) -> Task<Option<Vec<u8>>> {
         Task::ready(None)
     }
+}
+
+/// A version of a canvas to download.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanvasDownload {
+    pub at: CanvasAt,
+    /// What it is saved as.
+    pub name: String,
+    pub format: DownloadFormat,
+    /// What a diagram says, for its drawing to be made from.
+    pub diagram: Option<String>,
+}
+
+/// A file on this computer for the viewer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileAt {
+    /// A version's of an artifact, in the artifact store: the file its manifest has at a path.
+    Artifact { manifest: String, path: String },
+    /// Anywhere else, by its name, which says what it is shown as, where its path doesn't.
+    Path {
+        name: String,
+        path: std::path::PathBuf,
+    },
 }
 
 /// A version of a canvas to draw.
@@ -145,6 +198,23 @@ pub fn open_run(
     go(owner, address, goes, cx);
 }
 
+/// Opens an address pressed in a conversation: `run`'s own, or a link's.
+pub fn opens(
+    owner: Option<&str>,
+    address: &str,
+    run: Option<RunOpen>,
+    runs: Option<&ConversationRuns<'_>>,
+    cx: &mut App,
+) -> Option<PageRun> {
+    match run {
+        Some(run) => {
+            open_run(owner, address, Some(run), runs, cx);
+            None
+        }
+        None => open_link(owner, address, runs, cx),
+    }
+}
+
 fn go(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<PageRun> {
     let host = host(cx);
     let (run, again) = match goes {
@@ -163,7 +233,11 @@ fn go(owner: Option<&str>, address: &str, goes: Goes, cx: &mut App) -> Option<Pa
         outside(host, address, cx);
         return None;
     }
-    again
+    // Its page says it, where there is one; else the conversation runs it.
+    again.filter(|run| match (&host, owner) {
+        (Some(host), Some(owner)) => !host.again(owner, run, address, cx),
+        _ => true,
+    })
 }
 
 fn outside(host: Option<Rc<dyn PageHost>>, address: &str, cx: &mut App) {

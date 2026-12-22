@@ -1,5 +1,7 @@
 //! The renderer's `shared/thread`, being ported (PORTING.md).
 
+#[cfg(feature = "views")]
+pub mod artifact_view;
 pub mod blocks;
 pub mod cards;
 #[cfg(feature = "views")]

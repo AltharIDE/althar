@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use althar_client::{HERE, Workspace};
-use althar_contract::{ConnectionList, ProjectNoteKeptBy};
+use althar_contract::{ConnectionList, ProjectNoteKeptBy, WorksIn};
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::IconName;
 use althar_kit::primitives::HeadingLevel;
@@ -32,7 +32,9 @@ use super::artifacts::ArtifactsModel;
 use super::code_view::{Trackers, artifacts, fork_offer};
 use super::general_view::general;
 use super::model::ProjectSettingsModel;
+use super::running_view::{Running, RunningLook};
 use super::sections::{FIRST_PROJECT_SECTION, PROJECT_GROUPS, section_text};
+use super::setups::SetupsModel;
 use super::standing::connections_need_you;
 use super::tasks_view::{Tasks, TasksLook};
 use super::tracker::ProjectTrackerModel;
@@ -48,6 +50,8 @@ use crate::features::repositories::page_view::RepositoryPage;
 use crate::features::repositories::view::{OnConnect, repositories};
 use crate::features::rules::model::RulesModel;
 use crate::features::rules::view::{Rules, RulesLook};
+use crate::features::runs::dialogs_view::RunDialogs;
+use crate::features::runs::model::RunsModel;
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
@@ -74,6 +78,9 @@ struct Look {
     putting: Option<Rc<PutOnHost>>,
 }
 
+/// The coordinator is asked to work out what the project runs: its conversation, the ask in its composer, unsent.
+pub struct AskCoordinator;
+
 /// The settings of a project, kept while its screen is.
 pub struct ProjectSettingsScreen {
     workspace: Rc<Workspace>,
@@ -95,6 +102,9 @@ pub struct ProjectSettingsScreen {
     althar: Setting,
     tasks: State<TasksLook>,
     ruling: State<RulesLook>,
+    running: State<RunningLook>,
+    runs: RunDialogs,
+    setups: SetupsModel,
     connections: Rc<ConnectionsModel>,
     dialog: Rc<ConnectDialog>,
     instructions: Entity<InstructionsSection>,
@@ -138,6 +148,19 @@ impl ProjectSettingsScreen {
             althar: Setting::new(workspace.clone(), &scope, true),
             tasks: State::new(TasksLook::default(), &scope),
             ruling: State::new(RulesLook::default(), &scope),
+            running: State::new(RunningLook::default(), &scope),
+            runs: RunDialogs {
+                model: RunsModel::new(workspace.clone(), project_id, &scope),
+                showing: State::new(None, &scope),
+                on_ask: {
+                    let me = cx.entity().downgrade();
+                    Rc::new(move |_, cx| {
+                        let _ = me.update(cx, |_, cx| cx.emit(AskCoordinator));
+                    })
+                },
+                after_edit: None,
+            },
+            setups: SetupsModel::new(workspace.clone(), project_id, &scope),
             artifacts: ArtifactsModel::new(workspace.clone(), project_id, &scope),
             dialog: ConnectDialog::new(
                 workspace.clone(),
@@ -176,6 +199,8 @@ impl ProjectSettingsScreen {
         self.look.set(Look::default());
         self.tasks.set(TasksLook::default());
         self.ruling.set(RulesLook::default());
+        self.running.set(RunningLook::default());
+        self.runs.show(None);
         if let Some(panel) = self.cloning.update(Option::take) {
             panel.put_away();
         }
@@ -185,7 +210,13 @@ impl ProjectSettingsScreen {
     pub fn set_shown(&self, shown: bool, cx: &App) {
         self.model.set_shown(shown);
         self.repositories.set_shown(shown);
+        self.runs.model.set_shown(shown);
         self.instructions.read(cx).set_shown(shown);
+    }
+
+    /// Whether something is open over the page, which has the keys from the press that opened it.
+    pub fn covered(&self) -> bool {
+        self.dialog.is_open() || self.model.removing() || self.runs.showing.read(Option::is_some)
     }
 
     /// The window came back to the front, as from a service's page a token was made on.
@@ -464,6 +495,8 @@ impl ProjectSettingsScreen {
     }
 }
 
+impl gpui_kit::EventEmitter<AskCoordinator> for ProjectSettingsScreen {}
+
 impl Render for ProjectSettingsScreen {
     fn render(
         &mut self,
@@ -511,8 +544,24 @@ impl Render for ProjectSettingsScreen {
                 .draw()
             }
             "general" => general(&self.model, &self.home, self.to_settings("computers")),
-            // Not ported yet.
-            _ => Vec::new(),
+            _ => {
+                let me = cx.entity().downgrade();
+                Running {
+                    dialogs: &self.runs,
+                    setups: &self.setups,
+                    repositories: all.clone(),
+                    worktrees: self.model.project().and_then(|project| project.worktrees),
+                    works_in: self
+                        .model
+                        .rules()
+                        .map_or(WorksIn::Worktree, |rules| rules.works_in),
+                    look: &self.running,
+                    on_works_in: Rc::new(move |_, cx| {
+                        let _ = me.update(cx, |this, cx| this.open("tasks", cx));
+                    }),
+                }
+                .draw()
+            }
         };
         // As the page's `.body` sets its sections apart.
         let body = body.into_iter().fold(

@@ -415,6 +415,8 @@ impl ReviewDraft {
             line = line.child(
                 el(&STYLES, "open")
                     .tag("a")
+                    .attr("href", href.clone())
+                    .attr("target", "_blank")
                     .on(div()
                         .id(named(&self.id, "open"))
                         .role(Role::Link)

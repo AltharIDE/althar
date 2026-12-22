@@ -32,7 +32,7 @@ pub fn register(registry: &mut Registry) {
 }
 
 /// What a story's `window={{ onClose: fn(), … }}` gives: each handler records its call.
-fn window_of(props: &Props) -> Option<TitleBarWindow> {
+pub(crate) fn window_of(props: &Props) -> Option<TitleBarWindow> {
     let window = props.at("window")?;
     let recorded = |name: &str| -> OnWindow {
         let handler = window.handler(name);

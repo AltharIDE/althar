@@ -1,15 +1,22 @@
 //! The window's bar: the home's tab, which can be dismissed, the settings' while they are open, and the projects', in the
 //! order the person put them (the renderer's `features/tabs`: `useTabs`, `TabsFrame`).
 
+use std::rc::Rc;
+
 use althar_client::HERE;
 use althar_contract::ProjectSummary;
 use althar_kit::foundations::ProjectInk;
 use althar_kit::foundations::keys::{command_down, primary_down};
-use althar_kit_chrome::project_tabs::{ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab};
+use althar_kit_chrome::project_tabs::{
+    PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
+};
+use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
 
 use super::WindowView;
+use crate::features::browser::host::host as page_host;
+use crate::features::workspaces::menu_view::{Placed, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
@@ -72,9 +79,12 @@ impl WindowView {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
                 self.go(Place::on(HERE, At::New), cx);
             }
-            Bar::NewProject => {
+            Bar::NewProject(folders) => {
                 self.let_new_go();
                 self.go(Place::on(HERE, At::New), cx);
+                if let Some(new) = self.new_project.as_ref().filter(|_| !folders.is_empty()) {
+                    new.read(cx).drop_in(&folders);
+                }
             }
             Bar::CloseNew => self.close_new(cx),
             Bar::Made(project_id) => {
@@ -85,7 +95,10 @@ impl WindowView {
                 self.tabs.change(tabs::home_opened);
                 self.go(self.home_place(), cx);
             }
-            Bar::Select(Some(id)) | Bar::Open(id) => self.go(self.place_of_tab(&id), cx),
+            Bar::Select(Some(id)) | Bar::Open(id) => {
+                self.by_tab = true;
+                self.go(self.place_of_tab(&id), cx);
+            }
             Bar::CloseHome => {
                 // Where another tab is left to have the window: the first project's, else the settings'.
                 let first = self.open_tabs().into_iter().next();
@@ -96,7 +109,10 @@ impl WindowView {
                 self.tabs.change(tabs::home_dismissed);
                 if matches!(self.navigator.asked().at, At::Home { .. }) {
                     match first {
-                        Some(first) => self.go(self.place_of_tab(&first), cx),
+                        Some(first) => {
+                            self.by_tab = true;
+                            self.go(self.place_of_tab(&first), cx);
+                        }
                         None => self.open_settings(None, cx),
                     }
                 }
@@ -143,6 +159,20 @@ impl WindowView {
                 self.observing.remove(&key);
             }
         }
+    }
+
+    /// The pages in tabs of their own, by title, or by address where they have none yet.
+    fn page_tabs(&self, cx: &App) -> Vec<PageTab> {
+        let host = page_host(cx);
+        let on = &self.navigator.asked().at;
+        let tab = |owner: String| PageTab {
+            title: (host.as_ref().and_then(|host| host.title(&owner)))
+                .unwrap_or_else(|| words().app.projects.tabs_frame.page.to_owned())
+                .into(),
+            current: matches!(on, At::Page { owner: one } if *one == owner),
+            id: owner.into(),
+        };
+        self.pages().tabs().into_iter().map(tab).collect()
     }
 
     /// The tab of the project being made, at the end of the bar; once made, its own has its id and stands in its place.
@@ -218,7 +248,7 @@ impl WindowView {
             && self.navigator.asked().workspace == HERE
             && self.starting().is_none()
         {
-            self.on_bar(Bar::NewProject, cx);
+            self.on_bar(Bar::NewProject(Vec::new()), cx);
             return true;
         }
         if modifiers.control && !modifiers.platform && !modifiers.alt && keystroke.key == "tab" {
@@ -247,7 +277,7 @@ impl WindowView {
     }
 
     /// The project whose tab has the window: the one on show, or a task's.
-    fn current_tab(&self) -> Option<String> {
+    pub(super) fn current_tab(&self) -> Option<String> {
         let asked = self.navigator.asked();
         match &asked.at {
             At::Thread { thread_id } => self.tabs.get().project_of(thread_id).map(str::to_owned),
@@ -302,6 +332,7 @@ impl WindowView {
                 current: on_settings,
             }),
             tabs: open.iter().map(|id| tab_of(id)).chain(making).collect(),
+            pages: self.page_tabs(cx),
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
             maximized: window.is_maximized(),
@@ -346,19 +377,55 @@ impl WindowView {
             })
             // Projects are made on this computer's workspace; one elsewhere's come with its new project page.
             .when(workspace == HERE, |bar| {
-                bar.on_new_project(says(Going::Bar(Bar::NewProject)))
+                bar.on_new_project(says(Going::Bar(Bar::NewProject(Vec::new()))))
+            })
+            .on_select_page({
+                let (goes, on) = (self.goes.clone(), workspace.clone());
+                move |owner, _, cx| {
+                    let page = At::Page {
+                        owner: owner.to_string(),
+                    };
+                    goes.go(Place::on(on.clone(), page), cx);
+                }
+            })
+            .on_close_page({
+                let pages = self.pages();
+                move |owner, _, cx| {
+                    if let Some(host) = page_host(cx) {
+                        host.close(&owner, cx);
+                    }
+                    pages.forget(&owner);
+                }
             })
             .on_select_settings(says(Going::OpenSettings(None)))
             .on_close_settings(says(Going::Bar(Bar::CloseSettings)))
             .when_some(
-                self.workspaces_menu
-                    .as_ref()
-                    .and_then(|menu| menu(&workspace, cx)),
-                |bar, menu| {
-                    bar.end(crate::features::workspaces::menu_view::workspaces_menu(
-                        menu,
-                    ))
+                self.workspaces_placed(&workspace, cx),
+                |bar, menu| match menu.leads {
+                    true => bar.start(menu.drawn),
+                    false => bar.end(menu.drawn),
                 },
             )
+            .when_some(self.bar_end(), |bar, end| {
+                (end.read(cx).parts())
+                    .into_iter()
+                    .fold(bar, ProjectTabs::end)
+            })
+    }
+
+    /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.
+    fn workspaces_placed(&self, workspace: &str, cx: &App) -> Option<Placed> {
+        let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
+        let goes = self.goes.clone();
+        // A phone pairs only where the workspace takes that from this window.
+        if self.pairs_phones(cx) {
+            let goes = goes.clone();
+            menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
+        }
+        Some(workspaces_menu(
+            menu,
+            self.workspaces_open,
+            Rc::new(move |open, _, cx| goes.tell(Going::Workspaces(open), cx)),
+        ))
     }
 }

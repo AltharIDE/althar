@@ -42,6 +42,13 @@ pub struct Pill {
     pub leaving: bool,
 }
 
+impl Pill {
+    /// What it opens by on the edge.
+    pub fn opens_by(&self) -> String {
+        format!("merging:{}", self.id)
+    }
+}
+
 #[derive(Default)]
 struct Pinned {
     groups: Vec<MergingGroup>,

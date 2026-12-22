@@ -12,6 +12,7 @@
 //! - [`api`]: any call a screen makes beside the store's own ([`Calls`]); [`reads`]: what it reads beside the store,
 //!   each by its key, kept current by the feed ([`Reads`]); [`pressing`]: a press on what isn't the store's
 //!   ([`Presses`]).
+//! - [`computer`]: tasks' use of this computer, a port the shell answers.
 //! - [`dictation`]: dictation on this computer, a port the shell answers.
 //!
 //! Data flows one way: the workspace's feed moves the store, the store says it moved, whoever reads it reads its
@@ -20,6 +21,7 @@
 
 pub mod api;
 pub mod calls;
+pub mod computer;
 pub mod connected;
 pub mod dictation;
 pub mod elsewhere;
