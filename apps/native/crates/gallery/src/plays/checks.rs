@@ -92,12 +92,7 @@ impl<H: Host> Driver<'_, H> {
             Assert::Focused => {
                 let element = self.one(&target()?)?;
                 let page = self.page()?;
-                let focused = match element {
-                    // A focused container's active descendant is what a screen reader says has focus.
-                    Element::Node(id) => page.focus == Some(id) || page.active == Some(id),
-                    Element::Body => page.focus.is_none(),
-                    _ => false,
-                };
+                let focused = targets::focused(page, &element);
                 holds(focused, &format!("focus is on {}", focus_said(page)))
             }
             Assert::Disabled => {
@@ -196,42 +191,8 @@ impl<H: Host> Driver<'_, H> {
                 holds(has == *value, &format!("its {property} is “{has}”"))
             }
             Assert::Attribute { name, value } => {
-                // An element found by a selector has its attributes as the CSS engine drew it with.
-                if let Element::Dom(at) = self.one(&target()?)? {
-                    let page = self.page()?;
-                    let has = targets::dom_index(page, &at).and_then(|index| {
-                        let element = &page.dom[index];
-                        match name.as_str() {
-                            "class" => Some(
-                                element
-                                    .classes
-                                    .iter()
-                                    .map(|class| class.as_ref())
-                                    .collect::<Vec<_>>()
-                                    .join(" "),
-                            ),
-                            _ => element
-                                .attrs
-                                .iter()
-                                .find(|(attr, _)| attr.as_ref() == name)
-                                .map(|(_, value)| value.to_string()),
-                        }
-                    });
-                    return match value {
-                        None => holds(has.is_some(), &format!("it has no {name}")),
-                        Some(value) => holds(
-                            has.as_deref().is_some_and(|has| value.matches(has)),
-                            &format!("its {name} is {}", has.as_deref().unwrap_or("not set")),
-                        ),
-                    };
-                }
-                // One the CSS engine drew it with is read whatever it is (an `img`'s `src`, a `data-*`); of the rest,
-                // only what a node publishes.
-                let node = self.node_of(&target()?)?;
-                let has = node.attribute(name);
-                if has.is_none() && !Node::publishes(name) {
-                    return fails(format!("native publishes no {name} attribute"));
-                }
+                let element = self.one(&target()?)?;
+                let has = self.attribute(&element, name)?;
                 match value {
                     None => holds(has.is_some(), &format!("it has no {name}")),
                     Some(value) => holds(
@@ -316,7 +277,10 @@ impl<H: Host> Driver<'_, H> {
             Assert::Same(other) => {
                 let element = self.one(&target()?)?;
                 let other = self.one(other)?;
-                holds(element == other, "it is another element")
+                holds(
+                    targets::same(self.page()?, &element, &other),
+                    "it is another element",
+                )
             }
             Assert::Contains(other) => {
                 let element = self.one(&target()?)?;
@@ -368,18 +332,61 @@ impl<H: Host> Driver<'_, H> {
         }
     }
 
+    /// An element's attribute now, `None` where it has none: as the CSS engine drew it with, whatever it is (an `img`'s
+    /// `src`, a `data-*`, its classes by their modules' names), or as its node publishes it. One neither can say stops
+    /// the play, saying so.
+    pub(super) fn attribute(&mut self, element: &Element, name: &str) -> Run<Option<String>> {
+        let page = self.page()?;
+        let drawn = targets::dom_of(page, element);
+        if let Some(at) = drawn {
+            let dom = &page.dom[at];
+            if name == "class" {
+                let classes: Vec<&str> = dom.classes.iter().map(AsRef::as_ref).collect();
+                return Ok(Some(classes.join(" ")));
+            }
+            if let Some((_, value)) = dom.attrs.iter().find(|(attr, _)| attr.as_ref() == name) {
+                return Ok(Some(value.to_string()));
+            }
+        }
+        let id = match element {
+            Element::Node(id) => Some(*id),
+            _ => drawn.and_then(|at| page.dom[at].node),
+        };
+        match id.and_then(|id| page.node(id)) {
+            Some(node) => match node.attribute(name) {
+                None if drawn.is_none() && !Node::publishes(name) => {
+                    fails(format!("native publishes no {name} attribute"))
+                }
+                has => Ok(has),
+            },
+            None if drawn.is_some() => Ok(None),
+            None => fails("native can't read its attributes: the CSS engine didn't draw it"),
+        }
+    }
+
     /// The node a target finds: a check of a state is of a node of the tree.
     fn node_of(&mut self, target: &Target) -> Run<Node> {
-        match self.one(target)? {
-            Element::Node(id) => match self.page()?.node(id) {
+        let element = self.one(target)?;
+        self.node(&element)
+    }
+
+    /// The node of the tree an element is.
+    pub(super) fn node(&mut self, element: &Element) -> Run<Node> {
+        let page = self.page()?;
+        let own = match element {
+            Element::Dom(_) => targets::dom_of(page, element)
+                .and_then(|at| page.dom[at].node)
+                .map(Element::Node),
+            _ => None,
+        };
+        match own.unwrap_or_else(|| element.clone()) {
+            Element::Node(id) => match page.node(id) {
                 Some(node) => Ok(node.clone()),
                 None => fails("it isn't there"),
             },
             Element::Text(_) => fails("words alone have no states: no part of the tree holds them"),
             Element::Root | Element::Body => fails("the page itself has no states"),
-            Element::Dom(_) => fails(
-                "an element found by a selector has no node of the tree: only its attributes are read",
-            ),
+            Element::Dom(_) => fails("it is no node of the tree: only its attributes are read"),
         }
     }
 
@@ -490,44 +497,11 @@ impl<H: Host> Driver<'_, H> {
             }
             Measure::Element { kind, side, of } => {
                 let element = self.one(of)?;
-                let page = self.page()?;
-                let Some(bounds) = targets::bounds(page, &element) else {
-                    return fails("it isn't there");
-                };
-                match (kind.as_str(), side.as_str()) {
-                    // An element's offset and client sizes are whole pixels of its box; native draws no scrollbar
-                    // into it.
-                    ("offset" | "client", "width") => {
-                        Ok(f32::from(bounds.size.width).round() as f64)
-                    }
-                    ("offset" | "client", "height") => {
-                        Ok(f32::from(bounds.size.height).round() as f64)
-                    }
-                    // How far what it holds runs, from its own top left: its box, or past it where what it holds
-                    // runs on (a scroller's content, laid out whole and moved by its scroll).
-                    ("scroll", "width" | "height") => {
-                        let runs = targets::extent(page, &element).unwrap_or(bounds);
-                        let size = match side.as_str() {
-                            "width" => runs.right().max(bounds.right()) - bounds.left(),
-                            _ => runs.bottom().max(bounds.bottom()) - bounds.top(),
-                        };
-                        Ok(f32::from(size).round() as f64)
-                    }
-                    // How far the play scrolled it; a part it didn't scroll is at its start.
-                    ("scroll", "top" | "left") => {
-                        let scrolled = match &element {
-                            Element::Node(id) => self.scrolled.get(id).copied(),
-                            _ => None,
-                        }
-                        .unwrap_or_default();
-                        Ok(f64::from(if side == "top" {
-                            scrolled.0
-                        } else {
-                            scrolled.1
-                        }))
-                    }
-                    _ => fails(format!("native publishes no {kind} {side} of a part")),
-                }
+                self.size_of(&element, kind, side)
+            }
+            Measure::Js(said) => {
+                let names = self.names.clone();
+                Ok(self.work(said, &names)?.as_number())
             }
             Measure::Op { op, of } => {
                 let of = of
@@ -556,6 +530,64 @@ impl<H: Host> Driver<'_, H> {
         }
     }
 
+    /// An element's scroll, client or offset size, or how far it has scrolled.
+    pub(super) fn size_of(&mut self, element: &Element, kind: &str, side: &str) -> Run<f64> {
+        let page = self.page()?;
+        let Some(bounds) = targets::bounds(page, element) else {
+            return fails("it isn't there");
+        };
+        let kept = targets::dom_of(page, element)
+            .and_then(|at| page.dom[at].interactive.clone())
+            .filter(|kept| kept.scroll.is_some());
+        match (kind, side) {
+            // What it holds, as it was laid out in it, where it scrolls.
+            ("scroll", "width" | "height") if kept.is_some() => {
+                let content = kept.expect("asked just now").content;
+                let size = match side {
+                    "width" => content.width.max(bounds.size.width),
+                    _ => content.height.max(bounds.size.height),
+                };
+                Ok(f32::from(size).round() as f64)
+            }
+            ("scroll", "top" | "left") if kept.is_some() => {
+                let at = kept
+                    .and_then(|kept| kept.scroll)
+                    .map(|scroll| *scroll.borrow())
+                    .unwrap_or_default();
+                let far = -f32::from(if side == "top" { at.y } else { at.x });
+                Ok(f64::from(far.max(0.)))
+            }
+            // An element's offset and client sizes are whole pixels of its box; native draws no scrollbar
+            // into it.
+            ("offset" | "client", "width") => Ok(f32::from(bounds.size.width).round() as f64),
+            ("offset" | "client", "height") => Ok(f32::from(bounds.size.height).round() as f64),
+            // How far what it holds runs, from its own top left: its box, or past it where what it holds
+            // runs on (a scroller's content, laid out whole and moved by its scroll).
+            ("scroll", "width" | "height") => {
+                let runs = targets::extent(page, element).unwrap_or(bounds);
+                let size = match side {
+                    "width" => runs.right().max(bounds.right()) - bounds.left(),
+                    _ => runs.bottom().max(bounds.bottom()) - bounds.top(),
+                };
+                Ok(f32::from(size).round() as f64)
+            }
+            // How far the play scrolled it; a part it didn't scroll is at its start.
+            ("scroll", "top" | "left") => {
+                let scrolled = match element {
+                    Element::Node(id) => self.scrolled.get(id).copied(),
+                    _ => None,
+                }
+                .unwrap_or_default();
+                Ok(f64::from(if side == "top" {
+                    scrolled.0
+                } else {
+                    scrolled.1
+                }))
+            }
+            _ => fails(format!("native publishes no {kind} {side} of a part")),
+        }
+    }
+
     /// A measure kept, as the play's `const` keeps it: the number, or the whole box, as it is now.
     pub(super) fn keep_measure(&mut self, kept: &Kept, name: &str) -> Run<()> {
         match kept {
@@ -581,7 +613,7 @@ impl<H: Host> Driver<'_, H> {
 }
 
 /// An edge or size of a box, as `getBoundingClientRect` names it.
-fn side_of(bounds: Bounds<Pixels>, side: &str) -> Run<f64> {
+pub(super) fn side_of(bounds: Bounds<Pixels>, side: &str) -> Run<f64> {
     let value = match side {
         "top" | "y" => bounds.top(),
         "left" | "x" => bounds.left(),

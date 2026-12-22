@@ -6,15 +6,16 @@
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
 use anyhow::{Result, anyhow};
-use gpui_kit::{Bounds, Modifiers, Pixels, point, px};
+use gpui_kit::{Bounds, Modifiers, Pixels, Point, point, px};
 
 use super::{
     Failed, Played,
     checks::Told,
     host::{Host, Op, Recording},
     page::Page,
-    script::{Kind, Script, Step, Target},
+    script::{Asked, Kind, Script, Step, Target},
     targets::{self, Element, Found, Refs},
+    work::Names,
 };
 use crate::tree::Drawing;
 
@@ -22,8 +23,6 @@ use crate::tree::Drawing;
 pub const PATIENCE: Duration = Duration::from_millis(1000);
 /// How often a `waitFor`, a check or a target is tried again: Testing Library's interval.
 pub const INTERVAL: Duration = Duration::from_millis(50);
-/// A frame of a 60 Hz display, as the capture steps its own.
-pub const FRAME: Duration = Duration::from_millis(16);
 /// How long Storybook waits after a story's play (or its first render) before it looks whether animations still
 /// run, and then, with none running, calls `afterEach` and says the story is rendered (`waitForAnimations`).
 pub const COMPLETING: Duration = Duration::from_millis(100);
@@ -63,6 +62,8 @@ pub struct Driver<'a, H: Host> {
     pub(super) refs: Refs,
     pub(super) boxes: HashMap<String, Bounds<Pixels>>,
     pub(super) numbers: HashMap<String, f64>,
+    /// What the play's own names stand for, where only the page could say (`let`, `loop`).
+    pub(super) names: Names,
     pub(super) drawing: &'a Drawing,
     /// How many calls of each mock were forgotten (`clearCalls`).
     pub(super) cleared: HashMap<String, usize>,
@@ -75,6 +76,9 @@ pub struct Driver<'a, H: Host> {
     pub(super) held: Vec<String>,
     /// Whether the pointer has moved onto the page: it is taken off it at the end.
     pub(super) moved: bool,
+    /// Where it is, and whether its button is down.
+    pub(super) pointer: Point<Pixels>,
+    pub(super) pressing: bool,
     /// Whether files are being dragged over the window.
     pub(super) dragging: bool,
     /// How far a scroller has been scrolled by the play, by the part scrolled.
@@ -97,6 +101,7 @@ impl<'a, H: Host> Driver<'a, H> {
             refs: Refs::default(),
             boxes: HashMap::new(),
             numbers: HashMap::new(),
+            names: Names::default(),
             drawing,
             cleared: HashMap::new(),
             root,
@@ -105,6 +110,8 @@ impl<'a, H: Host> Driver<'a, H> {
             modifiers: Modifiers::default(),
             held: Vec::new(),
             moved: false,
+            pointer: Point::default(),
+            pressing: false,
             dragging: false,
             scrolled: HashMap::new(),
             patience: PATIENCE,
@@ -166,7 +173,7 @@ impl<'a, H: Host> Driver<'a, H> {
                 if asked == 0 || self.elapsed >= until {
                     break false;
                 }
-                self.op(Op::Tick(FRAME))?;
+                self.op(Op::Tick(self.window.next_frame()))?;
             };
             if !given_back {
                 self.op(Op::Blur)?;
@@ -247,11 +254,15 @@ impl<'a, H: Host> Driver<'a, H> {
                 }
             }
             Kind::If {
-                check,
+                asked,
                 then,
                 otherwise,
             } => {
-                let holds = self.check(check)?.is_none();
+                let holds = match asked {
+                    Asked::Check(check) => self.check(check)?,
+                    Asked::Expect(said) => self.expects(said)?,
+                }
+                .is_none();
                 for inner in if holds { then } else { otherwise } {
                     self.step(inner, true)?;
                 }
@@ -269,6 +280,26 @@ impl<'a, H: Host> Driver<'a, H> {
                 };
                 for element in list {
                     self.refs.keep(keep, Found::One(Some(element)));
+                    for inner in steps {
+                        self.step(inner, true)?;
+                    }
+                }
+            }
+            Kind::Let { name, said } => {
+                let names = self.names.clone();
+                let value = self.work(said, &names).map_err(said_with)?;
+                self.names.set(name, value);
+            }
+            Kind::Expect(said) => {
+                if let Some(why) = self.holds(patient, |driver| driver.expects(said))? {
+                    return Err(said_with(Stop::Play(why)));
+                }
+            }
+            Kind::Loop { name, of, steps } => {
+                let names = self.names.clone();
+                let each = self.work(of, &names).and_then(super::work::Val::list);
+                for one in each.map_err(said_with)? {
+                    self.names.set(name, one);
                     for inner in steps {
                         self.step(inner, true)?;
                     }
@@ -354,9 +385,25 @@ impl<'a, H: Host> Driver<'a, H> {
         target: &Target,
         optional: bool,
     ) -> Run<std::result::Result<Found, targets::Why>> {
+        let given = match target.works() {
+            true => {
+                let names = self.names.clone();
+                match self.given(target.clone(), &names) {
+                    Ok(given) => Some(given),
+                    Err(Stop::Play(why)) => return Ok(Err(why)),
+                    Err(capture) => return Err(capture),
+                }
+            }
+            false => None,
+        };
         self.page()?;
         let page = self.page.as_ref().expect("read just now");
-        Ok(targets::find(page, &self.refs, target, optional))
+        Ok(targets::find(
+            page,
+            &self.refs,
+            given.as_ref().unwrap_or(target),
+            optional,
+        ))
     }
 
     /// The page as the last frame drew it.
@@ -389,11 +436,11 @@ impl<'a, H: Host> Driver<'a, H> {
         self.frame()
     }
 
-    /// Time passing as a browser passes it: a frame every 16 ms.
+    /// Time passing as a browser passes it, frame by frame.
     pub(super) fn advance(&mut self, by: Duration) -> Run<()> {
         let mut left = by;
         while !left.is_zero() {
-            let step = left.min(FRAME);
+            let step = left.min(self.window.next_frame());
             self.frame_after(step)?;
             left -= step;
         }
