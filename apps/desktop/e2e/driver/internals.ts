@@ -252,3 +252,22 @@ export const shootPickerRow = async (app: App, path: string): Promise<void> => {
     .last()
     .screenshot({ path, scale: 'css', animations: 'disabled' })
 }
+
+/**
+ * How many colours a line one pixel wide has from under `above` to `below`, left of them where nothing else is drawn:
+ * one, where the paper is bare between two rows, and more where a rule parts them.
+ */
+export const coloursBetween = async (app: App, above: Loc, below: Loc): Promise<number> => {
+  const [one, other] = [await above.boundingBox(), await below.boundingBox()]
+  if (one === null || other === null) throw new Error('Nothing to read between')
+  const folder = mkdtempSync(join(tmpdir(), 'althar-rule-'))
+  const path = join(folder, 'shot.png')
+  try {
+    await app.window.screenshot({ path, animations: 'disabled' })
+    const top = Math.ceil(one.y + one.height)
+    const crop = `1x${Math.floor(other.y) - top}+${Math.round(other.x - 100)}+${top}`
+    return Number(execFileSync('convert', [path, '-crop', crop, '+repage', '-format', '%k', 'info:'], { encoding: 'utf8' }))
+  } finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+}
