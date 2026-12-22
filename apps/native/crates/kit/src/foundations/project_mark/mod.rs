@@ -13,8 +13,8 @@ use std::{f64::consts::PI, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, BoxShadow, Hsla, IntoElement, ParentElement, Refineable, RenderOnce, Rgba, SharedString,
-    StyleRefinement, Styled, Window, div, point, px,
+    AnyElement, App, BoxShadow, Hsla, IntoElement, ParentElement, Refineable, RenderOnce, Rgba,
+    SharedString, StyleRefinement, Styled, Window, div, point, px,
 };
 
 pub use drawing::{CellFill, CellShape, MarkCell, ProjectInk, composition, project_ink};
@@ -24,7 +24,10 @@ use super::{
     loops,
     picture::{Picture, css},
 };
-use crate::theme::{ActiveTheme, colour};
+use crate::{
+    observe::{Moves, READS, styled_part},
+    theme::{ActiveTheme, colour},
+};
 
 /// What a story gives a mark, as `ProjectMarkProps` names it.
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
@@ -226,7 +229,8 @@ impl RenderOnce for ProjectMark {
                     .left(px(-gap - 1.))
                     .top(px(-gap - 1.))
                     .size(px(width + 2.))
-                    .child(ring),
+                    .child(ring)
+                    .children(READS.then(|| arc_said(width, window))),
             );
         }
 
@@ -252,6 +256,23 @@ impl RenderOnce for ProjectMark {
         }
         mark
     }
+}
+
+/// The arc for the motion capture (`.arc`), which paints nothing: its box, and the ink it inherits, which the web's lists
+/// where that eases round it, as its own animation runs.
+fn arc_said(width: f32, window: &Window) -> AnyElement {
+    let arc = div()
+        .absolute()
+        .left(px(1.75))
+        .top(px(1.75))
+        .size(px(width - 1.5))
+        .into_any_element();
+    let moves = Moves {
+        ran: true,
+        ..Moves::default()
+    };
+    let ink = window.text_style().color;
+    styled_part(arc, "arc", None, None, Some(ink), None, moves)
 }
 
 /// `color-mix(in srgb, a <share>, b)`, both opaque.

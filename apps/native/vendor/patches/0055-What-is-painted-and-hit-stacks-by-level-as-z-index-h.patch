@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 10:42:07 +0000
-Subject: [PATCH 54/56] What is painted and hit stacks by level, as z-index has
+Subject: [PATCH 55/57] What is painted and hit stacks by level, as z-index has
  it
 
 Window::with_stacking wraps what an element prepaints and paints in a stack at a level among what is around it. Hitboxes and paint operations stay in the order they were made, which is what cached views, the reading order and events bubbling go by; the pointer's test and the scene are read in the stacked order, worked out only where a level is out of order.
@@ -15,7 +15,7 @@ Window::with_stacking wraps what an element prepaints and paints in a stack at a
  create mode 100644 gpui/src/stacking.rs
 
 diff --git a/gpui/src/elements/div.rs b/gpui/src/elements/div.rs
-index 7039f4e..7af2d12 100644
+index b3f67ec..f0b1bf6 100644
 --- a/gpui/src/elements/div.rs
 +++ b/gpui/src/elements/div.rs
 @@ -2144,6 +2144,7 @@ impl Element for Div {
@@ -26,7 +26,7 @@ index 7039f4e..7af2d12 100644
  
                  window.with_image_cache(image_cache, |window| {
                      window.with_element_offset(scroll_offset, |window| {
-@@ -2766,6 +2767,7 @@ impl Interactivity {
+@@ -2768,6 +2769,7 @@ impl Interactivity {
                                              }
                                          }
  
@@ -47,7 +47,7 @@ index d4c268b..e3d2c46 100644
  mod spring;
  mod style;
 diff --git a/gpui/src/scene.rs b/gpui/src/scene.rs
-index e3154f0..b5ed7ce 100644
+index 42b5559..3e1da1d 100644
 --- a/gpui/src/scene.rs
 +++ b/gpui/src/scene.rs
 @@ -4,6 +4,7 @@
@@ -58,7 +58,7 @@ index e3154f0..b5ed7ce 100644
  use crate::{
      AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, HitboxId, Hsla,
      NativeViewId, Path, PathTiles, Pixels, Point, Radians, Rgba, ScaledPixels, Size,
-@@ -352,6 +353,10 @@ impl Scene {
+@@ -355,6 +356,10 @@ impl Scene {
          self.paint_operations.len()
      }
  
@@ -69,7 +69,7 @@ index e3154f0..b5ed7ce 100644
      pub fn push_layer(&mut self) {
          self.layer_stack.push(self.layers.len());
          self.layers.push_back(Layer {
-@@ -678,6 +683,7 @@ impl Scene {
+@@ -698,6 +703,7 @@ impl Scene {
                  }
                  PaintOperation::StartLayer => self.push_layer(),
                  PaintOperation::EndLayer => self.pop_layer(),
@@ -77,7 +77,7 @@ index e3154f0..b5ed7ce 100644
                  PaintOperation::Looped(looped) => {
                      if let Some(within) = self.loop_stack.last() {
                          let within = *within;
-@@ -701,6 +707,16 @@ impl Scene {
+@@ -721,6 +727,16 @@ impl Scene {
      pub fn finish(&mut self) {
          debug_assert!(self.layer_stack.is_empty(), "unbalanced scene layers");
          debug_assert!(self.loop_stack.is_empty(), "a loop still being painted");
@@ -94,7 +94,7 @@ index e3154f0..b5ed7ce 100644
          self.follow_loops();
          let keys = &mut Vec::new();
          sort_in_place(&mut self.shadows, keys, |shadow| (shadow.order, 0));
-@@ -926,6 +942,8 @@ pub(crate) enum PaintOperation {
+@@ -946,6 +962,8 @@ pub(crate) enum PaintOperation {
      /// What a loop moves, as it rests.
      Looped(Looped),
      StartLoop(PaintedLoop),
@@ -276,7 +276,7 @@ index 0000000..d039fe3
 +    }
 +}
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 6096837..b8446a7 100644
+index ef905e4..f561e0e 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -5,6 +5,7 @@ use crate::Inspector;
@@ -286,8 +286,8 @@ index 6096837..b8446a7 100644
 +use crate::stacking::StackMark;
  use crate::taffy::TaffyLayoutEngine;
  use crate::{
-     scene::{Fade, Ink},
-@@ -250,6 +251,10 @@ impl WindowInvalidator {
+     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+@@ -254,6 +255,10 @@ impl WindowInvalidator {
          }
      }
  
@@ -298,7 +298,7 @@ index 6096837..b8446a7 100644
      pub fn set_phase(&self, phase: DrawPhase) {
          self.inner.borrow_mut().draw_phase = phase
      }
-@@ -1069,6 +1074,9 @@ pub(crate) struct Frame {
+@@ -1073,6 +1078,9 @@ pub(crate) struct Frame {
      pub(crate) dispatch_tree: DispatchTree,
      pub(crate) scene: Scene,
      pub(crate) hitboxes: Vec<Hitbox>,
@@ -308,7 +308,7 @@ index 6096837..b8446a7 100644
      pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
      pub(crate) deferred_draws: Vec<DeferredDraw>,
      pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
-@@ -1089,6 +1097,7 @@ pub(crate) struct Frame {
+@@ -1093,6 +1101,7 @@ pub(crate) struct Frame {
  #[derive(Clone, Default)]
  pub(crate) struct PrepaintStateIndex {
      hitboxes_index: usize,
@@ -316,7 +316,7 @@ index 6096837..b8446a7 100644
      tooltips_index: usize,
      deferred_draws_index: usize,
      dispatch_tree_index: usize,
-@@ -1127,6 +1136,8 @@ impl Frame {
+@@ -1131,6 +1140,8 @@ impl Frame {
              dispatch_tree,
              scene: Scene::default(),
              hitboxes: Vec::new(),
@@ -325,7 +325,7 @@ index 6096837..b8446a7 100644
              window_control_hitboxes: Vec::new(),
              deferred_draws: Vec::new(),
              input_handlers: Vec::new(),
-@@ -1159,6 +1170,8 @@ impl Frame {
+@@ -1163,6 +1174,8 @@ impl Frame {
          self.cursor_styles.clear();
          self.painted_images.clear();
          self.hitboxes.clear();
@@ -334,7 +334,7 @@ index 6096837..b8446a7 100644
          self.window_control_hitboxes.clear();
          self.deferred_draws.clear();
          self.tab_stops.clear();
-@@ -1195,7 +1208,9 @@ impl Frame {
+@@ -1199,7 +1212,9 @@ impl Frame {
      pub(crate) fn hit_test(&self, position: Point<Pixels>) -> HitTest {
          let mut set_hover_hitbox_count = false;
          let mut hit_test = HitTest::default();
@@ -345,7 +345,7 @@ index 6096837..b8446a7 100644
              let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
              let position = if hitbox.paint_scale.is_identity() {
                  position
-@@ -4831,7 +4846,9 @@ impl Window {
+@@ -4843,7 +4858,9 @@ impl Window {
              .as_mut()
              .unwrap()
              .stretch_auto_size_to_fill(root_layout_id, root_size, scale_factor);
@@ -356,7 +356,7 @@ index 6096837..b8446a7 100644
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          let inspector_element = self.prepaint_inspector(_inspector_width, cx);
-@@ -4861,13 +4878,15 @@ impl Window {
+@@ -4873,13 +4890,15 @@ impl Window {
              tooltip_element = self.prepaint_tooltip(cx);
          }
  
@@ -373,7 +373,7 @@ index 6096837..b8446a7 100644
  
          #[cfg(any(feature = "inspector", debug_assertions))]
          self.paint_inspector(inspector_element, cx);
-@@ -5035,6 +5054,7 @@ impl Window {
+@@ -5047,6 +5066,7 @@ impl Window {
                      )
                  };
                  self.next_frame.dispatch_tree.set_active_node(parent_node);
@@ -381,7 +381,7 @@ index 6096837..b8446a7 100644
  
                  let prepaint_start = self.prepaint_index();
                  if let Some(mut element) = element {
-@@ -5064,6 +5084,7 @@ impl Window {
+@@ -5076,6 +5096,7 @@ impl Window {
                      self.reuse_prepaint(prepaint_range);
                  }
                  let prepaint_end = self.prepaint_index();
@@ -389,7 +389,7 @@ index 6096837..b8446a7 100644
                  self.next_frame.deferred_draws[deferred_draw_ix].prepaint_range =
                      prepaint_start..prepaint_end;
              }
-@@ -5093,6 +5114,7 @@ impl Window {
+@@ -5105,6 +5126,7 @@ impl Window {
                  .dispatch_tree
                  .set_active_node(deferred_draw.parent_node);
  
@@ -397,7 +397,7 @@ index 6096837..b8446a7 100644
              let paint_start = self.paint_index();
              let content_mask = deferred_draw.content_mask;
              if let Some(element) = deferred_draw.element.as_mut() {
-@@ -5110,6 +5132,7 @@ impl Window {
+@@ -5122,6 +5144,7 @@ impl Window {
                  self.reuse_paint(deferred_draw.paint_range.clone());
              }
              let paint_end = self.paint_index();
@@ -405,7 +405,7 @@ index 6096837..b8446a7 100644
              deferred_draw.paint_range = paint_start..paint_end;
          }
          self.next_frame.deferred_draws = deferred_draws;
-@@ -5126,6 +5149,7 @@ impl Window {
+@@ -5138,6 +5161,7 @@ impl Window {
      pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
          PrepaintStateIndex {
              hitboxes_index: self.next_frame.hitboxes.len(),
@@ -413,7 +413,7 @@ index 6096837..b8446a7 100644
              tooltips_index: self.next_frame.tooltip_requests.len(),
              deferred_draws_index: self.next_frame.deferred_draws.len(),
              dispatch_tree_index: self.next_frame.dispatch_tree.len(),
-@@ -5135,6 +5159,13 @@ impl Window {
+@@ -5147,6 +5171,13 @@ impl Window {
      }
  
      pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
@@ -427,7 +427,7 @@ index 6096837..b8446a7 100644
          self.next_frame.hitboxes.extend(
              self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
                  .iter()
-@@ -5649,6 +5680,10 @@ impl Window {
+@@ -5723,6 +5754,10 @@ impl Window {
          let result = f(self);
          if result.is_err() {
              self.next_frame.hitboxes.truncate(index.hitboxes_index);
@@ -438,7 +438,7 @@ index 6096837..b8446a7 100644
              self.next_frame
                  .tooltip_requests
                  .truncate(index.tooltips_index);
-@@ -5937,6 +5972,46 @@ impl Window {
+@@ -6011,6 +6046,46 @@ impl Window {
          });
      }
  

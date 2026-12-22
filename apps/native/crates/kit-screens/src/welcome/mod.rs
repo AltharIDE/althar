@@ -12,8 +12,7 @@
 //! reduced motion, or `still`, every scene arrives finished.
 //!
 //! - The step is the consumer's to keep ([`Welcome::on_step_change`]): the web's uncontrolled `defaultStep` is not here.
-//! - `.field`'s `mask-image` isn't drawn by the engine: the ground is drawn over the light by what the mask lets go of
-//!   ([`veil`]), which on a plain ground is the same picture. The dots of `.frame` are drawn as `radial-gradient` has them.
+//! - The dots of `.frame` are drawn as `radial-gradient` has them.
 //! - The scenes are `aria-hidden` and `inert` on the web; GPUI can't leave a subtree out of the tree, so their parts are in
 //!   it. Station's pencil sketch isn't drawn ([`station`]).
 
@@ -54,8 +53,7 @@ use althar_words::{
 use gpui_kit::{
     AnyElement, App, ElementId, ExternalPaths, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, Window, canvas, div, linear_color_stop, linear_gradient,
-    prelude::FluentBuilder as _, px, relative,
+    StyleRefinement, Styled, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -842,7 +840,6 @@ impl RenderOnce for Welcome {
                         }),
                 ),
             )
-            .element(veil(cx))
             .child(
                 el(&STYLES, "card")
                     .tag("section")
@@ -946,34 +943,6 @@ fn makers(id: &ElementId, runtimes: Option<&[RuntimeEntry]>, label: &str) -> El 
                     .placement(Placement::Below),
             )
         }))
-}
-
-/// The ground over the light, by what `.field`'s mask lets go of: all of it down to a fifth of the way, 60% at 55%, and
-/// none at its foot.
-pub(crate) fn veil(cx: &App) -> AnyElement {
-    let ground = colour(cx.theme().tokens.n_2);
-    let part = |share: f32, from: f32, to: f32| {
-        div()
-            .w_full()
-            .h(relative(share))
-            .flex_none()
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(ground.opacity(from), 0.),
-                linear_color_stop(ground.opacity(to), 1.),
-            ))
-    };
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(part(0.2, 1., 1.))
-        .child(part(0.35, 1., 0.6))
-        .child(part(0.45, 0.6, 0.))
-        .into_any_element()
 }
 
 /// Room round a scene, so it never meets its frame's edge.

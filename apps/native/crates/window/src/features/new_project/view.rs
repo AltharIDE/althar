@@ -2,13 +2,13 @@
 //! takes shape, named on its left, set up on its right ([`super::side_view`]), a host or tracker connected in place where
 //! it's asked for. Made, the tab becomes the project's own; closed, or left with Escape, nothing is made.
 //!
-//! On this computer's workspace. Not ported: a workspace elsewhere, its folders those it found, and one from before
-//! windows made projects there, asked to update; and a folder in a WSL distro, offered there.
+//! On another computer's workspace, its folders are those it found there; one from before windows made projects there is
+//! asked to update. Not ported: a folder in a WSL distro, offered there.
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use althar_client::{HERE, Workspace};
+use althar_client::Workspace;
 use althar_contract::PlanStep;
 use althar_kit::css::{El, Module, el};
 use althar_kit::foundations::{CodeHost as KitHost, ProjectInk};
@@ -33,9 +33,11 @@ use crate::features::connections::model::ConnectionsModel;
 use crate::features::elsewhere::model::{At as LookAt, ElsewhereModel};
 use crate::features::elsewhere::tiles_view::tile_of;
 use crate::features::elsewhere::unsent::UnsentBringIns;
+use crate::features::workspaces::behind_view::{Behind, WorkspaceBehind};
+use crate::features::workspaces::updating::LAST_WITHOUT_MAKING_PROJECTS;
 use crate::host::{Hosted, Platform};
 use crate::navigation::Place;
-use crate::shared::words::workspace_name;
+use crate::shared::words::device;
 use crate::state::Saved;
 use crate::views::brands::service_mark;
 use crate::views::live::{Live, scope};
@@ -146,6 +148,7 @@ impl NewProjectScreen {
         host: Hosted,
         goes: Goes,
         saved: Saved,
+        away: Option<String>,
         cx: &mut Context<NewProjectScreen>,
     ) -> NewProjectScreen {
         let workspace = live.read(cx).workspace().clone();
@@ -159,7 +162,7 @@ impl NewProjectScreen {
                 &scope,
             ),
             connections,
-            model: NewProjectModel::new(workspace.clone(), host.clone(), &scope),
+            model: NewProjectModel::new(workspace.clone(), host.clone(), away.as_deref(), &scope),
             elsewhere: Rc::new(ElsewhereModel::new(
                 workspace.clone(),
                 UnsentBringIns::new(saved),
@@ -227,7 +230,8 @@ impl NewProjectScreen {
                         bringing.await;
                     }));
                 }
-                this.goes.tell(Going::Bar(Bar::Made(made.id)), cx);
+                let project = Place::project(made.id).in_workspace(this.workspace.id.clone());
+                this.goes.tell(Going::Bar(Bar::Made(project)), cx);
             });
         })
         .detach();
@@ -311,16 +315,16 @@ impl NewProjectScreen {
 
     fn page(&self, shown: Shown, cx: &mut Context<NewProjectScreen>) -> NewProject {
         let t = &words().app.projects.new_project_view;
-        let goes = self.goes.clone();
+        let (goes, on) = (self.goes.clone(), self.workspace.id.clone());
         let on_open: OnProject = Rc::new(move |id: &str, _: &mut Window, cx: &mut App| {
-            goes.go(Place::project(id).in_workspace(HERE), cx);
+            goes.go(Place::project(id).in_workspace(on.clone()), cx);
         });
         let on_folders = shown.setup.way == Way::Folder;
         let side = El::new().child(
             Side {
                 model: &self.model,
                 shown: &shown,
-                over: self.over && cx.has_active_drag(),
+                over: self.over && cx.has_active_drag() && !self.model.place().remote,
                 on_open: on_open.clone(),
                 first: None,
                 height: HEIGHT,
@@ -366,11 +370,7 @@ impl NewProjectScreen {
                 .back
                 .as_ref()
                 .map(|back| t.bring_back(&back.name).into()),
-            needs_folder: Some(
-                t.page(&workspace_name(false, None).name, "")
-                    .needs_folder
-                    .into(),
-            ),
+            needs_folder: Some(t.page(&self.model.place().name, "").needs_folder.into()),
         };
         let (naming, inking, dropping, adding, connecting) = (
             self.model.clone(),
@@ -387,7 +387,12 @@ impl NewProjectScreen {
             .error(error)
             .on_name_change(move |name, _, _| naming.rename(name))
             .on_ink_change(move |ink, _, _| inking.colour(contract_ink(ink)))
-            .on_drop(move |paths, _, _| dropping.drop_in(paths))
+            .on_drop(move |paths, _, _| {
+                // Nothing dropped is on another computer.
+                if !dropping.place().remote {
+                    dropping.drop_in(paths);
+                }
+            })
             .on_add(move |id, _, _| adding.add(id))
             .on_connect(move |id, _, _| {
                 let product = findings.iter().find_map(|finding| match finding {
@@ -407,6 +412,24 @@ impl NewProjectScreen {
     }
 }
 
+impl NewProjectScreen {
+    /// A workspace from before windows made projects there is asked to update: nothing on this page would work on it.
+    fn asks_to_update(&self) -> El {
+        let name = &self.model.place().name;
+        let welcome = words().kit.screens.workspace_welcome(device().this);
+        let line = Behind {
+            update: welcome.older(name),
+            coming: welcome.unreleased.arrival(name),
+            since: LAST_WITHOUT_MAKING_PROJECTS,
+        };
+        el(&STYLES, "window").child(el(&STYLES, "older").tag("main").element(WorkspaceBehind {
+            workspace: self.workspace.clone(),
+            name: name.clone(),
+            line,
+        }))
+    }
+}
+
 impl Drop for NewProjectScreen {
     /// Its tab closed: nothing is made, and what still runs opens nothing.
     fn drop(&mut self) {
@@ -416,11 +439,18 @@ impl Drop for NewProjectScreen {
 
 impl Render for NewProjectScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<NewProjectScreen>) -> impl IntoElement {
+        if self.model.older() {
+            return self.asks_to_update().into_any_element();
+        }
         let shown = self.model.shown();
         // What other tools left in the folders chosen, read before the project is made and brought in once it is.
         let mut grants: Vec<String> = Vec::new();
         for folder in &shown.draft.folders {
-            if shown.setup.way == Way::Folder && !grants.contains(&folder.grant) {
+            // Not on another computer's workspace, where other tools' work isn't read.
+            if shown.setup.way == Way::Folder
+                && !self.model.place().remote
+                && !grants.contains(&folder.grant)
+            {
                 grants.push(folder.grant.clone());
             }
         }
@@ -440,9 +470,7 @@ impl Render for NewProjectScreen {
                 },
             ))
             .child(el(&STYLES, "window").element(page))
-            .children(
-                self.dialog
-                    .draw("connect-host", &workspace_name(false, None).name),
-            )
+            .children(self.dialog.draw("connect-host", &self.model.place().name))
+            .into_any_element()
     }
 }

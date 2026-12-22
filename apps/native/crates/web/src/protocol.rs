@@ -363,6 +363,10 @@ pub enum FromHelper {
         #[serde(default)]
         default: String,
     },
+    /// It asked to stay as it was left, as a page does when something in it isn't saved; it was left all the same.
+    AskedToStay {
+        page: PageId,
+    },
     /// Its dialog was answered, or went with its page's document.
     DialogClosed {
         page: PageId,
