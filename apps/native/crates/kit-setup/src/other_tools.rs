@@ -368,7 +368,7 @@ fn tick_box(tile: &ElementId, taken: Taken, window: &mut Window, cx: &mut App) -
         Taken::On => (
             El::new()
                 .tag("svg")
-                .glyph(Icon::new(IconName::Check).size(11.)),
+                .element(Icon::new(IconName::Check).size(11.)),
             "box svg",
         ),
         Taken::Mixed => (el(&STYLES, "dash").tag("span"), "dash"),

@@ -44,10 +44,16 @@ fn stuck(scrolled: f32, side: f32, main: f32) -> f32 {
     scrolled.min(main - side).max(0.)
 }
 
-/// What tells how tall the part it is put in is, filling it unseen.
+/// What tells how tall the part it is put in is, filling it unseen. The side is laid by what was told the frame before, so
+/// another height draws one more: a section opened where a longer or a shorter one stood has the side where it belongs.
 fn measuring(kept: Rc<Sticks>, which: fn(&Sticks) -> &Cell<f32>) -> impl IntoElement {
     canvas(
-        move |bounds, _, _| which(&kept).set(f32::from(bounds.size.height)),
+        move |bounds, window, _| {
+            let tall = f32::from(bounds.size.height);
+            if which(&kept).replace(tall) != tall {
+                window.on_next_frame(|window, _| window.refresh());
+            }
+        },
         |_, _, _, _| {},
     )
     .absolute()
@@ -231,7 +237,7 @@ mod tests {
     use gpui_kit::{ParentElement as _, Role, div};
 
     use super::*;
-    use crate::harness::{app, named, open, painted};
+    use crate::harness::{app, frame, named, open, painted};
 
     #[test]
     fn the_side_goes_down_with_the_page_and_stops_at_its_end() {
@@ -257,5 +263,46 @@ mod tests {
         });
         assert!(named(cx, Role::Heading, "General").is_some());
         assert!(painted(cx).contains("Keep awake"));
+    }
+
+    /// Another section where the page stood scrolled: the side stands where that section's own height puts it, without
+    /// anything more moving.
+    #[test]
+    fn the_side_stands_by_the_section_open_now() {
+        let tall = Rc::new(Cell::new(400.));
+        let scroll = ScrollHandle::new();
+        let (drawn, handle) = (tall.clone(), scroll.clone());
+        let mut app = app();
+        let cx = open(&mut app, move |_, _| {
+            SettingsLayout::new(
+                "settings",
+                "tasks",
+                "Tasks",
+                div().h(gpui_kit::px(600.)).child("Sections"),
+                div().h(gpui_kit::px(drawn.get())).child("Rows"),
+            )
+            .scroll(handle.clone())
+            .h(gpui_kit::px(500.))
+            .into_any_element()
+        });
+        scroll.set_offset(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-60.)));
+        frame(cx);
+        let side = |cx: &mut gpui_kit::VisualTestContext| {
+            f32::from(
+                crate::harness::of_role(cx, Role::Complementary)[0]
+                    .bounds
+                    .origin
+                    .y,
+            )
+        };
+        let short = side(cx);
+        tall.set(2000.);
+        // The frame that shows it, and the one its height asks for.
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        frame(cx);
+        cx.update(|window, _| window.refresh());
+        let long = side(cx);
+        assert_eq!(long - short, 60.);
     }
 }
