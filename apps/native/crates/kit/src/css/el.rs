@@ -4405,7 +4405,17 @@ mod tests {
             let painted = crate::observe::painted_text(window);
             painted.iter().map(|line| line.text.to_string()).collect()
         });
-        assert_eq!(lines, ["Run npm test before.", "Copy", "Then push it."]);
+        // The button's own words are painted by it, out of the line they stand in.
+        assert_eq!(
+            lines,
+            [
+                "Run npm test before.",
+                "Copy",
+                "Then push it.",
+                "In , once.",
+                "checkout.ts"
+            ]
+        );
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {
