@@ -372,13 +372,14 @@ export const sizeWindow = async (electronApp: ElectronApplication, page: Page, w
  * scheduler wakes itself through a port too, with nothing in the message:
  * that goes through.
  */
-export const holdRuntime = async (page: Page) => {
-  await page.evaluate(() => {
+export const holdRuntime = async (page: Page, only?: string) => {
+  await page.evaluate((only) => {
     const held: Array<() => void> = []
     // oxlint-disable-next-line typescript/unbound-method -- applied to the port it was called on
     const post = MessagePort.prototype.postMessage
     MessagePort.prototype.postMessage = function (this: MessagePort, ...args: Parameters<MessagePort['postMessage']>) {
-      if (args[0] === null || args[0] === undefined) post.apply(this, args)
+      const holds = only === undefined || JSON.stringify(args[0])?.includes(`"tag":"${only}"`)
+      if (args[0] === null || args[0] === undefined || !holds) post.apply(this, args)
       else held.push(() => post.apply(this, args))
     } as MessagePort['postMessage']
     Object.assign(window, {
@@ -387,7 +388,7 @@ export const holdRuntime = async (page: Page) => {
         for (const send of held.splice(0)) send()
       },
     })
-  })
+  }, only)
   return () => page.evaluate(() => (window as unknown as { release: () => void }).release())
 }
 

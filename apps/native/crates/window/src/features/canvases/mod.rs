@@ -13,6 +13,8 @@ pub mod artifacts_view;
 pub mod first_words;
 pub mod model;
 pub mod opening;
+#[cfg(feature = "views")]
+mod passage;
 pub mod save;
 #[cfg(feature = "views")]
 pub mod view;

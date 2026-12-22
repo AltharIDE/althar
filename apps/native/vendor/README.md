@@ -346,6 +346,27 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    input that has none, and only the input's own node was given its text runs, so a screen reader heard a field's value
    and not where its caret was. `InputBaseState::accessible_text` gives them to that element.
 
+68. **The space at the end of a field's row hangs past its edge** (`gpui-base`, `gpui`). A text area counted the space after
+    a word in the word's width, so a word that fits its row without it went to the next. As patch 5 has it for text that
+    isn't edited, spaces at a row's end hang. The import `gpui`'s debug overlay has lacked since 55 is there again.
+69. **A picture that moves keeps its bytes and two frames, not all of them** (`gpui`). Every frame of a GIF or a WebP was
+    decoded at once, 1.6 MB each for one of 800 by 500: a README of ten was 1.73 GB, and the system ended the app. One is
+    kept as a browser keeps it now (`animated_image.rs`): its bytes, the frame shown and the one after, decoded off the
+    window's thread as it is come to, forward alone, and again from the bytes at a round's end. The atlas has a tile for
+    the frame drawn, and for the last while the next takes its place. The view that shows it is drawn again when a frame
+    is due, not for each the display has. Out of the window's sight or in a hidden window nothing is decoded, and a second
+    later its decoder and the frame after are let go; under reduced motion it stays at the frame it is at. It plays the
+    rounds its file says and then stays at its last frame, a delay of 10 ms or less is 100, and one drawn twice is at one
+    frame, as in Chromium; a PNG that moves does too. `RenderImage::frame_count` is 1 for one that moves, and `as_bytes`
+    gives the frame it is at.
+
+70. **A large still picture keeps its bytes and one copy as large as it is drawn** (`gpui`). A screenshot of 3000 by 3000 was
+    36 MB decoded and as much again in the atlas, however small it was shown. One of more than a million pixels
+    (`fitted_image.rs`) is decoded off the window's thread once it is in sight, scaled to the size it is drawn at the
+    window's scale, each pixel the mean of those it covers, and made again where it is drawn larger, or at under half. Its
+    size is known before. `RenderImage::play`, before `Window::paint_image`, says how large it is drawn and has it drawn
+    again once it is there: what paints one without it paints nothing. `as_bytes` decodes all of it for whoever asks.
+
 ### What the patches don't do yet
 
 - **DirectWrite varies a font on `wght` alone**: patch 27 draws the weight asked for; a font's other axes (`opsz`,
