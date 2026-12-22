@@ -596,6 +596,10 @@ async fn run(
         ["page", "link", url] => page_link(view, url, cx).await,
         ["page", "state"] => Ok(cx.update(page_state)),
         ["page", "eval", ..] => page_eval(line.splitn(3, ' ').nth(2).unwrap_or(""), cx).await,
+        ["inside", what, ..] => {
+            let rest = line.splitn(3, ' ').nth(2).unwrap_or("");
+            crate::page_hooks::answer(what, rest, view, window, cx).await
+        }
         ["page", "accessible"] => page_accessible(cx).await,
         ["page", "close"] => page_close(view, cx),
         ["canvas", "open", id] => canvas_open(view, id, None, cx).await,

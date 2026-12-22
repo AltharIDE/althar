@@ -406,8 +406,11 @@ pub fn show_beside(view: Entity<WindowView>, cx: &mut App) {
                         }
                         return;
                     }
-                    let bare = Conversation::shown(&shown, cx)
-                        .is_some_and(|shown| shown.beside(cx).is_none());
+                    // Not one the person took away from beside it.
+                    let placed = shown.read(cx).pages().place_of(&owner);
+                    let bare = placed == Some(Where::Beside)
+                        && Conversation::shown(&shown, cx)
+                            .is_some_and(|shown| shown.beside(cx).is_none());
                     if bare {
                         attach(&shown, &owner, Some(page), cx);
                     }
@@ -643,6 +646,15 @@ impl Opening {
     }
 }
 
+/// The page on show: in the tab on show, else beside the conversation.
+#[cfg(feature = "test-hooks")]
+pub fn on_show(view: &Entity<WindowView>, cx: &mut App) -> Option<Entity<PagePane>> {
+    match view.read(cx).page_tab(cx) {
+        Some(owner) => tabbed_pane(&owner, cx),
+        None => Conversation::shown(view, cx)?.pane(cx),
+    }
+}
+
 /// The pane of `owner`'s page, where it shows in its tab.
 fn tabbed_pane(owner: &str, cx: &mut App) -> Option<Entity<PagePane>> {
     let at = PageTabs::of(cx)?.pages(cx).place_of(owner);
@@ -672,6 +684,39 @@ impl PageHost for Opening {
         };
         if let Some(pane) = pane {
             pane.update(cx, |pane, cx| pane.point(window, cx));
+        }
+    }
+
+    fn toggle(&self, owner: &str, cx: &mut App) -> bool {
+        if (self.beside_now(cx)).is_some_and(|pane| pane.read(cx).owner() == owner) {
+            self.hide(owner, cx);
+            return true;
+        }
+        let Some(beside) = CORE.get().and_then(|core| core.beside.clone()) else {
+            return false;
+        };
+        let Some(view) = self.view.upgrade() else {
+            return false;
+        };
+        match beside.page_of(owner) {
+            Some(page) => {
+                view.read(cx).pages().place(owner, Where::Beside, None);
+                attach(&view, owner, Some(page), cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn hide(&self, owner: &str, cx: &mut App) {
+        let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
+        if let Some(shown) = shown
+            && (shown.pane(cx)).is_some_and(|pane| pane.read(cx).owner() == owner)
+        {
+            shown.set_beside(None, cx);
+        }
+        if let Some(tabs) = PageTabs::of(cx) {
+            tabs.pages(cx).hide(owner);
         }
     }
 
