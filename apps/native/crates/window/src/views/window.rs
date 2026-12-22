@@ -61,7 +61,9 @@ use crate::model::Scope;
 use crate::navigation::origins::Origins;
 use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
+use crate::shared::composer::comments::Comments;
 use crate::shared::composer::open_coordinator::Coordinators;
+use crate::shared::conversation::live_thread::Composing;
 use crate::shared::dictation::dictation;
 use crate::shared::dictation::view::DictationOver;
 use crate::shared::window::preferences::PreferenceStore;
@@ -493,6 +495,13 @@ impl WindowView {
     /// Where this window's web pages show.
     pub fn pages(&self) -> Pages {
         Pages::of(&self.saved)
+    }
+
+    /// The comments waiting in the window's composers, which a page's are among; none before a workspace is open.
+    pub fn comments(&self, cx: &App) -> Option<Comments> {
+        let runtime = self.live()?.read(cx).workspace().runtime().clone();
+        let scope = Scope::new(runtime, || {});
+        Some(Composing::of(&self.saved, &scope).comments)
     }
 
     /// A page moved, to a tab or from one: the bar's tabs are as they are now, and a tab left goes back where it came

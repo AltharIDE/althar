@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{App, Global, InteractiveElement, KeyBinding, Window};
+use gpui_kit::{App, Global, InteractiveElement, KeyBinding, Unbind, Window};
 
 /// Tab, in an overlay's content.
 #[derive(Clone, PartialEq, Default, Debug, gpui_kit::Action)]
@@ -34,6 +34,31 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("tab", TabNext, Some(CONTEXT)),
         KeyBinding::new("shift-tab", TabBack, Some(CONTEXT)),
+    ]);
+}
+
+/// The key context of a field of several lines.
+pub(super) const AREA: &str = "AltharArea";
+
+struct AreaBound;
+
+impl Global for AreaBound {}
+
+/// Tab and Shift-Tab in a field of several lines move on, as in a web page's: GPUI's own indents a line with them.
+/// Taken off the input alone, so an overlay it stands in, and the window, hear the key as from any field.
+pub(super) fn leave_areas(cx: &mut App) {
+    if cx.has_global::<AreaBound>() {
+        return;
+    }
+    cx.set_global(AreaBound);
+    let within = format!("{AREA} > Input");
+    cx.bind_keys([
+        KeyBinding::new("tab", Unbind("input::IndentInline".into()), Some(&within)),
+        KeyBinding::new(
+            "shift-tab",
+            Unbind("input::OutdentInline".into()),
+            Some(&within),
+        ),
     ]);
 }
 
