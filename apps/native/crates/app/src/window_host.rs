@@ -78,14 +78,15 @@ pub struct AppHost {
     sent: Sent,
     /// The app itself, once it is made: what quits it, for a restart into an update.
     shell: RefCell<Weak<Shell>>,
-    /// Who hears the update move, while they stand.
+    /// Who hears the update move, or the computer go offline or come back, while they stand.
     update_heard: Hearers,
     _update: Task<()>,
     cx: AsyncApp,
 }
 
 impl AppHost {
-    /// The window's host; `update` says each time what a window shows of Althar's update changed.
+    /// The window's host; `update` says each time what a window shows of Althar's update changed, or
+    /// whether the computer is online.
     pub fn new(
         services: Arc<Services>,
         places: DataPlaces,
@@ -454,6 +455,40 @@ impl Host for AppHost {
             restarting: glance.restarting,
             failed: glance.failed,
         })
+    }
+
+    fn accounts(&self) -> bool {
+        self.services.features().now().accounts
+    }
+
+    fn changes_flags(&self) -> bool {
+        self.services.features().handed().dev
+    }
+
+    fn set_flag(&self, flag: &str, on: bool) -> BoxedLocal<bool> {
+        let (services, flag) = (self.services.clone(), flag.to_owned());
+        let keeping = self.behind(move || match services.features().set(&flag, &on.into()) {
+            Ok(_) => {
+                services.features_changed();
+                true
+            }
+            Err(why) => {
+                eprintln!("a feature flag wasn't kept: {why:?}");
+                false
+            }
+        });
+        let cx = self.cx.clone();
+        async move {
+            let kept = keeping.await;
+            // What it hides shows, or goes, in every window.
+            cx.update(|cx| cx.refresh_windows());
+            kept
+        }
+        .boxed_local()
+    }
+
+    fn online(&self) -> bool {
+        self.services.is_online()
     }
 
     fn hear_update(&self, told: Weak<dyn Fn()>) {

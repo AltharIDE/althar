@@ -3,6 +3,10 @@
 //! module classes, local components and stories drawn by hand they need (crates/kit/PORTING.md, "How the gallery draws
 //! a story").
 
+mod not_open;
+
 use crate::tree::Registry;
 
-pub fn register(_registry: &mut Registry) {}
+pub fn register(registry: &mut Registry) {
+    not_open::register(registry);
+}

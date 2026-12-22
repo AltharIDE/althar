@@ -1,18 +1,23 @@
 //! What stands at the end of the window's bar, on every screen of a workspace (the renderer's `TabsBar`, in
-//! `features/tabs/TabsFrame.tsx`): every update under one glyph, the plans' gauge, a sign-in that is ending, and Althar's settings' gear. The window
-//! keeps one for each workspace, and draws its parts in the bar's own end.
+//! `features/tabs/TabsFrame.tsx`): every update under one glyph, how hard the computer works, the
+//! plans' gauge, that the computer is offline, a sign-in that is ending, and Althar's settings' gear. The window keeps one for each workspace, and
+//! draws its parts in the bar's own end.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use althar_client::reads::cache::Watch;
 use althar_client::reads::keys;
 use althar_client::{HERE, Workspace};
-use althar_contract::Status;
+use althar_contract::{ErrorCode, Status};
+use althar_kit_chrome::offline::Offline;
 use gpui_kit::{AnyElement, Context, Entity, IntoElement, Task};
 use jiff::Timestamp;
 
 use crate::features::settings::choices::Choices;
 use crate::features::settings::quick_view::{QuickSettings, quick_settings};
+use crate::features::tabs::load::LoadModel;
+use crate::features::tabs::load_view::load_meter;
 use crate::features::updates::model::UpdatesModel;
 use crate::features::updates::view::bar_updates;
 use crate::features::usage::model::PlanModel;
@@ -28,6 +33,9 @@ use crate::views::{Goes, Going};
 pub struct BarEnd {
     workspace: Rc<Workspace>,
     updates: Rc<UpdatesModel>,
+    load: Rc<LoadModel>,
+    preferences: Rc<PreferencesModel>,
+    shown: Cell<bool>,
     plan: Rc<PlanModel>,
     quick: QuickSettings,
     /// This computer's Althar, by its runtime; another workspace's says its own release, so the app's is the host's.
@@ -56,6 +64,9 @@ impl BarEnd {
                 saved,
                 &scope,
             )),
+            load: Rc::new(LoadModel::new(workspace.clone(), &scope)),
+            preferences: Rc::new(PreferencesModel::new(preferences, &scope)),
+            shown: Cell::new(false),
             plan: Rc::new(PlanModel::new(workspace.clone(), &scope)),
             status: (workspace.id == HERE).then(|| {
                 workspace
@@ -86,14 +97,28 @@ impl BarEnd {
 
     /// The window is on its workspace, or no longer is: what is open in it closes then, as the bar it hangs from goes.
     pub fn set_shown(&self, shown: bool) {
+        self.shown.set(shown);
         self.plan.set_shown(shown);
         self.updates.set_shown(shown, &self.workspace);
         if let Some(status) = &self.status {
             status.set_shown(shown);
         }
         if !shown {
+            self.load.set_shown(false);
             self.plan.set_open(false, Timestamp::now());
             self.quick.open.update_if(std::mem::take);
+        }
+    }
+
+    /// The versions of the API apart, where this computer's runtime refused the window for speaking another: the window's,
+    /// where it was told one, and the runtime's.
+    pub fn versions_apart(&self) -> Option<(Option<i64>, i64)> {
+        let failed = self.status.as_ref()?.failed()?;
+        match failed.error().code.as_ref()? {
+            ErrorCode::ApiVersionMismatch(code) => {
+                Some((code.client_version, code.runtime_version))
+            }
+            _ => None,
         }
     }
 
@@ -105,6 +130,11 @@ impl BarEnd {
 
     pub fn open_usage(&self) {
         self.plan.set_open(true, Timestamp::now());
+    }
+
+    /// The load meter's peek, opened from what else says how this computer's agents stand.
+    pub fn open_load(&self) {
+        self.load.open.update(|open| *open = true);
     }
 
     /// The quick settings, opened, or closed where they are open.
@@ -125,8 +155,25 @@ impl BarEnd {
             Some(status) => status.data().map(|status| status.app_version.clone()),
             None => self.quick.host.app_version(),
         };
-        let mut parts = vec![bar_updates(&self.updates, &self.quick.goes).into_any_element()];
+        let updates = bar_updates(&self.updates, &self.quick.goes);
+        let mut parts: Vec<_> = (updates.into_iter())
+            .map(IntoElement::into_any_element)
+            .collect();
+        // Turned off, nothing is read for it.
+        let on = self.shown.get() && self.preferences.now().show_load;
+        self.load.set_shown(on);
+        let meter = load_meter(
+            &self.load,
+            &self.preferences,
+            &self.workspace.id,
+            &self.quick.goes,
+            now,
+        );
+        parts.extend(meter.map(IntoElement::into_any_element));
         parts.extend(plan_bar(&self.plan, now, &self.signs_in).map(IntoElement::into_any_element));
+        // Heard with the update's changes, which the window's updates listen for.
+        let offline = !self.quick.host.online();
+        parts.extend(offline.then(|| Offline::new("offline").into_any_element()));
         parts.extend(
             sign_in_ending(&self.plan, now, &self.signs_in).map(IntoElement::into_any_element),
         );

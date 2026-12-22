@@ -55,21 +55,23 @@ impl WindowChrome {
         if lights == Lights::None {
             return None;
         }
-        Some(
-            TitleBar::new(
-                "window-bar",
-                TitleBarProps {
-                    lights,
-                    controls: self.controls.clone(),
-                },
-            )
-            .window(TitleBarWindow {
-                on_close: std::rc::Rc::new(|window, _| window.remove_window()),
-                on_minimize: std::rc::Rc::new(|window, _| window.minimize_window()),
-                on_toggle_maximize: std::rc::Rc::new(|window, _| window.zoom_window()),
-                maximized: Some(window.is_maximized()),
-            }),
-        )
+        let (bar, on_bar) = self.bar_of(window);
+        Some(TitleBar::new("window-bar", bar).window(on_bar))
+    }
+
+    /// What a title bar of this window is given: its lights or controls, and what they do.
+    pub(crate) fn bar_of(&self, window: &Window) -> (TitleBarProps, TitleBarWindow) {
+        let bar = TitleBarProps {
+            lights: self.lights_in(window),
+            controls: self.controls.clone(),
+        };
+        let does = TitleBarWindow {
+            on_close: std::rc::Rc::new(|window, _| window.remove_window()),
+            on_minimize: std::rc::Rc::new(|window, _| window.minimize_window()),
+            on_toggle_maximize: std::rc::Rc::new(|window, _| window.zoom_window()),
+            maximized: Some(window.is_maximized()),
+        };
+        (bar, does)
     }
 }
 

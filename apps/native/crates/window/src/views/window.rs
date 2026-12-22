@@ -31,6 +31,10 @@ use gpui_kit::{
     px,
 };
 
+use althar_kit_screens::not_open::{
+    ApiVersionMismatch, DataNotMoved, OpenFailed, ProfileInUse, StoppedAt,
+};
+
 mod bar;
 
 use super::style::{self, EDGE, GAP, colour, theme};
@@ -39,9 +43,12 @@ use super::{
     TaskScreen,
 };
 use crate::features::automations::view::AutomationsScreen;
+use crate::features::feature_flags::FlagsModel;
+use crate::features::feature_flags::view::flags_dialog;
 use crate::features::finder::screen::FinderOverlay;
 use crate::features::project::screen::{MakesSettings, Rooms};
 use crate::features::project_settings::page::ProjectSettingsScreen;
+use crate::features::report::report_words::ProblemAbout;
 use crate::features::start::screen::StartScreen;
 use crate::features::tabs::bar_end::BarEnd;
 use crate::host::Hosted;
@@ -50,6 +57,7 @@ use crate::navigation::tabs::{self, TabPlace, Tabs};
 use crate::navigation::{At, Navigator, Place, REST, Resting, Shows, key_of};
 use crate::shared::composer::open_coordinator::Coordinators;
 use crate::shared::window::preferences::PreferenceStore;
+use crate::shared::words::device;
 use crate::state::Saved;
 
 /// What the person asks of a workspace that couldn't open or stopped, which the app does.
@@ -182,6 +190,10 @@ pub struct WindowView {
     /// The saved workspaces elsewhere, which a place on one shows as it opens.
     elsewhere: Option<Elsewhere>,
     workspaces_menu: Option<MenuOf>,
+    /// The feature flags' menu, once its shortcut was pressed.
+    flags: Option<(Rc<FlagsModel>, Task<()>)>,
+    /// That menu is open: from the bar, or by File › Computers… and its keys.
+    workspaces_open: bool,
     started: Instant,
     /// Once the first screen shows as itself: what the window says then, once.
     first_screen: Option<Then>,
@@ -251,6 +263,8 @@ impl WindowView {
             asks: None,
             elsewhere: None,
             workspaces_menu: None,
+            flags: None,
+            workspaces_open: false,
             started: cx.background_executor().now(),
             first_screen: None,
             looking: None,
@@ -283,6 +297,21 @@ impl WindowView {
         elsewhere: impl Fn(&str) -> Option<althar_client::elsewhere::model::RemoteWorkspace> + 'static,
     ) {
         self.elsewhere = Some(Rc::new(elsewhere));
+    }
+
+    /// Opens the workspaces' menu, as File › Computers… does; whether the window has the bar it is on.
+    pub fn show_workspaces(&mut self, cx: &mut Context<WindowView>) -> bool {
+        let workspace = &self.navigator.asked().workspace;
+        let up = matches!(
+            self.workspaces.standing(workspace),
+            Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
+        ) && self.lives.contains_key(workspace);
+        if !up || self.starting().is_some() {
+            return false;
+        }
+        self.workspaces_open = true;
+        cx.notify();
+        true
     }
 
     /// What makes the workspaces' menu at the end of the bar, for the workspace the window is on.
@@ -424,6 +453,15 @@ impl WindowView {
             Going::Report(about) => {
                 let at = self.navigator.asked().at.clone();
                 self.host.report_problem(about, at);
+            }
+            Going::Workspaces(open) => {
+                self.workspaces_open = open;
+                cx.notify();
+            }
+            Going::Load => {
+                if let Some(end) = self.bar_end() {
+                    end.read(cx).open_load();
+                }
             }
             Going::Usage => {
                 if let Some(end) = self.bar_end() {
@@ -972,11 +1010,33 @@ impl WindowView {
             .test_support()
     }
 
-    /// What shows in the window's place while its workspace isn't open, and why where it can't (the kit's openings:
-    /// `OpenFailed`, `ProfileInUse`, `DataNotMoved`); none once it is.
-    fn opening(&self, workspace: &str) -> Option<gpui_kit::AnyElement> {
-        let screens = words().kit.screens;
+    /// A press that asks the app something of a workspace.
+    fn asked(&self, ask: Ask) -> impl Fn(&mut Window, &mut App) + use<> {
+        let asks = self.asks.clone();
+        move |_, cx| {
+            if let Some(asks) = &asks {
+                asks(ask.clone(), cx);
+            }
+        }
+    }
+
+    /// What shows in the window's place while its workspace isn't open, and why where it can't (the kit's pages:
+    /// `OpenFailed`, `ProfileInUse`, `ApiVersionMismatch`, `DataNotMoved`), and whether the page has the window's bar of its own;
+    /// none once it is.
+    fn opening(
+        &self,
+        workspace: &str,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(gpui_kit::AnyElement, bool)> {
         let id = workspace.to_owned();
+        let (bar, on_bar) = self.chrome.bar_of(window);
+        // Each page with the window's own bar on it.
+        macro_rules! dressed {
+            ($page:expr) => {
+                $page.bar(bar).window(on_bar)
+            };
+        }
         let standing = self.workspaces.standing(workspace);
         // A workspace elsewhere shows itself as it opens, or why it didn't (`WorkspaceOpening`).
         if let Some(saved) = self
@@ -1009,20 +1069,27 @@ impl WindowView {
                         }
                     })
                 };
-            return Some(
-                crate::features::workspaces::opening_view::workspace_opening(
-                    &saved,
-                    problem,
-                    ask(Ask::GoBack),
-                    ask(Ask::TryAgain),
-                ),
+            let page = crate::features::workspaces::opening_view::workspace_opening(
+                &saved,
+                problem,
+                ask(Ask::GoBack),
+                ask(Ask::TryAgain),
             );
+            return Some((page, false));
         }
-        Some(match standing {
+        let page = match standing {
             Some(Standing::Connected | Standing::Reconnecting | Standing::Disconnected { .. })
                 if self.lives.contains_key(workspace) =>
             {
-                return None;
+                // Its runtime speaks another version of the API: the window never half-works against it.
+                let end = self.bar_ends.get(workspace);
+                let (window_version, runtime_version) =
+                    end.and_then(|(end, _)| end.read(cx).versions_apart())?;
+                let page = ApiVersionMismatch::new("versions", window_version, runtime_version);
+                let page = dressed!(page)
+                    .on_try_again(self.asked(Ask::TryAgain(id)))
+                    .into_any_element();
+                return Some((page, true));
             }
             Some(Standing::Reconnecting) => centred(
                 words()
@@ -1035,46 +1102,45 @@ impl WindowView {
                 Vec::new(),
             )
             .into_any_element(),
-            Some(Standing::Failed { reason } | Standing::Disconnected { reason }) => centred(
-                screens.open_failed.title.to_owned(),
-                vec![reason],
-                vec![
-                    self.ask("try-again", screens.open_failed.retry, Ask::TryAgain(id))
-                        .into_any_element(),
-                ],
-            )
-            .into_any_element(),
-            Some(Standing::Stopped(Stop::ProfileInUse { reason })) => centred(
-                screens.profile_in_use.title.to_owned(),
-                vec![reason, screens.profile_in_use.later.to_owned()],
-                vec![
-                    self.ask("try-again", screens.profile_in_use.retry, Ask::TryAgain(id))
-                        .into_any_element(),
-                ],
-            )
-            .into_any_element(),
+            Some(Standing::Failed { reason } | Standing::Disconnected { reason }) => {
+                let page = dressed!(OpenFailed::new("open-failed", reason))
+                    .on_retry(self.asked(Ask::TryAgain(id)))
+                    .into_any_element();
+                return Some((page, true));
+            }
+            Some(Standing::Stopped(Stop::ProfileInUse { reason })) => {
+                let page = dressed!(ProfileInUse::new("profile-in-use", reason))
+                    .on_try_again(self.asked(Ask::TryAgain(id)))
+                    .into_any_element();
+                return Some((page, true));
+            }
             Some(Standing::Stopped(Stop::NotMoved {
                 stopped,
                 backup,
                 reason,
             })) => {
-                let moved = screens.data_not_moved;
-                let safe = match (stopped, &backup) {
-                    (NotMoved::Copying, _) => moved.not_copied,
-                    (NotMoved::Moving, Some(_)) => moved.copied,
-                    (NotMoved::Moving, None) => moved.untouched,
+                let stopped = match stopped {
+                    NotMoved::Copying => StoppedAt::Copying,
+                    NotMoved::Moving => StoppedAt::Moving,
                 };
-                let mut lines = vec![safe.to_owned()];
-                let mut asks = Vec::new();
-                if let Some(backup) = backup {
-                    lines.push(format!("{}: {backup}", moved.copy));
-                    asks.push(
-                        self.ask("show-backup", moved.show, Ask::ShowBackup(id))
-                            .into_any_element(),
-                    );
-                }
-                lines.push(format!("{}: {reason}", moved.stopped_by));
-                centred(moved.title.to_owned(), lines, asks).into_any_element()
+                let show = &words().app.settings.update_stopped;
+                let (host, at) = (self.host.clone(), self.navigator.asked().at.clone());
+                let why = reason.clone();
+                let page = DataNotMoved::new(
+                    "data-not-moved",
+                    stopped,
+                    backup.map(SharedString::from),
+                    reason,
+                );
+                let page = dressed!(page)
+                    .show(show.show(device().files))
+                    .on_show_backup(self.asked(Ask::ShowBackup(id)))
+                    .on_report(move |_, _| {
+                        let reason = why.clone();
+                        host.report_problem(ProblemAbout::Update { reason }, at.clone());
+                    })
+                    .into_any_element();
+                return Some((page, true));
             }
             Some(Standing::Stopped(Stop::GaveUp { code })) => {
                 let runtime = words().main.app.runtime;
@@ -1092,7 +1158,8 @@ impl WindowView {
                 Vec::new(),
             )
             .into_any_element(),
-        })
+        };
+        Some((page, false))
     }
 
     /// The finder of the workspace on show, made the first time it is asked for: opened, or closed where it is open.
@@ -1108,8 +1175,8 @@ impl WindowView {
         if let Some(finder) = self.finders.get(&place.workspace) {
             finder.update(cx, |finder, cx| finder.toggle(&place, &live, cx));
         } else {
-            let (goes, saved) = (self.goes.clone(), self.saved.clone());
-            let finder = cx.new(|cx| FinderOverlay::new(live, goes, saved, &place, cx));
+            let (goes, host, saved) = (self.goes.clone(), self.host.clone(), self.saved.clone());
+            let finder = cx.new(|cx| FinderOverlay::new(live, goes, host, saved, &place, cx));
             self.finders.insert(place.workspace.clone(), finder);
         }
         cx.notify();
@@ -1172,6 +1239,14 @@ impl WindowView {
         if opens_finder(keystroke) {
             self.toggle_finder(cx);
             return true;
+        }
+        // ⌘⌥⇧F: the feature flags, in a build from source.
+        if primary_down(&modifiers)
+            && modifiers.alt
+            && modifiers.shift
+            && keystroke.key.eq_ignore_ascii_case("f")
+        {
+            return self.toggle_flags(cx);
         }
         // ⇧⌘, or Ctrl+Shift+, off a Mac: Althar's settings, once the first screen is past.
         if matches!(keystroke.key.as_str(), "," | "<")
@@ -1271,16 +1346,17 @@ impl Render for WindowView {
             .root_type(cx.theme())
             .on_key_down(cx.listener(Self::key_down));
         let workspace = self.navigator.asked().workspace.clone();
-        if let Some(opening) = self.opening(&workspace) {
+        if let Some((opening, dressed)) = self.opening(&workspace, window, cx) {
             return root.child(opening).children(
                 self.chrome
                     .bare_bar(window)
+                    .filter(|_| !dressed)
                     .map(|bar| div().absolute().top_0().left_0().w_full().child(bar)),
             );
         }
         // Before there is a project the window is all page.
         if let Some(start) = self.starting() {
-            return root.child(start.clone());
+            return root.child(start.clone()).children(self.flags_over());
         }
         // Where the bar has the workspaces' chip, it says these itself, with Reconnect beside it.
         let standing = self
@@ -1348,6 +1424,7 @@ impl Render for WindowView {
             })
             .child(div().flex_1().min_h_0().child(body))
             // Over the window, out of its flow: the box and its scrim take no room among the screens.
+            .children(self.flags_over())
             .children(
                 self.finder_over(&workspace)
                     .map(|finder| div().absolute().top_0().left_0().size_full().child(finder)),
@@ -1356,6 +1433,25 @@ impl Render for WindowView {
 }
 
 impl WindowView {
+    /// The feature flags' menu, opened, or closed where it is open; whether this app has it.
+    fn toggle_flags(&mut self, cx: &mut Context<WindowView>) -> bool {
+        if self.flags.is_none() {
+            let Some(live) = self.live_of(HERE) else {
+                return false;
+            };
+            let workspace = live.read(cx).workspace().clone();
+            let (scope, telling) = super::live::scope(&workspace, cx);
+            self.flags = Some((FlagsModel::new(self.host.clone(), &scope), telling));
+        }
+        self.flags.as_ref().is_some_and(|(flags, _)| flags.toggle())
+    }
+
+    fn flags_over(&self) -> Option<impl IntoElement + use<>> {
+        self.flags
+            .as_ref()
+            .and_then(|(flags, _)| flags_dialog(flags))
+    }
+
     /// The finder of the workspace on show, over the window, once it was opened.
     fn finder_over(&self, workspace: &str) -> Option<Entity<FinderOverlay>> {
         self.finders.get(workspace).cloned()

@@ -519,3 +519,8 @@ pub fn phone_devices() -> Read<Vec<althar_contract::RegisteredClient>> {
         })
     })
 }
+
+/// How hard the workspace's computer works (`['load']`), and its last two minutes.
+pub fn load() -> Read<althar_contract::Load> {
+    Read::call::<calls::GetLoad>(ReadKey::new("load"), NoPayload)
+}

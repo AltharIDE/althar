@@ -11,6 +11,7 @@ pub mod canvases;
 pub mod connections;
 pub mod edge;
 pub mod elsewhere;
+pub mod feature_flags;
 pub mod finder;
 pub mod foot;
 pub mod home;
