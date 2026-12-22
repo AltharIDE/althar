@@ -32,6 +32,8 @@ pub use crate::features::task::screen::TaskScreen;
 pub use chrome::WindowChrome;
 pub use frame::Frame;
 pub use live::{Holds, Live, scope};
+#[cfg(feature = "test-hooks")]
+pub use window::DRAWN;
 pub use window::{Ask, Screen, WindowView};
 
 /// Puts in place what the window's views draw with: the kit's fonts and theme. Once, as the app starts.
@@ -66,6 +68,10 @@ pub enum Going {
     Bar(Bar),
     /// Althar's settings, on a section or the one their tab was last on.
     OpenSettings(Option<String>),
+    /// Settings › Computers with one opened out: the workspace, or a worker by its id; none for all of them.
+    OpenComputer(Option<String>),
+    /// Settings › Computers with Add a worker open.
+    AddWorker,
     /// An agent's page in Settings with its sign-in started: the account's, where one is named.
     SignIn {
         agent: String,
@@ -79,6 +85,8 @@ pub enum Going {
     Load,
     /// The workspaces' menu opened or shut.
     Workspaces(bool),
+    /// Why the window couldn't go to a workspace: said in the menu, opened again.
+    WorkspacesProblem(String),
     /// Pair a phone with the window's workspace.
     PairPhone,
     /// Report a problem, about what asks for it.
@@ -104,6 +112,10 @@ pub enum Bar {
     Open(String),
     /// The settings' tab closes; where it had the window, the first project's has it, else the home's.
     CloseSettings,
+    /// Althar's own page: what's new, and what's coming next.
+    Althar,
+    /// Its tab closes; where it had the window, the first project's has it, else the home's.
+    CloseAlthar,
     /// A new project, in a tab of its own: the one being made, or one started now, with the folders dropped for it.
     NewProject(Vec<PathBuf>),
     /// Its tab closes: nothing is made.

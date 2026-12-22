@@ -3,10 +3,11 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject } from './support'
+import { expect, launch, type Win } from './driver/driver'
+import { openFirstProject } from './driver/flows'
 
 /*
  * The project run with no agent, in a real window (ADR-023, ADR-090): from
@@ -21,8 +22,8 @@ import { launch, openFirstProject } from './support'
 /** Run's button, whatever it says after Run. */
 const RUN = /^Run(\s*\d+ (running|failed))?$/
 
-/** Run, its place and its open list, at 1×. */
-const shoot = async (page: Page, name: string) => {
+/** Run, its place and its open list. */
+const shoot = async (page: Win, name: string) => {
   const list = await page.getByRole('dialog', { name: 'What it runs' }).boundingBox()
   const run = await page.getByRole('button', { name: 'main' }).boundingBox()
   if (list === null || run === null) throw new Error('Run’s list is not open.')
@@ -30,7 +31,6 @@ const shoot = async (page: Page, name: string) => {
   await page.screenshot({
     path: `test-results/${name}.png`,
     animations: 'disabled',
-    scale: 'css',
     clip: { x, y: run.y - 8, width: list.x + list.width + 8 - x, height: list.y + list.height + 8 - (run.y - 8) },
   })
 }
@@ -58,10 +58,11 @@ test('runs the default branch from the project’s front, leaves its card in the
   }
   execFileSync('git', ['add', '.'], { cwd: repo, env })
   execFileSync('git', ['commit', '-q', '-m', 'Serve'], { cwd: repo, env })
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     // What it runs, in the list Run opens, on the default branch picked beside it: nothing runs at the press.
     await expect(page.getByRole('button', { name: 'main' })).toBeVisible()
@@ -83,7 +84,7 @@ test('runs the default branch from the project’s front, leaves its card in the
     await expect(page.getByRole('button', { name: /^Running/ })).toHaveCount(0)
     await page.mouse.move(1400, 300)
     await page.screenshot({ path: 'test-results/run-card.png', animations: 'disabled' })
-    await card.screenshot({ path: 'test-results/run-card-alone.png', animations: 'disabled', scale: 'css' })
+    await card.screenshot({ path: 'test-results/run-card-alone.png', animations: 'disabled' })
     await page.getByRole('button', { name: /^Run\s*1 running$/ }).click()
     await expect(list.getByRole('button', { name: address })).toBeVisible()
     await shoot(page, 'run-list-running')
@@ -94,7 +95,7 @@ test('runs the default branch from the project’s front, leaves its card in the
     const output = page.getByRole('dialog', { name: 'Output of npm run dev' })
     await expect(output).toContainText(`http://${address}/`)
     // Measured once it has grown from the button to its size.
-    await output.evaluate((panel) => Promise.all(panel.getAnimations().map((animation) => animation.finished)))
+    await page.still()
     const [over, under] = [await card.boundingBox(), await output.boundingBox()]
     if (over !== null && under !== null) {
       const [left, top] = [Math.min(over.x, under.x) - 8, over.y - 8]
@@ -102,7 +103,6 @@ test('runs the default branch from the project’s front, leaves its card in the
       await page.screenshot({
         path: 'test-results/run-console.png',
         animations: 'disabled',
-        scale: 'css',
         clip: { x: left, y: top, width: right - left, height: under.y + under.height + 8 - top },
       })
     }
@@ -158,8 +158,8 @@ test('runs the default branch from the project’s front, leaves its card in the
     await page.screenshot({ path: 'test-results/run-list.png', animations: 'disabled' })
     await whole.getByRole('button', { name: 'Done' }).click()
     await page.getByRole('button', { name: RUN }).click()
-    await expect(list.locator('[title^="npm run"]').first()).toHaveText('Storybook')
+    await expect(list.getByRole('button', { name: /^(Run|Stop) / }).first()).toHaveAttribute('aria-label', /Storybook$/)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

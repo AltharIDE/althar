@@ -4,9 +4,9 @@ use std::{f32::consts::PI, time::Duration};
 
 use althar_tokens as tokens;
 use gpui_kit::{
-    App, Bounds, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, PathBuilder,
-    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement, StyleRefinement,
-    Styled, Window, canvas, div, linear_color_stop, linear_gradient, point,
+    App, Bounds, ElementId, Hsla, InteractiveElement, IntoElement, LoopPose, ParentElement,
+    PathBuilder, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point,
     prelude::FluentBuilder as _, px, relative,
 };
 use serde::Deserialize;
@@ -15,7 +15,7 @@ use crate::{
     ActiveTheme,
     control::eased_number_over,
     css::{El, Module, el},
-    foundations::{TaskStatus, TrackStep, loops},
+    foundations::{Moving, TaskStatus, TrackStep, loops},
     observe::{Looped, Observe as _, ObservePart as _},
     primitives::{VisuallyHidden, looping::keyframes},
     theme::colour,
@@ -157,11 +157,25 @@ impl RenderOnce for StepTrack {
             // The sheen over the step it is on while the task runs (`i::after`'s `linear-gradient` and an
             // animation of a share of its own width, neither of which the engine draws): 45% of the bar, from past
             // its start to past its end over the first 70% of each round.
-            let sheen = (now_step && status == TaskStatus::Running && !reduced).then(|| {
-                let at = loops::phase((step_id.clone(), "sheen"), SHEEN, window, cx);
+            let gliding = now_step && status == TaskStatus::Running && !reduced;
+            let glide = |at| {
                 keyframes(at, &[(0., -1.1), (0.7, 2.4), (1., 2.4)], |p| {
                     SHEEN_EASE.sample(p)
                 })
+            };
+            let sheen_id = ElementId::from((step_id.clone(), "sheen"));
+            // The scene moves it, but while the gallery captures.
+            let pose = move |at| LoopPose {
+                share: point(glide(at), 0.),
+                ..LoopPose::default()
+            };
+            let by_scene = match gliding {
+                true => Moving::of(sheen_id.clone(), SHEEN, pose, window, cx),
+                false => None,
+            };
+            let sheen = gliding.then(|| match &by_scene {
+                Some(_) => 0.,
+                None => glide(loops::phase(sheen_id.clone(), SHEEN, window, cx)),
             });
 
             let bar = El::new()
@@ -196,37 +210,39 @@ impl RenderOnce for StepTrack {
                         l: 1.,
                         a: alpha,
                     };
-                    bar.element(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(relative(0.45 * shift))
-                            .w(relative(0.45))
-                            .flex()
-                            .child(div().flex_1().h_full().bg(linear_gradient(
-                                90.,
-                                linear_color_stop(white(0.), 0.),
-                                linear_color_stop(white(0.5), 1.),
-                            )))
-                            .child(div().flex_1().h_full().bg(linear_gradient(
-                                90.,
-                                linear_color_stop(white(0.5), 0.),
-                                linear_color_stop(white(0.), 1.),
-                            )))
-                            // Sampled as the web samples `::after`, which has no box: by its own move, from
-                            // `translateX(-110%)`, where its round starts.
-                            .looping_part(
-                                "now i::after",
-                                Looped {
-                                    pseudo: true,
-                                    opacity: Some(1.),
-                                    shift: Some((shift + 1.1, 0.)),
-                                    from: (-1.1, 0.),
-                                    ..Looped::default()
-                                },
-                            ),
-                    )
+                    let light = div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(0.45 * shift))
+                        .w(relative(0.45))
+                        .flex()
+                        .child(div().flex_1().h_full().bg(linear_gradient(
+                            90.,
+                            linear_color_stop(white(0.), 0.),
+                            linear_color_stop(white(0.5), 1.),
+                        )))
+                        .child(div().flex_1().h_full().bg(linear_gradient(
+                            90.,
+                            linear_color_stop(white(0.5), 0.),
+                            linear_color_stop(white(0.), 1.),
+                        )))
+                        // Sampled as the web samples `::after`, which has no box: by its own move, from
+                        // `translateX(-110%)`, where its round starts.
+                        .looping_part(
+                            "now i::after",
+                            Looped {
+                                pseudo: true,
+                                opacity: Some(1.),
+                                shift: Some((shift + 1.1, 0.)),
+                                from: (-1.1, 0.),
+                                ..Looped::default()
+                            },
+                        );
+                    match by_scene.clone() {
+                        Some(moving) => bar.element(moving.draw(light)),
+                        None => bar.element(light),
+                    }
                 });
 
             let state_words = match step.state {

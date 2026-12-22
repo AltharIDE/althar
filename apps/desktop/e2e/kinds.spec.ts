@@ -74,9 +74,11 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     const header = page.getByRole('banner', { name: 'Which partners still call the v1 endpoint' })
     await expect(header.getByText('Finished', { exact: true })).toBeVisible()
     await expect(header.getByRole('button', { name: 'Done' })).toBeVisible()
-    await expect(page.getByPlaceholder('Mark this as done')).toBeVisible()
+    await expect(page.getByPlaceholder('Mark this as done', { exact: true }).filter({ visible: true })).toBeVisible()
     await header.screenshot({ path: 'test-results/kinds-finished-header.png', animations: 'disabled' })
-    await page.screenshot({ path: 'test-results/kinds-finished-composer.png', animations: 'disabled' })
+    await page
+      .getByRole('textbox', { name: /^Tell .* something/ })
+      .screenshot({ path: 'test-results/kinds-finished-composer.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toBeVisible()
 
@@ -97,11 +99,12 @@ test('shows each kind of task on the board, with nothing to press, and finds one
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await expect(work.getByRole('region', { name: /^Needs you/ }).getByText('Finished', { exact: true })).toBeVisible()
     await expect(settled.getByText('Which partners still call the v1 endpoint')).toHaveCount(0)
-    await expect(work.getByText('Ready to accept')).toBeVisible()
+    // Of the change on its branch: the one at work may have finished by now too.
+    await expect(onItsBranch.getByText('Ready to accept')).toBeVisible()
     await page.screenshot({ path: 'test-results/kinds-board-again.png', animations: 'disabled' })
 
     // ⌘K finds a task by what it was about, and opens it.
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+    await page.keyboard.press('ControlOrMeta+k')
     const finder = page.getByRole('dialog')
     await finder.getByRole('combobox').fill('webhook')
     // The task is the top hit, with where it stands; the words' own rows follow it.

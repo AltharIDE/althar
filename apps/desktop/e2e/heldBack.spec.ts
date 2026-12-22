@@ -56,9 +56,10 @@ test('says in Up next and on a held task what memory holds back, and starts one 
     await showPanes(page, { conversation: false, board: true })
     const next = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Up next' })
     await expect(next.getByText('Held back until memory frees up')).toBeVisible()
-    await expect(next.getByRole('listitem')).toHaveCount(2)
-    await expect(next.getByRole('listitem').nth(0)).toContainText('Add a worker as easily as connecting a workspace')
-    await expect(next.getByRole('listitem').nth(1)).toContainText('Show receipts in the customer portal')
+    const rows = next.getByRole('listitem')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText('Add a worker as easily as connecting a workspace')
+    await expect(rows.nth(1)).toContainText('Show receipts in the customer portal')
     await expect(next.getByText(/agents? busy/)).toHaveCount(0)
     // Nothing pointed at or focused from the layout menu: the board as it stands.
     await page.mouse.move(800, 600)
@@ -84,14 +85,14 @@ test('says in Up next and on a held task what memory holds back, and starts one 
 
     // The first held starts anyway from its row: in Running at once, and at work.
     // Reached by its title, from the keyboard: its line turns into Start anyway as it does under the pointer.
-    const first = next.getByRole('listitem').filter({ hasText: 'Add a worker as easily as connecting a workspace' })
+    const first = rows.filter({ hasText: 'Add a worker as easily as connecting a workspace' })
     await first.getByRole('button', { name: 'Add a worker as easily as connecting a workspace', exact: true }).focus()
     await page.still()
     await next.screenshot({ path: 'test-results/held-back-start-anyway.png', animations: 'disabled' })
     await first.getByRole('button', { name: 'Start anyway' }).click()
     const running = page.getByRole('region', { name: 'The project’s work' }).getByRole('region', { name: 'Running' })
     await expect(running.getByRole('button', { name: 'Add a worker as easily as connecting a workspace', exact: true })).toBeVisible()
-    await expect(next.getByRole('listitem')).toHaveCount(1)
+    await expect(rows).toHaveCount(1)
     // Two at work now: still one may for now, so the other is held back yet.
     await expect(next.getByText('Held back until memory frees up')).toBeVisible()
 

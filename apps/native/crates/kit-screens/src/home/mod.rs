@@ -364,8 +364,11 @@ impl RenderOnce for Home {
                         self.elsewhere
                             .map(|elsewhere| el(&STYLES, "elsewhere").element(elsewhere)),
                     )
+                    // `min-height: calc(46% + 38px)`: the engine takes a share or px, so the px stand over it.
+                    .child(El::new().style("height", "38px").style("flex-shrink", "0"))
                     .child(
                         el(&STYLES, "middle")
+                            .style("min-height", "46%")
                             .children(self.ask.into_iter().map(|one| El::new().element(one))),
                     );
                 if waits {

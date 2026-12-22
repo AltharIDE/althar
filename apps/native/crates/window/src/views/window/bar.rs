@@ -8,7 +8,7 @@ use althar_contract::ProjectSummary;
 use althar_kit::foundations::ProjectInk;
 use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit_chrome::project_tabs::{
-    PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
+    AltharTab, PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
 };
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
@@ -16,7 +16,7 @@ use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
 
 use super::WindowView;
 use crate::features::browser::host::host as page_host;
-use crate::features::workspaces::menu_view::{Placed, workspaces_menu};
+use crate::features::workspaces::menu_view::{Placed, Then, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
@@ -74,6 +74,11 @@ impl WindowView {
         Place::on(asked.workspace.clone(), At::Home { chat })
     }
 
+    /// New project, on this computer's workspace, as the bar's own press opens it.
+    pub fn new_project(&mut self, cx: &mut Context<WindowView>) {
+        self.on_bar(Bar::NewProject(Vec::new()), cx);
+    }
+
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
         match bar {
             Bar::Select(Some(id)) if self.made_as(&id, cx) => {
@@ -121,6 +126,18 @@ impl WindowView {
                 self.tabs
                     .change(|kept| tabs::moved(kept, &id, before.as_deref()));
                 self.tabs_kept();
+            }
+            Bar::Althar => {
+                let workspace = self.navigator.asked().workspace.clone();
+                self.go(Place::on(workspace, At::Althar), cx);
+            }
+            Bar::CloseAlthar => {
+                self.news.close();
+                // The tab after it has the window: the first project's, else the home's.
+                if self.navigator.asked().at == At::Althar {
+                    let next = self.open_tabs().into_iter().next();
+                    self.on_bar(Bar::Select(next), cx);
+                }
             }
             Bar::CloseSettings => {
                 self.tabs.change(tabs::settings_closed);
@@ -199,11 +216,21 @@ impl WindowView {
 
     /// Althar's settings, on `section` or the one their tab was last on.
     pub(super) fn open_settings(&mut self, section: Option<String>, cx: &mut Context<WindowView>) {
+        self.open_settings_on(section, None, cx);
+    }
+
+    /// [`WindowView::open_settings`], with a computer opened out in Computers.
+    pub(super) fn open_settings_on(
+        &mut self,
+        section: Option<String>,
+        worker: Option<String>,
+        cx: &mut Context<WindowView>,
+    ) {
         let section = section
             .or_else(|| self.tabs.kept()?.settings)
             .unwrap_or_else(|| tabs::FIRST_SECTION.to_owned());
         let workspace = self.navigator.asked().workspace.clone();
-        self.go(Place::on(workspace, At::Settings { section }), cx);
+        self.go(Place::on(workspace, At::Settings { section, worker }), cx);
     }
 
     /// Where Home is dismissed, the window never rests on it while a project has a tab: a launch starts there, and so
@@ -319,7 +346,15 @@ impl WindowView {
         let on_new = asked.at == At::New;
         let making_id = making.as_ref().map(|making| making.id.clone());
         let settings = on_settings || self.tabs.kept().is_some_and(|kept| kept.settings.is_some());
+        // Althar's own tab, until it's closed; an update with news brings it back, with its dot. On another computer's
+        // home, the app's news is this computer's window's to tell: its tab shows there only while the window is on it.
+        let on_althar = asked.at == At::Althar;
+        let althar = (self.news.tab() && (workspace == HERE || on_althar)).then(|| AltharTab {
+            current: on_althar,
+            news: self.news.unseen(),
+        });
         let props = ProjectTabsProps {
+            althar,
             home: self.home_shows(&open),
             current: (self.current_tab().map(Into::into))
                 .or_else(|| making_id.clone().filter(|_| on_new)),
@@ -336,7 +371,6 @@ impl WindowView {
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
             maximized: window.is_maximized(),
-            ..ProjectTabsProps::default()
         };
         let says = |going: Going| {
             let goes = self.goes.clone();
@@ -399,6 +433,8 @@ impl WindowView {
             })
             .on_select_settings(says(Going::OpenSettings(None)))
             .on_close_settings(says(Going::Bar(Bar::CloseSettings)))
+            .on_select_althar(says(Going::Bar(Bar::Althar)))
+            .on_close_althar(says(Going::Bar(Bar::CloseAlthar)))
             .when_some(
                 self.workspaces_placed(&workspace, cx),
                 |bar, menu| match menu.leads {
@@ -422,6 +458,22 @@ impl WindowView {
             let goes = goes.clone();
             menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
         }
+        let says = |going: Going| -> Then {
+            let goes = goes.clone();
+            Rc::new(move |_, cx| goes.tell(going.clone(), cx))
+        };
+        menu.add_worker = Some(says(Going::AddWorker));
+        let has_workers = (self.bar_end()).is_some_and(|end| end.read(cx).has_workers());
+        menu.manage_workers = has_workers.then(|| says(Going::OpenComputer(None)));
+        menu.problem = self.workspaces_problem.clone();
+        menu.on_problem = Some({
+            let goes = goes.clone();
+            // The press that failed shuts the menu after it: heard past that, the menu opens again.
+            Rc::new(move |why, cx: &mut App| {
+                let goes = goes.clone();
+                cx.defer(move |cx| goes.tell(Going::WorkspacesProblem(why), cx));
+            })
+        });
         Some(workspaces_menu(
             menu,
             self.workspaces_open,

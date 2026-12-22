@@ -146,3 +146,26 @@ impl RenderOnce for AddWorkerByHandDialog {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::IntoElement as _;
+
+    use super::AddWorkerByHandDialog;
+    use crate::harness::{app, frame, open, painted};
+
+    #[test]
+    fn by_hand_for_a_workspace_that_takes_workers_by_its_operators_certificates() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            AddWorkerByHandDialog::new("by-hand", "studio", |_, _| {})
+                .enabled(true)
+                .standalone(true)
+                .into_any_element()
+        });
+        frame(cx);
+        let said: String = painted(cx).split_whitespace().collect();
+        assert!(said.contains("althar-hostenroll-worker"), "{said}");
+        assert!(!said.contains("configure-workers"), "{said}");
+    }
+}

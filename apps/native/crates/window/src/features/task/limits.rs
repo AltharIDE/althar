@@ -69,12 +69,8 @@ fn read(workspace: &Workspace) {
 
 /// What the card about a limit is about: the call, or the limit the step waits out; none where none shows.
 fn shown_of(head: &ThreadSnapshot) -> Option<String> {
-    let asked = head
-        .attention
-        .iter()
-        .find(|call| {
-            (call.stuck.as_ref()).is_some_and(|stuck| stuck.limit.is_some())
-        })
+    let asked = super::standing::calls_of(head)
+        .find(|call| (call.stuck.as_ref()).is_some_and(|stuck| stuck.limit.is_some()))
         .map(|call| call.id.clone());
     asked.or_else(|| {
         let waits = head.task.waits.as_ref()?;

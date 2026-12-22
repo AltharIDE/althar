@@ -45,6 +45,8 @@ export interface Line {
   readonly text: string
   readonly bounds: Box
   readonly visible: boolean
+  /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
+  readonly runs?: ReadonlyArray<{ readonly text: string; readonly bounds: Box }>
 }
 
 export interface Tree {
@@ -100,14 +102,44 @@ const centre = (box: Box) => ({ x: box.x + box.width / 2, y: box.y + box.height 
 const holds = (box: Box, point: { readonly x: number; readonly y: number }) =>
   point.x >= box.x && point.x < box.x + box.width && point.y >= box.y && point.y < box.y + box.height
 
+/** A line as what is painted where: whole, or run by run where a picker or a chip is set among its words. */
+const runsOf = (line: Line): ReadonlyArray<Line> =>
+  line.runs === undefined || line.runs.length === 0 ? [line] : line.runs.map((run) => ({ ...run, visible: line.visible }))
+
 /** The lines of text painted inside a part. */
-const linesIn = (tree: Tree, element: Element) => tree.texts.filter((line) => holds(element.bounds, centre(line.bounds)))
+const linesIn = (tree: Tree, element: Element) => tree.texts.flatMap(runsOf).filter((line) => holds(element.bounds, centre(line.bounds)))
+
+/** Whether two lines stand on one row. */
+const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
+
+/**
+ * Lines in the order they are read. The window paints a sentence's own words before what is set among them (a picker, a
+ * link), so words and links that run on along each row are put where they stand; anything set in columns stays as it was
+ * painted, which is its order in the window.
+ */
+export const inReadingOrder = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> => {
+  const rows: Array<Array<Line>> = []
+  for (const line of lines) {
+    const row = rows.find(([first]) => first !== undefined && onOneRow(first.bounds, line.bounds))
+    if (row === undefined) rows.push([line])
+    else row.push(line)
+  }
+  for (const row of rows) row.sort((one, other) => one.bounds.x - other.bounds.x)
+  const runsOn = rows.every((row) =>
+    row.every((line, at) => {
+      const before = row[at - 1]
+      return before === undefined || line.bounds.x - (before.bounds.x + before.bounds.width) < line.bounds.height * 1.5
+    }),
+  )
+  if (!runsOn) return lines
+  return rows.toSorted(([one], [other]) => (one === undefined || other === undefined ? 0 : one.bounds.y - other.bounds.y)).flat()
+}
 
 /** What a part or a line says: its text, lines joined by a space. */
 export const textOf = (tree: Tree, found: Found): string =>
   'line' in found
     ? found.line.text
-    : linesIn(tree, found.element)
+    : inReadingOrder(linesIn(tree, found.element))
         .map((line) => line.text)
         .join(' ')
 

@@ -16,7 +16,8 @@ pub use edges::{EdgeHere, EdgePlaceOption, EdgePlaces, EdgeScene};
 pub use rows::{RowIds, SettingGroup, SettingList, SettingRow, SettingRows, SettingSwitch};
 pub use sections::{
     BrowserPreferences, CookieKeep, DictationModel, DictationPermission, DictationSettings,
-    DictationSettingsProps, EditorOption, LinksOpen, Microphone, ModelState, OpenFilesIn,
+    DictationSettingsProps, DictationSettingsText, EditorOption, LinksOpen, Microphone, ModelState,
+    OpenFilesIn,
 };
 pub use settings::{
     CrashReports, CrashReportsLine, KeepAwake, NotificationPermission, NotificationSettings,
