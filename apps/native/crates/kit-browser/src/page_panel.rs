@@ -380,7 +380,9 @@ impl RenderOnce for PagePanel {
         // sent, with its caret at the end; at rest it shows the page's address.
         let handle = input.read(cx).focus_handle(cx);
         if (self.asks_address.as_ref()).is_some_and(|asks| asks.take()) {
-            window.focus(&handle, cx);
+            // Once this is drawn: what is drawn says what has the keys as it began.
+            let asked = handle.clone();
+            window.defer(cx, move |window, cx| window.focus(&asked, cx));
         }
         let focused = handle.is_focused(window);
         if focused != kept.read(cx).focused {
@@ -1057,6 +1059,10 @@ mod tests {
         let mut app = app();
         let cx = shown(&setting, &log, &mut app);
         setting.borrow().asks.set(true);
+        for _ in 0..2 {
+            frame(cx);
+            cx.run_until_parked();
+        }
         frame(cx);
         assert_eq!(value(cx), "http://localhost:5173/refunds");
         type_in("localhost:3000", cx);
