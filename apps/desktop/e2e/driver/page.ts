@@ -66,7 +66,7 @@ export const launchWithPage = async (home: string, options: PageOptions = {}): P
   return { app, inside: await electronInside(app) }
 }
 
-/** How far apart two pictures are: the share of pixels that differ by more than a little in any channel, or 1 where their sizes do. */
+/** How far apart two pictures are: the share of pixels that differ by more than a little in any channel. Their sizes are the same. */
 export const apart = async (one: Buffer, other: Buffer): Promise<number> => {
   const read = (png: Buffer) => sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
   const [a, b] = await Promise.all([read(one), read(other)])

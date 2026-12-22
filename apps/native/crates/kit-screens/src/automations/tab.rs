@@ -22,7 +22,7 @@ use althar_kit::{
 use althar_words::{Part, words};
 use gpui_kit::{
     App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Window, div,
+    SharedString, StatefulInteractiveElement as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use serde::Deserialize;
@@ -87,8 +87,8 @@ pub struct Automations {
     id: ElementId,
     props: AutomationsProps,
     on_open: Opens,
-    on_new: News,
-    on_pause_all: Pauses,
+    on_new: Option<News>,
+    on_pause_all: Option<Pauses>,
     on_open_at_login: Option<Then>,
 }
 
@@ -101,8 +101,8 @@ impl Automations {
             id: id.into(),
             props,
             on_open: Rc::new(|_, _, _| {}),
-            on_new: Rc::new(|_, _, _| {}),
-            on_pause_all: Rc::new(|_, _, _| {}),
+            on_new: None,
+            on_pause_all: None,
             on_open_at_login: None,
         }
     }
@@ -116,21 +116,21 @@ impl Automations {
         self
     }
 
-    /// Opens a new one as its own page: blank, or filled in from a starter.
+    /// Opens a new one as its own page: blank, or filled in from a starter. Without it, none is offered.
     pub fn on_new(
         mut self,
         on: impl Fn(Option<&SharedString>, &mut Window, &mut App) + 'static,
     ) -> Automations {
-        self.on_new = Rc::new(on);
+        self.on_new = Some(Rc::new(on));
         self
     }
 
-    /// Pauses every automation, or resumes them. Runs under way finish.
+    /// Pauses every automation, or resumes them. Runs under way finish. Without it, neither is offered.
     pub fn on_pause_all(
         mut self,
         on: impl Fn(bool, &mut Window, &mut App) + 'static,
     ) -> Automations {
-        self.on_pause_all = Rc::new(on);
+        self.on_pause_all = Some(Rc::new(on));
         self
     }
 
@@ -220,6 +220,8 @@ impl Automations {
                         &one.runs,
                         t.marks(one.runs.len().min(7) as f64),
                         |at, words| t.mark(at, words),
+                        window,
+                        cx,
                     ))
                     .child(last),
             )
@@ -230,16 +232,17 @@ impl Automations {
         let t = &words().kit.screens.automations;
         let on = self.on_pause_all.clone();
         el(&STYLES, "band")
-            .id(self.sub("band"))
-            .finish(move |host| {
-                host.role(Role::Status)
-                    .aria_label(t.all_paused)
-                    .aria(Aria {
-                        live: Some(Live::Polite),
-                        ..Aria::default()
-                    })
-                    .observe()
-                    .into_any_element()
+            .on(div()
+                .id(self.sub("band"))
+                .role(Role::Status)
+                .aria_label(t.all_paused))
+            .finish(|host| {
+                host.aria(Aria {
+                    live: Some(Live::Polite),
+                    ..Aria::default()
+                })
+                .observe()
+                .into_any_element()
             })
             .child(
                 el(&STYLES, "bandMark")
@@ -252,11 +255,13 @@ impl Automations {
                     .child(el(&STYLES, "bandTitle").tag("span").text(t.all_paused))
                     .child(el(&STYLES, "bandNote").tag("span").text(t.all_paused_note)),
             )
-            .element(
-                Button::new(self.sub("resume"), t.resume_all)
-                    .icon(IconName::Play)
-                    .on_click(move |_, window, cx| on(false, window, cx)),
-            )
+            .when_some(on, |band, on| {
+                band.element(
+                    Button::new(self.sub("resume"), t.resume_all)
+                        .icon(IconName::Play)
+                        .on_click(move |_, window, cx| on(false, window, cx)),
+                )
+            })
     }
 
     /// A starter's press, under the module's names for its parts.
@@ -272,7 +277,9 @@ impl Automations {
         let name = SharedString::from(format!("{} {} {}", one.name, one.when, one.prompt));
         let (root, pointer) = Pressable {
             on_click: Some(Rc::new(move |_, window, cx| {
-                on(Some(&starter), window, cx);
+                if let Some(on) = &on {
+                    on(Some(&starter), window, cx);
+                }
             })),
             ..Pressable::new(id.clone(), name, forced::take(Kind::new("button")))
         }
@@ -288,6 +295,9 @@ impl Automations {
     /// While the person's own don't fill a row, the starters fill out the rest of it, dashed and quiet beside the cards.
     /// One already made from a starter, by its name, isn't offered again.
     fn ideas(&self, window: &mut Window, cx: &mut App) -> Vec<El> {
+        if self.on_new.is_none() {
+            return Vec::new();
+        }
         let made = &self.props.automations;
         let room = ROW.saturating_sub(made.len());
         let offered: Vec<&AutomationStarter> = self
@@ -331,7 +341,11 @@ impl Automations {
         let on = self.on_new.clone();
         Button::new(self.sub(part), words().kit.screens.automations.new)
             .icon(IconName::Plus)
-            .on_click(move |_, window, cx| on(None, window, cx))
+            .on_click(move |_, window, cx| {
+                if let Some(on) = &on {
+                    on(None, window, cx);
+                }
+            })
     }
 
     /// None yet: what they are for, a few to start from, and New automation or what to say to the coordinator.
@@ -360,7 +374,7 @@ impl Automations {
                         ))),
                     ),
             );
-        if !self.props.starters.is_empty() {
+        if !self.props.starters.is_empty() && self.on_new.is_some() {
             let mut starters = el(&STYLES, "starters").tag("ul");
             for one in &self.props.starters {
                 let starter = self
@@ -414,6 +428,8 @@ impl RenderOnce for Automations {
         let all_paused = self.props.all_paused;
         let mut head = el(&STYLES, "head")
             .tag("header")
+            .on(div().id(self.sub("head")).role(Role::Banner))
+            .observed()
             .child(
                 el(&STYLES, "headWords").child(el(&STYLES, "title").styling(Heading::new(
                     self.sub("title"),
@@ -421,11 +437,10 @@ impl RenderOnce for Automations {
                     t.title,
                 ))),
             );
-        if !none {
+        if !none && self.on_new.is_some() {
             head = head.element(self.new_button("new"));
         }
-        if !none || all_paused {
-            let on = self.on_pause_all.clone();
+        if let Some(on) = self.on_pause_all.clone().filter(|_| !none || all_paused) {
             head = head.element(
                 Menu::new(
                     self.sub("more-menu"),

@@ -523,7 +523,7 @@ impl AutomationsScreen {
             })
             .on_save(making(false))
             .on_turn_on(making(true))
-            .check(move || {
+            .check(move |_| {
                 let said = !checked.definition().prompt.trim().is_empty();
                 missing.set(!said);
                 said

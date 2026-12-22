@@ -46,6 +46,7 @@ use crate::shared::thread::rounds::{
 };
 use crate::shared::thread::turn_time::{duration, line_of};
 use crate::shared::thread::view::{Draws, OnAct, ThreadAct, ending_of, id_of};
+use crate::shared::thread::r#virtual::{preview_of, said_in, stop_in};
 use crate::styles;
 
 static STYLES: Module = styles::module("renderer/features/task/thread/TaskThread.module.css");
@@ -208,19 +209,29 @@ impl Rounds {
             .map(|(at, block)| KitBlock {
                 key: block.id().to_owned().into(),
                 stop: match block {
-                    RoundBlock::Block(Block::You(you)) => {
-                        let reply = self.blocks[at + 1..].iter().find_map(|next| {
-                            let round = next.as_round()?;
-                            let said = round.result.as_ref().or(round.ack.as_ref())?;
-                            Some(said.text.clone())
-                        });
-                        Some((you.text.clone().into(), reply.unwrap_or_default().into()))
-                    }
+                    RoundBlock::Block(block) => stop_in(block, || self.reply_at(at + 1))
+                        .map(|stop| (stop.prompt.into(), stop.reply.into())),
                     _ => None,
                 },
                 items: items_in(block).into_iter().map(Into::into).collect(),
             })
             .collect()
+    }
+
+    /// The start of what the block at `at` answered a message with: a turn's words, or a round's result or acknowledgement.
+    fn reply_at(&self, at: usize) -> String {
+        match self.blocks.get(at) {
+            Some(RoundBlock::Block(block)) => said_in(block),
+            Some(other) => (other.as_round())
+                .and_then(|round| {
+                    (round.result.as_ref())
+                        .or(round.ack.as_ref())
+                        .or(round.writing.as_ref())
+                })
+                .map(|said| preview_of(&said.text))
+                .unwrap_or_default(),
+            None => String::new(),
+        }
     }
 
     /// How the block at `at` ends, which the next is spaced against.
