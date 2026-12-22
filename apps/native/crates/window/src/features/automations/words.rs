@@ -17,7 +17,7 @@ use althar_contract::{
 use althar_words::{args::DayAhead, words};
 use jiff::civil::{Time, Weekday as Day};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Unit, Zoned};
+use jiff::{Timestamp, Unit, ZonedDateTime};
 use serde_json::{Value, json};
 
 use crate::shared::words::device;
@@ -361,21 +361,21 @@ pub fn time_of(schedule: &HeardSchedule) -> (Vec<i64>, String) {
 
 /// The time now, where the computer is.
 #[derive(Clone, Debug)]
-pub struct Now(pub Zoned);
+pub struct Now(pub ZonedDateTime);
 
 impl Now {
     pub fn here(now: Timestamp) -> Now {
-        Now(now.to_zoned(TimeZone::system()))
+        Now(now.to_zoned_datetime(TimeZone::system()))
     }
 
     /// An instant as this clock has it; none for what isn't one.
-    fn at(&self, iso: &str) -> Option<Zoned> {
+    fn at(&self, iso: &str) -> Option<ZonedDateTime> {
         let at: Timestamp = iso.parse().ok()?;
-        Some(at.to_zoned(self.0.time_zone().clone()))
+        Some(at.to_zoned_datetime(self.0.time_zone().clone()))
     }
 
     /// How many days `at` is after today: 0 today, 1 tomorrow, -1 yesterday.
-    fn days_to(&self, at: &Zoned) -> i32 {
+    fn days_to(&self, at: &ZonedDateTime) -> i32 {
         self.0
             .date()
             .until((Unit::Day, at.date()))
@@ -386,7 +386,7 @@ impl Now {
 /// When a schedule comes next after `now`, in this computer's zone, as the window works it out where the runtime hasn't
 /// said: for a card not turned on yet. The runtime staggers a run a few minutes after it; this is the time its rule
 /// says. None for one that isn't at a time.
-pub fn next_slot(schedule: &HeardSchedule, now: &Now) -> Option<Zoned> {
+pub fn next_slot(schedule: &HeardSchedule, now: &Now) -> Option<ZonedDateTime> {
     let Now(now) = now;
     match schedule {
         HeardSchedule::Hour(hour) => {
@@ -404,7 +404,7 @@ pub fn next_slot(schedule: &HeardSchedule, now: &Now) -> Option<Zoned> {
                 let day = now.date().checked_add(jiff::Span::new().days(ahead)).ok()?;
                 let at = day
                     .to_datetime(time)
-                    .to_zoned(now.time_zone().clone())
+                    .to_zoned_datetime(now.time_zone().clone())
                     .ok()?;
                 let iso = i64::from(at.weekday().to_monday_one_offset());
                 (at > *now && week.days.contains(&iso)).then_some(at)
@@ -418,7 +418,7 @@ pub fn next_slot(schedule: &HeardSchedule, now: &Now) -> Option<Zoned> {
 /* ---- times, as a clock says them ---- */
 
 /// A time on a 24-hour clock, as the schedules say it: 9:00, 22:30.
-fn clock_of(at: &Zoned) -> String {
+fn clock_of(at: &ZonedDateTime) -> String {
     format!("{}:{:02}", at.hour(), at.minute())
 }
 
@@ -436,12 +436,16 @@ fn day_name(day: Day, short: bool) -> &'static str {
     if short { &whole[..3] } else { whole }
 }
 
-fn date_of(at: &Zoned) -> String {
+fn date_of(at: &ZonedDateTime) -> String {
     at.strftime("%-d %b").to_string()
 }
 
 /// Says a day ahead by `say`: today, tonight, tomorrow, a day of the week, or the date.
-fn day_ahead(at: &Zoned, now: &Now, say: impl FnOnce(&DayAhead<'_>, &str) -> String) -> String {
+fn day_ahead(
+    at: &ZonedDateTime,
+    now: &Now,
+    say: impl FnOnce(&DayAhead<'_>, &str) -> String,
+) -> String {
     let days = now.days_to(at);
     let date = date_of(at);
     let ahead = match days {
@@ -476,7 +480,7 @@ fn day_ahead(at: &Zoned, now: &Now, say: impl FnOnce(&DayAhead<'_>, &str) -> Str
 }
 
 /// When it runs next, read in a sentence: tomorrow at 9:00, tonight at 2:00, on Friday at 16:00.
-pub fn next_words(at: &Zoned, now: &Now) -> String {
+pub fn next_words(at: &ZonedDateTime, now: &Now) -> String {
     day_ahead(at, now, |when, time| text().next_at(when, time))
 }
 

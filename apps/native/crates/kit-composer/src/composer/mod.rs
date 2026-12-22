@@ -1838,7 +1838,7 @@ fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
             host.role(Role::Image).aria_label(image.name.clone())
         })
     };
-    let shown = match image.src.as_deref().and_then(svg_data) {
+    let shown = match image.src.as_deref().and_then(drawn) {
         Some(picture) => el(&STYLES, "imageThumb")
             .tag("img")
             .attr("src", image.src.clone().unwrap_or_default())
@@ -1846,7 +1846,7 @@ fn picture(image: &ComposerImage, item: &ElementId, named: bool) -> El {
             .on(host("thumb"))
             .element(
                 // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
-                gpui_kit::img(picture)
+                picture
                     .absolute()
                     .size_full()
                     .object_fit(gpui_kit::ObjectFit::Cover),

@@ -4,11 +4,13 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
+pub mod automations;
 pub mod new_project;
 pub mod project_repositories;
 pub mod project_task_rules;
 pub mod welcome;
 
+pub use automations::{AutomationPage, AutomationPageProps, Automations, AutomationsProps};
 pub use new_project::{
     NewProject, NewProjectFinding, NewProjectFound, NewProjectProps, NewProjectRepository,
     NewProjectSuggestion, new_project_text,
