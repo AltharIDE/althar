@@ -25,8 +25,12 @@ use crate::{
     forced::{self, Forced, Kind},
     observe::Observe as _,
     primitives::{
-        Problem, ProblemSize, dialog::submit_form, form_row::RowName, handlers::Then,
+        Problem, ProblemSize,
+        dialog::submit_form,
+        form_row::RowName,
+        handlers::Then,
         provide::provided,
+        pull_grip::{Pulled, pull_grip},
     },
     text::{Tracking, Typed as _},
     theme::colour,
@@ -117,8 +121,7 @@ impl Field {
 
     /// `FieldArea`: several lines of text to type: a description, a body. A field that runs down the page.
     ///
-    /// CSS lets the person pull it longer by its corner (`resize: vertical`); GPUI has no such grip, so an area is as
-    /// tall as its rows.
+    /// As tall as its rows until the person pulls it by its corner (`resize: vertical`).
     pub fn area(id: impl Into<ElementId>) -> Field {
         Field::made(id.into(), true)
     }
@@ -714,6 +717,16 @@ impl RenderOnce for Field {
             })
             .when(!disabled, |field| field.cursor_text());
         field.style().refine(&self.style);
+        // How tall the person pulled an area holds over its rows, and over what its consumer gives it.
+        let grip = self.area.then(|| {
+            let id = (self.id.clone(), "pulled");
+            let pulled = window.use_keyed_state(id, cx, |_, _| Pulled::default());
+            let tall = rows as f32 * SIZE * AREA_LINE + AREA_PAD_Y * 2.;
+            if let Some(height) = pulled.read(cx).height {
+                field.style().size.height = Some(px(height).into());
+            }
+            pull_grip(pulled, tall, SIZE * AREA_LINE + AREA_PAD_Y * 2.)
+        });
         if !disabled {
             field = kept.read_by(field, window, cx);
         }
@@ -735,6 +748,7 @@ impl RenderOnce for Field {
                         false => Line { words }.into_any_element(),
                     }),
             )
+            .children(grip)
             .aria(Aria {
                 disabled,
                 invalid,
@@ -1068,6 +1082,35 @@ mod tests {
             wide.set(whole[0].1.floor() + 19.);
             assert_eq!(rows(cx).len(), 2, "{words:?}");
         }
+    }
+
+    /// An area is pulled taller by its corner, wherever the pointer goes meanwhile, and never shorter than a line.
+    #[test]
+    fn an_area_is_pulled_by_its_corner() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .w(px(300.))
+                .child(Field::area("notes").aria_label("Notes").rows(3))
+                .into_any_element()
+        });
+        let tall =
+            |cx: &mut gpui_kit::VisualTestContext| crate::primitives::harness::nodes(cx)[0].bounds;
+        let before = tall(cx);
+        let grip = before.bottom_right() - gpui_kit::point(px(4.), px(4.));
+        let none = gpui_kit::Modifiers::default();
+        let left = gpui_kit::MouseButton::Left;
+        cx.simulate_mouse_down(grip, left, none);
+        cx.simulate_mouse_move(grip + gpui_kit::point(px(90.), px(40.)), left, none);
+        frame(cx);
+        assert_eq!(tall(cx).size.height, before.size.height + px(40.));
+        cx.simulate_mouse_move(grip - gpui_kit::point(px(0.), px(400.)), left, none);
+        frame(cx);
+        assert_eq!(tall(cx).size.height, px(SIZE * AREA_LINE + AREA_PAD_Y * 2.));
+        cx.simulate_mouse_up(grip, left, none);
+        cx.simulate_mouse_move(grip, None, none);
+        frame(cx);
+        assert_eq!(tall(cx).size.height, px(SIZE * AREA_LINE + AREA_PAD_Y * 2.));
     }
 
     /// An area holds to its longest as a line does, as a browser's `maxLength` on a `<textarea>` does.

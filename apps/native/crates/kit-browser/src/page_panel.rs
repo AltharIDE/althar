@@ -299,7 +299,6 @@ fn dress<E: Styled + IntoElement + 'static>(
         "" => component.into_any_element(),
         class => El::new()
             .class(&STYLES, class)
-            .style("display", "inline-flex")
             .when_some(pressed, |el, pressed| {
                 el.attr("aria-pressed", if pressed { "true" } else { "false" })
             })

@@ -456,6 +456,19 @@ pub fn is_item() -> bool {
     })
 }
 
+/// The colour the custom property `name` (`--signal`) has where a component is drawn: an element's above it that sets
+/// one of its own (`--signal: var(--signal-on-ink)`), or `plain`, the theme's.
+pub fn colour_here(name: &str, plain: Hsla, window: &Window, cx: &App) -> Hsla {
+    let set = ABOVE.with_borrow(|above| {
+        let above = above.last()?;
+        let node = above.tree.node(above.slot);
+        let around = node.parent.map(|parent| above.tree.node(parent));
+        (node.vars.get(name)).or_else(|| around.and_then(|around| around.vars.get(name)))
+    });
+    set.and_then(|value| value::colour_in(&value, media(window, cx).theme))
+        .map_or(plain, crate::theme::colour)
+}
+
 /// An element drawn as it is, with what the engine keeps around it: a foreign element with the elements above it
 /// (`above`) in reach of any `El` made inside it; and an element whose focus the engine follows, with the handle
 /// (`focus`) that says whether the focus is in it.
@@ -1684,6 +1697,12 @@ impl Build {
                 let node = self.tree().node_mut(node);
                 node.container = Some((css.extra.container_name.clone(), size));
                 node.container_block = block;
+            }
+            // A browser's own sheet sets code in its monospace, where the module names no family.
+            if css.fonts.is_none()
+                && matches!(&*self.tree.node(node).tag, "pre" | "code" | "kbd" | "samp")
+            {
+                Rc::make_mut(&mut css).fonts = Some(Rc::new([value::MONOSPACE.into()]));
             }
             if css.extra.radius_inherited {
                 let parent = self.tree.node(node).parent;
@@ -3052,7 +3071,10 @@ impl Build {
                 }
                 let padding =
                     |side: usize| css.padding[side].and_then(|len| len.px(font)).unwrap_or(0.);
-                Marker::new(list, ordinal, (padding(3), padding(0)))
+                let vars = &self.tree.node(node).vars;
+                let (own, _) =
+                    resolve::resolve(&self.tree, node, Some("marker"), vars, &self.media, false);
+                Marker::new(list, ordinal, (padding(3), padding(0)), own.colour)
             })
         {
             held.insert(0, marker.into_any_element());
@@ -4061,6 +4083,43 @@ mod tests {
             .bounds
     }
 
+    /// A custom property set above a component is what the component reads (`--signal: var(--signal-on-ink)`), and the
+    /// theme's own where nothing sets it.
+    #[test]
+    fn a_component_reads_the_colours_set_above_it() {
+        #[derive(IntoElement)]
+        struct Reads(Rc<Cell<Option<Hsla>>>);
+        impl gpui_kit::RenderOnce for Reads {
+            fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+                let plain = gpui_kit::black();
+                self.0.set(Some(colour_here("--signal", plain, window, cx)));
+                div()
+            }
+        }
+
+        let ink = crate::theme::colour(tokens::SIGNAL_ON_INK);
+        for (set, found) in [(true, ink), (false, gpui_kit::black())] {
+            let read = Rc::new(Cell::new(None));
+            let kept = read.clone();
+            let mut app = app();
+            open(&mut app, move |_, _| {
+                El::new()
+                    .style(
+                        if set { "--signal" } else { "--other" },
+                        "var(--signal-on-ink)",
+                    )
+                    .child(El::new().element(Reads(kept.clone())))
+                    .into_any_element()
+            });
+            let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+            let read = read.get().expect("drawn");
+            assert!(
+                near(read.l, found.l) && near(read.s, found.s),
+                "{set}: {read:?}"
+            );
+        }
+    }
+
     /// Words alone in a block collapse their white space as `white-space: normal` does: `a  or  b` is set as `a or b`.
     #[test]
     fn words_alone_collapse_their_white_space() {
@@ -4405,7 +4464,17 @@ mod tests {
             let painted = crate::observe::painted_text(window);
             painted.iter().map(|line| line.text.to_string()).collect()
         });
-        assert_eq!(lines, ["Run npm test before.", "Copy", "Then push it."]);
+        // The button's own words are painted by it, out of the line they stand in.
+        assert_eq!(
+            lines,
+            [
+                "Run npm test before.",
+                "Copy",
+                "Then push it.",
+                "In , once.",
+                "checkout.ts"
+            ]
+        );
         cx.update(|_, cx| {
             fn walk(all: &[Said], under: &str, found: &mut Vec<String>) {
                 for said in all {
