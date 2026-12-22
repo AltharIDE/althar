@@ -15,6 +15,8 @@ static ATTENTION: AtomicBool = AtomicBool::new(false);
 /// Whether it says that none of Althar's windows is in front.
 static AWAY: AtomicBool = AtomicBool::new(false);
 static ON_BATTERY: AtomicBool = AtomicBool::new(false);
+/// Whether the computer has lost its connection, whatever its interfaces say.
+static OFFLINE: AtomicBool = AtomicBool::new(false);
 static HOLDS: AtomicUsize = AtomicUsize::new(0);
 static SHOWN: Mutex<Vec<(u64, Notice)>> = Mutex::new(Vec::new());
 static COUNT: Mutex<Option<u64>> = Mutex::new(None);
@@ -44,6 +46,15 @@ pub fn go_away(away: bool) {
 
 pub fn away() -> bool {
     AWAY.load(Ordering::SeqCst)
+}
+
+/// The computer loses its connection, or has it back, as the system would say it.
+pub fn go_offline(offline: bool) {
+    OFFLINE.store(offline, Ordering::SeqCst);
+}
+
+pub fn offline() -> bool {
+    OFFLINE.load(Ordering::SeqCst)
 }
 
 /// What a notification caught said, and whether it made no sound of its own.

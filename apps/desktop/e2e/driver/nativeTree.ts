@@ -408,7 +408,9 @@ const candidatesOf = (
   return tree.elements
     .filter((element) => {
       const said = step.by === 'label' ? element.label : element.placeholder
-      return said !== null && matches(said, step.text, step.options.exact)
+      if (said === null || !matches(said, step.text, step.options.exact)) return false
+      // A choice is named by the words in it, which are no label, as Playwright has it.
+      return step.by !== 'label' || element.role !== 'radiobutton' || textOf(tree, { element }) !== said
     })
     .map((element) => ({ element }))
 }

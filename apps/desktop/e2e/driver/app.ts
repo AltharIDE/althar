@@ -203,11 +203,15 @@ export interface Win extends Scope {
   scrollTo(px: number): Promise<void>
   /**
    * Holds what the window sends the runtime, as a runtime too busy to answer would, until the function it gives back is
-   * called; what the runtime sends still arrives.
+   * called; what the runtime sends still arrives. `only` holds the calls of that name alone (`TryAgain`).
    */
-  holdRuntime(): Promise<() => Promise<void>>
-  /** How the window's workspace is connected, and as what the workspace has it; this computer's is `local`. */
-  connection(): Promise<{ readonly state: 'local' | 'connecting' | 'connected' | 'disconnected'; readonly role?: string }>
+  holdRuntime(only?: string): Promise<() => Promise<void>>
+  /** How the window's workspace is connected, and as what the workspace has it, and as which device where it is paired; this computer's is `local`. */
+  connection(): Promise<{
+    readonly state: 'local' | 'connecting' | 'connected' | 'disconnected'
+    readonly role?: string
+    readonly device?: string
+  }>
   /** Picks a folder as its parts do, answered as `App.chooseFolder` says: whether the window may have one of this computer's. */
   picksFolder(): Promise<boolean>
   /** The workspaces saved, as this window's Manage workspaces lists them. */
@@ -216,6 +220,11 @@ export interface Win extends Scope {
   openWorkspaces(...ids: ReadonlyArray<string>): Promise<void>
   /** From now on, whether a part by that name shows at any moment, whatever becomes of it: said once asked. */
   watch(label: string): Promise<() => Promise<boolean>>
+  /**
+   * Times the next change of the part by that name, of its text or of whether it is pressed: how long, in ms, from the last
+   * press before it to the change on screen, said once it has changed.
+   */
+  timed(label: string, shown: 'text' | 'pressed'): Promise<() => Promise<number>>
   /** The address of what it shows (`#/projects/…`), and goes to one. */
   address(): Promise<string>
   go(address: string): Promise<void>
@@ -304,6 +313,8 @@ export interface App {
   runtimePid(): Promise<number | undefined>
   /** Ends what connects this computer to a workspace elsewhere, as a network that drops does. */
   dropConnection(): Promise<void>
+  /** The computer loses its connection, or has it back, as the system says it: for the runtime and for the window. */
+  online(is: boolean): Promise<void>
   /** The computer goes to sleep, or wakes, as the system says it. */
   power(phase: 'suspend' | 'resume'): Promise<void>
   /** Answers its save dialogs from now on with the name each offers, in `folder`. */

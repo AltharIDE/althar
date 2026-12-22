@@ -19,7 +19,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, KeyBinding, KeyDownEvent, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, NoAction, ParentElement as _, Pixels, Point,
     Render, Role, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, UTF16Selection, Window, canvas, div, point, px, size,
+    Subscription, Task, TestSupportExt as _, UTF16Selection, Window, canvas, div, point, px, size,
 };
 
 use crate::colours::Palette;
@@ -1016,6 +1016,7 @@ impl Render for Pane {
             .id("terminal")
             .role(Role::Terminal)
             .aria_label("Terminal")
+            .test_support()
             .key_context(CONTEXT)
             .size_full()
             .overflow_hidden()

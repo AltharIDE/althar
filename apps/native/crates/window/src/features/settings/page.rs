@@ -68,6 +68,7 @@ use crate::shared::computers::places::PlacesModel;
 use crate::shared::dictation::dictation;
 use crate::shared::instructions::view::InstructionsSection;
 use crate::shared::models::agents::can_pick;
+use crate::shared::models::browser::Browsing;
 use crate::shared::window::preferences::{PreferenceStore, PreferencesModel};
 use crate::shared::window::update::UpdateModel;
 use crate::shared::words::workspace_name;
@@ -342,6 +343,8 @@ impl Looks {
 
 /// The settings, on a section.
 pub struct SettingsScreen {
+    /// Every model, behind the presets' pickers.
+    browsing: Browsing,
     section: String,
     state: Entity<SettingsState>,
     goes: Goes,
@@ -458,7 +461,12 @@ impl SettingsScreen {
         let changed = ChangedBy::new(&settings, None, &scope);
         let differing =
             (section == "tasks").then(|| Rc::new(DifferingProjects::new(settings, &scope)));
+        let browsing = {
+            let state = state.read(cx);
+            Browsing::new(&state.workspace, &state.saved, &scope)
+        };
         SettingsScreen {
+            browsing,
             account: OnceCell::new(),
             computers,
             changed: Rc::new(changed),
@@ -804,6 +812,7 @@ impl SettingsScreen {
                     agents: &agents,
                     models: models.as_deref().map_or(&[], Vec::as_slice),
                     saved: &state.saved,
+                    browsing: &self.browsing,
                 };
                 parts.extend(presets.draw());
                 parts
@@ -964,6 +973,9 @@ impl Render for SettingsScreen {
         if let Some(banner) = banner {
             layout = layout.banner(banner);
         }
-        div().size_full().child(layout)
+        div()
+            .size_full()
+            .child(layout)
+            .children(self.browsing.over("settings-models"))
     }
 }
