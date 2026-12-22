@@ -678,7 +678,7 @@ impl PagePane {
         let state = state?;
         let Some(line) = &state.line else {
             // A run on a worker can serve hundreds of files before its app draws anything.
-            if let Some(loading) = loading_words(&state) {
+            if let Some(loading) = loading_words(state) {
                 return Some(PageLine::new("page-line", IconName::Reload, loading));
             }
             return state.working.then(|| {
