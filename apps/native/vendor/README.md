@@ -394,6 +394,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
 75. **A list scrolled to above an item draws what stands there** (`gpui`). `ListState::scroll_to` with an offset over its
     item's top, as one brought in with room above it, left that room blank until the person scrolled. The items before it
     are measured up to the view's top, and the list's place is in the one there.
+76. **A flex item is held to its least and largest sizes without its margins** (`taffy`). What an item gives a container
+    sized by its content was held to its `min-height` or `max-width` with its margins in it, so one with margins of less
+    than none made its column taller than it stood, and one with a `max-width` lost its margins from its row.
 
 ### What the patches don't do yet
 

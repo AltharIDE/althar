@@ -6868,6 +6868,33 @@ mod tests {
         assert_eq!(top(cx), rest);
     }
 
+    /// A part held to a least height gives its column that height and its margins, less than none here (`.dark` of the
+    /// stories' stages): the margins aren't of what `min-height` holds.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_least_height_is_held_without_its_margins() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            El::new()
+                .id("column")
+                .on(div().id("column").role(Role::Heading))
+                .observed()
+                .style("display", "flex")
+                .style("flex-direction", "column")
+                .child(
+                    El::new()
+                        .style("min-height", "30px")
+                        .style("margin", "-4px 0")
+                        .child(El::new().style("height", "10px")),
+                )
+                .into_any_element()
+        });
+        assert_eq!(
+            f32::from(bounds_of(cx, Role::Heading).size.height),
+            30. - 8.
+        );
+    }
+
     /// What scrolls has its scrollbar beside its content where the windows show them, but where its CSS says
     /// `scrollbar-width: none`; `scrollbar-gutter: stable both-edges` keeps the room of one either side of what fits.
     #[cfg(feature = "test-support")]
