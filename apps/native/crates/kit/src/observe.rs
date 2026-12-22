@@ -364,6 +364,29 @@ pub fn beside_text(element: gpui_kit::AnyElement) -> gpui_kit::AnyElement {
     }
 }
 
+/// Set right after words drawn cut by GPUI itself: says them whole, as the web's page holds them, for a test that reads
+/// its text ([`reads_of`]). Nothing where they are drawn whole, and nothing at all unless the gallery is reading.
+pub fn whole_text(whole: impl Into<gpui_kit::SharedString>) -> Option<gpui_kit::AnyElement> {
+    #[cfg(feature = "test-support")]
+    {
+        use gpui_kit::{IntoElement as _, Styled as _};
+        let reads = recording::Reads {
+            whole: Some(whole.into()),
+            pieces: Vec::new(),
+        };
+        let says = gpui_kit::canvas(
+            |_, _, _| {},
+            move |_, _, window, _| recording::reads_as(reads, window),
+        );
+        Some(says.absolute().size_0().into_any_element())
+    }
+    #[cfg(not(feature = "test-support"))]
+    {
+        let _ = whole;
+        None
+    }
+}
+
 /// What `.part()` makes of an element: itself, unless the gallery is reading.
 #[cfg(feature = "test-support")]
 pub type NamedPart<E> = recording::Observed<E>;
@@ -604,6 +627,41 @@ mod recording {
         lines: Vec<PaintedText>,
         /// Those of them that are no text of the page ([`super::beside_text`]).
         beside: Vec<Range<usize>>,
+        /// What some of them read as beyond what was drawn ([`reads_as`]).
+        reads: Vec<(PaintedText, Reads)>,
+    }
+
+    /// What a painted line is on the web's page beyond what was drawn of it, for a test that reads the page's text.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Reads {
+        /// Its words whole, where it was cut.
+        pub whole: Option<gpui_kit::SharedString>,
+        /// Its words in pieces, each with where it starts and ends, where boxes stand among them.
+        pub pieces: Vec<(gpui_kit::SharedString, gpui_kit::Pixels, gpui_kit::Pixels)>,
+    }
+
+    /// Says what the line painted last reads as.
+    pub fn reads_as(reads: Reads, window: &mut Window) {
+        take_lines(window);
+        FRAMES.with(|frames| {
+            if let Some(frame) = frames.borrow_mut().get_mut(&key(window))
+                && let Some(line) = frame.lines.last().cloned()
+                && reads.whole.as_ref() != Some(&line.text)
+            {
+                frame.reads.push((line, reads));
+            }
+        });
+    }
+
+    /// What a line of [`painted_text`] reads as, where it was said.
+    pub fn reads_of(line: &PaintedText, window: &Window) -> Option<Reads> {
+        FRAMES.with(|frames| {
+            let frames = frames.borrow();
+            let said = &frames.get(&key(window))?.reads;
+            (said.iter())
+                .find(|(of, _)| of.text == line.text && of.bounds == line.bounds)
+                .map(|(_, reads)| reads.clone())
+        })
     }
 
     thread_local! {

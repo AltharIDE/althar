@@ -248,18 +248,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
   }
 
-  /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole. */
-  const toView = async (steps: ReadonlyArray<Step>) => {
+  /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole; `onwards`, once towards the middle. */
+  const toView = async (steps: ReadonlyArray<Step>, onwards = false) => {
     const by = performance.now() + budget.medium
     for (;;) {
       const { found, tree: now } = await one(steps, false)
       const box = boundsOf(found)
-      if (visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
+      if (!onwards && visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
       if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
       const away = box.y + box.height / 2 - now.height / 2
       await hooks.ask(
         `scroll ${box.x + box.width / 2} ${now.height / 2} 0 ${-Math.sign(away) * Math.min(Math.abs(away), now.height / 2)} pixels`,
       )
+      if (onwards) return
     }
   }
 
@@ -323,8 +324,19 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     }
     const textNow = async () => normal(String(await now(contentOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
+    /** Wheeled into view first where it is scrolled out of the window or of a list in it, as Playwright does before it points at a part. */
+    const inWindow = async (timeout?: number) => {
+      for (let looks = 0; looks < STILL_LOOKS; looks++) {
+        if (visibleOf((await one(steps, false, timeout)).found)) return
+        await sleep(STILL)
+      }
+      await toView(steps)
+      // Its edge shows: its middle, which is where it is pressed, is brought in too.
+      await toView(steps, true)
+    }
     /** Its middle, once it holds still: a part still coming in is pressed where it stops, as Playwright waits for it to. */
     const middle = async (timeout?: number) => {
+      await inWindow(timeout)
       const seen = async () => boundsOf((await one(steps, true, timeout)).found)
       let box = await seen()
       for (let looks = 0; looks < STILL_LOOKS; looks++) {
@@ -350,9 +362,26 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const { found } = await one(steps, true)
       return 'element' in found && found.element.focused === undefined && /input/.test(found.element.role ?? '')
     }
+    /** A field outside the dialog open over the window. */
+    const behind = async () => {
+      const { found, tree: now } = await one(steps, true)
+      const box = boundsOf(found)
+      const outside = (dialog: Box) =>
+        box.x + box.width <= dialog.x ||
+        box.x >= dialog.x + dialog.width ||
+        box.y + box.height <= dialog.y ||
+        box.y >= dialog.y + dialog.height
+      return (
+        'element' in found &&
+        /input/.test(found.element.role ?? '') &&
+        now.elements.some((each) => each.role === 'dialog' && each.visible && outside(each.bounds))
+      )
+    }
     // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
     const focus = async () => {
       if (await unsaid()) return click()
+      // Behind a dialog that keeps Tab to itself, as a picker left open: pressed, which shuts the dialog, as a person would.
+      if (await behind()) await click()
       // A menu's items are one Tab stop: the arrows move among them, and Tab would leave the menu.
       const { found } = await one(steps, true)
       const key = 'element' in found && /menu.?item/i.test(found.element.role ?? '') ? 'down' : 'tab'

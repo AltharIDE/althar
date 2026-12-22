@@ -454,7 +454,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             observe::record(true);
             observe::begin_frame(window);
             window.render_frame(cx);
-            let lines = observe::painted_text(window);
+            // What each line reads as is the frame's: asked before the frame is let go of.
+            let lines: Vec<(PaintedText, Option<observe::Reads>)> = observe::painted_text(window)
+                .into_iter()
+                .map(|line| {
+                    let reads = observe::reads_of(&line, window);
+                    (line, reads)
+                })
+                .collect();
             let nodes = observe::nodes(window);
             observe::begin_frame(window);
             observe::record(false);
@@ -470,8 +477,13 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                 })
                 .collect();
             facts["texts"] = lines
-                .iter()
-                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
+                .into_iter()
+                .enumerate()
+                .map(|(at, (line, reads))| {
+                    let mut told = text(&line, reads, Bounds::new(Default::default(), viewport));
+                    told["at"] = at.into();
+                    told
+                })
                 .collect();
             facts
         })
@@ -524,6 +536,10 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         if let Some(level) = node.node.level() {
             said["level"] = level.into();
         }
+        // Where its words begin among the lines painted: what was painted before a dialog is behind it.
+        if !node.lines.is_empty() {
+            said["from"] = node.lines.start.into();
+        }
         // A part whose focus is another's says where that is, there or not.
         if node.focused || node.said.as_ref().is_some_and(|said| said.focus.is_some()) {
             said["focused"] = node.focused.into();
@@ -551,13 +567,28 @@ fn role_name(role: gpui_kit::Role) -> String {
 }
 
 /// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
-fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
+fn text(line: &PaintedText, reads: Option<observe::Reads>, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
-    json!({
+    let mut told = json!({
         "text": line.text.as_ref(),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),
-    })
+    });
+    // What the web's page holds of it beyond what was drawn: a cut line whole, and one in pieces around boxes.
+    let reads = reads.unwrap_or_default();
+    if let Some(whole) = reads.whole {
+        told["whole"] = json!(whole.as_ref());
+    }
+    if !reads.pieces.is_empty() {
+        let piece = |(said, left, right): (gpui_kit::SharedString, Pixels, Pixels)| {
+            let mut at = line.bounds;
+            at.origin.x = left;
+            at.size.width = right - left;
+            json!({ "text": said.as_ref(), "bounds": bounds(line.paint_scale.map_bounds(at)) })
+        };
+        told["pieces"] = reads.pieces.into_iter().map(piece).collect();
+    }
+    told
 }
 
 /// Whether any of `drawn` shows inside the clip it was painted in and the window.

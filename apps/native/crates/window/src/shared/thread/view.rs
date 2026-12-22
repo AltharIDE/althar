@@ -87,6 +87,7 @@ use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of
 use crate::shared::items::images::Previews;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
+use crate::shared::tasks::running::address_of;
 use crate::shared::words::clock;
 use crate::shared::words::{product_brand, product_name};
 use crate::styles;
@@ -1829,13 +1830,11 @@ impl Draws {
         let props = RunCardProps {
             r#where: run.r#where.clone().into(),
             own_thread: true,
-            name: run.name.clone().map(Into::into),
-            command: run
-                .shown
-                .clone()
-                .unwrap_or_else(|| run.command.clone())
-                .into(),
-            url: run.url.clone().map(Into::into),
+            name: (run.name.clone())
+                .filter(|name| *name != run.command)
+                .map(Into::into),
+            command: run.command.clone().into(),
+            url: (run.url.as_deref()).map(|url| address_of(url, run.shown.as_deref()).into()),
             ended: run.ended.as_ref().map(|ended| RunEnded {
                 code: ended.code.map(|code| code.get()),
                 stopped: ended.stopped,
