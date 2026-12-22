@@ -671,10 +671,10 @@ impl Rounds {
             default_open: false,
         };
         // Its report is made as the line opens, like its settling.
-        let (id, result) = (block.id.clone(), result.clone());
+        let (id, result, on) = (block.id.clone(), result.clone(), self.draws.on.clone());
         let mut within = vec![
             lazy(move |window, cx| {
-                review_report(&id, &result, window, cx)
+                review_report(&id, &result, &on, window, cx)
                     .into_iter()
                     .fold(El::new(), |all, held| held.into(all))
             })
@@ -759,6 +759,7 @@ pub(super) fn published(
 pub(super) fn review_report(
     id: &str,
     result: &HomeEventStepResult,
+    on: &OnAct,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<Held> {
@@ -789,7 +790,8 @@ pub(super) fn review_report(
             })
         })
         .collect();
-    held.push(Held::any(Reviewer::new(
+    let (opens, review) = (on.clone(), id.to_owned());
+    let reviewer = Reviewer::new(
         id_of("reviewer", id),
         ReviewerProps {
             verdict: if result.verdict == Some(HomeEventStepResultVerdict::Pass) {
@@ -800,7 +802,13 @@ pub(super) fn review_report(
             findings,
             said: false,
         },
-    )));
+    )
+    .on_open(move |index, window, cx| {
+        let review = review.clone();
+        let index = Some(index);
+        opens(ThreadAct::OpenFindings { review, index }, window, cx)
+    });
+    held.push(Held::any(reviewer));
     if !result.summary.is_empty() {
         held.push(Held::any(Markdown::new(
             id_of("review-said", id),

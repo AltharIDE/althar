@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use althar_client::reads::Watch;
 use althar_client::{HERE, Workspace};
-use althar_contract::CodeFound;
+use althar_contract::{CodeFound, CodeText};
 use althar_kit::primitives::{Button, ButtonSize, provided};
 use althar_kit_reads::code as kit;
 use althar_kit_reads::diff::DiffLine;
@@ -17,7 +17,9 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 
-use super::code_host::{CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, PanelAction};
+use super::code_host::{
+    CodeHost, CodeMode, CodeOpen, CodePanel, CodeReading, CodeWhere, PanelAction, first_mode,
+};
 use super::open_in::{EditorChoice, text_in};
 use crate::model::Scope;
 
@@ -67,6 +69,26 @@ fn own_mode(mode: kit::CodeMode) -> CodeMode {
     }
 }
 
+fn place_of(place: CodeWhere) -> kit::CodeWhere {
+    kit::CodeWhere {
+        kind: match place.kind {
+            althar_contract::CodePlaceKind::Task => kit::WhereKind::Task,
+            althar_contract::CodePlaceKind::Default => kit::WhereKind::Default,
+        },
+        branch: place.branch.into(),
+        said: place.said.map(Into::into),
+    }
+}
+
+fn read_of(text: &CodeText) -> kit::CodeRead {
+    kit::CodeRead {
+        text: text.text.clone().into(),
+        from: u32::try_from(text.from).unwrap_or(1),
+        total: text.total.get() as u32,
+        cut: text.cut,
+    }
+}
+
 type Names = (Option<String>, Vec<SharedString>);
 type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 
@@ -83,6 +105,8 @@ struct Beside {
     /// The names as the wire has them, by the kit's key for each: what a press on a chip opens.
     wire: RefCell<HashMap<SharedString, CodeFound>>,
     open: RefCell<Option<Rc<CodePanel>>>,
+    /// The name pointed at, as its peek reads it.
+    peeked: RefCell<Option<(SharedString, Rc<CodePanel>)>>,
     task_id: RefCell<Option<String>>,
     scope: Scope,
 }
@@ -106,6 +130,7 @@ impl CodeBeside {
             asked: RefCell::default(),
             wire: RefCell::default(),
             open: RefCell::default(),
+            peeked: RefCell::default(),
             task_id: RefCell::default(),
             scope: scope.clone(),
         }))
@@ -133,7 +158,13 @@ impl CodeBeside {
     }
 
     fn open(&self, found: CodeFound) {
-        let panel = self.0.host.panel(
+        let panel = self.reads(found);
+        *self.0.open.borrow_mut() = Some(Rc::new(panel));
+        self.0.scope.changed();
+    }
+
+    fn reads(&self, found: CodeFound) -> CodePanel {
+        self.0.host.panel(
             CodeOpen {
                 found,
                 on_top: false,
@@ -141,9 +172,7 @@ impl CodeBeside {
             self.0.task_id.borrow().as_deref(),
             self.0.choice.clone(),
             None,
-        );
-        *self.0.open.borrow_mut() = Some(Rc::new(panel));
-        self.0.scope.changed();
+        )
     }
 
     /// Opens a name that wasn't a chip, as one of several of a name, once it is found.
@@ -188,7 +217,8 @@ impl CodeBeside {
 
     /// What the thread's parts are given of its code.
     pub fn shell(&self) -> ThreadShell {
-        let (finds, opens, names, edits, closes) = (
+        let (finds, opens, names, edits, closes, peeks) = (
+            self.clone(),
             self.clone(),
             self.clone(),
             self.clone(),
@@ -206,8 +236,7 @@ impl CodeBeside {
         ThreadShell {
             code: Some(Rc::new(CodeShell {
                 found: Rc::new(move |names, _, _| finds.found(names)),
-                // kit: thread/CodePeek once ported: until then a name has nothing over it but what it opens.
-                peek: Rc::new(|_, _, _, _| div().into_any_element()),
+                peek: Rc::new(move |found, _, _, _| peeks.peek(found)),
                 open: Rc::new(move |found, _, _, _| opens.press(found)),
                 open_by_name: Some(Rc::new(move |name, _, _, _| names.open_by_name(name))),
                 open_in_editor: main.map(|main| {
@@ -236,6 +265,51 @@ impl CodeBeside {
         }
     }
 
+    /// The peek over a name: its lines as it first shows, where they were read from, and the ways on (`CodePeekOf`).
+    fn peek(&self, found: &kit::FoundCode) -> AnyElement {
+        let Some(wire) = self.wire_of(found) else {
+            return div().into_any_element();
+        };
+        let key = kit::code_key(found);
+        let kept = self.0.peeked.borrow().clone();
+        let panel = match kept.filter(|(of, _)| *of == key) {
+            Some((_, panel)) => panel,
+            None => {
+                let mode = first_mode(&wire);
+                let panel = Rc::new(self.reads(wire));
+                panel.choose_mode(mode);
+                *self.0.peeked.borrow_mut() = Some((key.clone(), panel.clone()));
+                panel
+            }
+        };
+        let goes = self.clone();
+        let mut peek = kit::CodePeek::new(
+            SharedString::from(format!("peek:{key}")),
+            found.clone(),
+            move |name, _, _| goes.open_by_name(name),
+        )
+        .place(panel.where_from(Timestamp::now()).map(place_of));
+        peek = match panel.read() {
+            CodeReading::Reading => peek,
+            CodeReading::Failed => peek.read(None),
+            CodeReading::Text(text) => peek.read(Some(read_of(&text))),
+        };
+        // Not from the coordinator's, which has no task: there a press on the name is the one way beside.
+        if self.0.task_id.borrow().is_some() {
+            let (opens, found) = (self.clone(), found.clone());
+            peek = peek.on_beside(move |_, _| opens.press(&found));
+        }
+        if let Some(main) = self.0.host.editors().list().main()
+            && matches!(found, kit::FoundCode::File(_))
+        {
+            peek = peek.editor(kit::Editor {
+                name: main.name.into(),
+                on_open: Rc::new(move |_, _| panel.open_in_editor()),
+            });
+        }
+        peek.into_any_element()
+    }
+
     /// The panel for the file open, at the workbench's `width`.
     pub fn panel(&self, width: f32, now: Timestamp) -> Option<AnyElement> {
         let panel = self.0.open.borrow().clone()?;
@@ -252,23 +326,11 @@ impl CodeBeside {
             },
         )
         .compact(width < 540.)
-        .place(panel.where_from(now).map(|place| kit::CodeWhere {
-            kind: match place.kind {
-                althar_contract::CodePlaceKind::Task => kit::WhereKind::Task,
-                althar_contract::CodePlaceKind::Default => kit::WhereKind::Default,
-            },
-            branch: place.branch.into(),
-            said: place.said.map(Into::into),
-        }));
+        .place(panel.where_from(now).map(place_of));
         drawn = match panel.read() {
             CodeReading::Reading => drawn,
             CodeReading::Failed => drawn.read(None),
-            CodeReading::Text(text) => drawn.read(Some(kit::CodeRead {
-                text: text.text.clone().into(),
-                from: u32::try_from(text.from).unwrap_or(1),
-                total: text.total.get() as u32,
-                cut: text.cut,
-            })),
+            CodeReading::Text(text) => drawn.read(Some(read_of(&text))),
         };
         if let Some(change) = panel.change() {
             drawn = drawn.change(Some(

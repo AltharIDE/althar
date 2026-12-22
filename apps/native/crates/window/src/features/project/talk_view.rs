@@ -369,6 +369,8 @@ impl TalkScreen {
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
             ThreadAct::OpenUrl(url) => cx.open_url(&url),
+            // A review's findings and comments on lines are a task's.
+            ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
             ThreadAct::OpenArtifact { project_id, .. } => {
                 let workspace = model.workspace().id.clone();
                 open_artifacts(&self.goes, &workspace, project_id, cx);
@@ -502,6 +504,8 @@ impl TalkScreen {
                 editor: false,
                 reads: self.parts.clone(),
                 previews: self.model.composing().previews.clone(),
+                pushing: false,
+                opens_comments: false,
                 here: None,
                 now,
                 versions: Rc::new(|_| String::new()),

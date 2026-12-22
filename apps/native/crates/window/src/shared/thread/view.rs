@@ -23,6 +23,7 @@ use althar_kit::foundations::{
     AllowedBy as KitAllowedBy, HalftoneMark, HalftoneMarkProps, IconName,
 };
 use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
+use althar_kit_outputs::{CommentExcerpt, ShownComment};
 use althar_kit_reads::markdown::Markdown;
 use althar_kit_reads::shell::{CanvasKind, CanvasRef};
 use althar_kit_thread::althar_line::{AltharLine, Tone};
@@ -79,6 +80,7 @@ use crate::shared::calls::{
     QuestionAnswer, QuestionPick as Pick, answers_of, parts_of, picked_of, question_text,
 };
 use crate::shared::code::view::SaidIn;
+use crate::shared::composer::kit::commented_lines;
 use crate::shared::items::files::file_attachments;
 use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
 use crate::shared::items::images::Previews;
@@ -127,6 +129,16 @@ pub enum ThreadAct {
     /// Opens a file of the task's in the person's editor.
     OpenFile(String),
     OpenUrl(String),
+    /// Opens what the task changed at one of the person's comments.
+    OpenComment {
+        id: String,
+        path: String,
+    },
+    /// Opens what the task changed on a review's findings, by its report: its worst first, or with `index`, that one.
+    OpenFindings {
+        review: String,
+        index: Option<usize>,
+    },
     /// Opens an artifact in its project's room, by its canvas, or by its chat's task while it has none.
     OpenArtifact {
         project_id: String,
@@ -269,6 +281,10 @@ pub struct Draws {
     pub newest_artifacts: super::artifact_view::Newest,
     /// What each document was last changed by, so it is read again after an edit.
     pub versions: Rc<dyn Fn(&str) -> String>,
+    /// Commits are on their way to a pull request.
+    pub pushing: bool,
+    /// The person's comments on lines open what the task changed there: it changed something.
+    pub opens_comments: bool,
     pub on: OnAct,
 }
 
@@ -1232,12 +1248,30 @@ impl Draws {
             );
         }
         if let Some(comments) = &block.comments {
-            // kit: outputs/CommentExcerpt, each with its code: until then, its place and its words.
             let said = comments.iter().fold(El::new(), |all, comment| {
-                all.child(El::new().text(format!(
-                    "{}:{} {}",
-                    comment.path, comment.start, comment.note
-                )))
+                let excerpt = CommentExcerpt::new(
+                    id_of("comment", &comment.id),
+                    ShownComment {
+                        id: comment.id.clone().into(),
+                        lines: commented_lines(
+                            comment.side,
+                            comment.start,
+                            comment.end,
+                            comment.under,
+                            &comment.code,
+                        ),
+                        path: comment.path.clone().into(),
+                        note: comment.note.clone().into(),
+                    },
+                );
+                all.element(if self.opens_comments {
+                    excerpt.on_open(self.act(ThreadAct::OpenComment {
+                        id: comment.id.clone(),
+                        path: comment.path.clone(),
+                    }))
+                } else {
+                    excerpt
+                })
             });
             you = you.comments(said.into_any_element());
         }
@@ -1856,7 +1890,7 @@ impl Draws {
                     _ => PushBlocked::Unknown,
                 }),
             at: Some(at.to_owned().into()),
-            pushing: false,
+            pushing: self.pushing,
         };
         Held::any(
             PushRequest::new(id_of("push", id), props)

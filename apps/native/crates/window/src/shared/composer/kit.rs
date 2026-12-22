@@ -4,6 +4,7 @@
 use std::any::Any;
 use std::rc::Rc;
 
+use althar_contract::{LineCommentSide, QuotedLine, QuotedLineKind};
 use althar_kit::foundations::IconName;
 use althar_kit_composer::commands as kit;
 use althar_kit_composer::comments as chips;
@@ -11,6 +12,7 @@ use althar_kit_composer::composer::history::{ComposerStep, ComposerWords};
 use althar_kit_composer::composer::{
     AddedFile, ComposerFile as KitFile, ComposerImage as KitImage, QueuedMessage, SharedHistory,
 };
+use althar_kit_outputs::{CommentSide, CommentedLines, QuotedDiffLine, QuotedKind};
 use gpui_kit::{App, SharedString, Window};
 
 use super::attachments::{Added, AttachmentProps};
@@ -235,4 +237,38 @@ impl Keeps for Kept {
 /// The history the kit's composer keeps its words' steps in, for the draft whose own `history` is.
 pub fn history(history: &History) -> SharedHistory {
     history.kept_by(|| Kept(SharedHistory::default())).0.clone()
+}
+
+/// The lines a comment quotes.
+fn quoted(code: &[QuotedLine]) -> Vec<QuotedDiffLine> {
+    code.iter()
+        .map(|line| QuotedDiffLine {
+            kind: match line.kind {
+                QuotedLineKind::Added => QuotedKind::Added,
+                QuotedLineKind::Removed => QuotedKind::Removed,
+                _ => QuotedKind::Context,
+            },
+            text: line.text.clone().into(),
+        })
+        .collect()
+}
+
+/// The lines a comment is on, as the kit has them.
+pub fn commented_lines(
+    side: LineCommentSide,
+    start: i64,
+    end: i64,
+    under: Option<i64>,
+    code: &[QuotedLine],
+) -> CommentedLines {
+    CommentedLines {
+        side: match side {
+            LineCommentSide::Old => CommentSide::Old,
+            _ => CommentSide::New,
+        },
+        start: start as u32,
+        end: end as u32,
+        under: under.map(|under| under as u32),
+        code: quoted(code),
+    }
 }
