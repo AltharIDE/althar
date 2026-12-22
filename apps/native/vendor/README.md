@@ -195,6 +195,9 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    right rounded up, as `ShapeResult::SnappedWidth` rounds a text's width.
 32. **An element's address** (`gpui`). A link's node had no URL: elements gain `aria_url`, AccessKit's `url`,
    which the kit gives a link from its `href`, as a browser's link says where it goes.
+35. **An observed element says it is transparent** (`gpui-base`, `test-support` only). One with an opacity of 0 read
+   as hidden, as `visibility: hidden` does; Playwright counts it as visible, since it is there and takes a press, as
+   a tab's × does before it is pointed at. `ElementSnapshot::transparent` says so, and the app's driver reads it.
 
 33. **A row that shrinks to fit is no wider than what there is** (`taffy`). Taffy gave a flex row sized to its content
    the length of its longest line, though there was less room: one in a column that aligns to its start, or placed

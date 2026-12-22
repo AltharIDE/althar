@@ -141,14 +141,8 @@ impl Styled for Pattern {
 
 impl RenderOnce for Pattern {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // Only once the field has been drawn: a line made here first would be without what the field first gives
-        // it. GPUI keeps what a component keeps under its type's name, so the field's line is asked for there.
         if let Some(put) = self.put {
-            let (id, cx) = (self.id, &mut *cx);
-            window
-                .with_id(ElementId::from(std::any::type_name::<Field>()), |window| {
-                    Field::state(id, window, cx)
-                })
+            Field::state(self.id, window, cx)
                 .update(cx, |line, cx| line.set_value(put, window, cx));
         }
         self.field

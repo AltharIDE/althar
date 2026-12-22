@@ -482,7 +482,8 @@ fn element(element: &ElementSnapshot, node: Option<&observe::Node>) -> Value {
         "description": element.description(),
         "placeholder": element.placeholder(),
         "bounds": bounds(element.bounds()),
-        "visible": element.visible(),
+        // Playwright's `toBeVisible` counts a part with an opacity of 0, as a tab's × before it is pointed at.
+        "visible": element.visible() || element.transparent(),
     });
     for (name, state) in [
         ("checked", element.checked()),
