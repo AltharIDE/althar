@@ -2815,14 +2815,7 @@ impl Render for TaskScreen {
             .data()
             .is_some_and(|settings| settings.post_team_reviews);
         let under = reach(&head, &self.model, posts_itself);
-        window_of(
-            face,
-            over,
-            bar,
-            under,
-            &self.focus,
-            cx,
-        )
+        window_of(face, over, bar, under, &self.focus, cx)
     }
 }
 
