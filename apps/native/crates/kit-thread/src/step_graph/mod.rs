@@ -40,9 +40,9 @@ use althar_kit::{
 };
 use althar_words::words;
 use gpui_kit::{
-    AnyElement, App, Bounds, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, ElementId, Entity, InteractiveElement as _, IntoElement, MouseButton,
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, fill, point, px, size,
+    Styled as _, Window, canvas, div, px,
 };
 use serde::Deserialize;
 
