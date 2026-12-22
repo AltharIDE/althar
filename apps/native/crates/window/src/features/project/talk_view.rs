@@ -18,8 +18,7 @@ use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit::text::Selection;
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use althar_kit_reads::shell::CanvasRef;
-use althar_kit_reads::shell::ThreadShellProvider;
+use althar_kit_reads::shell::{CanvasRef, ThreadShellProvider};
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
 use althar_kit_thread::not_brought_in::{Missed, NotBroughtIn, Tried};
@@ -797,8 +796,15 @@ impl TalkScreen {
     }
 
     /// Closes what is open beside the conversation: whether anything was.
-    pub fn close_opened(&self) -> bool {
-        self.opened.close()
+    pub fn close_opened(&mut self, cx: &mut Context<TalkScreen>) -> bool {
+        if self.opened.close() {
+            return true;
+        }
+        let was = self.canvas.is_some();
+        if was {
+            self.set_beside(None, cx);
+        }
+        was
     }
 
     pub fn beside(&self) -> Option<&AnyView> {

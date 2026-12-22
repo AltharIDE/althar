@@ -627,7 +627,8 @@ impl ProjectScreen {
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
         if keystroke.key == "escape"
-            && (self.talk.as_ref()).is_some_and(|talk| talk.read(cx).close_opened())
+            && (self.talk.as_ref())
+                .is_some_and(|talk| talk.update(cx, |talk, cx| talk.close_opened(cx)))
         {
             return true;
         }
