@@ -700,7 +700,8 @@ impl RenderOnce for UrlLink {
         );
         let mut link = root.relative().text_size(size).text_color(ink);
         link.style().refine(&self.style);
-        link.child(self.label)
+        let link = link
+            .child(self.label)
             .child(
                 div()
                     .absolute()
@@ -712,8 +713,9 @@ impl RenderOnce for UrlLink {
             )
             .when(pointer.focus_visible, |link| {
                 link.child(focus_ring(0., FOCUS_OFFSET, cx))
-            })
-            .observe()
+            });
+        althar_kit::observe::say_colours(None, ink);
+        link.observe()
     }
 }
 

@@ -113,6 +113,23 @@ pub fn say_focus(focus: gpui_kit::FocusHandle) {
     let _ = focus;
 }
 
+/// Says the colours the part observed next is painted in, of one that eases them itself, outside the CSS engine: the
+/// web's motion capture lists what a transition recolours.
+pub fn say_colours(background: Option<gpui_kit::Hsla>, ink: gpui_kit::Hsla) {
+    #[cfg(feature = "test-support")]
+    {
+        let mut said = recording::SAID.take().unwrap_or_default();
+        (said.background, said.color) = (background, Some(ink));
+        said.moves = Some(Moves {
+            ran: true,
+            ..said.moves.unwrap_or_default()
+        });
+        recording::SAID.set(Some(said));
+    }
+    #[cfg(not(feature = "test-support"))]
+    let _ = (background, ink);
+}
+
 /// Says that the part observed next is sized by its component as its words change (a field as tall as what is typed),
 /// beside whatever else is said of it: the web's motion capture lists what a script sizes, where it changed.
 pub fn say_sized() {
