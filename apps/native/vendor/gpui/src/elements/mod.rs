@@ -8,6 +8,7 @@ mod image_cache;
 mod img;
 mod list;
 mod scaled;
+mod scrollbars;
 mod surface;
 mod svg;
 mod text;
@@ -23,6 +24,10 @@ pub use image_cache::*;
 pub use img::*;
 pub use list::*;
 pub use scaled::*;
+pub(crate) use scrollbars::{gutter as scrollbar_gutter, reserve as reserve_scrollbars};
+pub use scrollbars::{
+    ScrollbarColor, ScrollbarGutter, ScrollbarLook, ScrollbarSize, Scrollbars, ScrollbarsOver, scrollbars_over,
+};
 pub use surface::*;
 pub use svg::*;
 pub use text::*;
