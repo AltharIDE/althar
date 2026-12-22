@@ -686,7 +686,10 @@ mod window_tests {
         let row = |cx: &mut gpui_kit::VisualTestContext| {
             let name = names(Role::Button, cx).remove(0);
             (
-                named(Role::Button, &name, cx).expect("its row").expanded,
+                named(Role::Button, &name, cx)
+                    .expect("its row")
+                    .node
+                    .is_expanded(),
                 name,
             )
         };
