@@ -2440,6 +2440,14 @@ fn colour_of(term: &Term, reading: &Reading) -> Option<Hsla> {
                     match term {
                         Term::Percent(percent) => share = Some(percent / 100.),
                         Term::Token(Token::Percent(percent)) => share = Some(*percent),
+                        // `calc(13% * var(--glow-strength, 1))`.
+                        Term::Function(name, inner) if name == "calc" => {
+                            share = match calc::calc(inner, reading)? {
+                                Len::Percent(percent) => Some(percent),
+                                Len::Px(0.) => Some(0.),
+                                _ => return None,
+                            }
+                        }
                         term => found = Some(gpui_kit::Rgba::from(colour_of(term, reading)?)),
                     }
                 }
@@ -2788,6 +2796,19 @@ mod tests {
             css.declare(name, value, &reading);
         }
         css
+    }
+
+    /// A share worked out, as New project's wash of its colour has it: `calc(13% * var(--glow-strength, 1))`.
+    #[test]
+    fn mixes_colours_by_a_share_worked_out() {
+        let ink = |share: &str| {
+            let mixed = format!("color-mix(in srgb, #ff0000 {share}, transparent)");
+            read(&[("color", mixed.as_str())]).colour
+        };
+        assert!(ink("26%").is_some());
+        assert_eq!(ink("calc(13% * 2)"), ink("26%"));
+        assert_eq!(ink("calc(0 * 100%)"), ink("0%"));
+        assert_eq!(ink("calc(13px * 2)"), None);
     }
 
     /// `text-wrap` sets the mode beside the style: `wrap` unless it says `nowrap`, whatever it says of the style.

@@ -1287,6 +1287,19 @@ pub fn open_from(view: &Entity<WindowView>, preferences: Arc<Preferences>, cx: &
     set_page_host(Rc::new(Opening { view, preferences }), cx);
 }
 
+/// What clears what every page beside a conversation kept, run off the window's thread: whether it all went. None where
+/// this Althar has no pages.
+pub fn clears_all() -> Option<impl FnOnce() -> bool + Send + 'static> {
+    let beside = CORE.get()?.beside.clone()?;
+    Some(move || match beside.clear_all() {
+        Ok(()) => true,
+        Err(why) => {
+            eprintln!("Not all that the pages kept was cleared: {why}");
+            false
+        }
+    })
+}
+
 /// The agents' pages, for the test hooks.
 #[cfg(feature = "test-hooks")]
 pub fn beside() -> Option<Beside> {

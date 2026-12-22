@@ -12,6 +12,7 @@ use althar_kit::{
     foundations::{BrandMark, Icon, IconName, brands::Brand},
     observe::Observe as _,
     primitives::{Button, ButtonSize, Heading, HeadingLevel, LinkButton, Spinner, SpinnerSize},
+    text::Case,
 };
 use althar_words::types::ProjectSetupText;
 use gpui_kit::{
@@ -103,7 +104,7 @@ impl RenderOnce for SetupSection {
             .child(el(&STYLES, "sectionTitle").tag("h3").styling(Heading::new(
                 sub(&id, "title"),
                 HeadingLevel::H3,
-                self.title.clone(),
+                Case::Upper.of(&self.title),
             )))
             .map(|head| match self.status {
                 SetupStatus::Doing => {
@@ -177,8 +178,12 @@ impl RenderOnce for SetupPicks {
                 .role(Role::RadioGroup)
                 .aria_label(self.label))
             .observed();
-        for child in self.children {
-            picks = picks.element(child);
+        for (at, child) in self.children.into_iter().enumerate() {
+            // `.pick + .pick`, a row's line over it: each row is an element of its own, which knows none beside it.
+            let row = El::new().when(at > 0, |row| {
+                row.style("box-shadow", "inset 0 1px 0 var(--line)")
+            });
+            picks = picks.child(row.element(child));
         }
         picks
     }
