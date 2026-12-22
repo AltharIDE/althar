@@ -1334,7 +1334,7 @@ impl RenderOnce for Composer {
                             .size(SpinnerSize::Small)
                             .label(t.reading_image(&image.name)),
                     )
-                } else if let Some(picture) = image.src.as_deref().and_then(svg_data) {
+                } else if let Some(picture) = image.src.as_deref().and_then(drawn) {
                     el(&STYLES, "imageThumb")
                         .tag("img")
                         .on(div()
@@ -1344,7 +1344,7 @@ impl RenderOnce for Composer {
                         .observed()
                         .element(
                             // Out of flow, so its own size takes no part in the box's: the box is `.imageThumb`'s.
-                            gpui_kit::img(picture)
+                            picture
                                 .absolute()
                                 .size_full()
                                 .object_fit(gpui_kit::ObjectFit::Cover),
@@ -1730,6 +1730,11 @@ impl RecButton {
             .on(root)
             .observed()
     }
+}
+
+/// A picture as the composer draws it: an address the app serves, or a story's.
+fn drawn(src: &str) -> Option<gpui_kit::Img> {
+    althar_kit::foundations::picture::addressed(src).or_else(|| svg_data(src).map(gpui_kit::img))
 }
 
 /// An image a `data:` URL holds in SVG, as the stories give one: its bytes, drawn as GPUI draws an SVG. Another kind of
