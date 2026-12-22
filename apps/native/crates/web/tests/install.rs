@@ -169,9 +169,10 @@ fn an_archive_that_is_not_the_one_pinned_is_thrown_away() {
     );
     assert_eq!(states.last(), Some(&State::Failed(Why::Checksum)));
     assert_eq!(installer.installed(), None);
-    // Nothing kept to resume from: the next try fetches it whole.
-    assert_eq!(installer.install(&mut |_| ()), Err(Why::Checksum));
+    // It was tried again once by itself, whole, with nothing kept to resume from; the next try does the same.
     assert_eq!(served.load(Ordering::SeqCst), 2);
+    assert_eq!(installer.install(&mut |_| ()), Err(Why::Checksum));
+    assert_eq!(served.load(Ordering::SeqCst), 4);
 }
 
 #[test]
@@ -182,4 +183,80 @@ fn a_server_that_cannot_be_reached_is_said() {
         installer.install(&mut |_| ()),
         Err(Why::Network(_))
     ));
+}
+
+/// A file opened while the first still fetches it waits for that one, told as it is told: they never write over each other.
+#[test]
+fn several_that_ask_at_once_fetch_it_once_and_each_hears_how_it_goes() {
+    let body = archive();
+    let (cdn, served, _) = serve(body.clone(), 0);
+    let data = tempfile::tempdir().unwrap();
+    let together = Arc::new(std::sync::Barrier::new(4));
+    let asking: Vec<_> = (0..4)
+        .map(|_| {
+            let installer = installer(data.path(), cdn.clone(), &body, None);
+            let together = together.clone();
+            thread::spawn(move || {
+                let mut last = State::Absent;
+                together.wait();
+                let done = installer.install(&mut |state| last = state);
+                (done, last)
+            })
+        })
+        .collect();
+    for one in asking {
+        let (done, last) = one.join().unwrap();
+        let dir = done.expect("it is there");
+        assert_eq!(last, State::Ready { dir });
+    }
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+}
+
+/// Another Althar on the same folder has it: this one says how far that download has come, and starts none of its own
+/// until the other lets go.
+#[test]
+fn waits_for_another_althar_that_is_fetching_it() {
+    let body = archive();
+    let (cdn, served, _) = serve(body.clone(), 0);
+    let data = tempfile::tempdir().unwrap();
+    let here = installer(data.path(), cdn, &body, None);
+    let part = part_of(&here);
+    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+    std::fs::write(&part, &body[..body.len() / 2]).unwrap();
+    let other = std::fs::File::create(part.with_extension("lock")).unwrap();
+    other.lock().unwrap();
+    let (tells, hears) = std::sync::mpsc::channel();
+    let asking = thread::spawn(move || {
+        here.install(&mut |state| {
+            let _ = tells.send(state);
+        })
+    });
+    let (got, total) = (body.len() as u64 / 2, body.len() as u64);
+    assert_eq!(hears.recv().unwrap(), State::Downloading { got, total });
+    assert_eq!(served.load(Ordering::SeqCst), 0);
+    // It quit part way: what it left is carried on from.
+    other.unlock().unwrap();
+    assert!(asking.join().unwrap().is_ok());
+    assert_eq!(served.load(Ordering::SeqCst), 1);
+}
+
+/// What a quit left spoiled is thrown away once it fails its checksum, and the whole fetched again.
+#[test]
+fn a_part_left_spoiled_is_fetched_again_by_itself() {
+    let body = archive();
+    let (cdn, served, _) = serve(body.clone(), 0);
+    let data = tempfile::tempdir().unwrap();
+    let installer = installer(data.path(), cdn, &body, None);
+    let part = part_of(&installer);
+    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+    std::fs::write(&part, vec![0; body.len() / 2]).unwrap();
+    assert!(installer.install(&mut |_| ()).is_ok());
+    assert_eq!(served.load(Ordering::SeqCst), 2);
+    assert!(!part.exists());
+}
+
+/// Where its archive is while it is fetched.
+fn part_of(installer: &Installer) -> std::path::PathBuf {
+    let name = installer.dir().file_name().unwrap().to_owned();
+    (installer.dir()).with_file_name(format!("{}.tar.bz2.part", name.to_string_lossy()))
 }

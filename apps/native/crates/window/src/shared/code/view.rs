@@ -83,7 +83,7 @@ fn place_of(place: CodeWhere) -> kit::CodeWhere {
     }
 }
 
-fn read_of(text: &CodeText) -> kit::CodeRead {
+pub(crate) fn read_of(text: &CodeText) -> kit::CodeRead {
     kit::CodeRead {
         text: text.text.clone().into(),
         from: u32::try_from(text.from).unwrap_or(1),
@@ -92,12 +92,15 @@ fn read_of(text: &CodeText) -> kit::CodeRead {
     }
 }
 
+/// What names name, watched.
+pub type FoundWatch = Watch<HashMap<String, CodeFound>>;
+
 type Names = (Option<String>, Vec<SharedString>);
 type Found = (Rc<HashMap<String, CodeFound>>, Rc<FoundNames>);
 
 /// What a text's names name, as last read, and as the kit was last given it.
 struct Asked {
-    watch: Watch<HashMap<String, CodeFound>>,
+    watch: FoundWatch,
     given: Option<Found>,
 }
 
@@ -207,6 +210,11 @@ impl CodeBeside {
         if kept.as_deref() != task_id {
             *kept = task_id.map(str::to_owned);
         }
+    }
+
+    /// Watches which file a path names, where the thread's agent works.
+    pub fn find(&self, path: &str) -> FoundWatch {
+        self.0.host.use_found(None, &[path.to_owned()])
     }
 
     pub fn is_open(&self) -> bool {
@@ -442,6 +450,13 @@ impl CodeBeside {
                 unopened,
             };
             drawn = drawn.viewer(file_viewer(id, &self.0.workspace, versions, window, cx));
+        }
+        if panel.action(f64::from(width)) == PanelAction::OwnApp {
+            let (opens, label) = (panel.clone(), words().kit.files.file_viewer.open_app);
+            drawn = drawn.actions([Button::new("code-open-app", label)
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, _| opens.open_in_app())
+                .into_any_element()]);
         }
         if let PanelAction::Editor { compact } = panel.action(f64::from(width))
             && let Some(main) = panel.editors().list().main()

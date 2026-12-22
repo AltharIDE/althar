@@ -195,7 +195,7 @@ impl<'a> Props<'a> {
 
     /// A mock the story's file holds (`const onInstall = fn()`) and its own component calls, for the builder that
     /// stands for that component.
-    #[cfg(any(feature = "setup", feature = "screens"))]
+    #[cfg(any(feature = "chrome", feature = "setup", feature = "screens"))]
     pub fn mock(&self, name: &str) -> Handler {
         let function = FnRef {
             name: name.into(),

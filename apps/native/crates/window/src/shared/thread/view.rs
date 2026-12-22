@@ -13,9 +13,9 @@ use althar_client::reads::{Read, Watch};
 use althar_client::{Workspace, reads::keys};
 use althar_contract::{
     ArrivalItemContentKind, ArrivalItemContentVerdict, BoardTask, CanvasItemContentAction,
-    CanvasSummary, CheckLogShown, ClientIdentity, DocumentText, FieldAnswer,
+    CanvasSummary, CheckLogShown, ClientIdentity, CountTableRowsSuccess, DocumentText, FieldAnswer,
     NoticeItemContentSeverity, OutputText, QuestionItemContent, QuestionItemContentState,
-    SessionSummary, TaskCard, ToolCallItemContentWeb,
+    SessionSummary, TablePage, TaskCard, ToolCallItemContentWeb,
 };
 use althar_kit::css::{El, Module, el};
 use althar_kit::dom::Rhythm;
@@ -25,7 +25,7 @@ use althar_kit::foundations::{
 use althar_kit::primitives::{LinkButton, Problem, ProblemWords, Provide};
 use althar_kit_outputs::{CommentExcerpt, ShownComment};
 use althar_kit_reads::markdown::Markdown;
-use althar_kit_reads::shell::{CanvasKind, CanvasRef};
+use althar_kit_reads::shell::{CanvasKind, CanvasRef, ShownFile, TableRef};
 use althar_kit_thread::althar_line::{AltharLine, Tone};
 use althar_kit_thread::arrived::Arrived;
 use althar_kit_thread::canvas_line::{CanvasAction, CanvasLine, CanvasLineProps};
@@ -59,7 +59,7 @@ use althar_words::args::{
     AppConversationThreadBlocksSetupFailedSetup, SetupShown, WorkerCantFetchItem,
 };
 use althar_words::words;
-use gpui_kit::{AnyElement, App, IntoElement, SharedString, Window};
+use gpui_kit::{AnyElement, App, FocusHandle, IntoElement, SharedString, Window};
 use indexmap::IndexMap;
 
 use super::blocks::{ArrivalBlock, Block, Delivery, TurnBlock, YouBlock};
@@ -84,8 +84,10 @@ use crate::shared::cards::run_of::RunOpen;
 use crate::shared::cards::run_of::run_failed;
 use crate::shared::code::view::SaidIn;
 use crate::shared::composer::kit::commented_lines;
+use crate::shared::files::own_app::OwnApp;
+use crate::shared::files::shown::shows_file;
 use crate::shared::items::files::file_attachments;
-use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, lines_of};
+use crate::shared::items::handed::{Handed, HandedFile, Ran, bytes_text, is_table, lines_of};
 use crate::shared::items::images::Previews;
 use crate::shared::models::catalog::ModelInfo;
 use crate::shared::models::model_names::ModelNames;
@@ -176,8 +178,13 @@ struct Reading {
     scope: Scope,
     outputs: std::cell::RefCell<IndexMap<String, Rc<Watch<OutputText>>>>,
     documents: std::cell::RefCell<IndexMap<String, Rc<Watch<DocumentText>>>>,
+    tables: std::cell::RefCell<IndexMap<String, Rc<Watch<TablePage>>>>,
+    table_rows: std::cell::RefCell<IndexMap<String, Rc<Watch<CountTableRowsSuccess>>>>,
     canvases: std::cell::RefCell<IndexMap<String, Rc<Watch<Vec<CanvasSummary>>>>>,
 }
+
+/// How many of a table's rows its card is given: more than it shows, and enough for its panel to open on.
+const TABLE_FIRST: usize = 40;
 
 /// How many of each are kept read.
 const PARTS_READ: usize = 60;
@@ -189,6 +196,8 @@ impl PartReads {
             scope: scope.clone(),
             outputs: Default::default(),
             documents: Default::default(),
+            tables: Default::default(),
+            table_rows: Default::default(),
             canvases: Default::default(),
         }))
     }
@@ -248,6 +257,25 @@ impl PartReads {
             keys::document(thread_id, path, version)
         })
     }
+
+    /// A table's first page.
+    fn table(&self, thread_id: &str, path: &str, version: &str) -> Rc<Watch<TablePage>> {
+        self.watch(&self.0.tables, format!("{path}\n{version}"), || {
+            keys::table(thread_id, path, version, None)
+        })
+    }
+
+    /// How many rows a table has.
+    fn table_rows(
+        &self,
+        thread_id: &str,
+        path: &str,
+        version: &str,
+    ) -> Rc<Watch<CountTableRowsSuccess>> {
+        self.watch(&self.0.table_rows, format!("{path}\n{version}"), || {
+            keys::table_rows(thread_id, path, version)
+        })
+    }
 }
 
 /// Draws a task's card, by its item's id.
@@ -261,6 +289,8 @@ pub type DrawAutomation = Rc<dyn Fn(&str, &althar_contract::HeardAutomationCard)
 
 /// What every block of a thread is drawn with.
 pub struct Draws {
+    /// Opens a file handed back in the app its kind has, where it is on this computer.
+    pub own_app: Option<Rc<OwnApp>>,
     pub thread_id: String,
     /// The task whose thread it is: its own run there doesn't say where it runs.
     pub task_id: Option<String>,
@@ -305,6 +335,8 @@ pub struct Draws {
     pub pushing: bool,
     /// The person's comments on lines open what the task changed there: it changed something.
     pub opens_comments: bool,
+    /// The block a search found, by its id, and the focus it takes.
+    pub found: Option<(String, FocusHandle)>,
     pub on: OnAct,
 }
 
@@ -521,8 +553,20 @@ pub(crate) fn canvas_kind(kind: &str, entry: Option<&str>) -> CanvasKind {
         "svg" => CanvasKind::Svg,
         "picture" => CanvasKind::Picture,
         "file" => CanvasKind::File,
+        "boards" => CanvasKind::Boards,
         "html" if entry.is_some_and(|entry| entry.ends_with(".canvas")) => CanvasKind::Boards,
         _ => CanvasKind::Html,
+    }
+}
+
+use super::table_document::{no_table, table_of};
+
+/// A file sent with a message, as the thread's host opens it: by its copy, which its chip's id names.
+fn sent_file(chip: &althar_kit_thread::you::MessageAttachment) -> ShownFile {
+    ShownFile {
+        path: chip.name.clone(),
+        source: (chip.id.rsplit_once(':')).map(|(copy, _)| copy.to_owned().into()),
+        sent: true,
     }
 }
 
@@ -1087,18 +1131,92 @@ impl Draws {
             )));
         }
         for file in &handed.files {
-            // kit: a table's own first rows, once the window reads tables (`ReadTable`).
+            if file.local.is_some() && is_table(&file.shown) {
+                held.push(Held::any(self.table(file)));
+                continue;
+            }
+            // One Althar shows, a PDF, a workbook, a film, opens beside the thread as what it is.
+            let shows = file.local.is_some() && shows_file(&file.shown);
+            let own_app = (self.own_app.as_ref()).filter(|app| shows && app.opens(&file.whole));
+            let text = &words().kit.files.file_viewer;
             let props = FileArtifactProps {
                 path: file.shown.clone().into(),
+                source: shows.then(|| file.whole.clone().into()),
                 kind: file.kind.clone().into(),
                 size: file.size.clone().map(Into::into),
+                error: own_app
+                    .filter(|app| app.unopened(&file.whole))
+                    .map(|_| text.unopened.into()),
+                shows,
                 ..FileArtifactProps::default()
             };
-            held.push(Held::any(
-                self.opens(FileArtifact::new(id_of("file", &file.id), props), file),
-            ));
+            let artifact = FileArtifact::new(id_of("file", &file.id), props);
+            held.push(Held::any(match own_app {
+                Some(app) => {
+                    let (app, whole) = (app.clone(), file.whole.clone());
+                    (artifact.opens_in(text.open_app)).on_open(move |_, _| app.open(&whole))
+                }
+                None => self.opens(artifact, file),
+            }));
         }
         held
+    }
+
+    /// A CSV or TSV the agent pointed at, read from where it is now: its first page's first rows as a small table, and how
+    /// many there are, from that page where it is the whole file, otherwise counted to its end apart, so the rows show
+    /// first.
+    fn table(&self, file: &HandedFile) -> FileArtifact {
+        let id = id_of("table", &file.id);
+        let version = (self.versions)(&file.whole);
+        let first = self.reads.table(&self.thread_id, &file.whole, &version);
+        let (page, unread) = (first.data(), first.failed());
+        let size = file.size.clone().map(SharedString::from);
+        let mut props = FileArtifactProps {
+            path: file.shown.clone().into(),
+            kind: file.kind.clone().into(),
+            size,
+            ..FileArtifactProps::default()
+        };
+        // One that can't be read (gone, or not in a worktree) is a plain file line; one that doesn't read as a table, or
+        // is too large to, says so.
+        if unread
+            .as_ref()
+            .is_some_and(|unread| !no_table(unread, true))
+        {
+            return self.opens(FileArtifact::new(id, props), file);
+        }
+        let counted = page.as_ref().filter(|page| page.next.is_some()).map(|_| {
+            self.reads
+                .table_rows(&self.thread_id, &file.whole, &version)
+        });
+        let uncounted = counted.as_ref().and_then(|counted| counted.failed());
+        let total = page.as_ref().and_then(|page| match page.next {
+            None => Some(page.rows.len()),
+            Some(_) => Some(counted.as_ref()?.data()?.rows.get() as usize),
+        });
+        props.source = Some(file.whole.clone().into());
+        props.loading = page.is_none() && unread.is_none();
+        // Rows that couldn't be counted (gone since, or grown too large) never will be: their line keeps no place for them.
+        props.counting = Some(total.is_none() && uncounted.is_none());
+        if let Some(page) = &page {
+            props.size = Some(bytes_text(page.bytes.get()).into());
+        }
+        // Its first rows may read while a later one doesn't, which counting them finds.
+        if let Some(refused) =
+            unread.or_else(|| uncounted.filter(|uncounted| no_table(uncounted, false)))
+        {
+            // One that doesn't read as a table opens all the same, to its source under what is wrong.
+            props.error = Some(refused.words().into());
+            props.table = Some(TableRef::default());
+        } else if let Some(page) = &page {
+            props.table = Some(table_of(
+                &page.head,
+                std::iter::once(&**page),
+                TABLE_FIRST,
+                total,
+            ));
+        }
+        self.opens(FileArtifact::new(id, props), file)
     }
 
     /// Its work's header: how long it worked, what it said on the way, what it does now, and what it opens to.
@@ -1220,7 +1338,16 @@ impl Draws {
         if !copy.is_empty() && !block.live {
             turn = turn.copy(copy);
         }
+        if let Some(focus) = self.found(&block.id) {
+            turn = turn.focus(focus);
+        }
         Held::part(turn, window, cx)
+    }
+
+    /// The focus a block takes, where a search found it.
+    fn found(&self, id: &str) -> Option<FocusHandle> {
+        let found = self.found.as_ref().filter(|(found, _)| found == id);
+        found.map(|(_, focus)| focus.clone())
     }
 
     /// What the person said, with what was sent with it. `on_failed`: the failed last turn's Try again is the one for it.
@@ -1228,6 +1355,9 @@ impl Draws {
         let mut you = You::new(id_of("you", &block.id))
             .at(block.at.clone())
             .delivery(kit::delivery(block.delivery));
+        if let Some(focus) = self.found(&block.id) {
+            you = you.focus(focus);
+        }
         if !block.text.is_empty() {
             you = you.said(block.text.clone());
         }
@@ -1242,9 +1372,11 @@ impl Draws {
             you = you.on_send_again(self.act(ThreadAct::TryAgain));
         }
         let mut attached = self.previews.borrow().sent_attachments(&block.pictures);
-        attached.extend(file_attachments(&block.files, |_| false));
+        attached.extend(file_attachments(&block.files, shows_file));
         if !attached.is_empty() {
-            you = you.attach(attached.into_iter().map(kit::attachment).collect());
+            you = you
+                .attach(attached.into_iter().map(kit::attachment).collect())
+                .file_of(sent_file);
         }
         if !block.links.is_empty() {
             let links = (block.links.iter().enumerate()).filter_map(|(at, link)| {

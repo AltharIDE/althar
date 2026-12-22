@@ -44,10 +44,13 @@ mod pages;
 mod picture;
 mod pictures;
 mod places;
+mod previews;
+mod prompts;
 mod quitting;
 mod save_picture;
 mod setups;
 mod signals;
+mod stills;
 mod task_folders;
 mod tools_here;
 mod tray;
@@ -71,10 +74,10 @@ use althar_shell::links::{
     DRAFT_LINK_TEXT, DraftLink, HeldLinks, LinkApp, LinkDoes, Refusal, link_among,
 };
 use althar_shell::places::task_folders::Starts;
-use althar_shell::preferences::Appearance;
 use althar_shell::preferences::flags::HeldFlags;
 use althar_shell::preferences::language::{put_language_in_use, saved_language, system_languages};
 use althar_shell::preferences::read_app_preferences;
+use althar_shell::preferences::{AccentSource, Appearance};
 use althar_shell::quit::{QuitAnswer, QuitTesting, Quitting};
 use althar_shell::runtime::{Runtime, RuntimeOptions, ToRuntime};
 use althar_shell::services::{Services, ServicesOptions, packaged};
@@ -107,8 +110,28 @@ use updating::UpdateAsk;
 /// How long after the last word typed a field's caret stops blinking.
 const CARET_RESTS: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// From how many bytes an allocation is a mapping of its own, given back to the system as it is freed.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const MAPPED_FROM: libc::c_int = 256 * 1024;
+
+/// Has glibc's malloc give back the large things the window frees. Left to itself, it raises what it maps on its own to
+/// the largest it has seen freed, up to 32 MB, and the next picture decoded or file read stays in a thread's heap for
+/// good, under whatever small thing came after it: this repository's README in a task's changes left 120 MB so.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn give_back_what_is_freed() {
+    // SAFETY: mallopt takes two integers, and nothing else runs yet.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, MAPPED_FROM);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, MAPPED_FROM);
+    }
+}
+
 fn main() {
     let started = Instant::now();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    give_back_what_is_freed();
+    #[cfg(feature = "test-hooks")]
+    hooks::fix_clock();
     let places = Places::here();
     // One Althar for each profile: a second launch hands its arguments to the first, which comes forward, and goes.
     let launches = match instance::claim(
@@ -124,7 +147,7 @@ fn main() {
     };
     let locale = language(&places);
     // How the desktop dresses a window, read while the rest starts.
-    let chrome = chrome::Chrome::start(&places.profile);
+    let chrome = Rc::new(chrome::Chrome::start(&places.profile));
     let preferences = read_app_preferences(&places.profile);
     // What Electron's main starts before its runtime: main.log, crash reports, usage data, attention, updates and Report
     // a problem (`althar_shell::services`).
@@ -268,6 +291,7 @@ fn main() {
     application.run(move |cx: &mut App| {
         // Asked before anything else, as a Mac says it in the event being heard now.
         let background = packaged() && althar_shell::preferences::login::opened_at_login(&argv);
+        watch_lag(services.log().clone(), cx);
         gpui_kit::base::init(cx);
         // A field's caret rests, showing, once nothing was typed for ten seconds, as GTK's does: each blink draws the window.
         let blink = gpui_kit::base::input::CursorBlink::default();
@@ -275,6 +299,7 @@ fn main() {
         // By which Windows keeps Althar's windows and its Start menu entry one in the taskbar.
         cx.set_app_identity(althar_shell::APP_ID, "Althar");
         althar_window::views::init(cx);
+        prompts::set_up(cx);
         let workspaces = Workspaces::new();
         let opened = state::open(&window_folder);
         althar_window::shared::composer::crops::keep_in(&opened.saved, &window_folder);
@@ -300,6 +325,7 @@ fn main() {
             Appearance::System => "system",
         };
         window_host::show_appearance(chosen, cx);
+        window_host::show_accent(accent_source(&services), chrome.accent(), cx);
         // On Linux the desktop says it a moment later: as it last said meanwhile, so the window never opens light on a
         // dark desktop.
         if cfg!(target_os = "linux")
@@ -346,6 +372,7 @@ fn main() {
                 pictures: pictures.of(None),
                 flags,
                 runtime: runtime.clone(),
+                chrome: chrome.clone(),
                 updates: update_asks,
                 update_changes,
                 relays_off: Rc::new(move || relays.connections.relays_off()),
@@ -358,6 +385,7 @@ fn main() {
         let shell = Rc::new(Shell {
             chrome,
             here: Here::new(runtime, workspaces.clone()),
+            previews: previews::Previews::new(workspaces.clone(), cx),
             workspaces,
             elsewhere,
             pictures,
@@ -518,7 +546,7 @@ fn main() {
 /// The app's own state: the workspaces, this computer's among them and those elsewhere, and the window.
 pub(crate) struct Shell {
     /// How the desktop dresses a window.
-    chrome: chrome::Chrome,
+    chrome: Rc<chrome::Chrome>,
     here: Rc<Here>,
     workspaces: Rc<Workspaces>,
     pub(crate) elsewhere: Rc<Elsewhere>,
@@ -558,6 +586,8 @@ pub(crate) struct Shell {
     host: Hosted,
     /// What serves each window its own workspace's pictures.
     pictures: pictures::Pictures,
+    /// The runs on workers seen from windows of workspaces elsewhere.
+    previews: Rc<previews::Previews>,
 }
 
 /// What the system says of `althar://` links. A Mac's Info.plist and Linux's desktop files name the scheme as they are
@@ -703,6 +733,10 @@ impl Shell {
             while changes.recv().await.is_ok() {
                 cx.update(|cx| {
                     cx.set_global(shell.chrome.double_click());
+                    let source = accent_source(&shell.services);
+                    window_host::show_accent(source, shell.chrome.accent(), cx);
+                    // Settings says at its row where the accent can't be used.
+                    cx.refresh_windows();
                     let bar = chrome::window_chrome(&shell.chrome.now());
                     let windows: Vec<_> = (shell.os_windows().iter())
                         .flat_map(|window| window.views(cx))
@@ -764,27 +798,15 @@ impl Shell {
         let model = Manage::new(host.clone(), now);
         let shell = self.clone();
         let connecting = self.clone();
-        let making = self.clone();
-        let (closes, connects, makes) = (on.to_owned(), on.to_owned(), on.to_owned());
+        let (closes, connects) = (on.to_owned(), on.to_owned());
         let claiming = self.claims_experimental(cx);
         let view = cx.new(|cx| {
             ManageWorkspaces::new(model, move |_, cx| shell.manage(&closes, false, cx))
                 .saying(Experimental::claim(claiming, cx))
                 .on_connect(move |_, cx| connecting.connect_dialog(&connects, cx))
                 .on_edit(host)
-                .on_new_project(move |_, cx| making.new_project_here(&makes, cx))
         });
         frame.update(cx, |frame, cx| frame.show_over(Some(view.into()), cx));
-    }
-
-    /// This computer's window, on New project, in the place of the window on `on` that asked.
-    fn new_project_here(self: &Rc<Shell>, on: &str, cx: &mut App) {
-        self.manage(on, false, cx);
-        self.show_here(on, cx);
-        self.on_here(
-            |view, cx| view.update(cx, |view, cx| view.new_project(cx)),
-            cx,
-        );
     }
 
     /// Claims saying that workspaces are experimental, once for the profile; kept off the window's thread.
@@ -813,17 +835,7 @@ impl Shell {
                 owner,
             });
             let state = host.here();
-            let remote = (id != HERE)
-                .then(|| {
-                    shell
-                        .elsewhere
-                        .controller()
-                        .list()
-                        .ok()?
-                        .into_iter()
-                        .find(|one| one.id == id)
-                })
-                .flatten();
+            let remote = shell.elsewhere.saved_of(id);
             let coming_back = state.as_ref().is_some_and(|state| {
                 state.connection == althar_client::elsewhere::model::ConnectionState::Connecting
             });
@@ -1178,6 +1190,7 @@ impl Shell {
                 services.quit(|| {
                     runtime.stop();
                 });
+                pages::quit();
                 let _ = stopped.send_blocking(());
             });
         if stopping.is_err() {
@@ -1252,6 +1265,14 @@ fn ask_quit_in(
 /// This computer's workspace, as attention names it.
 const ATTENTION_HERE: &str = "local";
 
+/// Whose accent Settings › Appearance says: `system`, or Althar's own.
+fn accent_source(services: &Services) -> &'static str {
+    match services.preferences().now().accent {
+        AccentSource::System => "system",
+        AccentSource::Althar => "althar",
+    }
+}
+
 fn language(places: &Places) -> &'static str {
     let setting = saved_language(&places.profile);
     #[cfg(feature = "test-hooks")]
@@ -1293,6 +1314,23 @@ fn window_size() -> Option<(f32, f32)> {
     let asked = std::env::var("ALTHAR_WINDOW_SIZE").ok()?;
     let (width, height) = asked.split_once('x')?;
     Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
+
+/// How often this thread is asked for a turn, to hear how late it gives one.
+const LAG_LOOKS: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Says in main.log each few seconds in which this thread, which draws every window, ran late (`lag.ts`).
+fn watch_lag(log: althar_shell::diagnostics::logs::MainLog, cx: &App) {
+    let meter = althar_shell::diagnostics::lag::LagMeter::default();
+    meter.watch(log);
+    cx.spawn(async move |cx| {
+        loop {
+            let asked = std::time::Instant::now();
+            cx.background_executor().timer(LAG_LOOKS).await;
+            meter.ran_late(asked.elapsed().saturating_sub(LAG_LOOKS));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

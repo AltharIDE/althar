@@ -12,7 +12,7 @@ use gpui_kit::{
     ElementId, InteractiveElement as _, Role, SharedString, StatefulInteractiveElement as _, div,
 };
 
-use super::{NeedState, STYLES, WelcomeNeed, WorkspaceWelcome, fix, letters};
+use super::{NeedState, Piece, STYLES, WelcomeNeed, WorkspaceWelcome, fix, said};
 use crate::whats_new::{heading, listed, sub};
 
 const GIB: f64 = 1024. * 1024. * 1024.;
@@ -57,18 +57,13 @@ impl WorkspaceWelcome {
             ),
         ];
         let title: SharedString = t.this_is(&p.name).into();
-        let hello = el(&STYLES, "display")
-            .class(&STYLES, "title")
-            .class(&STYLES, "hello")
-            .tag("h1")
+        let hello = said(p, 0, Piece::Title, t)
             .on(div()
                 .id(sub(&self.id, "title"))
                 .role(Role::Heading)
                 .aria_level(1)
                 .aria_label(title))
-            .observed()
-            .child(El::new().tag("span").text(t.this_is("")))
-            .child(letters(&p.name));
+            .observed();
         let figures = figures
             .into_iter()
             .enumerate()
@@ -85,7 +80,7 @@ impl WorkspaceWelcome {
                             }),
                     )
             });
-        let said = |words: SharedString| El::new().tag("span").text(words);
+        let tool = |words: SharedString| El::new().tag("span").text(words);
         let agents = (p.needs.iter().flatten())
             .filter(|one| one.ready() && one.brand.is_some())
             .map(|one| {
@@ -103,18 +98,13 @@ impl WorkspaceWelcome {
                     )
                     .text(says)
             });
-        let git = p.git.as_ref().map(|git| said(format!("git {git}").into()));
+        let git = p.git.as_ref().map(|git| tool(format!("git {git}").into()));
         let answering = el(&STYLES, "answering")
             .child(
                 el(&STYLES, "words")
-                    .child(
-                        el(&STYLES, "eyebrow")
-                            .tag("span")
-                            .child(el(&STYLES, "dot").tag("span").attr("aria-hidden", "true"))
-                            .text(p.at.clone()),
-                    )
-                    .child(hello)
-                    .child(el(&STYLES, "line").tag("p").text(t.workspace_line.clone())),
+                    .child(self.piece(0, Piece::Eyebrow, said(p, 0, Piece::Eyebrow, t)))
+                    .child(self.piece(0, Piece::Title, hello))
+                    .child(self.piece(0, Piece::Line, said(p, 0, Piece::Line, t))),
             )
             .child(
                 el(&STYLES, "spec")
@@ -122,7 +112,7 @@ impl WorkspaceWelcome {
                     .child(
                         el(&STYLES, "tools")
                             .tag("p")
-                            .children(machine.map(|one| said(one.system.clone())))
+                            .children(machine.map(|one| tool(one.system.clone())))
                             .children(git)
                             .children(agents),
                     ),
@@ -148,8 +138,8 @@ impl WorkspaceWelcome {
         el(&STYLES, "body")
             .child(
                 el(&STYLES, "words")
-                    .child(title)
-                    .child(el(&STYLES, "line").tag("p").text(t.ready_line(name))),
+                    .child(self.piece(1, Piece::Title, title))
+                    .child(self.piece(1, Piece::Line, said(&self.props, 1, Piece::Line, t))),
             )
             .child(el(&STYLES, "scene").child(self.needs(copied, t)))
     }

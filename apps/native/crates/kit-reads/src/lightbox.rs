@@ -594,6 +594,11 @@ impl Lightbox {
                 let tall = known.is_some_and(|(w, h)| h * 1_f32.min(frame_w / w) > frame_h);
                 frame
                     .attr("data-measured", "")
+                    .when_some(known, |frame, (w, h)| {
+                        frame
+                            .style("--nw", w.to_string())
+                            .style("--nh", h.to_string())
+                    })
                     .style("display", "flex")
                     .style("align-items", if tall { "flex-start" } else { "center" })
                     .style("justify-content", "center")

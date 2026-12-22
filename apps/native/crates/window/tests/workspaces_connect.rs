@@ -273,6 +273,12 @@ fn a_first_workspace_opens_on_what_one_is_and_sets_a_server_up_from_there() {
     let setup = form.setup();
     assert!(!setup.stranger && form.stage() == Stage::Found);
     assert_eq!(form.name(), "build-box");
+    // Connected, the setup is let go of at once: Althar quitting now doesn't open on it again. The dialog shows it still.
+    form.submit();
+    assert_eq!(form.stage(), Stage::Connected);
+    assert_eq!(host.acts.borrow().last(), Some(&SetupAction::Dismiss));
+    host.say(None);
+    assert_eq!(form.setup().phase, Some(SetupPhase::Done));
 }
 
 #[test]

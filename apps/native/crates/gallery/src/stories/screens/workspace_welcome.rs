@@ -114,7 +114,8 @@ fn workspace_welcome(props: &Props, _: &mut Window, _: &mut App) -> AnyElement {
                 WorkspaceDoor::Folder => "folder",
                 WorkspaceDoor::Fresh => "fresh",
             };
-            handler.call((named, Value::Null));
+            // And the door itself, an element on the web.
+            handler.call((named, serde_json::json!({ "door": named })));
         });
     }
     welcome.into_any_element()

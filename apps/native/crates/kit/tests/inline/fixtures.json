@@ -86,5 +86,6 @@
   {"name": "a line breaks after a space, whatever follows", "width": 10, "items": ["one .two , three /four ) five !six ( seven » eight"]},
   {"name": "anywhere moves a word that fits the next line", "width": 200, "overflowWrap": "anywhere", "items": ["Skill files (.claude/skills, .agents/skills, .opencode/skills) or .opencode/skills/review/checklists/SKILL.md whole."]},
   {"name": "anywhere lets a flex item shrink below its longest word", "width": 96, "shrinks": true, "overflowWrap": "anywhere", "items": ["See .opencode/skills/review for it."]},
-  {"name": "a flex item is no narrower than its longest word", "width": 96, "shrinks": true, "items": ["See .opencode/skills/review for it."]}
+  {"name": "a flex item is no narrower than its longest word", "width": 96, "shrinks": true, "items": ["See .opencode/skills/review for it."]},
+  {"name": "a chip cut where its right edge hangs past the line", "width": 307, "items": ["Dependency setup runs outside the sandbox: ", {"span": {"mono": true, "size": 11.44, "pad": [1, 5, 1, 5], "bg": true, "radius": 4, "lineNormal": true, "clone": true, "anywhere": true}, "items": ["bun install"]}, " never runs in the lead’s."]}
 ]

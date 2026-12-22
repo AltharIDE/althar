@@ -21,14 +21,14 @@ use althar_kit::{
 use althar_kit_reads::{
     lightbox::{natural_size, svg_of},
     save_picture::SavePicture,
-    shell::{ImageRef, thread_shell},
+    shell::{ImageRef, ShownFile, thread_shell},
 };
 use althar_words::words;
 use gpui_kit::StyledImage as _;
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use serde::Deserialize;
 
@@ -80,6 +80,7 @@ impl MessageAttachment {
     }
 }
 
+type FileOf = fn(&MessageAttachment) -> ShownFile;
 type OnOpen = Rc<dyn Fn(&MessageAttachment, &mut Window, &mut App)>;
 type Then = Rc<dyn Fn(&mut Window, &mut App)>;
 type Fill = Box<dyn FnOnce(El) -> El>;
@@ -88,10 +89,12 @@ type Fill = Box<dyn FnOnce(El) -> El>;
 #[derive(IntoElement)]
 pub struct You {
     id: ElementId,
+    focus: Option<FocusHandle>,
     said: Option<Fill>,
     at: Option<SharedString>,
     attach: Vec<MessageAttachment>,
     on_open_attachment: Option<OnOpen>,
+    file_of: Option<FileOf>,
     delivery: Delivery,
     unfurl: Option<AnyElement>,
     comments: Option<AnyElement>,
@@ -100,6 +103,12 @@ pub struct You {
 }
 
 impl You {
+    /// Can be given focus, as the message a search found is; no Tab stops at it.
+    pub fn focus(mut self, focus: FocusHandle) -> You {
+        self.focus = Some(focus);
+        self
+    }
+
     pub fn new(id: impl Into<ElementId>) -> You {
         You {
             id: id.into(),
@@ -107,6 +116,8 @@ impl You {
             at: None,
             attach: Vec::new(),
             on_open_attachment: None,
+            file_of: None,
+            focus: None,
             delivery: Delivery::Delivered,
             unfurl: None,
             comments: None,
@@ -136,6 +147,12 @@ impl You {
 
     pub fn attach(mut self, attach: Vec<MessageAttachment>) -> You {
         self.attach = attach;
+        self
+    }
+
+    /// The file each of its files is, which opens beside the thread, with the shell's `open_file`, where that is one.
+    pub fn file_of(mut self, file: fn(&MessageAttachment) -> ShownFile) -> You {
+        self.file_of = Some(file);
         self
     }
 
@@ -197,7 +214,10 @@ impl IntoEl for You {
             .on(div()
                 .id(id.clone())
                 .role(Role::Article)
-                .aria_label(if queued { t.you_queued } else { t.you }))
+                .aria_label(if queued { t.you_queued } else { t.you })
+                .when_some(self.focus, |you, focus| {
+                    you.track_focus(&focus.tab_stop(false))
+                }))
             .observed();
 
         if !self.attach.is_empty() {
@@ -209,6 +229,7 @@ impl IntoEl for You {
                     a: one.clone(),
                     set: set.clone(),
                     on_open: self.on_open_attachment.clone(),
+                    file_of: self.file_of,
                 });
             }
             you = you.child(attach);
@@ -312,6 +333,7 @@ struct Chip {
     a: MessageAttachment,
     set: Rc<[MessageAttachment]>,
     on_open: Option<OnOpen>,
+    file_of: Option<FileOf>,
 }
 
 impl RenderOnce for Chip {
@@ -322,7 +344,17 @@ impl RenderOnce for Chip {
             a,
             set,
             on_open,
+            file_of,
         } = self;
+        // A file opens beside the thread, where it says which it is and there is somewhere to.
+        let on_open = on_open.or_else(|| {
+            let (file, open) = file_of.zip(thread_shell().open_file.clone())?;
+            Some(Rc::new(
+                move |one: &MessageAttachment, window: &mut Window, cx: &mut App| {
+                    open(file(one), window, cx);
+                },
+            ) as OnOpen)
+        });
         match a.kind {
             AttachmentKind::Image => {
                 let shell = thread_shell();

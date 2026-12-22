@@ -24,7 +24,7 @@ use super::model::ProjectModel;
 use super::room::ProjectRoom;
 use super::rooms::{HomeRoom, Pane, Room, home_of, shown_of, toggled};
 use super::runs::{have_of, runs_of};
-use super::talk_view::{Said, TalkScreen, move_failed};
+use super::talk_view::{Said, ShowsTalk, TalkScreen, move_failed};
 use super::view::{On, ProjectIntent, ProjectShown, project};
 use crate::features::automations::view::AutomationsScreen;
 use crate::features::board::folds::BoardPlace;
@@ -119,7 +119,7 @@ pub struct ProjectScreen {
     shown: bool,
     /// Its board is read, or said why it can't be.
     ready: bool,
-    _saying: Option<[Subscription; 2]>,
+    _saying: Option<[Subscription; 3]>,
     _telling: Task<()>,
     _observing: [Subscription; 7],
     _asked: Option<Subscription>,
@@ -302,7 +302,13 @@ impl ProjectScreen {
             });
             // Its conversation read, it takes the words that waited for it.
             let reading = cx.observe(&talk, |this, _, cx| this.claim(cx));
-            self._saying = Some([saying, reading]);
+            // A message found by a search is shown in the conversation, in the whole room.
+            let showing = cx.subscribe(&talk, |this, _, _: &ShowsTalk, cx| {
+                if this.room != Room::Talk {
+                    this.asked(ProjectIntent::Room(Room::Talk), cx);
+                }
+            });
+            self._saying = Some([saying, reading, showing]);
             let room = talk.read(cx).model().plans().room().clone();
             let me = cx.entity().downgrade();
             self.runs = Some(runs_of(
@@ -621,7 +627,8 @@ impl ProjectScreen {
         }
         // The home's panes: away from it, the pane picked goes back to it, showing.
         if keystroke.key == "escape"
-            && (self.talk.as_ref()).is_some_and(|talk| talk.read(cx).close_opened())
+            && (self.talk.as_ref())
+                .is_some_and(|talk| talk.update(cx, |talk, cx| talk.close_opened(cx)))
         {
             return true;
         }
@@ -752,9 +759,10 @@ impl Render for ProjectScreen {
             .map(|lanes| needs_of(lanes, &|id| id.unwrap_or_default().to_owned(), None, &now))
             .unwrap_or_default();
         let first_need = lanes.as_ref().and_then(|lanes| first_need_of(lanes, None));
-        let error = self
-            .model
-            .error()
+        // What failed in the conversation is said over its composer, while that shows: not here too.
+        let said_there = shown_of(self.room).talk && self.model.conversation().error().is_some();
+        let error = (self.model.error())
+            .filter(|_| !said_there)
             .filter(|error| self.dismissed.as_ref() != Some(error));
         let me = cx.entity().downgrade();
         let on: On = Rc::new(move |intent: ProjectIntent, _: &mut Window, cx: &mut App| {

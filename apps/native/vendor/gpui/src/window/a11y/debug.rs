@@ -244,6 +244,18 @@ fn node_to_json(
     if let Some(v) = node.value() {
         aria.insert("value".into(), json!(v));
     }
+    // A text's characters by their length in bytes, and what of them is selected: from the anchor to the focus, each a
+    // child's id and a character of its.
+    if !node.character_lengths().is_empty() {
+        aria.insert("character_lengths".into(), json!(node.character_lengths()));
+    }
+    if let Some(selection) = node.text_selection() {
+        let end = |at: &accesskit::TextPosition| json!([at.node.0.to_string(), at.character_index]);
+        aria.insert(
+            "text_selection".into(),
+            json!([end(&selection.anchor), end(&selection.focus)]),
+        );
+    }
     if let Some(v) = node.keyboard_shortcut() {
         aria.insert("keyboard_shortcut".into(), json!(v));
     }
