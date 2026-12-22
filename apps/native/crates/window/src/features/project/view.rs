@@ -177,7 +177,7 @@ fn header(shown: &ProjectShown<'_>, on: &On) -> ProjectHeader {
         .on_room(move |room, window, cx| tell(ProjectIntent::Room(room_from(room)), window, cx));
     // Home's layout, from ⋯: each pane a check, then which side the conversation is on.
     let (toggle, swap) = (on.clone(), on.clone());
-    // Away from it, a pane picked goes back to it, showing.
+    // Away from the home neither pane is checked, and checking one goes back home with it.
     let layout = PaneLayoutGroup::new(PaneLayoutProps {
         shown: KitShown {
             talk: shown.panes.talk,
