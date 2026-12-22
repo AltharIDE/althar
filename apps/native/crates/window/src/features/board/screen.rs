@@ -75,6 +75,8 @@ pub struct BoardScreen {
     place: BoardPlace,
     /// Which of Settled's shelves shows: what settled, or what was kept for later.
     shelf: Shelf,
+    /// The bar shows this computer's load, which what is held back opens (`onPlaces`).
+    sees_places: bool,
     /// The project's own presses, which start and hold its plans.
     room: ProjectRoom,
     models: Models,
@@ -125,6 +127,7 @@ impl BoardScreen {
             goes,
             saved,
             shelf: Shelf::default(),
+            sees_places: false,
             place: BoardPlace::Alone,
             room,
             models: Models::of(&workspace),
@@ -193,6 +196,13 @@ impl BoardScreen {
         }
         self.pace();
         cx.notify();
+    }
+
+    /// Whether the bar shows this computer's load, as the person's preferences say.
+    pub fn set_sees_places(&mut self, sees: bool, cx: &mut Context<BoardScreen>) {
+        if std::mem::replace(&mut self.sees_places, sees) != sees {
+            cx.notify();
+        }
     }
 
     /// The workspace's workers, read again every few seconds while something shows them (`useWorkers`).
@@ -484,7 +494,7 @@ impl Render for BoardScreen {
                             .map(|(task, why)| (task.as_str(), why.as_str())),
                     }),
                     can_talk: true,
-                    can_see_places: false,
+                    can_see_places: self.sees_places,
                     agents_off: &self.models.agents_off(),
                     worker: &worker,
                     place: &workspace_name(self.workspace != althar_client::HERE, None).title,

@@ -76,6 +76,7 @@ use super::outcome::outcome_of;
 use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
+use super::limits::FreshLimits;
 use super::review_outcomes::ReviewOutcomes;
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::small_change::{self, Findings};
@@ -249,6 +250,7 @@ pub struct TaskScreen {
     attaching: Option<Attaching>,
     helpers: HelperWork,
     outcomes: ReviewOutcomes,
+    limits: FreshLimits,
     /// Its one repository, only on this computer, being put on a host.
     putting: State<Option<Rc<PutOnHost>>>,
     connections: Watch<ConnectionList>,
@@ -404,6 +406,7 @@ impl TaskScreen {
             }),
         ];
         let outcomes = ReviewOutcomes::new(workspace.clone(), &own_scope);
+        let limits = FreshLimits::new(workspace.clone(), &own_scope);
         let helpers = HelperWork::new(workspace.clone(), &own_scope);
         let connections = {
             let told = own_scope.clone();
@@ -447,6 +450,7 @@ impl TaskScreen {
             attaching: None,
             helpers,
             outcomes,
+            limits,
             putting: State::new(None, &own_scope),
             connections,
             connecting: State::new(None, &own_scope),
@@ -2848,6 +2852,8 @@ impl Render for TaskScreen {
         let items = self.model.items();
         self.look_at_files(&head);
         self.outcomes.look(&head.task.id, &items);
+        self.limits
+            .look(&head, &self.model.agents().unwrap_or_default(), now);
         let (run, ran) = match self.draw_runs(&head, &now.to_string(), cx) {
             Some(drawn) => (Some(drawn.button), drawn.over),
             None => (None, None),

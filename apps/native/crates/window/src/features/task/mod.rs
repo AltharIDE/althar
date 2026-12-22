@@ -23,6 +23,7 @@ pub mod graph;
 pub mod graph_view;
 pub mod helper_work;
 pub mod issues;
+pub mod limits;
 pub mod model;
 pub mod moving;
 pub mod no_outputs;
