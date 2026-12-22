@@ -1923,7 +1923,7 @@ describe('every state the board shows', () => {
       expect(track.getAttribute('data-status')).toBe('queued')
       expect(screen.getByText('althar/midway')).toBeTruthy()
       expect(screen.getByText('+14')).toBeTruthy()
-      expect(screen.getByText('30m')).toBeTruthy()
+      expect(screen.queryByText('30m')).toBeNull()
     })
 
     it('shows no branch chip for an empty diff on a running or a ready card, and still one whose size is unknown', () => {

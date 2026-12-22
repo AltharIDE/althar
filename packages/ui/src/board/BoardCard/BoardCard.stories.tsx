@@ -66,7 +66,6 @@ const meta = {
     status: TaskStatus.Running,
     word: CHANGE_RUNNING.word,
     kind: TaskKind.Change,
-    at: '9m',
     title: CHANGE_RUNNING.title,
     onOpen: fn(),
   },
@@ -230,7 +229,6 @@ const followUp = (running: boolean) => ({
         status={running ? TaskStatus.Running : TaskStatus.Yours}
         word={running ? 'Checks running' : 'Ready to accept'}
         kind={TaskKind.Change}
-        at="2m"
         title="Usage card drops the time breakdown"
         object={<PullChip host={GITHUB} repo="althar" number={767} add={1} del={42} />}
         foot={
@@ -278,7 +276,6 @@ export const MergesOnceChecksPass: Story = {
         status={TaskStatus.Running}
         word="Checks running"
         kind={TaskKind.Change}
-        at="52m"
         title="A worker run's preview opens beside, with its link"
         object={<PullChip host={GITHUB} repo="althar" number={1381} add={927} del={81} />}
         foot={
@@ -888,7 +885,6 @@ export const StartedByALead: Story = {
     status: TaskStatus.Running,
     word: 'Implement',
     kind: TaskKind.Change,
-    at: '2m',
     title: 'Built-in browser beside the conversation',
     startedBy: 'Prototype the browser',
   },
@@ -1013,8 +1009,8 @@ export const OneMergeOfTwo: Story = {
       <States
         size="wide"
         cells={[
-          { state: 'both green', node: <BoardCard {...card} word="Merging" at="12m" /> },
-          { state: 'one merged, the other queued', node: <BoardCard {...card} at="16m" /> },
+          { state: 'both green', node: <BoardCard {...card} word="Merging" /> },
+          { state: 'one merged, the other queued', node: <BoardCard {...card} /> },
           { state: 'one refused', node: <BoardCard {...CHANGE_READY} title={title} object={object} onOpen={args.onOpen} /> },
         ]}
       />

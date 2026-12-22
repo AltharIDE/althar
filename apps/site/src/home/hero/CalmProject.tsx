@@ -124,7 +124,6 @@ function card(ms: number) {
         {...common}
         status={TaskStatus.Running}
         word="Implement"
-        at="1m"
         track={trackOf(['Implement', 'Review'], 0)}
         object={<BranchChip name="tally/eu-vat-rate" add={38} del={6} />}
       />
@@ -135,7 +134,6 @@ function card(ms: number) {
         {...common}
         status={TaskStatus.Running}
         word="Review"
-        at="4m"
         track={trackOf(['Implement', 'Review'], 1)}
         object={<PullChip {...HOST} repo="tally-api" number={1193} add={64} del={9} />}
       />
