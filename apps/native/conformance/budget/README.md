@@ -73,7 +73,7 @@ runtime and the window are also counted together. On Linux each sample says:
 | PSS's parts | Its anonymous, file and shared-memory pages | |
 | PSS of anon and shmem | Without the files' pages | Counts none of the code the window runs |
 | USS | What each process maps alone, summed | Leaves out what the window's own processes share with each other: most of Electron's executable |
-| **Alone** | **Every page the window side's processes map, counted once among them, divided with no process outside them** | **The budget's** |
+| **Alone** | **Every page the window side's processes map, counted once among them, divided with no process outside them** | **The budget's**, less the software graphics driver's files |
 | Window + runtime | PSS summed, and each page counted once among all the app's processes | What the person's computer pays for the app, reported beside |
 
 PSS isn't fair between the two apps. Electron's runtime is a utility process of the same executable as its
@@ -99,8 +99,10 @@ doesn't turn on the choice; the choice makes it hold up when what runs beside th
 `memory.ts`, to be filled in.
 
 On a computer with no graphics card, as Linux's runners are, the native app draws with Mesa's software Vulkan, whose
-files are its window's own to hold and are counted. The table says how much of the figure they are, as a fact: nothing
-is taken off for them.
+files are its window's own to hold; a computer with a card maps none of them. So the verdict leaves them out, for both
+apps alike (Electron's own software driver, SwiftShader, and any of Mesa's it maps): the owner's call on 22 December.
+Only pages of the driver's files are left out. What the driver allocates as it draws is still counted, as it can't be
+told from the app's own. The table and the verdict print the full figure beside the one held to.
 
 ## Frames while idle
 

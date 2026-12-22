@@ -588,7 +588,10 @@ impl<H: Host> Driver<'_, H> {
             ("scroll", "width" | "height") => {
                 let runs = targets::extent(page, element).unwrap_or(bounds);
                 let size = match side {
-                    "width" => runs.right().max(bounds.right()) - bounds.left(),
+                    "width" => {
+                        let cut = targets::cut_short(page, element).unwrap_or(bounds.right());
+                        runs.right().max(bounds.right()).max(cut) - bounds.left()
+                    }
                     _ => runs.bottom().max(bounds.bottom()) - bounds.top(),
                 };
                 Ok(f32::from(size).round() as f64)

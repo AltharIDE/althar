@@ -29,7 +29,7 @@ pub fn register(registry: &mut Registry) {
 }
 
 /// The demo's runtimes (`fixtures/world/models.ts`' `RUNTIMES`).
-fn runtimes() -> Vec<RuntimeInfo> {
+pub fn runtimes() -> Vec<RuntimeInfo> {
     let list = crate::data::Data::new()
         .fixture("world/models#/RUNTIMES")
         .expect("the demo's runtimes: run `bun run stories`");

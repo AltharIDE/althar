@@ -2,11 +2,14 @@
 //! runtime's, in a lane `height` pixels tall that scrolls when it is given) and `UpNext` (the board's Up next: what
 //! continues, the line, and a plan under Planned, one order).
 
-use althar_kit::{css::el, foundations::vocabulary::Wait};
+use althar_kit::{
+    css::{El, el},
+    foundations::vocabulary::Wait,
+};
 use althar_kit_board::{BOARD, NextLine, NextLineProps, NextLineRow, NextRow, NextRowProps};
 use gpui_kit::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Window, div,
 };
 use serde::Deserialize;
 
@@ -150,13 +153,14 @@ fn line(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
         Some((height, handle)) => {
             line = line.scroller(handle.clone());
             // The lane scrolls on its own, as the board's lanes do; the line itself is only the rows.
-            div()
-                .id((id, "lane"))
-                .h(px(height))
-                .px(px(20.))
-                .overflow_y_scroll()
-                .track_scroll(&handle)
-                .child(line)
+            // Its style as the web's, which the play finds it by.
+            El::new()
+                .tag("div")
+                .style("height", format!("{height}px"))
+                .style("padding-inline", "20px")
+                .style("overflow-y", "auto")
+                .on(div().id((id, "lane")).track_scroll(&handle))
+                .element(line)
                 .into_any_element()
         }
     }

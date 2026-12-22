@@ -32,6 +32,8 @@ pub struct Node {
     pub states: States,
     /// Its inline style: declarations as CSS writes them, over every rule's but an `!important` one.
     pub inline: Vec<(SharedString, SharedString)>,
+    /// Whether the entrances of it and of what is under it have ended ([`super::El::settled`]).
+    pub settled: bool,
     /// Whether it holds text of its own, for `:empty`.
     pub has_text: bool,
     /// Its size, where it is a container whose size is known (`container-type`), and its `container-name`.
@@ -47,6 +49,8 @@ pub struct Node {
     /// Its colour, its own or the one it inherits, once its style is resolved: `currentColor` to it and, until they
     /// set their own, to what is under it.
     pub colour: Option<gpui_kit::Hsla>,
+    /// Its corners, once its style is resolved, for what is under it that inherits them.
+    pub radius: [Option<super::Len>; 4],
     /// Whether it lays its children out as its items (`display: flex`, `grid`), once its style is resolved: one that is
     /// inline-level is an item as any other is.
     pub items: bool,
@@ -119,6 +123,12 @@ impl Default for TreeId {
 }
 
 impl Tree {
+    /// Whether `node`, or an element above it, is settled.
+    pub fn settled(&self, node: u32) -> bool {
+        std::iter::successors(Some(node), |at| self.node(*at).parent)
+            .any(|at| self.node(at).settled)
+    }
+
     /// A tree drawn inside `outer`'s element `slot` (a foreign element's place among its siblings), whose first
     /// element ([`Tree::stand`]) stands where that one does.
     pub fn within(outer: Rc<Tree>, slot: u32) -> Tree {
@@ -251,6 +261,7 @@ impl Tree {
         let node = self.node_mut(node);
         node.vars = vars;
         node.colour = css.colour.or(inherited);
+        node.radius = css.radius;
         node.items = matches!(
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)

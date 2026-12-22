@@ -62,7 +62,9 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     let first = props.get::<bool>("startOpen").unwrap_or(true);
     let open = window.use_keyed_state((id.clone(), "open"), cx, move |_, _| first);
     let query = window.use_keyed_state((id.clone(), "query"), cx, |_, _| String::new());
-    let opened = props.mock("opened");
+    let opened = props.mock("onOpen");
+    let kept = window.use_keyed_state((id.clone(), "opener focus"), cx, |_, cx| cx.focus_handle());
+    let opener = kept.read(cx).clone();
     let (press, pick, close, typed) = (open.clone(), open.clone(), open.clone(), query.clone());
     let set = |open: &gpui_kit::Entity<bool>, to: bool, window: &mut Window, cx: &mut App| {
         open.update(cx, |open, _| *open = to);
@@ -71,6 +73,7 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
     div()
         .child(
             Button::new((id.clone(), "opener"), "Find a task")
+                .track_focus(&opener)
                 .on_click(move |_, window, cx| set(&press, true, window, cx)),
         )
         .when(*open.read(cx), |example| {
@@ -84,7 +87,11 @@ fn example(props: &Props, window: &mut Window, cx: &mut App) -> AnyElement {
                     opened.call(task);
                     set(&pick, false, window, cx);
                 },
-                move |window, cx| set(&close, false, window, cx),
+                move |window, cx| {
+                    set(&close, false, window, cx);
+                    // Focus goes back to what had it, which the native finder leaves to its consumer.
+                    window.focus(&opener, cx);
+                },
             )
             .props(of)
             .on_query_change(move |words, window, cx| {

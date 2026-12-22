@@ -430,18 +430,32 @@ impl RenderOnce for Field {
         let default = self.props.default_value.clone();
         let masked = self.masked && !self.area;
         let read_only = self.read_only && !self.area;
+        // Its value given again, where what it is given on has changed since the last frame.
+        let key = window.use_keyed_state((self.id.clone(), "given-on"), cx, {
+            let key = self.given_on.clone();
+            move |_, _| key
+        });
+        let again = *key.read(cx) != self.given_on;
+        if again {
+            key.update(cx, |key, _| *key = self.given_on.clone());
+            window.request_animation_frame();
+        }
         let kept = if self.area {
-            Kept::Lines(
-                window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
-                    let mut area = TextareaState::new(window, cx)
-                        .rows(rows)
-                        .placeholder(placeholder.clone());
-                    if let Some(value) = default {
-                        area = area.default_value(value);
-                    }
-                    area
-                }),
-            )
+            let first = default.clone();
+            let area = window.use_keyed_state((self.id.clone(), "area"), cx, |window, cx| {
+                let mut area = TextareaState::new(window, cx)
+                    .rows(rows)
+                    .placeholder(placeholder.clone());
+                if let Some(value) = first {
+                    area = area.default_value(value);
+                }
+                area
+            });
+            if again {
+                let value = default.unwrap_or_default();
+                area.update(cx, |area, cx| area.set_value(value, window, cx));
+            }
+            Kept::Lines(area)
         } else {
             let line = window.use_keyed_state((self.id.clone(), "line"), cx, |window, cx| {
                 InputState::new(window, cx)
@@ -449,15 +463,9 @@ impl RenderOnce for Field {
             // Given once what the field says it starts with, whoever made its line (`Field::state`), and whatever was put
             // in it before it was drawn stays.
             let given = window.use_keyed_state((self.id.clone(), "given"), cx, |_, _| false);
-            let key = window.use_keyed_state((self.id.clone(), "given-on"), cx, {
-                let key = self.given_on.clone();
-                move |_, _| key
-            });
-            if *key.read(cx) != self.given_on {
-                key.update(cx, |key, _| *key = self.given_on.clone());
+            if again {
                 let value = default.clone().unwrap_or_default();
                 line.update(cx, |input, cx| input.set_value(value, window, cx));
-                window.request_animation_frame();
             }
             if !*given.read(cx) {
                 given.update(cx, |given, _| *given = true);
