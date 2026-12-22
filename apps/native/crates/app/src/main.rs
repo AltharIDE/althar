@@ -351,9 +351,7 @@ fn main() {
         let sent = pictures::Sent::default();
         let saved_in = elsewhere.clone();
         let identity = move |id: &str| {
-            let saved = saved_in.controller().list().ok()?;
-            let one = saved.into_iter().find(|one| one.id == id)?;
-            Some(one.workspace_id)
+            Some(saved_in.saved_of(id)?.workspace_id)
         };
         let pictures = pictures::serve(
             sent.clone(),
@@ -1014,8 +1012,7 @@ impl Shell {
         id: &str,
         cx: &AsyncApp,
     ) -> Option<Rc<dyn althar_window::host::ToolsHere>> {
-        let saved = self.elsewhere.controller().list().ok()?;
-        let one = saved.into_iter().find(|one| one.id == id)?;
+        let one = self.elsewhere.saved_of(id)?;
         Some(Rc::new(tools_here::AppToolsHere {
             id: one.id,
             name: one.name,
