@@ -28,15 +28,13 @@ What a person loses or meets, first; each line has its row below.
 
 1. ✓ A picture or a file that is a canvas's version, on a workspace elsewhere, can't be read.
 2. A photo in HEIC on a Mac; mp4 with H.264, which the engine lacks.
-3. The last frame of computer use can't be saved as a picture.
-4. A report made with no runtime names no agents.
-5. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`, and a process
+3. A report made with no runtime names no agents.
+4. The window's slow frames, the processes that stopped and half the startup marks aren't in `main.log`, and a process
    other than the runtime that dies isn't reported.
-6. A question a page asks (a prompt) has no field to answer in, and one open already as its page comes on show isn't drawn.
-7. On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu, the sheet on a second screen.
-8. In computer use, a minimized window of Althar's still blocks where it stood; on X11 a change of screens stops nothing.
-9. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
-10. Folder pickers open where the system likes, with no title: GPUI's takes neither.
+5. On a Mac: a notch on a screen added later, a season's icon, some of the Edit menu, the sheet on a second screen.
+6. In computer use, a minimized window of Althar's still blocks where it stood; on X11 a change of screens stops nothing.
+7. In a Flatpak: what the Secret portal sealed, and notifications. None is packaged natively yet.
+8. Folder pickers open where the system likes, with no title: GPUI's takes neither.
 
 **Left out knowingly**: H.264 needs an engine built with it, which is a licence and a build to decide on. The native app reads
 none of the cookies the Electron app kept for pages.
@@ -55,18 +53,18 @@ none of the cookies the Electron app kept for pages.
 | `ipc` | 2 | 0 | 0 | 3 |
 | `workspaces` | 72 | 6 | 1 | 4 |
 | `connection` | 8 | 0 | 0 | 0 |
-| `browser` | 93 | 22 | 4 | 6 |
+| `browser` | 94 | 21 | 4 | 6 |
 | `canvases` | 22 | 8 | 0 | 4 |
 | `files` | 5 | 1 | 3 | 1 |
 | `computer` | 21 | 3 | 0 | 1 |
 | `diagnostics` | 15 | 6 | 3 | 2 |
 | `logs` | 1 | 0 | 0 | 0 |
-| `places` | 16 | 7 | 2 | 0 |
+| `places` | 17 | 7 | 1 | 0 |
 | `preferences` | 7 | 2 | 0 | 0 |
 | `report` | 9 | 3 | 0 | 0 |
 | `system` | 10 | 3 | 2 | 2 |
 | `updates` | 7 | 1 | 0 | 0 |
-| all | 403 | 73 | 19 | 33 |
+| all | 405 | 72 | 18 | 33 |
 
 ## boot.ts
 
@@ -714,7 +712,7 @@ none of the cookies the Electron app kept for pages.
 | HID, serial, USB, Bluetooth choosers answered with none | partly | no explicit handler; relies on CEF Alloy offering no chooser (not verified) |  | none | nowhere |
 | page asking to stay (beforeunload) as the PERSON leaves: page's to stop | yes |  | cef_page.rs:546 | live:the_person_s_bar…; e2e leadDrivesPage (an agent) | engine alone on Linux: not run on macOS or Windows since |
 | same as an AGENT leaves: left, and the agent told | yes |  | cef_page.rs:554; beside.rs:972; driven.rs:332 | e2e leadDrivesPage | Linux, in the app |
-| alert/confirm/prompt answered by the person | partly | drawn in the page. A dialog already open when a view starts watching is not drawn (Beside::watch, beside.rs:357, resends frame, address and title only). Prompt has no text field: OK sends the default | web-view/src/lib.rs:922-972, 305 | live:a_dialog_holds_the_page…; e2e leadDrivesPage (agent's answer) | Linux, in the app; engine alone: Linux, macOS, Windows |
+| alert/confirm/prompt answered by the person | yes | drawn in the page, a prompt with its field | web-view/src/lib.rs:922-972, 305 | live:a_dialog_holds_the_page…; e2e pagePrompt, leadDrivesPage (an agent’s answer) | Linux, in the app |
 | back, forward, reload, stop from the bar; clears failed/gone line | yes | also clears `preview` | beside.rs:748 | live:the_person_s_bar… | engine alone: Linux, macOS, Windows |
 | keys in the page: ⌘/Ctrl+R, F5, ⌘[ ], Alt+arrows, ⌘L | yes |  | web-view/src/pane.rs:107,588 | pane.rs unit; e2e browser | Linux, in the app |
 | ⇧⌘C (comment) and ⇧⌘D (dictate) from inside the page | yes | left to the window's own shortcuts | web-view/src/lib.rs:882 | pane.rs unit | its unit tests: Linux, macOS, Windows |
@@ -1104,7 +1102,7 @@ none of the cookies the Electron app kept for pages.
 | Feature | Ported | What differs | In the native app | Tested by | Seen |
 | --- | --- | --- | --- | --- | --- |
 | Original saved: safe name, extension by bytes, starts in Downloads, written aside then renamed | partly | Save dialog has no type filter; no 64 MB limit | app/save_picture.rs:77 | ut:save_picture.rs; savePicture.spec | Linux, in the app |
-| A picture the window holds itself (`data:`: latest frame of computer use) saved | no | Its ImageRef has no address: saving fails with "cannot"; `data:` is refused too | app/save_picture.rs:80; window/features/task/computer_view.rs:122-137 | none |  |
+| A picture the window holds itself (`data:`: latest frame of computer use) saved | yes | saved as its own bytes | app/save_picture.rs:80; window/features/task/computer_view.rs:122-137 | save_picture.rs (its bytes read); not saved in a spec | nowhere |
 | Works in a window on another workspace | no | ElsewhereHost leaves the trait's default: Save does nothing, answered as cancelled (window/host.rs:346) | app/elsewhere_host.rs (no save_picture) | none |  |
 
 ### places/storage.ts, places.ts
