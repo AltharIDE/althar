@@ -3,10 +3,12 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { connectGitHub, launch, openFirstProject, say, SHIP_ON_CARD, showPanes, toConversation, worktreeOf } from './support'
+import { expect, launch } from './driver/driver'
+import { connectGitHub, openFirstProject, say, SHIP_ON_CARD, showPanes, toConversation } from './driver/flows'
+import { worktreeOf } from './support'
 
 /*
  * A task goes back to work, and ships again (ADR-034), in a real window
@@ -38,11 +40,12 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
   execFileSync('git', ['remote', 'add', 'origin', 'https://github.test/kestrel/api.git'], { cwd: repo })
   execFileSync('git', ['push', '-q', remote, 'main'], { cwd: repo })
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE: remote })
+  const page = app.window
   const branch = 'althar/add-a-retry-to-the-checkout-call'
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, repo)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
     await connectGitHub(page)
 
@@ -73,17 +76,17 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await page.screenshot({ path: 'test-results/rounds-running-task.png', animations: 'disabled' })
 
     // Done, what it committed waits for Ship, in the header's chip with Ship beside it; nothing opened by itself.
-    const header = page.locator('header[aria-label="Add a retry to the checkout call"]')
+    const header = page.getByRole('banner', { name: `Add a retry to the checkout call` })
     await expect(header.getByText('1 commit not shipped')).toBeVisible()
     await expect(header.getByRole('button', { name: 'Ship', exact: true })).toBeVisible()
     await page.mouse.move(1400, 300)
-    await header.screenshot({ path: 'test-results/rounds-held-task.png', animations: 'disabled', scale: 'css' })
+    await header.screenshot({ path: 'test-results/rounds-held-task.png', animations: 'disabled' })
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     // On the board, the person's to ship: its word, what waits, and Ship, done right there.
     await expect(work.getByText('Not shipped', { exact: true })).toBeVisible()
     await expect(work.getByText('1 commit not shipped')).toBeVisible()
-    const card = work.locator('article', { has: page.getByRole('button', { name: 'Add a retry to the checkout call' }) })
-    await card.screenshot({ path: 'test-results/rounds-held-board.png', animations: 'disabled', scale: 'css' })
+    const card = work.getByRole('article').filter({ has: page.getByRole('button', { name: 'Add a retry to the checkout call' }) })
+    await card.screenshot({ path: 'test-results/rounds-held-board.png', animations: 'disabled' })
     expect(execFileSync('git', ['--git-dir', remote, 'branch', '--list', `${branch}-2`], { encoding: 'utf8' }).trim()).toBe('')
 
     // Shipped from the card, with no review to run: a new draft opens, from main as GitHub merged it, and it is ready to accept.
@@ -106,7 +109,7 @@ test('a merged task’s lead works on what the person asks, and Ship opens what 
     await expect(work.getByText('Ready to accept')).toBeVisible()
     await page.screenshot({ path: 'test-results/rounds-two-pull-requests-board.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -128,7 +131,8 @@ test('a task of two repositories: one’s pull request open beside the other’s
     execFileSync('git', ['remote', 'add', 'origin', `https://github.test/kestrel/${name}.git`], { cwd: repo })
     execFileSync('git', ['push', '-q', remotes[name] ?? '', 'main'], { cwd: repo })
   }
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_REMOTE_API: remotes.api ?? '', ALTHAR_FAKE_REMOTE_WEB: remotes.web ?? '' })
+  const app = await launch(home, { ALTHAR_FAKE_REMOTE_API: remotes.api ?? '', ALTHAR_FAKE_REMOTE_WEB: remotes.web ?? '' })
+  const page = app.window
   const branch = 'althar/share-the-retry'
   const outputs = () =>
     page
@@ -143,8 +147,8 @@ test('a task of two repositories: one’s pull request open beside the other’s
     await outputs()
   }
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
-    await openFirstProject(electronApp, page, folder)
+    await page.setSize(1440, 900)
+    await openFirstProject(app, folder)
     // A project of the two, named for the first.
     await expect(page.getByRole('heading', { name: 'api', level: 1 })).toBeVisible()
     await connectGitHub(page)
@@ -240,6 +244,6 @@ test('a task of two repositories: one’s pull request open beside the other’s
     await page.mouse.move(1400, 300)
     await page.screenshot({ path: 'test-results/rounds-partial-retried-task.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

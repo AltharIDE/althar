@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openMadeProject, say, still, toFirstProject } from './support'
+import { expect, launch } from './driver/driver'
+import { openMadeProject, say, toFirstProject } from './driver/flows'
 
 /*
  * A plan card's pickers open beside the row that was pressed and stay there, in the real layout: with the conversation at its
@@ -18,9 +19,10 @@ test("a plan card's pickers stay within their row beside the board, through pick
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   repository(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
+    await page.setSize(1440, 900)
     await toFirstProject(page)
     await page
       .getByRole('list', { name: 'Repositories for the project' })
@@ -35,12 +37,9 @@ test("a plan card's pickers stay within their row beside the board, through pick
     await page.keyboard.press('Home')
     await say(page, 'Rework how the cache expires. [coordinator:plan-effort] [coordinator:plan-no-review] [lead:finish]')
     const conversation = page.getByRole('region', { name: 'Conversation' })
-    const plan = conversation.locator('[data-rhythm="card"]').filter({
-      has: page.getByText('Rework how the cache expires', { exact: true }),
-    })
-    await plan.getByRole('button', { name: 'Hold', exact: true }).click()
-    await expect(plan.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
-    await still(page)
+    await conversation.getByRole('button', { name: 'Hold', exact: true }).click()
+    await expect(conversation.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
+    await page.still()
 
     const within = async (panel: ReturnType<typeof page.getByRole>, row: ReturnType<typeof page.getByRole>) => {
       const [p, r, c] = await Promise.all([panel.boundingBox(), row.boundingBox(), conversation.boundingBox()])
@@ -54,33 +53,33 @@ test("a plan card's pickers stay within their row beside the board, through pick
 
     const lead = page.getByRole('button', { name: /^Lead for this task: .*Large High$/ })
     await expect(lead).toBeVisible()
-    const row = conversation.locator('li', { hasText: 'Implement' })
+    const row = conversation.getByRole('listitem').filter({ hasText: 'Implement' })
     const at = (await row.boundingBox())!
     // Pressed near the row's right end.
     await page.mouse.click(at.x + at.width - 40, at.y + at.height / 2)
     const picker = page.getByRole('dialog', { name: /Lead for this task model and effort/ })
     await expect(picker).toBeVisible()
-    await still(page)
+    await page.still()
     const first = await within(picker, row)
-    await page.screenshot({ path: 'test-results/lead-picker-narrow-open.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/lead-picker-narrow-open.png', animations: 'disabled' })
 
     // An effort picked, then the conversation scrolled: it hasn't moved.
     await picker.getByRole('radio', { name: 'Low' }).click()
     await expect(page.getByRole('button', { name: /^Lead for this task: .*Large Low$/ })).toBeVisible()
     await conversation.hover()
     await page.mouse.wheel(0, 60)
-    await still(page)
+    await page.still()
     const after = await within(picker, row)
     expect(after.x).toBeCloseTo(first.x, 0)
-    await page.screenshot({ path: 'test-results/lead-picker-narrow-after-effort.png', animations: 'disabled', scale: 'css' })
+    await page.screenshot({ path: 'test-results/lead-picker-narrow-after-effort.png', animations: 'disabled' })
     // And a model picked: the same.
     await picker.getByRole('radio', { name: /Claude Small/ }).click()
     await expect(page.getByRole('button', { name: /^Lead for this task: Claude Small/ })).toBeVisible()
-    await still(page)
+    await page.still()
     expect((await within(picker, row)).x).toBeCloseTo(first.x, 0)
     await page.keyboard.press('Escape')
     await expect(picker).toBeHidden()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
