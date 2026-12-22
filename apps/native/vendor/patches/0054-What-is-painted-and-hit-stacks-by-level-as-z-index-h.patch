@@ -276,7 +276,7 @@ index 0000000..d039fe3
 +    }
 +}
 diff --git a/gpui/src/window.rs b/gpui/src/window.rs
-index 1a224fe..a4d7f8d 100644
+index 6096837..b8446a7 100644
 --- a/gpui/src/window.rs
 +++ b/gpui/src/window.rs
 @@ -5,6 +5,7 @@ use crate::Inspector;
