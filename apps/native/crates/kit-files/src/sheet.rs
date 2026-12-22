@@ -252,6 +252,9 @@ impl SheetView {
                                 El::new()
                                     .tag("span")
                                     .style("display", "block")
+                                    // As wide as the cell's words, as the web's inline row is, not the box of 1px
+                                    // that hides it.
+                                    .style("width", "max-content")
                                     .on(div()
                                         .id((id.clone(), format!("row {row}")))
                                         .role(Role::Row)

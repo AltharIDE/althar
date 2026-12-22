@@ -22,7 +22,7 @@ use althar_kit::motion::typed_title::typed_title;
 use althar_kit::primitives::{
     Align, Button, ButtonSize, Menu, MenuItem, SegmentedOption, SplitButton,
 };
-use althar_kit::text::Selection;
+use althar_kit::text::{Selection, selectable};
 use althar_kit_board::{Place as WaysPlace, SettleWays, SettleWaysProps, Way};
 use althar_kit_chrome::abandon_task::{
     AbandonChange, AbandonTask, AbandonTaskProps, Merged as AbandonMerged,
@@ -240,6 +240,8 @@ pub struct TaskScreen {
     blocks: Blocks,
     /// The words selected in its thread.
     selection: Entity<Selection>,
+    /// And those selected in its Outputs.
+    outputs_words: Entity<Selection>,
     rounds: Option<Rc<Rounds>>,
     made_of: Option<MadeOf>,
     /// Told how often anything it hears moved.
@@ -525,6 +527,7 @@ impl TaskScreen {
             views_made: 0,
             blocks,
             selection: cx.new(|_| Selection::new()),
+            outputs_words: cx.new(|_| Selection::new()),
             rounds: None,
             made_of: None,
             heard: 0,
@@ -2747,7 +2750,7 @@ impl TaskScreen {
         let whole = f32::from(window.viewport_size().width);
         // Beside the panel, as wide as it leaves (`.withPanel`'s columns).
         let panel = (whole * 0.38).clamp(420., 600.);
-        let face = face.element(outputs(&Shown {
+        let words = outputs(&Shown {
             width: whole - connecting.as_ref().map_or(0., |_| panel),
             put_on,
             head,
@@ -2769,7 +2772,8 @@ impl TaskScreen {
                     }
                 });
             }),
-        }));
+        });
+        let face = face.element(selectable(&self.outputs_words, words));
         match connecting {
             Some(walk) => {
                 let connecting = self.connecting.clone();
@@ -2950,7 +2954,9 @@ impl TaskScreen {
         window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) {
-        if self.pressed(&event.keystroke, window, cx) {
+        if Selection::copied(&self.outputs_words, event, cx)
+            || self.pressed(&event.keystroke, window, cx)
+        {
             cx.stop_propagation();
         }
     }
@@ -3206,6 +3212,10 @@ impl Render for TaskScreen {
             true => Face::Talk,
             false => self.shown_face(&head),
         };
+        // What was selected in Outputs goes with them.
+        if shown != Face::Out && !self.outputs_words.read(cx).is_empty() {
+            self.outputs_words.update(cx, Selection::clear);
+        }
         let face = match shown {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
             Face::Out => {

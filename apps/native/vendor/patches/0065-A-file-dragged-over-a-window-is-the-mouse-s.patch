@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 16:07:28 +0000
-Subject: [PATCH 65/67] A file dragged over a window is the mouse's
+Subject: [PATCH 65/75] A file dragged over a window is the mouse's
 
 A hitbox isn't hovered while the last input was a key, and a file dragged in
 from another app comes with no mouse moves, so one dropped after typing was
