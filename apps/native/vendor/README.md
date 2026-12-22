@@ -284,6 +284,18 @@ with rustfmt; the scale patch also tests a glyph against the clip where it's dra
    shaders a record they lengthened and a border's new style, and Windows' weren't here to teach: every shadow of a batch
    after its first was read from the wrong place, a button's edge as a cyan box, and dashes were Zed's. Its shaders have
    both now, and the renderer doesn't build where a record is longer or shorter than they read it.
+55. **What a box holds is cut to its round corners** (`gpui`, `gpui_renderer_wgpu`, `gpui_platform_apple`). A content
+   mask is a rectangle, so a picture, a header or a last row showed square past the corners of a card that hides its
+   overflow. `Window::with_rounded_mask` is `with_content_mask` with radii, and a `div` whose overflow is hidden both
+   ways uses it with its own corners, inside its border. The scene keeps the round clip and gives it (`Rounding`) to
+   each primitive that comes to one of its corners as it is inserted; the shaders cut that one, a pixel's edge part way
+   through. One that comes to none keeps no radii and is drawn as before, on its fast path. A box in another carries its
+   own corners, and the other's where they share one: where an inner box reaches a corner of the outer's that it doesn't
+   share, only the inner's are cut. What the scene moves (43, 44) goes with a clip painted in its loop, and one that
+   turns is left to the window. The pointer is tested against the rectangle, and a native view isn't cut. Windows'
+   shaders are patch 56's. Two tests of `gpui`'s own that didn't build, or didn't round, since 47 and 48 are put right.
+56. **Direct3D cuts to round corners too** (`gpui_renderer_d3d11`). Patch 55's `Rounding` in each record of its shaders, and
+   what it cuts, as wgpu's have it.
 
 ### What the patches don't do yet
 

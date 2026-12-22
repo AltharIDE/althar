@@ -831,7 +831,9 @@ fn a_shot_s_page_never_goes_where_it_was_not_asked_to_be() {
 
 #[test]
 fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
-    let Some(cef) = cef() else {
+    use althar_web::beside::Beside;
+    let cache = tempfile::tempdir().unwrap();
+    let Some(web) = web_for("agent", cache.path()) else {
         eprintln!("skipped: ALTHAR_CEF_DIR doesn't hold CEF");
         return;
     };
@@ -842,80 +844,108 @@ fn an_agent_drives_a_page_over_devtools_as_the_runtime_s_tools_do() {
         eprintln!("skipped: no overlay at {}", overlay_path.display());
         return;
     };
-    use althar_web::agent::Agent;
-    use althar_web::bridge::{PageCall, call_of};
-    let cache = tempfile::tempdir().unwrap();
-    let web = Web::new(
-        helper(),
-        cache.path().into(),
-        format!("agent-{}", std::process::id()),
-    );
-    web.set_cef(cef);
-    let form = "<html><head><title>Sign up</title></head><body><h1>Sign up</h1>\
+    let url = serve(
+        "<html><head><title>Sign up</title></head><body><h1>Sign up</h1>\
         <label>Name <input id=name></label> <button id=go onclick=\"document.getElementById('said').textContent='Hello, '+document.getElementById('name').value\">Sign up</button>\
-        <p id=said></p></body></html>";
-    let (tell, events) = mpsc::channel();
-    let page = web
-        .open(
-            Opening {
-                url: format!(
-                    "data:text/html,{}",
-                    form.replace('#', "%23").replace(' ', "%20")
-                ),
-                width: 600,
-                height: 400,
-                scale: 1.0,
-                purpose: Purpose::Beside,
-                profile: None,
-                listening: vec![],
-                allowed: vec![],
-            },
-            move |event| {
-                let _ = tell.send(event);
-            },
-        )
-        .unwrap();
-    wait_for(&events, "frame", |event| {
-        matches!(event, PageEvent::Frame { .. })
-    });
-    let devtools = web.devtools(page).unwrap();
-    let agent = Agent::new(&devtools, &overlay, false);
-    // Each call read as the runtime's tools send it, every field checked (bridge.rs), then carried out.
-    let run = |call: serde_json::Value| {
-        let call: PageCall = call_of(&call).unwrap_or_else(|why| panic!("{why}"));
-        agent.run(&call)
-    };
-    let snapshot = run(json!({ "op": "snapshot" })).unwrap().text;
-    eprintln!("{snapshot}");
-    assert!(snapshot.contains("Sign up"), "{snapshot}");
-    assert!(snapshot.contains("textbox"), "{snapshot}");
-    let typed = run(json!({ "op": "type", "target": { "selector": "#name" }, "text": "Grace", "replace": true, "submit": false })).unwrap();
-    assert!(typed.text.starts_with("Typed 5"), "{}", typed.text);
-    run(json!({ "op": "click", "target": { "selector": "#go" }, "button": "left", "double": false })).unwrap();
-    let waited = run(json!({ "op": "wait", "text": "Hello, Grace", "seconds": 10 })).unwrap();
-    assert_eq!(waited.text, "It came about.");
-    let read =
-        run(json!({ "op": "evaluate", "script": "document.getElementById('said').textContent" }))
-            .unwrap();
-    assert_eq!(read.text, "Hello, Grace");
-    run(json!({ "op": "press", "key": "ControlOrMeta+A", "target": { "selector": "#name" } }))
-        .unwrap();
-    let shot =
-        run(json!({ "op": "screenshot", "target": { "selector": "#go" }, "fullPage": false }))
-            .unwrap();
-    let picture = shot.picture.unwrap();
-    assert!(
-        picture.width > 20 && picture.width < 200 && picture.height < 80,
-        "the button alone: {picture:?}"
+        <button id=off disabled>Off</button> <button id=ask onclick=\"document.getElementById('said').textContent=confirm('Sure?')?'Sure':'Unsure'\">Ask</button>\
+        <p id=said></p></body></html>",
     );
-    let whole = run(json!({ "op": "screenshot", "fullPage": true }))
-        .unwrap()
-        .picture
-        .unwrap();
-    assert_eq!(whole.width, 600);
+    let beside = Beside::new(web.clone(), overlay);
+    let owner = json!("task_0123456789abcdef0123456789abcdef");
+    // Each call as the runtime's tools send it, every field checked (bridge.rs), then carried out.
+    let run = |call: serde_json::Value| beside.call(&owner, &call);
+    let text = |call: serde_json::Value| run(call).unwrap()["text"].as_str().unwrap().to_owned();
+    text(json!({ "op": "open", "url": url }));
+    let snapshot = text(json!({ "op": "snapshot" }));
     assert!(
-        run(json!({ "op": "open", "url": "https://example.com/" })).is_err(),
-        "the window's to do"
+        snapshot.starts_with(&format!("Page: {url} (“Sign up”)\n")) && snapshot.contains("textbox"),
+        "{snapshot}"
+    );
+    let typed = text(
+        json!({ "op": "type", "target": { "selector": "#name" }, "text": "Grace", "replace": true, "submit": false }),
+    );
+    assert!(
+        typed.starts_with("Typed 5 characters in textbox “Name”.\n"),
+        "{typed}"
+    );
+    let click = |selector: &str| json!({ "op": "click", "target": { "selector": selector }, "button": "left", "double": false });
+    let clicked = text(click("#go"));
+    assert!(
+        clicked.starts_with("Clicked button “Sign up”.\n") && clicked.contains("Log mark: "),
+        "{clicked}"
+    );
+    assert_eq!(
+        run(click("#off")).unwrap_err(),
+        "button “Off” is disabled, so clicking it does nothing."
+    );
+    let wait = json!({ "op": "wait", "text": "Hello, Grace", "seconds": 10 });
+    assert_eq!(text(wait), "It is there now.");
+    assert_eq!(
+        run(json!({ "op": "wait", "text": "Goodbye", "seconds": 1 })).unwrap_err(),
+        "After 1 second, the words “Goodbye” haven’t shown."
+    );
+    let evaluates = |script: &str| run(json!({ "op": "evaluate", "script": script }));
+    let read = evaluates("document.getElementById('said').textContent").unwrap();
+    assert_eq!(read["text"], "Hello, Grace");
+    let statements = evaluates("const said = 1; void said").unwrap();
+    assert_eq!(
+        statements["text"],
+        "undefined\n(A script of statements gives back what it `return`s.)"
+    );
+    assert_eq!(
+        evaluates("(() => { throw new Error('no such thing') })()").unwrap_err(),
+        "The script threw: no such thing"
+    );
+    text(json!({ "op": "press", "key": "ControlOrMeta+A", "target": { "selector": "#name" } }));
+    // A press that opens a dialog says what it asks, and its answer what that set going.
+    let asked = text(click("#ask"));
+    assert!(
+        asked.starts_with("As you acted, the page opened a confirm dialog saying “Sure?”"),
+        "{asked}"
+    );
+    let answered = text(json!({ "op": "dialog", "accept": true }));
+    assert!(
+        answered.starts_with("Answered OK to the confirm dialog “Sure?”."),
+        "{answered}"
+    );
+    let said = evaluates("document.getElementById('said').textContent").unwrap();
+    assert_eq!(said["text"], "Sure");
+    let button = json!({ "op": "screenshot", "target": { "selector": "#go" }, "fullPage": false });
+    let shot = run(button).unwrap();
+    let (width, height) = (
+        shot["picture"]["width"].as_u64().unwrap(),
+        shot["picture"]["height"].as_u64().unwrap(),
+    );
+    assert!(
+        width > 20 && width < 200 && height < 80,
+        "the button alone: {width} by {height}"
+    );
+    assert_eq!(
+        shot["text"],
+        format!(
+            "A screenshot of {url} (“Sign up”), as drawn off screen, the element `#go`, at viewport fit (the panel’s own size): {width}×{height} pixels, at 1×."
+        )
+    );
+    let whole = run(json!({ "op": "screenshot", "fullPage": true })).unwrap();
+    assert_eq!(whole["picture"]["width"], 1280);
+    // A ref from before it loaded again is refused, as it may name something else now.
+    text(json!({ "op": "snapshot" }));
+    let moved = text(json!({ "op": "move", "move": "reload" }));
+    assert!(
+        moved.starts_with(&format!("Reloaded {url} (“Sign up”).")),
+        "{moved}"
+    );
+    let stale =
+        json!({ "op": "click", "target": { "ref": "e2" }, "button": "left", "double": false });
+    let stale = run(stale).unwrap_err();
+    assert!(stale.contains("before it loaded again"), "{stale}");
+    // The guards hold for where it is asked to go, and a sign-in is the person's browser's.
+    let opens = |url: &str| run(json!({ "op": "open", "url": url })).unwrap_err();
+    assert!(opens("file:///etc/hosts").starts_with("Files on this computer don’t open here"));
+    let sign_in = opens("https://github.com/login");
+    assert!(
+        sign_in.starts_with("That is GitHub’s sign-in."),
+        "{sign_in}"
     );
     web.stop();
 }
@@ -1042,8 +1072,14 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         "{nothing}"
     );
     let opened = call(json!({ "op": "open", "url": url })).unwrap();
-    assert_eq!(opened["text"], format!("Opened {url}, “Notes”."));
-    assert_eq!(told.lock().unwrap().len(), 1, "the window is told");
+    let opened = opened["text"].as_str().unwrap();
+    assert!(
+        opened.starts_with(&format!(
+            "Opened {url} (“Notes”), open but not on screen now"
+        )),
+        "{opened}"
+    );
+    assert!(!told.lock().unwrap().is_empty(), "the window is told");
     let snapshot = call(json!({ "op": "snapshot" })).unwrap();
     assert!(
         snapshot["text"]
@@ -1064,7 +1100,13 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         "{logs}"
     );
     let phone = call(json!({ "op": "viewport", "viewport": "phone" })).unwrap();
-    assert!(phone["text"].as_str().unwrap().starts_with("The page is"));
+    assert!(
+        phone["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("The page is laid out as phone (390×"),
+        "{phone}"
+    );
     let shot = call(json!({ "op": "screenshot", "fullPage": false })).unwrap();
     assert!(
         shot["picture"]["width"].as_u64().unwrap() < 600,
@@ -1086,14 +1128,21 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         .unwrap();
     assert!(width < 600, "at the phone's width: {width}");
     let fit = call(json!({ "op": "viewport", "viewport": "fit" })).unwrap();
-    assert_eq!(fit["text"], "The page fits the view again.");
+    assert_eq!(
+        fit["text"],
+        "The page is laid out as fit (the panel’s own size)."
+    );
     let desktop = call(json!({ "op": "evaluate", "script": "screen.width + ' ' + navigator.userAgent.includes('Mobile')" })).unwrap();
     assert_eq!(
         desktop["text"], "1280 false",
         "the view's size and a desktop browser again"
     );
     let state = call(json!({ "op": "state" })).unwrap();
-    assert_eq!(state["text"], format!("Open at {url}, “Notes”."));
+    let state = state["text"].as_str().unwrap();
+    assert!(
+        state.starts_with(&format!("Page beside this task: {url} (“Notes”)\n")),
+        "{state}"
+    );
     // A dialog holds the page: the agent hears it in what is open, is told to answer it first, and answers it.
     call(json!({ "op": "evaluate", "script": "setTimeout(() => { document.title = confirm('Save the note?') ? 'Saved' : 'Not saved' }, 10); 'asked'" })).unwrap();
     let deadline = Instant::now() + WAIT;
@@ -1101,7 +1150,7 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
     while !state["text"]
         .as_str()
         .unwrap()
-        .contains("showing a confirm")
+        .contains("The page shows a confirm")
         && Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(50));
@@ -1111,13 +1160,17 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
         state["text"]
             .as_str()
             .unwrap()
-            .contains("showing a confirm: “Save the note?”"),
+            .contains("The page shows a confirm dialog saying “Save the note?”"),
         "{state}"
     );
     let held = call(json!({ "op": "snapshot" })).unwrap_err();
     assert!(held.contains("page_dialog answers it"), "{held}");
     let answered = call(json!({ "op": "dialog", "accept": true })).unwrap();
-    assert_eq!(answered["text"], "Accepted the dialog.");
+    let answered = answered["text"].as_str().unwrap();
+    assert!(
+        answered.starts_with("Answered OK to the confirm dialog “Save the note?”."),
+        "{answered}"
+    );
     let deadline = Instant::now() + WAIT;
     while call(json!({ "op": "evaluate", "script": "document.title" }))
         .map(|done| done["text"] != "Saved")
@@ -1132,7 +1185,7 @@ fn the_runtime_s_page_calls_are_carried_out_on_its_owner_s_page() {
     );
     assert_eq!(
         call(json!({ "op": "dialog", "accept": true })).unwrap_err(),
-        "No dialog is showing."
+        "No dialog is open on the page now."
     );
     // Its conversation shown and then hidden: hidden, it draws nothing, yet an agent's screenshot of it still comes.
     beside.shown("task_0123456789abcdef0123456789abcdef", true);
@@ -2900,12 +2953,11 @@ fn pages_not_on_show_past_the_few_kept_sleep_and_wake_where_they_were() {
     let state = beside
         .call(&json!(owners[0]), &json!({ "op": "state" }))
         .unwrap();
-    assert_eq!(
-        state["text"],
-        format!(
-            "At {url}{}, “Kept”, asleep; it wakes where it was when a tool needs it.",
-            owners[0]
-        )
+    let state = state["text"].as_str().unwrap();
+    assert!(
+        state.contains(&format!("{url}{} (“Kept”)", owners[0]))
+            && state.contains("Shown: asleep; it wakes where it was when a tool needs it"),
+        "{state}"
     );
     // A tool wakes it where it was.
     let woke = beside

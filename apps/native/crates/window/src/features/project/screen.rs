@@ -31,6 +31,7 @@ use crate::features::board::folds::BoardPlace;
 use crate::features::board::lanes::{lanes_of, yours_of};
 use crate::features::board::needs::{first_need_of, needs_of};
 use crate::features::board::screen::{BoardScreen, ClearsAside, OpensArtifact, Talk, TeamWays};
+use crate::features::browser::pages::{Pages, Where};
 use crate::features::canvases::artifacts::{ArtifactsModel, is_new};
 use crate::features::canvases::artifacts_view::ArtifactsScreen;
 use crate::features::canvases::opening::ask_to_open;
@@ -503,7 +504,10 @@ impl ProjectScreen {
             let back = [Room::Both, Room::Board]
                 .into_iter()
                 .find(|room| kept.as_deref() == Some(room.as_str()));
-            if let Some(back) = back.filter(|_| self.room == Room::Talk) {
+            // Gone to a tab of its own, it isn't closed: the conversation stays as it is.
+            let tabbed =
+                Pages::of(&self.saved).place_of(self.model.project_id()) == Some(Where::Tab);
+            if let Some(back) = back.filter(|_| self.room == Room::Talk && !tabbed) {
                 self.asked(ProjectIntent::Room(back), cx);
             }
         }
