@@ -1,169 +1,119 @@
-//! A project's automations, as its room shows them, and one, as its own page does (`useAutomations.ts`): read from the
-//! window's reads, read again as the feed says they changed. What the person does shows at once (turned on or paused,
-//! changed, its reviews posting themselves, all of them paused), and gives way to what the runtime kept once it is read
-//! again; what it couldn't keep is said, and what it kept is read. A new one is a draft in the window, blank or from a
-//! starter, until it is made: saved, off, or turned on.
+//! A project's automations, as its Automations tab shows them, and one, as its own page does (the renderer's
+//! `useAutomations.ts`): read from the window's cache, read again as the feed says they changed. What the person does
+//! shows at once (turned on or paused, changed, its reviews posting themselves, all of them paused), and gives way to
+//! what the runtime kept once it is read again; what it couldn't keep is said, and what it kept is read. A new one is a
+//! draft in the window, blank or from a starter, until it is made: saved, off, or turned on.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use althar_client::reads::{Reads, Watch, keys};
+use althar_client::reads::{Again, Watch, keys};
 use althar_client::{Failed, Workspace, command_id};
 use althar_contract::{
-    AppSettings, AutomationDefinition, AutomationLate, AutomationSnapshot, AutomationState,
-    AutomationStep, AutomationWork, AutomationWorkReview, AutomationsSnapshot, Call,
-    ChangeAutomationPayload, DeleteAutomationPayload, HeardAutomationDefinition,
+    AgentStatus, AppSettings, AutomationDefinition, AutomationLate, AutomationSnapshot,
+    AutomationState, AutomationStep, AutomationWork, AutomationsSnapshot, Call,
+    ChangeAutomationPayload, DeleteAutomationPayload, HeardAutomationSummary,
     HeardAutomationSummaryPausedBy, HeardAutomationSummaryWork, HeardAutomationView, Lane,
     MakeAutomationPayload, PauseAutomationPayload, RunAutomationNowPayload,
     SetAutomationPostsReviewsPayload, SetAutomationsPausedPayload, TurnOnAutomationPayload, calls,
 };
-use futures_lite::future::BoxedLocal;
 use jiff::tz::TimeZone;
 
-use super::words::{Starter, first_schedule, first_work, is_review, known_definition, needs_you};
+use super::schedule::{first_schedule, heard};
+use super::words::{ReviewOptions, Starter, first_work, needs_you, review_options, review_work};
 use crate::data::gone_at_once::GoneAtOnce;
 use crate::model::{Scope, State};
 
-/// How long a new automation's run may work, in minutes (the contract's `AUTOMATION_DEFAULTS`, with everything allowed
-/// and a run missed while the computer slept caught up on once).
-const DEFAULT_MINUTES: i64 = 45;
-
-/// A review's two choices: only the pull requests that ask for the person's review, and each again on new pushes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ReviewOptions {
-    pub requested: bool,
-    pub pushes: bool,
-}
-
-/// What a run does, as a review's choices read it: neither, for work that isn't a review.
-pub fn review_options(work: &AutomationWork) -> ReviewOptions {
-    match work {
-        AutomationWork::Review(review) => ReviewOptions {
-            requested: review.review_requested.is_some(),
-            pushes: review.new_pushes.is_some(),
-        },
-        AutomationWork::Task(_) => ReviewOptions::default(),
-    }
-}
-
-/// A review's work, with its choices.
-pub fn review_work(options: ReviewOptions) -> AutomationWork {
-    AutomationWork::Review(AutomationWorkReview {
-        review_requested: options.requested.then(Default::default),
-        new_pushes: options.pushes.then(Default::default),
-        ..Default::default()
-    })
-}
-
-/// Reads again what an automation's change moves: the project's list, and each automation's page named.
-fn read_again(reads: &Reads, project_id: &str, automation_id: Option<&str>) {
-    reads.read_over(&keys::automations(project_id).key, Lane::Immediate);
-    if let Some(id) = automation_id {
-        reads.read_over(&keys::automation(id).key, Lane::Immediate);
-    }
-}
-
-/* ---- the room ---- */
-
-/// A project's automations, as its room lists them.
+/// A project's automations.
 pub struct AutomationsModel {
     workspace: Rc<Workspace>,
     project_id: String,
-    /// None where the workspace keeps them from this window: its room says so instead.
-    read: Option<Watch<AutomationsSnapshot>>,
+    listed: Watch<AutomationsSnapshot>,
     /// Those deleted here, gone from the press until a read without them lands.
     gone: Rc<GoneAtOnce>,
-    error: State<Option<String>>,
+    failed: State<Option<String>>,
+    scope: Scope,
 }
 
 impl AutomationsModel {
     pub fn new(workspace: Rc<Workspace>, project_id: &str, scope: &Scope) -> Rc<AutomationsModel> {
         let told = scope.clone();
-        let may = workspace
-            .calls()
-            .can_call(<calls::GetAutomations as Call>::RULES.tag);
-        let read = may.then(|| {
-            workspace
-                .reads()
-                .watch(&keys::automations(project_id), true, move || told.changed())
-        });
+        let read = keys::automations(project_id);
         Rc::new(AutomationsModel {
-            read,
+            listed: workspace.reads().watch(&read, true, move || told.changed()),
+            gone: Rc::new(GoneAtOnce::new()),
+            failed: State::new(None, scope),
+            scope: scope.clone(),
             project_id: project_id.to_owned(),
-            gone: Rc::default(),
-            error: State::new(None, scope),
             workspace,
         })
     }
 
     pub fn set_shown(&self, shown: bool) {
-        if let Some(read) = &self.read {
-            read.set_shown(shown);
-        }
+        self.listed.set_shown(shown);
     }
 
-    /// None until it is read.
-    pub fn snapshot(&self) -> Option<AutomationsSnapshot> {
-        let read = self.read.as_ref()?.data()?;
-        let shown = self
-            .gone
-            .shown(Some(&read.automations), |one| one.id.clone())?;
-        Some(AutomationsSnapshot {
-            automations: shown,
-            ..(*read).clone()
-        })
+    /// None until they are read.
+    pub fn automations(&self) -> Option<Vec<HeardAutomationSummary>> {
+        let read = self.listed.data()?;
+        self.gone
+            .shown(Some(&read.automations), |one| one.id.clone())
+    }
+
+    /// Every automation is paused.
+    pub fn all_paused(&self) -> bool {
+        self.listed.data().is_some_and(|read| read.all_paused)
     }
 
     pub fn error(&self) -> Option<String> {
-        self.error
+        self.failed
             .cloned()
-            .or_else(|| Some(self.read.as_ref()?.failed()?.words()))
+            .or_else(|| self.listed.failed().map(|failure| failure.words()))
     }
 
-    /// One of them paused itself, or waits on the person: the dot on the room's tab.
+    /// One of them paused itself: the violet dot on the tab.
     pub fn needs_you(&self) -> bool {
-        self.snapshot()
-            .is_some_and(|snapshot| needs_you(&snapshot.automations))
+        self.automations().is_some_and(|all| needs_you(&all))
     }
 
     /// Pauses every automation, or lets them run again.
     pub fn set_all_paused(&self, paused: bool) {
-        self.error.set(None);
+        self.failed.set(None);
+        let (read, settings) = (keys::automations(&self.project_id), keys::settings());
         let reads = self.workspace.reads();
-        let list = keys::automations(&self.project_id).key;
-        let settings = keys::settings().key;
-        reads.set::<AutomationsSnapshot>(&list, |was| {
-            Some(AutomationsSnapshot {
+        reads.set(&read.key, move |was: Option<&AutomationsSnapshot>| {
+            was.map(|was| AutomationsSnapshot {
                 all_paused: paused,
-                ..was?.clone()
+                ..was.clone()
             })
         });
-        reads.set::<AppSettings>(&settings, |was| {
-            Some(AppSettings {
+        reads.set(&settings.key, move |was: Option<&AppSettings>| {
+            was.map(|was| AppSettings {
                 automations_paused: paused,
-                ..was?.clone()
+                ..was.clone()
             })
         });
-        let (reads, error) = (reads.clone(), self.error.clone());
-        let sent = self.workspace.calls().call::<calls::SetAutomationsPaused>(
-            SetAutomationsPausedPayload {
-                command_id: command_id(),
-                paused,
-                ..Default::default()
-            },
-        );
-        self.error.scope().detach(async move {
-            match sent.await {
-                // Each page says whether all are paused too.
-                Ok(()) => {
+        let (workspace, failed) = (self.workspace.clone(), self.failed.clone());
+        self.scope.detach(async move {
+            let kept = workspace
+                .calls()
+                .call::<calls::SetAutomationsPaused>(SetAutomationsPausedPayload {
+                    command_id: command_id(),
+                    paused,
+                    extra: Default::default(),
+                })
+                .await;
+            let reads = workspace.reads();
+            match kept {
+                Ok(_) => {
                     for key in reads.keys("automation", None) {
-                        reads.read_over(&key, Lane::Immediate);
+                        reads.invalidate(&key, Again::Shown, Lane::Immediate);
                     }
                 }
                 Err(failure) => {
-                    error.set(Some(failure.words()));
-                    reads.read_over(&list, Lane::Immediate);
-                    reads.read_over(&settings, Lane::Immediate);
+                    failed.set(Some(failure.words()));
+                    reads.invalidate(&read.key, Again::Shown, Lane::Immediate);
+                    reads.invalidate(&settings.key, Again::Shown, Lane::Immediate);
                 }
             }
         });
@@ -172,66 +122,56 @@ impl AutomationsModel {
     /// Deletes one: gone from the tab at once, and back on it, saying why, where the runtime kept it.
     pub fn remove(&self, automation_id: &str) {
         self.gone.hide(&[automation_id.to_owned()]);
-        self.error.set(None);
-        let sent =
-            self.workspace
+        self.failed.set(None);
+        let (workspace, failed, gone) = (
+            self.workspace.clone(),
+            self.failed.clone(),
+            self.gone.clone(),
+        );
+        let (id, key) = (
+            automation_id.to_owned(),
+            keys::automations(&self.project_id).key,
+        );
+        self.scope.detach(async move {
+            let deleted = workspace
                 .calls()
                 .call::<calls::DeleteAutomation>(DeleteAutomationPayload {
-                    automation_id: automation_id.to_owned(),
+                    automation_id: id.clone(),
                     command_id: command_id(),
-                    ..Default::default()
-                });
-        let (reads, project_id) = (self.workspace.reads().clone(), self.project_id.clone());
-        let (gone, error, id) = (
-            self.gone.clone(),
-            self.error.clone(),
-            automation_id.to_owned(),
-        );
-        self.error.scope().detach(async move {
-            match sent.await {
-                Ok(()) => read_again(&reads, &project_id, None),
+                    extra: Default::default(),
+                })
+                .await;
+            match deleted {
+                Ok(_) => workspace
+                    .reads()
+                    .invalidate(&key, Again::Shown, Lane::Immediate),
                 Err(failure) => {
                     gone.back(&id);
-                    error.set(Some(failure.words()));
+                    failed.set(Some(failure.words()));
                 }
             }
         });
     }
 }
 
-/* ---- one automation ---- */
-
 #[derive(Default)]
-struct One {
-    error: Option<String>,
+struct Inner {
+    failed: Option<String>,
     pending: bool,
-    /// A review's choices as the person last made them, held over reads that started before they were kept.
-    scope: Option<ReviewOptions>,
+    /// A review's choices, held over reads that started before the write.
+    options: Option<ReviewOptions>,
 }
 
-/// One automation, as its page shows and changes it.
+/// One automation, as its own page has it.
 pub struct AutomationModel {
     workspace: Rc<Workspace>,
     automation_id: String,
-    read: Option<Watch<AutomationSnapshot>>,
-    inner: State<One>,
+    read: Watch<AutomationSnapshot>,
+    inner: State<Inner>,
     /// Changes in the order they were made: only the latest failing reads again.
     made: Rc<Cell<u64>>,
-    scope_writes: Rc<Cell<u64>>,
-}
-
-/// Turned on, as its page and its card in a thread show it at once, until it is read again.
-fn turned_on(view: &mut HeardAutomationView) {
-    view.state = AutomationState::On;
-    view.paused_by = None;
-    view.pause_reason = None;
-}
-
-fn paused(view: &mut HeardAutomationView) {
-    view.state = AutomationState::Paused;
-    view.next_at = None;
-    view.paused_by = Some(HeardAutomationSummaryPausedBy::Person);
-    view.pause_reason = None;
+    writes: Rc<Cell<u64>>,
+    scope: Scope,
 }
 
 impl AutomationModel {
@@ -241,22 +181,14 @@ impl AutomationModel {
         scope: &Scope,
     ) -> Rc<AutomationModel> {
         let told = scope.clone();
-        let may = workspace
-            .calls()
-            .can_call(<calls::GetAutomation as Call>::RULES.tag);
-        let read = may.then(|| {
-            workspace
-                .reads()
-                .watch(&keys::automation(automation_id), true, move || {
-                    told.changed()
-                })
-        });
+        let read = keys::automation(automation_id);
         Rc::new(AutomationModel {
-            read,
-            automation_id: automation_id.to_owned(),
-            inner: State::new(One::default(), scope),
+            read: workspace.reads().watch(&read, true, move || told.changed()),
+            inner: State::new(Inner::default(), scope),
             made: Rc::default(),
-            scope_writes: Rc::default(),
+            writes: Rc::default(),
+            scope: scope.clone(),
+            automation_id: automation_id.to_owned(),
             workspace,
         })
     }
@@ -266,33 +198,28 @@ impl AutomationModel {
     }
 
     pub fn set_shown(&self, shown: bool) {
-        if let Some(read) = &self.read {
-            read.set_shown(shown);
-        }
+        self.read.set_shown(shown);
     }
 
     /// None until it is read.
     pub fn view(&self) -> Option<HeardAutomationView> {
-        let mut view = self.read.as_ref()?.data()?.automation.clone();
-        if let Some(scope) = self.inner.get().scope
-            && is_review(&view.definition.work)
-        {
-            view.definition.work = review_work(scope);
+        let mut view = self.read.data()?.automation.clone();
+        let options = self.inner.read(|inner| inner.options);
+        if let (AutomationWork::Review(_), Some(options)) = (&view.definition.work, options) {
+            view.definition.work = review_work(options);
         }
         Some(view)
     }
 
     pub fn error(&self) -> Option<String> {
         self.inner
-            .get()
-            .error
-            .clone()
-            .or_else(|| Some(self.read.as_ref()?.failed()?.words()))
+            .read(|inner| inner.failed.clone())
+            .or_else(|| self.read.failed().map(|failure| failure.words()))
     }
 
     /// Something asked of it is on its way.
     pub fn pending(&self) -> bool {
-        self.inner.get().pending
+        self.inner.read(|inner| inner.pending)
     }
 
     /// Shows a change at once, as the window keeps the automation.
@@ -300,308 +227,319 @@ impl AutomationModel {
         let key = keys::automation(&self.automation_id).key;
         self.workspace
             .reads()
-            .set::<AutomationSnapshot>(&key, |was| {
-                let mut now = was?.clone();
-                change(&mut now.automation);
-                Some(now)
+            .set(&key, move |was: Option<&AutomationSnapshot>| {
+                was.map(|was| {
+                    let mut was = was.clone();
+                    change(&mut was.automation);
+                    was
+                })
             });
     }
 
-    /// Sends it, then does `then` where it was kept. What it changes is read again as the feed says it changed; one that
-    /// couldn't be done, and is still the latest, says why, and reads again what the runtime kept: the page and the tab.
-    fn send(&self, sent: BoxedLocal<Result<(), Failed>>, then: Option<BoxedLocal<()>>) {
+    /// Sends it. What it changes is read again as the feed says it changed; one that couldn't be done, and is still the
+    /// latest, says why, and reads again what the runtime kept: the page and the tab.
+    fn send<C: Call + 'static>(&self, payload: C::Payload, then: impl FnOnce(bool) + 'static)
+    where
+        C::Success: 'static,
+        C::Payload: 'static,
+    {
         let at = self.made.get() + 1;
         self.made.set(at);
         self.inner.update(|inner| {
-            inner.error = None;
+            inner.failed = None;
             inner.pending = true;
         });
-        let (inner, made) = (self.inner.clone(), self.made.clone());
-        let (reads, id) = (self.workspace.reads().clone(), self.automation_id.clone());
-        self.inner.scope().detach(async move {
-            let answer = sent.await;
-            let latest = made.get() == at;
+        let (workspace, inner, made) = (
+            self.workspace.clone(),
+            self.inner.clone(),
+            self.made.clone(),
+        );
+        let key = keys::automation(&self.automation_id).key;
+        self.scope.detach(async move {
+            let kept: Result<_, Failed> = workspace.calls().call::<C>(payload).await;
+            let (latest, went) = (made.get() == at, kept.is_ok());
             if latest {
                 inner.update(|inner| {
                     inner.pending = false;
-                    inner.error = answer.as_ref().err().map(Failed::words);
+                    inner.failed = kept.err().map(|failure| failure.words());
                 });
-            }
-            if latest && answer.is_err() {
-                let key = keys::automation(&id).key;
-                match reads.get::<AutomationSnapshot>(&key) {
-                    Some(read) => read_again(&reads, &read.automation.project_id, Some(&id)),
-                    None => reads.read_over(&key, Lane::Immediate),
+                if !went {
+                    let reads = workspace.reads();
+                    let project = reads
+                        .get::<AutomationSnapshot>(&key)
+                        .map(|read| read.automation.project_id.clone());
+                    reads.invalidate(&key, Again::Shown, Lane::Immediate);
+                    if let Some(project) = project {
+                        reads.invalidate(
+                            &keys::automations(&project).key,
+                            Again::Shown,
+                            Lane::Immediate,
+                        );
+                    }
                 }
             }
-            if let Some(then) = then {
-                then.await;
-            }
+            then(went);
         });
     }
 
-    /// The whole of what it is, changed: its name, prompt, schedule, lead, work or limits. On a schedule this window
-    /// doesn't know nothing of it is, as it would send another in its place.
-    pub fn change(&self, definition: HeardAutomationDefinition) {
-        let Some(known) = known_definition(&definition) else {
-            return;
-        };
+    /// The whole of what it is, changed: its name, prompt, schedule, lead, work or limits.
+    pub fn change(&self, definition: AutomationDefinition) {
         let options = review_options(&definition.work);
-        let was = self
+        let previous = self
             .view()
             .map(|view| review_options(&view.definition.work))
             .unwrap_or_default();
-        let chosen = self.inner.get().scope.is_some() || options != was;
-        let write = self.scope_writes.get() + 1;
-        self.scope_writes.set(write);
+        let held = self.inner.read(|inner| inner.options.is_some());
+        let chosen = held || options != previous;
+        let write = self.writes.get() + 1;
+        self.writes.set(write);
         if chosen {
-            self.inner.update(|inner| inner.scope = Some(options));
+            self.inner.update(|inner| inner.options = Some(options));
         }
-        self.show(|view| {
-            view.name.clone_from(&definition.name);
-            view.prompt.clone_from(&definition.prompt);
-            view.schedule = definition.schedule.clone();
-            view.work = match is_review(&definition.work) {
-                true => HeardAutomationSummaryWork::Review,
-                false => HeardAutomationSummaryWork::Task,
-            };
-            view.definition = definition;
-        });
-        let sent =
-            self.workspace
-                .calls()
-                .call::<calls::ChangeAutomation>(ChangeAutomationPayload {
-                    automation_id: self.automation_id.clone(),
-                    command_id: command_id(),
-                    definition: known,
-                    extra: Default::default(),
-                });
-        let then: Option<BoxedLocal<()>> = chosen.then(|| {
-            let (reads, inner) = (self.workspace.reads().clone(), self.inner.clone());
-            let (writes, read) = (
-                self.scope_writes.clone(),
-                keys::automation(&self.automation_id),
-            );
-            Box::pin(async move {
-                if writes.get() != write {
+        if let Some(shown) = heard(&definition) {
+            self.show(move |was| {
+                was.name.clone_from(&shown.name);
+                was.prompt.clone_from(&shown.prompt);
+                was.schedule = shown.schedule.clone();
+                was.work = match shown.work {
+                    AutomationWork::Task(_) => HeardAutomationSummaryWork::Task,
+                    AutomationWork::Review(_) => HeardAutomationSummaryWork::Review,
+                };
+                was.definition = shown;
+            });
+        }
+        let (workspace, inner, writes) = (
+            self.workspace.clone(),
+            self.inner.clone(),
+            self.writes.clone(),
+        );
+        let (read, scope) = (keys::automation(&self.automation_id), self.scope.clone());
+        self.send::<calls::ChangeAutomation>(
+            ChangeAutomationPayload {
+                automation_id: self.automation_id.clone(),
+                command_id: command_id(),
+                definition,
+                extra: Default::default(),
+            },
+            move |_| {
+                if !chosen || writes.get() != write {
                     return;
                 }
-                // Held until a read begun after it was kept has landed.
-                reads.read_over(&read.key, Lane::Immediate);
-                let _ = reads.fetch(&read, Lane::Immediate).await;
-                if writes.get() == write {
-                    inner.update(|inner| inner.scope = None);
-                }
-            }) as BoxedLocal<()>
-        });
-        self.send(sent, then);
+                scope.detach(async move {
+                    let _ = workspace.reads().fetch(&read, Lane::Immediate).await;
+                    if writes.get() == write {
+                        inner.update(|inner| inner.options = None);
+                    }
+                });
+            },
+        );
     }
 
-    /// The revision its page shows: one the coordinator changed since is refused, and read again.
     fn revision(&self) -> Option<i64> {
-        self.view()?.revision
+        self.read.data()?.automation.revision
     }
 
+    /// As its page shows it: one the coordinator changed since is refused, and read again.
     pub fn turn_on(&self) {
         let revision = self.revision();
-        self.show(turned_on);
-        let sent =
-            self.workspace
-                .calls()
-                .call::<calls::TurnOnAutomation>(TurnOnAutomationPayload {
-                    automation_id: self.automation_id.clone(),
-                    command_id: command_id(),
-                    revision,
-                    ..Default::default()
-                });
-        self.send(sent, None);
+        self.show(|was| {
+            was.state = AutomationState::On;
+            was.paused_by = None;
+            was.pause_reason = None;
+        });
+        self.send::<calls::TurnOnAutomation>(
+            TurnOnAutomationPayload {
+                automation_id: self.automation_id.clone(),
+                command_id: command_id(),
+                item_id: None,
+                revision,
+                extra: Default::default(),
+            },
+            |_| {},
+        );
     }
 
     pub fn pause(&self) {
-        self.show(paused);
-        let sent = self
-            .workspace
-            .calls()
-            .call::<calls::PauseAutomation>(PauseAutomationPayload {
+        self.show(|was| {
+            was.state = AutomationState::Paused;
+            was.next_at = None;
+            was.paused_by = Some(HeardAutomationSummaryPausedBy::Person);
+            was.pause_reason = None;
+        });
+        self.send::<calls::PauseAutomation>(
+            PauseAutomationPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
-                ..Default::default()
-            });
-        self.send(sent, None);
+                extra: Default::default(),
+            },
+            |_| {},
+        );
     }
 
-    /// Runs it once, now: busy from the press, the run shows once the runtime has started it.
+    /// Busy from the press; the run shows once the runtime has started it.
     pub fn run_now(&self) {
-        let sent =
-            self.workspace
-                .calls()
-                .call::<calls::RunAutomationNow>(RunAutomationNowPayload {
-                    automation_id: self.automation_id.clone(),
-                    command_id: command_id(),
-                    revision: self.revision(),
-                    ..Default::default()
-                });
-        self.send(sent, None);
+        self.send::<calls::RunAutomationNow>(
+            RunAutomationNowPayload {
+                automation_id: self.automation_id.clone(),
+                command_id: command_id(),
+                item_id: None,
+                revision: self.revision(),
+                extra: Default::default(),
+            },
+            |_| {},
+        );
     }
 
     pub fn set_posts_reviews(&self, on: bool) {
-        self.show(|view| view.posts_reviews = on);
-        let sent = self
-            .workspace
-            .calls()
-            .call::<calls::SetAutomationPostsReviews>(SetAutomationPostsReviewsPayload {
+        self.show(move |was| was.posts_reviews = on);
+        self.send::<calls::SetAutomationPostsReviews>(
+            SetAutomationPostsReviewsPayload {
                 automation_id: self.automation_id.clone(),
                 command_id: command_id(),
                 on,
-                ..Default::default()
-            });
-        self.send(sent, None);
+                extra: Default::default(),
+            },
+            |_| {},
+        );
     }
 }
 
-/* ---- a new one ---- */
-
-/// What a new automation starts as: blank, the person's usual lead, every weekday at 9:00, its task ending on this
-/// computer, with every limit's default.
-pub fn blank_definition(lead: AutomationStep, zone: Option<&str>) -> HeardAutomationDefinition {
-    let system = TimeZone::system();
-    HeardAutomationDefinition {
-        name: String::new(),
-        prompt: String::new(),
-        schedule: first_schedule(),
-        zone: zone
-            .or_else(|| system.iana_name())
-            .unwrap_or("UTC")
-            .to_owned(),
-        lead,
-        work: first_work(),
+/// What a new automation starts as: blank, or from a starter, its name, prompt, schedule and what it ends in; the person's
+/// usual lead, every weekday at 9:00, its task ending on this computer, with every limit's default.
+pub fn new_definition(
+    lead: AutomationStep,
+    starter: Option<&Starter>,
+    zone: Option<String>,
+) -> AutomationDefinition {
+    let when = starter.map_or_else(first_schedule, |starter| starter.when.clone());
+    AutomationDefinition {
         allow_everything: true,
-        minutes: DEFAULT_MINUTES,
         late: AutomationLate::Once,
+        lead,
+        minutes: 45,
+        name: starter.map(|one| one.name.to_owned()).unwrap_or_default(),
+        prompt: starter.map(|one| one.prompt.to_owned()).unwrap_or_default(),
+        schedule: when
+            .schedule()
+            .expect("a schedule this window makes is one it knows"),
+        work: starter.map_or_else(first_work, |starter| starter.work.clone()),
+        zone: zone.unwrap_or_else(|| TimeZone::system().iana_name().unwrap_or("UTC").to_owned()),
         extra: Default::default(),
     }
 }
 
-/// A new one from a starter: its name, prompt, schedule and what it ends in; the rest as a blank one's.
-pub fn starter_definition(lead: AutomationStep, starter: &Starter) -> HeardAutomationDefinition {
-    HeardAutomationDefinition {
-        name: starter.name.to_owned(),
-        prompt: starter.prompt.to_owned(),
-        schedule: starter.schedule.clone(),
-        work: starter.work.clone(),
-        ..blank_definition(lead, None)
-    }
+/// Who leads a new automation's runs, to begin with: the person's usual lead, the one their latest planned task's work
+/// went to (`planned`, the latest last), while its agent can work; else the first agent that can, on its own model.
+pub fn usual_lead(planned: &[AutomationStep], agents: &[AgentStatus]) -> AutomationStep {
+    planned
+        .iter()
+        .rev()
+        .find(|step| agents.iter().any(|agent| agent.id == step.agent_id))
+        .cloned()
+        .unwrap_or_else(|| AutomationStep {
+            agent_id: agents
+                .first()
+                .map_or_else(|| "claude-code".to_owned(), |agent| agent.id.clone()),
+            model: None,
+            effort: Some(None),
+            extra: Default::default(),
+        })
 }
 
 struct Draft {
-    definition: HeardAutomationDefinition,
-    error: Option<String>,
+    definition: AutomationDefinition,
+    failed: Option<String>,
     pending: bool,
-    /// It was asked for with nothing to do: said under its prompt until there is.
-    missing: bool,
 }
 
-/// A new automation, a draft in the window until it is made.
+/// A new one, a draft in the window until it is made.
 pub struct NewAutomationModel {
     workspace: Rc<Workspace>,
     project_id: String,
-    inner: State<Draft>,
+    draft: State<Draft>,
+    scope: Scope,
 }
 
 impl NewAutomationModel {
     pub fn new(
         workspace: Rc<Workspace>,
         project_id: &str,
-        lead: AutomationStep,
-        starter: Option<&Starter>,
+        definition: AutomationDefinition,
         scope: &Scope,
     ) -> Rc<NewAutomationModel> {
-        let definition = match starter {
-            Some(starter) => starter_definition(lead, starter),
-            None => blank_definition(lead, None),
-        };
         Rc::new(NewAutomationModel {
             workspace,
             project_id: project_id.to_owned(),
-            inner: State::new(
+            draft: State::new(
                 Draft {
                     definition,
-                    error: None,
+                    failed: None,
                     pending: false,
-                    missing: false,
                 },
                 scope,
             ),
+            scope: scope.clone(),
         })
     }
 
-    pub fn definition(&self) -> HeardAutomationDefinition {
-        self.inner.get().definition.clone()
+    pub fn definition(&self) -> AutomationDefinition {
+        self.draft.read(|draft| draft.definition.clone())
     }
 
-    pub fn change(&self, definition: HeardAutomationDefinition) {
-        self.inner.update(|inner| {
-            if !definition.prompt.trim().is_empty() {
-                inner.missing = false;
-            }
-            inner.definition = definition;
-        });
-    }
-
-    /// Whether it says what each run does, said under its prompt where it doesn't.
-    pub fn check(&self) -> bool {
-        let said = !self.inner.get().definition.prompt.trim().is_empty();
-        self.inner.update(|inner| inner.missing = !said);
-        said
-    }
-
-    pub fn missing(&self) -> bool {
-        self.inner.get().missing
+    pub fn change(&self, definition: AutomationDefinition) {
+        self.draft.update(|draft| draft.definition = definition);
     }
 
     pub fn error(&self) -> Option<String> {
-        self.inner.get().error.clone()
+        self.draft.read(|draft| draft.failed.clone())
     }
 
     pub fn pending(&self) -> bool {
-        self.inner.get().pending
+        self.draft.read(|draft| draft.pending)
     }
 
-    /// Makes it, on or proposed: kept, off until it is turned on, and tried once from its page. `made` opens its page,
-    /// which only the answer names: until then the form stays, busy, so a refusal lands in it.
-    pub fn make(&self, on: bool, made: impl FnOnce(String) + 'static) {
-        let Some(definition) = known_definition(&self.definition()) else {
+    /// Makes it, on, or proposed: kept, off until it is turned on, and tried once from its page. `then` hears its id once
+    /// made.
+    pub fn make(&self, on: bool, then: impl FnOnce(String) + 'static) {
+        if self.pending() {
             return;
-        };
-        self.inner.update(|inner| {
-            inner.error = None;
-            inner.pending = true;
+        }
+        self.draft.update(|draft| {
+            draft.failed = None;
+            draft.pending = true;
         });
-        let definition = AutomationDefinition {
-            name: definition.name.trim().to_owned(),
-            ..definition
-        };
-        let sent = self
-            .workspace
-            .calls()
-            .call::<calls::MakeAutomation>(MakeAutomationPayload {
-                command_id: command_id(),
-                definition,
-                on: Some(on),
-                project_id: self.project_id.clone(),
-                extra: Default::default(),
-            });
-        let (inner, reads) = (self.inner.clone(), self.workspace.reads().clone());
+        let mut definition = self.definition();
+        definition.name = definition.name.trim().to_owned();
+        let (workspace, draft) = (self.workspace.clone(), self.draft.clone());
         let project_id = self.project_id.clone();
-        self.inner.scope().detach(async move {
-            let answer = sent.await;
-            inner.update(|inner| {
-                inner.pending = false;
-                inner.error = answer.as_ref().err().map(Failed::words);
+        self.scope.detach(async move {
+            let made = workspace
+                .calls()
+                .call::<calls::MakeAutomation>(MakeAutomationPayload {
+                    command_id: command_id(),
+                    definition,
+                    on: Some(on),
+                    project_id: project_id.clone(),
+                    extra: Default::default(),
+                })
+                .await;
+            workspace.reads().invalidate(
+                &keys::automations(&project_id).key,
+                Again::Shown,
+                Lane::Immediate,
+            );
+            let id = draft.update(|draft| {
+                draft.pending = false;
+                match made {
+                    Ok(made) => Some(made.automation_id),
+                    Err(failure) => {
+                        draft.failed = Some(failure.words());
+                        None
+                    }
+                }
             });
-            read_again(&reads, &project_id, None);
-            if let Ok(answer) = answer {
-                made(answer.automation_id);
+            if let Some(id) = id {
+                then(id);
             }
         });
     }

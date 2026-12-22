@@ -1,27 +1,21 @@
-//! `screens/Automations/Marks`: the small pieces the Automations tab and an automation's page share: its mark in a round
-//! chip, and its runs as marks, each in the colour of what came of it. Internal to these screens.
+//! `screens/Automations`' `Marks`: the small pieces the tab and an automation's page share: its mark in a round chip, and
+//! its runs as marks, each in the colour of what came of it.
 
 use althar_kit::{
     css::{El, Module, el},
-    foundations::{AutomationRunState, Icon, IconName},
-    primitives::{LiveDot, Tooltip},
+    foundations::{Icon, IconName, vocabulary::AutomationRunState},
+    primitives::{LiveDot, LiveDotProps, Tooltip},
 };
-use althar_words::words;
 use gpui_kit::{
     ElementId, InteractiveElement as _, IntoElement as _, Role, SharedString,
     StatefulInteractiveElement as _, div, prelude::FluentBuilder as _,
 };
-use serde::Deserialize;
 
 pub(super) static STYLES: Module = Module::new("screens/Automations/Automations.module.css");
 
-/// How many of an automation's runs its card marks.
-const SHOWN: usize = 7;
-
 /// Where an automation stands, as its colour says it: violet where it waits on you, cobalt while it runs, quiet once
 /// paused.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutomationTone {
     Yours,
     Paused,
@@ -31,8 +25,7 @@ pub enum AutomationTone {
 }
 
 /// What starts it: a time, or something that happens to a pull request, the default branch or an issue.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutomationTrigger {
     #[default]
     Time,
@@ -42,8 +35,8 @@ pub enum AutomationTrigger {
 }
 
 impl AutomationTrigger {
-    /// What starts it, as its mark: a clock, a pull request, a branch, a tracker's issues.
-    pub(super) fn mark(self) -> IconName {
+    /// As its mark: a clock, a pull request, a branch, a tracker's issues.
+    pub(super) fn icon(self) -> IconName {
         match self {
             AutomationTrigger::Time => IconName::Clock,
             AutomationTrigger::PullRequests => IconName::Pr,
@@ -54,7 +47,7 @@ impl AutomationTrigger {
 }
 
 /// One run, as its mark and its line show it.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutomationRunMark {
     pub id: SharedString,
     pub state: AutomationRunState,
@@ -64,93 +57,95 @@ pub struct AutomationRunMark {
     pub words: SharedString,
 }
 
-/// Its mark in a round chip: what starts it (a clock for a schedule); paused, the pause; a live dot while a run runs.
-pub(super) fn automation_chip(
-    id: impl Into<ElementId>,
+/// Its mark in a round chip: what starts it; paused, the pause; a live dot while a run runs.
+pub(super) fn chip(
+    id: ElementId,
     tone: AutomationTone,
     paused: bool,
     trigger: AutomationTrigger,
     size: f32,
 ) -> El {
     let glyph = if size >= 36. { 16. } else { 13. };
+    let classes = match tone {
+        AutomationTone::Yours => "chip chipYours",
+        AutomationTone::Paused => "chip chipPaused",
+        AutomationTone::Live => "chip chipLive",
+        AutomationTone::Quiet => "chip",
+    };
     let icon = if paused {
         IconName::Hold
     } else {
-        trigger.mark()
+        trigger.icon()
     };
-    let toned = match tone {
-        AutomationTone::Yours => Some("chipYours"),
-        AutomationTone::Paused => Some("chipPaused"),
-        AutomationTone::Live => Some("chipLive"),
-        AutomationTone::Quiet => None,
-    };
-    el(&STYLES, "chip")
+    el(&STYLES, classes)
         .tag("span")
-        .when_some(toned, |chip, toned| chip.class(&STYLES, toned))
+        .attr("aria-hidden", "true")
         .style("width", format!("{size}px"))
         .style("height", format!("{size}px"))
-        .attr("aria-hidden", "true")
         .element(Icon::new(icon).size(glyph))
         .when(tone == AutomationTone::Live, |chip| {
-            chip.child(
-                el(&STYLES, "chipDot")
-                    .tag("span")
-                    .element(LiveDot::new(id).pulse(true)),
-            )
+            chip.child(el(&STYLES, "chipDot").tag("span").element(
+                LiveDot::new((id, "live")).props(LiveDotProps {
+                    pulse: true,
+                    ..LiveDotProps::default()
+                }),
+            ))
         })
 }
 
 fn mark_class(state: AutomationRunState) -> &'static str {
     match state {
-        AutomationRunState::Made => "markMade",
-        AutomationRunState::Nothing => "markNothing",
-        AutomationRunState::Failed => "markFailed",
-        AutomationRunState::Missed => "markMissed",
-        AutomationRunState::Skipped => "markSkipped",
-        AutomationRunState::Running | AutomationRunState::Starting => "markRunning",
-        AutomationRunState::NeedsYou => "markYours",
+        AutomationRunState::Made => "mark markMade",
+        AutomationRunState::Nothing => "mark markNothing",
+        AutomationRunState::Failed => "mark markFailed",
+        AutomationRunState::Missed => "mark markMissed",
+        AutomationRunState::Skipped => "mark markSkipped",
+        AutomationRunState::Running | AutomationRunState::Starting => "mark markRunning",
+        AutomationRunState::NeedsYou => "mark markYours",
     }
 }
 
 /// A run's mark: dark where it made something, light where there was nothing to do, red where it failed, an amber ring
 /// where the computer slept through it, cobalt while it runs.
 pub(super) fn run_mark(state: AutomationRunState) -> El {
-    el(&STYLES, "mark")
-        .class(&STYLES, mark_class(state))
+    el(&STYLES, mark_class(state))
         .tag("i")
         .attr("aria-hidden", "true")
 }
 
-/// Its last runs as marks, oldest on the left, each saying when and what came of it on hover and focus.
-pub(super) fn run_marks(id: &ElementId, runs: &[AutomationRunMark]) -> El {
-    let t = &words().kit.screens.automations;
-    let shown = &runs[..runs.len().min(SHOWN)];
-    let mut marks = el(&STYLES, "marks").tag("span").on(div()
-        .id((id.clone(), "marks"))
-        .role(Role::List)
-        .aria_label(t.marks(shown.len() as f64)));
-    marks = marks.observed();
-    for _ in shown.len()..SHOWN {
-        marks = marks.child(
-            el(&STYLES, "mark markNone")
-                .tag("i")
-                .attr("aria-hidden", "true"),
-        );
+/// How many of its last runs show.
+const SHOWN: usize = 7;
+
+/// Its last runs as marks, oldest on the left, each saying when and what came of it on hover.
+pub(super) fn run_marks(
+    id: &ElementId,
+    runs: &[AutomationRunMark],
+    label: String,
+    mark: impl Fn(&str, &str) -> String,
+) -> El {
+    let shown = runs.len().min(SHOWN);
+    let mut marks = el(&STYLES, "marks")
+        .tag("span")
+        .on(div()
+            .id((id.clone(), "marks"))
+            .role(Role::List)
+            .aria_label(label))
+        .observed();
+    for _ in shown..SHOWN {
+        marks = marks.child(el(&STYLES, "mark markNone").tag("i"));
     }
-    for run in shown.iter().rev() {
-        let said: SharedString = t.mark(&run.at, &run.words).into();
-        let own: ElementId = (id.clone(), run.id.clone()).into();
-        let mark = el(&STYLES, "mark")
-            .class(&STYLES, mark_class(run.state))
-            .tag("i")
-            .id(own.clone())
-            .on(div()
-                .id(own.clone())
-                .role(Role::ListItem)
-                .aria_label(said.clone())
-                .tab_index(0))
-            .observed();
-        marks = marks.element(Tooltip::new((own, "tip"), mark.into_any_element(), said));
+    for run in runs.iter().take(SHOWN).rev() {
+        let words = mark(&run.at, &run.words);
+        let own: ElementId = (id.clone(), SharedString::from(format!("run-{}", run.id))).into();
+        marks = marks.element(Tooltip::new(
+            (own.clone(), "tip"),
+            el(&STYLES, mark_class(run.state))
+                .tag("i")
+                .on(div().id(own).role(Role::ListItem).aria_label(words.clone()))
+                .observed()
+                .into_any_element(),
+            words,
+        ));
     }
     marks
 }
