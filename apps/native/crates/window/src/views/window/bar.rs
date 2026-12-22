@@ -373,7 +373,7 @@ impl WindowView {
             pages: self.page_tabs(cx),
             lights: self.chrome.lights_in(window),
             controls: self.chrome.controls.clone(),
-            maximized: window.is_maximized(),
+            maximized: super::super::chrome::buttons::maximized(window),
         };
         let says = |going: Going| {
             let goes = self.goes.clone();

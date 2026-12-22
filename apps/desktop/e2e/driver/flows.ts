@@ -1,3 +1,6 @@
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
 import type { App, Win } from './app'
 import { expect } from './driver'
 
@@ -192,6 +195,27 @@ export const startTask = async (window: Win, title: string, lead = '[lead:finish
   await start.waitFor()
   await window.still()
   await start.click()
+}
+
+/** Starts a task whose lead works until it is stopped (`[lead:wait]`), and waits for its turn to be delivered: work Quit would stop. */
+export const workingLead = async (window: Win, home: string) => {
+  await startTask(window, 'Keep the session alive', '[lead:wait]')
+  await expect
+    .poll(() => {
+      const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })
+      try {
+        return (
+          store
+            .prepare(`SELECT t.id FROM turn_deliveries d
+          JOIN threads t ON t.id = d.thread_id JOIN tasks k ON k.id = t.task_id
+          WHERE k.title = 'Keep the session alive' AND d.state = 'delivered' LIMIT 1`)
+            .get() !== undefined
+        )
+      } finally {
+        store.close()
+      }
+    })
+    .toBe(true)
 }
 
 /**

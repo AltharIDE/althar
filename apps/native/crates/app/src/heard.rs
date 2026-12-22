@@ -47,6 +47,10 @@ impl WindowHooks {
 
 impl AttentionHooks for WindowHooks {
     fn focused_workspace(&self) -> Option<String> {
+        #[cfg(feature = "test-hooks")]
+        if althar_shell::caught::away() {
+            return None;
+        }
         self.focused
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -337,6 +337,9 @@ fn open_connection(runtime: &Runtime) -> Result<Opened, Unopened> {
         let stream =
             async_io::Async::new(stream).map_err(|error| Unopened::Ended(error.to_string()))?;
         let (reader, writer) = futures_lite::io::split(stream);
+        // Held where a spec says, as a runtime too busy to hear the window.
+        #[cfg(feature = "test-hooks")]
+        let writer = crate::hooks::Holds::over(writer);
         // Its ready comes once the runtime is: as long as its start takes, or never, where its store can't be served,
         // until it stops.
         let (connection, driver, _) = Connection::open(reader, writer, Handshake::Trusted)

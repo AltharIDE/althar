@@ -104,7 +104,8 @@ export interface Expectations {
   toBeVisible(options?: Wait): Promise<void>
   toBeHidden(options?: Wait): Promise<void>
   toHaveCount(count: number, options?: Wait): Promise<void>
-  toHaveText(text: string | RegExp, options?: Wait): Promise<void>
+  /** The whole of its text; or, given several, that of each part found, in order. */
+  toHaveText(text: string | RegExp | ReadonlyArray<string | RegExp>, options?: Wait): Promise<void>
   toContainText(text: string | RegExp, options?: Wait): Promise<void>
   toHaveAttribute(name: AriaAttribute, value: string | RegExp, options?: Wait): Promise<void>
   toBeChecked(options?: Wait & { readonly checked?: boolean }): Promise<void>
@@ -158,6 +159,31 @@ export interface Win extends Scope {
   keep(key: string, value: string): Promise<void>
   /** The window made again from what it kept, as a page's reload. */
   reload(): Promise<void>
+  /** Its name among the app's windows (`App.showing`): no other window has it, before or after. */
+  name(): Promise<string>
+  /** Closes it as the person does, by its close button, and waits until it is gone. */
+  close(): Promise<void>
+  /** Once it is gone, however it closes: asked before what closes it, awaited after. */
+  closed(): Promise<void>
+  /** Whose manner the bar's own buttons are drawn in, as the desktop has them. */
+  buttonsLook(): Promise<string>
+  /**
+   * Closes it with a click on Althar's icon on the Dock arriving meanwhile: as the window starts to close, or once it is
+   * gone and the app hasn't said so yet.
+   */
+  closeActivated(phase: 'closing' | 'destroyed'): Promise<void>
+  /** How far down the conversation on show is scrolled, a task's or a project's, in px; and scrolls it there. */
+  scrolled(): Promise<number>
+  scrollTo(px: number): Promise<void>
+  /**
+   * Holds what the window sends the runtime, as a runtime too busy to answer would, until the function it gives back is
+   * called; what the runtime sends still arrives.
+   */
+  holdRuntime(): Promise<() => Promise<void>>
+  /** What uses the computer, or asks to, now: an entry a task. */
+  computerUses(): Promise<ReadonlyArray<string>>
+  /** Opens a saved workspace in a window of its own, beside this one. */
+  openApart(workspaceId: string): Promise<void>
 }
 
 export interface LaunchOptions {
@@ -165,11 +191,93 @@ export interface LaunchOptions {
   readonly scheme?: 'system'
 }
 
+/** A notification as the system would show it. */
+export interface Notified {
+  readonly title: string
+  readonly body: string
+  /** It makes no sound of the system's own. */
+  readonly silent: boolean
+}
+
+/**
+ * What reaches the person outside the window, caught rather than given to the system: not every desktop shows it.
+ */
+export interface Attention {
+  /** Catches it from now on, on a computer plugged in until `power` says. */
+  catch(): Promise<void>
+  /** The person is in another app, whatever window the display says is in front; or back in Althar's. */
+  away(is: boolean): Promise<void>
+  /** Each notification shown since it was caught. */
+  notifications(): Promise<ReadonlyArray<Notified>>
+  /** Clicks the last one. */
+  click(): Promise<void>
+  /** The count on the Dock or the launcher; none until it is set. */
+  count(): Promise<number | null>
+  /** How many holds keep this computer awake. */
+  holds(): Promise<number>
+  power(source: 'battery' | 'mains'): Promise<void>
+}
+
+/** The app's menu, a Mac's bar; elsewhere there for its keys alone. */
+export interface AppMenu {
+  /** Its menus, by their labels. */
+  labels(): Promise<ReadonlyArray<string>>
+  /** Whether a window shows a bar of them. */
+  bar(): Promise<boolean>
+  /** Picks Quit, or Workspaces, as the person does. */
+  pick(item: 'quit' | 'workspaces'): Promise<void>
+}
+
+/** Althar's mark in the menu bar or the tray (`ALTHAR_FAKE_TRAY` stands in for a desktop's). */
+export interface Tray {
+  /** Clicks the mark, and gives the sheet it opens once it shows. */
+  click(): Promise<Win>
+  /** Whether its sheet shows, or is made. */
+  open(): Promise<boolean>
+}
+
 /** Althar, launched on a profile of its own. */
 export interface App {
   readonly kind: 'electron' | 'native'
+  /** The window it opened on. */
   readonly window: Win
+  /** Althar's window once one is open: the one it opened on, or one opened since that closed. */
+  main(): Promise<Win>
+  /** The window that opens as `act` is done: a workspace's, which may take another's place. */
+  opening(act: () => Promise<void>): Promise<Win>
+  /** Hides Althar's windows, as the person puts them away: none shows until the app comes forward. */
+  putAway(): Promise<void>
+  /** Althar started again by the person on the same profile while it runs: what that launch exits with. */
+  launchAgain(): Promise<number | null>
+  /** The names of the windows that show, in order: a workspace's window parked behind another's isn't one. */
+  showing(): Promise<ReadonlyArray<string>>
   /** Answers the folder picker with `path`, or several, as if the person chose them. */
   chooseFolder(path: string | ReadonlyArray<string>): Promise<void>
+  /** Answers the save dialog: in the folder at `path`, under the name it offers, or with the file at `path`. */
+  chooseSave(path: string): Promise<void>
+  /** Catches the pages opened outside, in the browser, rather than opening them. */
+  catchOutside(): Promise<void>
+  /** Those opened since last asked, once caught. */
+  outside(): Promise<ReadonlyArray<string>>
+  /** Catches what the bar's buttons ask of the window, keeping whether it is maximized: a test's display has no window manager. */
+  catchButtons(): Promise<void>
+  buttons(): Promise<ReadonlyArray<'minimize' | 'maximize' | 'unmaximize'>>
+  readonly attention: Attention
+  readonly menu: AppMenu
+  readonly tray: Tray
+  /** The runtime's process; none while none runs. */
+  runtimePid(): Promise<number | undefined>
+  /** A click on Althar's icon on the Dock, as a Mac says it: with no window open, one opens. */
+  activate(): Promise<void>
+  /** The computer goes to sleep, or wakes, as the system says it. */
+  power(phase: 'suspend' | 'resume'): Promise<void>
+  /** Quits as the system asks, and doesn't wait for it: with work running it asks first, where the spec has it ask. */
+  quit(): Promise<void>
+  /** Quits with work running, however far quitting has come, and waits until the app is gone. */
+  quitAnyway(): Promise<void>
+  /** Whether the app runs still. */
+  running(): boolean
+  /** Once the app is gone. */
+  exited(): Promise<void>
   close(): Promise<void>
 }

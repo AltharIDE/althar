@@ -361,6 +361,8 @@ fn main() {
             })
             .detach();
         }
+        #[cfg(feature = "test-hooks")]
+        hooks::start(shell.clone(), cx);
         shell.follow_chrome(cx);
         shell.hold_stop_key(cx);
         shell.show_dock_icon(cx);
@@ -388,11 +390,7 @@ fn main() {
             let shell = shell.clone();
             cx.spawn(async move |cx: &mut AsyncApp| {
                 while reopens.recv().await.is_ok() {
-                    cx.update(|cx| {
-                        if shell.window.borrow().is_none() && !shell.quitting.get() {
-                            shell.open_window(cx);
-                        }
-                    });
+                    cx.update(|cx| shell.reopened(cx));
                 }
             })
             .detach();
@@ -758,12 +756,6 @@ impl Shell {
                         shell.link_does(does, cx);
                     }
                 });
-                #[cfg(feature = "test-hooks")]
-                cx.update(|cx| {
-                    hooks::start(window, shell.clone(), shell.edge.borrow().clone(), cx)
-                });
-                #[cfg(not(feature = "test-hooks"))]
-                let _ = cx;
             }
         })
         .detach();
@@ -1079,6 +1071,23 @@ impl Shell {
         }
     }
 
+    /// Althar's icon clicked on the Dock: with no window open, one opens.
+    fn reopened(self: &Rc<Shell>, cx: &mut App) {
+        if self.window.borrow().is_none() && !self.quitting.get() {
+            self.open_window(cx);
+        }
+    }
+
+    /// Althar's OS windows open now, each with the windows it holds.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn os_windows(&self) -> Vec<(AnyWindowHandle, Entity<Frame>)> {
+        let window = self.window.borrow().as_ref().map(|(window, _)| *window);
+        window
+            .zip(self.frame.borrow().clone())
+            .into_iter()
+            .collect()
+    }
+
     /// The window on show in the OS window.
     pub(crate) fn shown(&self, cx: &App) -> Option<(String, Entity<WindowView>)> {
         let frame = self.frame.borrow().clone()?;
@@ -1309,6 +1318,8 @@ impl Shell {
         if self.quitting.get() {
             return;
         }
+        #[cfg(feature = "test-hooks")]
+        hooks::came_forward();
         let window = self.window.borrow().as_ref().map(|(window, _)| *window);
         let shown = window.is_some_and(|window| {
             window
@@ -1334,7 +1345,14 @@ impl Shell {
         if open || self.quitting.get() {
             return;
         }
-        *self.window.borrow_mut() = None;
+        // Counted before the question it was asked is a cancel: with no window left, one may come back.
+        self.app_quit
+            .windows
+            .store(0, std::sync::atomic::Ordering::SeqCst);
+        if let Some((_, view)) = self.window.borrow_mut().take() {
+            view.read(cx).gone(cx);
+        }
+        *self.frame.borrow_mut() = None;
         computer::stop(words().main.processes.computer.window_closed);
         self.window_hooks.focused(None);
         if let Some(edge) = self.edge.borrow().clone() {
@@ -1342,9 +1360,6 @@ impl Shell {
         }
         // With no window left to draw, the background work starts all the same (Electron's `window-all-closed`).
         self.services.launch().first_screen();
-        self.app_quit
-            .windows
-            .store(0, std::sync::atomic::Ordering::SeqCst);
         if !self.quit_testing.without_asking {
             self.quit_state.last_closed();
             return;

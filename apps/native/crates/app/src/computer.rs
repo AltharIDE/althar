@@ -284,6 +284,14 @@ pub fn asked_by_a_test(
     told
 }
 
+/// The sessions there are, asking or using the computer, by their ids, for the driver.
+#[cfg(feature = "test-hooks")]
+pub fn sessions() -> Vec<String> {
+    let states = CORE.get().map(|core| core.sessions.states());
+    let states = states.unwrap_or_default();
+    states.iter().map(|state| state.task_id.clone()).collect()
+}
+
 /// Stops every session, saying why; whether there was one.
 pub fn stop(why: &str) -> bool {
     CORE.get().is_some_and(|core| {

@@ -1,9 +1,51 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { type ElectronApplication, expect, type Locator, type Page } from '@playwright/test'
 
-import { chooseFolder, launch, sizeWindow, still } from '../support'
-import type { App, AriaAttribute, Expectations, Expected, LaunchOptions, Loc, RoleOptions, Scope, TextOptions, Win } from './app'
+import { type ChildProcess, spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
+
+import { budget } from '@althar/testing/budget'
+import {
+  chooseFolder,
+  closeWindow,
+  displaySwitches,
+  holdRuntime,
+  launch,
+  mainWindow,
+  quitAnyway,
+  shownWindows,
+  sizeWindow,
+  still,
+  windowIdOf,
+} from '../support'
+import type {
+  App,
+  AppMenu,
+  AriaAttribute,
+  Attention,
+  Expectations,
+  Expected,
+  LaunchOptions,
+  Loc,
+  Notified,
+  RoleOptions,
+  Scope,
+  TextOptions,
+  Tray,
+  Win,
+} from './app'
 
 /* The driver on Electron's app: Playwright, as the specs drive it without one (e2e/support.ts), each call passed on. */
+
+const electronPath = createRequire(import.meta.url)('electron') as string
+const appFolder = join(import.meta.dirname, '..', '..')
+
+/** What a process exits with. */
+export const endOf = (child: ChildProcess) =>
+  new Promise<number | null>((done, fail) => {
+    child.once('error', fail)
+    child.once('exit', done)
+  })
 
 type Checks = Pick<ReturnType<typeof expect<Locator>>, keyof Expectations>
 
@@ -11,7 +53,7 @@ const checks = (on: Checks): Expectations => ({
   toBeVisible: (options) => on.toBeVisible(options),
   toBeHidden: (options) => on.toBeHidden(options),
   toHaveCount: (count, options) => on.toHaveCount(count, options),
-  toHaveText: (text, options) => on.toHaveText(text, options),
+  toHaveText: (text, options) => on.toHaveText(typeof text === 'string' || text instanceof RegExp ? text : [...text], options),
   toContainText: (text, options) => on.toContainText(text, options),
   toHaveAttribute: (name, value, options) => on.toHaveAttribute(name, value, options),
   toBeChecked: (options) => on.toBeChecked(options),
@@ -73,28 +115,239 @@ const loc = (locator: Locator): Loc => {
   return made
 }
 
+declare global {
+  // What the driver catches in the main process, kept there.
+  var driven:
+    | {
+        shown?: Array<Notified>
+        click?: () => void
+        count?: number
+        awake?: Set<number>
+        onBattery?: boolean
+        outside?: Array<string>
+        buttons?: Array<'minimize' | 'maximize' | 'unmaximize'>
+        focused?: () => Electron.BrowserWindow | null
+      }
+    | undefined
+  // A click on Althar's mark in the tray, which a spec can't press (main/edge/edgeWindows.ts).
+  var altharClickMark: (() => void) | undefined
+}
+
+/** The conversation on show, as its section says it, and the scroller it is in. */
+const scroller = (page: Page) =>
+  page.locator('section[aria-label="Conversation"]:visible').locator('xpath=ancestor::div[contains(@class, "scroll")][1]')
+
+/** The driver on one of the app's pages: a window's, or the tray's sheet. */
+const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
+  ...scope(page),
+  keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
+  blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
+  mouse: {
+    move: (x, y, options) => page.mouse.move(x, y, options),
+    down: () => page.mouse.down(),
+    up: () => page.mouse.up(),
+    click: (x, y) => page.mouse.click(x, y),
+    wheel: (x, y) => page.mouse.wheel(x, y),
+  },
+  setSize: (width, height) => sizeWindow(electronApp, page, width, height),
+  emulate: (media) => page.emulateMedia(media),
+  appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
+  still: () => still(page).then(() => {}),
+  screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
+  kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
+  keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
+  reload: () => page.reload().then(() => {}),
+  name: async () => String(await windowIdOf(electronApp, page)),
+  close: () => closeWindow(electronApp, page),
+  closed: async () => {
+    if (!page.isClosed()) await page.waitForEvent('close', { timeout: budget.large })
+  },
+  buttonsLook: () =>
+    page.locator('header [data-side]').evaluate((side) => /(kde|gnome|windows|plain)/.exec(side.className)?.[1] ?? side.className),
+  closeActivated: async (phase) => {
+    const id = await windowIdOf(electronApp, page)
+    const closed = page.waitForEvent('close')
+    await electronApp.evaluate(
+      ({ app, BrowserWindow }, { id, phase }) => {
+        const window = BrowserWindow.fromId(id)
+        if (window === null) throw new Error('The window must be open before closing it.')
+        // A Dock activation can arrive during native close, or after renderer destruction but before ownership cleanup.
+        if (phase === 'closing') {
+          window.once('close', () => app.emit('activate'))
+          window.close()
+        } else {
+          window.prependOnceListener('closed', () => app.emit('activate'))
+          window.destroy()
+        }
+      },
+      { id, phase },
+    )
+    await closed
+  },
+  scrolled: () => scroller(page).evaluate((element) => element.scrollTop),
+  scrollTo: (px) => scroller(page).evaluate((element, px) => void (element.scrollTop = px), px),
+  holdRuntime: () => holdRuntime(page),
+  computerUses: () => page.evaluate(async () => (await window.althar.computer!.states()).map((one) => one.taskId)),
+  openApart: (id) => page.evaluate((id) => window.althar.workspaces!.openApart!(id), id).then(() => {}),
+})
+
+const attentionOf = (electronApp: ElectronApplication): Attention => ({
+  catch: () =>
+    electronApp.evaluate(({ app, Notification, powerMonitor, powerSaveBlocker }) => {
+      const driven = (globalThis.driven ??= {})
+      const shown: Array<Notified> = (driven.shown = [])
+      const awake = (driven.awake = new Set<number>())
+      // Wherever the tests run: not every desktop shows notifications or a count on its launcher.
+      Notification.isSupported = () => true
+      app.setBadgeCount = (count?: number) => {
+        if (count !== undefined) driven.count = count
+        return true
+      }
+      Notification.prototype.show = function (this: Electron.Notification) {
+        shown.push({ title: this.title, body: this.body, silent: this.silent })
+        driven.click = () => this.emit('click')
+      }
+      driven.onBattery = false
+      powerMonitor.isOnBatteryPower = () => driven.onBattery === true
+      let next = 1000
+      powerSaveBlocker.start = (type) => {
+        if (type !== 'prevent-app-suspension') throw new Error(`Held the wrong way: ${type}`)
+        awake.add(next)
+        return next++
+      }
+      powerSaveBlocker.stop = (id) => {
+        awake.delete(id)
+        return true
+      }
+    }),
+  away: (is) =>
+    electronApp.evaluate(({ app, BrowserWindow }, away) => {
+      const driven = (globalThis.driven ??= {})
+      driven.focused ??= BrowserWindow.getFocusedWindow.bind(BrowserWindow)
+      BrowserWindow.getFocusedWindow = away ? () => null : driven.focused
+      app.emit(away ? 'browser-window-blur' : 'browser-window-focus')
+    }, is),
+  notifications: () => electronApp.evaluate(() => globalThis.driven?.shown ?? []),
+  click: () => electronApp.evaluate(() => globalThis.driven?.click?.()),
+  count: () => electronApp.evaluate(() => globalThis.driven?.count ?? null),
+  holds: () => electronApp.evaluate(() => globalThis.driven?.awake?.size ?? 0),
+  power: (source) =>
+    electronApp.evaluate(({ powerMonitor }, onBattery) => {
+      ;(globalThis.driven ??= {}).onBattery = onBattery
+      powerMonitor.emit(onBattery ? 'on-battery' : 'on-ac')
+    }, source === 'battery'),
+})
+
+const menuOf = (electronApp: ElectronApplication): AppMenu => ({
+  labels: () => electronApp.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? []),
+  bar: () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((window) => window.isMenuBarVisible())),
+  pick: (item) =>
+    electronApp.evaluate(({ Menu }, picked) => {
+      const items = Menu.getApplicationMenu()?.items.flatMap((menu) => menu.submenu?.items ?? []) ?? []
+      const item = items.find((one) => (picked === 'quit' ? one.role === 'quit' : one.id === picked))
+      if (item === undefined) throw new Error(`The app menu has no ${picked}.`)
+      item.click()
+    }, item),
+})
+
+const trayOf = (electronApp: ElectronApplication): Tray => {
+  const sheet = () => electronApp.windows().find((page) => page.url().includes('place=menu'))
+  return {
+    click: async () => {
+      await electronApp.evaluate(() => globalThis.altharClickMark?.())
+      await expect.poll(() => sheet() !== undefined).toBe(true)
+      // Shown once drawn, as a click shows it.
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows().some((window) => window.webContents.getURL().includes('place=menu') && window.isVisible()),
+          ),
+        )
+        .toBe(true)
+      return windowOn(electronApp, sheet()!)
+    },
+    open: async () => sheet() !== undefined,
+  }
+}
+
 /** Electron's app on `home`, launched as the specs launch it (support.ts, `launch`). */
 export const launchElectron = async (home: string, env: Record<string, string>, options: LaunchOptions): Promise<App> => {
-  const { electronApp, page } = await launch(home, env, options)
-  const window: Win = {
-    ...scope(page),
-    keyboard: { press: (chord) => page.keyboard.press(chord), type: (text) => page.keyboard.type(text) },
-    blur: () => page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)),
-    mouse: {
-      move: (x, y, options) => page.mouse.move(x, y, options),
-      down: () => page.mouse.down(),
-      up: () => page.mouse.up(),
-      click: (x, y) => page.mouse.click(x, y),
-      wheel: (x, y) => page.mouse.wheel(x, y),
+  const { electronApp, child, page } = await launch(home, env, options)
+  const running = () => child.exitCode === null && child.signalCode === null
+  // Heard from the start, so it is said however soon the app goes.
+  const exited = new Promise<void>((done) => (running() ? child.once('exit', () => done()) : done()))
+  return {
+    kind: 'electron',
+    window: windowOn(electronApp, page),
+    main: async () => windowOn(electronApp, await mainWindow(electronApp)),
+    opening: async (act) => {
+      const [opened] = await Promise.all([electronApp.waitForEvent('window', { timeout: budget.medium }), act()])
+      return windowOn(electronApp, opened)
     },
-    setSize: (width, height) => sizeWindow(electronApp, page, width, height),
-    emulate: (media) => page.emulateMedia(media),
-    appearance: async () => ((await page.locator('html').getAttribute('data-theme')) === 'dark' ? 'dark' : 'light'),
-    still: () => still(page).then(() => {}),
-    screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
-    kept: (key) => page.evaluate((key) => localStorage.getItem(key), key),
-    keep: (key, value) => page.evaluate(([key, value]) => localStorage.setItem(key, value), [key, value] as const),
-    reload: () => page.reload().then(() => {}),
+    putAway: () =>
+      electronApp.evaluate(({ BrowserWindow }) => {
+        for (const window of BrowserWindow.getAllWindows()) window.hide()
+      }),
+    launchAgain: () =>
+      endOf(
+        spawn(electronPath, [appFolder, ...(process.getuid?.() === 0 ? ['--no-sandbox'] : []), ...displaySwitches], {
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, ALTHAR_PROFILE: join(home, 'profile'), ALTHAR_QUIET: '1' },
+          stdio: 'ignore',
+        }),
+      ),
+    showing: async () => (await shownWindows(electronApp)).map(String),
+    chooseFolder: (path) => chooseFolder(electronApp, path),
+    chooseSave: (path) =>
+      electronApp.evaluate(({ dialog }, path) => {
+        const fs = process.getBuiltinModule('node:fs')
+        const at = process.getBuiltinModule('node:path')
+        dialog.showSaveDialog = (async (...asked: ReadonlyArray<unknown>) => {
+          const options = asked.at(-1) as Electron.SaveDialogOptions
+          const folder = fs.statSync(path, { throwIfNoEntry: false })?.isDirectory() === true
+          return { canceled: false, filePath: folder ? at.join(path, at.basename(options.defaultPath ?? 'download')) : path }
+        }) as typeof dialog.showSaveDialog
+      }, path),
+    catchOutside: () =>
+      electronApp.evaluate(({ shell }) => {
+        const outside: Array<string> = ((globalThis.driven ??= {}).outside = [])
+        shell.openExternal = async (url) => void outside.push(url)
+      }),
+    outside: () => electronApp.evaluate(() => globalThis.driven?.outside?.splice(0) ?? []),
+    catchButtons: () =>
+      electronApp.evaluate(({ BrowserWindow }) => {
+        const asked: Array<'minimize' | 'maximize' | 'unmaximize'> = ((globalThis.driven ??= {}).buttons = [])
+        let maximized = false
+        BrowserWindow.prototype.minimize = () => void asked.push('minimize')
+        // The window told as the system would have it told, so what it draws follows.
+        BrowserWindow.prototype.maximize = function () {
+          maximized = true
+          asked.push('maximize')
+          this.webContents.send('althar:maximized', true)
+        }
+        BrowserWindow.prototype.unmaximize = function () {
+          maximized = false
+          asked.push('unmaximize')
+          this.webContents.send('althar:maximized', false)
+        }
+        BrowserWindow.prototype.isMaximized = () => maximized
+      }),
+    buttons: () => electronApp.evaluate(() => globalThis.driven?.buttons ?? []),
+    attention: attentionOf(electronApp),
+    menu: menuOf(electronApp),
+    tray: trayOf(electronApp),
+    runtimePid: () =>
+      electronApp.evaluate(
+        ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid,
+      ),
+    activate: () => electronApp.evaluate(({ app }) => void app.emit('activate')),
+    // Quitting may end the app before it answers.
+    power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),
+    quit: () => electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined),
+    quitAnyway: () => quitAnyway(electronApp, child),
+    running,
+    exited: () => exited,
+    close: async () => {
+      if (running()) await electronApp.close()
+    },
   }
-  return { kind: 'electron', window, chooseFolder: (path) => chooseFolder(electronApp, path), close: () => electronApp.close() }
 }
