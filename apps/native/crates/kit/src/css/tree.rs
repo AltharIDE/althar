@@ -47,6 +47,8 @@ pub struct Node {
     /// Its colour, its own or the one it inherits, once its style is resolved: `currentColor` to it and, until they
     /// set their own, to what is under it.
     pub colour: Option<gpui_kit::Hsla>,
+    /// Its corners, once its style is resolved, for what is under it that inherits them.
+    pub radius: [Option<super::Len>; 4],
     /// Whether it lays its children out as its items (`display: flex`, `grid`), once its style is resolved: one that is
     /// inline-level is an item as any other is.
     pub items: bool,
@@ -251,6 +253,7 @@ impl Tree {
         let node = self.node_mut(node);
         node.vars = vars;
         node.colour = css.colour.or(inherited);
+        node.radius = css.radius;
         node.items = matches!(
             css.display,
             Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid)

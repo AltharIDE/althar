@@ -59,9 +59,15 @@ impl<'a> Props<'a> {
     }
 
     /// The props a story's own component first gave the `module` it renders: what its builder keeps of it.
-    #[cfg(feature = "screens")]
+    #[cfg(any(feature = "screens", all(feature = "thread", feature = "composer")))]
     pub fn rendered(&self, module: &str) -> Option<&'a Value> {
         self.renders.and_then(|renders| find(renders, module))
+    }
+
+    /// [`Props::rendered`]'s, to read as any component's.
+    #[cfg(all(feature = "thread", feature = "composer"))]
+    pub fn rendered_props(&self, module: &str) -> Option<Props<'a>> {
+        (self.rendered(module)).map(|props| Props::new(props, self.at.clone()))
     }
 
     /// Whether a story's own component gives the first `module` it renders none of `key`: a prop its story takes away

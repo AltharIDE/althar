@@ -933,6 +933,8 @@ struct Look {
     border: Option<Hsla>,
     shadows: Option<Shadows>,
     opacity: f32,
+    /// How much of black is washed over it, for a `brightness()` that darkens it.
+    dim: f32,
     scale: f32,
     /// `scaleX()`: the share of its width it is drawn at.
     across: f32,
@@ -996,6 +998,7 @@ impl Look {
             border: css.border_colour,
             shadows: css.shadows.clone().map(Shadows),
             opacity: css.opacity.unwrap_or(1.),
+            dim: 1. - css.extra.brightness.unwrap_or(1.),
             scale: transform.map_or(1., |transform| transform.scale) * css.scale.unwrap_or(1.),
             across: transform.map_or(1., |transform| transform.across),
             dx: moved(
@@ -1081,6 +1084,7 @@ impl Look {
                 ),
             },
             opacity: motion::mix(self.opacity, to.opacity, progress),
+            dim: motion::mix(self.dim, to.dim, progress),
             scale: motion::mix(self.scale, to.scale, progress),
             across: motion::mix(self.across, to.across, progress),
             dx: motion::mix(self.dx, to.dx, progress),
@@ -1645,6 +1649,11 @@ impl Build {
                 node.container = Some((css.extra.container_name.clone(), size));
                 node.container_block = block;
             }
+            if css.extra.radius_inherited {
+                let parent = self.tree.node(node).parent;
+                Rc::make_mut(&mut css).radius =
+                    parent.map_or([None; 4], |parent| self.tree.node(parent).radius);
+            }
             self.tree().settle(node, &css, vars.clone());
             let pseudo = |name: &str| {
                 let (css, _) =
@@ -1658,6 +1667,13 @@ impl Build {
                         Rc::new(said)
                     }
                     None => css,
+                };
+                let css = match css.extra.radius_inherited {
+                    true => Rc::new(Css {
+                        radius: self.tree.node(node).radius,
+                        ..(*css).clone()
+                    }),
+                    false => css,
                 };
                 // `display: none` draws none, whatever `content` an earlier rule gave it.
                 (matches!(css.extra.content, Some(Some(_))) && css.display != Some(Display::None))
@@ -1899,6 +1915,9 @@ impl Build {
             }
             if let Some((id, policy)) = eased("css-opacity", &["opacity"]) {
                 look.opacity = ease(&mut ran, id, look.opacity, policy, window, cx);
+            }
+            if let Some((id, policy)) = eased("css-filter", &["filter"]) {
+                look.dim = ease(&mut ran, id, look.dim, policy, window, cx);
             }
             if let Some((id, policy)) = eased("css-scale", &["transform", "scale"]) {
                 look.scale = ease(&mut ran, id, look.scale, policy, window, cx);
@@ -2988,6 +3007,19 @@ impl Build {
             held.insert(0, layers.into_any_element());
         }
 
+        // `filter: brightness()`: a wash over what it holds, in its corners.
+        if look.dim > 0. {
+            let corners = Css {
+                radius: css.radius,
+                ..Css::default()
+            };
+            let wash = corners.apply_box(div().absolute().inset_0(), font);
+            held.push(
+                wash.bg(gpui_kit::black().opacity(look.dim))
+                    .into_any_element(),
+            );
+        }
+
         // `outline`: base.css's focus ring, or the module's own, round its corners.
         if let Some((width, Some(ink))) = css.extra.outline
             && width > 0.
@@ -4042,6 +4074,7 @@ mod tests {
             border: None,
             shadows: None,
             opacity: 1.,
+            dim: 0.,
             scale: 1.,
             across: 1.,
             dx: 0.,
@@ -5118,6 +5151,38 @@ mod tests {
         // The block after is words alone, set by GPUI's own text, whose line is recorded from its own top: under four
         // lines, so the break at the end of the block before made none.
         assert_eq!(tops[4], 80., "{tops:?}");
+    }
+
+    /// `border-radius: inherit` takes its parent's corners, and `filter: brightness()` washes black over the box, in
+    /// its own.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn takes_its_parents_corners_and_darkens_in_its_own() {
+        let mut app = app();
+        let cx = app.add_empty_window();
+        cx.draw(
+            gpui_kit::point(px(0.), px(0.)),
+            gpui_kit::size(px(400.), px(200.)).map(gpui_kit::AvailableSpace::Definite),
+            |_, _| {
+                div().child(
+                    El::new().style("border-radius", "8px").child(
+                        El::new()
+                            .style("border-radius", "inherit")
+                            .style("height", "40px")
+                            .style("filter", "brightness(0.75)")
+                            .style("background", "red"),
+                    ),
+                )
+            },
+        );
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        let rounded = |ink: Hsla| {
+            quads.iter().any(|quad| {
+                quad.background == ink.into() && quad.corner_radii.top_left.as_f32() / scale == 8.
+            })
+        };
+        assert!(rounded(gpui_kit::hsla(0., 1., 0.5, 1.)), "the box");
+        assert!(rounded(gpui_kit::black().opacity(0.25)), "the wash over it");
     }
 
     /// A span that says `opacity` fades its own words, and a span inside it is faded by both, as Chromium paints
