@@ -833,7 +833,7 @@ async fn page_link(
             thread.task().unwrap_or(thread.thread_id()).to_owned()
         };
         let links = host::links(Some(&owner), cx);
-        host::open_link(Some(&owner), url, None, cx);
+        host::open_link(Some(&owner), url, None, Box::new(|_, _| {}), cx);
         opener::link_opens_beside(links, url)
     });
     if !beside {

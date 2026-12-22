@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { inReadingOrder, type Line, resolve, type Tree } from '../../e2e/driver/nativeTree'
+import { inReadingOrder, type Line, resolve, saidOf, type Tree } from '../../e2e/driver/nativeTree'
 
 /*
  * What the specs' driver reads of the native window: its text comes line by line as it was painted, a sentence's own words
@@ -57,5 +57,20 @@ describe('what is inside a part of the native window', () => {
       { by: 'text', text: 'iPhone', options: { exact: true } },
     ])
     expect(found.map((one) => ('line' in one ? one.line.at : null))).toEqual([1])
+  })
+})
+
+describe('a line with a link set among its words', () => {
+  it('is read with it, where it stands', () => {
+    const words: Line = {
+      ...line('Done: retries three times, then .', 0, 0, 300),
+      runs: [
+        { text: 'Done:', bounds: { x: 0, y: 0, width: 40, height: 20 } },
+        { text: 'retries three times, then', bounds: { x: 100, y: 0, width: 150, height: 20 } },
+        { text: '.', bounds: { x: 295, y: 0, width: 5, height: 20 } },
+      ],
+    }
+    const texts = [words, line('retry.ts', 45, 1, 50), line('stops', 255, 1, 38), line('retry.ts', 45, 40, 50)]
+    expect(saidOf({ texts }, words)).toBe('Done: retry.ts retries three times, then stops.')
   })
 })
