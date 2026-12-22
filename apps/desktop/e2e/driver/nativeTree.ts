@@ -43,6 +43,8 @@ export interface Element {
 
 export interface Line {
   readonly text: string
+  /** All it says, where it is drawn cut short with an ellipsis; null where it is drawn whole. */
+  readonly whole?: string | null
   readonly bounds: Box
   readonly visible: boolean
   /** Its words between what is set among them (a picker, a chip), each run where it stands; none in a line of words alone. */
@@ -148,7 +150,8 @@ export const textOf = (tree: Tree, found: Found): string =>
  * menu says it at its foot, which the web keeps in the item, unseen (`Menu`'s `descriptions="foot"`).
  */
 export const contentOf = (tree: Tree, found: Found): string => {
-  const drawn = textOf(tree, found)
+  const lines = 'line' in found ? [found.line] : inReadingOrder(linesIn(tree, found.element))
+  const drawn = lines.map((line) => line.whole ?? line.text).join(' ')
   if (!('element' in found) || !/menu.?item/i.test(found.element.role ?? '')) return drawn
   const { description } = found.element
   return description === null || normal(drawn).includes(normal(description)) ? drawn : `${drawn} ${description}`

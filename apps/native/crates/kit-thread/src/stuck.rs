@@ -77,6 +77,9 @@ impl StuckResult {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StuckWords {
+    pub kicker: Option<SharedString>,
+    pub tell_placeholder: Option<SharedString>,
+    pub send: Option<SharedString>,
     pub again: Option<SharedString>,
     pub retry: Option<SharedString>,
     pub retry_label: Option<SharedString>,
@@ -493,9 +496,13 @@ impl RenderOnce for Stuck {
         buttons.extend(ways.into_iter().map(|(_, button)| button));
 
         let tries = self.tries.unwrap_or(self.tried.len() as f64);
-        let mut card = AskCard::new(id.clone(), IconName::Stop, kit.kicker)
-            .who(SharedString::from(kit.after(&self.step, tries)))
-            .what(self.what);
+        let mut card = AskCard::new(
+            id.clone(),
+            IconName::Stop,
+            say(&self.text.kicker, kit.kicker),
+        )
+        .who(SharedString::from(kit.after(&self.step, tries)))
+        .what(self.what);
         if let Some(said) = self.said {
             card = card.child(el(&STYLES, "said").tag("p").text(said));
         }
@@ -572,8 +579,8 @@ impl RenderOnce for Stuck {
                             },
                         )
                         .text(NoteFormText {
-                            placeholder: Some(kit.tell_placeholder.into()),
-                            submit: Some(kit.send.into()),
+                            placeholder: Some(say(&text.tell_placeholder, kit.tell_placeholder)),
+                            submit: Some(say(&text.send, kit.send)),
                             cancel: Some(kit.cancel.into()),
                             empty: Some(kit.empty.into()),
                         }),

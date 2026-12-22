@@ -361,7 +361,11 @@ impl RenderOnce for ProjectNotes {
                                 })
                             };
                             let (typed, entered) = (editing.clone(), save.clone());
-                            let field = Field::area(sub(&note_id, "field"))
+                            let mut field = Field::area(sub(&note_id, "field"));
+                            if let Some(limit) = limit {
+                                field = field.max_length(limit);
+                            }
+                            let field = field
                                 .aria_label(t.field)
                                 .rows(2)
                                 .default_value(note.body.to_string())
@@ -747,5 +751,86 @@ mod tests {
         assert_eq!(balanced(&heights(&[200., 50., 50.]), 2), [0, 1, 1]);
         assert_eq!(balanced(&heights(&[80., 80.]), 3), [0, 1]);
         assert_eq!(balanced(&[Some(80.), None], 2), [0, 0]);
+    }
+
+    /// The web tests' one note, being said in other words.
+    fn editing<'a>(
+        app: &'a mut TestAppContext,
+        limit: Option<usize>,
+        edited: &Log,
+    ) -> &'a mut VisualTestContext {
+        app.update(gpui_kit::base::init);
+        let edited = edited.clone();
+        let cx = open(app, move |_, _| {
+            let edited = edited.clone();
+            let props = ProjectNotesProps {
+                notes: vec![note("note_1", SETUP)],
+                limit,
+                ..ProjectNotesProps::default()
+            };
+            ProjectNotes::new("notes", props)
+                .on_edit(move |id, body, _, _| {
+                    edited.borrow_mut().push((id.to_string(), body.to_string()))
+                })
+                .on_remove(|_, _, _| {})
+                .into_any_element()
+        });
+        press(cx, &format!("Edit “{SETUP}”"));
+        cx
+    }
+
+    /// What the open field holds, emptied and typed over.
+    fn over(cx: &mut VisualTestContext, words: &str) {
+        keys("ctrl-a backspace", cx);
+        cx.simulate_input(words);
+        frame(cx);
+        frame(cx);
+    }
+
+    #[test]
+    fn takes_any_length_without_a_limit_and_says_nothing_of_what_is_left() {
+        let mut app = app();
+        let cx = editing(&mut app, None, &Log::default());
+        let long = "a".repeat(600);
+        over(cx, &long);
+        assert_eq!(fields(cx)[0].node.value(), Some(long.as_str()));
+        assert!(!painted(cx).contains("left"));
+    }
+
+    #[test]
+    fn keeps_nothing_when_enter_is_pressed_on_an_emptied_field_and_stays_open() {
+        let edited = Log::default();
+        let mut app = app();
+        let cx = editing(&mut app, None, &edited);
+        over(cx, "   ");
+        keys("enter", cx);
+        frame(cx);
+        assert!(edited.borrow().is_empty());
+        assert_eq!(fields(cx).len(), 1);
+    }
+
+    #[test]
+    fn says_when_one_character_is_left() {
+        let mut app = app();
+        let cx = editing(&mut app, Some(SETUP.chars().count() + 1), &Log::default());
+        assert!(painted(cx).contains("1 character left"));
+    }
+
+    #[test]
+    fn sets_code_in_a_note_as_code() {
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let cx = open(&mut app, |_, _| {
+            let props = ProjectNotesProps {
+                notes: vec![note("n", "Run `bun install` outside the sandbox.")],
+                ..ProjectNotesProps::default()
+            };
+            ProjectNotes::new("notes", props)
+                .on_remove(|_, _, _| {})
+                .into_any_element()
+        });
+        let said = painted(cx);
+        assert!(said.contains("bun install"), "{said}");
+        assert!(!said.contains('`'), "{said}");
     }
 }
