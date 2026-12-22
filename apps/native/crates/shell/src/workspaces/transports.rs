@@ -188,11 +188,14 @@ impl Transports for ShellTransports {
             }
         };
         let (answer, answered) = async_channel::bounded(1);
+        // Given up, as its window's Cancel does, the check ends its ssh too.
+        let given_up = WhenDropped(Cancel::new());
+        let cancel = given_up.0.clone();
         let checking = std::thread::Builder::new()
             .name("althar-workspace-check".into())
             .spawn(move || {
                 let checked = arguments.and_then(|arguments| {
-                    let mut options = RunOptions::new(Cancel::new(), CHECK_TIME);
+                    let mut options = RunOptions::new(cancel, CHECK_TIME);
                     options.environment = Some(environment);
                     let ran = run_program(&program, &arguments, options);
                     // wsl.exe of a release before WSL_UTF8 says it in UTF-16.
@@ -207,6 +210,7 @@ impl Transports for ShellTransports {
                 let _ = answer.try_send(checked);
             });
         Box::pin(async move {
+            let _given_up = given_up;
             checking.map_err(|error| not_yet(&error.to_string()))?;
             answered
                 .recv()
@@ -287,9 +291,63 @@ impl Transports for ShellTransports {
     }
 }
 
+/// Calls work off once nothing waits on it.
+struct WhenDropped(Cancel);
+
+impl Drop for WhenDropped {
+    fn drop(&mut self) {
+        self.0.cancel("");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::status_of;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_check_given_up_ends_its_ssh() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::{Duration, Instant};
+
+        use althar_client::elsewhere::model::SetupTarget;
+        use althar_client::elsewhere::ports::Transports as _;
+        use futures_lite::future::{FutureExt as _, block_on};
+
+        let tools = tempfile::tempdir().unwrap();
+        let (ssh, said) = (tools.path().join("ssh"), tools.path().join("pid"));
+        let script = format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", said.display());
+        std::fs::write(&ssh, script).unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let transports = super::ShellTransports::new(Some(tools.path().to_owned()));
+        let target: SetupTarget =
+            serde_json::from_value(serde_json::json!({ "target": "me@host" })).unwrap();
+        let mut check = transports.inspect(&target);
+        let pid = block_on(async {
+            let running = async {
+                loop {
+                    let pid = std::fs::read_to_string(&said).unwrap_or_default();
+                    if let Ok(pid) = pid.trim().parse::<i32>() {
+                        return Some(pid);
+                    }
+                    async_io::Timer::after(Duration::from_millis(10)).await;
+                }
+            };
+            running
+                .or(async { (&mut check).await.err().and(None) })
+                .await
+        })
+        .expect("ssh runs");
+        drop(check);
+        // SAFETY: signal 0 only asks whether the process is there.
+        let there = || unsafe { libc::kill(pid, 0) } == 0;
+        let by = Instant::now() + Duration::from_secs(10);
+        while there() && Instant::now() < by {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!there(), "its ssh runs still");
+    }
 
     #[test]
     fn reads_a_checks_last_line_of_json() {
