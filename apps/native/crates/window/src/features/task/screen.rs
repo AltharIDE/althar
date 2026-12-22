@@ -30,11 +30,13 @@ use althar_kit_chrome::task_menu::{
     TaskMenuHandlers, TaskMenuProps,
 };
 use althar_kit_chrome::title_bar::{Lights, TitleBar, TitleBarProps};
+use althar_kit_reads::shell::ThreadShellProvider;
 use althar_kit_thread::part::Held;
 use althar_kit_thread::task_face::{TaskFace, clear};
 use althar_kit_thread::thread::ThreadMeasure;
 use althar_kit_thread::thread_skeleton::ThreadSkeleton;
 use althar_kit_thread::virtual_blocks::{Block as KitBlock, Blocks, Ending, VirtualBlocks};
+use althar_kit_thread::workbench::Workbench;
 use althar_store::screens::Thread;
 use althar_store::wire::CollectionKey;
 use althar_words::words;
@@ -59,6 +61,8 @@ use crate::model::Task as Work;
 use crate::models::{Earlier, task_of_thread};
 use crate::navigation::Place;
 use crate::shared::calls::reply_of;
+use crate::shared::code::bench::{BENCH, BenchWidth};
+use crate::shared::code::view::CodeBeside;
 use crate::shared::conversation::Conversation;
 use crate::shared::models::catalog::ModelPrefs;
 use crate::shared::tasks::TaskStatus;
@@ -68,9 +72,9 @@ use crate::shared::words::{MINUTE, SECOND, clock, short_folder};
 use crate::state::Saved;
 use crate::styles;
 use crate::views::live::{Holds, Live, scope};
-use crate::views::{Goes, Going};
+use crate::views::{Goes, Going, typing};
 
-static STYLES: Module = styles::module("features/task/Task.module.css");
+static STYLES: Module = styles::module("renderer/features/task/Task.module.css");
 
 /// How long a title may be, as the runtime keeps it.
 const TITLE_LENGTH: usize = 60;
@@ -114,6 +118,10 @@ pub struct TaskScreen {
     /// Told how often anything it hears moved.
     heard: u64,
     parts: PartReads,
+    /// The code its lead names, and the file open beside its thread.
+    code: CodeBeside,
+    /// The width of what is open beside it.
+    bench: BenchWidth,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
     face: Option<Face>,
     asking: Option<String>,
@@ -159,6 +167,8 @@ impl TaskScreen {
         let workspace = live.read(cx).workspace().clone();
         let (scope, telling) = scope(&workspace, cx);
         let parts = PartReads::new(workspace.clone(), &scope);
+        let code = CodeBeside::new(workspace.clone(), &thread_id, &scope);
+        let bench = BenchWidth::new(saved.clone(), BENCH, 1280., &scope);
         let moving = Rc::new(Cell::new(false));
         // The screen's own scope hears the task; what is written is told to the composer alone.
         let ticking = {
@@ -230,6 +240,8 @@ impl TaskScreen {
             made_of: None,
             heard: 0,
             parts,
+            code,
+            bench,
             face: None,
             asking: None,
             permitting: false,
@@ -690,16 +702,52 @@ impl TaskScreen {
         self.goes.go(Place::on(self.workspace.clone(), at), cx);
     }
 
+    /// What is open beside the thread, on its workbench: as wide as the person drew it.
+    fn workbench(
+        &self,
+        width: f32,
+        panel: gpui_kit::AnyElement,
+        me: &WeakEntity<TaskScreen>,
+    ) -> Workbench {
+        let hears = |then: fn(&BenchWidth, f64)| {
+            let me = me.clone();
+            move |width: f32, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| {
+                    then(&this.bench, f64::from(width));
+                    cx.notify();
+                });
+            }
+        };
+        let resets = me.clone();
+        Workbench::new(
+            "task-workbench",
+            width,
+            self.bench.min() as f32,
+            self.bench.max(None) as f32,
+        )
+        .held([Held::Any(panel)])
+        .on_width(hears(|bench, width| bench.set(width)))
+        .on_commit(hears(|bench, width| bench.keep(width)))
+        .on_reset(move |_, cx| {
+            let _ = resets.update(cx, |this, cx| {
+                this.bench.reset();
+                cx.notify();
+            });
+        })
+    }
+
     fn conversation_face(
         &mut self,
         head: &Rc<ThreadSnapshot>,
         items: &Rc<Vec<ThreadItem>>,
         now: Timestamp,
+        window: &Window,
         cx: &mut Context<TaskScreen>,
     ) -> AnyElement {
         let rounds = self.made(head, items, now, cx);
         let count = rounds.blocks.len();
         let me = cx.entity().downgrade();
+        let me_too = me.clone();
         let on_call: OnCall = {
             let me = me.clone();
             Rc::new(move |act, _, cx| {
@@ -743,6 +791,7 @@ impl TaskScreen {
                 rounds.ending(at - 1)
             }
         };
+        self.code.set_task(Some(&head.task.id));
         let list = VirtualBlocks::new(&self.blocks, render)
             .ending(ending)
             .label(words().app.task.view.thread);
@@ -751,8 +800,20 @@ impl TaskScreen {
             .composer(self.composer.clone());
         if let Some(beside) = &self.beside {
             face = face.panel(div().size_full().child(beside.clone()).into_any_element());
+        } else {
+            self.bench
+                .resized(f64::from(f32::from(window.viewport_size().width)));
+            let width = self.bench.width(None) as f32;
+            if let Some(panel) = self.code.panel(width, now) {
+                face = face
+                    .panel_width(width)
+                    .panel(self.workbench(width, panel, &me_too).into_any_element());
+            }
         }
-        el(&STYLES, "face").element(face).into_any_element()
+        // What the lead names opens beside the thread, from any part of it.
+        el(&STYLES, "face")
+            .element(ThreadShellProvider::new(self.code.shell(), face))
+            .into_any_element()
     }
 
     /// A review running now, while its lead waits: by who reviews, and for how long.
@@ -852,7 +913,7 @@ impl TaskScreen {
         let here = |act: fn(&mut TaskScreen, &mut Context<TaskScreen>)| -> Option<Act> {
             let me = me.clone();
             Some(Rc::new(move |_: &mut Window, cx: &mut App| {
-                let _ = me.update(cx, |this, cx| act(this, cx));
+                let _ = me.update(cx, act);
             }))
         };
         let drafts: Vec<String> = task
@@ -869,7 +930,7 @@ impl TaskScreen {
         let props = TaskMenuProps {
             toward: task.toward.clone().map(Into::into),
             merged: can(TaskAction::LeaveOut),
-            conflicts: (!settled).then(|| ConflictsProps {
+            conflicts: (!settled).then_some(ConflictsProps {
                 choice: match task.resolve_conflicts.task {
                     None => TaskConflicts::Project,
                     Some(true) => TaskConflicts::On,
@@ -877,11 +938,11 @@ impl TaskScreen {
                 },
                 project: task.resolve_conflicts.project,
             }),
-            allow_everything: (!settled).then(|| AllowEverythingProps {
+            allow_everything: (!settled).then_some(AllowEverythingProps {
                 on: task.allow_everything.task,
                 project: task.allow_everything.project,
             }),
-            shelf: shelves.then(|| ShelfProps {
+            shelf: shelves.then_some(ShelfProps {
                 to: if scratch {
                     ShelfTo::Board
                 } else {
@@ -994,7 +1055,7 @@ impl TaskScreen {
                         .find(|agent| agent.id == id)
                         .map_or_else(|| id.to_owned(), |agent| agent.name.clone())
                 },
-                place: &crate::shared::words::device().this,
+                place: crate::shared::words::device().this,
                 merge_waits: &waits_as_read,
                 clock: &|iso| clock(iso, now),
             },
@@ -1250,13 +1311,20 @@ impl TaskScreen {
     }
 
     /// c, o and g switch the faces, and Escape goes back to the project: never while typing, or with something else open.
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<TaskScreen>) {
+    fn key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<TaskScreen>,
+    ) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
         if modifiers.control || modifiers.alt || modifiers.platform {
             return;
         }
-        if self.abandoning.is_some() || self.attaching.is_some() || self.renaming {
+        // Never while something is typed, or with something else open.
+        if self.abandoning.is_some() || self.attaching.is_some() || self.renaming || typing(window)
+        {
             return;
         }
         let graph = self.model.head().is_some_and(|head| {
@@ -1266,6 +1334,8 @@ impl TaskScreen {
                 .is_some_and(|graph| !graph.is_empty())
         });
         match keystroke.key.as_str() {
+            // What is open beside it closes first.
+            "escape" if self.code.close() => {}
             "escape" => self.back(cx),
             "c" => self.set_face(Face::Talk, cx),
             "o" => self.set_face(Face::Out, cx),
@@ -1322,7 +1392,7 @@ fn opening(earlier: &(bool, Option<String>), me: &WeakEntity<TaskScreen>) -> Vec
 }
 
 impl Render for TaskScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<TaskScreen>) -> impl IntoElement {
         if let Some(thread) = self.thread.clone() {
             self.model.read(&thread);
         }
@@ -1354,7 +1424,7 @@ impl Render for TaskScreen {
         let items = self.model.items();
         let bar = self.bar(&head, &items, now, cx);
         let face = match self.shown_face(&head) {
-            Face::Talk => self.conversation_face(&head, &items, now, cx),
+            Face::Talk => self.conversation_face(&head, &items, now, window, cx),
             // What it made (`Outputs.tsx`) and its steps (`GraphFace.tsx`) are drawn next.
             Face::Out | Face::Graph => el(&STYLES, "outputsFace").into_any_element(),
         };

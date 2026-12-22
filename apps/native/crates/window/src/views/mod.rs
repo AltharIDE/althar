@@ -150,3 +150,11 @@ pub fn opener(
             pressing.tell(Going::Pressed(pressed_on.clone()), cx)
         })
 }
+
+/// Whether what has the focus takes what is typed: a screen's keys leave it alone.
+pub fn typing(window: &gpui_kit::Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|context| context.contains("Input"))
+}
