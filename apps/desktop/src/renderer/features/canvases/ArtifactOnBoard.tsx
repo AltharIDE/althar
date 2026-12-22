@@ -7,7 +7,6 @@ import { TaskStatus } from '@althar/ui/foundations'
 
 import { messageOf, newCommandId } from '../../data/client'
 import { useServices } from '../../data/Services'
-import { ago } from '../../shared/words/time'
 import { useArtifact } from './ArtifactInThread'
 
 /*
@@ -123,17 +122,7 @@ export function ArtifactOnBoard({
   const asks = call !== null
   // Nothing drawn yet: the board's own card, said to be an artifact, and nothing on it moves.
   if (latest === undefined && !asks)
-    return (
-      <BoardCard
-        status={TaskStatus.Running}
-        word={artifactOnBoardText.drawing}
-        artifact
-        at={ago(work.startedAt ?? work.createdAt)}
-        title={work.title}
-        onOpen={open}
-        {...rest}
-      />
-    )
+    return <BoardCard status={TaskStatus.Running} word={artifactOnBoardText.drawing} artifact title={work.title} onOpen={open} {...rest} />
   const choices = choicesOf(call)
   const answer = (value: string) => {
     if (call === null || choices === null) return

@@ -9,8 +9,34 @@ import { budget } from '@althar/testing/budget'
 import { expect } from '@playwright/test'
 
 import { appEnv, failRefused, refusedLog } from '../support'
-import type { App, AriaAttribute, Expectations, LaunchOptions, Loc, Role, RoleOptions, Scope, TextOptions, Win } from './app'
-import { attributeOf, boundsOf, type Found, keystroke, resolve, type Step, textOf, type Tree, visibleOf } from './nativeTree'
+import type {
+  App,
+  AriaAttribute,
+  Box,
+  Expectations,
+  Expected,
+  LaunchOptions,
+  Loc,
+  Role,
+  RoleOptions,
+  Scope,
+  TextOptions,
+  Wait,
+  Win,
+} from './app'
+import {
+  attributeOf,
+  boundsOf,
+  type Element,
+  type Found,
+  keystroke,
+  nameOf,
+  resolve,
+  type Step,
+  textOf,
+  type Tree,
+  visibleOf,
+} from './nativeTree'
 
 /*
  * The driver on the native app (apps/native/crates/app, built with `--features test-hooks`): launched with the
@@ -25,8 +51,13 @@ const program = () =>
   process.env.ALTHAR_NATIVE_APP ??
   join(process.env.CARGO_TARGET_DIR ?? join(import.meta.dirname, '..', '..', '..', 'native', 'target'), 'release', 'althar-native')
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 /** How often a wait looks again at the window, in ms. */
 const LOOK = 100
+
+/** How many Tab stops `focus` walks before it gives up on reaching a part. */
+const STOPS = 80
 
 interface Hooks {
   /** Says a command, and what the app answered; fails where it says it couldn't. */
@@ -86,6 +117,8 @@ const described = (steps: ReadonlyArray<Step>): string =>
       if (step.by === 'role')
         return `getByRole(${said(step.role)}${step.options.name === undefined ? '' : `, { name: ${said(step.options.name)} }`})`
       if (step.by === 'text') return `getByText(${said(step.text)})`
+      if (step.by === 'label') return `getByLabel(${said(step.text)})`
+      if (step.by === 'placeholder') return `getByPlaceholder(${said(step.text)})`
       if (step.by === 'nth') return `nth(${step.index})`
       if (step.by === 'filter') return `filter(${step.hasText === undefined ? '' : said(step.hasText)})`
       // `a.or(b)` is kept as two steps, each `or` one of them.
@@ -146,8 +179,8 @@ export const launchNative = async (home: string, env: Record<string, string>, op
   const tree = async () => (await hooks.ask('tree')) as unknown as Tree
 
   /** The one part `steps` find, once it is there (and showing, where `showing`); several fail at once, as Playwright's strict locators do. */
-  const one = async (steps: ReadonlyArray<Step>, showing: boolean): Promise<{ found: Found; tree: Tree }> => {
-    const by = performance.now() + budget.medium
+  const one = async (steps: ReadonlyArray<Step>, showing: boolean, timeout = budget.medium): Promise<{ found: Found; tree: Tree }> => {
+    const by = performance.now() + timeout
     for (;;) {
       const now = await tree()
       const found = resolve(now, steps)
@@ -156,7 +189,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       const [only] = found
       if (only !== undefined && (!showing || visibleOf(only))) return { found: only, tree: now }
       if (performance.now() > by)
-        throw new Error(`${described(steps)} wasn’t ${showing ? 'showing' : 'there'} in ${budget.medium / 1000} s; ${shows(now)}`)
+        throw new Error(`${described(steps)} wasn’t ${showing ? 'showing' : 'there'} in ${timeout / 1000} s; ${shows(now)}`)
       await sleep(LOOK)
     }
   }
@@ -187,7 +220,22 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     return only === undefined ? 'absent' : visibleOf(only) ? 'visible' : 'hidden'
   }
 
-  const shoot = async (path: string, box?: Found) => {
+  /** Wheels over the part's column of the window, a part of its height at a time, until it shows whole. */
+  const toView = async (steps: ReadonlyArray<Step>) => {
+    const by = performance.now() + budget.medium
+    for (;;) {
+      const { found, tree: now } = await one(steps, false)
+      const box = boundsOf(found)
+      if (visibleOf(found) && box.y >= 0 && box.y + Math.min(box.height, now.height) <= now.height) return
+      if (performance.now() > by) throw new Error(`${described(steps)} didn’t scroll into view; ${shows(now)}`)
+      const away = box.y + box.height / 2 - now.height / 2
+      await hooks.ask(
+        `scroll ${box.x + box.width / 2} ${now.height / 2} 0 ${-Math.sign(away) * Math.min(Math.abs(away), now.height / 2)} pixels`,
+      )
+    }
+  }
+
+  const shoot = async (path: string, box?: Box) => {
     mkdirSync(dirname(path), { recursive: true })
     const whole = box === undefined ? path : join(folder, 'whole.png')
     try {
@@ -197,15 +245,28 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       if (process.platform !== 'linux' || child.pid === undefined) throw error
       xShot(child.pid, whole)
     }
-    if (box !== undefined) crop(whole, path, boundsOf(box), (await tree()).scale)
+    if (box !== undefined) crop(whole, path, box, (await tree()).scale)
   }
 
   const scope = (before: ReadonlyArray<Step>): Scope => ({
     getByRole: (role: Role, options: RoleOptions = {}) => loc([...before, { by: 'role', role, options }]),
     getByText: (text, options: TextOptions = {}) => loc([...before, { by: 'text', text, options }]),
+    getByLabel: (text, options: TextOptions = {}) => loc([...before, { by: 'label', text, options }]),
+    getByPlaceholder: (text, options: TextOptions = {}) => loc([...before, { by: 'placeholder', text, options }]),
   })
 
   const STEPS = new WeakMap<Loc, ReadonlyArray<Step>>()
+  const stepsOf = (other: Loc): ReadonlyArray<Step> => {
+    const theirs = STEPS.get(other)
+    if (theirs === undefined) throw new Error('A locator takes another of the same app')
+    return theirs
+  }
+  /** Where the pointer is: gpui-kit's driver takes a place with each press, as a page's pointer keeps its own. */
+  let pointer = { x: 0, y: 0 }
+  const point = async (x: number, y: number) => {
+    pointer = { x, y }
+    await hooks.ask(`move ${x} ${y}`)
+  }
 
   const loc = (steps: ReadonlyArray<Step>): Loc => {
     const what = () => described(steps)
@@ -224,57 +285,100 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     }
     const textNow = async () => normal(String(await now(textOf)))
     const attributeNow = (name: AriaAttribute) => () => now((_, found) => attributeOf(found, name))
-    const click = async () => {
-      const box = boundsOf((await one(steps, true)).found)
-      await hooks.ask(`click ${box.x + box.width / 2} ${box.y + box.height / 2}`)
+    const middle = async (timeout?: number) => {
+      const box = boundsOf((await one(steps, true, timeout)).found)
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    const click = async (options?: { readonly timeout?: number }) => {
+      pointer = await middle(options?.timeout)
+      await hooks.ask(`click ${pointer.x} ${pointer.y}`)
     }
     /** Has the part take keys: a field by a click on it, where it hasn't focus already. */
-    const focus = async () => {
+    const has = async () => {
       const { found } = await one(steps, true)
-      if ('element' in found && found.element.focused === true) return
-      if ('element' in found && found.element.role !== null && /input/.test(found.element.role)) return click()
-      throw new Error(`${what()} can’t take keys in the native app without a click, which would press it`)
+      return 'element' in found && found.element.focused === true
+    }
+    // As the keyboard gives it: a click would press it, and put a field's caret where it landed.
+    const focus = async () => {
+      for (let stop = 0; stop < STOPS; stop++) {
+        if (await has()) return
+        await hooks.ask('key tab')
+      }
+      throw new Error(`Tab doesn’t reach ${what()} in ${STOPS} stops; ${shows(await tree())}`)
     }
     const wait = (options?: { readonly timeout?: number }) => ({ timeout: budget.medium, ...options, message: what() })
-    const expected: Expectations = {
-      toBeVisible: (options) => saying(expect.poll(() => standing(steps), wait(options)).toBe('visible')),
-      toBeHidden: (options) => saying(expect.poll(() => standing(steps), wait(options)).toMatch(/^(hidden|absent)$/)),
-      toHaveCount: (count, options) => saying(expect.poll(async () => resolve(await tree(), steps).length, wait(options)).toBe(count)),
-      toHaveText: (wanted, options) =>
-        saying(
-          wanted instanceof RegExp
-            ? expect.poll(textNow, wait(options)).toMatch(wanted)
-            : expect.poll(textNow, wait(options)).toBe(normal(wanted)),
-        ),
-      toContainText: (wanted, options) =>
-        saying(
-          wanted instanceof RegExp
-            ? expect.poll(textNow, wait(options)).toMatch(wanted)
-            : expect.poll(textNow, wait(options)).toContain(normal(wanted)),
-        ),
-      toHaveAttribute: (name, value, options) =>
-        saying(
-          value instanceof RegExp
-            ? expect.poll(attributeNow(name), wait(options)).toMatch(value)
-            : expect.poll(attributeNow(name), wait(options)).toBe(value),
-        ),
-      toBeChecked: (options) => saying(expect.poll(attributeNow('aria-checked'), wait(options)).toBe(String(options?.checked ?? true))),
+    const said = (wanted: string | RegExp, read: () => Promise<string>, not: boolean, options?: Wait) => {
+      // That it isn't so is said of a part that is there, as Playwright says it: one that isn't yet is waited for.
+      if (not)
+        return saying(
+          expect
+            .poll(async () => {
+              const says = await read()
+              const so = wanted instanceof RegExp ? wanted.test(says) : says === wanted
+              return { says, isNot: !so && !/^\(\d+ parts\)$/.test(says) }
+            }, wait(options))
+            .toMatchObject({ isNot: true }),
+        )
+      const poll = expect.poll(read, wait(options))
+      return saying(wanted instanceof RegExp ? poll.toMatch(wanted) : poll.toBe(wanted))
     }
+    /** That what `read` says now is `yes`, or with `not` that it isn't. */
+    const is = (yes: string | RegExp, read: () => Promise<string>, not: boolean) => (options?: Wait) => said(yes, read, not, options)
+    const state = (read: (element: Element) => boolean | undefined) => async () =>
+      String(await now((_, found) => ('element' in found ? (read(found.element) ?? false) : false)))
+    const stands = () => standing(steps)
+    const counted = async () => String(resolve(await tree(), steps).length)
+    const checks = (not: boolean): Expectations => ({
+      toBeVisible: is('visible', stands, not),
+      toBeHidden: is(/^(hidden|absent)$/, stands, not),
+      toBeAttached: is(/^(visible|hidden)$/, stands, not),
+      // Part of it shows inside its clip and the window's: what the tree says of a part that is visible.
+      toBeInViewport: is('visible', stands, not),
+      toHaveCount: (count, options) => said(String(count), counted, not, options),
+      toHaveText: (wanted, options) => said(wanted instanceof RegExp ? wanted : normal(wanted), textNow, not, options),
+      toContainText: (wanted, options) =>
+        said(wanted instanceof RegExp ? wanted : new RegExp(escaped(normal(wanted))), textNow, not, options),
+      toHaveAttribute: (name, value, options) => said(value, async () => String(await attributeNow(name)()), not, options),
+      toBeChecked: (options) =>
+        said(String(options?.checked ?? true), async () => String(await attributeNow('aria-checked')()), not, options),
+      toBeDisabled: is(
+        'true',
+        state((element) => element.disabled),
+        not,
+      ),
+      toBeEnabled: is(
+        'false',
+        state((element) => element.disabled),
+        not,
+      ),
+      toBeFocused: is(
+        'true',
+        state((element) => element.focused),
+        not,
+      ),
+      toHaveAccessibleName: (name, options) =>
+        said(name, () => now((tree, found) => ('element' in found ? nameOf(tree, found.element) : '')), not, options),
+      toHaveValue: (value, options) =>
+        said(value, () => now((_, found) => ('element' in found ? (found.element.value ?? '') : '')), not, options),
+    })
+    const expected: Expected = { ...checks(false), not: checks(true) }
     const made: Loc = {
       ...scope(steps),
       first: () => loc([...steps, { by: 'first' }]),
       last: () => loc([...steps, { by: 'last' }]),
       nth: (index) => loc([...steps, { by: 'nth', index }]),
-      filter: (options) => loc([...steps, { by: 'filter', ...options }]),
-      or: (other) => {
-        const theirs = STEPS.get(other)
-        if (theirs === undefined) throw new Error('`or` takes a locator of the same app')
-        return loc([
+      filter: ({ has, ...options }) => loc([...steps, { by: 'filter', ...options, ...(has ? { has: stepsOf(has) } : {}) }]),
+      or: (other) =>
+        loc([
           { by: 'or', other: steps },
-          { by: 'or', other: theirs },
-        ])
-      },
+          { by: 'or', other: stepsOf(other) },
+        ]),
       click,
+      hover: async () => {
+        const { x, y } = await middle()
+        await point(x, y)
+      },
+      focus,
       fill: async (words) => {
         await focus()
         await hooks.ask(`key ${keystroke('ControlOrMeta+a')}`)
@@ -284,6 +388,14 @@ export const launchNative = async (home: string, env: Record<string, string>, op
         await focus()
         await hooks.ask(`key ${keystroke(chord)}`)
       },
+      pressSequentially: async (words) => {
+        await focus()
+        await hooks.ask(`type ${JSON.stringify(words)}`)
+      },
+      waitFor: async (options) => void (await one(steps, true, options?.timeout)),
+      scrollIntoViewIfNeeded: () => toView(steps),
+      boundingBox: async () => boundsOf((await one(steps, false)).found),
+      all: async () => resolve(await tree(), steps).map((_, index) => loc([...steps, { by: 'nth', index }])),
       count: async () => resolve(await tree(), steps).length,
       isVisible: async () => {
         const now = await standing(steps)
@@ -292,7 +404,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
       },
       textContent: text,
       getAttribute: attribute,
-      screenshot: async ({ path }) => shoot(path, (await one(steps, true)).found),
+      screenshot: async ({ path }) => shoot(path, boundsOf((await one(steps, true)).found)),
       expected,
     }
     STEPS.set(made, steps)
@@ -304,6 +416,22 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     keyboard: {
       press: async (chord) => void (await hooks.ask(`key ${keystroke(chord)}`)),
       type: async (words) => void (await hooks.ask(`type ${JSON.stringify(words)}`)),
+    },
+    mouse: {
+      move: async (x, y, options) => {
+        const from = pointer
+        const steps = options?.steps ?? 1
+        for (let step = 1; step <= steps; step++)
+          await point(from.x + ((x - from.x) * step) / steps, from.y + ((y - from.y) * step) / steps)
+      },
+      down: async () => void (await hooks.ask(`down ${pointer.x} ${pointer.y}`)),
+      up: async () => void (await hooks.ask(`up ${pointer.x} ${pointer.y}`)),
+      click: async (x, y) => {
+        pointer = { x, y }
+        await hooks.ask(`click ${x} ${y}`)
+      },
+      // A page's wheel moves what it shows down by a positive `y`; GPUI's moves the content, so the other way.
+      wheel: async (x, y) => void (await hooks.ask(`scroll ${pointer.x} ${pointer.y} ${-x} ${-y} pixels`)),
     },
     setSize: async (width, height) => {
       await hooks.ask(`resize ${width} ${height}`)
@@ -320,7 +448,7 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
     appearance: async () => ((await hooks.ask('window')).appearance === 'dark' ? 'dark' : 'light'),
     still: async () => void (await hooks.ask('still')),
-    screenshot: ({ path }) => shoot(path),
+    screenshot: ({ path, clip }) => shoot(path, clip),
     reload: () => Promise.reject(new Error('The native window has no reload: relaunch the app on its home instead')),
   }
 

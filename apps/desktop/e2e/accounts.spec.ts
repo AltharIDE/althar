@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, startTask } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, startTask } from './driver/flows'
 
 /*
  * Several accounts per agent (ADR-012), as the person sees them: added in
@@ -18,10 +19,11 @@ import { launch, openFirstProject, startTask } from './support'
 test('adds an account and keeps work on the requested agent without quota notices', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const repo = repository(home)
-  const { electronApp, page } = await launch(home, { ALTHAR_FAKE_OUT: 'claude-code@usual:3600' })
+  const app = await launch(home, { ALTHAR_FAKE_OUT: 'claude-code@usual:3600' })
+  const page = app.window
   const tabs = page.getByRole('navigation', { name: 'Projects' })
   try {
-    await openFirstProject(electronApp, page, repo)
+    await openFirstProject(app, repo)
     await expect(page.getByRole('heading', { name: 'kestrel', level: 1 })).toBeVisible()
 
     // Another account, added in Settings › Agents, in Claude Code opened.
@@ -65,7 +67,7 @@ test('adds an account and keeps work on the requested agent without quota notice
     await expect(page.getByText(/Checkout retries once when the payment call fails/).first()).toBeVisible()
     await page.screenshot({ path: 'test-results/accounts-moved.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
   // Confirm the same agent used the connected account, rather than silently moving the task to another agent.
   const store = new DatabaseSync(join(home, 'profile', 'althar.sqlite'), { readOnly: true })

@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, startTask, still, toConversation } from './support'
+import { expect, launch, type Loc, type Win } from './driver/driver'
+import { openFirstProject, say, startTask, toConversation } from './driver/flows'
 
 /*
  * A signed-out agent's error, in a real window with the fake agent
@@ -18,36 +19,35 @@ import { launch, openFirstProject, say, startTask, still, toConversation } from 
  */
 
 /** One element, at 1×. */
-const shoot = (target: Locator, name: string) =>
-  target.screenshot({ path: `test-results/signed-out-${name}.png`, scale: 'css', animations: 'disabled' })
+const shoot = (target: Loc, name: string) => target.screenshot({ path: `test-results/signed-out-${name}.png`, animations: 'disabled' })
 
 /** The person's last message and what follows it, at 1×. */
-const shootTurn = async (page: Page, thread: Locator, name: string) => {
+const shootTurn = async (page: Win, thread: Loc, name: string) => {
   const from = await thread.getByRole('article', { name: /^You/ }).last().boundingBox()
   const to = await thread.getByRole('article').last().boundingBox()
   if (from === null || to === null) throw new Error('Nothing to shoot')
   const x = Math.min(from.x, to.x) - 20
   const right = Math.max(from.x + from.width, to.x + to.width) + 20
   const clip = { x, y: from.y - 16, width: right - x, height: to.y + to.height + 20 - (from.y - 16) }
-  await page.screenshot({ path: `test-results/signed-out-${name}.png`, clip, scale: 'css', animations: 'disabled' })
+  await page.screenshot({ path: `test-results/signed-out-${name}.png`, clip, animations: 'disabled' })
 }
 
 const opened = async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   const projects = join(home, 'Projects')
   mkdirSync(projects)
-  const launched = await launch(home)
-  await openFirstProject(launched.electronApp, launched.page, repository(projects))
-  return launched
+  const app = await launch(home)
+  await openFirstProject(app, repository(projects))
+  return { app, page: app.window }
 }
 
 test('a signed-out coordinator leads to its sign-in in Settings, and back to trying again', async () => {
-  const { electronApp, page } = await opened()
+  const { app, page } = await opened()
   try {
     const conversation = page.getByRole('region', { name: 'Conversation' })
     await say(page, 'Why is checkout slow? [signed-out]')
     await expect(conversation.getByText(/is signed out\./)).toBeVisible()
-    await still(page)
+    await page.still()
     await shootTurn(page, conversation, 'coordinator')
 
     await conversation.getByRole('button', { name: 'Sign in again' }).click()
@@ -55,7 +55,7 @@ test('a signed-out coordinator leads to its sign-in in Settings, and back to try
     await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
     const accounts = page.getByRole('list', { name: /accounts$/ })
     await expect(accounts.getByRole('button', { name: 'Cancel signing in' })).toBeVisible()
-    await still(page)
+    await page.still()
     await shoot(page.getByRole('main'), 'settings')
 
     // Back on the project, where it was, Try again sends what the person said again.
@@ -69,12 +69,12 @@ test('a signed-out coordinator leads to its sign-in in Settings, and back to try
     await expect(conversation.getByText(/is signed out\./)).toHaveCount(2)
     await expect(conversation.getByRole('button', { name: 'Sign in again' })).toBeVisible()
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
 test('a step whose lead is signed out asks at once, with Sign in again first', async () => {
-  const { electronApp, page } = await opened()
+  const { app, page } = await opened()
   try {
     await startTask(page, 'Fix the heading', '[lead:signed-out]')
     // Its card asks at once, Open task becoming Answer: pressed once it has, rather than whichever it is when looked at.
@@ -87,15 +87,15 @@ test('a step whose lead is signed out asks at once, with Sign in again first', a
     await expect(call).toBeVisible()
     // Signed out, its lead can't be told anything.
     await expect(thread.getByRole('button', { name: 'Tell the lead' })).toHaveCount(0)
-    await still(page)
+    await page.still()
     // Down to the call's own buttons, under the round, across the thread.
     const from = await thread.getByRole('article', { name: /^You/ }).last().boundingBox()
     const across = await thread.boundingBox()
     const to = await call.boundingBox()
     if (from === null || across === null || to === null) throw new Error('Nothing to shoot')
     const clip = { x: across.x, y: from.y - 16, width: across.width + 40, height: to.y + to.height + 28 - (from.y - 16) }
-    await page.screenshot({ path: 'test-results/signed-out-step.png', clip, scale: 'css', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/signed-out-step.png', clip, animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
