@@ -10,7 +10,9 @@ use std::rc::Rc;
 use althar_client::CallPort;
 use althar_client::reads::{Read, ReadKey};
 use althar_contract::{CoordinatorSnapshotAccepting, ErrorCode, ErrorCodeNotFound, SessionSummary};
+use althar_window::shared::composer::attachments::Outgoing;
 use althar_window::shared::conversation::model::{Conversation, ConversationOf, Head, SEND};
+use althar_window::shared::items::images::sent_of;
 use althar_window::shared::models::Choice;
 use futures_lite::future::FutureExt;
 use serde::Deserialize;
@@ -197,7 +199,9 @@ fn sends_a_message_waiting_its_turn_now_taking_it_back_first() {
     opened.calls.accept("Send");
     let unsent = Rc::new(Cell::new(false));
     let told = unsent.clone();
-    conversation.send_queued_now("m1", "Now, please", 2.0, move || told.set(true));
+    conversation.send_queued_now("m1", "Now, please", 2.0, &Outgoing::default(), move || {
+        told.set(true)
+    });
     assert!(conversation.withdrawn("m1"));
     opened.runtime.run();
     assert_eq!(opened.calls.made_of("TakeBack")[0]["itemId"], "m1");
@@ -291,4 +295,88 @@ fn answers_the_agents_question_saying_what_went_wrong_in_words() {
         .detach(async move { *kept.borrow_mut() = Some(answering.await) });
     opened.runtime.run();
     assert!(said.borrow().as_ref().is_some_and(|words| words.is_some()));
+}
+
+/// A picture by the digest the store keeps it by, and a file by its copy.
+fn with_a_picture() -> Outgoing {
+    Outgoing {
+        sent: vec![sent_of(None, "abc", "shot.png")],
+        dictated: true,
+        ..Outgoing::default()
+    }
+}
+
+#[test]
+fn a_message_waiting_goes_now_with_what_it_went_with_and_is_put_back_only_where_it_was_taken_back()
+{
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.accept("TakeBack");
+    opened.calls.accept("Send");
+    let unsent = Rc::new(Cell::new(0));
+    let telling = || {
+        let unsent = unsent.clone();
+        move || unsent.set(unsent.get() + 1)
+    };
+    conversation.send_queued_now("m1", "Now", 2.0, &with_a_picture(), telling());
+    assert!(conversation.pending(), "on its way from the press");
+    opened.runtime.run();
+    let send = &opened.calls.made_of("Send")[0];
+    assert_eq!(
+        send["images"],
+        json!([{ "digest": "abc", "name": "shot.png" }])
+    );
+    assert_eq!(send["dictated"], true);
+    assert_eq!(unsent.get(), 0);
+
+    // Taken back, and not taken again: it goes back in the composer.
+    let gone = ErrorCode::NotFound(ErrorCodeNotFound::default());
+    opened.calls.refuse("Send", gone.clone());
+    conversation.send_queued_now("m2", "Now", 2.0, &with_a_picture(), telling());
+    opened.runtime.run();
+    assert_eq!(unsent.get(), 1);
+
+    // The agent already had it: it stays where it was, and is never said twice.
+    opened.calls.refuse("TakeBack", gone);
+    conversation.send_queued_now("m3", "Now", 2.0, &with_a_picture(), telling());
+    opened.runtime.run();
+    assert_eq!((unsent.get(), opened.calls.made_of("Send").len()), (1, 2));
+    assert!(!conversation.withdrawn("m3"));
+}
+
+#[test]
+fn hands_over_to_another_agent_with_what_goes_with_the_words() {
+    let opened = opened();
+    let conversation = talking(
+        &opened,
+        json!({ "threadId": "t1", "session": session(true) }),
+        true,
+    );
+    opened.calls.answer("SwitchAgent", |_| Ok(json!("s2")));
+    let accepted = Rc::new(Cell::new(false));
+    let told = accepted.clone();
+    let outgoing = Outgoing {
+        on_accepted: Some(Rc::new(move || told.set(true))),
+        ..with_a_picture()
+    };
+    let choice = Choice::new("codex", Some("large"), None);
+    let taken = went(
+        &opened,
+        conversation.hand_over(&choice, "Go on", 2.0, &outgoing),
+    );
+    opened.runtime.run();
+    assert_eq!((taken.get(), accepted.get()), (Some(true), true));
+    let switch = &opened.calls.made_of("SwitchAgent")[0];
+    assert_eq!(
+        (switch["agentId"].as_str(), switch["body"].as_str()),
+        (Some("codex"), Some("Go on"))
+    );
+    assert_eq!(
+        switch["images"],
+        json!([{ "digest": "abc", "name": "shot.png" }])
+    );
 }

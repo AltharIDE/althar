@@ -18,5 +18,6 @@ pub mod models;
 pub mod repositories;
 pub mod tasks;
 pub mod thread;
+pub mod ticks;
 pub mod window;
 pub mod words;

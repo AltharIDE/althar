@@ -877,6 +877,19 @@ mod plays {
             .collect()
     }
 
+    /// A tip only says more of what is under it: the page keeps its keys while one shows, as it doesn't under a menu.
+    #[test]
+    fn a_tip_leaves_the_page_its_keys() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            Tooltip::new("a", IconButton::new("a", IconName::Plus, "Add"), "Add").into_any_element()
+        });
+        keys("tab", cx);
+        after(Duration::ZERO, cx);
+        assert_eq!(tips(cx), ["Add"]);
+        assert!(!cx.update(|window, cx| crate::primitives::overlaid(window, cx)));
+    }
+
     /// Focus from the keyboard opens a tip at once; tips show one at a time: the next shuts the one before it.
     #[test]
     fn focus_opens_one_tip_at_a_time_at_once() {
