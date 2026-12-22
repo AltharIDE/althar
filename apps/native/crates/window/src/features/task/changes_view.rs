@@ -14,6 +14,7 @@ use althar_kit_outputs::{
 };
 use althar_kit_reads::diff::DiffLine;
 use althar_kit_reads::finding_note::{FindingWeight, NotedFinding, NotedFindingState};
+use althar_kit_reads::markdown::{DrawImage, FileImage};
 use gpui_kit::{AnyElement, App, SharedString, Window};
 use jiff::Timestamp;
 
@@ -229,6 +230,7 @@ pub fn changes(
     now: Timestamp,
     actions: Option<AnyElement>,
     open: Option<OpenPath>,
+    image: Option<DrawImage<FileImage>>,
 ) -> Option<ChangeView> {
     let changes = model.changes();
     changes.look(head);
@@ -287,10 +289,7 @@ pub fn changes(
     .on_edit_comment(move |id, note, _, _| edits.edit(id, note))
     .on_remove_comment(move |id, _, _| removes.remove(id))
     .on_send_comments(move |_, _| sends.send_comments())
-    .markdown(ChangeViewMarkdown {
-        open,
-        ..ChangeViewMarkdown::default()
-    });
+    .markdown(ChangeViewMarkdown { open, image });
     if head.task.phase != Some(TaskPhase::Settled) {
         let adds = does();
         view = view.on_comment(move |comment, _, _| adds.add(written(comment)));

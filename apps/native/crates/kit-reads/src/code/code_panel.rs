@@ -18,8 +18,8 @@ use althar_kit::{
 };
 use althar_words::{types::CodeViewText, words};
 use gpui_kit::{
-    AnyElement, App, ElementId, Hsla, IntoElement, ParentElement as _, RenderOnce, SharedString,
-    Window,
+    AnyElement, App, ElementId, Hsla, IntoElement, KeyDownEvent, ParentElement as _, RenderOnce,
+    SharedString, Window,
 };
 
 use super::{
@@ -29,7 +29,9 @@ use super::{
 };
 use crate::{
     diff::{Diff, DiffLine},
-    markdown::{Markdown, MarkdownFile, MarkdownMarks, MarkdownSize, mark_changes},
+    markdown::{
+        DrawImage, FileImage, Markdown, MarkdownFile, MarkdownMarks, MarkdownSize, mark_changes,
+    },
 };
 
 static STYLES: Module = Module::new("thread/Code/Code.module.css");
@@ -182,6 +184,8 @@ pub struct Nav {
     pub on_step: OnStep,
 }
 
+type OnKey = Box<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
+
 /// A file an agent named, whole, beside the conversation.
 #[derive(IntoElement)]
 pub struct CodePanel {
@@ -200,6 +204,8 @@ pub struct CodePanel {
     on_close: Then,
     compact: bool,
     viewer: Option<AnyElement>,
+    image: Option<DrawImage<FileImage>>,
+    on_key: Option<OnKey>,
     text: CodeViewText,
 }
 
@@ -228,6 +234,8 @@ impl CodePanel {
             on_close: Rc::new(on_close),
             compact: false,
             viewer: None,
+            image: None,
+            on_key: None,
             text: words().kit.thread.code_view,
         }
     }
@@ -278,6 +286,21 @@ impl CodePanel {
         self
     }
 
+    /// Hears the keys pressed inside it, before its own Escape.
+    pub fn on_key_down(
+        mut self,
+        on: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
+    ) -> CodePanel {
+        self.on_key = Some(Box::new(on));
+        self
+    }
+
+    /// Draws a picture a markdown file names; without it, the picture's words stand in.
+    pub fn image(mut self, image: DrawImage<FileImage>) -> CodePanel {
+        self.image = Some(image);
+        self
+    }
+
     /// The file as the host shows it, for a kind it shows: a PDF, a picture, a workbook.
     pub fn viewer(mut self, viewer: impl IntoElement) -> CodePanel {
         self.viewer = Some(viewer.into_any_element());
@@ -303,6 +326,8 @@ impl RenderOnce for CodePanel {
             on_close,
             compact,
             viewer,
+            image,
+            on_key,
             text: t,
         } = self;
         let child =
@@ -432,6 +457,7 @@ impl RenderOnce for CodePanel {
             change,
             change_whole,
             viewer,
+            image,
             &on_go,
             &t,
             folders,
@@ -442,6 +468,9 @@ impl RenderOnce for CodePanel {
         let mut panel = SidePanel::new(id.clone(), name, move |window, cx| close(window, cx))
             .head(code_title(&id, &found, false))
             .actions(head_actions);
+        if let Some(on_key) = on_key {
+            panel = panel.on_key_down(move |event, window, cx| on_key(event, window, cx));
+        }
         if let Some(back) = on_back {
             panel = panel
                 .on_back(move |window, cx| back(window, cx))
@@ -462,6 +491,7 @@ fn panel_body(
     change: Option<Option<Vec<DiffLine>>>,
     change_whole: bool,
     viewer: Option<AnyElement>,
+    image: Option<DrawImage<FileImage>>,
     on_go: &OnGo,
     t: &CodeViewText,
     folders: Hsla,
@@ -486,6 +516,7 @@ fn panel_body(
                             on_go(path, window, cx)
                         },
                     )),
+                    image: image.clone(),
                     ..MarkdownFile::default()
                 }),
         )
@@ -590,5 +621,55 @@ mod tests {
             CodeMode::of(CodeMode::Source.value()),
             Some(CodeMode::Source)
         );
+    }
+
+    #[test]
+    fn a_markdown_files_page_has_the_picture_its_host_draws_and_hears_its_keys() {
+        use std::cell::RefCell;
+
+        use gpui_kit::{Styled as _, div, px};
+
+        use crate::harness::{app, frame, keys, open};
+
+        let mut app = app();
+        let heard = Rc::new(RefCell::new(Vec::<String>::new()));
+        let told = heard.clone();
+        let cx = open(&mut app, move |_, _| {
+            let found = file(
+                r#"{ "kind": "file", "name": "guide.md", "path": "docs/guide.md", "byName": false, "bytes": 1, "lines": 1,
+                     "content": "text", "changed": null, "since": null }"#,
+            );
+            let (drawn, pressed) = (told.clone(), told.clone());
+            let say = |to: &Rc<RefCell<Vec<String>>>, words: String| {
+                if !to.borrow().contains(&words) {
+                    to.borrow_mut().push(words);
+                }
+            };
+            let panel = CodePanel::new(
+                "panel",
+                found,
+                CodeMode::Rendered,
+                |_, _, _| {},
+                |_, _, _| {},
+                |_, _| {},
+            )
+            .read(Some(
+                serde_json::from_str(
+                    r#"{ "text": "![flow](img/flow.png)", "from": 1, "total": 1, "cut": false }"#,
+                )
+                .unwrap(),
+            ))
+            .image(Rc::new(move |image: &FileImage, _, _| {
+                say(&drawn, format!("{} {}", image.path, image.alt));
+                div().into_any_element()
+            }))
+            .on_key_down(move |event, _, _| say(&pressed, event.keystroke.key.clone()));
+            div().size(px(500.)).child(panel).into_any_element()
+        });
+        // Opening, it takes the keys, just after its first frame.
+        frame(cx);
+        assert_eq!(*heard.borrow(), ["docs/img/flow.png flow"]);
+        keys("m", cx);
+        assert_eq!(heard.borrow().last().map(String::as_str), Some("m"));
     }
 }
