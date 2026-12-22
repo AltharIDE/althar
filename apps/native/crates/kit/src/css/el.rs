@@ -444,6 +444,21 @@ thread_local! {
     static ABOVE: RefCell<Vec<Rc<Above>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// Makes what `make` makes at the page's root, as a portal's content stands there on the web: under no element, so
+/// no rule reaches it and it inherits nothing.
+pub(crate) fn at_the_root<R>(make: impl FnOnce() -> R) -> R {
+    /// Puts what was above back however `make` ends.
+    struct Back(Vec<Rc<Above>>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            let above = std::mem::take(&mut self.0);
+            ABOVE.with(|kept| *kept.borrow_mut() = above);
+        }
+    }
+    let _back = Back(ABOVE.with(|above| std::mem::take(&mut *above.borrow_mut())));
+    make()
+}
+
 /// Whether what is being drawn stands where an [`El`] lays its children out as its items (`display: flex`, `grid`):
 /// something inline-level drawn there is an item, in no line.
 pub fn is_item() -> bool {
@@ -6866,6 +6881,72 @@ mod tests {
         assert_eq!(top(cx), rest - 200.);
         wheel(-500., cx);
         assert_eq!(top(cx), rest);
+    }
+
+    /// An item that nothing stretches and that is wider at its narrowest than its track (the side panel in a narrow
+    /// thread) is as tall as what it holds is at its own width, not at the track's.
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn a_grid_item_wider_than_its_track_is_as_tall_as_at_its_width() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            let sized = |width: &'static str| {
+                El::new()
+                    .style("width", width)
+                    .style("height", "10px")
+                    .style("flex", "none")
+            };
+            El::new()
+                .style("display", "grid")
+                .style("grid-template-columns", "minmax(0, 1fr)")
+                .style("justify-items", "center")
+                .style("width", "100px")
+                .child(
+                    El::new()
+                        .id("item")
+                        .on(div().id("item").role(Role::Heading))
+                        .observed()
+                        .style("display", "flex")
+                        .style("flex-direction", "column")
+                        .child(sized("200px"))
+                        .child(
+                            El::new()
+                                .style("display", "flex")
+                                .style("flex-wrap", "wrap")
+                                .child(sized("90px"))
+                                .child(sized("90px")),
+                        ),
+                )
+                .into_any_element()
+        });
+        let size = bounds_of(cx, Role::Heading).size;
+        assert_eq!((f32::from(size.width), f32::from(size.height)), (200., 20.));
+    }
+
+    /// What is made at the page's root, as a popover's panel is, inherits nothing from where it was opened: a row whose
+    /// words wrap `pretty` broke the lines of the popover it opens.
+    #[test]
+    fn nothing_above_reaches_what_stands_at_the_root() {
+        let mut app = app();
+        let seen = Rc::new(std::cell::Cell::new((0, 0)));
+        open(&mut app, {
+            let seen = seen.clone();
+            move |_, _| {
+                let seen = seen.clone();
+                let looks = gpui_kit::canvas(
+                    move |_, _, _| {
+                        let above = || super::ABOVE.with_borrow(Vec::len);
+                        seen.set((above(), super::at_the_root(above)));
+                    },
+                    |_, _, _, _| {},
+                );
+                El::new()
+                    .style("text-wrap", "pretty")
+                    .element(looks)
+                    .into_any_element()
+            }
+        });
+        assert_eq!(seen.get(), (1, 0));
     }
 
     /// A part held to a least height gives its column that height and its margins, less than none here (`.dark` of the

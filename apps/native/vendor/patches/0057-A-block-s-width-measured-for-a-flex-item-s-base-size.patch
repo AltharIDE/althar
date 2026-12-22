@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Tue, 22 Dec 2026 10:58:13 +0000
-Subject: [PATCH 57/76] A block's width measured for a flex item's base size
+Subject: [PATCH 57/78] A block's width measured for a flex item's base size
  isn't clamped
 
 Its own min-width and max-width clamp the size it ends at, not the size it shrinks from (css-flexbox, 9.2), so what a long line gives up is shared as a browser shares it.

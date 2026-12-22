@@ -21,6 +21,7 @@ pub mod tree;
 mod turned;
 pub mod value;
 
+pub(crate) use el::at_the_root;
 pub use el::{El, Environment, el};
 pub use resolve::{Media, Vars};
 pub use select::{State, States};
