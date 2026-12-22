@@ -9,6 +9,7 @@ mod automations;
 mod coming_next;
 mod not_open;
 mod whats_new;
+mod workspace_welcome;
 mod your_account;
 
 use crate::tree::Registry;
@@ -20,5 +21,6 @@ pub fn register(registry: &mut Registry) {
     coming_next::register(registry);
     not_open::register(registry);
     whats_new::register(registry);
+    workspace_welcome::register(registry);
     your_account::register(registry);
 }

@@ -534,6 +534,7 @@ dependencies = [
  "base64 0.22.1",
  "gpui-kit",
  "serde",
+ "unicode-segmentation",
 ]
 
 [[package]]
