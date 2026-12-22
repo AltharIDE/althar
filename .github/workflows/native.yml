@@ -95,18 +95,22 @@ jobs:
           libwayland-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libzstd-dev
       - run: rustup show
       - run: cargo check --locked --release --workspace
-      # The shell on Windows, where no other job runs it: the runtime's launch, its control channel as the C runtime's
-      # fd 3, and its host over that pipe with a stand-in for the runtime, against the Node the app ships.
-      - if: runner.os == 'Windows'
+      # The shell on macOS and Windows, where no other job runs it (`verify` runs it on Linux): the runtime's launch, its
+      # control channel (the C runtime's fd 3 on Windows), and its host over that pipe with a stand-in for the runtime,
+      # against the Node the app ships; and each system's own services.
+      - if: runner.os != 'Linux'
         uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-      - if: runner.os == 'Windows'
+      - if: runner.os != 'Linux'
         run: cargo test --locked --release -p althar-shell --no-fail-fast
-      # One Althar for each profile on Windows: a second launch finds the first by the port and the secret it left, and
-      # hands over its arguments (the app's `instance`), which no person has a Windows machine to try.
+      # A notification Windows itself takes, and what it says became of it.
       - if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked --release -p althar-native instance
+        run: cargo test --locked --release -p althar-shell --lib toasts -- --ignored --nocapture
+      # The app's own: among them one Althar for each profile, where on Windows a second launch finds the first by the port
+      # and the secret it left, and hands over its arguments (`instance`).
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked --release -p althar-native
       # Each suite runs whatever the one before it did, so one failing never hides another's.
       - if: ${{ !cancelled() }}
         run: cargo test --locked --release -p althar-kit --features test-support
@@ -134,8 +138,9 @@ jobs:
       # builds it, the built app started on it, and the app's own driver (a build with the tests' hooks, on its stdin)
       # asked what only the app can say: that its window is connected to the runtime and its first screen has what it
       # read from it, with a frame drawn (`ready`), that the window has a size and the frame its parts and lines of
-      # text, and to quit, which must end it with 0 and its runtime with 0 (crates/app/tests/launch.rs). Built first,
-      # so the run's five minutes are the app's alone: a hang fails there rather than stalling the job.
+      # text, and to quit, which must end it with 0 and its runtime with 0 (crates/app/tests/launch.rs); then started
+      # again and told the session ends, as Windows tells it, which must stop both as cleanly. Built first, so the run's
+      # minutes are the app's alone: a hang fails there rather than stalling the job.
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -145,8 +150,10 @@ jobs:
       - run: bunx vp build --config vite.node.config.ts
         working-directory: apps/desktop
       - run: cargo test --locked --release -p althar-native --features test-hooks --test launch --no-run
-      - timeout-minutes: 5
-        run: cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
+      - timeout-minutes: 8
+        run: >-
+          cargo test --locked --release -p althar-native --features test-hooks --test launch -- --ignored --nocapture
+          --test-threads=1
       # A window as a panel on Windows, asked of the system itself: the pointer let through it (the window under a
       # point), drawn all the same (the screen's pixel), and its shadow off and on. Real windows, so by name and last.
       - if: ${{ !cancelled() }}
