@@ -118,10 +118,13 @@ const count = async (app: NativeDriver, name: string, allowed: Allowed) => {
   const row = { screen: name, drawn: each('drawn'), shown: each('shown'), cpu: each('cpuMs'), allowed }
   rows.push(row)
   const over = (['drawn', 'shown', 'cpu'] as const).filter((what) => !(row[what] <= allowed[what]))
+  const reads = Object.entries((said.reads ?? {}) as Record<string, number>).map(([read, times]) => `${read} ${times}`)
   const figures = (['drawn', 'shown', 'cpu'] as const).map((what) => `${row[what].toFixed(1).padStart(7)} of ${allowed[what]}`)
   say(
     `${over.length === 0 ? 'ok  ' : 'FAIL'} ${name.slice(0, 44).padEnd(44)} ${figures.join('  ')}${over.length === 0 ? '' : `  over: ${over.join(', ')}`}`,
   )
+  // What a window past its budget was told meanwhile.
+  if (over.length > 0) say(`       read in ${seconds} s: ${reads.length === 0 ? 'nothing' : reads.join(', ')}`)
 }
 
 /** Whether a report can go with a picture of the window: Linux has none here, with nothing compositing the run's display. */
