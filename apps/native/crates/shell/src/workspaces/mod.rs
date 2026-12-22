@@ -15,6 +15,7 @@
 //! - [`setup`]: a workspace set up over SSH, or in a WSL distro, one at a time for the whole app.
 //! - [`editors`]: this computer's editors opening a workspace's files over SSH or WSL, by their links.
 //! - [`workers`]: a worker added over SSH from Settings › Computers, and an agent's sign-in there.
+//! - [`worker_snapshot`]: a task's files copied from its worker to a folder here.
 
 pub mod credentials;
 pub mod editors;
@@ -24,5 +25,6 @@ pub mod run;
 pub mod setup;
 pub mod transports;
 pub mod update;
+pub mod worker_snapshot;
 pub mod workers;
 pub mod wsl;

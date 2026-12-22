@@ -38,9 +38,6 @@ static STYLES: Module = Module::new("renderer/features/workspaces/ManageWorkspac
 /// What closes the dialog.
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Opens a workspace's window on New project, by its id.
-type OnNew = Rc<dyn Fn(&str, &mut Window, &mut App)>;
-
 /// Manage workspaces, as a window shows it over its screens.
 pub struct ManageWorkspaces {
     model: Rc<Manage>,
@@ -58,8 +55,6 @@ pub struct ManageWorkspaces {
     copied: Option<(String, Task<()>)>,
     /// A security key's setup, by the workspace it is for.
     key: Option<(String, KeySetup)>,
-    /// What opens a workspace's window on New project, by its id (`local` this computer's), where the app gives it.
-    new_project: Option<OnNew>,
     /// Whose ⋯ menu is open.
     more: HashMap<String, bool>,
     /// What takes focus as it opens: the dialog itself, not its first project, so opening it puts none under Enter
@@ -79,10 +74,13 @@ enum KeySetup {
 const COPIED: std::time::Duration = std::time::Duration::from_millis(1_600);
 
 impl ManageWorkspaces {
-    /// What New project does on the shelf of the workspace `id`.
+    /// New project on a workspace, from its shelf: the dialog away first, as its projects open.
     fn new_on(&self, id: &str) -> Option<Close> {
-        let (opens, id) = (self.new_project.clone()?, id.to_owned());
-        Some(Rc::new(move |window, cx| opens(&id, window, cx)))
+        let (model, close, id) = (self.model.clone(), self.close.clone(), id.to_owned());
+        Some(Rc::new(move |window: &mut Window, cx: &mut App| {
+            close(window, cx);
+            model.open_new(&id);
+        }))
     }
 
     pub fn new(
@@ -99,7 +97,6 @@ impl ManageWorkspaces {
             pairing: None,
             copied: None,
             key: None,
-            new_project: None,
             more: HashMap::new(),
             quiet: None,
         }
@@ -108,15 +105,6 @@ impl ManageWorkspaces {
     /// What Edit connection checks and keeps by: given, each workspace reached over SSH offers it.
     pub fn on_edit(mut self, host: Rc<dyn EditHost>) -> ManageWorkspaces {
         self.edit_host = Some(host);
-        self
-    }
-
-    /// What opens a workspace's window on New project, by its id: `local`, this computer's.
-    pub fn on_new_project(
-        mut self,
-        opens: impl Fn(&str, &mut Window, &mut App) + 'static,
-    ) -> ManageWorkspaces {
-        self.new_project = Some(Rc::new(opens));
         self
     }
 

@@ -15,6 +15,8 @@ use std::rc::Rc;
 use althar_client::HERE;
 use althar_client::elsewhere::controller::Opening;
 use althar_client::elsewhere::model::WindowWorkspace;
+use althar_shell::preferences::Appearance;
+use althar_shell::windows::external::outside_address;
 use althar_shell::windows::places::WindowPlaces;
 use althar_shell::windows::{BESIDE, OPENS_AT, SMALLEST};
 use althar_window::features::workspaces::behind_view::set_update_hosts;
@@ -36,7 +38,7 @@ use crate::hooks;
 use crate::places::Places;
 use crate::{
     ATTENTION_HERE, Act, Shell, ask_quit_in, chrome, computer, dictation, editors_elsewhere,
-    elsewhere, pages, window_icon, window_size, workspace_updates, zoom,
+    elsewhere, pages, window_host, window_icon, window_size, workspace_updates, zoom,
 };
 use althar_shell::quit::{LastClosed, last_closed_does};
 use althar_window::host::Hosted;
@@ -222,6 +224,17 @@ impl Shell {
                     cx.defer(move |cx| shell.activated(id, active, cx));
                 })
                 .detach();
+                // The system switched to dark or light: the windows follow it where the person has them do so. On Linux
+                // the desktop's portal says it (`scheme_said`).
+                let preferences = shell.services.preferences().clone();
+                cx.observe_window_appearance(window, move |_, _, cx| {
+                    if !cfg!(target_os = "linux")
+                        && preferences.now().appearance == Appearance::System
+                    {
+                        window_host::show_appearance("system", cx);
+                    }
+                })
+                .detach();
                 Frame::new(shows.0, shows.1)
             });
             // Drawn at the zoom the person chose (zoom.rs).
@@ -259,6 +272,14 @@ impl Shell {
             }) as Rc<dyn WorkspaceEditors>)
         };
         set_editors_elsewhere(editors, cx);
+        // A link pressed opens in the browser, as the window it is in may: over https, or on this computer; one on a
+        // workspace elsewhere only what the web reaches (Electron's `setWindowOpenHandler`).
+        let opens = |address: &str, cx: &mut App| {
+            if let Some(address) = outside_address(address) {
+                althar_window::views::host(cx).open_page(&address);
+            }
+        };
+        althar_kit::links::opened_by(opens, cx);
         let elsewhere = self.elsewhere.clone();
         let updates = move |id: &str| {
             elsewhere.owner_of(id)?;
@@ -289,8 +310,12 @@ impl Shell {
         let host: Hosted = match id {
             HERE => self.host.clone(),
             _ => {
-                let over_ssh = (workspace.workspace()).is_some_and(|one| one.ssh().is_some());
-                Rc::new(ElsewhereHost(self.host.clone(), over_ssh))
+                let saved = workspace.workspace();
+                Rc::new(ElsewhereHost(
+                    self.host.clone(),
+                    saved.is_some_and(|one| one.ssh().is_some()),
+                    (self.pictures).of(saved.map(|one| one.workspace_id.clone())),
+                ))
             }
         };
         if self.elsewhere.owner_of(id).is_none() {
@@ -528,6 +553,10 @@ impl Shell {
         let id = elsewhere::id_of(&opening);
         let asking = (self.elsewhere.window_of(opening.from))
             .filter(|asking| self.holding(asking, cx).is_some());
+        // Manage workspaces, or the dialog it was connected in, asked for it: over once its window shows.
+        if let Some(asking) = &asking {
+            self.manage(asking, false, cx);
+        }
         let apart = opening.apart || asking.is_none();
         let beside = asking
             .as_deref()

@@ -77,6 +77,44 @@ fn apply_contrast_and_gamma_correction3(sample: vec3<f32>, color: vec3<f32>, enh
     return apply_alpha_correction3(contrasted, color, gamma_ratios);
 }
 
+// How much of a pixel `coverage` of it is drawn as in a colour this light, as Skia corrects text for a screen: its
+// contrast and its gamma, for the colour on its opposite (SkMaskGamma).
+fn skia_correction(coverage: f32, lightness: f32) -> f32 {
+    if (coverage <= 0.0) {
+        return 0.0;
+    }
+    let gamma = gamma_params.text_gamma;
+    // Skia keeps a table for each of eight.
+    let ink = floor(min(lightness * 255.0 + 0.5, 255.0) / 32.0) / 7.0;
+    let paper = 1.0 - ink;
+    let linear_ink = pow(ink, gamma);
+    let linear_paper = pow(paper, gamma);
+    let contrasted = coverage + (1.0 - coverage) * gamma_params.text_contrast * linear_paper * coverage;
+    let drawn = pow(mix(linear_paper, linear_ink, contrasted), 1.0 / gamma);
+    return saturate((drawn - paper) / (ink - paper));
+}
+
+// A glyph's coverage in this colour, corrected as the platform's browser corrects it.
+fn text_alpha(coverage: f32, color: vec3<f32>) -> f32 {
+    if (gamma_params.text_gamma <= 0.0) {
+        return apply_contrast_and_gamma_correction(coverage, color, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
+    }
+    let gamma = gamma_params.text_gamma;
+    let luminance = dot(pow(color, vec3<f32>(gamma)), vec3<f32>(0.2126, 0.7152, 0.0722));
+    return skia_correction(coverage, pow(luminance, 1.0 / gamma));
+}
+
+fn text_alpha3(coverage: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
+    if (gamma_params.text_gamma <= 0.0) {
+        return apply_contrast_and_gamma_correction3(coverage, color, gamma_params.subpixel_enhanced_contrast, gamma_params.gamma_ratios);
+    }
+    return vec3<f32>(
+        skia_correction(coverage.r, color.r),
+        skia_correction(coverage.g, color.g),
+        skia_correction(coverage.b, color.b),
+    );
+}
+
 struct GlobalParams {
     viewport_size: vec2<f32>,
     path_paint_base: u32,
@@ -92,7 +130,12 @@ struct GammaParams {
     grayscale_enhanced_contrast: f32,
     subpixel_enhanced_contrast: f32,
     is_bgr: u32,
-    pad: u32,
+    // Text corrected as Skia does, where this is over 0, and not as DirectWrite.
+    text_gamma: f32,
+    text_contrast: f32,
+    pad_x: u32,
+    pad_y: u32,
+    pad_z: u32,
 }
 
 @group(0) @binding(0) var<uniform> globals: GlobalParams;
@@ -1294,7 +1337,8 @@ fn fs_underline(input: UnderlineVarying) -> @location(0) vec4<f32> {
 
 struct MonochromeSprite {
     order: u32,
-    pad: u32,
+    // The highest bit says it is of a shape, not of a glyph.
+    kind: u32,
     tile: AtlasTile,
     bounds: Bounds,
     content_mask: Bounds,
@@ -1311,6 +1355,7 @@ struct MonoSpriteVarying {
     // The sprite whose round clip cuts it, and one more; 0 for none.
     @location(2) @interpolate(flat) rounded: u32,
     @location(3) clip_distances: vec4<f32>,
+    @location(4) @interpolate(flat) is_shape: u32,
 }
 
 @vertex
@@ -1325,6 +1370,7 @@ fn vs_mono_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.color = hsla_to_rgba(sprite.color);
     out.clip_distances = distance_from_clip_rect_transformed(unit_vertex, sprite.bounds, sprite.content_mask, sprite.transformation);
     out.rounded = select(0u, instance_id + 1u, is_rounded(sprite.rounding));
+    out.is_shape = sprite.kind >> 31u;
     return out;
 }
 
@@ -1339,7 +1385,11 @@ fn mono_sprite_rounding(input: MonoSpriteVarying) -> f32 {
 @fragment
 fn fs_mono_sprite(input: MonoSpriteVarying) -> @location(0) vec4<f32> {
     let sample = textureSample(t_sprite, s_sprite, input.tile_position).r;
-    let alpha_corrected = apply_contrast_and_gamma_correction(sample, input.color.rgb, gamma_params.grayscale_enhanced_contrast, gamma_params.gamma_ratios);
+    // A shape is drawn as a path is, by its coverage alone.
+    var alpha_corrected = sample;
+    if (input.is_shape == 0u) {
+        alpha_corrected = text_alpha(sample, input.color.rgb);
+    }
 
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {

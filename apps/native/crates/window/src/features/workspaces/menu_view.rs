@@ -111,6 +111,7 @@ pub fn workspaces_menu(
     // How its connection stands, after its name, for a screen reader.
     let state = given.remote.as_ref().map(|remote| match &remote.reach {
         _ if given.dropped.is_some() => "disconnected",
+        _ if given.connecting => "reconnecting",
         Reach::Wsl { .. } => "wsl",
         Reach::Ssh { .. } => "ssh",
         Reach::Https { .. } => "connected",

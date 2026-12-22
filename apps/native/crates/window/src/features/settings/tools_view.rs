@@ -27,6 +27,7 @@ use althar_kit_setup::{
     Bit, Said, SettingDrill, SettingGroup, SettingInfo, SettingItem, SettingItems, SettingList,
     SettingNote, SettingRow, SettingSwitch, SkillReviewModel, SkillsFound,
 };
+use althar_words::dates::{self, Day};
 use althar_words::words;
 use gpui_kit::{
     AnyElement, App, ElementId, FocusHandle, IntoElement, ParentElement, SharedString, Window,
@@ -160,10 +161,8 @@ fn since_when(at: &str) -> String {
     at.parse::<Timestamp>().map_or_else(
         |_| at.to_owned(),
         |at| {
-            jiff::tz::TimeZone::system()
-                .to_datetime(at)
-                .strftime("%-d %b")
-                .to_string()
+            let there = jiff::tz::TimeZone::system().to_datetime(at);
+            dates::day(there.date(), Day::Month)
         },
     )
 }

@@ -141,7 +141,9 @@ export const startXvfb = (program: string, wait = 10_000): Xvfb => {
   const authority = join(folder, 'Xauthority')
   const cookie = randomBytes(16)
   writeFileSync(authority, authorityFile(cookie), { mode: 0o600 })
-  const server = spawn(program, ['-displayfd', '3', '-screen', '0', '1280x1024x24', '-nolisten', 'tcp', '-auth', authority], {
+  // The native app's pictures are the display's own, which has of a window only what is on it: room for the largest a spec asks for.
+  const screen = process.env.ALTHAR_E2E_APP === 'native' ? '1920x1200x24' : '1280x1024x24'
+  const server = spawn(program, ['-displayfd', '3', '-screen', '0', screen, '-nolisten', 'tcp', '-auth', authority], {
     stdio: ['ignore', 'ignore', 'pipe', 'pipe'],
   })
   const stop = () => {

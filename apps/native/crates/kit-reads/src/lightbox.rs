@@ -197,6 +197,7 @@ impl ImageView {
                         .tag("img")
                         .when(fit == Fit::Cover, |img| img.class(&STYLES, "cover"))
                         .attr("data-state", "loaded")
+                        .when_some(src.clone(), |img, src| img.attr("src", src.to_string()))
                         // A browser decodes it the frame it is drawn and fades it in over `--fast` from there, as
                         // `.img[data-state='loaded']`'s transition does: here, as one animation from its first frame.
                         .when(!loaded, |img| {

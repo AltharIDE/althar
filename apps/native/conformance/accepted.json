@@ -1,54 +1,5 @@
 [
   {
-    "case": "thread-diff--changes/*@*",
-    "component": "Diff",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-diff--type-script-react/*@*",
-    "component": "Diff",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-diff--css/*@*",
-    "component": "Diff",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-diff--comment-across-the-change/*@*",
-    "component": "Diff",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-diff--all-states/*@*",
-    "component": "Diff",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this language (its motion.json shows them landing later), so the web's first line is in the line's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-code--peek/*@*",
-    "component": "Code",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this TypeScript file, so its lines are in the text's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
-    "case": "thread-code--peek-as-it-was/*@*",
-    "component": "Code",
-    "rules": ["texts"],
-    "reason": "The web's case is taken before its syntax worker's colours land for this TypeScript file, so its lines are in the text's own ink; native colours the file on its first frames",
-    "by": "native-kit-reads"
-  },
-  {
     "case": "thread-lightbox--cut-caption/*@*",
     "component": "Lightbox",
     "rules": ["texts"],
@@ -56,73 +7,10 @@
     "by": "native-kit-reads"
   },
   {
-    "case": "setup-repositorymap--many-hosts/*@*",
-    "component": "RepositoryMap",
-    "rules": ["play"],
-    "reason": "The play's first step spreads a querySelectorAll into an array to read the hosts' tops, which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-repositorymap--nowhere-yet/*@*",
-    "component": "RepositoryMap",
-    "rules": ["play"],
-    "reason": "The play's step walks the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
     "case": "setup-repositorymap--stays-here/*@*",
     "component": "RepositoryMap",
     "rules": ["play"],
     "reason": "The play's second step walks the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-repositorymap--sign-in-again/*@*",
-    "component": "RepositoryMap",
-    "rules": ["play"],
-    "reason": "The play asks a host's region for 'Its sign-in stopped working', its DOM text; the line is cut with '…' beside its button on both sides, and the native play runner reads the line as painted, cut, so it doesn't find the whole words",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-taskpreviews-roundspreview--one-round/*@*",
-    "component": "RoundsPreview",
-    "rules": ["play"],
-    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-taskpreviews-roundspreview--two-rounds/*@*",
-    "component": "RoundsPreview",
-    "rules": ["play"],
-    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-taskpreviews-roundspreview--three-rounds/*@*",
-    "component": "RoundsPreview",
-    "rules": ["play"],
-    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-taskpreviews-roundspreview--five-rounds/*@*",
-    "component": "RoundsPreview",
-    "rules": ["play"],
-    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-taskpreviews-roundspreview--dark/*@*",
-    "component": "RoundsPreview",
-    "rules": ["play"],
-    "reason": "The play counts the seals by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-taskpreviews-pullrequestpreview--no-seal-no-tracker/*@*",
-    "component": "PullRequestPreview",
-    "rules": ["play"],
-    "reason": "The play looks for an <img> by CSS (querySelector), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
     "by": "native-kit-setup-places"
   },
   {
@@ -137,13 +25,6 @@
     "component": "PairPhone",
     "rules": ["play"],
     "reason": "The play's second step looks for the text of CODE, a value the story works out, which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
-    "by": "native-kit-setup-places"
-  },
-  {
-    "case": "setup-projectpulse--empty/*@*",
-    "component": "ProjectPulse",
-    "rules": ["play"],
-    "reason": "The play counts the empty days by walking the DOM by CSS (querySelectorAll), which the play translator can't say (scripts/plays.ts), so the native play stops at it whatever the port draws; every other rule passes",
     "by": "native-kit-setup-places"
   },
   {
