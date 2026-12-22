@@ -4246,13 +4246,8 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
         let underline = self.underline(origin, width, style);
-        let line = if style.wavy {
-            BorderStyle::Solid
-        } else {
-            style.line
-        };
         if exclusions.is_empty() {
-            self.insert_underline(underline, line);
+            self.insert_underline(underline, style);
             return;
         }
 
@@ -4270,7 +4265,7 @@ impl Window {
             })
             .collect::<SmallVec<[_; 4]>>();
         if exclusions.is_empty() {
-            self.insert_underline(underline, line);
+            self.insert_underline(underline, style);
             return;
         }
         exclusions.sort_unstable_by_key(|span| span.start);
@@ -4287,7 +4282,7 @@ impl Window {
                     content_mask,
                     ..underline
                 },
-                line,
+                style,
             );
         };
         let mut start = bounds.left();
@@ -4304,14 +4299,14 @@ impl Window {
 
     /// A dashed or dotted underline is the top border of a box as tall as it, so the shader
     /// that breaks up borders breaks it up too.
-    fn insert_underline(&mut self, underline: Underline, line: BorderStyle) {
-        if line == BorderStyle::Solid {
+    fn insert_underline(&mut self, underline: Underline, style: &UnderlineStyle) {
+        if style.wavy || style.line == BorderStyle::Solid {
             self.next_frame.scene.insert_primitive(underline);
             return;
         }
         self.next_frame.scene.insert_primitive(Quad {
             order: 0,
-            border_style: line,
+            border_style: style.line,
             bounds: underline.bounds,
             content_mask: underline.content_mask,
             background: Hsla::transparent_black().into(),
@@ -6271,7 +6266,7 @@ impl Window {
             ..*style
         };
         let underline = self.underline(scale.map_point(origin), width * scale.scale, style);
-        self.next_frame.scene.insert_primitive(underline);
+        self.insert_underline(underline, style);
     }
 
     /// Paint a strikethrough into the scene for the next frame at the current z-index.
