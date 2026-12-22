@@ -127,6 +127,7 @@ pub struct Picture {
     pixels: Option<(i32, i32)>,
     /// Its own size in CSS px, where that is what lays it out ([`Picture::contained`]).
     natural: Option<(f32, f32)>,
+    intrinsic: Option<(f32, f32)>,
     /// Laid to cover its box, rather than fit inside it.
     cover: Option<Kept>,
     /// How round its corners are drawn.
@@ -162,6 +163,7 @@ impl Picture {
             kept: true,
             pixels: None,
             natural: None,
+            intrinsic: None,
             cover: None,
             corners: Corners::default(),
         }
@@ -175,6 +177,7 @@ impl Picture {
             kept: false,
             pixels: None,
             natural: None,
+            intrinsic: None,
             cover: None,
             corners: Corners::default(),
         }
@@ -193,6 +196,13 @@ impl Picture {
         self
     }
 
+    /// As an `<img>` at a share of its box (`width: 100%`): it fills the box it is given, and where what holds it is
+    /// as wide as what is in it, it asks for the document's own width.
+    pub fn intrinsic(mut self) -> Picture {
+        self.intrinsic = natural(&self.svg);
+        self
+    }
+
     /// Its corners rounded, as those of a rounded box that clips it are.
     pub fn corners(mut self, corners: Corners<Pixels>) -> Picture {
         self.corners = corners;
@@ -207,6 +217,7 @@ impl Picture {
             kept: true,
             pixels: Some((width, height)),
             natural: None,
+            intrinsic: None,
             cover: None,
             corners: Corners::default(),
         }
@@ -268,7 +279,22 @@ impl Element for Picture {
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = relative(1.).into();
-        (window.request_layout(style, None, cx), ())
+        let Some((width, height)) = self.intrinsic else {
+            return (window.request_layout(style, None, cx), ());
+        };
+        let laid = window.request_measured_layout(style, move |known, room, _, _| {
+            let across = known.width.map_or_else(
+                || match room.width {
+                    AvailableSpace::Definite(room) => f32::from(room),
+                    AvailableSpace::MinContent => 0.,
+                    AvailableSpace::MaxContent => width,
+                },
+                f32::from,
+            );
+            let down = known.height.map_or(across * height / width, f32::from);
+            size(px(across), px(down))
+        });
+        (laid, ())
     }
 
     fn prepaint(
