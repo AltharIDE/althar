@@ -856,7 +856,9 @@ impl PageHost for Opening {
         let draws = CORE.get().is_some_and(|core| {
             core.beside.is_some() && (core.web.has_cef() || this_pin().is_some())
         });
-        if !draws {
+        // Pressed in a window on a workspace elsewhere, whose conversation may be this computer's window's too, where it is
+        // this computer's own workspace reached from outside: never beside that one, behind it.
+        if !draws || !althar_window::views::host(cx).shows_pages() {
             return false;
         }
         let shown = (self.view.upgrade()).and_then(|view| Conversation::shown(&view, cx));
