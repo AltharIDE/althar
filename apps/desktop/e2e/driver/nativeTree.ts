@@ -127,9 +127,7 @@ const startsIn = (box: Box, line: Box) =>
 
 /** The lines of text painted inside a part. */
 const linesIn = (tree: Tree, element: Element) =>
-  tree.texts
-    .flatMap(runsOf)
-    .filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
+  tree.texts.flatMap(runsOf).filter((line) => paintedIn(element, line) || (!line.visible && startsIn(element.bounds, line.bounds)))
 
 /** Whether two lines stand on one row. */
 const onOneRow = (one: Box, other: Box) => Math.abs(centre(one).y - centre(other).y) < Math.min(one.height, other.height) / 2
