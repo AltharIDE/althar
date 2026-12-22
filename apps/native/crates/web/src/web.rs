@@ -206,6 +206,15 @@ impl Web {
         clean.then(|| self.inner.cache.join(name).to_string_lossy().into_owned())
     }
 
+    /// Every profile's folder on disk, with its name.
+    pub fn profiles(&self) -> Vec<(PathBuf, String)> {
+        let folders = std::fs::read_dir(&self.inner.cache);
+        let folders = folders.into_iter().flatten().flatten();
+        folders
+            .filter_map(|folder| Some((folder.path(), folder.file_name().into_string().ok()?)))
+            .collect()
+    }
+
     fn frames_path(&self, page: PageId, generation: u32) -> PathBuf {
         frames::folder(&self.inner.run).join(format!("page-{page}-{generation}"))
     }
