@@ -59,6 +59,7 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, Take, calls};
+use super::changes::ran_last;
 use super::changes_view::{OpenPath, changes, editor_line};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{ComposerPane, Ways, lead_name};
@@ -75,6 +76,7 @@ use super::outcome::outcome_of;
 use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
+use super::review_outcomes::ReviewOutcomes;
 use super::rounds_view::{Reviewing, Rounds, reviewing_line};
 use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
@@ -246,6 +248,7 @@ pub struct TaskScreen {
     team: Option<ChangeTeam>,
     attaching: Option<Attaching>,
     helpers: HelperWork,
+    outcomes: ReviewOutcomes,
     /// Its one repository, only on this computer, being put on a host.
     putting: State<Option<Rc<PutOnHost>>>,
     connections: Watch<ConnectionList>,
@@ -398,6 +401,7 @@ impl TaskScreen {
                 }
             }),
         ];
+        let outcomes = ReviewOutcomes::new(workspace.clone(), &own_scope);
         let helpers = HelperWork::new(workspace.clone(), &own_scope);
         let connections = {
             let told = own_scope.clone();
@@ -440,6 +444,7 @@ impl TaskScreen {
             team: None,
             attaching: None,
             helpers,
+            outcomes,
             putting: State::new(None, &own_scope),
             connections,
             connecting: State::new(None, &own_scope),
@@ -1146,6 +1151,7 @@ impl TaskScreen {
             shipped,
             head.task.phase == Some(TaskPhase::Settled),
             self.helpers.clone(),
+            self.outcomes.clone(),
         ));
         let mut keys = vec![KitBlock {
             key: "opening".into(),
@@ -1412,7 +1418,7 @@ impl TaskScreen {
         head: &Rc<ThreadSnapshot>,
         items: &Rc<Vec<ThreadItem>>,
         now: Timestamp,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) -> AnyElement {
         let rounds = self.made(head, items, now, cx);
@@ -1511,7 +1517,7 @@ impl TaskScreen {
             self.bench
                 .resized(f64::from(f32::from(window.viewport_size().width)));
             let width = self.bench.width(None) as f32;
-            if let Some(panel) = self.code.panel(width, now) {
+            if let Some(panel) = self.code.panel(width, now, &ran_last(items), window, cx) {
                 face = face
                     .panel_width(width)
                     .panel(self.workbench(width, panel, &me_too).into_any_element());
@@ -1566,6 +1572,7 @@ impl TaskScreen {
                 let _ = opens.update(cx, |this, cx| {
                     if let Some(review) = found {
                         this.model.changes().show_findings(&review, None);
+                        cx.notify();
                         return;
                     }
                     this.graph_open = id;
@@ -1599,7 +1606,7 @@ impl TaskScreen {
             error: self.conversation().error(),
             on_dismiss: Rc::new(move |_, _| dismisses.conversation().dismiss_error()),
         });
-        el(&STYLES, "face").element(face).into_any_element()
+        face.class(&STYLES, "graphFace").into_any_element()
     }
 
     /// A review running now, while its lead waits: by who reviews, and for how long.
@@ -2822,6 +2829,7 @@ impl Render for TaskScreen {
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
         self.look_at_files(&head);
+        self.outcomes.look(&head.task.id, &items);
         let (run, ran) = match self.draw_runs(&head, &now.to_string(), cx) {
             Some(drawn) => (Some(drawn.button), drawn.over),
             None => (None, None),

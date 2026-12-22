@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { launch, openFirstProject, say, shown, startTask, still } from './support'
+import { expect, launch } from './driver/driver'
+import { openFirstProject, say, shown, startTask } from './driver/flows'
 
 /*
  * A small change starts at once, and its card still lets the person pick its team: Change the team… is on its card in the
@@ -17,10 +18,11 @@ test('changes the team of a small change from its card', async () => {
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'profile'), { recursive: true })
   writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance: 'light' }))
-  const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+  const app = await launch(home, {}, { scheme: 'system' })
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1200, 800)
+    await openFirstProject(app, repository(home))
     // A lead that never ends its turn: the small change is at work while its team changes.
     await say(page, 'Fix a typo in the run menu. [coordinator:plan] [coordinator:plan-small] [lead:wait]')
 
@@ -28,10 +30,10 @@ test('changes the team of a small change from its card', async () => {
     await expect(shown(page, 'Implementing', { exact: true }).first()).toBeVisible()
     const change = page.getByRole('button', { name: 'Change the team…' })
     await expect(change).toBeVisible()
-    const coordinatorCard = change.locator('xpath=ancestor::article[1]')
+    const coordinatorCard = page.getByRole('article').filter({ has: change }).last()
     await page.mouse.move(1180, 780)
-    await still(page)
-    await coordinatorCard.screenshot({ path: 'test-results/small-team-coordinator-card.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await coordinatorCard.screenshot({ path: 'test-results/small-team-coordinator-card.png', animations: 'disabled' })
 
     await change.click()
     const dialog = page.getByRole('dialog', { name: /team/i })
@@ -42,25 +44,24 @@ test('changes the team of a small change from its card', async () => {
     await page.keyboard.press('Escape')
     await expect(dialog.getByRole('button', { name: /^Implement:/ })).toHaveAttribute('aria-label', /High$/)
     await page.mouse.move(1180, 780)
-    await still(page)
-    await dialog.screenshot({ path: 'test-results/small-team-dialog.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await dialog.screenshot({ path: 'test-results/small-team-dialog.png', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog).toHaveCount(0)
     await expect(coordinatorCard).toContainText('High')
     await page.mouse.move(1180, 780)
-    await still(page)
-    await coordinatorCard.screenshot({ path: 'test-results/small-team-coordinator-saved.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await coordinatorCard.screenshot({ path: 'test-results/small-team-coordinator-saved.png', animations: 'disabled' })
 
     // In its own thread: its card names the team it has now.
     await page.getByRole('button', { name: /Open task/ }).click()
-    const card = page.locator('[data-rhythm="card"]').filter({ hasText: 'Small change' })
-    await expect(card).toBeVisible()
-    await expect(card).toContainText('High')
+    await expect(shown(page, 'Small change').last()).toBeVisible()
+    await expect(shown(page, /High/).last()).toBeVisible()
     await page.mouse.move(1180, 780)
-    await still(page)
-    await card.screenshot({ path: 'test-results/small-team-card.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await page.screenshot({ path: 'test-results/small-team-card.png', animations: 'disabled' })
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })
 
@@ -68,10 +69,11 @@ test('holds a small change that waits for a free agent while its team is changed
   const home = mkdtempSync(join(tmpdir(), 'althar-e2e-'))
   mkdirSync(join(home, 'profile'), { recursive: true })
   writeFileSync(join(home, 'profile', 'desktop.json'), JSON.stringify({ appearance: 'light' }))
-  const { electronApp, page } = await launch(home, {}, { scheme: 'system' })
+  const app = await launch(home, {}, { scheme: 'system' })
+  const page = app.window
   try {
-    await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 800))
-    await openFirstProject(electronApp, page, repository(home))
+    await page.setSize(1200, 800)
+    await openFirstProject(app, repository(home))
     // One agent at a time, taken by a task that never ends its turn: the small change has to wait for a place.
     await page.getByRole('button', { name: /^Althar settings/ }).click()
     const settings = page.getByRole('dialog', { name: 'Quick settings' })
@@ -100,12 +102,12 @@ test('holds a small change that waits for a free agent while its team is changed
     const dialog = page.getByRole('dialog', { name: /team/i })
     await expect(dialog.getByRole('button', { name: 'Start' })).toBeVisible()
     await page.mouse.move(1180, 780)
-    await still(page)
-    await dialog.screenshot({ path: 'test-results/small-team-held-dialog.png', scale: 'css', animations: 'disabled' })
-    await page.screenshot({ path: 'test-results/small-team-held-screen.png', scale: 'css', animations: 'disabled' })
+    await page.still()
+    await dialog.screenshot({ path: 'test-results/small-team-held-dialog.png', animations: 'disabled' })
+    await page.screenshot({ path: 'test-results/small-team-held-screen.png', animations: 'disabled' })
     await dialog.getByRole('button', { name: 'Start' }).click()
     await expect(dialog).toHaveCount(0)
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

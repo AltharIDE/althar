@@ -10,6 +10,7 @@ use althar_contract::{
 };
 use althar_kit::css::{El, el};
 use althar_kit::foundations::code_host::CodeHost;
+use althar_kit::foundations::keys::mod_key;
 use althar_kit::foundations::vocabulary::{ChangeState, CheckState as KitCheck};
 use althar_kit::foundations::{BrandMark, IconName};
 use althar_kit::primitives::{
@@ -727,7 +728,7 @@ impl<'a> Face<'a> {
                 .filter(|_| first.state == ChangeSummaryState::Open)
                 .map(Into::into),
             review: self.review.clone(),
-            diff_key: None,
+            diff_key: Some(mod_key("D").into()),
             folders: 6,
         };
         let mut card = ChangeSet::new("change", props);
@@ -1031,7 +1032,7 @@ impl<'a> Face<'a> {
             ChangeTrackProps {
                 stops,
                 review: self.review.clone(),
-                diff_key: None,
+                diff_key: Some(mod_key("D").into()),
                 folders: 6,
             },
         )
@@ -1083,7 +1084,7 @@ impl<'a> Face<'a> {
             needs: None,
             target: None,
             review: self.review.clone(),
-            diff_key: None,
+            diff_key: Some(mod_key("D").into()),
             folders: 6,
         };
         let mut card = ChangeSet::new("merged-here", props)
@@ -1271,7 +1272,7 @@ impl<'a> Face<'a> {
             needs: None,
             target: None,
             review: self.review.clone().filter(|_| no_change),
-            diff_key: None,
+            diff_key: Some(mod_key("D").into()),
             folders: 6,
         };
         let mut card = ChangeSet::new("on-its-branch", props);
@@ -1590,7 +1591,10 @@ pub fn outputs(shown: &Shown<'_>) -> AnyElement {
     let loose = change.is_none() && here.is_none();
     let made = outcome_of(shown.head, shown.items);
     let telling = made.tells();
-    let mut side = el(&STYLES, if telling { "side" } else { "sideAlone" }).tag("aside");
+    // Held in view as the page scrolls on the web, where `top` is how far under its edge: here it stays where it is laid.
+    let mut side = el(&STYLES, if telling { "side" } else { "sideAlone" })
+        .tag("aside")
+        .style("top", "0px");
     if let Some(change) = change {
         side = side.element(change);
     }

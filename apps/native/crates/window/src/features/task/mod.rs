@@ -35,6 +35,7 @@ pub mod outputs;
 pub mod outputs_view;
 #[cfg(feature = "views")]
 pub mod parts_view;
+pub mod review_outcomes;
 #[cfg(feature = "views")]
 pub mod rounds_view;
 #[cfg(feature = "views")]

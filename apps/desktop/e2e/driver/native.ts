@@ -524,9 +524,26 @@ export const launchNative = async (home: string, env: Record<string, string>, op
     },
   }
 
+  /** The runtime's process: the app's child that runs its bundle. */
+  const runtimePid = () => {
+    const children = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' }).split('\n')
+    for (const line of children) {
+      const [, pid, parent, args] = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line) ?? []
+      if (Number(parent) === child.pid && args?.includes('runtime.js')) return Number(pid)
+    }
+    return null
+  }
+  const crashRuntime = async () => {
+    const killed = runtimePid()
+    if (killed === null) throw new Error('No runtime runs')
+    process.kill(killed, 'SIGKILL')
+    await expect.poll(() => ![null, killed].includes(runtimePid())).toBe(true)
+  }
+
   return {
     kind: 'native',
     window,
+    crashRuntime,
     chooseFolder: async (path) => void (await hooks.ask(`choose folder ${JSON.stringify(typeof path === 'string' ? [path] : path)}`)),
     close: async () => {
       await stop()

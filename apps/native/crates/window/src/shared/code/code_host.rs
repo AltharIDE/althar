@@ -607,26 +607,31 @@ impl CodePanel {
     /// The file for the viewer of what it is (a picture, a PDF): as it is, and as it was before the change where there is
     /// one to show; none for a file the window doesn't show as what it is.
     pub fn viewer(&self, version: &str) -> Option<(ViewedFile, Option<ViewedFile>, bool)> {
+        let (now, before, unopened) = self.asks(version)?;
+        Some((viewed_file(now), before.map(viewed_file), unopened))
+    }
+
+    /// What the viewer asks the workspace for: the file as it is, as it was before the change where there is one to show,
+    /// and whether its own app didn't open.
+    pub fn asks(&self, version: &str) -> Option<(FileAsked, Option<FileAsked>, bool)> {
         let CodeFound::CodeFile(file) = &self.open.found else {
             return None;
         };
         if !self.shows() {
             return None;
         }
-        let now = viewed_file(FileAsked {
+        let now = FileAsked {
             thread_id: self.thread_id.clone(),
             path: file.path.clone(),
             version: Some(version.to_owned()),
             ..Default::default()
-        });
+        };
         let before = match (&file.changed, self.change()) {
-            (Some(_), Some(change)) => change.before.clone().map(|before| {
-                viewed_file(FileAsked {
-                    thread_id: self.thread_id.clone(),
-                    path: before,
-                    side: Some(althar_contract::FileSide::Before),
-                    ..Default::default()
-                })
+            (Some(_), Some(change)) => change.before.clone().map(|before| FileAsked {
+                thread_id: self.thread_id.clone(),
+                path: before,
+                side: Some(althar_contract::FileSide::Before),
+                ..Default::default()
             }),
             _ => None,
         };

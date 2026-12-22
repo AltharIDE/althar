@@ -94,5 +94,23 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     screenshot: (options) => page.screenshot({ ...options, scale: 'css' }).then(() => {}),
     reload: () => page.reload().then(() => {}),
   }
-  return { kind: 'electron', window, chooseFolder: (path) => chooseFolder(electronApp, path), close: () => electronApp.close() }
+  const runtimePid = () =>
+    electronApp.evaluate(
+      ({ app }) => app.getAppMetrics().find((metric) => metric.type === 'Utility' && metric.name === 'Althar runtime')?.pid ?? null,
+    )
+  const crashRuntime = async () => {
+    const killed = await runtimePid()
+    if (killed === null) throw new Error('No runtime runs')
+    await page.evaluate(() => Object.assign(window, { beforeCrash: true }))
+    await electronApp.evaluate((_electron, pid) => process.kill(pid, 'SIGKILL'), killed)
+    await expect.poll(runtimePid).not.toBe(killed)
+    await expect.poll(() => page.evaluate(() => 'beforeCrash' in window).catch(() => true)).toBe(false)
+  }
+  return {
+    kind: 'electron',
+    window,
+    crashRuntime,
+    chooseFolder: (path) => chooseFolder(electronApp, path),
+    close: () => electronApp.close(),
+  }
 }

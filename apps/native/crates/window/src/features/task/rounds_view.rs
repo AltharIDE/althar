@@ -31,6 +31,8 @@ use althar_words::{Part as WordPart, words};
 use gpui_kit::{App, IntoElement, SharedString, Window};
 
 use super::helper_work::{HelperWork, LineKind, Shows};
+use super::review_outcomes::ReviewOutcomes;
+use crate::shared::cards::issue_view::change_card;
 use crate::shared::items::handed::{Handed, PartHanded, handed_by};
 use crate::shared::thread::blocks::Block;
 use crate::shared::thread::evidence::{EvidencePiece, Form, GalleryShot, pieces_of, shots_of};
@@ -65,6 +67,8 @@ pub struct Rounds {
     pub over: bool,
     /// The helpers whose work is open under their rows.
     helpers: HelperWork,
+    /// What became of each review's findings.
+    outcomes: ReviewOutcomes,
     /// The names of its pictures an earlier round showed already, by round: a later report's retakes are shown small.
     retakes: HashMap<String, HashSet<String>>,
     /// The thread's last round, turn or wait.
@@ -113,6 +117,7 @@ impl Rounds {
         shipped: HashSet<String>,
         over: bool,
         helpers: HelperWork,
+        outcomes: ReviewOutcomes,
     ) -> Rounds {
         let last_at = blocks.iter().rposition(|block| {
             matches!(
@@ -176,6 +181,7 @@ impl Rounds {
             shipped,
             over,
             helpers,
+            outcomes,
             retakes,
             on_failed,
         }
@@ -267,7 +273,7 @@ impl Rounds {
             }
             RoundBlock::Verdict(verdict) => vec![self.verdict(verdict)],
             RoundBlock::Published { result, id, .. } => {
-                vec![Held::El(published(id, result, &self.draws.on, window, cx))]
+                vec![Held::El(published(id, result, window, cx))]
             }
         }
     }
@@ -672,6 +678,7 @@ impl Rounds {
             .as_ref()
             .filter(|after| after.kept == Some(true))
             .map(|_| words().app.task.reports.kept.into());
+        let settled = self.outcomes.of(&block.id).map(Into::into).or(settled);
         let props = ReviewLineProps {
             model: kit::model(&self.draws.names.model(
                 result.agent_id.as_deref(),
@@ -709,6 +716,7 @@ impl Rounds {
                 shipped: HashSet::new(),
                 over: true,
                 helpers: self.helpers.clone(),
+                outcomes: self.outcomes.clone(),
                 retakes: self
                     .retakes
                     .get(&settle.id)
@@ -765,7 +773,6 @@ fn helper_work(id: &str, work: &Shows) -> El {
 pub(super) fn published(
     id: &str,
     result: &HomeEventStepResult,
-    on: &OnAct,
     window: &mut Window,
     cx: &mut App,
 ) -> El {
@@ -787,22 +794,10 @@ pub(super) fn published(
     let mut published = el(&STYLES, "published").child(
         AltharLine::new(id_of("published", id), move |all| all.text(line)).into_el(window, cx),
     );
-    // kit: coordinator/Issue once ported: until then, the pull request by its name and title, which open it.
-    if let Some(change) = &result.change {
-        let (on, url) = (on.clone(), change.url.clone());
-        published = published.element(
-            LinkButton::new(
-                id_of("published-change", id),
-                format!(
-                    "{} {}{} · {}",
-                    change.short,
-                    change.prefix,
-                    change.number.get(),
-                    change.title
-                ),
-            )
-            .on_click(move |_, window, cx| on(ThreadAct::OpenUrl(url.clone()), window, cx)),
-        );
+    let card = (result.change.as_ref())
+        .and_then(|change| change_card(id_of("published-change", id), change));
+    if let Some(card) = card {
+        published = published.element(card);
     }
     published
 }
