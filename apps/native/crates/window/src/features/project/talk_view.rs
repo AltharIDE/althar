@@ -17,7 +17,6 @@ use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
 use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
-use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_reads::shell::ThreadShellProvider;
 use althar_kit_thread::asides::{Aside as KitAside, AsideMoves as KitMoves, AsidePill};
 use althar_kit_thread::clear_chat::{ClearChatDialog, ClearKind as KitClear, ClearedLine};
@@ -79,6 +78,7 @@ use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::browser::Browsing;
 use crate::shared::models::choice::Choice;
+use crate::shared::models::context_meter::{Compacting, Used, context_meter};
 use crate::shared::models::view::{OnChoice, model_choice};
 use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
@@ -235,6 +235,7 @@ impl TalkScreen {
                     asides,
                     docked: false,
                     pinned: PinnedMerges::new(&own),
+                    compacting: Rc::new(Compacting::new(&own)),
                     browsing: Browsing::new(&workspace, &saved, &own),
                     opens: {
                         let me = me.clone();
@@ -1314,6 +1315,8 @@ pub struct TalkComposer {
     /// What is open on the composer's edge, one at a time: the runs' chip, or a merging pill, pinned there while the thread
     /// scrolls on.
     pinned: PinnedMerges,
+    /// Its agent's context, being compacted from the ring.
+    compacting: Rc<Compacting>,
     browsing: Browsing,
     /// Opens a run's address beside the conversation.
     opens: OnAddress,
@@ -1680,11 +1683,6 @@ fn said(words: String, way: LinkButton) -> AnyElement {
         .into_any_element()
 }
 
-/// Tokens as the context's ring says them, in thousands.
-fn thousands(tokens: f64) -> f64 {
-    (tokens / 1000.0).round()
-}
-
 impl Render for TalkComposer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<TalkComposer>) -> impl IntoElement {
         let text = &words().app.projects.project_view;
@@ -1834,34 +1832,23 @@ impl Render for TalkComposer {
             }
         }
         // A new aside has used nothing of the coordinator's context.
-        if let Some(session) = session.filter(|_| !new)
-            && let Some(context) = session
-                .context
-                .as_ref()
-                .filter(|context| context.size.get() > 0.0)
-        {
-            let (used, total) = (thousands(context.used.get()), thousands(context.size.get()));
-            let compacts = model.clone();
-            composer = composer.meter(
-                ContextRing::new("coordinator-context", used, total)
-                    .props(ContextRingProps {
-                        used,
-                        total,
-                        model: Some(thread_kit::model(&model.names().model(
-                            Some(&session.agent_id),
-                            session.model.as_deref(),
-                            session.account.as_deref(),
-                        ))),
-                        ..ContextRingProps::default()
-                    })
-                    .on_compact(move |_, _| compacts.conversation().compact())
-                    .on_clear({
-                        let me = me.clone();
-                        move |_, cx| {
-                            let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
-                        }
-                    }),
-            );
+        let compacts = model.clone();
+        let ring = context_meter(
+            "coordinator-context",
+            session.filter(|_| !new),
+            &model.names(),
+            Used {
+                usage: head.usage.as_deref(),
+                heading: words().app.projects.project_view.usage_heading,
+            },
+            &self.compacting,
+            move || compacts.conversation().compacts(),
+        );
+        if let Some(ring) = ring {
+            let me = me.clone();
+            composer = composer.meter(ring.on_clear(move |_, cx| {
+                let _ = me.update(cx, |this, cx| this.ask(ClearKind::Forget, cx));
+            }));
         }
         if let Some(agents) = model.agents().filter(|agents| !agents.is_empty())
             && let Some(choice) = lead.or_else(|| model.chosen(&head))

@@ -13,6 +13,7 @@ use jiff::Timestamp;
 
 use super::entries::{Borrowed, settings_sections};
 use super::finder::{FinderFrom, FinderModel, FinderOpen, Opens};
+use super::reveal_search::reveal_search;
 use super::view::{FinderIntent, FinderShown, On, finder};
 use crate::host::Hosted;
 use crate::models::thread::project_of_thread;
@@ -98,50 +99,53 @@ impl FinderOverlay {
     /// What Enter opened, done as the window does it.
     fn go(&mut self, cx: &mut Context<FinderOverlay>) {
         for opens in self.model.take_opens() {
-            let place = match opens {
-                Opens::Home => Place::home(),
-                Opens::Task { thread_id, .. } => Place::thread(thread_id),
-                Opens::Project { project_id, .. } => Place::project(project_id),
-                Opens::PlaceTask { thread_id } => {
-                    self.model.close();
-                    self.dictations.place_loose(&draft_key::task(&thread_id));
-                    Place::thread(thread_id)
+            if let Some((thread, item)) = opens.reveals() {
+                reveal_search(thread, item);
+            }
+            if let Some(place) = opens.place() {
+                match &opens {
+                    Opens::PlaceTask { thread_id } => {
+                        self.model.close();
+                        self.dictations.place_loose(&draft_key::task(thread_id));
+                    }
+                    Opens::PlaceCoordinator { project_id } => {
+                        self.model.close();
+                        self.dictations
+                            .place_loose(&draft_key::coordinator(project_id));
+                    }
+                    _ => {}
                 }
-                Opens::PlaceCoordinator { project_id } => {
-                    self.model.close();
-                    self.dictations
-                        .place_loose(&draft_key::coordinator(&project_id));
-                    Place::project(project_id)
-                }
+                self.goes.go(place.in_workspace(self.workspace.clone()), cx);
+                continue;
+            }
+            match opens {
                 Opens::Settings { section } => {
                     self.goes.tell(Going::OpenSettings(Some(section)), cx);
-                    continue;
                 }
                 // On this computer, wherever the finder is open.
                 Opens::NewProject { .. } => {
                     self.goes.tell(Going::Bar(Bar::NewProject(Vec::new())), cx);
-                    continue;
                 }
                 Opens::Usage => {
                     self.goes.tell(Going::Usage, cx);
-                    continue;
                 }
                 Opens::Dictate => {
                     self.goes.tell(Going::Dictate, cx);
-                    continue;
                 }
                 Opens::External { url } => {
                     self.host.open_page(&url);
-                    continue;
                 }
                 Opens::Copy { text } => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    continue;
                 }
                 // A file in the editor, once the window opens one from anywhere.
-                Opens::File { .. } => continue,
-            };
-            self.goes.go(place.in_workspace(self.workspace.clone()), cx);
+                Opens::File { .. } => {}
+                Opens::Home
+                | Opens::Task { .. }
+                | Opens::Project { .. }
+                | Opens::PlaceTask { .. }
+                | Opens::PlaceCoordinator { .. } => {}
+            }
         }
     }
 
