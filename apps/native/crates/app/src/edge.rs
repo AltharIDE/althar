@@ -52,6 +52,8 @@ pub trait EdgeDoes: 'static {
     /// Brings it forward on a task's thread.
     fn open_thread(&self, thread_id: &str, cx: &mut App);
     fn quit(&self, cx: &mut App);
+    /// The desktop said its colour scheme, now or as it switched.
+    fn scheme_said(&self, scheme: Option<Scheme>, cx: &mut App);
     /// This computer's workspace, once the window's store has opened it: what the edge lists.
     fn workspace(&self) -> Option<Rc<Workspace>>;
     /// Where the person chose the edge to be.
@@ -287,6 +289,7 @@ impl Edge {
     /// The desktop's scheme said: the mark is drawn for the panel's shade.
     fn scheme_now(self: &Rc<Edge>, scheme: Option<Scheme>, cx: &mut App) {
         self.scheme.set(scheme);
+        self.does.scheme_said(scheme, cx);
         let shown = self.shown(cx);
         if let Some(mark) = self.mark.borrow_mut().as_mut() {
             mark.show(shown);

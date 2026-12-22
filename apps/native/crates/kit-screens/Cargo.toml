@@ -9,14 +9,10 @@ license.workspace = true
 [dependencies]
 althar-kit = { path = "../kit" }
 althar-kit-reads = { path = "../kit-reads" }
-althar-kit-files = { path = "../kit-files" }
 althar-kit-thread = { path = "../kit-thread" }
-althar-kit-composer = { path = "../kit-composer" }
 althar-kit-coordinator = { path = "../kit-coordinator" }
 althar-kit-board = { path = "../kit-board" }
-althar-kit-dock = { path = "../kit-dock" }
 althar-kit-home = { path = "../kit-home" }
-althar-kit-outputs = { path = "../kit-outputs" }
 althar-kit-chrome = { path = "../kit-chrome" }
 althar-kit-setup = { path = "../kit-setup" }
 althar-tokens = { path = "../tokens" }
@@ -27,4 +23,5 @@ base64 = "=0.22.1"
 unicode-segmentation = "=1.14.0"
 
 [dev-dependencies]
+althar-kit = { path = "../kit", features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }

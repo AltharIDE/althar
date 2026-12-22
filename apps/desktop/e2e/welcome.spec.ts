@@ -6,7 +6,7 @@ import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
 import { type App, expect, launch, type Loc, type Win } from './driver/driver'
-import { fitsItsCard } from './driver/internals'
+import { fitsItsCard } from './driver/edges'
 
 /*
  * The first run, as someone new to Althar has it: the welcome's tour, a

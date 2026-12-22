@@ -10,7 +10,7 @@ import { budget } from '@althar/testing/budget'
 import { repository } from '../tests/repository'
 import { expect, launch, type Win } from './driver/driver'
 import { openFirstProject } from './driver/flows'
-import { terminalKeys } from './driver/internals'
+import { terminalKeys } from './driver/edges'
 
 /*
  * The status line and its terminals, in the built app with a real shell: a
