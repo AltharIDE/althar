@@ -10,13 +10,16 @@ use althar_kit::foundations::keys::{command_down, primary_down};
 use althar_kit_chrome::project_tabs::{
     AltharTab, PageTab, ProjectTab, ProjectTabs, ProjectTabsProps, SettingsTab,
 };
+use althar_kit_chrome::title_bar::TitleBar;
 use althar_words::words;
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{App, Context, IntoElement, Keystroke, Window};
+use gpui_kit::{
+    App, Context, Div, IntoElement, Keystroke, ParentElement as _, Styled as _, Window, div,
+};
 
 use super::WindowView;
 use crate::features::browser::host::host as page_host;
-use crate::features::workspaces::menu_view::{Placed, workspaces_menu};
+use crate::features::workspaces::menu_view::{Placed, Then, workspaces_menu};
 use crate::navigation::tabs::{self, TabPlace, beside, by_number};
 use crate::navigation::{At, Place, key_of};
 use crate::shared::thread::kit as thread_kit;
@@ -72,6 +75,11 @@ impl WindowView {
             })
             .flatten();
         Place::on(asked.workspace.clone(), At::Home { chat })
+    }
+
+    /// New project, on this computer's workspace, as the bar's own press opens it.
+    pub fn new_project(&mut self, cx: &mut Context<WindowView>) {
+        self.on_bar(Bar::NewProject(Vec::new()), cx);
     }
 
     pub(super) fn on_bar(&mut self, bar: Bar, cx: &mut Context<WindowView>) {
@@ -211,11 +219,21 @@ impl WindowView {
 
     /// Althar's settings, on `section` or the one their tab was last on.
     pub(super) fn open_settings(&mut self, section: Option<String>, cx: &mut Context<WindowView>) {
+        self.open_settings_on(section, None, cx);
+    }
+
+    /// [`WindowView::open_settings`], with a computer opened out in Computers.
+    pub(super) fn open_settings_on(
+        &mut self,
+        section: Option<String>,
+        worker: Option<String>,
+        cx: &mut Context<WindowView>,
+    ) {
         let section = section
             .or_else(|| self.tabs.kept()?.settings)
             .unwrap_or_else(|| tabs::FIRST_SECTION.to_owned());
         let workspace = self.navigator.asked().workspace.clone();
-        self.go(Place::on(workspace, At::Settings { section }), cx);
+        self.go(Place::on(workspace, At::Settings { section, worker }), cx);
     }
 
     /// Where Home is dismissed, the window never rests on it while a project has a tab: a launch starts there, and so
@@ -434,6 +452,24 @@ impl WindowView {
             })
     }
 
+    /// The bar over the first screen, which is all page (`BareBar`): it drags the window, and has its buttons and the
+    /// workspaces' menu.
+    pub(super) fn bar_over_start(&self, window: &Window, cx: &App) -> Div {
+        let (props, does) = self.chrome.bar_of(window);
+        let bar = TitleBar::new("window-bar", props).window(does);
+        let bar = match self.workspaces_placed(&self.navigator.asked().workspace, cx) {
+            Some(menu) if menu.leads => bar.child(menu.drawn),
+            Some(menu) => bar.end(menu.drawn),
+            None => bar,
+        };
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .child(bar.bg(gpui_kit::transparent_black()).border_b_0())
+    }
+
     /// The workspaces' menu for the workspace the bar is on, where the app gives one, and which end of the bar it is at.
     fn workspaces_placed(&self, workspace: &str, cx: &App) -> Option<Placed> {
         let mut menu = self.workspaces_menu.as_ref()?(workspace, cx)?;
@@ -443,6 +479,22 @@ impl WindowView {
             let goes = goes.clone();
             menu.pair = Some(Rc::new(move |_, cx| goes.tell(Going::PairPhone, cx)));
         }
+        let says = |going: Going| -> Then {
+            let goes = goes.clone();
+            Rc::new(move |_, cx| goes.tell(going.clone(), cx))
+        };
+        menu.add_worker = Some(says(Going::AddWorker));
+        let has_workers = (self.bar_end()).is_some_and(|end| end.read(cx).has_workers());
+        menu.manage_workers = has_workers.then(|| says(Going::OpenComputer(None)));
+        menu.problem = self.workspaces_problem.clone();
+        menu.on_problem = Some({
+            let goes = goes.clone();
+            // The press that failed shuts the menu after it: heard past that, the menu opens again.
+            Rc::new(move |why, cx: &mut App| {
+                let goes = goes.clone();
+                cx.defer(move |cx| goes.tell(Going::WorkspacesProblem(why), cx));
+            })
+        });
         Some(workspaces_menu(
             menu,
             self.workspaces_open,

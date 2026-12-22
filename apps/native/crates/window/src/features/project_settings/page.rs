@@ -2,10 +2,8 @@
 //! Althar's own Settings are: down the side, its sections by what each is about, a violet dot by Code and issues where a
 //! connection waits on the person, and at the foot, apart and in red, taking the project out of Althar, which asks first;
 //! beside them, the section open. Each change goes out at once, and one that didn't hold says why where it was made.
-//! Connecting a code host or tracker opens over the page.
-//!
-//! Not ported: what an agent changed of a section (`ChangedBy`), and what another computer's workspace keeps to itself
-//! (`WorkspaceHolds`).
+//! Connecting a code host or tracker opens over the page. On another computer's workspace, each part is as it lets this
+//! window have it (`holds_view`).
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -38,6 +36,7 @@ use super::setups::SetupsModel;
 use super::standing::connections_need_you;
 use super::tasks_view::{Tasks, TasksLook};
 use super::tracker::ProjectTrackerModel;
+use crate::behind;
 use crate::data::setting::Setting;
 use crate::features::board::lanes::lanes_of;
 use crate::features::board::screen::BoardScreen;
@@ -52,6 +51,12 @@ use crate::features::rules::model::RulesModel;
 use crate::features::rules::view::{Rules, RulesLook};
 use crate::features::runs::dialogs_view::RunDialogs;
 use crate::features::runs::model::RunsModel;
+use crate::features::settings::changed_by::ChangedBy;
+use crate::features::settings::changed_by_view::changed_by;
+use crate::features::workspaces::holds_view::{Holds, Part, Unshown};
+use crate::features::workspaces::updating::{
+    LAST_WITHOUT_INSTRUCTIONS, LAST_WITHOUT_PROJECT_SETTINGS,
+};
 use crate::host::Hosted;
 use crate::model::{Scope, State};
 use crate::navigation::Place;
@@ -63,6 +68,112 @@ use crate::views::live::{Live, scope};
 use crate::views::{Goes, Going};
 
 static STYLES: Module = Module::new("renderer/features/project/Project.module.css");
+
+/// A section as another computer's workspace holds it: what it reads and changes there, and what is said where it isn't
+/// shown. Code and issues holds its parts one by one.
+fn part_of(section: &str, holds: &Holds) -> Option<Part> {
+    let t = &words().app.settings.project_page.unshown;
+    let (name, far) = (holds.name(), &words().app.connections.workspace_holds);
+    let rules: &[&str] = &["GetProjectRules"];
+    let set_rules: &[&str] = &["SetProjectRules"];
+    let (id, reads, changes, icon, title, line): (_, &[&str], &[&str], _, _, _) = match section {
+        "general" => (
+            "held-general",
+            &[],
+            &["RenameProject", "SetProjectInk"],
+            IconName::Gear,
+            t.general(name),
+            far.far("it"),
+        ),
+        "tasks" => (
+            "held-tasks",
+            rules,
+            set_rules,
+            IconName::Work,
+            t.tasks(name),
+            t.tasks_line(&far.far("it")),
+        ),
+        "rules" => (
+            "held-rules",
+            rules,
+            set_rules,
+            IconName::Lock,
+            t.rules(name),
+            t.rules_line(&far.far("them")),
+        ),
+        "running" => (
+            "held-running",
+            &[],
+            &[
+                "KeepRunnable",
+                "DropRunnable",
+                "OrderRunnables",
+                "SetRepository",
+            ],
+            IconName::Play,
+            t.running(name),
+            far.far("it"),
+        ),
+        "instructions" => (
+            "held-instructions",
+            &["GetInstructions"],
+            &["SetInstructions"],
+            IconName::Pencil,
+            t.instructions(name),
+            t.instructions_line(&far.far("them")),
+        ),
+        "notes" => (
+            "held-notes",
+            &["GetProjectNotes"],
+            &["EditProjectNote", "DropProjectNote"],
+            IconName::Quote,
+            t.notes(name),
+            t.notes_line(&far.far("them")),
+        ),
+        _ => return None,
+    };
+    let since = match section {
+        "instructions" => LAST_WITHOUT_INSTRUCTIONS,
+        _ => LAST_WITHOUT_PROJECT_SETTINGS,
+    };
+    Some(Part {
+        id,
+        reads,
+        changes,
+        unshown: Unshown { icon, title, line },
+        behind: behind!(shown, name, since),
+    })
+}
+
+fn repositories_part(holds: &Holds) -> Part {
+    let t = &words().app.settings.code;
+    Part {
+        id: "held-repositories",
+        reads: &[],
+        changes: &["SetRepository", "AddRepositories", "LeaveOutRepository"],
+        unshown: Unshown {
+            icon: IconName::Branch,
+            title: t.unshown_repositories(holds.name()),
+            line: words().app.connections.workspace_holds.far("them"),
+        },
+        behind: behind!(shown, holds.name(), LAST_WITHOUT_PROJECT_SETTINGS),
+    }
+}
+
+fn trackers_part(holds: &Holds) -> Part {
+    let t = &words().app.settings.code;
+    Part {
+        id: "held-trackers",
+        reads: &["GetProjectTracker"],
+        changes: &[],
+        unshown: Unshown {
+            icon: IconName::Plug,
+            title: t.unshown_trackers(holds.name()),
+            line: t.unshown_trackers_line(&words().app.connections.workspace_holds.far("them")),
+        },
+        behind: behind!(shown, holds.name(), LAST_WITHOUT_PROJECT_SETTINGS),
+    }
+}
 
 /// How long a note may be (the contract's `NOTE_LENGTH`).
 const NOTE_LENGTH: usize = 300;
@@ -98,6 +209,8 @@ pub struct ProjectSettingsScreen {
     artifacts: Rc<ArtifactsModel>,
     /// Its rules, here and not in their section, so a change on its way outlasts a look at another.
     rules: RulesModel,
+    /// What agents changed of each section.
+    changed: Rc<ChangedBy>,
     /// Althar's own settings: whether its seal goes on pull requests.
     althar: Setting,
     tasks: State<TasksLook>,
@@ -145,6 +258,7 @@ impl ProjectSettingsScreen {
             toward: Rc::new(WorkToward::new(workspace.clone(), &scope, project_id)),
             bound: ProjectTrackerModel::new(workspace.clone(), project_id, &scope),
             rules: RulesModel::new(workspace.clone(), project_id, &scope),
+            changed: Rc::new(ChangedBy::new(&workspace, Some(project_id), &scope)),
             althar: Setting::new(workspace.clone(), &scope, true),
             tasks: State::new(TasksLook::default(), &scope),
             ruling: State::new(RulesLook::default(), &scope),
@@ -210,6 +324,7 @@ impl ProjectSettingsScreen {
     pub fn set_shown(&self, shown: bool, cx: &App) {
         self.model.set_shown(shown);
         self.repositories.set_shown(shown);
+        self.changed.set_shown(shown);
         self.runs.model.set_shown(shown);
         self.instructions.read(cx).set_shown(shown);
     }
@@ -330,15 +445,20 @@ impl ProjectSettingsScreen {
         )
     }
 
-    fn code(&self, trackers: &[Tracker], list: Option<&ConnectionList>) -> Vec<AnyElement> {
+    fn code(
+        &self,
+        trackers: &[Tracker],
+        list: Option<&ConnectionList>,
+        holds: &Holds,
+    ) -> Vec<AnyElement> {
         if let Some(page) = self.repository(list) {
-            return vec![page];
+            return holds.part(repositories_part(holds), || vec![page]);
         }
         let (cloning, scope) = (self.cloning.clone(), self.scope.clone());
         let (workspace, host) = (self.workspace.clone(), self.host.clone());
         let (model, look) = (self.repositories.clone(), self.look.clone());
         let mut body = fork_offer(&self.repositories);
-        body.push(repositories(
+        let mut listed = vec![repositories(
             &self.repositories,
             list,
             &self.cloning,
@@ -363,18 +483,21 @@ impl ProjectSettingsScreen {
                 });
             }),
             self.look.read(|look| look.closed.clone()),
-        ));
-        body.push(
-            Trackers {
-                trackers,
-                list,
-                bound: &self.bound,
-                host: &self.host,
-                on_connect: self.on_connect(),
-                on_manage: Rc::new(self.to_settings("code-hosts")),
-            }
-            .draw(),
-        );
+        )];
+        body.extend(holds.part(repositories_part(holds), || std::mem::take(&mut listed)));
+        body.extend(holds.part(trackers_part(holds), || {
+            vec![
+                Trackers {
+                    trackers,
+                    list,
+                    bound: &self.bound,
+                    host: &self.host,
+                    on_connect: self.on_connect(),
+                    on_manage: Rc::new(self.to_settings("code-hosts")),
+                }
+                .draw(),
+            ]
+        }));
         let all = self.repositories.repositories().unwrap_or_default();
         body.push(artifacts(&self.artifacts, &all));
         body
@@ -519,8 +642,9 @@ impl Render for ProjectSettingsScreen {
             &trackers,
             list.as_ref(),
         );
+        let holds = Holds::of(&self.workspace, self.home.clone());
         let body = match self.section.as_str() {
-            "code" => self.code(&trackers, list.as_ref()),
+            "code" => self.code(&trackers, list.as_ref(), &holds),
             "instructions" => vec![self.instructions.clone().into_any_element()],
             "notes" => self.notes(),
             "rules" => Rules {
@@ -564,7 +688,12 @@ impl Render for ProjectSettingsScreen {
             }
         };
         // As the page's `.body` sets its sections apart.
-        let body = body.into_iter().fold(
+        let body = match part_of(&self.section, &holds) {
+            Some(part) => holds.part(part, || body),
+            None => body,
+        };
+        let changed = changed_by(&self.changed, &format!("project/{}", self.section));
+        let body = (changed.into_iter().chain(body)).fold(
             El::new().style("display", "grid").style("gap", "30px"),
             El::element,
         );

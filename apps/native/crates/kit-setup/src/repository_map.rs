@@ -599,8 +599,13 @@ impl RenderOnce for RepositoryMap {
                 ));
             }
             doc.push_str("</svg>");
-            el(&STYLES, "wires")
-                .tag("svg")
+            let svg = el(&STYLES, "wires").tag("svg");
+            // Which wire is lit, as the web's `data-lit` says it on that wire's group.
+            let svg = match &lit_now {
+                Some(lit) => svg.attr("data-lit", lit.clone()),
+                None => svg,
+            };
+            svg
                 .style("width", format!("{}px", n(WIRES)))
                 .style("height", format!("{}px", n(height)))
                 .element(Picture::new(doc))
@@ -1124,5 +1129,58 @@ mod tests {
         );
         assert!(of_role(cx, Role::Region).is_empty());
         assert!(!dom(cx).iter().any(|one| has_class(one, "wires")));
+    }
+
+    /// The repository whose wire is lit.
+    fn lit(cx: &mut VisualTestContext) -> Option<String> {
+        frame(cx);
+        dom(cx).iter().find_map(|one| {
+            one.attrs
+                .iter()
+                .find(|(name, _)| name == "data-lit")
+                .map(|(_, value)| value.to_string())
+        })
+    }
+
+    #[test]
+    fn light_the_wire_of_the_one_pointed_at_or_focused_to_its_host() {
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let cx = map(&mut app, &shown(json!({})), Some(&Log::default()), None);
+        let card = button_starting(cx, "kestrel-api").bounds.center();
+        let plain = gpui_kit::Modifiers::none();
+        cx.simulate_mouse_move(card, None, plain);
+        frame(cx);
+        assert_eq!(lit(cx).as_deref(), Some("api"));
+        let away = gpui_kit::point(gpui_kit::px(1500.), gpui_kit::px(900.));
+        cx.simulate_mouse_move(away, None, plain);
+        frame(cx);
+        assert_eq!(lit(cx), None);
+        // By the keys: the second stop.
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.focus_next(cx);
+        });
+        frame(cx);
+        assert_eq!(lit(cx).as_deref(), Some("api"));
+        cx.update(|window, cx| window.blur(cx));
+        frame(cx);
+        assert_eq!(lit(cx), None);
+    }
+
+    #[test]
+    fn give_the_focus_back_to_the_one_the_person_came_back_from() {
+        let opened = Log::default();
+        let mut app = app();
+        app.update(gpui_kit::base::init);
+        let cx = map(
+            &mut app,
+            &shown(json!({ "focused": "infra" })),
+            Some(&opened),
+            None,
+        );
+        frame(cx);
+        crate::harness::keys("enter", cx);
+        assert_eq!(*opened.borrow(), ["infra"]);
     }
 }

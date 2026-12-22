@@ -53,7 +53,7 @@ test("a plan card's pickers stay within their row beside the board, through pick
 
     const lead = page.getByRole('button', { name: /^Lead for this task: .*Large High$/ })
     await expect(lead).toBeVisible()
-    const row = conversation.getByRole('listitem').filter({ hasText: 'Implement' })
+    const row = conversation.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^Lead for this task/ }) })
     const at = (await row.boundingBox())!
     // Pressed near the row's right end.
     await page.mouse.click(at.x + at.width - 40, at.y + at.height / 2)

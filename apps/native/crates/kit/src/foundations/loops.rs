@@ -17,6 +17,7 @@ use gpui_kit::{App, ElementId, EntityId, Window};
 
 static HELD: AtomicBool = AtomicBool::new(false);
 static SAMPLED: AtomicBool = AtomicBool::new(false);
+static UNSEEN: AtomicBool = AtomicBool::new(false);
 
 /// Holds every loop at its start from now on, or lets them go again.
 pub fn hold(held: bool) {
@@ -32,6 +33,26 @@ pub fn sample(sampled: bool) {
 /// Whether loops run without asking for frames, while the gallery samples motion ([`sample`]).
 pub fn sampled() -> bool {
     SAMPLED.load(Ordering::Relaxed)
+}
+
+/// Says that nothing drawn so far is seen, or that it is from now on: the gallery draws a story more than once before
+/// its first frame, as native learns where things are from the frame before, which a browser asks of its layout. What
+/// changes between those starts no transition, as a style that changes before it was ever drawn starts none.
+pub fn unseen(unseen: bool) {
+    UNSEEN.store(unseen, Ordering::Relaxed);
+}
+
+/// Whether something drawn is seen yet ([`unseen`]).
+pub fn seen() -> bool {
+    !UNSEEN.load(Ordering::Relaxed)
+}
+
+/// Over how long what changed now is eased: `duration`, or no time where nothing drawn was seen ([`unseen`]).
+pub fn seen_over(duration: Duration) -> Duration {
+    match seen() {
+        true => duration,
+        false => Duration::ZERO,
+    }
 }
 
 /// Whether loops are held at their start.

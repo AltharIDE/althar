@@ -15,6 +15,7 @@ use althar_contract::{
 use althar_kit::css::{Module, el};
 use althar_kit::foundations::{Icon, IconName};
 use althar_kit::primitives::{IconButton, IconButtonSize, LinkButton, Problem};
+use althar_kit_composer::behind::{Behind, BehindProps};
 use althar_kit_composer::composer::{Composer, ComposerHandlers, ComposerProps};
 use althar_kit_composer::context_ring::{ContextRing, ContextRingProps};
 use althar_kit_reads::shell::ThreadShellProvider;
@@ -50,31 +51,35 @@ use crate::features::board::screen::BoardScreen;
 use crate::features::browser::host::{opens, reopens};
 use crate::features::browser::opener::{ConversationRuns, PageRun, run_cards_of};
 use crate::features::canvases::opening::ask_to_open;
-use crate::features::task::composer_view::AsideParts;
+use crate::features::task::composer_view::{AsideParts, RUNS, merging_back, merging_pills};
 use crate::features::task::screen::{TaskScreen, open_artifacts};
 use crate::features::team::ChangesTeam;
 use crate::models::Earlier;
 use crate::navigation::{At, Place, place::ProjectSearch};
-use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::open_in::EditorKept;
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::attachments::{Receiver, takes_images};
 use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
-    ComposerCommand, aside_command_of, commands_of, compact_command_of, interrupt_command_of,
-    press_of,
+    ComposerCommand, aside_command_of, commands_of, compact_command_of, coordinator_goal_of,
+    interrupt_command_of, model_command_of, press_of,
 };
+use crate::shared::composer::help_me_fix::{Fix, HelpMeFix};
 use crate::shared::composer::kit;
 use crate::shared::composer::plan_it::{AskSession, PlansAsked, plan_it};
 use crate::shared::conversation::composer::Sending;
 use crate::shared::conversation::{Composing, Hears};
 use crate::shared::dictation::view::dictating;
 use crate::shared::dictation::{Destination, Voice, voice_of};
+use crate::shared::merges::pinned_merges::PinnedMerges;
 use crate::shared::models::agents::can_pick;
 use crate::shared::models::choice::Choice;
 use crate::shared::models::view::model_choice;
+use crate::shared::tasks::running::{pill_of, run_id_of};
 use crate::shared::thread::artifact_view::newest_in_blocks;
 use crate::shared::thread::blocks::Block;
+use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::kit as thread_kit;
 use crate::shared::thread::view::{
     Answering, DrawAutomation, Draws, PartReads, ThreadAct, althar_mark, earlier_turns, ending_of,
@@ -145,7 +150,7 @@ pub struct TalkScreen {
     heard: u64,
     parts: PartReads,
     automations: Rc<AutomationCards>,
-    code: CodeBeside,
+    opened: ThreadHost,
     answers: BTreeMap<String, Answering>,
     /// The drafts whose plan the person asked for.
     asked: Rc<RefCell<PlansAsked>>,
@@ -209,6 +214,7 @@ impl TalkScreen {
                 ));
                 TalkComposer {
                     _hears: composing.hear(model.draft(), &own),
+                    helping: HelpMeFix::new(model.draft(), &composing.drafts, &own),
                     voice: voice_of(&saved, model.draft(), &own, cx),
                     goes: going,
                     model,
@@ -216,6 +222,14 @@ impl TalkScreen {
                     asking: None,
                     asides,
                     docked: false,
+                    pinned: PinnedMerges::new(&own),
+                    opens: {
+                        let me = me.clone();
+                        Rc::new(move |url, cx| {
+                            let act = ThreadAct::OpenUrl(url.to_owned());
+                            let _ = me.update(cx, |this: &mut TalkScreen, cx| this.act(act, cx));
+                        })
+                    },
                     sent: Rc::new(move |cx: &mut App| {
                         let _ = me.update(cx, |this: &mut TalkScreen, cx| {
                             this.blocks.to_bottom();
@@ -253,19 +267,23 @@ impl TalkScreen {
                 cx.notify();
             }),
         ];
+        let parts = PartReads::new(workspace.clone(), &scope);
+        let code = CodeBeside::new(
+            workspace.clone(),
+            editors_elsewhere(&workspace.id, cx),
+            thread_id,
+            Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
+            &scope,
+        );
+        let opened = ThreadHost::new(workspace.clone(), thread_id, code, parts.clone(), &scope);
         let mut screen = TalkScreen {
             beside: None,
             project_id: project_id.to_owned(),
             preferences: preferences.clone(),
             holds: Holds::new(workspace.clone()),
-            parts: PartReads::new(workspace.clone(), &scope),
+            parts,
             automations: Rc::new(AutomationCards::new(workspace.clone(), project_id, &scope)),
-            code: CodeBeside::new(
-                workspace,
-                thread_id,
-                Rc::new(EditorKept(PreferencesModel::new(preferences, &scope))),
-                &scope,
-            ),
+            opened,
             live,
             goes,
             model,
@@ -652,8 +670,12 @@ impl TalkScreen {
 
     /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
     /// start again, where the link is to one of the project's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
-        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, cx))
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(Some(&self.project_id), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -730,15 +752,19 @@ impl TalkScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::HelpRun(run) => {
+                let printed = printed_by(model.workspace(), &run.launch_id);
+                let composer = self.composer.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let printed = printed.await;
+                    let _ =
+                        composer.update(cx, |composer, _| composer.help(&fix_of(&run), printed));
+                })
+                .detach();
+            }
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             // A review's findings and comments on lines are a task's.
             ThreadAct::OpenFindings { .. } | ThreadAct::OpenComment { .. } => {}
             ThreadAct::OpenArtifact {
@@ -1066,7 +1092,12 @@ impl Render for TalkScreen {
         }
         under(
             el(&STYLES, "coordinatorFace")
-                .element(ThreadShellProvider::new(self.code.shell(), face))
+                .element(ThreadShellProvider::new(self.opened.shell(false), face))
+                .children(
+                    self.opened
+                        .lightbox()
+                        .map(|open| althar_kit::css::El::new().element(open)),
+                )
                 .into_any_element(),
         )
     }
@@ -1173,6 +1204,9 @@ fn cleared_line((model, open): &(Rc<TalkModel>, bool)) -> Held {
     ))
 }
 
+/// What opens a run's address.
+type OnAddress = Rc<dyn Fn(&str, &mut App)>;
+
 /// What is done with a message or an attachment of the composer's, by its id.
 type OnMessage = Rc<dyn Fn(&TalkModel, &str)>;
 
@@ -1181,18 +1215,33 @@ pub struct TalkComposer {
     model: Rc<TalkModel>,
     saved: Saved,
     voice: Option<Voice>,
+    /// The help asked for with a run that failed, until it is taken.
+    helping: HelpMeFix,
     goes: Goes,
     /// What the question about clearing the chat is open on.
     asking: Option<ClearKind>,
     asides: AsidesModel,
     /// It is under the board, the conversation hidden.
     docked: bool,
+    /// What is open on the composer's edge, one at a time: the runs' chip, or a merging pill, pinned there while the thread
+    /// scrolls on.
+    pinned: PinnedMerges,
+    /// Opens a run's address beside the conversation.
+    opens: OnAddress,
     sent: Rc<dyn Fn(&mut App)>,
     _telling: Task<()>,
     _hears: Hears,
 }
 
 impl TalkComposer {
+    /// Puts a prompt about a failed run in it, unsent, with the end of what it printed.
+    pub fn help(&self, run: &Fix, output: Option<String>) {
+        let busy = (self.model.head())
+            .and_then(|head| Some(head.session.as_ref()?.turn_running))
+            .unwrap_or_default();
+        self.helping.help(run, output.ok_or(()).map(Some), busy);
+    }
+
     /// Who it tells: the conversation open, or, under the board with the conversation hidden, the coordinator always.
     fn talking_to(&self) -> AsideOpen {
         match self.docked {
@@ -1336,6 +1385,19 @@ impl TalkComposer {
         };
         commands_of(vec![
             Some(aside_command_of(asides)),
+            // A goal is said to it, for a task, where its home takes goals: one of an older release takes none.
+            (self.model.workspace().calls().can_call("SetThreadGoal")).then(|| {
+                let (me, later) = (me.clone(), cx.to_async());
+                coordinator_goal_of(Rc::new(move |body: &str| {
+                    let (me, body) = (me.clone(), body.to_owned());
+                    later
+                        .spawn(async move |cx| {
+                            let _ = me.update(cx, |this, cx| this.submit(&body, false, cx));
+                        })
+                        .detach();
+                }))
+            }),
+            self.model_command(head),
             compact_command_of(
                 head.session.as_ref(),
                 Rc::new(move || compacts.conversation().compact()),
@@ -1359,6 +1421,60 @@ impl TalkComposer {
                 press_of("clear", clears.does, "remove", asks, None)
             }),
         ])
+    }
+
+    /// The project's own runs, the ones of no task, as a task's chip says its own; none with none up.
+    fn runs(&self, head: &CoordinatorSnapshot, me: &WeakEntity<TalkComposer>) -> Option<Behind> {
+        let own: Vec<_> = (head.launches.iter())
+            .filter(|launch| launch.task_id.is_none())
+            .cloned()
+            .collect();
+        own.iter().find(|launch| launch.ended.is_none())?;
+        let processes = pill_of(&[], &own, Timestamp::now(), true);
+        let (stops, opens, me) = (self.model.clone(), self.opens.clone(), me.clone());
+        Some(
+            Behind::new(
+                "talk-behind",
+                BehindProps {
+                    processes,
+                    open: Some(self.pinned.edge().as_deref() == Some(RUNS)),
+                    ..BehindProps::default()
+                },
+            )
+            .on_stop(move |id, _, _| {
+                if let Some(run) = run_id_of(id) {
+                    stops.conversation().stop_launch(run);
+                }
+            })
+            .on_open_url(move |id, _, cx| {
+                let run = run_id_of(id).and_then(|id| own.iter().find(|one| one.id == id));
+                if let Some(url) = run.and_then(|run| run.url.as_deref()) {
+                    opens(url, cx);
+                }
+            })
+            .on_open_change(move |open, _, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    this.pinned.opens(RUNS, open);
+                    cx.notify();
+                });
+            }),
+        )
+    }
+
+    /// `/model`: who the coordinator runs on, as its picker chooses it.
+    fn model_command(&self, head: &CoordinatorSnapshot) -> Option<ComposerCommand> {
+        let (known, agents) = (self.model.models(), self.model.agents()?);
+        let picks = self.model.clone();
+        model_command_of(
+            known.as_ref().map_or(&[][..], |known| known.as_slice()),
+            words().app.projects.project_view.coordinator_in_sentence,
+            &agents,
+            self.model.chosen(head).as_ref(),
+            Rc::new(move |choice| {
+                let session = picks.conversation().session();
+                picks.lead().choose(session.as_ref(), choice);
+            }),
+        )
     }
 
     /// Asks whether to clear the chat, opened on `kind`.
@@ -1436,10 +1552,43 @@ impl TalkComposer {
                     .into_any_element(),
             );
         } else if !held && self.model.agents().is_some_and(|agents| agents.is_empty()) {
-            lines.push(div().child(text.needs_agent).into_any_element());
+            let goes = self.goes.clone();
+            let agents =
+                LinkButton::new("talk-agents", text.sign_one_in).on_click(move |_, _, cx| {
+                    goes.tell(Going::OpenSettings(Some("agents".into())), cx)
+                });
+            lines.push(said(text.needs_agent.into(), agents));
+        } else if !held
+            && let Some(was) = head.suggested.as_ref().filter(|one| !one.available)
+            && let Some(chosen) = self.model.chosen(head)
+        {
+            // What it ran on last is signed out: who answers instead, and the way back.
+            let agents = self.model.agents().unwrap_or_default();
+            let named = (agents.iter().find(|agent| agent.id == chosen.agent_id))
+                .map_or(chosen.agent_id.as_str(), |agent| agent.name.as_str());
+            let (goes, agent) = (self.goes.clone(), was.agent_id.clone());
+            let signs = LinkButton::new("talk-sign-in", text.sign_in).on_click(move |_, _, cx| {
+                let (agent, account) = (agent.clone(), None);
+                goes.tell(Going::SignIn { agent, account }, cx)
+            });
+            lines.push(said(text.signed_out(&was.agent_name, named), signs));
+        }
+        if let Some(back) = self.pinned.back() {
+            lines.push(merging_back(&back));
         }
         (!lines.is_empty()).then(|| div().flex().flex_col().children(lines).into_any_element())
     }
+}
+
+/// A line's words and its way on, together.
+fn said(words: String, way: LinkButton) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .child(SharedString::from(words))
+        .child(way)
+        .into_any_element()
 }
 
 /// Tokens as the context's ring says them, in thousands.
@@ -1487,11 +1636,14 @@ impl Render for TalkComposer {
             placeholder: match &talking {
                 AsideOpen::New { quote: None, .. } => asides_text().new_placeholder.into(),
                 AsideOpen::New { .. } => asides_text().quote_placeholder.into(),
+                _ if busy && model.steers() => text.placeholder_busy_steer.into(),
                 _ if busy => text.placeholder_busy.into(),
                 _ => text.placeholder.into(),
             },
             busy,
+            steer: model.steers(),
             queued: queued.iter().map(kit::queued).collect(),
+            suggestion: self.helping.suggestion().map(Into::into),
             images,
             files,
             file_note: note,
@@ -1575,6 +1727,22 @@ impl Render for TalkComposer {
         } = &talking
         {
             composer = composer.above(quoted(&self.asides, quote));
+        }
+        if !new {
+            self.pinned.show(&items);
+            if let Some(runs) = self.runs(&head, &me) {
+                composer = composer.above(runs);
+            }
+            let opens = me.clone();
+            let pills = merging_pills(&self.pinned, move |which, open, cx| {
+                let _ = opens.update(cx, |this, cx| {
+                    this.pinned.opens(which, open);
+                    cx.notify();
+                });
+            });
+            for pill in pills {
+                composer = composer.above(pill);
+            }
         }
         // A new aside has used nothing of the coordinator's context.
         if let Some(session) = session.filter(|_| !new)

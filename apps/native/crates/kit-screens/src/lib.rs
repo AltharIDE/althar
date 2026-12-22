@@ -4,6 +4,7 @@
 //! Each component keeps its React counterpart's name, in a module named after its folder; `crates/kit/PORTING.md`
 //! says how one is ported and shown to match.
 
+pub mod account_door;
 pub mod artifacts;
 pub mod automations;
 pub mod coming_next;
@@ -12,9 +13,12 @@ pub mod new_project;
 pub mod not_open;
 pub mod project_repositories;
 pub mod project_task_rules;
+pub mod update_workspace;
 pub mod welcome;
 pub mod whats_new;
+pub mod your_account;
 
+pub use account_door::{AccountDoor, AccountDoorStep, CloudAccountPanel, initials_of};
 pub use artifacts::{
     ArtifactRow, ArtifactSaved, Artifacts, ArtifactsFilter, ArtifactsLayout, ArtifactsProps,
     SaveState,

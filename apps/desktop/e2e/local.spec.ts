@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { expect, type Locator, type Page, test } from '@playwright/test'
+import { test } from '@playwright/test'
 
 import { repository } from '../tests/repository'
-import { backToWork, launch, openFirstProject, planTask, projectSettings, shown, still, showPanes } from './support'
+import { expect, launch, type Loc, type Win } from './driver/driver'
+import { openFirstProject, projectSettings, showPanes, backToWork, shown, planTask } from './driver/flows'
 
 /*
  * A task that works Local, in the person's own checkout (ADR-091), in a real
@@ -23,52 +24,37 @@ const git = (cwd: string, ...args: Array<string>) =>
     .toString()
     .trim()
 
-/** The innermost block holding all of `parts`: a card, found by what it shows. */
-const blockWith = (page: Page, ...parts: Array<Locator>) =>
-  parts.reduce((block, part) => block.filter({ has: part }), page.locator('div').filter({ visible: true })).last()
-
-const planOf = (page: Page, title: string) =>
-  page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
-
 /** Photograph a complete plan held still: its real countdown can otherwise start it between the light and dark shots. */
-const holdForShot = async (plan: Locator) => {
-  await expect(plan.getByRole('button', { name: 'Start now', exact: true })).toBeVisible()
-  await plan.getByRole('button', { name: 'Hold', exact: true }).click()
-  const start = plan.getByRole('button', { name: 'Start', exact: true })
+const holdForShot = async (page: Win) => {
+  await expect(page.getByRole('button', { name: 'Start now', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Hold', exact: true }).click()
+  const start = page.getByRole('button', { name: 'Start', exact: true })
   await expect(start).toBeVisible()
   return start
 }
 
-/** One part of the window at 1×, light and then dark. */
-const shoot = async (page: Page, part: Locator, name: string) => {
+/** The window at 1×, light and then dark, with `part` in it. */
+const shoot = async (page: Win, part: Loc, name: string) => {
   await part.scrollIntoViewIfNeeded()
-  await still(page)
-  await part.screenshot({ path: `test-results/local-${name}-light.png`, scale: 'css', animations: 'disabled' })
-  await page.emulateMedia({ colorScheme: 'dark' })
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-  await still(page)
-  await part.screenshot({ path: `test-results/local-${name}-dark.png`, scale: 'css', animations: 'disabled' })
-  await page.emulateMedia({ colorScheme: 'light' })
-  await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'dark')
+  await page.still()
+  await page.screenshot({ path: `test-results/local-${name}-light.png`, animations: 'disabled' })
+  await page.emulate({ colorScheme: 'dark' })
+  await expect.poll(() => page.appearance()).toBe('dark')
+  await page.still()
+  await page.screenshot({ path: `test-results/local-${name}-dark.png`, animations: 'disabled' })
+  await page.emulate({ colorScheme: 'light' })
+  await expect.poll(() => page.appearance()).toBe('light')
 }
 
 /**
  * What the task's page and the checkout showed, first in a failure's message: a quarantined failure keeps no trace, only
  * the start of what it says (#569). Its header, the end of its thread, and the checkout's branch and what isn't committed.
  */
-const whatItSaw = async (page: Page, root: string) => {
-  const words = async (part: Locator, last: number) => {
-    // Only what is there now, read in one go: waiting for a part that never came, or went as it was read, would spend the
-    // failure's own time. The last one shown, as the frames of other screens stay behind it.
-    const text = await part
-      .evaluateAll(
-        (all) =>
-          all
-            .filter((one) => one.checkVisibility())
-            .map((one) => (one as HTMLElement).innerText)
-            .at(-1) ?? '',
-      )
-      .catch(() => '')
+const whatItSaw = async (page: Win, root: string) => {
+  const words = async (part: Loc, last: number) => {
+    // Only what is there now: waiting for a part that never came would spend the failure's own time. The last one, as the
+    // frames of other screens stay behind it.
+    const text = (await part.count()) === 0 ? '' : ((await part.last().textContent()) ?? '')
     const flat = text.replace(/\s+/g, ' ').trim()
     return flat === '' ? '(nothing)' : flat.length > last ? `…${flat.slice(-last)}` : flat
   }
@@ -86,7 +72,7 @@ const whatItSaw = async (page: Page, root: string) => {
 }
 
 /** Abandons the task open in the window, from its menu. */
-const abandon = async (page: Page) => {
+const abandon = async (page: Win) => {
   await page.getByRole('button', { name: 'More for this task' }).click()
   await page
     .getByRole('menu')
@@ -100,27 +86,27 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
   const projects = join(home, 'Projects')
   mkdirSync(projects)
   const root = repository(projects)
-  const { electronApp, page } = await launch(home)
+  const app = await launch(home)
+  const page = app.window
   try {
-    await openFirstProject(electronApp, page, root)
+    await openFirstProject(app, root)
 
     // The project starts new tasks Local.
     await projectSettings(page, 'Tasks')
     const startIn = page.getByRole('main').getByRole('radiogroup', { name: 'New tasks start in' })
     await startIn.getByRole('radio', { name: 'Local' }).click()
     await expect(startIn.getByRole('radio', { name: 'Local' })).toHaveAttribute('aria-checked', 'true')
-    await shoot(page, blockWith(page, startIn, page.getByText('Your checkout, one task at a time', { exact: true })), 'settings')
+    await shoot(page, page.getByText('Your checkout, one task at a time', { exact: true }), 'settings')
     await backToWork(page)
 
     // Planned, it works Local, as the project starts tasks; the person's own edit to a file git tracks isn't committed there
     // (a file it doesn't track holds nothing back, DEV-322).
     writeFileSync(join(root, 'README.md'), '# kestrel\n\nMine, not committed\n')
     await planTask(page, 'Fix the login', '[lead:wait]')
-    const login = planOf(page, 'Fix the login')
-    const worksIn = login.getByRole('radiogroup', { name: 'Works in' })
+    const worksIn = page.getByRole('radiogroup', { name: 'Works in' })
     await expect(worksIn.getByRole('radio', { name: 'Local' })).toHaveAttribute('aria-checked', 'true')
-    const start = await holdForShot(login)
-    await shoot(page, login, 'plan')
+    const start = await holdForShot(page)
+    await shoot(page, worksIn, 'plan')
     await start.click()
 
     // It asks before it takes the checkout, in its thread; nothing switches under the edit.
@@ -136,7 +122,7 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
         const saw = await whatItSaw(page, root).catch((unread: unknown) => `It saw nothing it could read: ${String(unread)}`)
         throw new Error(`The ask didn't come. ${saw}\n${error instanceof Error ? error.message : String(error)}`)
       })
-    await shoot(page, blockWith(page, page.getByText('Before it starts'), wait), 'ask')
+    await shoot(page, wait, 'ask')
     expect(git(root, 'branch', '--show-current')).toBe('main')
     await wait.click()
     await expect(shown(page, 'Waits for Local')).toBeVisible()
@@ -149,20 +135,19 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     await expect(checkedOut).toBeVisible()
     const branch = git(root, 'branch', '--show-current')
     expect(branch).not.toBe('main')
-    await shoot(page, blockWith(page, checkedOut), 'checked-out')
+    await shoot(page, checkedOut, 'checked-out')
     const local = page.getByText('Local', { exact: true }).filter({ visible: true }).last()
     await expect(local).toBeVisible()
-    await shoot(page, blockWith(page, page.getByRole('textbox').filter({ visible: true }).last(), local), 'composer')
+    await shoot(page, local, 'composer')
 
     // A second task waits for the checkout: its plan says for which, and Up next on the board.
     await page.getByRole('button', { name: 'Back to kestrel' }).click()
     await backToWork(page)
     await planTask(page, 'Dark mode for Settings', '[lead:finish]')
-    const darkMode = planOf(page, 'Dark mode for Settings')
-    const taken = darkMode.getByText('Waits for Fix the login.', { exact: true })
+    const taken = shown(page, 'Waits for Fix the login.', { exact: true })
     await expect(taken).toBeVisible()
-    const startWaiting = await holdForShot(darkMode)
-    await shoot(page, darkMode, 'plan-taken')
+    const startWaiting = await holdForShot(page)
+    await shoot(page, taken, 'plan-taken')
     await startWaiting.click()
     await showPanes(page, { conversation: false, board: true })
     const next = work.getByRole('region', { name: 'Up next' })
@@ -177,7 +162,7 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     await work.getByText('Fix the login', { exact: true }).click()
     await abandon(page)
     await expect(shown(page, 'kestrel is back on main')).toBeVisible()
-    await shoot(page, blockWith(page, page.getByText('kestrel is back on main')), 'back')
+    await shoot(page, shown(page, 'kestrel is back on main'), 'back')
     await expect.poll(() => git(root, 'branch', '--show-current')).not.toBe(branch)
     await expect.poll(() => git(root, 'branch', '--show-current')).not.toBe('main')
 
@@ -191,6 +176,6 @@ test('works Local: asks before it takes the checkout, waits for it, and gives it
     expect(git(root, 'stash', 'list')).toBe('')
     expect(git(root, 'status', '--porcelain')).toBe('')
   } finally {
-    await electronApp.close()
+    await app.close()
   }
 })

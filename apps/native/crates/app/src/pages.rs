@@ -51,6 +51,7 @@ use althar_window::navigation::{At, Place};
 use althar_window::shared::cards::run_of::RunOpen;
 use althar_window::shared::composer::picked::{Picked, Rect};
 use althar_window::shared::files::shown::name_of;
+use althar_window::shared::items::images::picture_url;
 use althar_window::shared::items::images::{PictureType, ReadImage};
 #[cfg(feature = "test-hooks")]
 use althar_window::views::TaskScreen;
@@ -984,17 +985,18 @@ pub(crate) fn crop_of(png: &[u8]) -> ReadImage {
         let bytes: Option<[u8; 4]> = png.get(at..at + 4).and_then(|side| side.try_into().ok());
         bytes.map(|side| f64::from(u32::from_be_bytes(side)))
     };
+    let digest: String = (Sha256::digest(png).iter())
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    crate::pictures::remember(&digest, png.to_vec());
     ReadImage {
         name: "comment.png".into(),
         media_type: PictureType::Png,
-        digest: Sha256::digest(png)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+        src: picture_url(&digest, true),
+        digest,
         bytes: png.len(),
         width: side(16),
         height: side(20),
-        src: format!("data:image/png;base64,{data}"),
         data,
     }
 }

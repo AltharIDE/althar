@@ -21,7 +21,7 @@ pub struct WorkspaceSheet {
     id: ElementId,
     workspace: ComputerWorkspace,
     workers: Option<ComputerWorkers>,
-    settings: Option<AnyElement>,
+    settings: Vec<AnyElement>,
     slots: Option<usize>,
     on_back: Then,
 }
@@ -31,7 +31,7 @@ impl WorkspaceSheet {
         id: impl Into<ElementId>,
         workspace: ComputerWorkspace,
         workers: Option<ComputerWorkers>,
-        settings: Option<AnyElement>,
+        settings: Vec<AnyElement>,
         slots: Option<usize>,
         on_back: Then,
     ) -> WorkspaceSheet {
@@ -86,8 +86,9 @@ impl RenderOnce for WorkspaceSheet {
             .child(facts);
         let body = el(&STYLES, "body")
             .child(glance)
-            .when_some(self.settings, |body, settings| {
-                body.child(el(&STYLES, "settings").element(settings))
+            .when(!self.settings.is_empty(), |body| {
+                let settings = el(&STYLES, "settings");
+                body.child(self.settings.into_iter().fold(settings, El::element))
             });
         el(&TILES, "opened").child(detail(
             &id,

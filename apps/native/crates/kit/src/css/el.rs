@@ -82,7 +82,10 @@ use super::{
 use crate::{
     ActiveTheme,
     control::{Pointer, Premultiplied, outline},
-    foundations::{ByScene, MovedByScene},
+    foundations::{
+        ByScene, MovedByScene,
+        loops::{seen, seen_over},
+    },
     motion::{self, Moved},
     observe::Observe as _,
     text::{
@@ -121,6 +124,7 @@ pub struct El {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     children: Vec<Child>,
 }
@@ -144,6 +148,7 @@ impl El {
             supplied: 0,
             observed: false,
             finish: None,
+            sampled: None,
             refine: None,
             children: Vec::new(),
         }
@@ -267,6 +272,14 @@ impl El {
         self
     }
 
+    /// Names it for the motion capture, as the web names an element an animation of its own moves, where what holds it
+    /// eases its colour for it: a word of code among a line's, which keeps nothing from one frame to the next. `kept`
+    /// is which it is, among all of that name in what holds them.
+    pub fn sampled(mut self, name: &'static str, kept: u64) -> El {
+        self.sampled = Some((name, kept));
+        self
+    }
+
     /// What a consumer sets on it through GPUI's `Styled`, over its CSS.
     pub fn refine(mut self, style: &StyleRefinement) -> El {
         self.refine.get_or_insert_default().refine(style);
@@ -366,6 +379,8 @@ struct Above {
     /// stands for the element itself (`El::styling`), whose own tree the element's rules then reach
     /// (`.track i`, of the module that styles a StepTrack).
     under: bool,
+    /// What the text there inherits, which goes on into what is drawn inside as it does into any element.
+    inherited: Type,
     /// What the first element of an `El` made inside is found by from one frame to the next, where it is given no
     /// id: this, and which it is of those made here so far, as this is made again each frame.
     named: Option<(ElementId, u64)>,
@@ -512,6 +527,17 @@ pub struct Run {
     pub ellipsis: bool,
     /// The block's own `-webkit-line-clamp`, where it is a `-webkit-box`.
     pub clamp: Option<usize>,
+}
+
+impl Run {
+    /// What a block inside inherits of it: all but what cuts this one's own lines.
+    fn inherited(self) -> Run {
+        Run {
+            ellipsis: false,
+            clamp: None,
+            ..self
+        }
+    }
 }
 
 /// A block's run of inline content, laid out in lines by the kit's inline formatting context
@@ -744,7 +770,7 @@ fn ease<T: Interpolate + Clone + PartialEq + 'static>(
     cx: &mut App,
 ) -> T {
     let eased = transition_with_status(id, to, policy, window, cx);
-    *ran |= matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
+    *ran |= seen() && matches!(eased.status, MotionStatus::Running | MotionStatus::Finished);
     eased.value
 }
 
@@ -1205,6 +1231,7 @@ struct Part {
     supplied: u16,
     observed: bool,
     finish: Option<Finish>,
+    sampled: Option<(&'static str, u64)>,
     refine: Option<StyleRefinement>,
     kids: Vec<Kid>,
     followed: Option<Entity<Followed>>,
@@ -1250,6 +1277,7 @@ impl Build {
             Some(_) => None,
             None => above.as_ref().and_then(|above| above.name()),
         };
+        let passed = above.as_ref().map(|above| above.inherited);
         let within = above
             .as_ref()
             .map(|above| place_of(&above.tree, above.slot));
@@ -1291,10 +1319,11 @@ impl Build {
                 gpui_kit::DefiniteLength::Fraction(_) => Line::Times(1.2),
                 _ => Line::Px(f32::from(style.line_height_in_pixels(window.rem_size()))),
             },
-            case: None,
-            run: Run::default(),
-            list: None,
-            offset: None,
+            // GPUI's own text style carries the rest: what it has no word for comes from the element this is drawn in.
+            case: passed.and_then(|passed| passed.case),
+            run: passed.map_or_else(Run::default, |passed| passed.run.inherited()),
+            list: passed.and_then(|passed| passed.list),
+            offset: passed.and_then(|passed| passed.offset),
         };
         build
             .emit(root, inherited, window, cx)
@@ -1327,6 +1356,7 @@ impl Build {
             supplied: el.supplied,
             observed: el.observed,
             finish: el.finish,
+            sampled: el.sampled,
             refine: el.refine,
             kids: Vec::new(),
             followed: None,
@@ -1591,9 +1621,11 @@ impl Build {
                 let easing = spec.easing;
                 Some((
                     ElementId::from((key.clone(), name)),
-                    Policy::new(extra.transition_duration.unwrap_or(spec.duration))
-                        .delay(extra.transition_delay.unwrap_or(spec.delay))
-                        .ease(move |progress| easing.sample(progress)),
+                    Policy::new(seen_over(
+                        extra.transition_duration.unwrap_or(spec.duration),
+                    ))
+                    .delay(extra.transition_delay.unwrap_or(spec.delay))
+                    .ease(move |progress| easing.sample(progress)),
                 ))
             };
             if let Some((id, policy)) = eased("css-background", &["background", "background-color"])
@@ -1799,6 +1831,22 @@ impl Build {
         Some(now)
     }
 
+    /// What the part `at` inherits: a control takes no `text-transform` and no indent of what holds it, which a
+    /// browser's own sheet sets anew on it.
+    fn passed_to(&self, at: usize, inherited: Type) -> Type {
+        match &*self.tree.node(self.parts[at].node).tag {
+            "button" | "input" | "select" | "textarea" => Type {
+                case: None,
+                run: Run {
+                    indent: 0.,
+                    ..inherited.run
+                },
+                ..inherited
+            },
+            _ => inherited,
+        }
+    }
+
     /// Whether the part `at` is an inline element whose words are set in its block's own lines: nothing but words
     /// and such elements in it, and nothing of its own to draw on or to keep.
     fn is_span(&self, at: usize) -> bool {
@@ -1903,7 +1951,7 @@ impl Build {
             };
             self.spans.push(span);
         }
-        let own = inherited.under(&css);
+        let own = self.passed_to(at, inherited).under(&css);
         let css = own.underlining(css);
         let mut span = css.apply_text(css.apply_box(Span::new(), own.font), own.font);
         if css.decoration_clone == Some(true) {
@@ -1947,6 +1995,20 @@ impl Build {
                 (None, false) => host.into_any_element(),
             });
         }
+        if let (true, Some((name, kept))) = (crate::observe::READS, self.parts[at].sampled) {
+            span = span.host(crate::observe::styled_part(
+                div().size_full().into_any_element(),
+                name,
+                Some(kept),
+                None,
+                css.colour,
+                None,
+                crate::observe::Moves {
+                    ran: true,
+                    ..Default::default()
+                },
+            ));
+        }
         pieces.push(Piece::Open(Box::new(span)));
         let [before, after] = self.pseudos[at].clone();
         if let Some(css) = before {
@@ -1980,6 +2042,7 @@ impl Build {
                         tree: self.tree.clone(),
                         slot,
                         under: false,
+                        inherited: own,
                         named,
                         made: Cell::new(0),
                     });
@@ -2054,7 +2117,7 @@ impl Build {
             settled.settle_zeros(zero);
             css = Rc::new(settled);
         }
-        let own = inherited.under(&css);
+        let own = self.passed_to(at, inherited).under(&css);
         let font = own.font;
         css = own.underlining(css);
         if css.counts_lines() {
@@ -2327,6 +2390,7 @@ impl Build {
                         tree: self.tree.clone(),
                         slot,
                         under: false,
+                        inherited: own,
                         named,
                         made: Cell::new(0),
                     });
@@ -2557,6 +2621,7 @@ impl Build {
                     tree: self.tree.clone(),
                     slot: part.node,
                     under: true,
+                    inherited: own,
                     named: (part.id.clone().map(|id| (id, 0))).or_else(|| part.under.clone()),
                     made: Cell::new(0),
                 })),
@@ -5654,6 +5719,31 @@ mod tests {
         assert_eq!(drawn(Role::Note, 3), (down, [0., 0., 0., 4.]));
         assert_eq!(drawn(Role::Group, 4), (down, [0., 0., 0., 4.]));
         assert_eq!(drawn(Role::Status, 5), (across, [4., 0., 0., 0.]));
+    }
+
+    /// What an element's text inherits goes on into a component drawn inside it, whose tree is its own: its capitals,
+    /// and none into a control, which a browser's own sheet sets anew.
+    #[test]
+    fn text_inherits_into_a_component_drawn_inside() {
+        let mut app = app();
+        let cx = open(&mut app, |_, _| {
+            div()
+                .child(
+                    El::new()
+                        .style("text-transform", "uppercase")
+                        .element(El::new().tag("p").text("kept notes"))
+                        .element(El::new().tag("button").id("clear").text("clear these")),
+                )
+                .into_any_element()
+        });
+        cx.update(|window, _| window.keep_painted_text(true));
+        frame(cx);
+        let painted: Vec<String> = cx
+            .update(|window, _| crate::observe::painted_text(window))
+            .iter()
+            .map(|line| line.text.to_string())
+            .collect();
+        assert_eq!(painted, ["KEPT NOTES", "clear these"]);
     }
 
     /// A transition between two turns lands where CSS has it: a chevron that turns from pointing down to pointing

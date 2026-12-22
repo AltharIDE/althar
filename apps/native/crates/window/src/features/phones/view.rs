@@ -11,12 +11,15 @@ use althar_kit::primitives::{Dialog, Notice};
 use althar_kit_setup::phones::{
     PairPhone, PairPhoneProps, PairPhoneState, PairedPhone, PhoneList, PhoneListProps,
 };
+use althar_kit_setup::relay::RelayFar;
 use althar_words::words;
 use gpui_kit::{App, Context, IntoElement, ParentElement as _, Render, Task, Window};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use super::model::{PairedPhones, Pairing, PairingModel, paired_words};
+use crate::host::Hosted;
+use crate::shared::relay::view::RelayPlace;
 use crate::views::live::scope;
 
 static STYLES: Module = Module::new("renderer/features/phones/Phones.module.css");
@@ -28,6 +31,8 @@ pub struct PhonesDialog {
     name: String,
     phones: Rc<PairedPhones>,
     pairing: Rc<PairingModel>,
+    /// Reaching this computer away from its Wi-Fi, offered at the foot.
+    relay: Option<RelayPlace>,
     on_close: Then,
     _telling: Task<()>,
 }
@@ -85,6 +90,7 @@ impl PhonesDialog {
     pub fn new(
         workspace: Rc<Workspace>,
         name: String,
+        host: Hosted,
         on_close: impl Fn(&mut Window, &mut App) + 'static,
         cx: &mut Context<PhonesDialog>,
     ) -> PhonesDialog {
@@ -93,6 +99,7 @@ impl PhonesDialog {
         let paired = phones.clone();
         PhonesDialog {
             name,
+            relay: RelayPlace::new(&workspace, host, &scope),
             pairing: PairingModel::new(workspace, move |id| paired.paired(id), &scope),
             phones,
             on_close: Rc::new(on_close),
@@ -138,6 +145,10 @@ impl Render for PhonesDialog {
             ),
         )
         .child(pair);
+        let offer = (self.relay.as_ref()).and_then(|relay| relay.offer(RelayFar::Phone));
+        if let Some(offer) = offer {
+            dialog = dialog.child(offer);
+        }
         let problem = self.phones.problem();
         if !list.is_empty() {
             let removes = self.phones.clone();

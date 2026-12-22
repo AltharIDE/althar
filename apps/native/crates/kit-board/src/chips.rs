@@ -384,7 +384,10 @@ impl RenderOnce for Thumbs {
                                 .aria_label(picture.name.clone()))
                             .observed()
                             .when_some(picture_of(&picture.src), |img, svg| {
-                                img.element(althar_kit::foundations::picture::Picture::new(svg))
+                                img.element(
+                                    althar_kit::foundations::picture::Picture::new(svg)
+                                        .covering(althar_kit::foundations::picture::Kept::TopLeft),
+                                )
                             })
                             .when_some(
                                 althar_kit::foundations::picture::addressed(&picture.src),

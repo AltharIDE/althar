@@ -59,6 +59,7 @@ use gpui_kit::{
 use jiff::Timestamp;
 
 use super::calls_view::{CallAct, OnCall, Take, calls};
+use super::changes::ran_last;
 use super::changes_view::{OpenPath, changes, editor_line};
 use super::chosen_faces::{choose_face, chosen_face};
 use super::composer_view::{AsideParts, ComposerPane, Ways, lead_name};
@@ -67,6 +68,7 @@ use super::graph::task_graph_of;
 use super::graph_view;
 use super::helper_work::HelperWork;
 use super::issues::waiting_issues;
+use super::limits::FreshLimits;
 use super::model::{TaskModel, ToClose, doing, presses};
 use super::moving;
 use super::no_outputs::{looked_of, nothing_of};
@@ -75,7 +77,8 @@ use super::outcome::outcome_of;
 use super::outputs::has_outputs;
 use super::outputs_view::{PutOn, Shown, outputs};
 use super::parts_view::{Act, PartsActions, task_parts};
-use super::rounds_view::{Reviewing, Rounds, reviewing_line};
+use super::review_outcomes::ReviewOutcomes;
+use super::rounds_view::{Revealed, Reviewing, Rounds, items_in, reviewing_line};
 use super::small_change::{self, Findings};
 use super::small_change_view::{self, planned};
 use super::standing::{
@@ -93,7 +96,7 @@ use crate::features::canvases::opening::ask_to_open;
 use crate::features::canvases::view::{CanvasDraft, CanvasScreen};
 use crate::features::connections::panel_view::connect_panel;
 use crate::features::connections::walk::{Connect, Opens as Walks};
-use crate::features::foot::view::{FootAt, FootView};
+use crate::features::foot::view::{FootAt, FootView, OnHelp};
 use crate::features::project::worker_placement::{worker_name, worker_name_of};
 use crate::features::report::words::About;
 use crate::features::runs::dialogs_view::{RunDialog, RunDialogs};
@@ -110,12 +113,12 @@ use crate::shared::calls::reply_of;
 use crate::shared::cards::put_on_host::{
     HostConnection, PutOnHost, host_choices, service_of_product, thing_on,
 };
-use crate::shared::cards::run_of::RunOpen;
+use crate::shared::cards::run_of::{RunOpen, fix_of, printed_by};
 use crate::shared::code::bench::{BENCH, BenchWidth};
 use crate::shared::code::open_in::{
-    At, Editor, EditorChoice, EditorKept, Editors, text_in, text_more,
+    At, Editor, EditorChoice, EditorKept, Editors, WorkspaceEditors, text_in, text_more,
 };
-use crate::shared::code::view::CodeBeside;
+use crate::shared::code::view::{CodeBeside, editors_elsewhere};
 use crate::shared::composer::comments::CommentOn;
 use crate::shared::composer::drafts::{Drafts, draft_key};
 use crate::shared::conversation::Conversation;
@@ -125,8 +128,9 @@ use crate::shared::models::view::worker_choice;
 use crate::shared::tasks::TaskStatus;
 use crate::shared::tasks::{Waiting, open_blockers};
 use crate::shared::thread::artifact_view::newest_in_rounds;
+use crate::shared::thread::host_view::ThreadHost;
 use crate::shared::thread::kit;
-use crate::shared::thread::lines::fold_lines::Foldable as _;
+use crate::shared::thread::rounds::RoundBlock;
 use crate::shared::thread::view::{
     Answering, DrawSmall, Draws, PartReads, ThreadAct, earlier_turns,
 };
@@ -142,6 +146,12 @@ pub(super) static STYLES: Module = styles::module("renderer/features/task/Task.m
 
 /// How long a title may be, as the runtime keeps it.
 const TITLE_LENGTH: usize = 60;
+
+/// How many earlier pages are read, at most, looking for an item the person is taken to: a hundred items each.
+const PAGES: usize = 10;
+
+/// What a page read is given to be drawn, before its item is looked for.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Every model a stuck step can be handed to: but the one that failed it, by its key.
 struct Browsing {
@@ -227,7 +237,7 @@ pub struct TaskScreen {
     heard: u64,
     parts: PartReads,
     /// The code its lead names, and the file open beside its thread.
-    code: CodeBeside,
+    opened: ThreadHost,
     /// The width of what is open beside it.
     bench: BenchWidth,
     /// The face shown: the one the task's state opened on, read once, so it never moves under the person; then theirs.
@@ -247,6 +257,11 @@ pub struct TaskScreen {
     team: Option<ChangeTeam>,
     attaching: Option<Attaching>,
     helpers: HelperWork,
+    outcomes: ReviewOutcomes,
+    revealed: Revealed,
+    /// An item the person is taken to once the conversation is drawn.
+    revealing: Option<String>,
+    limits: FreshLimits,
     /// Its one repository, only on this computer, being put on a host.
     putting: State<Option<Rc<PutOnHost>>>,
     connections: Watch<ConnectionList>,
@@ -261,6 +276,8 @@ pub struct TaskScreen {
     /// The editors here that open the task's folder, by the task they are of.
     editors: Option<(String, Editors)>,
     choice: Rc<dyn EditorChoice>,
+    /// The editors here that open its files, where the workspace is elsewhere.
+    elsewhere: Option<Rc<dyn WorkspaceEditors>>,
     scope: Scope,
     app_settings: Watch<AppSettings>,
     projects: Watch<ProjectList>,
@@ -339,7 +356,15 @@ impl TaskScreen {
         let parts = PartReads::new(workspace.clone(), &scope);
         let choice: Rc<dyn EditorChoice> =
             Rc::new(EditorKept(PreferencesModel::new(preferences, &scope)));
-        let code = CodeBeside::new(workspace.clone(), &thread_id, choice.clone(), &scope);
+        let elsewhere = editors_elsewhere(&workspace.id, cx);
+        let code = CodeBeside::new(
+            workspace.clone(),
+            elsewhere.clone(),
+            &thread_id,
+            choice.clone(),
+            &scope,
+        );
+        let opened = ThreadHost::new(workspace.clone(), &thread_id, code, parts.clone(), &scope);
         let told = scope.clone();
         let app_settings = workspace
             .reads()
@@ -438,6 +463,8 @@ impl TaskScreen {
                 }
             }),
         ];
+        let outcomes = ReviewOutcomes::new(workspace.clone(), &own_scope);
+        let limits = FreshLimits::new(workspace.clone(), &own_scope);
         let helpers = HelperWork::new(workspace.clone(), &own_scope);
         let connections = {
             let told = own_scope.clone();
@@ -466,7 +493,7 @@ impl TaskScreen {
             made_of: None,
             heard: 0,
             parts,
-            code,
+            opened,
             bench,
             face: None,
             asking: None,
@@ -480,6 +507,10 @@ impl TaskScreen {
             team: None,
             attaching: None,
             helpers,
+            outcomes,
+            revealed: Revealed::default(),
+            revealing: None,
+            limits,
             putting: State::new(None, &own_scope),
             connections,
             connecting: State::new(None, &own_scope),
@@ -489,6 +520,7 @@ impl TaskScreen {
             moving: None,
             editors: None,
             choice,
+            elsewhere,
             scope: own_scope,
             app_settings,
             projects,
@@ -563,11 +595,15 @@ impl TaskScreen {
         self.holds.set(keys);
     }
 
-    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. The run to
-    /// start again, where the link is to one of the task's that has stopped.
-    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) -> Option<PageRun> {
+    /// Opens an address of the conversation's: a run's beside it, a link where the person has links open. One of the
+    /// task's that has stopped starts again.
+    fn opens_address(&self, url: &str, run: Option<RunOpen>, cx: &mut App) {
         let task_id = self.model.head().map(|head| head.task.id.clone());
-        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, cx))
+        let model = self.model.clone();
+        let again = Box::new(move |run: PageRun, _: &mut App| {
+            model.run_project(run.opened.runnable_id.as_deref());
+        });
+        self.with_runs(|runs| opens(task_id.as_deref(), url, run, runs, again, cx));
     }
 
     /// What the conversation has of runs, for the page beside it; none before it is read.
@@ -607,7 +643,7 @@ impl TaskScreen {
         open: OpenCanvas,
         cx: &mut Context<TaskScreen>,
     ) -> Entity<CanvasScreen> {
-        self.code.close();
+        self.opened.close_all();
         let id = open.canvas_id.clone();
         let draft = CanvasDraft {
             comments: self.model.composing().comments.clone(),
@@ -940,18 +976,22 @@ impl TaskScreen {
                 .detach();
             }
             ThreadAct::StopRun(id) => model.conversation().stop_launch(&id),
+            ThreadAct::HelpRun(run) => {
+                let printed = printed_by(model.workspace(), &run.launch_id);
+                let composer = self.composer.downgrade();
+                cx.spawn(async move |_, cx| {
+                    let printed = printed.await;
+                    let _ =
+                        composer.update(cx, |composer, _| composer.help(&fix_of(&run), printed));
+                })
+                .detach();
+            }
             ThreadAct::RunAgain(runnable) => model.run_project(runnable.as_deref()),
             ThreadAct::Push { head, url } => model.push(&head, &url),
             ThreadAct::JoinChange(change) => model.join_changes(&change),
             ThreadAct::DropChange(change) => model.drop_change(&change),
-            ThreadAct::OpenUrl(url) => {
-                if let Some(again) = self.opens_address(&url, None, cx) {
-                    model.run_project(again.opened.runnable_id.as_deref());
-                }
-            }
-            ThreadAct::OpenRun(url, run) => {
-                self.opens_address(&url, Some(run), cx);
-            }
+            ThreadAct::OpenUrl(url) => self.opens_address(&url, None, cx),
+            ThreadAct::OpenRun(url, run) => self.opens_address(&url, Some(run), cx),
             ThreadAct::OpenFile(path) => self.open_file(Some(path)),
             ThreadAct::OpenComment { id, path } => {
                 model.changes().show_comment(&id, Some(&path));
@@ -1125,8 +1165,7 @@ impl TaskScreen {
             CallAct::Settings(section) => self.settings(section, cx),
             CallAct::SignIn(agent) => self.sign_in(agent, cx),
             CallAct::Install(agent) => self.goes.tell(Going::OpenAgent(agent), cx),
-            // host: Settings opens on this worker once its page goes to one.
-            CallAct::Computer(_) => self.settings("computers", cx),
+            CallAct::Computer(id) => self.goes.tell(Going::OpenComputer(Some(id)), cx),
             CallAct::Report(step) => {
                 let head = self.model.head();
                 let about = About::Failed {
@@ -1247,14 +1286,16 @@ impl TaskScreen {
                 let _ = me.update(cx, |this, cx| this.act(act, cx));
             }),
         });
-        let rounds = Rc::new(Rounds::new(
+        let rounds = Rounds::new(
             blocks,
             draws,
             settled,
             shipped,
             head.task.phase == Some(TaskPhase::Settled),
             self.helpers.clone(),
-        ));
+            self.outcomes.clone(),
+        );
+        let rounds = Rc::new(rounds.revealing(self.revealed.clone()));
         let mut keys = vec![KitBlock {
             key: "opening".into(),
             ..KitBlock::default()
@@ -1269,6 +1310,9 @@ impl TaskScreen {
         self.blocks.list().remeasure();
         self.rounds = Some(rounds.clone());
         self.made_of = Some(made_of);
+        if let Some(item) = self.revealing.take() {
+            self.reveal(&item);
+        }
         rounds
     }
 
@@ -1388,20 +1432,61 @@ impl TaskScreen {
 
     /// Brings an item of the thread into view, on the conversation's face.
     fn show_item(&mut self, item: &str, cx: &mut Context<TaskScreen>) {
-        let at = self
-            .rounds
-            .as_ref()
-            .and_then(|rounds| rounds.blocks.iter().position(|block| block.id() == item));
-        if let Some(at) = at {
-            let list = self.blocks.list();
-            list.pause_following_tail();
-            // Its first row is what opens the thread.
-            list.scroll_to(ListOffset {
-                item_ix: at + 1,
-                offset_in_item: px(0.),
-            });
-        }
         self.set_face(Face::Talk, cx);
+        if self.reveal(item) || !self.model.earlier() {
+            return;
+        }
+        // Further back than what is read: earlier pages, until one has it.
+        let item = item.to_owned();
+        cx.spawn(async move |this, cx| {
+            for _ in 0..PAGES {
+                let Ok(Some(reading)) = this.update(cx, |this, cx| {
+                    this.model.earlier().then(|| this.read_earlier(cx))
+                }) else {
+                    return;
+                };
+                reading.await;
+                // Its blocks are made as it is drawn.
+                cx.background_executor().timer(FRAME).await;
+                let found = this.update(cx, |this, cx| {
+                    let found = this.reveal(&item);
+                    if found {
+                        cx.notify();
+                    }
+                    found || this.earlier.failed().is_some()
+                });
+                if found.unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Brings the block holding an item into view, where it is read; a review's line opens, to what it holds.
+    fn reveal(&mut self, item: &str) -> bool {
+        let Some(rounds) = &self.rounds else {
+            // Not drawn yet: once it is.
+            self.revealing = Some(item.to_owned());
+            return true;
+        };
+        let holds = |block: &RoundBlock| items_in(block).iter().any(|held| *held == item);
+        let Some(at) = rounds.blocks.iter().position(holds) else {
+            return false;
+        };
+        if let RoundBlock::Verdict(verdict) = &rounds.blocks[at] {
+            let mut revealed = self.revealed.borrow_mut();
+            let times = revealed.as_ref().map_or(0, |(_, times)| *times);
+            *revealed = Some((verdict.id.clone(), times + 1));
+        }
+        let list = self.blocks.list();
+        list.pause_following_tail();
+        // Its first row is what opens the thread.
+        list.scroll_to(ListOffset {
+            item_ix: at + 1,
+            offset_in_item: px(0.),
+        });
+        true
     }
 
     /// Run and what is open of it, as the task's runs stand now: in its worktree, where it has one.
@@ -1475,10 +1560,8 @@ impl TaskScreen {
     }
 
     fn settings(&self, section: &str, cx: &mut App) {
-        let at = Where::Settings {
-            section: section.to_owned(),
-        };
-        self.goes.go(Place::on(self.workspace.clone(), at), cx);
+        let place = Place::settings(section).in_workspace(self.workspace.clone());
+        self.goes.go(place, cx);
     }
 
     /// What is open beside the thread, on its workbench: as wide as the person drew it.
@@ -1520,10 +1603,11 @@ impl TaskScreen {
         head: &Rc<ThreadSnapshot>,
         items: &Rc<Vec<ThreadItem>>,
         now: Timestamp,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<TaskScreen>,
     ) -> AnyElement {
         let rounds = self.made(head, items, now, cx);
+        let rounds_drawn = rounds.draws.clone();
         let count = rounds.blocks.len();
         let me = cx.entity().downgrade();
         let me_too = me.clone();
@@ -1601,7 +1685,7 @@ impl TaskScreen {
                 rounds.ending(at - 1)
             }
         };
-        self.code.set_task(Some(&head.task.id));
+        self.opened.code().set_task(Some(&head.task.id));
         let list = VirtualBlocks::new(&self.blocks, render)
             .ending(ending)
             .label(words().app.task.view.thread);
@@ -1610,7 +1694,7 @@ impl TaskScreen {
             .blocks(&self.blocks, list)
             .composer(self.composer.clone());
         // Code opened since takes a canvas's place, as a canvas opened takes its.
-        if self.canvas.is_some() && self.code.is_open() {
+        if self.canvas.is_some() && self.opened.is_open() {
             self.canvas = None;
             self.beside = None;
         }
@@ -1620,14 +1704,16 @@ impl TaskScreen {
             self.bench
                 .resized(f64::from(f32::from(window.viewport_size().width)));
             let width = self.bench.width(None) as f32;
-            if let Some(panel) = self.code.panel(width, now) {
+            let versions = rounds_drawn.versions.clone();
+            let panel = (self.opened).panel(width, now, &ran_last(items), &*versions, window, cx);
+            if let Some(panel) = panel {
                 face = face
                     .panel_width(width)
                     .panel(self.workbench(width, panel, &me_too).into_any_element());
             }
         }
         // What the lead names opens beside the thread, from any part of it.
-        let mut shell = self.code.shell();
+        let mut shell = self.opened.shell(true);
         let opened = match &self.room {
             Some(room) => room.opened.clone(),
             None => self.canvas.clone(),
@@ -1677,6 +1763,7 @@ impl TaskScreen {
                 let _ = opens.update(cx, |this, cx| {
                     if let Some(review) = found {
                         this.model.changes().show_findings(&review, None);
+                        cx.notify();
                         return;
                     }
                     this.graph_open = id;
@@ -1710,7 +1797,7 @@ impl TaskScreen {
             error: self.conversation().error(),
             on_dismiss: Rc::new(move |_, _| dismisses.conversation().dismiss_error()),
         });
-        el(&STYLES, "face").element(face).into_any_element()
+        face.class(&STYLES, "graphFace").into_any_element()
     }
 
     /// A review running now, while its lead waits: by who reviews, and for how long.
@@ -2499,6 +2586,7 @@ impl TaskScreen {
         &self,
         head: &ThreadSnapshot,
         items: &[ThreadItem],
+        window: &Window,
         cx: &mut Context<TaskScreen>,
     ) -> AnyElement {
         let face = el(&STYLES, "outputsFace");
@@ -2549,7 +2637,11 @@ impl TaskScreen {
             Some(_) => el(&STYLES, "withPanel"),
             None => face,
         };
+        let whole = f32::from(window.viewport_size().width);
+        // Beside the panel, as wide as it leaves (`.withPanel`'s columns).
+        let panel = (whole * 0.38).clamp(420., 600.);
         let face = face.element(outputs(&Shown {
+            width: whole - connecting.as_ref().map_or(0., |_| panel),
             put_on,
             head,
             items,
@@ -2808,7 +2900,7 @@ impl TaskScreen {
         });
         match keystroke.key.as_str() {
             // What is open beside it closes first.
-            "escape" if self.code.close() => {}
+            "escape" if self.opened.close() => {}
             // Back to the project with nothing focused: a button that has the keys keeps the person here.
             "escape" if window.focused(cx).is_none() => self.back(cx),
             "c" => self.set_face(Face::Talk, cx),
@@ -2825,7 +2917,7 @@ impl TaskScreen {
         if self.editors.as_ref().is_none_or(|(of, _)| of != task) {
             let editors = Editors::new(
                 self.model.workspace().clone(),
-                None,
+                self.elsewhere.clone(),
                 self.choice.clone(),
                 task,
                 &self.scope,
@@ -2891,7 +2983,12 @@ impl TaskScreen {
             }
             mine
         });
-        let foot = cx.new(|cx| FootView::new(&workspace, &project, at, &saved, None, again, cx));
+        let composer = self.composer.downgrade();
+        let help: OnHelp = Rc::new(move |fix, printed, cx| {
+            let _ = composer.update(cx, |composer, _| composer.help(&fix, Some(printed)));
+        });
+        let foot =
+            cx.new(|cx| FootView::new(&workspace, &project, at, &saved, Some(help), again, cx));
         self.foot = Some(foot.clone());
         foot
     }
@@ -2933,6 +3030,9 @@ impl Render for TaskScreen {
         self.ticks.shown(self.shown, self.model.moves(&head));
         let items = self.model.items();
         self.look_at_files(&head);
+        self.outcomes.look(&head.task.id, &items);
+        self.limits
+            .look(&head, &self.model.agents().unwrap_or_default(), now);
         let (run, ran) = match self.draw_runs(&head, &now.to_string(), cx) {
             Some(drawn) => (Some(drawn.button), drawn.over),
             None => (None, None),
@@ -2944,7 +3044,10 @@ impl Render for TaskScreen {
         };
         let face = match shown {
             Face::Talk => self.conversation_face(&head, &items, now, window, cx),
-            Face::Out => self.outputs_face(&head, &items, cx),
+            Face::Out => {
+                let face = self.outputs_face(&head, &items, window, cx);
+                ThreadShellProvider::new(self.opened.shell(false), face).into_any_element()
+            }
             Face::Graph => self.graph_face(&head, &items, now, cx),
         };
         // Inside another screen, the runs along the foot are that screen's.
@@ -2971,6 +3074,7 @@ impl Render for TaskScreen {
             over.push(undo_dialog(&self.model, asked).into_any_element());
         }
         over.extend(ran);
+        over.extend(self.opened.lightbox().map(IntoElement::into_any_element));
         // Saved, or closed: it goes.
         if let Some(team) = self.team.take_if(|team| team.closed()) {
             self.saved_team(&team, &items);
