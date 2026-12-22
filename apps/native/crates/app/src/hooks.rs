@@ -447,10 +447,14 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
             window.render_frame(cx);
             let lines = observe::painted_text(window);
             let nodes = observe::nodes(window);
+            let viewport = window.viewport_size();
+            // Read before the frame is forgotten, and a line's runs with it.
+            let texts: Vec<Value> = (lines.iter())
+                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
+                .collect();
             observe::begin_frame(window);
             observe::record(false);
             window.keep_painted_text(false);
-            let viewport = window.viewport_size();
             let mut facts = window_facts(window, cx);
             facts["elements"] = window
                 .elements()
@@ -460,10 +464,7 @@ fn tree(window: AnyWindowHandle, cx: &mut AsyncApp) -> Result<Value, String> {
                     element(part, node)
                 })
                 .collect();
-            facts["texts"] = lines
-                .iter()
-                .map(|line| text(line, Bounds::new(Default::default(), viewport)))
-                .collect();
+            facts["texts"] = texts.into();
             facts
         })
     })
@@ -544,7 +545,14 @@ fn role_name(role: gpui_kit::Role) -> String {
 /// A line of text as it was painted: its words, its box where it was drawn, and whether any of it shows.
 fn text(line: &PaintedText, viewport: Bounds<Pixels>) -> Value {
     let drawn = line.paint_scale.map_bounds(line.bounds);
+    let runs: Vec<Value> = (observe::runs_of(line).iter())
+        .map(|run| {
+            let drawn = run.paint_scale.map_bounds(run.bounds);
+            json!({ "text": run.text.as_ref(), "bounds": bounds(drawn) })
+        })
+        .collect();
     json!({
+        "runs": runs,
         "text": line.text.as_ref(),
         "bounds": bounds(drawn),
         "visible": line.opacity > 0. && shows(drawn, line.content_mask, viewport),

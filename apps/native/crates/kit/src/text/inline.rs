@@ -2683,7 +2683,40 @@ fn record(core: &Core, line: &LineBox, kept: usize, window: &mut Window) {
         .map(|piece| piece.descent.round() + (baseline(piece) - baseline(first)))
         .fold(first.descent.round(), Pixels::max);
     joined.text = words.into();
-    painted.push(joined);
+    painted.push(joined.clone());
+    if line.ellipsis.is_none() && (line.frags.iter()).any(|frag| matches!(frag.part, Part::Atom(_)))
+    {
+        crate::observe::set_among(&joined, runs(core, line, &joined));
+    }
+}
+
+/// A line's words between the boxes set among them, each run where it stands.
+#[cfg(any(test, feature = "test-support"))]
+fn runs(core: &Core, line: &LineBox, whole: &gpui_kit::PaintedText) -> Vec<gpui_kit::PaintedText> {
+    let Some(start) = line.frags.iter().find_map(|frag| match frag.part {
+        Part::Text { .. } => Some(whole.bounds.left() - frag.x),
+        Part::Atom(_) => None,
+    }) else {
+        return Vec::new();
+    };
+    (line.frags)
+        .split(|frag| matches!(frag.part, Part::Atom(_)))
+        .filter_map(|frags| {
+            let (first, last) = (frags.first()?, frags.last()?);
+            let words: String = (frags.iter())
+                .filter_map(|frag| match &frag.part {
+                    Part::Text { range, .. } => Some(&core.text[range.clone()]),
+                    Part::Atom(_) => None,
+                })
+                .collect();
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut run = whole.clone();
+            run.bounds.origin.x = start + first.x;
+            run.bounds.size.width = last.x + last.width - first.x;
+            run.text = words.into();
+            (!run.text.is_empty()).then_some(run)
+        })
+        .collect()
 }
 
 #[cfg(test)]

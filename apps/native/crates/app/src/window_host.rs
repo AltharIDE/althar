@@ -396,8 +396,12 @@ impl Host for AppHost {
     fn set_preference(&self, key: &str, value: Value) -> BoxedLocal<Option<Preferences>> {
         // Light or dark shows at once, as every change does; where it isn't kept, what was is put back below.
         if key == "appearance" {
-            self.cx
-                .update(|cx| show_appearance(value.as_str().unwrap_or_default(), cx));
+            // A press holds the app while it is heard: shown as soon as it lets go, before the next frame.
+            let wanted = value.as_str().unwrap_or_default().to_owned();
+            let cx = self.cx.clone();
+            (self.cx.foreground_executor())
+                .spawn(async move { cx.update(|cx| show_appearance(&wanted, cx)) })
+                .detach();
         }
         let (services, key) = (self.services.clone(), key.to_owned());
         let appearance = key == "appearance";

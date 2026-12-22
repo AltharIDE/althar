@@ -19,8 +19,10 @@ use gpui_kit::{
 use super::goal::GoalChange;
 use super::model::{Composing, TaskModel, doing};
 use super::standing::reviewing_of;
+use crate::features::browser::host::reopens;
 use crate::shared::calls::{is_settleable, takes_done, takes_keep};
 use crate::shared::composer::attachments::{Receiver, takes_images};
+use crate::shared::composer::chips_view::comment_chips;
 use crate::shared::composer::composer_commands::{
     ComposerCommand, GoalCommand, commands_of, compact_command_of, goal_command, goal_command_of,
     interrupt_command_of, press_of, rename_command_of, run_command_of,
@@ -696,6 +698,11 @@ impl Render for ComposerPane {
             .takes_focus(move || asks.composing().drafts.take_focus(asks.draft()))
             .handlers(handlers)
             .history(kit::history(&drafts.history(&draft)))
+            .comments(comment_chips(
+                &model.composing().comments,
+                &draft,
+                &reopens(head.task.id.clone()),
+            ))
             .commands(
                 self.commands(&head, &me, cx)
                     .iter()

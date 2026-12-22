@@ -80,6 +80,7 @@ pub mod agent;
 pub mod beside;
 pub mod bridge;
 pub mod canvases;
+pub mod commenting;
 pub mod cookies;
 pub mod devices;
 pub mod diagrams;

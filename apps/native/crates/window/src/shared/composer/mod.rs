@@ -7,6 +7,8 @@
 //! IndexedDB for the crops ([`crops::Crops`] is the host's).
 
 pub mod attachments;
+#[cfg(feature = "views")]
+pub mod chips_view;
 pub mod comments;
 pub mod composer_commands;
 pub mod crops;
