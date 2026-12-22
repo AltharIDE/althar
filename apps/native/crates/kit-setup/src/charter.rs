@@ -785,6 +785,7 @@ impl RenderOnce for NewCommand {
         el(&STYLES, "newCommand")
             .tag("input")
             .attr("type", "text")
+            .attr("size", new_command_size(&width_of).to_string())
             .style("width", format!("{}px", new_command_width(&width_of)))
             .style("height", "auto")
             .when(props.invalid, |input| input.class(&STYLES, "invalid"))

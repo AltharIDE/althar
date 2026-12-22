@@ -126,8 +126,18 @@ fn local(element: &Element, at: &Scope, window: &mut Window, cx: &mut App) -> An
                     let inline = nodes
                         .iter()
                         .all(|node| node.element().is_none_or(super::html::is_inline));
-                    let part = if inline { div().flex() } else { div() };
-                    Some(part.children(nodes).into_any_element())
+                    Some(match inline {
+                        true => div().flex().children(nodes).into_any_element(),
+                        // One that is inline-level among blocks stands in a line of its own.
+                        false => div()
+                            .children(nodes.into_iter().map(|node| {
+                                match node.element().is_some_and(super::html::is_inline) {
+                                    true => div().flex().child(node).into_any_element(),
+                                    false => node.into_any_element(),
+                                }
+                            }))
+                            .into_any_element(),
+                    })
                 }
             }
             .unwrap_or_else(|| div().into_any_element())
