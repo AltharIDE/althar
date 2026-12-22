@@ -170,6 +170,8 @@ type Then = Box<dyn FnOnce(&mut App)>;
 type Asks = Rc<dyn Fn(Ask, &mut App)>;
 
 pub struct WindowView {
+    /// The workspace it is a window on, whose tabs and places it keeps: this computer's (`HERE`), or a saved one.
+    on: String,
     workspaces: Rc<Workspaces>,
     /// The window's own buttons in its bar, as the desktop has them.
     pub(super) chrome: super::WindowChrome,
@@ -251,8 +253,9 @@ pub struct WindowView {
 }
 
 impl WindowView {
-    /// The window on `workspaces`, its own state (its tabs among it) kept in `saved`.
+    /// The window on `workspaces`, on `on` of them, its own state (its tabs among it) kept in `saved`.
     pub fn new(
+        on: &str,
         workspaces: Rc<Workspaces>,
         saved: Saved,
         host: Hosted,
@@ -281,6 +284,7 @@ impl WindowView {
             }
         });
         let mut window = WindowView {
+            on: on.to_owned(),
             workspaces: workspaces.clone(),
             chrome: super::WindowChrome::default(),
             lives: HashMap::new(),
@@ -556,6 +560,11 @@ impl WindowView {
         }
     }
 
+    /// Its parts ask the app's host as this window has it.
+    pub fn keep_host(&self, cx: &mut App) {
+        super::keep_host(self.host.clone(), cx);
+    }
+
     /// Nothing moves: no place opening, the store reading nothing, and the conversation on show reading no earlier
     /// page. What a test waits for before it measures.
     pub fn still(&self, cx: &App) -> bool {
@@ -816,12 +825,12 @@ impl WindowView {
         &self.tabs
     }
 
-    /// The projects' tabs, as kept: on this computer's workspace, as the renderer's window was on one.
+    /// The projects' tabs, as kept: on the window's own workspace.
     fn tabs_kept(&mut self) {
         let open = self.tabs.kept().map(|kept| kept.open).unwrap_or_default();
         self.navigator.set_tabs(
             open.into_iter()
-                .map(|id| Place::project(id).in_workspace(HERE))
+                .map(|id| Place::project(id).in_workspace(self.on.clone()))
                 .collect(),
         );
     }
@@ -862,10 +871,10 @@ impl WindowView {
         Some(projects)
     }
 
-    /// Once this computer's projects are read: the tabs a window opens with where it kept none (the busy projects, else
+    /// Once its workspace's projects are read: the tabs a window opens with where it kept none (the busy projects, else
     /// the one worked in last), and those of projects removed since forgotten.
     fn seed_tabs(&mut self, cx: &mut Context<WindowView>) {
-        let Some(projects) = self.projects_of(HERE, cx) else {
+        let Some(projects) = self.projects_of(&self.on, cx) else {
             return;
         };
         let known: BTreeSet<String> = projects.iter().map(|project| project.id.clone()).collect();
@@ -885,7 +894,7 @@ impl WindowView {
     /// Keeps where the window went among its tabs: a project's tab and where in it, a task's project's, the settings'
     /// section.
     fn keep_tab(&mut self, place: &Place, cx: &App) {
-        if place.workspace != HERE {
+        if place.workspace != self.on {
             return;
         }
         match &place.at {
@@ -893,7 +902,7 @@ impl WindowView {
                 .tabs
                 .change(|kept| tabs::arrived(kept, project_id, TabPlace::Project)),
             At::Thread { thread_id } => {
-                let project = self.lives.get(HERE).and_then(|(live, _)| {
+                let project = self.lives.get(&self.on).and_then(|(live, _)| {
                     let snapshot = live.read(cx).workspace().synced().snapshot();
                     crate::models::thread::project_of_thread(thread_id, &snapshot)
                 });
@@ -1702,8 +1711,32 @@ impl Render for WindowView {
         #[cfg(feature = "test-hooks")]
         DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.drawn_in = Some(window.window_handle().window_id());
+        self.keep_host(cx);
         let theme = theme();
+        // What is pressed or dropped anywhere in it asks its own host, whatever is open over it.
+        let presses = {
+            let host = self.host.clone();
+            gpui_kit::canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    let (down, up) = (host.clone(), host.clone());
+                    window.on_mouse_event(move |_: &gpui_kit::MouseDownEvent, phase, _, cx| {
+                        if phase.capture() {
+                            super::keep_host(down.clone(), cx);
+                        }
+                    });
+                    window.on_mouse_event(move |_: &gpui_kit::MouseUpEvent, phase, _, cx| {
+                        if phase.capture() {
+                            super::keep_host(up.clone(), cx);
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+        };
         let root = div()
+            .child(presses)
             .id("window")
             .size_full()
             .flex()
@@ -1712,7 +1745,10 @@ impl Render for WindowView {
             // The kit's root type, its face among it, which each part of the kit inherits.
             .root_type(cx.theme())
             .on_key_down(cx.listener(Self::key_down))
-            .capture_key_down(cx.listener(Self::key_first))
+            .capture_key_down(cx.listener(|this, event, window, cx| {
+                this.keep_host(cx);
+                this.key_first(event, window, cx);
+            }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
                 if event.keystroke.key == "d" {
                     this.let_go(cx);

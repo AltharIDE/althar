@@ -25,6 +25,7 @@ mod dock;
 mod edge;
 mod editors_elsewhere;
 mod elsewhere;
+mod elsewhere_host;
 mod executor;
 mod heard;
 mod here;
@@ -1127,15 +1128,22 @@ impl Shell {
         .detach();
     }
 
-    /// The window's drafts, for a link's words and for quitting.
+    /// This computer's window's drafts, for a link's words and for quitting.
     fn drafts(&self) -> Drafts {
+        self.drafts_in(&self.saved)
+    }
+
+    fn drafts_in(&self, saved: &Saved) -> Drafts {
         let scope = althar_window::model::Scope::new(self.stores.clone(), || {});
-        Drafts::of(&self.saved, &scope)
+        Drafts::of(saved, &scope)
     }
 
     /// The last words typed, on the disk before the app goes: drafts are written a moment behind, on a thread.
     fn keep_words(&self) {
         self.drafts().write();
+        for saved in self.saved.workspaces() {
+            self.drafts_in(&saved).write();
+        }
         self.written.wait();
     }
 }

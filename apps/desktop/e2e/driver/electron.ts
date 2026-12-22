@@ -74,6 +74,7 @@ const scope = (on: Page | Locator): Scope => ({
   getByText: (text, options?: TextOptions) => loc(on.getByText(text, options)),
   getByLabel: (text, options?: TextOptions) => loc(on.getByLabel(text, options)),
   getByPlaceholder: (text, options?: TextOptions) => loc(on.getByPlaceholder(text, options)),
+  marked: (name, value) => loc(on.locator(value === undefined ? `[${name}]` : `[${name}=${JSON.stringify(value)}]`)),
 })
 
 /** Kept with each of the driver's locators, for one that takes another (`or`, a filter's `has`). */
@@ -107,6 +108,10 @@ const loc = (locator: Locator): Loc => {
     isChecked: () => locator.isChecked(),
     isVisible: () => locator.isVisible(),
     textContent: () => locator.textContent(),
+    picture: () =>
+      locator.evaluate((image) =>
+        image instanceof HTMLImageElement && image.naturalWidth > 0 ? { address: image.src, width: image.naturalWidth } : null,
+      ),
     getAttribute: (name: AriaAttribute) => locator.getAttribute(name),
     screenshot: ({ path, animations }) => locator.screenshot({ path, scale: 'css', ...(animations ? { animations } : {}) }).then(() => {}),
     expected: expectations(locator),
@@ -194,6 +199,18 @@ const windowOn = (electronApp: ElectronApplication, page: Page): Win => ({
   scrollTo: (px) => scroller(page).evaluate((element, px) => void (element.scrollTop = px), px),
   holdRuntime: () => holdRuntime(page),
   computerUses: () => page.evaluate(async () => (await window.althar.computer!.states()).map((one) => one.taskId)),
+  connection: () =>
+    page.evaluate(async () => {
+      const { connection, identity } = await window.althar.workspaces!.state()
+      return { state: connection, ...(identity === undefined ? {} : { role: identity.role }) }
+    }),
+  picksFolder: () =>
+    page.evaluate(() =>
+      window.althar.pickFolder().then(
+        (picked) => picked !== null,
+        () => false,
+      ),
+    ),
   savedWorkspaces: () => page.evaluate(async () => (await window.althar.workspaces!.list()).map(({ id, name }) => ({ id, name }))),
   openWorkspaces: (...ids) =>
     page.evaluate((ids) => {
@@ -364,6 +381,12 @@ export const launchElectron = async (home: string, env: Record<string, string>, 
     tray: trayOf(electronApp),
     runtimePid,
     crashRuntime,
+    dropConnection: () =>
+      electronApp.evaluate(({ app }) => {
+        const connection = app.getAppMetrics().find((metric) => metric.name === 'Althar workspace connection')
+        if (connection === undefined) throw new Error('No dedicated workspace connection process')
+        process.kill(connection.pid, 'SIGTERM')
+      }),
     activate: () => electronApp.evaluate(({ app }) => void app.emit('activate')),
     // Quitting may end the app before it answers.
     power: (phase) => electronApp.evaluate(({ powerMonitor }, phase) => void powerMonitor.emit(phase), phase),

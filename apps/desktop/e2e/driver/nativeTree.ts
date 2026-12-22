@@ -43,6 +43,8 @@ export interface Element {
   readonly number?: number
   /** The attributes of the web element a kit part stands for (`aria-pressed`, `aria-current`). */
   readonly attrs?: Readonly<Record<string, string>>
+  /** A picture drawn: where it is read from, and how wide it is in itself. */
+  readonly picture?: { readonly address: string; readonly width: number }
 }
 
 export interface Line {
@@ -75,6 +77,7 @@ export type Step =
   | { readonly by: 'text'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'label'; readonly text: string | RegExp; readonly options: TextOptions }
   | { readonly by: 'placeholder'; readonly text: string | RegExp; readonly options: TextOptions }
+  | { readonly by: 'marked'; readonly name: string; readonly value: string | undefined }
   | { readonly by: 'first' }
   | { readonly by: 'last' }
   | { readonly by: 'nth'; readonly index: number }
@@ -306,7 +309,10 @@ const joined = (lines: ReadonlyArray<Line>): Line => {
 }
 
 /** What a step that looks for parts finds in the whole window, wherever it looks from. */
-const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' }>): ReadonlyArray<Found> => {
+const candidatesOf = (
+  tree: Tree,
+  step: Extract<Step, { by: 'role' | 'text' | 'label' | 'placeholder' | 'marked' }>,
+): ReadonlyArray<Found> => {
   if (step.by === 'role') return byRole(tree, step.role, step.options).map((element) => ({ element }))
   if (step.by === 'text') {
     // A line drawn cut short is found by all it says, as the page's text is whole however it is drawn.
@@ -321,6 +327,10 @@ const candidatesOf = (tree: Tree, step: Extract<Step, { by: 'role' | 'text' | 'l
       })
       .map((line) => ({ line }))
   }
+  if (step.by === 'marked')
+    return tree.elements
+      .filter(({ attrs }) => attrs?.[step.name] !== undefined && (step.value === undefined || attrs[step.name] === step.value))
+      .map((element) => ({ element }))
   // A field's label is its name; a placeholder is kept apart from it.
   return tree.elements
     .filter((element) => {
@@ -335,7 +345,7 @@ export const resolve = (tree: Tree, steps: ReadonlyArray<Step>, from?: Found): A
   let found: Array<Found | undefined> = [from]
   for (const step of steps) {
     const scopes = found
-    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder') {
+    if (step.by === 'role' || step.by === 'text' || step.by === 'label' || step.by === 'placeholder' || step.by === 'marked') {
       const candidates = candidatesOf(tree, step)
       found = ordered(candidates.filter((candidate) => scopes.some((scope) => inside(scope, candidate))))
     } else {
